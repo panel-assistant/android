@@ -11,7 +11,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.Test
 
-/** Read preconditions use the helper; only explicitly requested mutations may use root. */
+/** Read preconditions use the helper; only explicitly requested mutations, and the reads that record an
+ *  explicit Request join's outcome, may use root. */
 class ZigbeeControllerTest {
     private val dir = "/vendor/bin/siliconlabs_host"
     private val nativeFiles = setOf("guard_process.sh", "run.sh", "zgateway", "mosquitto")
@@ -122,28 +123,32 @@ class ZigbeeControllerTest {
 
     private fun publish(topic: String, payload: String) =
         "export LD_LIBRARY_PATH=$dir; $dir/mosquitto_pub -h 127.0.0.1 -p 1883 -i hapaneld_zp -t $topic -m '$payload'"
-    private val search = publish("zigbee/system/pair", """{"pair":true}""")
+    // The search goes out in the vendor app's MQTT v5 envelope; its sequence is the request's wall time.
+    private val search = "export LD_LIBRARY_PATH=$dir; $dir/mosquitto_pub -h 127.0.0.1 -p 1883 -i hapaneld_zp -V 5 " +
+        "-D publish user-property reqClientId hapaneld_zp -D publish user-property reqSequence ${JoinTestClock.WALL} " +
+        "-t zigbee/system/pair -m '{\"pair\":true}'"
+    private fun controller(root: FakeRootShell, daemon: Daemon) =
+        ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon, JoinTestClock(), { it.run() })
     private val repeater = publish("zigbee/system/network-role/switch", """{"role":"Repeater"}""")
 
     @Test fun aFourXJoinRequestAsksTheGatewayToSearchOnce() {
         val daemon = GatewayDaemon(state(fourXFiles, running = true), "Repeater")
         val root = FakeRootShell()
-        assertTrue(ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon).reconcile(true, requestJoin = true))
+        assertTrue(controller(root, daemon).reconcile(true, requestJoin = true))
         assertEquals(listOf(search), root.ran)
-        assertNoZigbeeRootReads(root)
     }
 
     @Test fun aFourXJoinRequestSetsRepeaterBeforeTheSearch() {
         val daemon = GatewayDaemon(state(fourXFiles, running = true), "Coordinator")
         val root = FakeRootShell()
-        assertTrue(ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon).reconcile(true, requestJoin = true))
+        assertTrue(controller(root, daemon).reconcile(true, requestJoin = true))
         assertEquals(listOf(repeater, search), root.ran)
     }
 
     @Test fun theSearchTakesTheSingleAttemptPathThatNeverReplays() {
         val daemon = GatewayDaemon(state(fourXFiles, running = true), "Coordinator")
         val root = FakeRootShell()
-        assertTrue(ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon).reconcile(true, requestJoin = true))
+        assertTrue(controller(root, daemon).reconcile(true, requestJoin = true))
         // run() can replay a command whose completion it missed; the search must reach the broker once.
         assertEquals(listOf(search), root.singleAttempts)
     }
@@ -155,6 +160,7 @@ class ZigbeeControllerTest {
         assertTrue(controller.reconcile(true))
         assertTrue(controller.enable())
         assertTrue(root.ran.isEmpty())
+        assertNoZigbeeRootReads(root)
     }
 
     @Test fun otherLayoutsKeepTheRoleOnlyJoin() {
@@ -169,8 +175,10 @@ class ZigbeeControllerTest {
     @Test fun aJoinRequestTheBrokerRefusesIsAFailedReconcile() {
         val daemon = GatewayDaemon(state(fourXFiles, running = true), "Repeater")
         val root = FakeRootShell(runResult = false)
-        assertFalse(ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon).reconcile(true, requestJoin = true))
+        val controller = controller(root, daemon)
+        assertFalse(controller.reconcile(true, requestJoin = true))
         assertEquals(listOf(search), root.ran)
+        assertEquals(ZigbeeJoinOutcome.SEND_FAILED, controller.lastJoin?.outcome)
     }
 
     @Test fun anOffReconcileIgnoresAJoinRequest() {

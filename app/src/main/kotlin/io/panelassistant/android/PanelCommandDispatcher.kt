@@ -642,6 +642,8 @@ internal class PanelCommandDispatcher(
         if (on) onZigbeeExplicitRetry()
         synchronized(zigbeeIntentLock) {
             config.setZigbeeRouterEnabled(on) // persist desired state so it survives a reboot (boot-restore)
+            // A saved OFF ends any open join look now: a later ON can coalesce it away before it is actuated.
+            if (!on) zigbee.endJoinLook()
             admitZigbee(ZigbeeWant(on))
         }
     }
@@ -649,13 +651,17 @@ internal class PanelCommandDispatcher(
     /** User-initiated join retry from the local HTML UI. The persisted switch must already be ON;
      *  this reasserts Repeater mode through the same serialized actuator without spawning another guard. */
     fun requestZigbeeJoin(): Boolean {
-        if (!lifecycle.isOpen() || !zigbeeRouterOn()) return false
+        if (!lifecycle.isOpen() || !zigbeeRouterOn()) {
+            Log.i(TAG, "zigbee join refused: ${if (lifecycle.isOpen()) "router switch off" else "app stopping"}")
+            return false
+        }
         onZigbeeExplicitRetry()
         // An OFF persisted since the check above was admitted after it: the join must not replace it.
-        return synchronized(zigbeeIntentLock) {
-            zigbeeRouterOn() &&
-                admitZigbee(ZigbeeWant(on = true, join = true)) != LatestDispatcher.Admission.CLOSED
+        val admission = synchronized(zigbeeIntentLock) {
+            if (zigbeeRouterOn()) admitZigbee(ZigbeeWant(on = true, join = true)) else null
         }
+        Log.i(TAG, "zigbee join request ${admission?.name?.lowercase() ?: "refused: router switch turned off"}")
+        return admission != null && admission != LatestDispatcher.Admission.CLOSED
     }
 
     private fun zigbeeRouterOn() = config.zigbeeRouterConfigured && config.zigbeeRouterEnabled
@@ -697,7 +703,14 @@ internal class PanelCommandDispatcher(
         try {
             val execution = zigbeeActuation.executeIfCurrent(zigbeeLease) {
                 // Containment persists OFF without queueing it, so a join that waited past it never searches.
-                val reconciled = zigbee.reconcile(desired, requestJoin = want.join && config.zigbeeRouterEnabled)
+                // A join's search, and its look at the gateway's answer, stop on an OFF, a stop or a newer runtime.
+                val reconciled = zigbee.reconcile(
+                    desired,
+                    requestJoin = want.join && config.zigbeeRouterEnabled,
+                    joinStillWanted = {
+                        lifecycle.isOpen() && zigbeeActuation.isCurrent(zigbeeLease) && config.zigbeeRouterEnabled
+                    },
+                )
                 if (desired && reconciled) for (i in 0 until 18) {
                     // A newer runtime generation or command is already authoritative. Stop waiting and
                     // release the shared actuator so its latest desired state can run after this one.
@@ -715,7 +728,7 @@ internal class PanelCommandDispatcher(
             val (reconciled, running) = requireNotNull(execution.value)
             if (!reconciled) cost.outcome(FeatureCostOutcome.FAILURE)
             if (lifecycle.isOpen()) core.reconcile("zigbee_router")
-            Log.i(TAG, "zigbee reconcile -> ${if (desired) "on" else "off"}; running=$running")
+            Log.i(TAG, "zigbee reconcile -> ${if (desired) "on" else "off"}; running=$running join=${want.join}")
         } catch (e: InterruptedException) {
             cost.outcome(FeatureCostOutcome.CANCELLED)
             Thread.currentThread().interrupt()

@@ -357,14 +357,7 @@ object DiagReader {
         // exception text never enter this line — [CameraPresentation] already excludes them.
         camera?.let { appendLine(it.diagnosticLine()) }
         voice?.let { appendLine(it) }
-        zigbee?.let {
-            appendLine(
-                "[zigbee-health] state=${it.state.wireValue} layout=${it.layout} package=${it.packageVersion ?: "-"} " +
-                    "joined=${it.joined ?: "unknown"} role=${it.role ?: "-"} gateway_cpu=${it.gatewayCpu ?: -1} " +
-                    "guard_cpu=${it.guardCpu ?: -1} restarts_10m=${it.restartCount} " +
-                    "containment=${it.containment.wireValue} recursive_watchdog=${it.recursiveWatchdogAssignment}",
-            )
-        }
+        zigbee?.let { appendLine(it.diagnosticLine()) }
         appendLine(HealthAudit.storage(storage).diagnosticLine())
         powerSafety?.let { appendLine(PowerSafetyPresentation.diagnosticLine(it)) }
         evdevRequestDescription(profile)?.let { requested ->

@@ -1,5 +1,6 @@
 package io.panelassistant.android.control
 
+import android.util.Log
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.RootShell
@@ -7,6 +8,9 @@ import io.panelassistant.android.util.HelperClient
 import io.panelassistant.android.platform.HELPER_ZIGBEE_DIRECTORY
 import io.panelassistant.android.platform.HelperZigbeeState
 import io.panelassistant.android.platform.HelperZigbeeStateRead
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /** One self-consistent, request-scoped view of the Zigbee gateway. */
 internal data class ZigbeeObservation(
@@ -55,15 +59,52 @@ internal data class ZigbeeObservation(
  *   - role switch:  `zigbee/system/network-role/switch`        ←  `{"role":"Repeater"}`
  *   - network search: `zigbee/system/pair`                       ←  `{"pair":true}` (vendor-native 4.x; the role
  *     switch alone never makes that gateway look for a network, so a join request sends this as well)
+ *   - started:      `zigbee/system/availability` (retained)      →  `{"online":true,"reason":"zigbee app start",…}`
  * Process control needs root through [Su] or the bundled helper.
  */
 class ZigbeeController(
     profile: DeviceProfile,
     private val root: RootShell = Su,
     private val daemon: Daemon = HelperClient,
+    private val clock: ZigbeeJoinClock = ZigbeeJoinClock.SYSTEM,
+    /** Runs the bounded wait for the gateway's answer, off the Zigbee worker so an OFF never queues behind it. */
+    private val observeLater: (Runnable) -> Unit = ::observeOnBackground,
 ) {
 
     private val dir: String? = profile.zigbeeGatewayDir
+
+    /** The last explicit Request join on a stock 4.x gateway, for the diagnostics line and the Radio page. */
+    @Volatile var lastJoin: ZigbeeJoinAttempt? = null
+        private set
+
+    /** Each Request join's generation; only the newest one writes [lastJoin], checked and written under [joinLock]. */
+    private val joinLock = Any()
+    private var joinGeneration = 0L
+
+    private fun newJoin(): Long = synchronized(joinLock) { ++joinGeneration }
+
+    private fun isNewest(generation: Long): Boolean = synchronized(joinLock) { generation == joinGeneration }
+
+    /**
+     * An OFF or a containment stops the gateway, so it ends any open look for good: the generation moves on,
+     * a later ON cannot revive that look, and a search or wait still open is closed here.
+     */
+    internal fun endJoinLook() = synchronized(joinLock) {
+        joinGeneration++
+        val open = lastJoin ?: return@synchronized
+        lastJoin = when (open.outcome) {
+            ZigbeeJoinOutcome.SEARCHING -> open.copy(outcome = ZigbeeJoinOutcome.SEARCH_ENDED)
+            ZigbeeJoinOutcome.WAITING -> open.copy(outcome = ZigbeeJoinOutcome.UNOBSERVED)
+            else -> open
+        }
+    }
+
+    /** Record [attempt] unless a newer Request join has begun since [generation] did. */
+    private fun record(generation: Long, attempt: ZigbeeJoinAttempt): Boolean = synchronized(joinLock) {
+        if (generation != joinGeneration) return false
+        lastJoin = attempt
+        true
+    }
 
     /** One bounded, complete helper observation. Direct su readiness does not gate the helper. */
     internal fun observe(includeRole: Boolean): ZigbeeObservation = when (val read = stateRead()) {
@@ -95,9 +136,9 @@ class ZigbeeController(
      * NSPPT-managed: `run_guard_process.sh`. Vendor-native: launch `guard_process.sh` DETACHED (it's a
      * while-true watchdog — must not block the su call). Then best-effort nudge the role to Repeater.
      */
-    fun enable(): Boolean = state()?.let { enable(it, requestJoin = false) } ?: false
+    fun enable(): Boolean = state()?.let { enable(it, join = null) { true } } ?: false
 
-    private fun enable(state: HelperZigbeeState, requestJoin: Boolean): Boolean {
+    private fun enable(state: HelperZigbeeState, join: JoinRun?, joinStillWanted: () -> Boolean): Boolean {
         val dir = dir ?: return false
         val layout = ZigbeeGatewayLayout.fromFiles(state.files)
         if (layout == ZigbeeGatewayLayout.UNKNOWN) return false
@@ -112,18 +153,115 @@ class ZigbeeController(
             ZigbeeGatewayLayout.VENDOR_4X -> root.runSingleAttempt("sh $dir/run.sh >/dev/null 2>&1", 12_000L)
             ZigbeeGatewayLayout.UNKNOWN -> false
         }
-        if (!ok) return false
+        if (!ok) {
+            if (join != null && layout == ZigbeeGatewayLayout.VENDOR_4X) joinNotSent(join, "the gateway did not start")
+            return false
+        }
         runCatching {
             val r = role()
             if (!r.equals(ROLE_REPEATER, ignoreCase = true)) setRole(ROLE_REPEATER)
         }
         // Stock 4.x firmware only searches for a coordinator's network when asked to; the owner has
-        // opened permit join for this request, so ask once, and only for an explicit join. The single
-        // attempt never replays the publish after an ambiguous completion, as run() may.
-        if (requestJoin && layout == ZigbeeGatewayLayout.VENDOR_4X) {
-            return root.runSingleAttempt(publishCommand(dir, TOPIC_PAIR, PAIR_START))
-        }
+        // opened permit join for this request, so ask once, and only for an explicit join.
+        if (join != null && layout == ZigbeeGatewayLayout.VENDOR_4X) return search(dir, join, joinStillWanted)
         return ok
+    }
+
+    /**
+     * Ask a stock 4.x gateway to search, in the vendor app's MQTT v5 envelope, and record what it logs.
+     *
+     * zgateway 2.9.0 logs every `pair` it receives but answers only one that carries the vendor app's
+     * `reqClientId`/`reqSequence` user properties (stock 4.0.12, 2026-12-13): the property-less form
+     * 1.0.8 sent was ignored before and after the gateway started, while the v5 form was answered `pairing`
+     * with a 180 s countdown, and one sent while the gateway was still starting was answered when it
+     * started. So no wait and no repeat: one search, then a bounded look at the gateway's own log.
+     */
+    private fun search(dir: String, join: JoinRun, stillWanted: () -> Boolean): Boolean {
+        val (generation, requestedAt) = join
+        if (!stillWanted()) {
+            Log.i(TAG, "zigbee join: cancelled before the search (router off or app stopping)")
+            record(generation, ZigbeeJoinAttempt(requestedAt, ZigbeeJoinOutcome.CANCELLED))
+            return true
+        }
+        // Whether the gateway had started: its retained availability on the broker run.sh restarts.
+        val ready = root.runOutputIsolatedBounded(retainedRead(dir, TOPIC_AVAILABILITY), READ_MAX_BYTES, READ_TIMEOUT_MS)
+            ?.contains(AVAILABILITY_ONLINE)
+        val offset = root.runOutputIsolatedBounded("wc -c < $GATEWAY_LOG; true", READ_MAX_BYTES, READ_TIMEOUT_MS)
+            ?.trim()?.toLongOrNull()
+        // Both reads block; an OFF, a stop or a newer runtime during them still cancels the search.
+        if (!stillWanted()) {
+            Log.i(TAG, "zigbee join: cancelled before the search (router off or app stopping)")
+            record(generation, ZigbeeJoinAttempt(requestedAt, ZigbeeJoinOutcome.CANCELLED, ready))
+            return true
+        }
+        // The single attempt never replays the publish after an ambiguous completion, as run() may.
+        val sent = root.runSingleAttempt(searchCommand(dir, requestedAt))
+        if (!sent) {
+            Log.w(TAG, "zigbee join: search publish failed")
+            record(generation, ZigbeeJoinAttempt(requestedAt, ZigbeeJoinOutcome.SEND_FAILED, ready))
+            return false
+        }
+        Log.i(TAG, "zigbee join: search sent reqSequence=$requestedAt gateway_started=${ready ?: "unknown"}")
+        val attempt = ZigbeeJoinAttempt(
+            requestedAt,
+            if (offset == null) ZigbeeJoinOutcome.UNOBSERVED else ZigbeeJoinOutcome.WAITING,
+            ready,
+        )
+        if (!record(generation, attempt)) return true
+        if (offset != null) observeLater(Runnable { observe(attempt, generation, offset, stillWanted) })
+        return true
+    }
+
+    /**
+     * Follow the gateway's log for [attempt]: its receipt and `pairing` answer within [REPLY_WAIT_MS], then
+     * a joined network until the gateway's countdown ends. The gateway announces no end to a search, so a
+     * countdown that runs out without a network is the search ending. An OFF or an app stop ends the look.
+     */
+    private fun observe(attempt: ZigbeeJoinAttempt, generation: Long, offset: Long, stillWanted: () -> Boolean) {
+        // A newer Request join replaces this one's record; this look then ends without writing.
+        val start = clock.nowMs()
+        var reading = ZigbeeJoinLog.Reading(false, null, null, null)
+        var deadline = start + REPLY_WAIT_MS
+        var searching = false
+        var expired = false
+        // A failed log read proves nothing: only a read that succeeded can say the gateway did not answer.
+        var anyRead = false
+        var lastReadOk = false
+        while (isNewest(generation) && stillWanted()) {
+            val text = root.runOutputIsolatedBounded(logSince(offset), LOG_MAX_BYTES, READ_TIMEOUT_MS)
+            // The read blocks: an OFF, a stop or a newer request during it ends the look, and what it saw is dropped.
+            if (!isNewest(generation) || !stillWanted()) break
+            lastReadOk = text != null
+            if (text != null) {
+                anyRead = true
+                reading = ZigbeeJoinLog.read(text, attempt.requestedAtMs)
+            }
+            if (reading.network != null || reading.pairing == false) break
+            if (reading.pairing == true && !searching) {
+                searching = true
+                val window = (reading.countdown?.toLong()?.times(1000L) ?: SEARCH_WAIT_MS).coerceAtMost(SEARCH_WAIT_MS)
+                deadline = clock.nowMs() + window
+                val answered = attempt.copy(outcome = ZigbeeJoinOutcome.SEARCHING, received = true, countdown = reading.countdown)
+                if (!record(generation, answered)) return
+                Log.i(TAG, "zigbee join: gateway searching countdown=${reading.countdown ?: "-"}")
+            }
+            if (clock.nowMs() >= deadline) { expired = true; break }
+            clock.sleep(if (searching) SEARCH_POLL_MS else REPLY_POLL_MS)
+        }
+        val outcome = when {
+            reading.network != null -> ZigbeeJoinOutcome.JOINED
+            // Answered false, its countdown ran out, or the router was turned off while it searched.
+            reading.pairing != null -> ZigbeeJoinOutcome.SEARCH_ENDED
+            !expired -> ZigbeeJoinOutcome.UNOBSERVED // the look stopped early: router off or app stopping
+            !lastReadOk -> ZigbeeJoinOutcome.UNOBSERVED // the log could not be read at the end of the wait
+            reading.received -> ZigbeeJoinOutcome.NO_REPLY
+            else -> ZigbeeJoinOutcome.NOT_RECEIVED
+        }
+        val received = if (anyRead) reading.received || reading.pairing != null else null
+        val closed = attempt.copy(outcome = outcome, received = received, countdown = reading.countdown, network = reading.network)
+        if (!record(generation, closed)) return
+        Log.i(TAG, "zigbee join: ${outcome.wireValue} after ${clock.nowMs() - start}ms " +
+            "received=${received ?: "unknown"} countdown=${reading.countdown ?: "-"} network=${reading.network ?: "-"}")
     }
 
     /**
@@ -137,6 +275,7 @@ class ZigbeeController(
         val dir = dir ?: return false
         val layout = ZigbeeGatewayLayout.fromFiles(state.files)
         if (layout == ZigbeeGatewayLayout.UNKNOWN) return false
+        endJoinLook()
         // NSPPT-managed: the clean stop script. Vendor-native (no stop arg): kill the guard — it's the
         // supervisor + CPU hog + respawner, and it's killable (shell domain). Match it by full cmdline via
         // ps, EXCLUDING our own su/sh shells (`-c`) and grep, so we don't kill the shell running this (the
@@ -162,14 +301,26 @@ class ZigbeeController(
      * vendor-started gateway a user relies on just because our default is off. [requestJoin] is the
      * owner's explicit Request join; it never comes from a boot or switch reconcile.
      */
-    fun reconcile(desiredOn: Boolean, requestJoin: Boolean = false): Boolean {
-        val state = state() ?: return false
-        if (ZigbeeGatewayLayout.fromFiles(state.files) == ZigbeeGatewayLayout.UNKNOWN) return false
+    fun reconcile(desiredOn: Boolean, requestJoin: Boolean = false, joinStillWanted: () -> Boolean = { true }): Boolean {
+        // An accepted join starts its record here, so a run that fails before the search never leaves the
+        // previous attempt standing as if it were this one.
+        val join = if (requestJoin && desiredOn) JoinRun(newJoin(), clock.wallMs()) else null
+        val state = state() ?: return false.also { join?.let { joinNotSent(it, "the gateway state could not be read") } }
+        val layout = ZigbeeGatewayLayout.fromFiles(state.files)
+        if (layout == ZigbeeGatewayLayout.UNKNOWN) return false.also { join?.let { joinNotSent(it, "no gateway layout") } }
         return when {
-            desiredOn -> enable(state, requestJoin)
+            desiredOn -> enable(state, join, joinStillWanted)
             state.running || state.guardRunning -> disable(state)
             else -> true
         }
+    }
+
+    /** One accepted Request join: its generation and the wall time that is also its reqSequence. */
+    private data class JoinRun(val generation: Long, val requestedAtMs: Long)
+
+    private fun joinNotSent(join: JoinRun, why: String) {
+        Log.w(TAG, "zigbee join: not sent, $why")
+        record(join.generation, ZigbeeJoinAttempt(join.requestedAtMs, ZigbeeJoinOutcome.SEND_FAILED))
     }
 
     /** Publish a role switch to the local broker. Allowlist the role so an arbitrary string can never
@@ -189,6 +340,25 @@ class ZigbeeController(
         "export LD_LIBRARY_PATH=$dir; $dir/mosquitto_pub -h 127.0.0.1 -p 1883 -i hapaneld_zp " +
             "-t $topic -m '$payload'"
 
+    /** The search in the vendor app's envelope; [sequence] is a number, so nothing else reaches the shell. */
+    private fun searchCommand(dir: String, sequence: Long): String =
+        "export LD_LIBRARY_PATH=$dir; $dir/mosquitto_pub -h 127.0.0.1 -p 1883 -i $CLIENT_PUBLISH -V 5 " +
+            "-D publish user-property reqClientId $CLIENT_PUBLISH -D publish user-property reqSequence $sequence " +
+            "-t $TOPIC_PAIR -m '$PAIR_START'"
+
+    /** A retained message on [topic], or nothing; a timed-out read still exits 0 so its empty answer counts. */
+    private fun retainedRead(dir: String, topic: String): String =
+        "export LD_LIBRARY_PATH=$dir; $dir/mosquitto_sub -h 127.0.0.1 -p 1883 -i hapaneld_zw -t $topic -C 1 -W 1 " +
+            "2>/dev/null; true"
+
+    /**
+     * The gateway's search lines logged since [offset]; a log that was rotated meanwhile is read whole. A
+     * missing or unreadable log fails the read, so it can never pass for a log that holds no answer.
+     */
+    internal fun logSince(offset: Long, log: String = GATEWAY_LOG): String =
+        "f=$log; [ -r \$f ] || exit 1; if [ \$(wc -c < \$f) -lt $offset ]; then cat \$f; else tail -c +${offset + 1} \$f; fi | " +
+            "grep -E 'mqtt_(sub|pub) : topic: zigbee/system/(pair|pairing|paired|pair-information),' | tail -n 40; true"
+
     companion object {
         private val ABSENT_OBSERVATION = ZigbeeObservation(
             probeSucceeded = true,
@@ -203,6 +373,22 @@ class ZigbeeController(
         private const val TOPIC_ROLE_SWITCH = "zigbee/system/network-role/switch"
         private const val TOPIC_PAIR = "zigbee/system/pair"
         private const val PAIR_START = "{\"pair\":true}"
+        private const val TOPIC_AVAILABILITY = "zigbee/system/availability"
+        private const val AVAILABILITY_ONLINE = "\"online\":true"
+        internal const val CLIENT_PUBLISH = "hapaneld_zp"
+        private const val TAG = "ha-paneld/zigbee"
+        /** The 4.x gateway's own log (its retained `log/information` names this path). */
+        internal const val GATEWAY_LOG = "/data/vendor/siliconlabs_host/zgateway.log"
+        /** A started gateway answered in the same second; a starting one answers when it starts, which took
+         *  5 to 9 s after zgateway's launch on working radios (19 starts on two 2.8.0 gateways). */
+        internal const val REPLY_WAIT_MS = 15_000L
+        internal const val REPLY_POLL_MS = 2_000L
+        /** Without a countdown, Zigbee2MQTT's own permit join window (254 s) bounds the wait for `paired`. */
+        internal const val SEARCH_WAIT_MS = 254_000L
+        internal const val SEARCH_POLL_MS = 5_000L
+        private const val READ_MAX_BYTES = 4_096L
+        private const val LOG_MAX_BYTES = 16_384L
+        private const val READ_TIMEOUT_MS = 5_000L
 
         internal fun observation(state: HelperZigbeeState, role: String? = null): ZigbeeObservation {
             val layout = ZigbeeGatewayLayout.fromFiles(state.files)
@@ -223,4 +409,28 @@ class ZigbeeController(
             return if (release.isEmpty()) type else "$type $release"
         }
     }
+}
+
+/** Monotonic and wall time, and sleeping, for the join's bounded waits; tests advance it by hand. */
+interface ZigbeeJoinClock {
+    fun nowMs(): Long
+    fun wallMs(): Long
+    fun sleep(ms: Long)
+
+    companion object {
+        val SYSTEM = object : ZigbeeJoinClock {
+            override fun nowMs() = System.nanoTime() / 1_000_000L
+            override fun wallMs() = System.currentTimeMillis()
+            override fun sleep(ms: Long) = Thread.sleep(ms)
+        }
+    }
+}
+
+/** One daemon thread, started on demand and gone when idle, for the join's answer wait. */
+private val joinObserver = ThreadPoolExecutor(0, 1, 30L, TimeUnit.SECONDS, LinkedBlockingQueue()) { r ->
+    Thread(r, "zigbee-join-observer").apply { isDaemon = true }
+}
+
+private fun observeOnBackground(task: Runnable) {
+    runCatching { joinObserver.execute(task) }
 }

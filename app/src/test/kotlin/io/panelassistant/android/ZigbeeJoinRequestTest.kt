@@ -69,8 +69,12 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
             assertTrue(awaitCondition { root.searches() >= 1 }, "the join request reached the gateway")
             // The worker is serial: the switch's run finished before the join's run published its search.
             assertEquals(1, root.searches())
-            assertEquals("${"export LD_LIBRARY_PATH=$dir; $dir/mosquitto_pub -h 127.0.0.1 -p 1883 -i hapaneld_zp "}$search",
-                root.commands().single { search in it })
+            // The vendor app's MQTT v5 envelope, its sequence the request's wall time.
+            assertTrue(
+                Regex("""export LD_LIBRARY_PATH=$dir; $dir/mosquitto_pub -h 127\.0\.0\.1 -p 1883 -i hapaneld_zp -V 5 """ +
+                    """-D publish user-property reqClientId hapaneld_zp -D publish user-property reqSequence \d+ """)
+                    .containsMatchIn(root.commands().single { search in it }),
+            )
             assertEquals(1, ArrayList(root.singleAttempts).count { search in it }, "the search took the path that never replays")
         } finally { rig.close() }
     }
@@ -88,6 +92,76 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
         })
         // The role reads Coordinator, so every ON run publishes a role switch.
         val panel = FourXPanel(root, "Coordinator")
+    }
+
+    /** A 4.x panel whose join look blocks in its first log read until [releaseRead], and whose look ends on [looked]. */
+    private class BlockedLook {
+        val readEntered = CountDownLatch(1)
+        val releaseRead = CountDownLatch(1)
+        val looked = CountDownLatch(1)
+        val heldEntered = CountDownLatch(1)
+        val releaseHeld = CountDownLatch(1)
+        private val roleSwitches = java.util.concurrent.atomic.AtomicInteger()
+        val fake = FakeRootShell(onRun = { cmd ->
+            // The third ON run is held in its role switch, so the OFF and ON after it share the pending slot.
+            if ("-t zigbee/system/network-role/switch" in cmd && roleSwitches.incrementAndGet() == 3) {
+                heldEntered.countDown()
+                releaseHeld.await(20, TimeUnit.SECONDS)
+            }
+        })
+        val root = object : io.panelassistant.android.platform.RootShell by fake {
+            override fun runOutputIsolatedBounded(cmd: String, maxBytes: Long, timeoutMs: Long): String? = when {
+                cmd.startsWith("wc -c") -> "100"
+                "tail -c" in cmd -> {
+                    readEntered.countDown()
+                    releaseRead.await(20, TimeUnit.SECONDS)
+                    val seq = ArrayList(fake.ran).firstNotNullOf { Regex("reqSequence (\\d+)").find(it)?.groupValues?.get(1) }
+                    val ours = "property: reqClientId:hapaneld_zp, reqSequence:$seq"
+                    "mqtt_sub : topic: zigbee/system/pair, payload: {\"pair\":true}, $ours\n" +
+                        "mqtt_pub : topic: zigbee/system/pairing, payload: {\"pairing\":true,\"countdown\":180}, $ours\n" +
+                        "mqtt_pub : topic: zigbee/system/paired, payload: {\"panID\":\"573f\",\"channel\":15}, property: reqClientId:zigbee, reqSequence:1"
+                }
+                else -> ""
+            }
+        }
+        val wire = ZigbeeReadFixture().apply {
+            replies["ZIGBEESTATE"] = zigbeeStateWire(files = setOf("run.sh", "zgateway", "mosquitto"), running = true)
+            replies["ZIGBEEROLE"] = zigbeeRoleWire("""{"role":"Coordinator"}""")
+        }
+        val controller = ZigbeeController(
+            fakeProfile(zigbeeGatewayDir = "/vendor/bin/siliconlabs_host"), root, wire.client,
+            observeLater = { look -> Thread { look.run(); looked.countDown() }.start() },
+        )
+    }
+
+    @Test fun anOffThatALaterOnCoalescesAwayStillEndsTheOpenLook() {
+        val rig = rig()
+        val panel = BlockedLook()
+        for (owner in listOf(rig.core, rig.commands)) {
+            owner.javaClass.getDeclaredField("zigbee").apply { isAccessible = true }.set(owner, panel.controller)
+        }
+        try {
+            rig.start()
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "ON"))
+            assertTrue(awaitCondition { ArrayList(panel.fake.ran).count { roleSwitch in it } >= 1 }, "the ON ran")
+            assertTrue(rig.commands.requestZigbeeJoin())
+            assertTrue(panel.readEntered.await(20, TimeUnit.SECONDS), "the look is blocked in its log read")
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "ON"))
+            assertTrue(panel.heldEntered.await(20, TimeUnit.SECONDS), "an ON run holds the actuator")
+            // OFF then ON while the actuator is busy: both are saved, and the ON replaces the OFF in the pending slot.
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "OFF"))
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "ON"))
+            panel.releaseHeld.countDown()
+            assertTrue(awaitCondition { ArrayList(panel.fake.ran).count { roleSwitch in it } >= 4 }, "the coalesced ON ran")
+            panel.releaseRead.countDown()
+            assertTrue(panel.looked.await(20, TimeUnit.SECONDS), "the look ended")
+            assertEquals(1, ArrayList(panel.fake.ran).count { search in it }, "one search, no OFF actuated")
+            assertEquals(io.panelassistant.android.control.ZigbeeJoinOutcome.UNOBSERVED, panel.controller.lastJoin!!.outcome)
+        } finally {
+            panel.releaseHeld.countDown()
+            panel.releaseRead.countDown()
+            rig.close()
+        }
     }
 
     @Test fun aJoinCancelledByAnOffNeverSearchesEvenWhenALaterOnReplacesThatOff() {

@@ -22,6 +22,9 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
     TranslationState.ENGLISH_FALLBACK -> if (key in setOf("install.apk.panel_confirmation", "install.apk.awaiting_panel_tap")) {
         // Attended APK upload copy awaits the next planned translation pass.
         true
+    } else if (key in ZIGBEE_JOIN_PENDING_TRANSLATION) {
+        // The Install radio card's Zigbee join outcome row awaits its translation pass.
+        true
     } else if (locale in AppLocale.REVIEWED_EARLY_ACCESS_LOCALES) {
         approvedClassCSourceHold(locale, key, translated)
     } else {
@@ -169,6 +172,11 @@ private val WAKE_CLIPS_PENDING_TRANSLATION = listOf("configure.voice.wake_clips.
 private const val RENDERER_CENTRAL_PENDING_TRANSLATION = "configure.renderer.central."
 /** English records the System card's All panels lines added; the translation pass removes this. */
 private const val SYSTEM_CENTRAL_PENDING_TRANSLATION = "configure.system.central."
+
+/** English the Zigbee join outcome row added to the Install radio card; the translation pass that reviews them removes this set. */
+private val ZIGBEE_JOIN_PENDING_TRANSLATION = setOf("install.radio.last_join") +
+    listOf("cancelled", "send_failed", "waiting", "not_received", "no_reply", "searching", "search_ended", "joined", "unobserved")
+        .map { "install.radio_join.$it" }
 
 class ReleaseReadinessContractTest {
     // Source-text reason: loads the shipped i18n catalogues as input data.
