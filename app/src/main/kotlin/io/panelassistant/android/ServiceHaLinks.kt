@@ -82,19 +82,25 @@ internal fun bindAcceptedHello(
     io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.hello(
         config, accepted.token, accepted.presenceOffer, accepted.presence, accepted.presenceReplied,
     )
+    io.panelassistant.android.panelassistant.PanelAssistantLightsStore.hello(
+        config, accepted.token, accepted.lightsOffer, accepted.lights, accepted.lightsReplied,
+    )
     onBound()
     return true
 }
 
 /**
  * A push of what Panel Assistant states on session [session]: a presence result (`presence.update`) goes to the
- * presence store, Home Assistant facts to the facts store. Returns what was stored, empty when refused.
+ * presence store, a lights result (`lights.update`) to the lights store, Home Assistant facts to the facts store.
+ * Returns what was stored, empty when refused.
  */
 internal fun storeStatedPush(config: Config, op: String, args: org.json.JSONObject, session: String, admit: () -> Boolean): Set<String> =
-    if (op == io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol.MANAGE_PRESENCE_UPDATE) {
-        if (io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.push(config, args, session, admit)) setOf(op) else emptySet()
-    } else {
-        io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.mergePush(config, op, args, session, admit)
+    when (op) {
+        io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol.MANAGE_PRESENCE_UPDATE ->
+            if (io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.push(config, args, session, admit)) setOf(op) else emptySet()
+        io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol.MANAGE_LIGHTS_UPDATE ->
+            if (io.panelassistant.android.panelassistant.PanelAssistantLightsStore.push(config, args, session, admit)) setOf(op) else emptySet()
+        else -> io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.mergePush(config, op, args, session, admit)
     }
 
 internal fun Config.panelAssistantTransportDemand(identity: PanelAssistantHelloIdentity): PanelAssistantTransportDemand? {
@@ -202,6 +208,10 @@ internal class ServiceHaLinks(
     /** The presence offer and its restatement, and every Home Assistant read made over the Panel Assistant session. */
     val panelAssistantRequests = io.panelassistant.android.panelassistant.PanelAssistantSessionRequests(
         offer = { io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.offer(config) },
+        lightsOffer = { io.panelassistant.android.panelassistant.PanelAssistantLightsStore.offer(config) },
+        onLightsRestated = { token, offered, code ->
+            io.panelassistant.android.panelassistant.PanelAssistantLightsStore.restated(config, token, offered, code)
+        },
         onRestated = { token, offered, code ->
             io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.restated(config, token, offered, code)
         },

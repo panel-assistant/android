@@ -54,6 +54,12 @@ internal data class PanelAssistantSession(
     val presenceReplied: Boolean = false,
     /** The `presence` offer the hello carried, set by the transport owner; null when it made none. */
     val presenceOffer: JSONObject? = null,
+    /** The hello result's `lights`, unvalidated; null when absent or not an object. */
+    val lights: JSONObject? = null,
+    /** The hello result carried a `lights` field; a Panel Assistant that serves no lights omits it. */
+    val lightsReplied: Boolean = false,
+    /** The `lights` offer the hello carried, set by the transport owner; null when it made none. */
+    val lightsOffer: JSONObject? = null,
     /** True when this session's voice runs can name a pipeline. */
     val voiceRunPipeline: Boolean = false,
     /** The address the session's socket connected to (not part of the reply); null when the connector cannot tell. */
@@ -194,6 +200,9 @@ internal object PanelAssistantTransportProtocol {
     const val COMMAND_NOTIFICATION_CALLBACK = "panel_assistant/notification_callback"
     /** The panel restates its presence request on its own session (protocol section 28.4). */
     const val COMMAND_PRESENCE = "panel_assistant/presence"
+
+    /** The panel restates its lights request on its own session (protocol section 28 for presence, lights beside it). */
+    const val COMMAND_LIGHTS = "panel_assistant/lights"
     /** An on-demand read of Home Assistant on the panel's own session (protocol section 28.5). */
     const val COMMAND_HA_READ = "panel_assistant/ha_read"
     /** Hand a rendered support report to Panel Assistant, which uploads it and answers the reference. */
@@ -282,6 +291,9 @@ internal object PanelAssistantTransportProtocol {
     const val MANAGE_HA_FACTS_UPDATE = "ha_facts.update"
     /** Panel Assistant's presence result for this panel changed: `args.presence` (protocol section 28.3). */
     const val MANAGE_PRESENCE_UPDATE = "presence.update"
+
+    /** Panel Assistant's lights result for this panel changed: `args.lights`. */
+    const val MANAGE_LIGHTS_UPDATE = "lights.update"
     /**
      * Give HOME back before removal: the one command Panel Assistant may send through the dispatcher's table,
      * where `POST /api/v1/hand-back-home` registers it under this name.
@@ -410,6 +422,8 @@ internal object PanelAssistantTransportProtocol {
         screenAccess: JSONObject? = null,
         /** Offer wake clips (section 29), a top-level field an older Panel Assistant drops. */
         wakeClips: Boolean = false,
+        /** The lights offer (a top-level object beside `presence`), sent while Room lights count as presence is on. */
+        lights: JSONObject? = null,
     ): String = JSONObject()
         .put("id", id)
         .put("type", COMMAND_HELLO)
@@ -441,6 +455,7 @@ internal object PanelAssistantTransportProtocol {
         .apply { if (restApiFallback && CAPABILITY_REST_API_OPTIONAL in capabilities) put("rest_api_fallback", 1) }
         .apply { if (bluetooth != null) put("bluetooth", bluetooth) }
         .apply { if (presence != null) put("presence", presence) }
+        .apply { if (lights != null) put("lights", lights) }
         .apply { if (screenAccess != null) put("screen_access", screenAccess) }
         .apply { if (wakeClips) put("wake_clips", 1) }
         .apply { if (notificationAudio && CAPABILITY_NOTIFICATION_RICH in capabilities) put("notification_audio", true) }
@@ -655,7 +670,9 @@ internal object PanelAssistantTransportProtocol {
                 managedProfiles = result.optJSONObject("managed_profiles")?.opt("version") == 1,
                 supportReport = result.optJSONObject(SUPPORT_REPORT)?.opt("version") == SUPPORT_REPORT_VERSION,
                 wakeClips = result.opt("wake_clips") == 1,
-                haCertificateRecovery = haCertificateRecovery),
+                haCertificateRecovery = haCertificateRecovery,
+                lights = result.optJSONObject("lights"),
+                lightsReplied = result.has("lights")),
         )
     }
 

@@ -8,6 +8,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import io.panelassistant.android.MAX_PRESENCE_HA_SOURCES
 import io.panelassistant.android.isPresenceSourceEntityId
+import io.panelassistant.android.MAX_PRESENCE_LIGHT_SOURCES
+import io.panelassistant.android.isLightSourceEntityId
 import io.panelassistant.android.sensors.HaPresenceSourceCatalog
 import io.panelassistant.android.sensors.HaPanelAreaPrerequisite
 import io.panelassistant.android.sensors.HaPanelAreaPrerequisitePhase
@@ -99,6 +101,52 @@ internal fun Route.autoSleepRoutes(
             )
         }
     }
+    get("/auto-sleep/light-sources") {
+        if (!admit(call)) return@get
+        call.respondText(api.lightSourcesJson(), ContentType.Application.Json)
+    }
+    post("/auto-sleep/light-sources/choose") {
+        val obj = receiveJson(call, false) ?: return@post
+        val raw = obj.opt("entity_ids") as? JSONArray
+        val ids = raw?.let { array -> (0 until array.length()).map { array.opt(it) as? String ?: "" } }
+        if (ids == null || ids.size > MAX_PRESENCE_LIGHT_SOURCES || !ids.all(::isLightSourceEntityId)) {
+            return@post call.respondText(
+                "entity_ids must list at most $MAX_PRESENCE_LIGHT_SOURCES light entity ids\n",
+                status = HttpStatusCode.BadRequest,
+            )
+        }
+        when (api.setLightSources(ids)) {
+            HaPresenceSourceUpdate.UPDATED -> call.respondText(
+                """{"ok":true,"mode":"${if (ids.isEmpty()) "area" else "chosen"}"}""",
+                ContentType.Application.Json,
+            )
+            HaPresenceSourceUpdate.COMMIT_FAILED -> call.respondText(
+                "configuration commit failed\n", status = HttpStatusCode.InternalServerError,
+            )
+            HaPresenceSourceUpdate.STALE, HaPresenceSourceUpdate.UNAVAILABLE -> call.respondText(
+                "room lights are unavailable\n", status = HttpStatusCode.Conflict,
+            )
+        }
+    }
+    post("/auto-sleep/light-sources/include") {
+        val obj = receiveJson(call, false) ?: return@post
+        val entityId = obj.opt("entity_id") as? String
+        val included = obj.opt("included")
+        if (entityId == null || !isLightSourceEntityId(entityId) || included !is Boolean) {
+            return@post call.respondText("entity_id (a light) and included are required\n", status = HttpStatusCode.BadRequest)
+        }
+        when (api.setLightIncluded(entityId, included)) {
+            HaPresenceSourceUpdate.UPDATED -> call.respondText(
+                """{"ok":true,"included":$included}""", ContentType.Application.Json,
+            )
+            HaPresenceSourceUpdate.COMMIT_FAILED -> call.respondText(
+                "configuration commit failed\n", status = HttpStatusCode.InternalServerError,
+            )
+            HaPresenceSourceUpdate.STALE, HaPresenceSourceUpdate.UNAVAILABLE -> call.respondText(
+                "that light is not one of this Area's lights\n", status = HttpStatusCode.Conflict,
+            )
+        }
+    }
 }
 
 /** Picker rows grouped client-side by area_name; blank area_name means the sensor has no Area. */
@@ -141,6 +189,18 @@ internal interface AutoSleepHttpApi {
     /** Replaces the owner's chosen sources; an empty list restores automatic Area discovery. */
     fun setPresenceSources(entityIds: List<String>): HaPresenceSourceUpdate = HaPresenceSourceUpdate.UNAVAILABLE
 
+    /**
+     * The room lights that count, why none do, their live state and, when Panel Assistant can list them, every light
+     * the owner may choose. Never fails: an older Panel Assistant is a phase the page explains.
+     */
+    suspend fun lightSourcesJson(): String = roomLightsJson(null, null, emptyMap(), null)
+
+    /** Replaces the owner's chosen lights; an empty list returns to the lights in the panel's Area. */
+    fun setLightSources(entityIds: List<String>): HaPresenceSourceUpdate = HaPresenceSourceUpdate.UNAVAILABLE
+
+    /** Counts or stops counting one of the Area's lights. */
+    fun setLightIncluded(entityId: String, included: Boolean): HaPresenceSourceUpdate = HaPresenceSourceUpdate.UNAVAILABLE
+
     companion object {
         val UNAVAILABLE: AutoSleepHttpApi = object : AutoSleepHttpApi {
             override fun statusJson(): String =
@@ -160,6 +220,50 @@ internal interface AutoSleepHttpApi {
                 HaPresenceSourceUpdate.UNAVAILABLE
         }
     }
+}
+
+/** One light Panel Assistant lists for the owner's picker. */
+internal data class RoomLightPickerRow(val entityId: String, val name: String, val areaName: String)
+
+/**
+ * The Auto-sleep page's lights: [selection] null when no room-light owner runs, [chosen] the owner's chosen ids,
+ * [live] each demanded light's state now, [candidates] null when Panel Assistant could not list lights.
+ */
+internal fun roomLightsJson(
+    selection: io.panelassistant.android.sensors.HaRoomLightSelection?,
+    chosen: List<String>?,
+    live: Map<String, String>,
+    candidates: List<RoomLightPickerRow>?,
+): String {
+    val phase = selection?.phase ?: io.panelassistant.android.sensors.HaRoomLightsPhase.OFF
+    val result = selection?.result
+    val counted = selection?.counted.orEmpty().mapTo(hashSetOf()) { it.entityId }
+    val byId = (selection?.listed.orEmpty().map { RoomLightPickerRow(it.entityId, it.name, it.areaName) } +
+        candidates.orEmpty()).associateBy { it.entityId }
+    return JSONObject()
+        .put("phase", phase.name.lowercase())
+        .put("mode", result?.mode ?: if (chosen.isNullOrEmpty()) "area" else "chosen")
+        .put("area_name", result?.areaName ?: "")
+        .put("lights", JSONArray().apply {
+            selection?.listed.orEmpty().forEach { light ->
+                put(JSONObject().put("entity_id", light.entityId).put("name", light.name)
+                    .put("area_name", light.areaName).put("included", light.entityId in counted)
+                    .put("state", live[light.entityId] ?: if (light.entityId in counted) "unavailable" else "excluded"))
+            }
+        })
+        .put("chosen", JSONArray().apply {
+            chosen.orEmpty().forEach { id ->
+                val row = byId[id]
+                put(JSONObject().put("entity_id", id).put("name", row?.name ?: id)
+                    .put("area_name", row?.areaName.orEmpty()).put("missing", result?.missing?.contains(id) == true))
+            }
+        })
+        .put("missing", JSONArray(result?.missing.orEmpty()))
+        .put("candidates_available", candidates != null)
+        .put("candidates", JSONArray().apply {
+            candidates.orEmpty().forEach { put(JSONObject().put("entity_id", it.entityId).put("name", it.name).put("area_name", it.areaName)) }
+        })
+        .toString()
 }
 
 internal fun autoSleepRequiresHaAdmission(

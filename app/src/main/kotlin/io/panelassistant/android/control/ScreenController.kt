@@ -174,6 +174,8 @@ class ScreenController(
     @Volatile private var lastSelectionReason: String = REASON_UNEXERCISED
     private val stateGeneration = AtomicLong()
     @Volatile private var intendedOffGeneration = 0L
+    /** [PanelEventOrder] when the current screen-off was applied; 0 for an off this process did not apply. */
+    private var intendedOffOrder = 0L
     @Volatile private var observedDarkGeneration = 0L
     private var rendererAsleep = false // guarded by this transition monitor
     @Volatile private var automaticOffGeneration = 0L
@@ -396,6 +398,7 @@ class ScreenController(
         var helperRefusedOff = false
         if (admissionClosed.get() || synchronized(visibleHolds) { visibleHolds.isNotEmpty() } || (automatic && intendedOff)) return SleepOutcome.REFUSED
         intendedOffGeneration = stateGeneration.incrementAndGet()
+        intendedOffOrder = PanelEventOrder.next()
         automaticOffGeneration = if (automatic) intendedOffGeneration else 0L
         observedDarkGeneration = 0L
         brightnessZeroOff = false
@@ -879,6 +882,10 @@ class ScreenController(
 
     /** Token for generation-safe local wake work. Null means there is no deliberate screen-off to wake. */
     fun currentOffGeneration(): Long? = intendedOffGeneration.takeIf { intendedOff && it != 0L }
+
+    /** The current screen-off's generation and [PanelEventOrder], read together; null while there is none. */
+    @Synchronized
+    fun currentDark(): Pair<Long, Long>? = currentOffGeneration()?.let { it to intendedOffOrder }
 
     /** Freeze only a confirmed dark epoch; a later recovery from a visible write can freeze it again. */
     @Synchronized

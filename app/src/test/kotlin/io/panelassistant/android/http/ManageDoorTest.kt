@@ -325,6 +325,7 @@ internal class ManageDoorTest : PanelRuntimeRig() {
             "auto_brightness.reset", "auto_brightness.resume",
             "auto_sleep", "auto_sleep.history", "auto_sleep.prerequisite", "auto_sleep.source",
             "auto_sleep.presence_sources", "auto_sleep.presence_sources.choose",
+            "auto_sleep.light_sources", "auto_sleep.light_sources.choose", "auto_sleep.light_sources.include",
             "voice.pipelines", "voice.microphone", "voice.wake_words", "voice.wake_words.set", "voice.test",
             "voice.diagnostics", "voice.diagnostics.set", "restore", "support_report",
         )

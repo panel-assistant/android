@@ -1,6 +1,9 @@
 package io.panelassistant.android.sensors
 
 import io.panelassistant.android.HaAuthOwner
+import io.panelassistant.android.panelassistant.PanelAssistantLight
+import io.panelassistant.android.panelassistant.PanelAssistantLightsResult
+import io.panelassistant.android.panelassistant.PanelAssistantStated
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.awaitCancellation
@@ -190,6 +193,148 @@ class HaExactEntityStreamOwnerTest {
         assertEquals(PRESENCE, snapshots.last().lastOnActivity?.entityId)
         assertEquals(1L, snapshots.last().lastOnActivity?.sequence)
         assertEquals(1L, snapshots.last().lastOnActivity?.receivedAtMonotonicMs)
+        owner.close()
+    }
+
+    @Test fun `a room light counts an edge only for an off-to-on seen live, never hydration, buffering or unavailable`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val connection = FakeConnection()
+        val hydration = CompletableDeferred<JSONObject?>()
+        val transport = FakeTransport(connection).apply { states[LIGHT] = hydration }
+        val snapshots = mutableListOf<HaRoomLightSnapshot>()
+        val owner = HaExactEntityStreamOwner(
+            scope = this,
+            auth = HaApiSessionProvider { HaApiSession("https://ha.example", "token", owner = OWNER) },
+            transport = transport,
+            workerDispatcher = dispatcher,
+        )
+        owner.bindLights { snapshots += it }
+
+        owner.replaceLightSources(setOf(LIGHT))
+        repeat(2) { runCurrent() }
+        // Frames buffered while hydrating are not seen live.
+        connection.messages.send(HaExactSocketMessage.State(LIGHT, presenceState("off", 2_000L, LIGHT)))
+        connection.messages.send(HaExactSocketMessage.State(LIGHT, presenceState("on", 3_000L, LIGHT)))
+        runCurrent()
+        hydration.complete(presenceState("on", 1_000L, LIGHT))
+        runCurrent()
+        assertTrue(snapshots.last().live)
+        assertEquals(HaPresenceValue.ON, snapshots.last().states[LIGHT])
+        assertEquals(0L, snapshots.last().onEdges)
+
+        connection.messages.send(HaExactSocketMessage.State(LIGHT, presenceState("off", 4_000L, LIGHT)))
+        connection.messages.send(HaExactSocketMessage.State(LIGHT, presenceState("on", 5_000L, LIGHT)))
+        runCurrent()
+        assertEquals(1L, snapshots.last().onEdges)
+
+        connection.messages.send(HaExactSocketMessage.State(LIGHT, presenceState("unavailable", 6_000L, LIGHT)))
+        connection.messages.send(HaExactSocketMessage.State(LIGHT, presenceState("on", 7_000L, LIGHT)))
+        runCurrent()
+        assertEquals(HaPresenceValue.ON, snapshots.last().states[LIGHT])
+        assertEquals("unavailable to on is no edge", 1L, snapshots.last().onEdges)
+        owner.close()
+    }
+
+    @Test fun `a room light re-hydrated on after a dropped socket is no edge`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val first = FakeConnection()
+        val second = FakeConnection()
+        val transport = FakeTransport(first, second).apply {
+            states[LIGHT] = CompletableDeferred(presenceState("off", 1_000L, LIGHT))
+        }
+        val snapshots = mutableListOf<HaRoomLightSnapshot>()
+        val owner = HaExactEntityStreamOwner(
+            scope = this,
+            auth = HaApiSessionProvider { HaApiSession("https://ha.example", "token", owner = OWNER) },
+            transport = transport,
+            workerDispatcher = dispatcher,
+            monotonicMillis = { testScheduler.currentTime },
+            reconnectBaseMs = 10L,
+            reconnectMaxMs = 10L,
+        )
+        owner.bindLights { snapshots += it }
+        owner.replaceLightSources(setOf(LIGHT))
+        repeat(2) { runCurrent() }
+        assertTrue(snapshots.last().live)
+        assertEquals(HaPresenceValue.OFF, snapshots.last().states[LIGHT])
+
+        // The light came on while the socket was down: the next hydration reads it on.
+        transport.states[LIGHT] = CompletableDeferred(presenceState("on", 5_000L, LIGHT))
+        first.messages.close()
+        runCurrent()
+        advanceTimeBy(10L)
+        repeat(3) { runCurrent() }
+
+        assertEquals(2, transport.subscribeCount)
+        assertTrue(snapshots.any { !it.live })
+        assertTrue(snapshots.last().live)
+        assertEquals(HaPresenceValue.ON, snapshots.last().states[LIGHT])
+        assertEquals("a reconnect's hydration is not an edge", 0L, snapshots.last().onEdges)
+        owner.close()
+    }
+
+    @Test fun `room-light selection says why nothing counts and puts exactly the counted lights on the stream`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val transport = FakeTransport(FakeConnection(), FakeConnection(), FakeConnection()).apply {
+            states["light.ceiling"] = CompletableDeferred(presenceState("on", 1_000L, "light.ceiling"))
+        }
+        val owner = HaExactEntityStreamOwner(
+            scope = this,
+            auth = HaApiSessionProvider { HaApiSession("https://ha.example", "token", owner = OWNER) },
+            transport = transport,
+            workerDispatcher = dispatcher,
+        )
+        var requested = false
+        var stated: PanelAssistantStated<PanelAssistantLightsResult> = PanelAssistantStated.Pending
+        var statedChanged: () -> Unit = {}
+        var restated = 0
+        val snapshots = mutableListOf<HaRoomLightSnapshot>()
+        val sources = HaRoomLightSources(
+            streamOwner = owner,
+            requested = { requested },
+            stated = { stated },
+            statedChanges = { listener -> statedChanged = listener; {} },
+            excluded = { area -> if (area == "kitchen") setOf("light.lamp") else emptySet() },
+            onSnapshot = { snapshots += it },
+            onRequestChanged = { restated++ },
+        )
+        fun light(id: String) = PanelAssistantLight(id, id, "Kitchen", true)
+        fun result(mode: String, area: String?, vararg ids: String) =
+            PanelAssistantStated.Held(PanelAssistantLightsResult("0".repeat(32), area, area, mode, ids.map(::light), emptyList(), null))
+
+        assertEquals(HaRoomLightsPhase.OFF, sources.selection().phase)
+        requested = true
+        assertEquals(HaRoomLightsPhase.PENDING, sources.selection().phase)
+        stated = PanelAssistantStated.Unsupported
+        assertEquals(HaRoomLightsPhase.UNSUPPORTED, sources.selection().phase)
+        stated = result("area", null)
+        assertEquals(HaRoomLightsPhase.NO_AREA, sources.selection().phase)
+        stated = result("area", "kitchen", "light.lamp")
+        sources.selection().let {
+            assertEquals(HaRoomLightsPhase.NO_LIGHTS, it.phase)
+            assertEquals(listOf("light.lamp"), it.listed.map(PanelAssistantLight::entityId))
+            assertEquals(setOf("light.lamp"), it.excluded)
+        }
+        stated = result("chosen", null, "light.lamp")
+        assertEquals("chosen lights ignore Area exclusions", listOf("light.lamp"),
+            sources.selection().counted.map(PanelAssistantLight::entityId))
+
+        stated = result("area", "kitchen", "light.ceiling", "light.lamp")
+        assertEquals(HaRoomLightsPhase.COUNTING, sources.selection().phase)
+        statedChanged()
+        repeat(3) { runCurrent() }
+        assertEquals(setOf("light.ceiling"), transport.subscriptions.last())
+        assertEquals(1, restated)
+        assertEquals(mapOf("light.ceiling" to "on"), sources.liveStates())
+
+        // Excluding the last counted light empties the demand: Auto sleep hears no lights at once, before any socket.
+        stated = result("area", "kitchen", "light.lamp")
+        statedChanged()
+        runCurrent()
+        assertEquals(emptySet<String>(), snapshots.last().sourceIds)
+        assertFalse(snapshots.last().live)
+
+        sources.close()
         owner.close()
     }
 
@@ -711,6 +856,7 @@ class HaExactEntityStreamOwnerTest {
         const val ENTITY_B = "sensor.hall_illuminance"
         const val PRESENCE = "binary_sensor.room_motion"
         const val PRESENCE_B = "binary_sensor.hall_motion"
+        const val LIGHT = "light.kitchen_ceiling"
         val OWNER = HaAuthOwner("https://ha.example", "refresh", "client", "")
         fun state(entityId: String, value: String) = JSONObject()
             .put("entity_id", entityId)

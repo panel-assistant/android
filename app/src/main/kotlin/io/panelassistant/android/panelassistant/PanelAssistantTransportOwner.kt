@@ -525,13 +525,16 @@ internal class PanelAssistantTransportOwner(
                         val offer = reporter?.offer()
                         val described = offer?.descriptors.orEmpty()
                         val presenceOffer = requests?.helloOffer()
+                        val lightsOffer = requests?.helloLightsOffer()
                         val (outcome, helloId, offeredReaddProof) = handshake(
                             opened, demand, capabilities, described, offer?.unsupported.orEmpty(), streamClientId, presenceOffer,
-                            setupProof = session.route?.let(readdSetupProof),
+                            setupProof = session.route?.let(readdSetupProof), lightsOffer = lightsOffer,
                         )
                         when (outcome) {
                             is PanelAssistantHelloOutcome.Accepted -> {
-                                val accepted = outcome.session.copy(presenceOffer = presenceOffer, connectedPeer = opened.connectedPeer)
+                                val accepted = outcome.session.copy(
+                                    presenceOffer = presenceOffer, lightsOffer = lightsOffer, connectedPeer = opened.connectedPeer,
+                                )
                                 val documentReady = if (generation.get() == run && filterLoads != null) {
                                     if (CAPABILITY_ENTITY_FILTER in accepted.capabilities) {
                                         prepareFilterDocument(session, accepted) { action -> lifecycleCurrent(run, action) }
@@ -606,7 +609,7 @@ internal class PanelAssistantTransportOwner(
                                     // Keyed like learned records: an access-token refresh keeps the queue, another account or
                                     // Home Assistant deletes it.
                                     wakeClips?.grant(outcome.session.wakeClips, io.panelassistant.android.HaConnectionRoutes.ownerKey(demand.credential))
-                                    requests?.open(outcome.session.token, presenceOffer)
+                                    requests?.open(outcome.session.token, presenceOffer, lightsOffer)
                                     bluetooth?.open(outcome.session.bluetooth)
                                     reporting?.open(
                                         described,
@@ -783,6 +786,7 @@ internal class PanelAssistantTransportOwner(
         voiceStreamClientId: String?,
         presenceOffer: JSONObject? = null,
         setupProof: String? = null,
+        lightsOffer: JSONObject? = null,
     ): Triple<PanelAssistantHelloOutcome, Long, String?> {
         val currentAddresses = try {
             addresses()
@@ -816,6 +820,7 @@ internal class PanelAssistantTransportOwner(
             restApiFallback = offerRestFallback, notificationAudio = notificationAudioOffered,
             readdSetupProof = offeredReaddProof, screenAccess = screenAccessNow(),
             wakeClips = wakeClips?.offered() == true,
+            lights = lightsOffer,
         )
         connection.send(hello())
         val deadline = monotonicMillis() + helloTimeoutMs

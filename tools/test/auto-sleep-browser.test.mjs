@@ -1427,3 +1427,116 @@ function autoSleepHydrationSettings(source) {
     auto_brightness_response_percent: '50',
   };
 }
+
+browserTest('Room lights list the Area’s counted lights with their state and send a Count toggle', async (t) => {
+  const includes = [];
+  let loads = 0;
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const schema = [
+    { key: 'auto_sleep', label: 'Auto-sleep', summary: 'Turn the screen off when nobody is around or after inactivity.', group: 'Behaviour', type: 'BOOL', available: true },
+    { key: 'room_lights_presence', label: 'Room lights count as presence', summary: 'Keep the screen on while a light in this room is on.', group: 'Behaviour', type: 'BOOL', available: true },
+  ];
+  const lights = (lampIncluded) => ({
+    phase: 'counting', mode: 'area', area_name: 'Kitchen', chosen: [], missing: [], candidates_available: true,
+    lights: [
+      { entity_id: 'light.kitchen_ceiling', name: 'Ceiling', area_name: 'Kitchen', included: true, state: 'on' },
+      { entity_id: 'light.kitchen_lamp', name: 'Lamp', area_name: 'Kitchen', included: lampIncluded, state: 'unavailable' },
+    ],
+    candidates: [{ entity_id: 'light.hall', name: 'Hall', area_name: 'Hall' }],
+  });
+  const harness = await startHarness(async (path, request) => {
+    if (path === '/api/v1/config/schema') return json(schema);
+    if (path === '/api/v1/config') return json({ settings: { auto_sleep: 'true', room_lights_presence: 'true' }, ha_expose: {}, ha_auth: { configured: true } });
+    if (path === '/api/v1/apps') return json({ apps: [] });
+    if (path === '/api/v1/radio') return json({ present: false });
+    if (path === '/api/v1/proximity') return json({ present: false });
+    if (path === '/api/v1/auto-sleep/prerequisite') return json({ eligible: true, phase: 'assigned', area_name: 'Kitchen' });
+    if (path === '/api/v1/auto-sleep/light-sources') {
+      loads++;
+      maxInFlight = Math.max(maxInFlight, ++inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      inFlight--;
+      return json(lights(includes.length > 0));
+    }
+    if (path === '/api/v1/auto-sleep/light-sources/include' && request.method === 'POST') {
+      includes.push(JSON.parse(await requestBody(request)));
+      return json({ updated: true });
+    }
+  });
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  const page = await browser.newPage();
+  page.setDefaultTimeout(2_000);
+  t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+  await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
+
+  const box = page.locator('#auto-sleep-lights');
+  await box.getByText('Ceiling · On').waitFor();
+  await box.getByText('Lamp · Not counted').waitFor();
+  assert.match(await box.innerText(), /Counted lights/);
+  assert.equal(await box.getByRole('button', { name: 'Count Ceiling' }).getAttribute('aria-pressed'), 'true');
+
+  await box.getByRole('button', { name: 'Count Lamp' }).click();
+  await box.getByText('Lamp · Unavailable').waitFor();
+  assert.deepEqual(includes, [{ entity_id: 'light.kitchen_lamp', included: true }]);
+  assert.equal(loads, 2, 'a choice reloads the list exactly once');
+  assert.equal(maxInFlight, 1, 'one read at a time');
+});
+
+function roomLightsHarness(lightSources) {
+  const schema = [
+    { key: 'auto_sleep', label: 'Auto-sleep', summary: 'Turn the screen off when nobody is around or after inactivity.', group: 'Behaviour', type: 'BOOL', available: true },
+    { key: 'room_lights_presence', label: 'Room lights count as presence', summary: 'Keep the screen on while a light in this room is on.', group: 'Behaviour', type: 'BOOL', available: true },
+  ];
+  return startHarness(async (path) => {
+    if (path === '/api/v1/config/schema') return json(schema);
+    if (path === '/api/v1/config') return json({ settings: { auto_sleep: 'true', room_lights_presence: 'true' }, ha_expose: {}, ha_auth: { configured: true } });
+    if (path === '/api/v1/apps') return json({ apps: [] });
+    if (path === '/api/v1/radio') return json({ present: false });
+    if (path === '/api/v1/proximity') return json({ present: false });
+    if (path === '/api/v1/auto-sleep/prerequisite') return json({ eligible: true, phase: 'assigned', area_name: 'Kitchen' });
+    if (path === '/api/v1/auto-sleep/light-sources') return json(lightSources());
+  });
+}
+
+async function openRoomLights(t, harness) {
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  const page = await browser.newPage();
+  page.setDefaultTimeout(2_000);
+  t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+  await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
+  return page.locator('#auto-sleep-lights');
+}
+
+browserTest('Room lights follow Panel Assistant and the stream past a pending or unavailable list', async (t) => {
+  let reads = 0;
+  const harness = await roomLightsHarness(() => {
+    reads++;
+    const base = { mode: 'area', area_name: 'Kitchen', chosen: [], missing: [], candidates_available: false, candidates: [] };
+    if (reads === 1) return { ...base, phase: 'pending', lights: [] };
+    const state = reads === 2 ? 'unavailable' : 'on';
+    return { ...base, phase: 'counting', lights: [{ entity_id: 'light.kitchen_ceiling', name: 'Ceiling', area_name: 'Kitchen', included: true, state }] };
+  });
+  const box = await openRoomLights(t, harness);
+  await box.getByText('Waiting for Panel Assistant to list this panel’s lights…').waitFor();
+  await box.getByText('Every counted light is unavailable, so lights add nothing now.').waitFor({ timeout: 5_000 });
+  await box.getByText('Ceiling · On').waitFor({ timeout: 5_000 });
+  const settled = reads;
+  await new Promise((resolve) => setTimeout(resolve, 2_500));
+  assert.equal(reads, settled, 'a settled list owns no timer');
+});
+
+browserTest('Room-light picker groups Areas named like object properties', async (t) => {
+  const harness = await roomLightsHarness(() => ({
+    phase: 'no_lights', mode: 'area', area_name: 'Kitchen', chosen: [], missing: [], lights: [], candidates_available: true,
+    candidates: [
+      { entity_id: 'light.a', name: 'A', area_name: 'constructor' },
+      { entity_id: 'light.b', name: 'B', area_name: 'toString' },
+      { entity_id: 'light.c', name: 'C', area_name: '__proto__' },
+    ],
+  }));
+  const box = await openRoomLights(t, harness);
+  await box.locator('select').waitFor();
+  assert.deepEqual(await box.locator('optgroup').evaluateAll((groups) => groups.map((group) => group.label)), ['constructor', 'toString', '__proto__']);
+  assert.equal(await box.locator('option[value="light.c"]').count(), 1);
+});

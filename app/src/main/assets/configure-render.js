@@ -157,7 +157,7 @@
   };
   var BUILTIN_RENDERER_ONLY_KEYS = { dashboard_idle_return_min: true };
   var HA_CONNECTION_KEYS = { ha_url: true, ha_token: true };
-  var AUTO_SLEEP_KEYS = { presence_mode: true, auto_sleep_touch_delay_seconds: true, auto_sleep: true };
+  var AUTO_SLEEP_KEYS = { presence_mode: true, auto_sleep_touch_delay_seconds: true, auto_sleep: true, room_lights_presence: true };
   var CONFIG_LAYOUT_KEYS = {
     "Identity": "configure-identity", "Behaviour": "configure-behaviour",
     "Auto-sleep": "configure-auto-sleep",
@@ -402,6 +402,8 @@
           card.appendChild(retainedAutoSleepPanel || cfg.autoSleepPanel());
           if (!cfg.autoSleepUsesTouch() && !cfg.autoSleepStatus && !cfg.autoSleepLoading) setTimeout(cfg.loadAutoSleepData, 0);
         }
+        if (g === "Auto-sleep" && f.key === "room_lights_presence" && cfg.values.auto_sleep === "true" &&
+          cfg.values.room_lights_presence === "true") card.appendChild(cfg.roomLightsNode());
         if (g === "Home Assistant connection" && f.key === "ha_url") card.appendChild(cfg.haOAuthRow());
         // With voice off only a mute is reported: the check does not run then, but a muted
         // microphone is worth knowing before turning voice on.

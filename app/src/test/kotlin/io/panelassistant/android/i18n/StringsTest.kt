@@ -170,7 +170,7 @@ class StringsTest {
         // Keys awaiting their translation pass are treated as reviewed here, so this proves the promotion
         // rule rather than the current translation backlog.
         val pendingSettingsKeys = REST_API_PENDING_TRANSLATION +
-            listOf("label", "summary", "help").flatMap { listOf("settings.gesture_overrides.$it", "settings.voice_wake_clips_until.$it") }
+            listOf("label", "summary", "help").flatMap { listOf("settings.gesture_overrides.$it", "settings.voice_wake_clips_until.$it", "settings.room_lights_presence.$it") }
         val promotedJson = pendingSettingsKeys.fold(File("src/main/assets/i18n/de.json").readText()) { json, key ->
             Regex("(\"" + Regex.escape(key) + "\": \\{[^}]*\"state\": )\"english-fallback\"")
                 .replace(json) { it.groupValues[1] + "\"machine-cross-checked\"" }

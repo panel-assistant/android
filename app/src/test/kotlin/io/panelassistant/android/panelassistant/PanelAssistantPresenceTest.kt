@@ -281,6 +281,63 @@ class PanelAssistantPresenceTest {
         owner.close()
     }
 
+    @Test fun `lights are restated on their own command, never inside presence, and answered on their own channel`() = runTest {
+        val presence = JSONObject().put("area", "Hall").put("sources", JSONArray()).put("version", 1).put("held", JSONObject.NULL)
+        var lights: JSONObject? = JSONObject().put("area", "Hall").put("sources", JSONArray()).put("version", 1).put("held", JSONObject.NULL)
+        val presenceAnswers = mutableListOf<String?>()
+        val lightsAnswers = mutableListOf<String?>()
+        val requests = PanelAssistantSessionRequests(
+            offer = { presence },
+            lightsOffer = { lights },
+            onLightsRestated = { _, offered, code -> lightsAnswers += offered?.getJSONArray("sources")?.optString(0) ?: code },
+        ) { _, offered, _ -> presenceAnswers += offered?.optString("area") }
+        val connection = FakeConnection()
+        val owner = owner(connection, requests)
+        owner.replaceDemand(DEMAND)
+        runCurrent()
+        val hello = connection.sent.map(::JSONObject).first { it.getString("type") == "panel_assistant/hello" }
+        assertEquals("Hall", hello.getJSONObject("lights").getString("area"))
+
+        lights = JSONObject(lights.toString()).put("sources", JSONArray().put("light.desk"))
+        requests.restate()
+        runCurrent()
+        val sent = connection.sent.map(::JSONObject)
+        assertTrue("presence is unchanged", sent.none { it.getString("type") == "panel_assistant/presence" })
+        val restated = sent.single { it.getString("type") == "panel_assistant/lights" }
+        assertEquals("light.desk", restated.getJSONObject("lights").getJSONArray("sources").getString(0))
+        assertFalse(restated.has("presence"))
+        assertEquals(listOf<String?>("light.desk"), lightsAnswers)
+        assertTrue(presenceAnswers.isEmpty())
+        owner.close()
+    }
+
+    @Test fun `switching lights off and on again before the stop is answered leaves the request stated, queued or in flight`() = runTest {
+        for (inFlight in listOf(false, true)) {
+            val offer = JSONObject().put("area", "Hall").put("sources", JSONArray()).put("version", 1).put("held", JSONObject.NULL)
+            var lights: JSONObject? = offer
+            val requests = PanelAssistantSessionRequests(offer = { null }, lightsOffer = { lights })
+            val connection = FakeConnection()
+            val owner = owner(connection, requests)
+            owner.replaceDemand(DEMAND)
+            runCurrent()
+
+            connection.holdLights = inFlight
+            lights = null
+            requests.restate()
+            if (inFlight) runCurrent()
+            lights = offer
+            requests.restate()
+            runCurrent()
+            connection.answerLights()
+            runCurrent()
+
+            val last = connection.sent.map(::JSONObject).last { it.getString("type") == "panel_assistant/lights" }
+            assertFalse("inFlight=$inFlight: the last word is the offer, not the stop", last.isNull("lights"))
+            assertEquals("Hall", last.getJSONObject("lights").getString("area"))
+            owner.close()
+        }
+    }
+
     // -- through the callers ------------------------------------------------------------------------------------
 
     @Test fun `a presence update push is applied through the management session and the service's dispatch`() {
@@ -467,6 +524,16 @@ class PanelAssistantPresenceTest {
     ) : PanelAssistantTransportConnection {
         val inbound = Channel<String>(Channel.UNLIMITED)
         val sent = mutableListOf<String>()
+        /** While set, lights restatements wait unanswered until [answerLights]. */
+        var holdLights = false
+        private val heldLights = mutableListOf<Long>()
+
+        fun answerLights() {
+            heldLights.forEach { id ->
+                inbound.trySend(JSONObject().put("id", id).put("type", "result").put("success", true).put("result", JSONObject()).toString())
+            }
+            heldLights.clear()
+        }
 
         override suspend fun send(text: String) {
             sent += text
@@ -487,6 +554,7 @@ class PanelAssistantPresenceTest {
                     JSONObject().put("id", id).put("type", "result").put("success", false)
                         .put("error", JSONObject().put("code", refusePresence).put("message", "x")).toString(),
                 ) else ok(JSONObject())
+                "panel_assistant/lights" -> if (holdLights) heldLights += id else ok(JSONObject())
                 "ping" -> inbound.trySend(JSONObject().put("id", id).put("type", "pong").toString())
             }
         }

@@ -219,6 +219,13 @@ internal fun Config.commitPanelAssistantPresence(value: String): Boolean = synch
     if (panelAssistantPresenceRecord() == value) return@synchronized true
     durableCommit { putString(io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.PREF, value) }
 }
+/** The last lights result Panel Assistant stated, with its request and account ([io.panelassistant.android.panelassistant.PanelAssistantLightsStore]). */
+internal fun Config.panelAssistantLightsRecord(): String =
+    prefs.getString(io.panelassistant.android.panelassistant.PanelAssistantLightsStore.PREF, "").orEmpty()
+internal fun Config.commitPanelAssistantLights(value: String): Boolean = synchronized(CONFIG_LOCK) {
+    if (panelAssistantLightsRecord() == value) return@synchronized true
+    durableCommit { putString(io.panelassistant.android.panelassistant.PanelAssistantLightsStore.PREF, value) }
+}
 internal fun Config.haRouteEpoch(): Long = prefs.getLong(HaConnectionRoutes.EPOCH_KEY, 0L)
 internal fun Config.commitHaConnectionRecord(
     expected: HaConnectionRoute,
@@ -318,6 +325,7 @@ internal fun Config.forgetHaRoutes(editor: SharedPreferences.Editor) {
     // Facts Panel Assistant stated belong to the account that learned them.
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.PREF)
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.PREF)
+    editor.remove(io.panelassistant.android.panelassistant.PanelAssistantLightsStore.PREF)
     // The owner's REST policy stays on the panel.
     forgetRestApiFallback(editor)
     // A shared-settings revision belongs to the Home Assistant that sent it (section 25.1).

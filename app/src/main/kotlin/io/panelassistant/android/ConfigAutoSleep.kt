@@ -9,12 +9,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 // Auto-sleep: the opt-in flag, its touch delay, compare-and-set writes and the per-area source
-// exclusions.
+// exclusions (presence sensors and counted lights share one exclusion memory).
 
 /** Opt-in activity policy. Physical screen light state and explicit manual screen commands remain
  * separate authorities; this flag only admits the automatic policy runtime. */
 val Config.autoSleep: Boolean get() = boolPref("auto_sleep")
 val Config.autoSleepTouchDelaySeconds: Int get() = intPrefInRange("auto_sleep_touch_delay_seconds")
+/** Lights that are on count as someone being there; takes effect only while [autoSleep] is on. */
+val Config.roomLightsPresence: Boolean get() = boolPref(ROOM_LIGHTS_PRESENCE_KEY)
+internal const val ROOM_LIGHTS_PRESENCE_KEY = "room_lights_presence"
 internal val Config.autoSleepGeneration: Long get() = synchronized(CONFIG_LOCK) {
     prefs.getLong(AUTO_SLEEP_GENERATION_PREF, 0L)
 }
@@ -160,7 +163,7 @@ private fun normalizeAutoSleepAreaId(raw: String): String = raw.trim().lowercase
     .takeIf { it.length <= 255 && it.matches(Regex("[a-z0-9_-]+")) }.orEmpty()
 
 private fun normalizeAutoSleepEntityId(raw: String): String = raw.trim().lowercase(Locale.ROOT)
-    .takeIf { it.length <= 255 && it.matches(Regex("binary_sensor\\.[a-z0-9_]+")) }.orEmpty()
+    .takeIf { it.length <= 255 && it.matches(Regex("(binary_sensor|light)\\.[a-z0-9_]+")) }.orEmpty()
 
 private const val AUTO_SLEEP_EXCLUSIONS_PREF = "auto_sleep_source_exclusions_v1"
 private const val MAX_AUTO_SLEEP_EXCLUSIONS_BYTES = 256 * 1024
