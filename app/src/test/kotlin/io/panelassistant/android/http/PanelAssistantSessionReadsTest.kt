@@ -6,6 +6,7 @@ import io.panelassistant.android.panelassistant.PanelAssistantSession
 import io.panelassistant.android.panelassistant.PanelAssistantSessionEvent
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.sensors.HaApiSessionProvider
+import io.panelassistant.android.util.InstallProgress
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.server.testing.testApplication
@@ -17,6 +18,7 @@ import kotlinx.coroutines.delay
 import org.json.JSONObject
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -73,8 +75,37 @@ class PanelAssistantSessionReadsTest {
                     assertEquals("applied", install.optString("outcome"), install.toString())
                     val progress = install.getJSONObject("result")
                     assertTrue(progress.has("running") && progress.has("component"), progress.toString())
+                    assertEquals(false, progress.opt("restore_interrupted"), progress.toString())
                     // Panel Assistant bounds this body as HTTP does, at 1,024 bytes.
                     assertTrue(progress.toString().toByteArray().size <= 1024, progress.toString())
+
+                    val journalDirectory = fixture.directory.resolve("restore-journal").apply { check(mkdir()) }
+                    val journal = RestoreJournal { journalDirectory }
+                    try {
+                        val unavailableDirectory = fixture.directory.resolve("not-a-directory").apply { writeText("") }
+                        assertFalse(RestoreJournal { unavailableDirectory }.reportInterrupted())
+                        val unavailable = read("r6", "install.status")
+                        assertEquals("applied", unavailable.optString("outcome"), unavailable.toString())
+                        assertTrue(unavailable.getJSONObject("result").opt("restore_interrupted") === JSONObject.NULL)
+
+                        assertFalse(journal.reportInterrupted())
+                        val recovered = read("r7", "install.status").getJSONObject("result")
+                        assertEquals(false, recovered.opt("restore_interrupted"), recovered.toString())
+
+                        journal.begin()
+                        journal.configSaved()
+                        // An existing marker whose stage cannot be read still proves an interruption.
+                        val marker = journalDirectory.listFiles()!!.single()
+                        check(marker.delete() && marker.mkdir())
+                        assertTrue(journal.reportInterrupted())
+                        val interrupted = read("r8", "install.status")
+                        assertEquals("applied", interrupted.optString("outcome"), interrupted.toString())
+                        val interruptedProgress = interrupted.getJSONObject("result")
+                        assertEquals(true, interruptedProgress.opt("restore_interrupted"), interruptedProgress.toString())
+                    } finally {
+                        journal.end()
+                        InstallProgress.finish(requireNotNull(InstallProgress.start("Restore")), "test cleanup", clearsInterruptedRestore = true)
+                    }
 
                     val diag = read("r3", "diag")
                     assertEquals("applied", diag.optString("outcome"), diag.toString())

@@ -1,8 +1,10 @@
 package io.panelassistant.android.http
 
 import com.sun.net.httpserver.HttpServer
+import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.server.routing.routing
@@ -231,6 +233,76 @@ class ControlPlaneSessionTest {
         InstallProgress.start("probe")!!.also { InstallProgress.finish(it, "released") }
     }
 
+    @Test fun aSessionBackupKeepsTheInterruptedRestoreReported() {
+        val panel = fixture()
+        val journal = RestoreJournal { panel.directory }
+        journal.begin()
+        journal.configSaved()
+        assertTrue(journal.reportInterrupted())
+        try {
+            val reply = request(
+                "backup",
+                JSONObject().put("passphrase", "pass phrase").put("include_companion", "false").put("blob_token", "upload-token-00001"),
+            )!!
+            assertEquals("applied", reply.outcome)
+            assertArrayEquals(BACKUP, received.getValue("upload-token-00001"))
+            testApplication {
+                application { panel.mount(this) }
+                val status = JSONObject(client.get("/api/v1/install/status").bodyAsText())
+                assertFalse(status.getBoolean("running"))
+                assertEquals("Backup", status.getString("component"))
+                assertTrue(status.toString(), status.optBoolean("restore_interrupted"))
+            }
+            assertTrue(journal.reportInterrupted())
+            val restoredStatus = JSONObject(InstallProgress.json())
+            assertEquals("partial", restoredStatus.getJSONObject("result").getString("status"))
+            assertTrue(restoredStatus.getJSONObject("result").optBoolean("interrupted"))
+        } finally {
+            journal.end()
+            InstallProgress.finish(requireNotNull(InstallProgress.start("Restore")), "test cleanup", clearsInterruptedRestore = true)
+        }
+    }
+
+    @Test fun anAutomaticSessionBackupWaitsForAnInterruptedRestoreToBeCompleted() {
+        val directory = fixture().directory
+        val journal = RestoreJournal { directory }
+        var captures = 0
+        streamable = {
+            captures++
+            PanelBackupBuilder.Streamable("a".repeat(64), false) { out -> out.use { it.write(BACKUP) } }
+        }
+        val args = JSONObject().put("allow_plaintext", "1").put("include_companion", "false")
+            .put("blob_token", "upload-token-00001")
+        try {
+            val unavailableDirectory = directory.resolve("not-a-directory").apply { writeText("") }
+            assertFalse(RestoreJournal { unavailableDirectory }.reportInterrupted())
+            val unavailable = request("backup.automatic", args)
+            assertEquals("refused", unavailable?.outcome)
+            assertEquals("restore-custody-unavailable", unavailable?.body?.optString("error"))
+            assertEquals(0, captures)
+            assertTrue(requests.isEmpty())
+
+            journal.begin()
+            journal.configSaved()
+            assertTrue(journal.reportInterrupted())
+            val refused = request("backup.automatic", args)
+            assertEquals("refused", refused?.outcome)
+            assertEquals("restore-interrupted", refused?.body?.optString("error"))
+            assertEquals(0, captures)
+            assertTrue(requests.isEmpty())
+
+            journal.end()
+            InstallProgress.finish(requireNotNull(InstallProgress.start("Restore")), "completed", clearsInterruptedRestore = true)
+            val accepted = request("backup.automatic", args)
+            assertEquals("applied", accepted?.outcome)
+            assertEquals(1, captures)
+            assertArrayEquals(BACKUP, received.getValue("upload-token-00001"))
+        } finally {
+            journal.end()
+            InstallProgress.finish(requireNotNull(InstallProgress.start("Restore")), "test cleanup", clearsInterruptedRestore = true)
+        }
+    }
+
     @Test fun panelAssistantsBackupIsStreamedFromMemoryWithNoStagingFileAndNoSpaceReservation() {
         val fixture = fixture()
         val cache = fixture.directory
@@ -241,7 +313,8 @@ class ControlPlaneSessionTest {
             wakeWordCatalog,
             calibrations = object : io.panelassistant.android.persistence.ProximityCalibrationCustody {
                 override fun export() = emptyList<io.panelassistant.android.dashboard.EntityCatalogStore.ProximityModelRow>()
-                override fun restore(rows: List<io.panelassistant.android.dashboard.EntityCatalogStore.ProximityModelRow>) = 0
+                override fun restore(rows: List<io.panelassistant.android.dashboard.EntityCatalogStore.ProximityModelRow>): Nothing =
+                    error("Session backup must not restore calibration")
             },
             exportState = { rows },
             cacheDir = cacheDir,

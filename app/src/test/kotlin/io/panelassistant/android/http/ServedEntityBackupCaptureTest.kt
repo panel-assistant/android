@@ -81,7 +81,8 @@ class ServedEntityBackupCaptureTest {
                 null,
                 calibrations = object : ProximityCalibrationCustody {
                     override fun export() = emptyList<EntityCatalogStore.ProximityModelRow>()
-                    override fun restore(rows: List<EntityCatalogStore.ProximityModelRow>) = 0
+                    override fun restore(rows: List<EntityCatalogStore.ProximityModelRow>): Nothing =
+                        error("Backup capture must not restore calibration")
                 },
                 exportState = { emptyList() },
             ) { spec, live -> effectiveSettingValue(config, spec, live) }
