@@ -164,7 +164,17 @@ internal class PanelCommandDispatcher(
     )
     private val zigbeeActuation = ZigbeeActuationCoordinators.forController(zigbee)
     private val zigbeeLease = zigbeeActuation.activate()
-    private val zigbeeWorker = LatestDispatcher.singleSlot<Boolean>("zigbee-state", ::reconcileZigbeeDesired)
+    /** Orders every write of the router setting with the admission derived from it (switch, join, boot). */
+    private val zigbeeIntentLock = Any()
+    private val zigbeeWorker = LatestDispatcher.singleSlot<ZigbeeWant>(
+        "zigbee-state", ::reconcileZigbeeDesired, coalesce = ZigbeeWant::then,
+    )
+
+    /** The router's desired state, and whether this run carries the owner's explicit Request join. */
+    private data class ZigbeeWant(val on: Boolean, val join: Boolean = false) {
+        // A join stays with the pending run through a later boot or switch ON; an OFF cancels it.
+        fun then(next: ZigbeeWant) = ZigbeeWant(next.on, next.on && (next.join || join))
+    }
 
     init {
         // A Zigbee gateway first seen live by a local pass gets the boot reconcile a connect once gave it.
@@ -613,17 +623,25 @@ internal class PanelCommandDispatcher(
     // on a background thread (polling for the slow ON) so HA ends up correct without stalling the command worker.
     override fun handleZigbee(on: Boolean) {
         if (on) onZigbeeExplicitRetry()
-        config.setZigbeeRouterEnabled(on) // persist desired state so it survives a reboot (boot-restore)
-        admitZigbee(on)
+        synchronized(zigbeeIntentLock) {
+            config.setZigbeeRouterEnabled(on) // persist desired state so it survives a reboot (boot-restore)
+            admitZigbee(ZigbeeWant(on))
+        }
     }
 
     /** User-initiated join retry from the local HTML UI. The persisted switch must already be ON;
      *  this reasserts Repeater mode through the same serialized actuator without spawning another guard. */
     fun requestZigbeeJoin(): Boolean {
-        if (!lifecycle.isOpen() || !config.zigbeeRouterConfigured || !config.zigbeeRouterEnabled) return false
+        if (!lifecycle.isOpen() || !zigbeeRouterOn()) return false
         onZigbeeExplicitRetry()
-        return admitZigbee(true) != LatestDispatcher.Admission.CLOSED
+        // An OFF persisted since the check above was admitted after it: the join must not replace it.
+        return synchronized(zigbeeIntentLock) {
+            zigbeeRouterOn() &&
+                admitZigbee(ZigbeeWant(on = true, join = true)) != LatestDispatcher.Admission.CLOSED
+        }
     }
+
+    private fun zigbeeRouterOn() = config.zigbeeRouterConfigured && config.zigbeeRouterEnabled
 
     // Boot/connect RECONCILE for the Zigbee router. Vendor firmware boot-starts the NSPanel Pro gateway
     // independently of us (and on 120P/3.7.1 the vendor guard CPU-spins), so we drive it to the user's
@@ -632,14 +650,17 @@ internal class PanelCommandDispatcher(
     // been CONFIGURED — we never disable a stock vendor gateway by our default. Slow lifecycle off-thread.
     fun reconcileZigbeeBoot() {
         if (!core.capabilityShape.current().live.zigbee || !config.zigbeeRouterConfigured) return
-        val want = config.zigbeeRouterEnabled
         val running = zigbee.running() ?: return // An unreadable gateway is never proof of OFF.
-        if (want == running) return // already in the desired state
-        admitZigbee(want)
+        // Read the intent after the slow read, beside its writers, so a stale snapshot never queues.
+        synchronized(zigbeeIntentLock) {
+            val want = config.zigbeeRouterEnabled
+            if (want == running) return // already in the desired state
+            admitZigbee(ZigbeeWant(want))
+        }
     }
 
-    private fun admitZigbee(desired: Boolean): LatestDispatcher.Admission {
-        val admission = zigbeeWorker.submit(desired)
+    private fun admitZigbee(want: ZigbeeWant): LatestDispatcher.Admission {
+        val admission = zigbeeWorker.submit(want)
         when (admission) {
             LatestDispatcher.Admission.COALESCED ->
                 FeatureCosts.registry.recordCoalesced(FeatureCostOperation.ZIGBEE_RECONCILE)
@@ -652,12 +673,14 @@ internal class PanelCommandDispatcher(
         return admission
     }
 
-    private fun reconcileZigbeeDesired(desired: Boolean) {
+    private fun reconcileZigbeeDesired(want: ZigbeeWant) {
+        val desired = want.on
         FeatureCosts.registry.setBacklog(FeatureCostOperation.ZIGBEE_RECONCILE, 0)
         val cost = FeatureCosts.registry.span(FeatureCostOperation.ZIGBEE_RECONCILE).work(units = 1)
         try {
             val execution = zigbeeActuation.executeIfCurrent(zigbeeLease) {
-                val reconciled = zigbee.reconcile(desired)
+                // Containment persists OFF without queueing it, so a join that waited past it never searches.
+                val reconciled = zigbee.reconcile(desired, requestJoin = want.join && config.zigbeeRouterEnabled)
                 if (desired && reconciled) for (i in 0 until 18) {
                     // A newer runtime generation or command is already authoritative. Stop waiting and
                     // release the shared actuator so its latest desired state can run after this one.

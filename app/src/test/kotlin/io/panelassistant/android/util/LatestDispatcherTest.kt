@@ -43,6 +43,27 @@ class LatestDispatcherTest {
         assertEquals(LatestDispatcher.Admission.CLOSED, d.submit(4))
     }
 
+    @Test fun singleSlotCoalescesTheReplacedPendingValueButNeverTheRunningOne() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        val consumed = mutableListOf<Int>()
+        val d = LatestDispatcher.singleSlot<Int>("t", { v ->
+            synchronized(consumed) { consumed += v }
+            if (v == 1) { started.countDown(); release.await(2, TimeUnit.SECONDS) } else finished.countDown()
+        }, coalesce = { replaced, next -> replaced + next })
+        try {
+            assertEquals(LatestDispatcher.Admission.ACCEPTED, d.submit(1))
+            assertTrue(started.await(2, TimeUnit.SECONDS))
+            // 1 is running, so 10 is pending alone; 100 then merges with it, never with the running 1.
+            assertEquals(LatestDispatcher.Admission.ACCEPTED, d.submit(10))
+            assertEquals(LatestDispatcher.Admission.COALESCED, d.submit(100))
+            release.countDown()
+            assertTrue(finished.await(2, TimeUnit.SECONDS))
+            assertEquals(listOf(1, 110), synchronized(consumed) { consumed.toList() })
+        } finally { d.close() }
+    }
+
     @Test fun singleSlotFloodDiscardsReplacedValuesOutsideConsume() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
