@@ -1085,6 +1085,8 @@ int adb_recovery_ensure(void) {
  * Android uses cgroup v2, or the memory hierarchy on older releases. Unknown layouts
  * refuse startup rather than advertising a guardian that will die with adbd. */
 typedef struct { char unified[256], memory[256]; } recovery_cgroups;
+/* -1: unreadable or malformed; -2: a service domain in an unknown hierarchy; -3: neither
+ * a unified nor a memory hierarchy. */
 static int custody_groups(const char *path, recovery_cgroups *groups) {
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return -1;
@@ -1121,16 +1123,19 @@ static int custody_groups(const char *path, recovery_cgroups *groups) {
         }
         /* Older init may kill through cpuacct (/acct) instead of memcg. Do not
          * accept a service domain in a hierarchy whose root we cannot establish. */
-        if (!target && (strstr(group, "/uid_") || strstr(group, "/pid_"))) goto done;
+        if (!target && (strstr(group, "/uid_") || strstr(group, "/pid_"))) { result = -2; goto done; }
         if (target) {
             if (*target || strlen(group) >= sizeof groups->unified) goto done;
             strcpy(target, group);
         }
     }
-    if (*groups->unified || *groups->memory) result = 0;
+    result = *groups->unified || *groups->memory ? 0 : -3;
  done: close(fd); return result;
 }
 static int custody_android_group(const char *path, int memory) {
+    /* /dev/memcg/apps is only the parent of init's per-app groups; init never kills it.
+     * Magisk's daemon joins it on purpose, so every su child it forks starts there. */
+    if (memory && !strcmp(path, "/apps")) return 1;
     if (memory && !strncmp(path, "/apps/", 6)) path += 5;
     if (strncmp(path, "/uid_", 5)) return 0;
     path += 5;
@@ -1175,21 +1180,52 @@ static int custody_root(const char *path, long magic) {
     if (fd >= 0) close(fd);
     close(directory); return result;
 }
+/* Why recovery custody is unavailable: one fixed code per refusal site, so STATUS and the
+ * app's diagnostics can say which check refused (stderr is /dev/null on a panel). */
+static const char *unavailable_reason = "starting";
+/* The lifecycle forks its socket worker without exec, so a code (a string literal) has the same
+ * address in both; a shared slot lets a later retry's code reach the running worker without
+ * replacing it and dropping its clients. Without the slot the worker keeps the code it forked with. */
+static _Atomic(const char *) *shared_reason;
+static void share_reason(void) {
+    if (shared_reason) return;
+    void *slot = mmap(NULL, sizeof *shared_reason, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if (slot == MAP_FAILED) return;
+    shared_reason = slot;
+    atomic_store(shared_reason, unavailable_reason);
+}
+static void set_reason(const char *code) {
+    share_reason();
+    unavailable_reason = code;
+    if (shared_reason) atomic_store(shared_reason, code);
+}
+static int refuse(const char *code) { set_reason(code); return -1; }
+const char *adb_recovery_unavailable_reason(void) {
+    return shared_reason ? atomic_load(shared_reason) : unavailable_reason;
+}
+static int custody_groups_refused(int result) {
+    return refuse(result == -2 ? "cgroup_unknown_domain" : result == -3 ? "cgroup_absent" : "cgroup_unreadable");
+}
 static int recovery_custody(void) {
     recovery_cgroups before, init, after;
-    if (custody_groups("/proc/self/cgroup", &before) || custody_groups("/proc/1/cgroup", &init)) return -1;
+    int read = custody_groups("/proc/self/cgroup", &before);
+    if (!read) read = custody_groups("/proc/1/cgroup", &init);
+    if (read) return custody_groups_refused(read);
     if (*before.unified && strcmp(before.unified, "/")) {
-        if (strcmp(init.unified, "/") || !custody_android_group(before.unified, 0) ||
-            custody_root("/sys/fs/cgroup", 0x63677270)) return -1;
+        if (strcmp(init.unified, "/")) return refuse("init_unified_not_root");
+        if (!custody_android_group(before.unified, 0)) return refuse("unified_group_foreign");
+        if (custody_root("/sys/fs/cgroup", 0x63677270)) return refuse("unified_root_refused");
     }
     if (*before.memory && strcmp(before.memory, "/")) {
-        if (strcmp(init.memory, "/") || !custody_android_group(before.memory, 1) ||
-            custody_root("/dev/memcg", 0x27e0eb)) return -1;
+        if (strcmp(init.memory, "/")) return refuse("init_memory_not_root");
+        if (!custody_android_group(before.memory, 1)) return refuse("memory_group_foreign");
+        if (custody_root("/dev/memcg", 0x27e0eb)) return refuse("memory_root_refused");
     }
-    if (custody_groups("/proc/self/cgroup", &after)) return -1;
-    if ((*before.unified && strcmp(after.unified, "/")) || (*before.memory && strcmp(after.memory, "/"))) return -1;
+    if ((read = custody_groups("/proc/self/cgroup", &after))) return custody_groups_refused(read);
+    if ((*before.unified && strcmp(after.unified, "/")) || (*before.memory && strcmp(after.memory, "/")))
+        return refuse("cgroup_move_ineffective");
     /* Session separation also removes init's service process-group kill target. */
-    return getsid(0) == getpid() || setsid() >= 0 ? 0 : -1;
+    return getsid(0) == getpid() || setsid() >= 0 ? 0 : refuse("session_refused");
 }
 
 static int server = -1, owner_channel = -1, worker_channel = -1;
@@ -1218,39 +1254,47 @@ static int acquire_custody_lock(int directory) {
     return 0;
 }
 static int owner_init(int standalone) {
-    if (geteuid() || recovery_custody()) return 1;
+    if (geteuid()) { refuse("not_root"); return 1; }
+    if (recovery_custody()) return 1;
     signal(SIGPIPE, SIG_IGN);
     struct sockaddr_un address = { .sun_family = AF_UNIX };
     size_t socket_length = strlen(ADB_RECOVERY_SOCKET);
-    if (socket_length + 1 > sizeof address.sun_path) return 1;
+    if (socket_length + 1 > sizeof address.sun_path) { refuse("socket_failed"); return 1; }
     server = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     memcpy(address.sun_path + 1, ADB_RECOVERY_SOCKET, socket_length);
     socklen_t address_length = offsetof(struct sockaddr_un, sun_path) + 1 + socket_length;
-    if (server < 0) return 1;
-    if (!standalone && mkdir(ADB_RECOVERY_DIRECTORY, 0700) && errno != EEXIST) { close(server); return 1; }
+    if (server < 0) { refuse("socket_failed"); return 1; }
+    if (!standalone && mkdir(ADB_RECOVERY_DIRECTORY, 0700) && errno != EEXIST) { refuse("directory_unavailable"); close(server); return 1; }
     int directory = replacement_directory();
-    if (directory < 0 || (standalone && !ensure_startup_current(directory))) { if (directory >= 0) close(directory); close(server); return 1; }
+    if (directory < 0 || (standalone && !ensure_startup_current(directory))) {
+        refuse(directory < 0 ? "directory_refused" : "startup_stale");
+        if (directory >= 0) close(directory);
+        close(server); return 1;
+    }
     struct stat retiring;
     int pending = retiring_inode(directory, &retiring, NULL);
-    if (pending < 0) { close(directory); close(server); return 1; }
+    if (pending < 0) { refuse("retiring_unreadable"); close(directory); close(server); return 1; }
     if (pending) {
         /* A previous launcher may have died before signalling its owner, or while its
          * guardian drained. Resume either case before even trying an uncontended bind. */
         (void)replace_incumbent(&address, address_length, directory);
         pending = retiring_inode(directory, &retiring, NULL);
         if (pending < 0 || (pending && drain_retiring_inode(directory, &retiring))) {
+            refuse(pending < 0 ? "retiring_unreadable" : "retiring_undrained");
             close(directory); close(server); return 1;
         }
     }
     if (bind(server, (struct sockaddr *)&address, address_length)) {
-        if (errno != EADDRINUSE) { close(directory); close(server); return 1; }
+        if (errno != EADDRINUSE) { refuse("bind_failed"); close(directory); close(server); return 1; }
         int replaced = replace_incumbent(&address, address_length, directory);
         if (replaced || bind(server, (struct sockaddr *)&address, address_length)) {
+            refuse(replaced == 1 ? "incumbent_current" : replaced ? "incumbent_refused" : "bind_failed");
             close(directory); close(server); return replaced == 1 ? 2 : 1;
         }
     }
     /* Every launcher, including a currently free bind, retains custody through publication. */
     if ((!standalone && acquire_custody_lock(directory)) || listen(server, 8)) {
+        refuse(custody_lock < 0 && !standalone ? (errno == EBUSY ? "custody_lock_held" : "custody_lock_refused") : "listen_failed");
         if (custody_lock >= 0) close(custody_lock);
         custody_lock = -1; close(directory); close(server); return -2;
     }
@@ -1258,11 +1302,12 @@ static int owner_init(int standalone) {
     /* A retried init reuses a mapping left by a failed guardian start rather than leak it. */
     if (!lease || lease == MAP_FAILED)
         lease = mmap(NULL, sizeof *lease, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-    if (lease == MAP_FAILED) { close(custody_lock); custody_lock = -1; close(server); return 1; }
+    if (lease == MAP_FAILED) { refuse("lease_map_failed"); close(custody_lock); custody_lock = -1; close(server); return 1; }
     memset(lease, 0, sizeof *lease);
     recovery_log_identity();
     guardian = start_guardian(server);
-    if (guardian < 0) { close(custody_lock); custody_lock = -1; close(server); return 1; }
+    if (guardian < 0) { refuse("guardian_failed"); close(custody_lock); custody_lock = -1; close(server); return 1; }
+    set_reason("none");
     return 0;
 }
 
@@ -1427,7 +1472,15 @@ void cmd_adb_recovery(conn_ctx *ctx, const char *args) {
     if (!ctx->request || ctx->request_terminator != '\n' ||
         !valid_header(ctx->request, ctx->request_len) || ctx->body_prefix_len > sizeof request.prefix ||
         (ctx->body_prefix_len && !ctx->body_prefix)) return;
-    if (worker_channel < 0) goto refused;
+    if (worker_channel < 0) {
+        /* No owner in this lifecycle: say which check refused it, on STATUS only. */
+        if (ctx->request_len == 6 && !memcmp(ctx->request, "STATUS", 6)) {
+            char reply[64];
+            int n = snprintf(reply, sizeof reply, "UNAVAILABLE %s\n", adb_recovery_unavailable_reason());
+            if (n > 0 && (size_t)n < sizeof reply) { (void)write_all(ctx->fd, reply, (size_t)n); return; }
+        }
+        goto refused;
+    }
     request.operation = recovery_operation(ctx->request, ctx->request_len);
     request.header_len = (uint32_t)ctx->request_len;
     request.prefix_len = (uint32_t)ctx->body_prefix_len;
@@ -1482,7 +1535,8 @@ static int owner_channel_open(void) {
     return 0;
 }
 int adb_recovery_owner_init(void) {
-    if (owner_channel_open()) return -1;
+    share_reason(); /* before the first worker forks, whichever way init returns */
+    if (owner_channel_open()) { refuse("channel_failed"); return -1; }
     int initialized = owner_init(0);
     if (initialized) {
         close(owner_channel); close(worker_channel); server = owner_channel = worker_channel = -1;

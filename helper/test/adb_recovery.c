@@ -24,6 +24,8 @@ char fixture_app_data[512], fixture_app_user_data[512];
 static char fixture_socket[64], fixture_main_socket[64];
 static void *fixture_lease_region;
 static void *fixture_mmap(void *address, size_t length, int protection, int flags, int file, off_t offset) {
+    /* The refusal-code slot is one pointer and stays a real private-to-the-lifecycle mapping. */
+    if (length == sizeof(void *)) return mmap(address, length, protection, flags, file, offset);
     (void)address; (void)length; (void)protection; (void)flags; (void)file; (void)offset;
     return fixture_lease_region; /* shared with the test so it can hold the actuator */
 }
@@ -40,8 +42,13 @@ static void custody_receipt(void) {
 static int custody_proc(const char *path) {
     char text[512];
     const char *group = fixture_migrated || !strcmp(path, "/proc/1/cgroup") ? "/" :
-        fixture_custody == 2 ? "/apps/uid_0/pid_42" : fixture_custody == 3 ? "/unknown" : "/uid_0/pid_42";
+        fixture_custody == 2 ? "/apps/uid_0/pid_42" : fixture_custody == 3 ? "/unknown" :
+        fixture_custody == 5 ? "/apps" : "/uid_0/pid_42";
     if (fixture_custody == 4) snprintf(text, sizeof text, "4:memory:/\n2:cpuacct:/uid_0/pid_42\n");
+    /* Magisk's daemon escapes to the /acct, /dev/cg2_bpf and /sys/fs/cgroup roots but joins
+     * /dev/memcg/apps itself, so every su child it forks starts in the per-app memcg parent. */
+    else if (fixture_custody == 5) snprintf(text, sizeof text, "4:memory:%s\n2:cpuacct:/\n0::/\n", group);
+    else if (fixture_custody == 6) snprintf(text, sizeof text, "2:cpuacct:/\n");
     else snprintf(text, sizeof text, fixture_custody == 2 ? "4:memory:%s\n3:cpuset:/\n" : "4:memory:/\n0::%s\n", group);
     FILE *stream = tmpfile(); if (!stream) abort();
     if (fputs(text, stream) < 0 || fflush(stream) || fseek(stream, 0, SEEK_SET)) abort();
@@ -857,8 +864,8 @@ static void custody_tests(void) {
     CHECK(!mkdir(fixture_path("cgroup"), 0700), "custody fixture creates its root");
     put("cgroup/cgroup.procs", "1\n");
     CHECK(!chmod(fixture_path("cgroup/cgroup.procs"), 0600), "custody fixture root control is private");
-    for (int hierarchy = 1; hierarchy <= 2; hierarchy++) {
-        fixture_custody = hierarchy; fixture_migrated = 0;
+    for (int hierarchy = 1; hierarchy <= 3; hierarchy++) {
+        fixture_custody = hierarchy == 3 ? 5 : hierarchy; fixture_migrated = 0;
         fixture_magic = hierarchy == 1 ? 0x63677270 : 0x27e0eb;
         pid_t service = fork();
         if (!service) { custody_receipt(); for (;;) pause(); }
@@ -885,9 +892,9 @@ static void custody_tests(void) {
     start(); /* Already independent custody needs no filesystem mutation. */
     CHECK(!kill(owner, 0) && !kill(fixture_guardian, 0), "existing root custody is reused without migration");
     pid_t incumbent = owner;
-    for (int fault = 0; fault < 6; fault++) {
+    for (int fault = 0; fault < 7; fault++) {
         fixture_migrated = 0; fixture_magic = fault == 0 ? 0 : 0x63677270;
-        fixture_custody = fault == 4 ? 3 : fault == 5 ? 4 : 1;
+        fixture_custody = fault == 4 ? 3 : fault == 5 ? 4 : fault == 6 ? 6 : 1;
         if (fault == 1) put("cgroup/cgroup.procs", "42\n");
         if (fault == 2) put("custody-write-fails", "yes");
         if (fault == 3) put("custody-no-effect", "yes");
@@ -969,12 +976,15 @@ static void retry_refused_incumbent_test(void) {
     pid_t incumbent = refusing_incumbent();
     pid_t lifecycle = launch_logged_lifecycle();
     CHECK(main_answers("PING\n", "OK", 3000), "refused recovery custody still serves the main socket");
-    CHECK(main_answers("STATUS\n", "ERR", 1000), "recovery STATUS refuses while another process holds custody");
+    CHECK(main_answers("STATUS\n", "UNAVAILABLE incumbent_refused", 1000),
+          "recovery STATUS names the refused incumbent while another process holds custody");
     long long window = now_ms(); int before = log_count("retry refused");
     while (now_ms() < window + 2000) usleep(20000);
     int attempts = log_count("retry refused") - before;
     CHECK(attempts >= 2, "refused recovery custody is retried");
     CHECK(attempts <= 6, "recovery custody retry backs off");
+    CHECK(log_count("unavailable (incumbent_refused)") == 1 && log_count("retry refused (incumbent_refused)") == log_count("retry refused"),
+          "the lifecycle log names the refusal on every attempt");
     char reply[160];
     CHECK(!request("ARM aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n", reply, sizeof reply) && !strcmp(reply, "ERR") &&
           network_is("running"), "ARM stays refused until custody is acquired");
@@ -1010,6 +1020,7 @@ static void retry_same_build_owner_test(void) {
     long long until = now_ms() + 1500;
     while (now_ms() < until) usleep(20000);
     CHECK(log_count("retry refused") >= 2, "main helper retries beside a same-build owner");
+    CHECK(main_answers("STATUS\n", "UNAVAILABLE incumbent_current", 1000), "STATUS names the same-build owner that holds custody");
     CHECK(waitpid(incumbent, NULL, WNOHANG) == 0 && !kill(incumbent, 0), "retry never terminates a healthy same-build owner");
     direct = connect_recovery(fixture_socket); struct ucred peer; socklen_t size = sizeof peer;
     CHECK(direct >= 0 && !getsockopt(direct, SOL_SOCKET, SO_PEERCRED, &peer, &size) && peer.pid == incumbent,
@@ -1038,10 +1049,56 @@ static void retry_custody_lock_test(void) {
     while (now_ms() < until) usleep(50000);
     CHECK(waitpid(lifecycle, NULL, WNOHANG) == 0, "a held custody lock does not end the main helper");
     CHECK(main_answers("PING\n", "OK", 2000), "a held custody lock leaves the main socket serving");
-    CHECK(main_answers("STATUS\n", "ERR", 1000), "a held custody lock keeps recovery refused");
+    CHECK(main_answers("STATUS\n", "UNAVAILABLE custody_lock_held", 1000), "a held custody lock keeps recovery refused and says so");
     kill(holder, SIGKILL); waitpid(holder, NULL, 0);
     CHECK(main_answers("STATUS\n", "READY 1 ", 9000), "main helper takes custody once the lock is released");
     kill_lifecycle(&lifecycle);
+}
+/* A refusal that changes between retries reaches STATUS: the worker that answers it is
+ * a fork of the lifecycle parent, so it must not keep the first attempt's code. */
+static pid_t hold_custody_lock(void) {
+    unlink(fixture_path("lock-held"));
+    pid_t holder = fork();
+    if (!holder) {
+        int lock = open(fixture_path("helper/.lease-owner.lock"), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        if (lock < 0 || fchmod(lock, 0600) || flock(lock, LOCK_EX | LOCK_NB)) _exit(1);
+        put("lock-held", "yes"); for (;;) pause();
+    }
+    for (int i = 0; i < 200 && access(fixture_path("lock-held"), F_OK); i++) usleep(10000);
+    return holder;
+}
+static void retry_reason_follows_test(void) {
+    prepare();
+    pid_t incumbent = refusing_incumbent();
+    pid_t lifecycle = launch_logged_lifecycle();
+    CHECK(main_answers("STATUS\n", "UNAVAILABLE incumbent_refused", 3000), "first refusal is reported");
+    /* A client the socket worker has already accepted (within the 30 s idle bound). */
+    int held = connect_owner(); usleep(200000);
+    pid_t holder = hold_custody_lock();
+    kill(incumbent, SIGKILL); waitpid(incumbent, NULL, 0);
+    /* Each refused lock wait blocks the lifecycle parent for 6 s before the code changes. */
+    CHECK(main_answers("STATUS\n", "UNAVAILABLE custody_lock_held", 20000), "a changed refusal replaces the first one in STATUS");
+    char reply[160] = "";
+    read_deadline = now_ms() + 4000;
+    CHECK(held >= 0 && !write_all(held, "PING\n", 5) && !read_line(held, reply, sizeof reply) && !strcmp(reply, "OK"),
+          "a changed refusal keeps the socket worker's open clients");
+    if (held >= 0) close(held);
+    kill(holder, SIGKILL); waitpid(holder, NULL, 0);
+    CHECK(main_answers("STATUS\n", "READY 1 ", 9000), "custody follows once both obstacles clear");
+    kill_lifecycle(&lifecycle);
+}
+/* The service-domain refusal stays a refusal, and now says which check made it. */
+static void refused_shape_reason_test(void) {
+    prepare();
+    fixture_custody = 4; fixture_migrated = 0; fixture_magic = 0x27e0eb;
+    pid_t lifecycle = launch_logged_lifecycle();
+    CHECK(main_answers("PING\n", "OK", 3000), "a refused cgroup shape still serves the main socket");
+    CHECK(main_answers("STATUS\n", "UNAVAILABLE cgroup_unknown_domain", 1000), "STATUS names the unknown service domain");
+    char reply[160];
+    CHECK(!request("ARM aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n", reply, sizeof reply) && !strcmp(reply, "ERR"),
+          "ARM stays refused without custody");
+    kill_lifecycle(&lifecycle); clear_custody_receipts();
+    fixture_custody = 0; fixture_magic = 0x63677270;
 }
 int main(int argc,char **argv) {
     if (argc == 3 && !strcmp(argv[1], "--drain-exec")) {
@@ -1084,21 +1141,40 @@ int main(int argc,char **argv) {
          * JVM composition test does not depend on the host's cgroup layout (a systemd CI host
          * runs jobs in a service cgroup that the Android custody check rightly refuses). */
         fixture_custody = 1; fixture_migrated = 1; fixture_magic = 0;
-        start();
+        /* HAPANELD_SERVE_CUSTODY picks the starting cgroup shape: "magisk" is a su child of
+         * Magisk's daemon (per-app memcg parent), "service_domain" a cpuacct service domain
+         * the custody check refuses. Both start unmigrated, as an in-app install does. */
+        const char *shape = getenv("HAPANELD_SERVE_CUSTODY");
+        int refused = shape && !strcmp(shape, "service_domain");
+        if (shape && !strcmp(shape, "magisk")) {
+            if (mkdir(fixture_path("cgroup"), 0700)) abort();
+            put("cgroup/cgroup.procs", "1\n");
+            if (chmod(fixture_path("cgroup/cgroup.procs"), 0600)) abort();
+            fixture_custody = 5; fixture_migrated = 0; fixture_magic = 0x27e0eb;
+        } else if (refused) { fixture_custody = 4; fixture_migrated = 0; fixture_magic = 0x27e0eb; }
+        else if (shape && *shape) abort();
+        pid_t refused_lifecycle = -1;
+        if (refused) {
+            prepare(); refused_lifecycle = launch_logged_lifecycle();
+            if (!main_answers("PING\n", "OK", 5000)) failures++;
+        } else start();
         const char *path = getenv("HAPANELD_MAIN_FIXTURE_PATH");
         printf("%s\n", path && *path ? path : fixture_main_socket); fflush(stdout);
-        (void)getchar(); stop();
+        (void)getchar();
+        if (refused) kill_lifecycle(&refused_lifecycle); else stop();
         if (path && *path) unlink(path);
         char cleanup[700]; snprintf(cleanup, sizeof cleanup, "rm -rf -- '%s'", directory);
         return system(cleanup) || failures ? 1 : 0;
     }
     if (getenv("HAPANELD_RETRY_ONLY")) {
         retry_refused_incumbent_test(); retry_same_build_owner_test(); retry_custody_lock_test();
+        retry_reason_follows_test(); refused_shape_reason_test();
         char command[700]; snprintf(command, sizeof command, "rm -rf -- '%s'", directory); if (system(command)) failures++;
         if (!failures) puts("adb recovery retry contracts passed");
         return failures ? 1 : 0;
     }
     retry_refused_incumbent_test(); retry_same_build_owner_test(); retry_custody_lock_test();
+    retry_reason_follows_test(); refused_shape_reason_test();
     ipc_peer_test(); occupied_main_test(); main_worker_loss_test(); guardian_drain_exec_test(); successor_guardian_test();
     custody_tests(); steady_beat_tests(); heartbeat_tests(); passive_renewal_tests();
     reopen_diagnostic_tests(); absent_data_test(); managed_absent_trigger_test();

@@ -677,7 +677,7 @@ internal class LocalAdbRuntime(
             val main = android.os.Handler(android.os.Looper.getMainLooper())
             val leaseDiagnostics = LocalAdbLeaseDiagnostics()
             LocalAdbLeaseDiagnosticHolder.install(leaseDiagnostics)
-            return LocalAdbRuntime(scope, RootLocalAdbEndpoint(daemon), staging::prepare, {
+            return LocalAdbRuntime(scope, RootLocalAdbEndpoint(daemon, leaseDiagnostics::custody), staging::prepare, {
                 daemon.supportsAdbRecovery()
             }, dispatcher = dispatcher, healthy = {
                 kotlinx.coroutines.withTimeoutOrNull(1_000L) {
@@ -701,7 +701,17 @@ internal class LocalAdbRuntime(
     }
 }
 
-internal class RootLocalAdbEndpoint(private val daemon: Daemon = HelperClient) : LocalAdbEndpoint {
+private val UNAVAILABLE = Regex("UNAVAILABLE ([a-z][a-z_]{0,31})")
+
+/**
+ * [custody] hears, after every STATUS, why the helper's ADB recovery is not ready: the helper's own fixed code
+ * (`UNAVAILABLE <code>`), or this side's `helper_unreachable`, `helper_refused`, `reply_malformed` or
+ * `exchange_failed`; null once it answers ready. Observation only, for diagnostics and status.
+ */
+internal class RootLocalAdbEndpoint(
+    private val daemon: Daemon = HelperClient,
+    private val custody: (String?) -> Unit = {},
+) : LocalAdbEndpoint {
     private fun exchange(header: String, payload: ByteArray = byteArrayOf(), timeoutMs: Int = 20_000,
                          submit: (() -> Unit) -> Boolean = { it(); true }): java.io.InputStream? =
         daemon.adbRecoveryExchange(header, payload, timeoutMs, submit)?.inputStream()
@@ -719,13 +729,21 @@ internal class RootLocalAdbEndpoint(private val daemon: Daemon = HelperClient) :
     private fun command(text: String, submit: (() -> Unit) -> Boolean = { it(); true }): Boolean? =
         exchange(text, submit = submit)?.let { line(it) == "OK" }
 
-    override fun state(): LocalAdbState? = runCatching {
-        exchange("STATUS")?.let { input ->
-            val fields = line(input).split(' ')
-            check(fields.size == 6 && fields[0] == "READY" && fields[1] == "1" && fields[2].matches(Regex("[0-9a-f]{64}")) && fields[3] in listOf("0", "1") && fields[4] in listOf("0", "1") && fields[5] in listOf("0", "1"))
-            LocalAdbState(fields[3] == "1", fields[4] == "1", fields[5] == "1", fields[2])
-        }
-    }.getOrNull()
+    override fun state(): LocalAdbState? {
+        val (reason, state) = runCatching<Pair<String?, LocalAdbState?>> {
+            val input = try { exchange("STATUS") } catch (_: io.panelassistant.android.util.HelperRecoveryUnavailable) { null }
+                ?: return@runCatching "helper_unreachable" to null
+            val text = line(input)
+            UNAVAILABLE.matchEntire(text)?.let { return@runCatching it.groupValues[1] to null }
+            if (text == "ERR") return@runCatching "helper_refused" to null
+            val fields = text.split(' ')
+            if (!(fields.size == 6 && fields[0] == "READY" && fields[1] == "1" && fields[2].matches(Regex("[0-9a-f]{64}")) && fields[3] in listOf("0", "1") && fields[4] in listOf("0", "1") && fields[5] in listOf("0", "1")))
+                return@runCatching "reply_malformed" to null
+            null to LocalAdbState(fields[3] == "1", fields[4] == "1", fields[5] == "1", fields[2])
+        }.getOrElse { "exchange_failed" to null }
+        runCatching { custody(reason) }
+        return state
+    }
     override fun arm(nonce: String): Boolean = command("ARM $nonce") == true
     override fun beat(nonce: String): Boolean = command("BEAT $nonce") == true
     override fun arm(nonce: String, submit: (() -> Unit) -> Boolean): Boolean = command("ARM $nonce", submit) == true

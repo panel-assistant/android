@@ -40,15 +40,7 @@ class HelperSocketCompositionTest {
         val executable = File(requireNotNull(System.getProperty("hapaneld.helper.socketTestServer"))).absoluteFile.parentFile.resolve("adb-recovery")
         assertTrue(executable.isFile, "native lifecycle fixture was not built")
         for (chunk in listOf(Int.MAX_VALUE, 1, 3)) {
-            val mainPath = Path.of(System.getProperty("java.io.tmpdir"), "hapaneld-main-${UUID.randomUUID()}.sock")
-            val fixture = ProcessBuilder(executable.toString(), "--serve").apply {
-                environment()["HAPANELD_MAIN_FIXTURE_PATH"] = mainPath.toString()
-            }.redirectErrorStream(true).start()
-            try {
-                val started = java.util.concurrent.CompletableFuture.supplyAsync { fixture.inputStream.bufferedReader().readLine() }
-                    .get(5, TimeUnit.SECONDS)
-                assertEquals(mainPath.toString(), started)
-                assertTrue(Files.exists(mainPath), "real main socket did not bind")
+            withLifecycleFixture(executable) { mainPath ->
                 val sessions = mutableListOf<MutableList<String>>()
                 val transport = ChannelSessionTransport(mainPath, chunk, sessions)
                 val endpoint = RootLocalAdbEndpoint(IdentityAdmittingHelperClient(transport, expectedBuildId = FIXTURE_BUILD_ID))
@@ -78,21 +70,103 @@ class HelperSocketCompositionTest {
                     assertEquals(1, sessions.size)
                     assertEquals(if (stale == "VERSION") listOf("VERSION") else listOf("VERSION", "BUILDID"), sessions.single())
                 }
-            } finally {
-                // ProcessHandle is host-only and absent from the Android compilation API.
-                val handleType = Class.forName("java.lang.ProcessHandle")
-                val handle = Process::class.java.getMethod("toHandle").invoke(fixture)
-                val descendants = (handleType.getMethod("descendants").invoke(handle) as java.util.stream.Stream<*>)
-                    .use { it.toArray().toList() }
-                fixture.outputStream.close()
-                if (!fixture.waitFor(10, TimeUnit.SECONDS)) fixture.destroyForcibly().waitFor(3, TimeUnit.SECONDS)
-                descendants.asReversed().forEach {
-                    if (handleType.getMethod("isAlive").invoke(it) == true) handleType.getMethod("destroyForcibly").invoke(it)
-                }
-                Files.deleteIfExists(mainPath)
             }
-            assertEquals(0, fixture.exitValue(), "native lifecycle fixture cleanup failed")
         }
+    }
+
+    /** The real native lifecycle (main socket, recovery owner) started from [custody]'s cgroup shape. */
+    private fun withLifecycleFixture(executable: File, custody: String? = null, block: (Path) -> Unit) {
+        val mainPath = Path.of(System.getProperty("java.io.tmpdir"), "hapaneld-main-${UUID.randomUUID()}.sock")
+        val fixture = ProcessBuilder(executable.toString(), "--serve").apply {
+            environment()["HAPANELD_MAIN_FIXTURE_PATH"] = mainPath.toString()
+            if (custody != null) environment()["HAPANELD_SERVE_CUSTODY"] = custody
+        }.redirectErrorStream(true).start()
+        try {
+            val started = java.util.concurrent.CompletableFuture.supplyAsync { fixture.inputStream.bufferedReader().readLine() }
+                .get(10, TimeUnit.SECONDS)
+            assertEquals(mainPath.toString(), started)
+            assertTrue(Files.exists(mainPath), "real main socket did not bind")
+            block(mainPath)
+        } finally {
+            // ProcessHandle is host-only and absent from the Android compilation API.
+            val handleType = Class.forName("java.lang.ProcessHandle")
+            val handle = Process::class.java.getMethod("toHandle").invoke(fixture)
+            val descendants = (handleType.getMethod("descendants").invoke(handle) as java.util.stream.Stream<*>)
+                .use { it.toArray().toList() }
+            fixture.outputStream.close()
+            if (!fixture.waitFor(10, TimeUnit.SECONDS)) fixture.destroyForcibly().waitFor(3, TimeUnit.SECONDS)
+            descendants.asReversed().forEach {
+                if (handleType.getMethod("isAlive").invoke(it) == true) handleType.getMethod("destroyForcibly").invoke(it)
+            }
+            Files.deleteIfExists(mainPath)
+        }
+        assertEquals(0, fixture.exitValue(), "native lifecycle fixture cleanup failed")
+    }
+
+    /** Panel Assistant's `adb.ready`, answered by the app's runtime over the real main socket and lifecycle. */
+    private fun adbReady(mainPath: Path, diagnostics: io.panelassistant.android.panelassistant.LocalAdbLeaseDiagnostics): org.json.JSONObject =
+        kotlinx.coroutines.runBlocking {
+            val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+            try {
+                val daemon = IdentityAdmittingHelperClient(ChannelSessionTransport(mainPath), expectedBuildId = FIXTURE_BUILD_ID)
+                val runtime = io.panelassistant.android.panelassistant.LocalAdbRuntime(
+                    scope, RootLocalAdbEndpoint(daemon, diagnostics::custody), { org.json.JSONObject() }, { false },
+                    securityTransition = { it() }, daemon = daemon, leaseDiagnostics = diagnostics, migrationDue = { false },
+                )
+                // Panel Assistant's session grants local ADB before it asks; Keep ADB off is off and no migration is due, so
+                // the session only reads.
+                runtime.session("granted", true)
+                val reply = runtime.request("adb.ready", org.json.JSONObject().put("include_build_id", true), { true })
+                assertEquals("applied", reply.outcome)
+                reply.result as org.json.JSONObject
+            } finally { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel() }
+        }
+
+    @Test(timeout = 60_000)
+    fun aHelperStartedBySuUnderMagiskTakesRecoveryCustodyAndAnswersAdbReady() {
+        // The in-app install starts the helper through su; Magisk forks every su child from its daemon, which has
+        // joined /dev/memcg/apps. Before 1.0.9 that per-app memcg parent was refused as an unknown group, so the
+        // helper served typed commands while adb.ready answered ready false, build none on every setup try.
+        assumeTrue("the native lifecycle owner needs root", com.sun.security.auth.module.UnixSystem().uid == 0L)
+        val executable = File(requireNotNull(System.getProperty("hapaneld.helper.socketTestServer"))).absoluteFile.parentFile.resolve("adb-recovery")
+        assertTrue(executable.isFile, "native lifecycle fixture was not built")
+        withLifecycleFixture(executable, custody = "magisk") { mainPath ->
+            val diagnostics = io.panelassistant.android.panelassistant.LocalAdbLeaseDiagnostics(observer = {})
+            val ready = adbReady(mainPath, diagnostics)
+            assertEquals(true, ready.getBoolean("ready"), ready.toString())
+            assertEquals(FIXTURE_BUILD_ID, ready.getString("build_id"))
+            assertNull(diagnostics.custodyUnavailable())
+            assertTrue(diagnostics.summary().contains(" recovery_custody=ready "), diagnostics.summary())
+        }
+    }
+
+    @Test(timeout = 60_000)
+    fun aRefusedCgroupShapeStaysRefusedAndTheAppReportsTheHelpersReason() {
+        assumeTrue("the native lifecycle owner needs root", com.sun.security.auth.module.UnixSystem().uid == 0L)
+        val executable = File(requireNotNull(System.getProperty("hapaneld.helper.socketTestServer"))).absoluteFile.parentFile.resolve("adb-recovery")
+        assertTrue(executable.isFile, "native lifecycle fixture was not built")
+        withLifecycleFixture(executable, custody = "service_domain") { mainPath ->
+            val diagnostics = io.panelassistant.android.panelassistant.LocalAdbLeaseDiagnostics(observer = {})
+            val ready = adbReady(mainPath, diagnostics)
+            assertEquals(false, ready.getBoolean("ready"), ready.toString())
+            assertTrue(ready.isNull("build_id"))
+            // Released Panel Assistant refuses any adb.ready key beyond these: the reason travels in status and diagnostics.
+            assertEquals(setOf("ready", "managed", "recovery_hold", "security_unverified", "build_id"), ready.keys().asSequence().toSet())
+            assertEquals("cgroup_unknown_domain", diagnostics.custodyUnavailable())
+            assertTrue(diagnostics.summary().contains(" recovery_custody=cgroup_unknown_domain "), diagnostics.summary())
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun noMainHelperListeningIsReportedAsUnreachableNotAsAFailedExchange() {
+        // The production client throws before sending anything when no admitted helper answers.
+        val absent = Files.createTempDirectory("hapaneld-absent").resolve("main.sock")
+        val diagnostics = io.panelassistant.android.panelassistant.LocalAdbLeaseDiagnostics(observer = {})
+        val ready = adbReady(absent, diagnostics)
+        assertEquals(false, ready.getBoolean("ready"), ready.toString())
+        assertEquals("helper_unreachable", diagnostics.custodyUnavailable())
+        assertTrue(diagnostics.summary().contains(" recovery_custody=helper_unreachable "), diagnostics.summary())
+        Files.deleteIfExists(absent.parent)
     }
 
     @Test(timeout = 10_000)
