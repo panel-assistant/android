@@ -2,6 +2,7 @@ package io.panelassistant.android.http
 
 import android.content.ContentResolver
 import io.panelassistant.android.Config
+import io.panelassistant.android.HA_SIGN_IN_KEYS
 import io.panelassistant.android.HaConnectionAdvertisement
 import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.HaCredentialManager
@@ -34,6 +35,9 @@ import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.panelassistant.android.util.RendererPreparationState
 import io.ktor.client.request.post
+import io.ktor.client.statement.bodyAsBytes
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
@@ -66,7 +70,10 @@ class LegacyBackupRoundTripTest {
     @Test fun legacyCompanionBytesSurviveRestoreExportAndFreshRestore() = roundTrip(true)
 
     @Test fun fullBackupRestoresManagedSignInWithHttpsRequirement() =
-        signInRoundTrip(managedSource = true, keepLiveSignIn = true)
+        signInRoundTrip(managedSource = true, keepLiveSignIn = true, checkHttpArchive = true)
+
+    @Test fun oldManagedBackupWithARefreshTokenKeepsTheLiveSignIn() =
+        signInRoundTrip(managedSource = true, keepLiveSignIn = true, legacyManagedArchive = true)
 
     @Test fun fullBackupRestoresUnmanagedSignInWithHttpCompatibility() =
         signInRoundTrip(managedSource = false, keepLiveSignIn = false, sameInstallation = false)
@@ -197,6 +204,8 @@ class LegacyBackupRoundTripTest {
         liveRefresh: String = "source-managed-refresh",
         selectedPeer: String? = null,
         carryPanelState: Boolean = false,
+        checkHttpArchive: Boolean = false,
+        legacyManagedArchive: Boolean = false,
         warning: String? = null,
         cutoverDuringRestore: Boolean = false,
         afterRestore: (Config) -> Unit = {},
@@ -211,8 +220,13 @@ class LegacyBackupRoundTripTest {
                 val builder = fixture.backupBuilder(
                     wakeWords = null,
                     exportState = {
-                        if (carryPanelState) listOf(ConfigVault.StateRow("controller-state", "fixture", "string", "source", 1L))
-                        else emptyList()
+                        buildList {
+                            if (carryPanelState) add(ConfigVault.StateRow("controller-state", "fixture", "string", "source", 1L))
+                            if (checkHttpArchive) {
+                                add(ConfigVault.StateRow("config", "ha_refresh_token", "string", "source-managed-refresh", 1L))
+                                add(ConfigVault.StateRow("config", "ha_token", "string", "source-managed-access", 1L))
+                            }
+                        }
                     },
                     effectiveValue = { spec, live -> effectiveSettingValue(source, spec, live) },
                 )
@@ -246,22 +260,28 @@ class LegacyBackupRoundTripTest {
                 val beforeFailure = if (managedSource) expected else archived
                 var forwardSignInCommitted = false
                 val preferences = TransientProfilePreferences()
-                val result = builder.build(CompanionBackupRequest.EXCLUDED, "").use { archive ->
-                    val bytes = archiveForFactoryImage(archive.file, omitInstallationProof)
-                    restore(
-                        fixture, registry(fixture, preferences), preferences, bytes, mutableMapOf(),
-                        config = target,
-                        failAfterCommit = if (rollback) ({
-                            forwardSignInCommitted = openTarget().haAuthSnapshot() == beforeFailure
-                            if (cutoverDuringRestore) {
-                                seedSignIn(target, sourceOrigin, "cutover", targetExpiry, managed = true)
-                                expected = target.haAuthSnapshot()
-                            }
-                        }) else null,
-                        rollbackSuperseded = cutoverDuringRestore,
-                        expectedSkippedState = if (carryPanelState) 1 else 0,
-                    )
+                val bytes = if (checkHttpArchive) {
+                    managedHttpBackup(fixture, builder)
+                } else {
+                    builder.build(CompanionBackupRequest.EXCLUDED, "").use { archive ->
+                        archiveForFactoryImage(
+                            archive.file, omitInstallationProof, archived.refreshToken.takeIf { legacyManagedArchive },
+                        )
+                    }
                 }
+                val result = restore(
+                    fixture, registry(fixture, preferences), preferences, bytes, mutableMapOf(),
+                    config = target,
+                    failAfterCommit = if (rollback) ({
+                        forwardSignInCommitted = openTarget().haAuthSnapshot() == beforeFailure
+                        if (cutoverDuringRestore) {
+                            seedSignIn(target, sourceOrigin, "cutover", targetExpiry, managed = true)
+                            expected = target.haAuthSnapshot()
+                        }
+                    }) else null,
+                    rollbackSuperseded = cutoverDuringRestore,
+                    expectedSkippedState = if (carryPanelState) 1 else 0,
+                )
                 if (rollback) assertTrue("Backup sign-in must be durable before injecting failure", forwardSignInCommitted)
                 val reopened = openTarget()
                 assertEquals(targetUid, reopened.deviceUid)
@@ -305,13 +325,58 @@ class LegacyBackupRoundTripTest {
         }
     }
 
+    private fun managedHttpBackup(fixture: PaneldServerHttpFixture, builder: PanelBackupBuilder): ByteArray {
+        var bytes = ByteArray(0)
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            testApplication {
+                application {
+                    routing {
+                        controlPlaneRoutes(controlPlaneDependencies(
+                            fixture.context, fixture.config, scope, fixture.pending,
+                            playAudio = { error("Backup must not play audio") },
+                            onInstallComponent = { _, _, _ -> error("Backup must not install a component") },
+                            buildBackupArtifact = builder::build,
+                            streamableBackup = builder::streamable,
+                        ))
+                    }
+                }
+                val response = client.post("/api/v1/backup") {
+                    contentType(ContentType.Application.FormUrlEncoded)
+                    setBody("allow_plaintext=1&include_companion=0")
+                }
+                assertEquals(HttpStatusCode.OK, response.status)
+                bytes = response.bodyAsBytes()
+            }
+        } finally {
+            scope.cancel()
+        }
+        val entries = java.util.zip.ZipInputStream(bytes.inputStream()).use { zip ->
+            generateSequence { zip.nextEntry }.associate { it.name to zip.readBytes() }
+        }
+        val manifest = JSONObject(entries.getValue(PanelBackup.MANIFEST_ENTRY).decodeToString())
+        assertEquals(
+            HaConnectionRoutes.refreshFingerprint("source-managed-refresh"),
+            manifest.getJSONObject("ha_sign_in").getString("managed_refresh_hash"),
+        )
+        assertFalse("Managed sign-in credentials must be absent from the settings projection",
+            HA_SIGN_IN_KEYS.any(manifest.getJSONObject("config")::has))
+        val state = entries[STATE_BACKUP_ENTRY]?.let { requireNotNull(ConfigVault.decode(it.decodeToString())) }
+        assertFalse("Managed sign-in credentials must be absent from app_state",
+            state?.rows.orEmpty().any { it.namespace == "config" && it.key in HA_SIGN_IN_KEYS })
+        return bytes
+    }
+
     // Older exporters included the same factory link both installed apps report to Core. The
     // archive carries that valid link even in the case where the installed random identity differs.
-    private fun archiveForFactoryImage(file: File, omitInstallationProof: Boolean): ByteArray = ZipFile(file).use { zip ->
+    private fun archiveForFactoryImage(
+        file: File, omitInstallationProof: Boolean, legacyManagedRefresh: String? = null,
+    ): ByteArray = ZipFile(file).use { zip ->
         val manifestEntry = zip.getEntry(PanelBackup.MANIFEST_ENTRY)
         val manifest = JSONObject(zip.getInputStream(manifestEntry).use { it.reader().readText() })
             .put("legacy_did", panelAssistantDiscoveryId(factoryId))
         if (omitInstallationProof) manifest.remove(BackupIdentity.DISCOVERY_ID_KEY)
+        legacyManagedRefresh?.let { manifest.getJSONObject("config").put("ha_refresh_token", it) }
         val entries = zip.entries().asSequence().filter { it.name != PanelBackup.MANIFEST_ENTRY }.map { entry ->
             entry.name to zip.getInputStream(entry).use { it.readBytes() }
         }.toList()

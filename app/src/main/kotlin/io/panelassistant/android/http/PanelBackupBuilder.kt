@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardEntityBackupState
+import io.panelassistant.android.HA_SIGN_IN_KEYS
 import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.stableOwner
@@ -107,7 +108,7 @@ internal class PanelBackupBuilder(
      * fingerprint describes cannot drift apart.
      */
     internal class Capture(
-        /** The manifest's settings projection, secret settings included (the archive carries them). */
+        /** The manifest settings, including portable credentials and excluding managed sign-in credentials. */
         val settings: Map<String, String>,
         /**
          * The same projection over the persisted values alone, without the live controller readings
@@ -158,7 +159,8 @@ internal class PanelBackupBuilder(
                 val verified = HaConnectionRoutes.managedAccountConnection(config, config.haAuthSnapshot().stableOwner())
                 ArchivedManagedSignIn(hash, verified?.instanceId, verified?.userId)
             }
-            Triple(persisted, effective, signIn)
+            if (signIn == null) Triple(persisted, effective, null)
+            else Triple(persisted - HA_SIGN_IN_KEYS, effective - HA_SIGN_IN_KEYS, signIn)
         }
         val profileJson = profileAdmin?.exportBackup()?.toJson()?.toString()
         // A database that will not read must not cost the owner the rest of the backup, which still
@@ -187,7 +189,15 @@ internal class PanelBackupBuilder(
         val calibrationCapture = runCatching { calibrations.export() }
             .onFailure { Log.w(TAG, "backup could not read the proximity calibration", it) }
         val profile = config.profile
-        val stateRows = if (stateFailure == null) stateCapture.getOrThrow() else emptyList()
+        val capturedRows = if (stateFailure == null) stateCapture.getOrThrow() else emptyList()
+        // The state export has its own read boundary and can observe a cutover after the settings capture.
+        val rawConfig = capturedRows.filter { it.namespace == "config" }.associate { it.key to it.valueText }
+        val rawRefresh = rawConfig["ha_refresh_token"].orEmpty()
+        val rawManaged = rawRefresh.isNotEmpty() &&
+            rawConfig[HaConnectionRoutes.MANAGED_REFRESH_KEY] == HaConnectionRoutes.refreshFingerprint(rawRefresh)
+        val stateRows = if (managedSignIn != null || rawManaged) {
+            capturedRows.filterNot { it.namespace == "config" && it.key in HA_SIGN_IN_KEYS }
+        } else capturedRows
         return Capture(
             settings = settings,
             persistedSettings = persistedSettings,
