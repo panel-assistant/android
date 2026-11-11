@@ -6,6 +6,10 @@ The full notes for every release and pre-release, from 1.0.0 on, are on [panel-a
 
 ## v1.0.2 - 2026-11-11
 
+A small update with fixes found in the first days of 1.0.1: proximity learning finishes without another touch, a tap now retries a screen wake that failed, and a WebView that went back to an older version no longer keeps restarting the panel app, along with fixes for the on-panel sign-in and microphone tuning. Pairs with Panel Assistant 1.0.2, which offers each panel the update.
+
+[Full release notes](https://panel-assistant.io/go/release-notes?v=1.0.2&component=panel-app)
+
 ## v1.0.1 - 2026-11-10
 
 The first update since 1.0: auto-sleep presence now learns the proximity sensor from your touches, the Voice card can tune the microphone, and WebView updates from Panel Assistant now work, along with fixes for fresh installs, proximity and screen-off reporting. Pairs with Panel Assistant 1.0.1, which offers each panel the update.
