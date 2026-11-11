@@ -26,11 +26,11 @@ function page() {
   </body></html>`;
 }
 
-// Tall groups before and after the card (it sits before Logging), so it sits below the first screen and can centre.
+// Tall groups before and after the card (it sits after Behaviour), so it sits below the first screen and can centre.
 function schema() {
   const fields = [];
   for (let g = 0; g < 8; g++) for (let f = 0; f < 8; f++) fields.push({
-    key: `g${g}_f${f}`, label: `Setting ${g}.${f}`, group: g === 7 ? 'Logging' : `Group ${g}`, type: 'BOOL', tier: 'BASIC', available: true,
+    key: `g${g}_f${f}`, label: `Setting ${g}.${f}`, group: g === 3 ? 'Behaviour' : `Group ${g}`, type: 'BOOL', tier: 'BASIC', available: true,
     help: 'A deliberately long help text that wraps over several lines on a narrow panel so the card is tall. '.repeat(3),
   });
   return fields;
