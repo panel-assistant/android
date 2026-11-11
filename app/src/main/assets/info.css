@@ -587,6 +587,7 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 .flash{animation:cfgflash 1.6s ease-out;border-radius:8px}
 
 /* Logs tab — live tail view. Monospace, bounded height, level-coloured lines. */
+/* component:begin */
 .log-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 10px}
 .log-source,.log-actions{display:flex;align-items:center;gap:8px;flex:0 0 auto}
 .log-toolbar select{font:inherit;font-size:.8rem;padding:6px 8px;border-radius:8px;border:1px solid var(--border-strong);background:var(--input-bg);color:var(--text)}
@@ -601,6 +602,7 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 .lg-I{color:var(--log-info)}
 .lg-W{color:var(--log-warn)}
 .lg-E,.lg-F{color:var(--log-error)}
+/* component:end */
 
 /* component:begin */
 /* Guided setup (/setup) — one linear column, deliberately NOT the .cards masonry: a journey has an
