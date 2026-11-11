@@ -299,11 +299,13 @@ body.revealed input.secret,input.secret:focus,input.secret.shown{color:var(--tex
 }
 
 /* ---- multi-page shell (tab bar) ---- */
+/* component:begin */
 .nav{display:flex;gap:2px;flex-wrap:wrap;margin:0 0 16px;border-bottom:1px solid var(--card-border)}
 .nav a{padding:9px 16px;color:var(--tab);text-decoration:none;border-bottom:2px solid transparent;font-size:.95rem}
 .nav a:hover{color:var(--text);background:var(--hover)}
 .nav a.active{color:var(--text-bright);border-bottom-color:var(--primary)}
 .nav .disabled-tab{padding:9px 16px;color:var(--dim);opacity:.45;border-bottom:2px solid transparent;cursor:not-allowed}
+/* component:end */
 /* Entity diagnostics are one full-width data surface, not masonry cards. On a narrow panel the table
    keeps useful columns and scrolls inside its card instead of crushing every value into a tall strip. */
 .entity-cards{columns:auto}
@@ -403,6 +405,7 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 @media (max-width:600px){.cfg-help{left:16px;right:16px;top:auto;bottom:calc(16px + env(safe-area-inset-bottom,0px));width:auto;max-height:55vh}}
 /* Configure dividers get a slightly stronger dark-only token than dense tables; light mode retains its
    existing divider colour. Compact subgroups and each card's first row still remove their rule below. */
+/* component:begin */
 .frow{display:flex;align-items:flex-start;gap:12px;padding:10px 0;border-top:1px solid var(--config-divider)}
 /* Labels start level with the top of their control rather than centring on a tall one. */
 .frow .flabel>span:first-child{display:block;min-height:24px;line-height:24px}
@@ -431,6 +434,7 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 /* WebKit keeps a select's vertical padding inside the fixed 34px box and clips the value text; the
    browser centres select text itself, so only the horizontal padding is needed. */
 .frow select{padding-top:0;padding-bottom:0}
+/* component:end */
 /* The package picker's inline 92% width excludes its padding and border; on a phone that runs past the edge. */
 #pkgdlg{box-sizing:border-box}
 .ha-oauth-status{display:block;color:var(--dim);font-size:.9em;margin:5px 0 3px}
@@ -539,6 +543,7 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 .pip.on{color:var(--highlight)}                             /* linked — highlight colour */
 .pip:hover{background:var(--input-bg);border-color:var(--border)}
 /* Toggle: a switch element (.on) or the track after a hidden checkbox (input:checked+.toggle). */
+/* component:begin */
 .toggle{position:relative;box-sizing:content-box;width:40px;height:22px;border-radius:12px;background:var(--border);border:1px solid var(--border-strong);cursor:pointer;transition:.15s;flex:0 0 auto}
 .toggle.on,input:checked+.toggle{background:var(--primary);border-color:var(--primary)}
 .toggle.blocked{opacity:.4;cursor:not-allowed}
@@ -557,6 +562,9 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
   .frow .fctl input[type=text],.frow .fctl input[type=password],.frow .fctl input[type=number],.frow .fctl select{
     flex:1 1 auto;width:100%;min-width:0;box-sizing:border-box
   }
+}
+/* component:end */
+@media(max-width:600px){
   .ha-entity-picker{width:100%;min-width:0}
   .ha-area-picker{width:100%;min-width:0}
   .frow .fctl .ha-area-picker,.frow .fctl .hd-picker{width:100%}
