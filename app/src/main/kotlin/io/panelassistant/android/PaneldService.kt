@@ -69,8 +69,6 @@ import io.panelassistant.android.http.ConfigDiscoverySuggestions
 import io.panelassistant.android.http.DiagReader
 import io.panelassistant.android.http.retainCompanionLeaseUntilHelperIdle
 import io.panelassistant.android.logship.LogCapture
-import io.panelassistant.android.logship.LogShipper
-import io.panelassistant.android.logship.webViewConsoleEnabled
 import io.panelassistant.android.security.ApprovalBroker
 import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.sensors.SensorReporter
@@ -266,7 +264,6 @@ internal data class NetworkRuntimeIdentity(
 internal data class ConfigOwnerRefreshPlan(
     val adaptiveBrightness: Boolean,
     val autoSleep: Boolean,
-    val logShipping: Boolean,
     val keepAwake: Boolean,
     val launcherHome: Boolean,
     val rendererTarget: Boolean,
@@ -280,9 +277,6 @@ internal fun configOwnerRefreshPlan(changedKeys: Set<String>): ConfigOwnerRefres
     return ConfigOwnerRefreshPlan(
         adaptiveBrightness = changedKeys.any(ha::contains),
         autoSleep = changedKeys.any((ha + setOf("panel_id", PresenceMode.KEY, "auto_sleep_touch_delay_seconds"))::contains),
-        logShipping = changedKeys.any(setOf(
-            "log_ship_enabled", "log_ship_system_enabled", "log_ship_host", "log_ship_port", "log_ship_protocol",
-        )::contains),
         keepAwake = "keep_awake" in changedKeys,
         launcherHome = changedKeys.any(setOf("launcher_package", "dashboard_package", "ha_url", SETUP_EVER_COMPLETED_PREF)::contains),
         rendererTarget = changedKeys.any((ha + setOf("dashboard_package", "home_dashboard"))::contains),
@@ -397,7 +391,8 @@ class PaneldService : Service() {
     private lateinit var sensors: SensorReporter
     private lateinit var wifiDiagnostics: AndroidWifiDiagnostics
     private lateinit var wifiOutageTracker: WifiOutageTracker
-    private lateinit var logShipper: LogShipper
+    /** The dashboard console source runs only outside Hardened mode, which refuses the CDP relay it reads through. */
+    private fun webViewConsoleEnabled(): Boolean = !config.hardenedSecurityEnabled
     private lateinit var logCaptureApp: LogCapture
     private lateinit var logCaptureSystem: LogCapture
     private lateinit var logCaptureWebView: LogCapture
@@ -551,7 +546,6 @@ class PaneldService : Service() {
         val preparedConfig = Config(this@PaneldService)
         preparedConfig.migrateLiveStore() // carry persisted settings across a schema bump before anything reads them
         // These migrations and generated identities precede every renderer and network owner.
-        preparedConfig.migrateLogShipTcpDefault()
         io.panelassistant.android.platform.reconcileSetupDeviceAdmin(
             preparedConfig, io.panelassistant.android.platform.AndroidScreenPower(this@PaneldService),
         )
@@ -727,19 +721,16 @@ class PaneldService : Service() {
             helperDump = HelperClient::logcatDump,
             knownNoise = { profile.knownLogNoise },
         )
-        // The dashboard's JavaScript console, read over a CDP relay the user started. Off unless log
-        // shipping is configured, and never in Hardened mode, where the relay itself is refused.
-        logCaptureWebView = LogCapture.webView(scope) { webViewConsoleEnabled(config) }
-        // Optional remote log shipping (off + inert unless a sink host is configured). Started in
-        // onStartCommand alongside the other network subsystems; restarted on a /config change.
-        logShipper = LogShipper(config, scope, logCaptureApp, logCaptureWebView, logCaptureSystem)
+        // The dashboard's JavaScript console, read over a CDP relay the user started, only while a Logs
+        // viewer follows it. Never in Hardened mode, where the relay itself is refused.
+        logCaptureWebView = LogCapture.webView(scope) { webViewConsoleEnabled() }
 
         displayPower.buildControllers()
         voiceAudio.buildAnnouncements()
         haLinks = ServiceHaLinks(
             this, scope, config, teardownBoundary, panelAssistantReporter, panelAssistantCommands,
             voiceAudio.panelAssistantVoice, voiceAudio.voiceStream, { runtime }, { server },
-            panelAssistantLogs = io.panelassistant.android.panelassistant.PanelAssistantLogs(config, logCaptureApp, logCaptureSystem, logShipper::setPanelAssistantForwarding),
+            panelAssistantLogs = io.panelassistant.android.panelassistant.PanelAssistantLogs(config, logCaptureApp, logCaptureSystem),
         )
         displayPower.bindHaAmbient()
         controls.buildLighting()
@@ -881,7 +872,7 @@ class PaneldService : Service() {
             tame = controls.tame, tameProfileCandidates = profile.tameVendorCandidates,
             // Live log viewer sources (Logs tab). System is gated on Su.available() per request.
             logApp = logCaptureApp, logSystem = logCaptureSystem, logWebView = logCaptureWebView,
-            webViewConsoleEnabled = { webViewConsoleEnabled(config) },
+            webViewConsoleEnabled = ::webViewConsoleEnabled,
             effectiveBrightness = { displayPower.brightness.getBrightness() },
             onRepairCompanionUrl = componentOperations::repairCompanionUrl,
             onInstallComponent = { name, action, version -> componentOperations.installComponent(name, action, version) },
@@ -1278,7 +1269,6 @@ class PaneldService : Service() {
             cost.work(units = 1L)
         }
         appliedNetworkConfiguration = desired
-        if (ownerRefresh.logShipping) runCatching { logShipper.reconfigure() }
         if (ownerRefresh.keepAwake) displayPower.applyKeepAwake()
         if (ownerRefresh.autoSleep) runCatching { displayPower.refreshAutoSleepPresence() }
         if (ownerRefresh.rendererTarget) {
@@ -1451,7 +1441,6 @@ class PaneldService : Service() {
             "CPU profile" to (controllers.cpuTier ?: "n/a"),
             "Network ADB" to networkAdbDiagnostic(controllers.networkAdbPersisted, controllers.networkAdbActive),
             "USB debugging" to controls.usbDebugging.statusText(),
-            "Log shipping" to logShipper.statusText(),
             "Audio playback" to voiceAudio.audio.snapshot().statusText(),
         )
         appDatabase?.let { extras["App database"] = it }
@@ -1795,8 +1784,6 @@ class PaneldService : Service() {
             liveSettingAuthority.replayKeysObserved(PanelCommandDispatcher.APPLY_SETTING_KEYS) { key, value, previous, fence ->
                 replayLiveSettingObserved(activeRuntime.commands, key, value, previous, fence)
             }
-            // Forward our own logcat to the configured aggregator (no-op unless a sink host is set).
-            logShipper.start()
             // A failed queued mode stays authoritative. Otherwise restore durable intent through the
             // acknowledged command path, so a failed overlay attachment remains pending for retry.
             val restoredNavbarMode = config.navbarMode
@@ -2253,7 +2240,6 @@ class PaneldService : Service() {
             }
             controls.closeLedEffect(::closeOwner)
             displayPower.closeWakeAndPower(::closeOwnerResult, asyncTeardownDeadline)
-            closeOwner("log shipper") { logShipper.stop() }
             closeOwner("performance reader") { io.panelassistant.android.http.PerfReader.stop() }
             closeOwner("app log capture") { logCaptureApp.close() }
             closeOwner("system log capture") { logCaptureSystem.close() }

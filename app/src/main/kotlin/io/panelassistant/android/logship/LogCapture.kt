@@ -38,10 +38,10 @@ data class LogCaptureRecord(
 
 /**
  * Shared, demand-driven logcat capture. ONE subprocess and ONE redaction pass feed every consumer —
- * the remote [LogShipper] and any live viewers on the `:8888` Logs tab — plus a bounded ring of
+ * the Panel Assistant log stream and any live viewers on the `:8888` Logs tab — plus a bounded ring of
  * recent lines so a viewer that attaches while capture is already running gets instant backlog.
  *
- * Runs only while it has subscribers (idle-stop): with log shipping off and no viewer connected
+ * Runs only while it has subscribers (idle-stop): with no Panel Assistant log grant and no viewer connected
  * there is no logcat subprocess at all. Two sources exist as separate instances:
  *  - [app]: ha-paneld's own-process logcat (its `Log.*` output + the Ktor SLF4J lines) —
  *    own-uid, so readable with no `READ_LOGS` permission and no root.
@@ -199,7 +199,7 @@ class LogCapture(
         }
     }
 
-    /** Structured events from the same capture and redaction pass as the raw viewer and shipper.
+    /** Structured events from the same capture and redaction pass as the raw viewer and the Panel Assistant stream.
      * Banners, malformed headers and standalone continuation lines have no native event metadata. */
     fun subscribeRecords(listener: (LogCaptureRecord) -> Unit): AutoCloseable = subscribe { line ->
         parseRecord(line)?.let(listener)
@@ -569,7 +569,7 @@ class LogCapture(
         private const val CAPTURE_WORK_BYTES_MAX = 4L * 1024 * 1024
 
         /** Own-process logcat — no `READ_LOGS` / root. `-T 1` starts at "now" so a restart doesn't
-         *  replay the whole ring buffer into the shipper. */
+         *  replay the whole ring buffer into its consumers. */
         fun app(scope: CoroutineScope, knownNoise: () -> Set<String> = { emptySet() }) = LogCapture(
             scope,
             listOf("logcat", "-v", "threadtime", "-T", "1", "*:V"),
@@ -600,8 +600,8 @@ class LogCapture(
             knownNoise = knownNoise,
         )
 
-        /** Dashboard WebView console over the CDP relay. [enabled] keeps it idle unless log shipping is
-         *  configured; it never starts the relay itself. */
+        /** Dashboard WebView console over the CDP relay. [enabled] keeps it idle in Hardened mode; it
+         *  never starts the relay itself. */
         fun webView(scope: CoroutineScope, enabled: () -> Boolean) = LogCapture(
             scope,
             streamCmd = emptyList(),

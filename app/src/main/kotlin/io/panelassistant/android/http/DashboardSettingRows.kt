@@ -48,7 +48,7 @@ internal class DashboardSettingRows(private val config: Config) {
         caps: Capabilities,
     ): String = listOf(
         "wake_on_wave", "prevent_idle_dim", "watchdog_enabled", "kiosk_lock", "touch_sound",
-        "silence_boot_chime", "keep_awake", "navbar_mode", "log_ship_enabled", "log_ship_system_enabled",
+        "silence_boot_chime", "keep_awake", "navbar_mode",
         "home_dashboard", "ha_area", "dashboard_package", "launcher_package",
     ).let { keys ->
         keys.mapNotNull { key ->

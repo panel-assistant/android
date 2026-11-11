@@ -158,40 +158,6 @@ class WebViewConsoleTest {
     }
 
     @Test
-    fun shipperSubscriptionCarriesBothSourcesAndDetachesBoth() {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        try {
-            val running = java.util.concurrent.atomic.AtomicInteger()
-            fun source(text: String) = LogCapture(
-                scope,
-                streamCmd = emptyList(),
-                dumpCmd = { emptyList() },
-                lineStream = { emit ->
-                    running.incrementAndGet()
-                    try {
-                        emit(text)
-                        awaitCancellation()
-                    } finally {
-                        running.decrementAndGet()
-                    }
-                },
-            )
-            val received = Collections.synchronizedList(ArrayList<String>())
-            val got = CountDownLatch(2)
-            val subscription = subscribeAll(source("app line"), source("console line"))
-                .invoke { received.add(it); got.countDown() }
-            assertTrue("both sources did not deliver", got.await(5, TimeUnit.SECONDS))
-            assertEquals(setOf("app line", "console line"), received.toSet())
-            subscription.close()
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            while (running.get() != 0 && System.nanoTime() < deadline) Thread.sleep(10)
-            assertEquals(0, running.get())
-        } finally {
-            scope.cancel()
-        }
-    }
-
-    @Test
     fun urlCredentialRedactionIsIdempotent() {
         val once = LogCapture.redact("GET https://user:pa55@host/path")
         assertEquals("GET https://***@host/path", once)
@@ -274,14 +240,6 @@ class WebViewConsoleTest {
         assertEquals(1, coalescer.offer(event("retry token=aaa")).size)
         clock.ms += 10
         assertEquals(emptyList<String>(), coalescer.offer(event("retry token=bbb")))
-    }
-
-    @Test
-    fun consoleSourceRunsOnlyWhileShippingIsConfiguredOutsideHardened() {
-        assertTrue(webViewConsoleEnabled(shippingEnabled = true, shippingHost = "sink.lan", hardened = false))
-        assertFalse(webViewConsoleEnabled(shippingEnabled = false, shippingHost = "sink.lan", hardened = false))
-        assertFalse(webViewConsoleEnabled(shippingEnabled = true, shippingHost = " ", hardened = false))
-        assertFalse(webViewConsoleEnabled(shippingEnabled = true, shippingHost = "sink.lan", hardened = true))
     }
 
     @Test

@@ -1048,11 +1048,6 @@
    "sourceHash": "999f23fcd7bec7075e54bb5dea0d9c548bfe7261f95b911ed8e23d2f4188724f",
    "state": "machine-cross-checked"
   },
-  "configure.group.logging": {
-   "text": "Rejestrowanie",
-   "sourceHash": "d3ef01b4a9c9910364c9b26b2499c8787a0461d2d24ab80376fff736a288b34c",
-   "state": "machine-cross-checked"
-  },
   "configure.group.sensors": {
    "text": "Czujniki",
    "sourceHash": "76140e34f635bb941ff5b06eb58aa6c34d688acd2c6c72d4ded71b0d7410b287",
@@ -3411,11 +3406,6 @@
   "dashboard.fact.local_state_sync": {
    "text": "Synchronizacja stanu lokalnego",
    "sourceHash": "d6669e4250bce3cd7d1d101ab9a296f0040770664053d24793f3ffdeafd85761",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.fact.log_shipping": {
-   "text": "Przesyłanie logów",
-   "sourceHash": "5920a9f0c9fb9680781176adb10176b3eb5a2c7f2bfcf39e3f720fcdc7d37e97",
    "state": "machine-cross-checked"
   },
   "dashboard.fact.mdns": {
@@ -9758,76 +9748,6 @@
    "sourceHash": "b2dadcf62b45755d46bca03a6522073177068495b10956c04c39699194956d04",
    "state": "machine-cross-checked"
   },
-  "settings.log_ship_enabled.help": {
-   "text": "Przekazuj własny dziennik procesu Panel Assistant — nie pełny dziennik systemowy — do centralnego kolektora logów (LAN-only; tokeny i hasła są maskowane).",
-   "sourceHash": "8df33e7d8c2821dd9e70fd2ac3723c8be878bce9105bdd332732f4f6bea21421",
-   "state": "machine-cross-checked"
-  },
-  "settings.log_ship_enabled.label": {
-   "text": "Wysyłanie logów",
-   "sourceHash": "ee4fd7d2333c7de7c8d74fd95cfb065c2be72bd2e52dc3b58cf06c0e1d3d3634",
-   "state": "machine-cross-checked"
-  },
-  "settings.log_ship_enabled.summary": {
-   "text": "Wyślij własny dziennik Panel Assistant do kolektora w twojej sieci.",
-   "sourceHash": "29c261aab6016eeed9cb01834c51e09ad646b4f4bbf315c70e9f3bb8feb556e1",
-   "state": "machine-cross-checked"
-  },
-  "settings.log_ship_host.help": {
-   "text": "Host kolektora logów; puste pole pozostawia wysyłanie nieaktywne. Podany tutaj schemat lub :port jest uwzględniany (udp://collector, collector:1514).",
-   "sourceHash": "0294f7fbe925135c5f7f310e2a92a2078b168792888dd39d6e41976875b3afaa",
-   "state": "machine-cross-checked"
-  },
-  "settings.log_ship_host.label": {
-   "text": "Host kolektora logów",
-   "sourceHash": "a5ac18cf8b00d13179cc0e076721d00782af377366831a3a6a0a9d39237f973c",
-   "state": "machine-cross-checked"
-  },
-  "settings.log_ship_host.summary": {
-   "text": "Adres kolektora logów. Puste pole wyłącza przesyłanie logów.",
-   "sourceHash": "2de7304ca6cbdb82707a94e19b7e94df4ae18b8d408730c04fe716f554625fba",
-   "state": "machine-cross-checked"
-  },
-  "settings.log_ship_port.label": {
-   "text": "Port kolektora logów",
-   "sourceHash": "5746057fdae096de43671f56d408c9ca3f8ef27531f2f5b11b2deb8dc3b3cd82",
-   "state": "machine-cross-checked"
-  },
-  "settings.log_ship_port.summary": {
-   "text": "Port kolektora logów.",
-   "sourceHash": "4cf403c3eedb4aae0bc497387596f2a6d1bcc5908d9b883f821e381e733cc4a3",
-   "state": "machine-cross-checked"
-  },
-  "settings.log_ship_protocol.help": {
-   "text": "TCP jest ustawieniem domyślnym, bo zgłasza kolektor logów, który odrzuca połączenie lub jest niedostępny; UDP tego nie potrafi, więc błędne ustawienie w tym przypadku zawodzi bez żadnego komunikatu. Port 514 obsługuje oba.",
-   "sourceHash": "da7a0fd613d1904e5f6c2e7502bf4f1949584eb8f4326de2e56ee51d49397b1a",
-   "state": "machine-cross-checked"
-  },
-  "settings.log_ship_protocol.label": {
-   "text": "Protokół",
-   "sourceHash": "cf0883343f4abef779b777c35764f86c9f1f4324e8b5490840245d02ad2f7c6f",
-   "state": "machine-cross-checked"
-  },
-  "settings.log_ship_protocol.summary": {
-   "text": "Transport do odbiornika. TCP zgłasza, gdy odbiornik odrzuca połączenie.",
-   "sourceHash": "5bec87aa9a018b8b5b0da91108c8a767503882098e12e591d58363b9025d7eee",
-   "state": "machine-cross-checked"
-  },
-  "settings.log_ship_system_enabled.help": {
-   "text": "Przekazuj logi systemu Android do tego samego kolektora logów, gdy włączone jest wysyłanie logów.\n\n- Domyślnie wyłączone.\n- Wymaga TCP lub HTTP oraz uprawnień roota lub zainstalowanego pomocnika.\n- Wpisy są maskowane; przy dużym natężeniu mogą zostać odrzucone.",
-   "sourceHash": "51072217eb6ba0f7ad594b0903524921774b8437d14b20c5c12894c59d3bef42",
-   "state": "machine-cross-checked"
-  },
-  "settings.log_ship_system_enabled.label": {
-   "text": "Wysyłanie logów systemowych",
-   "sourceHash": "a70c0a4788dfe35c2e82417373e842d10e46c33ac5754a61f524905a418470d6",
-   "state": "machine-cross-checked"
-  },
-  "settings.log_ship_system_enabled.summary": {
-   "text": "Przesyłaj również logi systemowe Androida do kolektora.",
-   "sourceHash": "a172f1f97d43da721b10903ca5c2268afbd25f6b77048716ceb1c9526bdf13da",
-   "state": "machine-cross-checked"
-  },
   "settings.manufacturer.help": {
    "text": "Nadpisanie producenta na karcie urządzenia w HA (puste = profil/auto).",
    "sourceHash": "8bc18ea3fa4542ad27907e0ee82537e8430e18693d4465fa6021b045b19e5a6f",
@@ -11341,21 +11261,6 @@
   "configure.enum.dashboard_theme.light": {
    "text": "Jasny",
    "sourceHash": "dbcd5e7bb7a0f538810de44c3efbd813037ee3fa358747bb71fa58e157af45f7",
-   "state": "machine-cross-checked"
-  },
-  "configure.enum.log_ship_protocol.http": {
-   "text": "Protokół HTTP",
-   "sourceHash": "cfaf50c20af6e519ca09653e2cb00d5453a3068c4d973d456b959a53b72e7718",
-   "state": "machine-cross-checked"
-  },
-  "configure.enum.log_ship_protocol.syslog_tcp": {
-   "text": "Syslog przez TCP",
-   "sourceHash": "91de40e260ce02c13911216393666f52c0a32e6d3b3dd7cfc5dd02711f58f2b5",
-   "state": "machine-cross-checked"
-  },
-  "configure.enum.log_ship_protocol.syslog_udp": {
-   "text": "Syslog przez UDP",
-   "sourceHash": "cdd9bce57411aec9a0af3472b278942d976f8f616cb462feebc82082714b7df7",
    "state": "machine-cross-checked"
   },
   "configure.enum.network_address_family.automatic": {

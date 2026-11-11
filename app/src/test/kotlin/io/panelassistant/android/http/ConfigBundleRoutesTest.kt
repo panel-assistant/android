@@ -66,6 +66,34 @@ class ConfigBundleRoutesTest {
         }
     }
 
+    @Test fun `a panel holding the retired direct log sink exports and imports without writing it`() {
+        val legacy = mapOf<String, Any?>(
+            "log_ship_enabled" to true, "log_ship_system_enabled" to false, "log_ship_host" to "collector.lan",
+            "log_ship_port" to 1514, "log_ship_protocol" to "syslog-udp",
+        )
+        for (query in listOf("", "?strict=1", "?mode=fleet")) PaneldServerHttpFixture().use { fixture ->
+            fixture.values.putAll(legacy)
+            assertTrue(fixture.config.migrateLiveStore())
+            testApplication {
+                application { mountConfigBundleRoutes(fixture) }
+                val exported = client.get("/api/v1/config/export")
+                assertEquals(HttpStatusCode.OK, exported.status)
+                val bundle = requireNotNull(ConfigBundle.parse(exported.bodyAsText()))
+                assertTrue(bundle.values.keys.toString(), bundle.values.keys.none { it.startsWith("log_ship_") })
+                val imported = client.post("/api/v1/config/import$query") {
+                    header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    setBody(ConfigBundle.fromValues(mapOf(
+                        "dark_mode" to "false", "log_ship_enabled" to "false", "log_ship_host" to "other.lan",
+                        "log_ship_port" to "514", "log_ship_protocol" to "http",
+                    )).serialize())
+                }
+                assertEquals(imported.bodyAsText(), HttpStatusCode.OK, imported.status)
+            }
+            assertFalse(fixture.config.darkMode)
+            assertEquals("the stored sink is only ever read, never rewritten", legacy, fixture.values.filterKeys { it in legacy })
+        }
+    }
+
     @Test fun `fleet import previews portable settings and skips device local and secret ones`() {
         PaneldServerHttpFixture().use { fixture ->
             testApplication {

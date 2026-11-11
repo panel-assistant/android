@@ -39,10 +39,10 @@ class LoggingRoutesTest {
                 application { fixture.mount(this) }
                 val cases = listOf(
                     "app" to (HttpStatusCode.NotFound to "log viewer unavailable\n"),
-                    "webview" to (HttpStatusCode.ServiceUnavailable to "webview console needs log shipping configured\n"),
+                    "webview" to (HttpStatusCode.ServiceUnavailable to "webview console is unavailable in Hardened mode\n"),
                     "system" to (HttpStatusCode.ServiceUnavailable to "system log needs a LOGCAT helper\n"),
                     "app-raw" to (HttpStatusCode.NotFound to "log viewer unavailable\n"),
-                    "webview-raw" to (HttpStatusCode.ServiceUnavailable to "webview console needs log shipping configured\n"),
+                    "webview-raw" to (HttpStatusCode.ServiceUnavailable to "webview console is unavailable in Hardened mode\n"),
                     "system-raw" to (HttpStatusCode.ServiceUnavailable to "system log needs a LOGCAT helper\n"),
                     "invalid" to (HttpStatusCode.BadRequest to "unknown source 'invalid' (app|system|webview)\n"),
                 )

@@ -1,6 +1,6 @@
 # Log-shipping receiver
 
-A dependency-free Node script that pretends to be your log collector, so you can answer one question without touching your real logging stack: **is this panel actually sending anything, and is what it sends valid?**
+A dependency-free Node script that pretends to be your log collector, so you can answer one question without touching your real logging stack: **are this panel's logs actually being sent, and is what arrives valid?**
 
 It listens on UDP, TCP and HTTP at the same time, prints every record it receives with a full RFC5424 breakdown, and says so loudly when a frame does not parse. That last part is the useful bit — a real collector discards an unparseable frame in silence, which looks exactly like nothing arriving at all.
 
@@ -14,7 +14,7 @@ node receiver.mjs --self-test
 
 This sends one known-good frame to each of its own listeners and reports `PASS` or `FAIL`. If this fails, the problem is local — a port already in use, or a firewall — and there is no point looking at the panel yet.
 
-## Receive from a panel
+## Receive panel logs
 
 Start it, leaving it running:
 
@@ -22,17 +22,9 @@ Start it, leaving it running:
 node receiver.mjs --udp 5514 --tcp 5514 --http 5515
 ```
 
-Then point the panel at the machine you just started it on. Either set **Sink host**, **Sink port** and **Protocol** on the panel's Configure tab at `http://<panel>:8888`, or from a shell:
+Then choose the machine you just started it on as Panel Assistant's log destination in Home Assistant. Panels send their logs to Panel Assistant, which forwards them over syslog or HTTP.
 
-```sh
-curl -fsS -X POST "http://<panel>:8888/api/v1/config" \
-  --data-urlencode log_ship_enabled=true \
-  --data-urlencode log_ship_host=<your-machine> \
-  --data-urlencode log_ship_port=5514 \
-  --data-urlencode log_ship_protocol=syslog-udp
-```
-
-Records should appear within a few seconds. The panel's own view of the same thing is the **Log shipping** row on `http://<panel>:8888/` and in `/diag`.
+Records should appear within a few seconds.
 
 Ports below 1024 need root, which is why the defaults are 5514/5515. To listen on the real syslog port, run `sudo node receiver.mjs --udp 514`.
 
@@ -67,8 +59,7 @@ A frame that does not parse is reported as `PARSE FAIL` with a hex dump, so you 
 Check these in order, because each one rules out everything below it.
 
 1. `--self-test` passes, so the receiver and the local firewall are fine.
-2. The panel can reach this machine at all: `curl http://<panel>:8888/diag` works in the other direction, but that proves nothing about the reverse path. Container and VM networks in particular are often reachable outbound and not inbound.
+2. Home Assistant can reach this machine at all. A working connection in the other direction proves nothing about the reverse path. Container and VM networks in particular are often reachable outbound and not inbound.
 3. The protocol matches what you are listening on. UDP and TCP are different listeners even on the same port number, and a collector configured for one refuses or ignores the other.
-4. The panel's status row says `sending` or `connected` rather than `disconnected (…)`. The reason in brackets names the fault.
 
-UDP is unacknowledged by design: a panel reporting `sending` has genuinely handed the datagrams to the network, and it cannot know whether anything received them. That is what this script is for.
+UDP is unacknowledged by design: the sender cannot know whether anything received the datagrams. That is what this script is for.

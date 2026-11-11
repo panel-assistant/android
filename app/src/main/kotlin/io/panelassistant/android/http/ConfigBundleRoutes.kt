@@ -12,7 +12,6 @@ import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.Validation
 import io.panelassistant.android.haUrl
 import io.panelassistant.android.security.SensitiveOperation
-import io.panelassistant.android.util.LogShipEndpoint
 import io.panelassistant.android.util.Json
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -144,12 +143,6 @@ internal class ConfigBundleRoutes(
             skipped.add("zigbee_router")
             warn.add("legacy zigbee_router=false skipped to preserve untouched vendor gateway ownership")
         }
-        // Canonicalise the sink triple before it is previewed OR applied, so a dry run cannot advertise
-        // a destination the apply would not write. Applying it here is not what makes the stored fields
-        // consistent — Config.stageImportDependencies does that for every applyAccepted path — but doing
-        // it before the branch keeps preview and apply the same operation on the same values.
-        LogShipEndpoint.canonicalUpdate(accepted, config.logShipHost, config.logShipPort, config.logShipProtocol)
-            ?.let { accepted.putAll(it) }
         val strict = call.request.queryParameters["strict"] == "1"
         if ((strict && errors.isNotEmpty()) || (accepted.isEmpty() && errors.isNotEmpty())) {
             call.respondText(importJson("rejected", emptyList(), skipped, warn, errors), ContentType.Application.Json, HttpStatusCode.UnprocessableEntity)

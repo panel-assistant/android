@@ -44,13 +44,6 @@ class SettingsRegistryPresentationTest {
         assertTrue(help.contains("Android Home app"))
     }
 
-    @Test fun processAndSystemLogShippingRemainSeparateOptIns() {
-        val system = SettingsRegistry.spec("log_ship_system_enabled")!!
-        assertEquals("false", system.default)
-        assertTrue(system.help.contains("when Ship logs is on"))
-        assertTrue(system.help.contains("Requires TCP or HTTP"))
-    }
-
     @Test fun navbarModeIsAHomeAssistantSelectWithAConfigureSyncControl() {
         val spec = SettingsRegistry.spec("navbar_mode")!!
         assertFalse(spec.haExposedByDefault)

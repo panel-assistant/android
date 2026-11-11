@@ -438,7 +438,7 @@ class ConfigPostProductionRouteTest {
                     .associateBy { it.getString("key") }
                 val german = io.panelassistant.android.i18n.CatalogueLoader { java.io.File("src/main/assets", it).readText() }.strings("de")
                 fun list(field: JSONObject, name: String) = field.getJSONArray(name).let { a -> (0 until a.length()).map(a::getString) }
-                for (key in listOf("navbar_mode", "camera_resolution", "log_ship_protocol", "ui_language")) {
+                for (key in listOf("navbar_mode", "camera_resolution", "ui_language")) {
                     val spec = io.panelassistant.android.config.SettingsRegistry.SPECS.single { it.key == key }
                     val field = byKey[key] ?: continue
                     assertEquals(

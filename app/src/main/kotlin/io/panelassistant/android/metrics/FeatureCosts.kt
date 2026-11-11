@@ -73,7 +73,6 @@ enum class FeatureCostOperation(
     REMOTE_INPUT("control.remote_input"),
     DASHBOARD_STORAGE_CLEAR("dashboard.storage_clear"),
     LOG_CAPTURE_BATCH("log.capture_batch"),
-    LOG_SHIP_BATCH("log.ship_batch"),
 }
 
 enum class FeatureCostOutcome { SUCCESS, FAILURE, CANCELLED, REJECTED }

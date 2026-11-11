@@ -1,7 +1,6 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.logship.LogCapture
-import io.panelassistant.android.logship.LogShipStatusProjection
 import io.panelassistant.android.util.HelperClient
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -56,7 +55,7 @@ private class LogCaptures(
                 return LogSelection.Refused(HttpStatusCode.ServiceUnavailable, "system log needs a LOGCAT helper\n")
             }
             "webview" -> if (webViewConsoleEnabled()) webView else {
-                return LogSelection.Refused(HttpStatusCode.ServiceUnavailable, "webview console needs log shipping configured\n")
+                return LogSelection.Refused(HttpStatusCode.ServiceUnavailable, "webview console is unavailable in Hardened mode\n")
             }
             else -> return LogSelection.Refused(HttpStatusCode.BadRequest, "unknown source '$source' (app|system|webview)\n")
         } ?: return LogSelection.Refused(HttpStatusCode.NotFound, "log viewer unavailable\n")

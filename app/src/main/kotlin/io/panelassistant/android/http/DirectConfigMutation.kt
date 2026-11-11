@@ -18,7 +18,6 @@ import io.panelassistant.android.setHaClientId
 import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.setHaRefreshToken
 import io.panelassistant.android.setHaTokenExpiry
-import io.panelassistant.android.util.LogShipEndpoint
 
 internal data class DirectConfigMutationPlan(
     val changedKeys: Set<String>,
@@ -67,23 +66,6 @@ internal fun applyDirectConfigDelegatedSettings(
 }
 
 internal data class DirectCredentialEffects(val haChanged: Boolean)
-
-/** Stage the three coupled log destination fields through the endpoint owner which honours a scheme
- * or port embedded in the host value. */
-internal fun stageDirectLogShipping(config: Config, posted: Map<String, String>) {
-    val enabled = posted["log_ship_enabled"]?.toBooleanStrictOrNull()
-    val host = posted["log_ship_host"]
-    val port = posted["log_ship_port"]?.toIntOrNull()
-    val protocol = posted["log_ship_protocol"]
-    if (enabled != null || host != null || port != null || protocol != null) {
-        config.setLogShipping(
-            enabled ?: config.logShipEnabled,
-            host ?: config.logShipHost,
-            port ?: config.logShipPort,
-            protocol ?: config.logShipProtocol,
-        )
-    }
-}
 
 /** Stage the direct form's coupled Home Assistant credentials through their real Config owners. Blank
  * secret placeholders preserve existing credentials except where the URL is explicitly cleared or the
@@ -151,21 +133,6 @@ internal data class DirectConfigOrdinaryOutcomes(
     val rejected: Set<String>,
 )
 
-/** Canonical values a successful direct write must read back. Compute this while the transaction still
- * sees pre-commit state: a legacy log host may carry an embedded scheme/port which outranks a partial
- * update, and that precedence is no longer recoverable after the owner canonicalizes the stored host. */
-internal fun directConfigExpectedReadBack(
-    config: Config,
-    posted: Map<String, String>,
-): Map<String, String> = posted.toMutableMap().apply {
-    LogShipEndpoint.canonicalUpdate(
-        posted,
-        config.logShipHost,
-        config.logShipPort,
-        config.logShipProtocol,
-    )?.forEach { (key, value) -> if (key in posted) put(key, value) }
-}
-
 /**
  * Describe durable outcomes from committed read-back, never from the planned changed-key set. This is
  * intentionally independent of which writer claimed a key: a read-then-drop handler and a setter whose
@@ -175,12 +142,11 @@ internal fun directConfigOrdinaryOutcomes(
     config: Config,
     posted: Map<String, String>,
     changedKeys: Set<String>,
-    expectedReadBack: Map<String, String> = posted,
 ): DirectConfigOrdinaryOutcomes {
     val applied = linkedSetOf<String>()
     val rejected = linkedSetOf<String>()
     changedKeys.filterNot { it in SettingsRegistry.liveApplyKeys() }.forEach { key ->
-        val expected = expectedReadBack[key] ?: return@forEach
+        val expected = posted[key] ?: return@forEach
         val spec = SettingsRegistry.spec(key)
         val actual = when {
             key in SettingsRegistry.directPostExcludedKeys -> null

@@ -1078,21 +1078,6 @@
       "sourceHash": "dbcd5e7bb7a0f538810de44c3efbd813037ee3fa358747bb71fa58e157af45f7",
       "state": "machine-cross-checked"
     },
-    "configure.enum.log_ship_protocol.http": {
-      "text": "Protocollo HTTP",
-      "sourceHash": "cfaf50c20af6e519ca09653e2cb00d5453a3068c4d973d456b959a53b72e7718",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.log_ship_protocol.syslog_tcp": {
-      "text": "Syslog tramite TCP",
-      "sourceHash": "91de40e260ce02c13911216393666f52c0a32e6d3b3dd7cfc5dd02711f58f2b5",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.log_ship_protocol.syslog_udp": {
-      "text": "Syslog tramite UDP",
-      "sourceHash": "cdd9bce57411aec9a0af3472b278942d976f8f616cb462feebc82082714b7df7",
-      "state": "machine-cross-checked"
-    },
     "configure.enum.network_address_family.automatic": {
       "text": "Automatico",
       "sourceHash": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
@@ -1247,11 +1232,6 @@
       "sourceHash": "999f23fcd7bec7075e54bb5dea0d9c548bfe7261f95b911ed8e23d2f4188724f",
       "state": "machine-cross-checked",
       "text": "Identità"
-    },
-    "configure.group.logging": {
-      "sourceHash": "d3ef01b4a9c9910364c9b26b2499c8787a0461d2d24ab80376fff736a288b34c",
-      "state": "machine-cross-checked",
-      "text": "Registrazione"
     },
     "configure.group.sensors": {
       "sourceHash": "76140e34f635bb941ff5b06eb58aa6c34d688acd2c6c72d4ded71b0d7410b287",
@@ -3787,11 +3767,6 @@
       "sourceHash": "d6669e4250bce3cd7d1d101ab9a296f0040770664053d24793f3ffdeafd85761",
       "state": "machine-cross-checked",
       "text": "Sincronizzazione stato locale"
-    },
-    "dashboard.fact.log_shipping": {
-      "sourceHash": "5920a9f0c9fb9680781176adb10176b3eb5a2c7f2bfcf39e3f720fcdc7d37e97",
-      "state": "machine-cross-checked",
-      "text": "Invio log"
     },
     "dashboard.fact.mdns": {
       "sourceHash": "738a8d7c6853a421b73d91990afba3d73f37ed9ec7305ecfd3284408e3315992",
@@ -10931,76 +10906,6 @@
     "settings.launcher_package.summary": {
       "text": "App aperta dal pulsante di avvio.",
       "sourceHash": "b2dadcf62b45755d46bca03a6522073177068495b10956c04c39699194956d04",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_enabled.help": {
-      "text": "Inoltra il log del processo di Panel Assistant, non l'intero log di sistema, a un collettore centrale (LAN-only, con token e password oscurati).",
-      "sourceHash": "8df33e7d8c2821dd9e70fd2ac3723c8be878bce9105bdd332732f4f6bea21421",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_enabled.label": {
-      "sourceHash": "ee4fd7d2333c7de7c8d74fd95cfb065c2be72bd2e52dc3b58cf06c0e1d3d3634",
-      "state": "machine-cross-checked",
-      "text": "Invia log"
-    },
-    "settings.log_ship_enabled.summary": {
-      "text": "Invia il log di Panel Assistant a un collettore sulla tua rete.",
-      "sourceHash": "29c261aab6016eeed9cb01834c51e09ad646b4f4bbf315c70e9f3bb8feb556e1",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_host.help": {
-      "sourceHash": "0294f7fbe925135c5f7f310e2a92a2078b168792888dd39d6e41976875b3afaa",
-      "state": "machine-cross-checked",
-      "text": "Host del collettore di log; se vuoto, l'invio resta inattivo. Uno schema o una :port indicati qui vengono rispettati (udp://collector, collector:1514)."
-    },
-    "settings.log_ship_host.label": {
-      "text": "Host del collettore di log",
-      "sourceHash": "a5ac18cf8b00d13179cc0e076721d00782af377366831a3a6a0a9d39237f973c",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_host.summary": {
-      "text": "Indirizzo del collettore di log. Se vuoto, l'invio è disattivato.",
-      "sourceHash": "2de7304ca6cbdb82707a94e19b7e94df4ae18b8d408730c04fe716f554625fba",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_port.label": {
-      "text": "Porta del collettore di log",
-      "sourceHash": "5746057fdae096de43671f56d408c9ca3f8ef27531f2f5b11b2deb8dc3b3cd82",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_port.summary": {
-      "text": "Porta del collettore di log.",
-      "sourceHash": "4cf403c3eedb4aae0bc497387596f2a6d1bcc5908d9b883f821e381e733cc4a3",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_protocol.help": {
-      "text": "TCP è l’impostazione predefinita perché segnala se un collettore rifiuta la connessione o è irraggiungibile; UDP non può farlo, quindi un’impostazione errata di questo protocollo fa fallire l’invio senza avvisi. La porta 514 supporta entrambi.",
-      "sourceHash": "da7a0fd613d1904e5f6c2e7502bf4f1949584eb8f4326de2e56ee51d49397b1a",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_protocol.label": {
-      "sourceHash": "cf0883343f4abef779b777c35764f86c9f1f4324e8b5490840245d02ad2f7c6f",
-      "state": "machine-cross-checked",
-      "text": "Protocollo"
-    },
-    "settings.log_ship_protocol.summary": {
-      "text": "Trasporto al collettore. TCP segnala se il collettore rifiuta la connessione.",
-      "sourceHash": "5bec87aa9a018b8b5b0da91108c8a767503882098e12e591d58363b9025d7eee",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_system_enabled.help": {
-      "text": "Inoltra i log di sistema Android allo stesso collettore se Invia log è attivo.\n\n- Predefinito: disattivato.\n- Richiede TCP o HTTP, oltre a root o all'helper installato.\n- Voci oscurate; l'output ad alto volume può essere scartato.",
-      "sourceHash": "51072217eb6ba0f7ad594b0903524921774b8437d14b20c5c12894c59d3bef42",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_system_enabled.label": {
-      "sourceHash": "a70c0a4788dfe35c2e82417373e842d10e46c33ac5754a61f524905a418470d6",
-      "state": "machine-cross-checked",
-      "text": "Invia log di sistema"
-    },
-    "settings.log_ship_system_enabled.summary": {
-      "text": "Invia anche i log di sistema di Android al collettore.",
-      "sourceHash": "a172f1f97d43da721b10903ca5c2268afbd25f6b77048716ceb1c9526bdf13da",
       "state": "machine-cross-checked"
     },
     "settings.manufacturer.help": {

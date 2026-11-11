@@ -149,7 +149,6 @@ function contextRows(s) {
     row(fact(s, 'security_mode'), s.t('dashboard.runtime.security_hardened')),
     row(fact(s, 'audio_playback'), f('dashboard.runtime.audio_failed_detail', { detail: 'HTTP 404 from media source' })),
     row(fact(s, 'camera'), f('dashboard.runtime.camera.live_many_streaming', { count: 2, streaming: 1, stream: s.format('dashboard.runtime.camera.stream_url', { url: 'http://192.0.2.10:8889/stream.mjpeg' }) })),
-    row(fact(s, 'log_shipping'), `on · syslog://192.0.2.30:514${cfgIcon(s, 'cfg-log_ship_enabled')}`),
     `<tr><th>${esc(fact(s, 'ha_lifecycle'))}</th><td id="halifecell"></td></tr>`,
     row(fact(s, 'webview_reporting'), 'package version and engine version disagree'),
   ].join('\n');
@@ -188,7 +187,7 @@ function behaviourRows(s) {
   const on = s.text('dashboard.value.on'); const off = s.text('dashboard.value.off');
   return [
     ['wake_on_wave', on], ['prevent_idle_dim', on], ['watchdog_enabled', on], ['kiosk_lock', off], ['touch_sound', off],
-    ['silence_boot_chime', on], ['keep_awake', off], ['navbar_mode', 'hidden'], ['log_ship_enabled', on],
+    ['silence_boot_chime', on], ['keep_awake', off], ['navbar_mode', 'hidden'],
     ['home_dashboard', s.format('dashboard.value.auto_detail', { value: s.text('dashboard.value.ha_default_view') })],
     ['ha_area', s.format('dashboard.value.local_override', { value: 'hallway' })],
     ['dashboard_package', s.text('dashboard.value.builtin_renderer')],

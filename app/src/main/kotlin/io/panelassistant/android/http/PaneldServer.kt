@@ -120,7 +120,7 @@ class PaneldServer internal constructor(
     // full logcat via su, gated on Su.available() at request time. Null → the viewer 404s.
     private val logApp: LogCapture? = null,
     private val logSystem: LogCapture? = null,
-    // Dashboard WebView console over the CDP relay; served only while log shipping is configured.
+    // Dashboard WebView console over the CDP relay; refused in Hardened mode.
     private val logWebView: LogCapture? = null,
     private val webViewConsoleEnabled: () -> Boolean = { false },
     private val systemLogAvailable: () -> Boolean = ::systemLogReadable,

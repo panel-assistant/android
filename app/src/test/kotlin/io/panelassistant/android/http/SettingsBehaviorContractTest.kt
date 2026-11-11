@@ -293,46 +293,6 @@ class SettingsBehaviorContractTest {
         assertEquals("", config.haClientId)
     }
 
-    @Test fun `coupled log endpoint reports its stored canonical destination`() {
-        val prefs = memoryPreferences()
-        val config = Config(prefs.instance)
-        val posted = mapOf(
-            "log_ship_host" to "udp://collector.lan:1514",
-            "log_ship_port" to "1600",
-            "log_ship_protocol" to "http",
-        )
-        val expected = directConfigExpectedReadBack(config, posted)
-        assertTrue(config.applyBatch {
-            stageDirectConfigRegistryValues(config, posted, posted.keys)
-            stageDirectLogShipping(config, posted)
-        })
-        assertEquals("collector.lan", config.logShipHost)
-        assertEquals(1514, config.logShipPort)
-        assertEquals("syslog-udp", config.logShipProtocol)
-        assertEquals(posted.keys, directConfigOrdinaryOutcomes(config, posted, posted.keys, expected).applied)
-
-        listOf(
-            mapOf("log_ship_port" to "9999"),
-            mapOf("log_ship_protocol" to "http"),
-        ).forEach { partial ->
-            val legacy = Config(memoryPreferences(initial = mapOf(
-                "log_ship_host" to "udp://legacy.lan:1514",
-                "log_ship_port" to 514,
-                "log_ship_protocol" to "syslog-tcp",
-            )).instance)
-            val partialExpected = directConfigExpectedReadBack(legacy, partial)
-            assertTrue(legacy.applyBatch {
-                stageDirectConfigRegistryValues(legacy, partial, partial.keys)
-                stageDirectLogShipping(legacy, partial)
-            })
-            assertEquals(
-                partial.keys,
-                directConfigOrdinaryOutcomes(legacy, partial, partial.keys, partialExpected).applied,
-                partial.toString(),
-            )
-        }
-    }
-
     @Test fun `a durable delegated value is separate from its failed effect receipt`() {
         assertEquals("dashboard_entity_learning_effect", directConfigEffectFailureOwner(true))
         assertEquals("renderer", directConfigEffectFailureOwner(false))
@@ -381,7 +341,6 @@ class SettingsBehaviorContractTest {
             "auto_brightness_ha_entity" to "sensor.contract_lux",
             "voice_wake_words" to "[\"hey_jarvis\"]",
             "voice_pipelines" to "{\"hey_jarvis\":\"contract-pipeline\"}",
-            "log_ship_host" to "collector.example.test",
         )
         keySamples[spec.key]?.let { return it }
         return when (spec.type) {
