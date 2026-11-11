@@ -8024,8 +8024,8 @@
       "text": "原始日志流："
     },
     "logs.note.sources": {
-      "text": "应用 = Panel Assistant 自身的进程日志（无需 root）。系统 = 完整的设备 logcat（需要 root）。浏览器控制台 = 仪表盘的 JavaScript 控制台（需要配置日志传输）。",
-      "sourceHash": "bc3fafe4a43cf34de976ae7f51161722867dca7fd1ea468c328e5a47a4043a2d",
+      "text": "应用 = Panel Assistant 的进程日志（无需 root）。系统 = 完整的设备 logcat（需要 root）。浏览器控制台 = 仪表盘的 JavaScript 消息。可在 Panel Assistant 的“Logs”选项卡中查看。",
+      "sourceHash": "25b1a312b7d3dac061bb2b65350a9ac220d598eadb69147b76ec6ec19d16152b",
       "state": "machine-cross-checked"
     },
     "logs.source.app": {
@@ -8049,8 +8049,8 @@
       "state": "machine-cross-checked"
     },
     "logs.source.webview_hint": {
-      "text": "仪表盘 JavaScript 控制台；需要配置日志传输并运行 DevTools 中继",
-      "sourceHash": "5e04aff148bc43faa3aef257af4b79aae5c01fe4e902c4faa5c3399caac59908",
+      "text": "仪表盘 JavaScript 控制台；可在 Panel Assistant 的“Logs”选项卡中查看",
+      "sourceHash": "78a963d7657ba6a26e62fb9e9fd02c978c77dda337e89ace9180dbfd8483d74d",
       "state": "machine-cross-checked"
     },
     "logs.state.app_live": {

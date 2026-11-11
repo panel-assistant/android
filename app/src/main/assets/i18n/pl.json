@@ -7034,8 +7034,8 @@
    "state": "machine-cross-checked"
   },
   "logs.note.sources": {
-   "text": "Aplikacja = dziennik procesu Panel Assistant (root nie jest wymagany). System = pełny logcat urządzenia (root). Konsola przeglądarki = konsola JavaScript pulpitu (wymaga skonfigurowanej wysyłki dzienników).",
-   "sourceHash": "bc3fafe4a43cf34de976ae7f51161722867dca7fd1ea468c328e5a47a4043a2d",
+   "text": "Aplikacja = dziennik procesu Panel Assistant (bez root). System = pełny logcat urządzenia (root). Konsola przeglądarki = komunikaty JavaScript pulpitu. Wyświetl je na karcie „Logs” w Panel Assistant.",
+   "sourceHash": "25b1a312b7d3dac061bb2b65350a9ac220d598eadb69147b76ec6ec19d16152b",
    "state": "machine-cross-checked"
   },
   "logs.source.app": {
@@ -7059,8 +7059,8 @@
    "state": "machine-cross-checked"
   },
   "logs.source.webview_hint": {
-   "text": "Konsola JavaScript pulpitu; wymaga skonfigurowanej wysyłki dzienników i działającego przekaźnika DevTools",
-   "sourceHash": "5e04aff148bc43faa3aef257af4b79aae5c01fe4e902c4faa5c3399caac59908",
+   "text": "Konsola JavaScript pulpitu; wyświetl ją na karcie „Logs” w Panel Assistant",
+   "sourceHash": "78a963d7657ba6a26e62fb9e9fd02c978c77dda337e89ace9180dbfd8483d74d",
    "state": "machine-cross-checked"
   },
   "logs.state.app_live": {

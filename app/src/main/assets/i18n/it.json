@@ -8049,8 +8049,8 @@
       "text": "Flusso grezzo:"
     },
     "logs.note.sources": {
-      "text": "App = registro del processo di Panel Assistant (root non necessario). Sistema = logcat completo del dispositivo (root). Console del browser = console JavaScript della plancia (richiede l'invio dei log configurato).",
-      "sourceHash": "bc3fafe4a43cf34de976ae7f51161722867dca7fd1ea468c328e5a47a4043a2d",
+      "text": "App = registro del processo di Panel Assistant (senza root). Sistema = logcat completo del dispositivo (root). Console del browser = messaggi JavaScript della plancia. Visualizzali nella scheda «Logs» di Panel Assistant.",
+      "sourceHash": "25b1a312b7d3dac061bb2b65350a9ac220d598eadb69147b76ec6ec19d16152b",
       "state": "machine-cross-checked"
     },
     "logs.source.app": {
@@ -8074,8 +8074,8 @@
       "state": "machine-cross-checked"
     },
     "logs.source.webview_hint": {
-      "text": "Console JavaScript della plancia; richiede la configurazione dell'invio dei log e l'esecuzione del relay DevTools",
-      "sourceHash": "5e04aff148bc43faa3aef257af4b79aae5c01fe4e902c4faa5c3399caac59908",
+      "text": "Console JavaScript della plancia; visualizzala nella scheda «Logs» di Panel Assistant",
+      "sourceHash": "78a963d7657ba6a26e62fb9e9fd02c978c77dda337e89ace9180dbfd8483d74d",
       "state": "machine-cross-checked"
     },
     "logs.state.app_live": {

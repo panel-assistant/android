@@ -23340,10 +23340,10 @@
       "hardMaxChars": 32
     },
     "logs.note.sources": {
-      "text": "App = Panel Assistant's own process log (no root needed). System = the full device logcat (root). Browser console = the dashboard's JavaScript console (needs log shipping).",
-      "sourceHash": "bc3fafe4a43cf34de976ae7f51161722867dca7fd1ea468c328e5a47a4043a2d",
+      "text": "App = Panel Assistant's process log (no root needed). System = the full device logcat (root). Browser console = dashboard JavaScript messages. View these in Panel Assistant's Logs tab.",
+      "sourceHash": "25b1a312b7d3dac061bb2b65350a9ac220d598eadb69147b76ec6ec19d16152b",
       "surface": "logs",
-      "context": "Explanation of the three selectable live-log sources.",
+      "context": "Explanation of the log sources available in the central Logs tab in Panel Assistant.",
       "risk": "ordinary",
       "siblings": [
         "logs.note.privacy",
@@ -23355,6 +23355,7 @@
       "placeholders": [],
       "frozen": [
         "Panel Assistant",
+        "Logs",
         "logcat",
         "root"
       ],
@@ -23423,16 +23424,19 @@
       "hardMaxChars": 50
     },
     "logs.source.webview_hint": {
-      "text": "Dashboard JavaScript console; needs log shipping configured and the DevTools relay running",
-      "sourceHash": "5e04aff148bc43faa3aef257af4b79aae5c01fe4e902c4faa5c3399caac59908",
+      "text": "Dashboard JavaScript console; view it in Panel Assistant's Logs tab",
+      "sourceHash": "78a963d7657ba6a26e62fb9e9fd02c978c77dda337e89ace9180dbfd8483d74d",
       "surface": "logs",
-      "context": "Tooltip on the Browser console source button explaining its prerequisites.",
+      "context": "Browser console source hint directing readers to the central Logs tab in Panel Assistant.",
       "risk": "ordinary",
       "siblings": [
         "logs.source.webview"
       ],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant",
+        "Logs"
+      ],
       "softMaxChars": 130,
       "hardMaxChars": 180
     },

@@ -8049,8 +8049,8 @@
       "text": "Flujo en bruto:"
     },
     "logs.note.sources": {
-      "text": "Aplicación = registro del proceso de Panel Assistant (no necesita root). Sistema = logcat completo del dispositivo (root). Consola del navegador = consola JavaScript del panel de control (requiere el envío de registros configurado).",
-      "sourceHash": "bc3fafe4a43cf34de976ae7f51161722867dca7fd1ea468c328e5a47a4043a2d",
+      "text": "Aplicación = registro del proceso de Panel Assistant (sin root). Sistema = logcat completo del dispositivo (root). Consola del navegador = mensajes JavaScript del panel de control. Consulta la pestaña «Logs» de Panel Assistant.",
+      "sourceHash": "25b1a312b7d3dac061bb2b65350a9ac220d598eadb69147b76ec6ec19d16152b",
       "state": "machine-cross-checked"
     },
     "logs.source.app": {
@@ -8074,8 +8074,8 @@
       "state": "machine-cross-checked"
     },
     "logs.source.webview_hint": {
-      "text": "Consola JavaScript del panel de control; requiere el envío de registros configurado y el relé DevTools en ejecución",
-      "sourceHash": "5e04aff148bc43faa3aef257af4b79aae5c01fe4e902c4faa5c3399caac59908",
+      "text": "Consola JavaScript del panel de control; consulta la pestaña «Logs» de Panel Assistant",
+      "sourceHash": "78a963d7657ba6a26e62fb9e9fd02c978c77dda337e89ace9180dbfd8483d74d",
       "state": "machine-cross-checked"
     },
     "logs.state.app_live": {

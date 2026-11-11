@@ -7034,8 +7034,8 @@
    "state": "machine-cross-checked"
   },
   "logs.note.sources": {
-   "text": "Додаток = власний журнал процесу Panel Assistant (root не потрібен). Система = повний logcat пристрою (root). Консоль браузера = консоль JavaScript інформаційної панелі (потрібна доставка журналів).",
-   "sourceHash": "bc3fafe4a43cf34de976ae7f51161722867dca7fd1ea468c328e5a47a4043a2d",
+   "text": "Додаток = журнал процесу Panel Assistant (без root). Система = повний logcat пристрою (root). Консоль браузера = повідомлення JavaScript інформаційної панелі. Переглядайте їх на вкладці «Logs» в Panel Assistant.",
+   "sourceHash": "25b1a312b7d3dac061bb2b65350a9ac220d598eadb69147b76ec6ec19d16152b",
    "state": "machine-cross-checked"
   },
   "logs.source.app": {
@@ -7059,8 +7059,8 @@
    "state": "machine-cross-checked"
   },
   "logs.source.webview_hint": {
-   "text": "Консоль JavaScript інформаційної панелі; потрібні налаштована доставка журналів і запущений ретранслятор DevTools",
-   "sourceHash": "5e04aff148bc43faa3aef257af4b79aae5c01fe4e902c4faa5c3399caac59908",
+   "text": "Консоль JavaScript інформаційної панелі; переглядайте її на вкладці «Logs» в Panel Assistant",
+   "sourceHash": "78a963d7657ba6a26e62fb9e9fd02c978c77dda337e89ace9180dbfd8483d74d",
    "state": "machine-cross-checked"
   },
   "logs.state.app_live": {
