@@ -1045,8 +1045,7 @@ class PanelAssistantTransportOwnerTest {
         val shadow = Shadow(listOf("relay1"))
         shadow.sink("relay1", "ON")
         val release = CompletableDeferred<Unit>()
-        val forwarding = mutableListOf<Boolean>()
-        val logs = PanelAssistantLogs(emptyMap(), forwarding::add, { JSONObject() })
+        val logs = PanelAssistantLogs(emptyMap(), { null })
         val sources = JSONObject().put("app", 5)
         val first = FakeConnection(Ha.accepting(capabilities = listOf("state", "logs"), logs = sources)).apply { holdReadAfterCancel = release }
         val second = FakeConnection(Ha.accepting(capabilities = listOf("state", "logs"), logs = sources))
@@ -1059,10 +1058,8 @@ class PanelAssistantTransportOwnerTest {
         harness.owner.replaceDemand(DEMAND.copy(identity = IDENTITY.copy(appVersionCode = 791)))
         runCurrent()
         assertFalse(first.closed)
-        assertEquals("retiring the session resumes direct logs before socket cleanup finishes", listOf(true, false), forwarding)
         release.complete(Unit)
         runCurrent()
-        assertTrue("the replacement session takes log routing authority", forwarding.last())
         shadow.sink("relay1", "OFF")
         runCurrent()
 

@@ -252,7 +252,7 @@ browserTest('Auto-sleep card stays continuously painted across unrelated startup
   assert.deepEqual(await page.locator('#cfg-groups > [data-config-group]').evaluateAll((cards) =>
     cards.map((card) => card.getAttribute('data-config-group'))), [
     'Identity', 'Home Assistant connection', 'Dashboard', 'Built-in renderer', 'Behaviour', 'Auto-sleep', 'Display',
-    'System', 'Sensors', 'Diagnostics', 'Logging',
+    'System', 'Sensors', 'Diagnostics',
   ]);
   await page.locator('#auto-sleep-status').evaluate((panelNode) => panelNode.scrollIntoView({ block: 'center' }));
   await page.waitForTimeout(100);
@@ -1407,8 +1407,6 @@ function autoSleepHydrationSchema() {
     field('ha_token', 'Dashboard', 'PASSWORD'), field('dashboard_zoom', 'Dashboard', 'INT'),
     field('launcher_package', 'System'),
     field('network_adb', 'System', 'BOOL'),
-    field('log_ship_enabled', 'Logging', 'BOOL'), field('log_ship_host', 'Logging'),
-    field('log_ship_port', 'Logging', 'INT'), field('log_ship_protocol', 'Logging', 'ENUM'),
     field('screen', 'Sensors', 'INT'), field('volume', 'Sensors', 'INT'), field('illuminance', 'Sensors', 'INT'),
     field('proximity', 'Sensors', 'BOOL'), field('proximity_level', 'Sensors', 'INT'),
     field('auto_sleep_activity', 'Sensors', 'BOOL'),
@@ -1426,6 +1424,6 @@ function autoSleepHydrationSettings(source) {
     ha_url: 'https://ha.example', ha_token: '', home_dashboard: '',
     dashboard_package: 'builtin', dashboard_zoom: '100', auto_sleep: 'true', touch_sound: 'false',
     auto_brightness: 'true', auto_brightness_ha_entity: source, auto_brightness_minimum_percent: '10',
-    auto_brightness_response_percent: '50', log_ship_enabled: 'false',
+    auto_brightness_response_percent: '50',
   };
 }

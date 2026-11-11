@@ -43,13 +43,12 @@ class ConfigAccessorDefaultCoherenceTest {
         listOf(
             c.dashboardPackage, c.haUrl, c.haToken,
             c.haRefreshToken, c.haClientId, c.launcherPackage, c.tameVendorPackagesRaw, c.homeDashboard,
-            c.autoBrightnessHaEntity, c.logShipHost, c.manufacturerRaw, c.modelRaw,
+            c.autoBrightnessHaEntity, c.manufacturerRaw, c.modelRaw,
         ).forEach { assertEquals("", it) }
 
         // Non-empty string defaults.
         assertEquals("Off", c.navbarMode)
         assertEquals("auto", c.uiLanguage)
-        assertEquals("syslog-tcp", c.logShipProtocol)
         assertEquals("720p", c.cameraResolution.wire)
 
         // Booleans that default true.
@@ -62,7 +61,7 @@ class ConfigAccessorDefaultCoherenceTest {
         // Booleans that default false.
         listOf(
             c.wakeOnWave, c.autoSleep, c.watchdogEnabled, c.kioskLock, c.dashboardNativeKiosk,
-            c.dashboardEntityLearningEnabled, c.dashboardEntityLearningApplied, c.logShipEnabled,
+            c.dashboardEntityLearningEnabled, c.dashboardEntityLearningApplied,
             c.autoBrightness, c.cameraEnabled,
         ).forEach { assertEquals(false, it) }
 
@@ -71,7 +70,6 @@ class ConfigAccessorDefaultCoherenceTest {
         assertEquals(100, c.dashboardZoom)
         assertEquals(50, c.autoBrightnessResponsePercent)
         assertEquals(4, c.autoBrightnessMinimumPercent)
-        assertEquals(514, c.logShipPort)
         assertEquals(0L, c.haTokenExpiry)
         assertEquals(0f, c.roomTempOffsetC, 0f)
         assertEquals(15, c.cameraFps)
@@ -110,12 +108,10 @@ class ConfigAccessorDefaultCoherenceTest {
             "tame_vendor_packages" to c.tameVendorPackagesRaw,
             "home_dashboard" to c.homeDashboard,
             "auto_brightness_ha_entity" to c.autoBrightnessHaEntity,
-            "log_ship_host" to c.logShipHost,
             "manufacturer" to c.manufacturerRaw,
             "model" to c.modelRaw,
             "navbar_mode" to c.navbarMode,
             "ui_language" to c.uiLanguage,
-            "log_ship_protocol" to c.logShipProtocol,
             "dark_mode" to c.darkMode.toString(),
             "wake_on_wave" to c.wakeOnWave.toString(),
             "prevent_idle_dim" to c.preventIdleDim.toString(),
@@ -129,7 +125,6 @@ class ConfigAccessorDefaultCoherenceTest {
             "kiosk_lock" to c.kioskLock.toString(),
             "dashboard_native_kiosk" to c.dashboardNativeKiosk.toString(),
             "dashboard_entity_learning" to c.dashboardEntityLearningEnabled.toString(),
-            "log_ship_enabled" to c.logShipEnabled.toString(),
             "auto_brightness" to c.autoBrightness.toString(),
             "silence_boot_chime" to c.silenceBootChime.toString(),
             "dashboard_idle_return_min" to c.dashboardIdleReturnMin.toString(),
@@ -137,7 +132,6 @@ class ConfigAccessorDefaultCoherenceTest {
             "auto_brightness_response_percent" to c.autoBrightnessResponsePercent.toString(),
             "auto_brightness_minimum_percent" to c.autoBrightnessMinimumPercent.toString(),
             "auto_brightness_maximum_percent" to c.autoBrightnessMaximumPercent.toString(),
-            "log_ship_port" to c.logShipPort.toString(),
             "ha_token_expiry" to c.haTokenExpiry.toString(),
             // FLOAT read-back is canonical in its storage domain (for example 0f -> "0"), while
             // Kotlin's typed accessor string is "0.0". Compare the normalized value, not formatting.

@@ -6,7 +6,6 @@ import io.panelassistant.android.i18n.AppLocale
 import io.panelassistant.android.util.AndroidInput
 import io.panelassistant.android.util.DashboardPath
 import io.panelassistant.android.util.DashboardTheme
-import io.panelassistant.android.util.LogShipEndpoint
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -148,6 +147,15 @@ object SettingsRegistry {
         "companion_update_channel",
         "webview_auto_update",
     ).let { keys -> keys + keys.map { "$HA_EXPOSE_PREFIX$it" } }
+
+    /**
+     * The panel's retired direct log sink. Bundles and backups drop them; the live store keeps an
+     * older build's values only so the Panel Assistant hello can still advertise them
+     * ([io.panelassistant.android.Config.legacyLogSink]).
+     */
+    val LEGACY_LOG_SINK_KEYS: Set<String> = setOf(
+        "log_ship_enabled", "log_ship_system_enabled", "log_ship_host", "log_ship_port", "log_ship_protocol",
+    )
 
     /**
      * State the removed broker client kept: the persisted Panel Assistant authority and discovery claim,
@@ -935,46 +943,6 @@ object SettingsRegistry {
             label = "Stop word", default = "true", scope = Scope.DEVICE,
             availableWhen = { it.microphone.offered },
         ),
-        // ---- Logging -----------------------------------------------------------------------------
-        SettingSpec(
-            key = "log_ship_enabled", type = SettingType.BOOL, group = "Logging",
-            tier = Tier.ADVANCED, summary = "Send Panel Assistant's own log to a collector on your network.",
-            label = "Ship logs", default = "false", scope = Scope.DEVICE,
-            // "its own logcat" was ambiguous: the Logs tab offers App and System sources, so it read
-            // as though both were shipped. Only ha-paneld's own process log leaves the panel.
-            help = "Forward Panel Assistant's own process log — not the full system log — to a central log collector " +
-                "(LAN-only, tokens and passwords redacted).",
-        ),
-        SettingSpec(
-            key = "log_ship_system_enabled", type = SettingType.BOOL, group = "Logging",
-            tier = Tier.ADVANCED, summary = "Also send Android system logs to the collector.",
-            label = "Ship system logs", default = "false", scope = Scope.DEVICE,
-            help = "Forward Android system logs to the same collector when Ship logs is on.\n\n- Off by default.\n- Requires TCP or HTTP, and root or the installed helper.\n- Entries are redacted; high-volume output may be dropped.",
-        ),
-        SettingSpec(
-            key = "log_ship_host", type = SettingType.STRING, group = "Logging",
-            tier = Tier.ADVANCED, summary = "Log collector address. Blank turns shipping off.",
-            label = "Log collector host", default = "", scope = Scope.DEVICE,
-            maxChars = 253,
-            help = "Log-collector host; blank keeps shipping inert. A scheme or :port here is honoured " +
-                "(udp://collector, collector:1514).",
-        ),
-        SettingSpec(
-            key = "log_ship_port", type = SettingType.INT, group = "Logging",
-            tier = Tier.ADVANCED, summary = "Log collector port.",
-            label = "Log collector port", default = "514", min = 1.0, max = 65535.0, scope = Scope.DEVICE,
-        ),
-        SettingSpec(
-            key = "log_ship_protocol", type = SettingType.ENUM, group = "Logging",
-            tier = Tier.ADVANCED, summary = "Transport to the collector. TCP reports a refused collector.",
-            label = "Protocol", default = LogShipEndpoint.DEFAULT_PROTOCOL,
-            options = LogShipEndpoint.PROTOCOLS,
-            aliases = LogShipEndpoint.ALIASES,
-            scope = Scope.DEVICE,
-            help = "TCP is the default because it reports a collector that is refusing or unreachable; UDP " +
-                "cannot, so a wrong setting there fails silently. Port 514 serves both.",
-        ),
-
         // ---- Sensors -----------------------------------------------------------------------------
         // Live panel readings. These rows carry no editable value; the Configure pip controls whether
         // each reading's existing entity is reported to Home Assistant. Screen and volume deliberately

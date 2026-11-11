@@ -102,7 +102,6 @@ browserTest('Configure enum labels fit a 1361px viewport at large text in every 
     ['dashboard_theme', 'Dashboard', ['Follow Home Assistant', 'Dark', 'Light']],
     ['voice_audio_source', 'Voice', ['voice_recognition', 'mic', 'voice_communication']],
     ['voice_sensitivity', 'Voice', ['low', 'normal', 'high']],
-    ['log_ship_protocol', 'Logging', ['syslog-udp', 'syslog-tcp', 'http']],
   ];
   const schema = enumSpecs.map(([key, group, options]) => ({
     key, group, options, label: key, help: `${key} help`, tier: 'BASIC', type: 'ENUM', available: true,
@@ -127,7 +126,7 @@ browserTest('Configure enum labels fit a 1361px viewport at large text in every 
     const page = await browser.newPage({ viewport: { width: 480, height: 900 } });
     try {
       await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
-      await page.locator('#cfg-log_ship_protocol select').waitFor();
+      await page.locator('#cfg-voice_sensitivity select').waitFor();
       await page.evaluate(() => { document.documentElement.style.fontSize = '24px'; });
       const geometries = await page.locator('.frow select').evaluateAll((selects) => selects.map((select) => {
         const row = select.closest('.frow');
@@ -1456,45 +1455,6 @@ browserTest('Persistent pending apply does not rebuild auto-sleep or reset the H
   assert.equal(await page.locator('#cfg-touch_sound .apply-pending-status').count(), 1);
   assert.equal(await page.locator('#cfg-ha-oauth .ha-oauth-status').textContent(), 'Connected as Panel User');
   assert.equal(await page.locator('#auto-sleep-prerequisite-status').textContent(), 'Home Assistant Area: Office');
-});
-
-browserTest('Logging Configure card omits sink actions and Dashboard-owned live state', async (t) => {
-  let statusCalls = 0;
-  const schema = [
-    { key: 'log_ship_enabled', label: 'Ship logs', group: 'Logging', type: 'BOOL', available: true },
-    { key: 'log_ship_host', label: 'Sink host', group: 'Logging', type: 'STRING', available: true },
-    { key: 'log_ship_port', label: 'Sink port', group: 'Logging', type: 'INT', available: true, min: 1, max: 65535 },
-    { key: 'log_ship_protocol', label: 'Protocol', group: 'Logging', type: 'ENUM', available: true,
-      options: ['syslog-udp', 'syslog-tcp', 'http'] },
-  ];
-  const harness = await startHarness((path) => {
-    if (path === '/api/v1/config/schema') return json(schema);
-    if (path === '/api/v1/config') return json({
-      settings: { log_ship_enabled: true, log_ship_host: 'collector.lan', log_ship_port: 514,
-        log_ship_protocol: 'syslog-tcp' },
-      ha_expose: {}, ha_auth: { configured: false },
-    });
-    if (path === '/api/v1/apps') return json({ apps: [] });
-    if (path === '/api/v1/radio') return json({ present: false });
-    if (path === '/api/v1/proximity') return json({ present: false });
-    if (path === '/api/v1/logship/status') {
-      statusCalls++;
-      return json({ enabled: true, configured: true, text: 'tcp://collector.lan:514 · connected · 1 line sent' });
-    }
-  });
-  const browser = await chromium.launch({ executablePath: chrome, headless: true });
-  const page = await browser.newPage();
-  page.setDefaultTimeout(7_000);
-  t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
-  await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
-  await page.evaluate(() => window.cfgTab(true));
-  const card = page.locator('[data-config-group="Logging"]');
-  await card.waitFor();
-  assert.equal(await card.getByText('Check the sink', { exact: true }).count(), 0);
-  assert.equal(await card.getByRole('button', { name: 'Test sink' }).count(), 0);
-  assert.equal(await card.getByText('Current state', { exact: true }).count(), 0);
-  await page.waitForTimeout(50);
-  assert.equal(statusCalls, 0);
 });
 
 // ---------------------------------------------------------------------------

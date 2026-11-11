@@ -174,11 +174,6 @@ internal class ConfigValueProjection(
             "\"tame_vendor_packages\":${s(config.tameVendorPackagesRaw)}," +
             "\"silence_boot_chime\":${config.silenceBootChime}," +
             "\"keep_awake\":${config.keepAwake}," +
-            "\"log_ship_enabled\":${config.logShipEnabled}," +
-            "\"log_ship_system_enabled\":${config.logShipSystemEnabled}," +
-            "\"log_ship_host\":${s(config.logShipHost)}," +
-            "\"log_ship_port\":${config.logShipPort}," +
-            "\"log_ship_protocol\":${s(config.logShipProtocol)}," +
             "\"ha_auth\":${haAuthJson()}," +
             "\"version\":${s(appVersion())}," +
             "\"proximity\":${proximityJson()}," +

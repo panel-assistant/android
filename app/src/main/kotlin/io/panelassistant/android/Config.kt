@@ -26,7 +26,6 @@ import io.panelassistant.android.persistence.AppState
 import io.panelassistant.android.persistence.DurableVisibilityPreferences
 import io.panelassistant.android.util.DashboardTheme
 import io.panelassistant.android.util.HaLink
-import io.panelassistant.android.util.LogShipEndpoint
 import io.panelassistant.android.util.SystemProps
 import org.json.JSONArray
 import org.json.JSONObject
@@ -128,7 +127,6 @@ class Config private constructor(
 
     private val wakeOnWaveEpoch = AtomicLong()
     internal val haOAuthAttemptEpoch = AtomicLong()
-    @Volatile private var logShipAbsentProtocolFallback: String? = null
 
     constructor(context: Context) : this(
         AppState.preferences(context, "config"),
@@ -154,34 +152,6 @@ class Config private constructor(
 
     internal fun unregisterChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
         prefs.unregisterOnSharedPreferenceChangeListener(listener)
-    }
-
-    /**
-     * One-shot transition to the TCP fresh-install default.
-     *
-     * The previous build resolved an absent `log_ship_protocol` as UDP. Changing the registry default
-     * alone would therefore retarget every upgraded absent-key configuration. An entirely empty store is
-     * a genuinely fresh install and takes the new TCP default; any pre-existing store keeps its prior
-     * effective UDP value by materialising it before the marker is committed. Explicit values are never
-     * rewritten. A failed commit leaves the marker absent so the migration retries next process start.
-     */
-    internal fun migrateLogShipTcpDefault() = synchronized(CONFIG_LOCK) {
-        if (prefs.getBoolean(LOG_SHIP_TCP_DEFAULT_MIGRATION_PREF, false)) return@synchronized
-        val preExisting = prefs.all.keys.any { it != "device_local_vendor_brightness_custody" }
-        val preserveUdp = preExisting && !prefs.contains("log_ship_protocol")
-        // Establish process truth before attempting durability. A failed SQLite/preferences commit must
-        // not silently retarget this running upgraded panel to TCP while the absent marker waits to retry.
-        if (preserveUdp) logShipAbsentProtocolFallback = LogShipEndpoint.SYSLOG_UDP
-        val committed = prefs.edit()
-            .putBoolean(LOG_SHIP_TCP_DEFAULT_MIGRATION_PREF, true)
-            .apply {
-                if (preserveUdp) {
-                    putString("log_ship_protocol", LogShipEndpoint.SYSLOG_UDP)
-                }
-            }
-            .commit()
-        if (committed) logShipAbsentProtocolFallback = null
-        Unit
     }
 
     var httpPort: Int
@@ -354,18 +324,6 @@ class Config private constructor(
      *  and a replacement HA access token supersedes an old refresh session unless a new refresh token
      *  is supplied beside it. Call after staging the accepted values so these safety clears win. */
     internal fun stageImportDependencies(editor: SharedPreferences.Editor, accepted: Map<String, String>) {
-        // The sink's three fields must always describe one destination; see LogShipEndpoint.canonicalUpdate
-        // for the precedence and why an embedded address wins. Reconciled here rather than in the caller's
-        // per-key loop for two reasons: it reads the whole accepted map, so the result cannot depend on
-        // iteration order, and every applyAccepted path (import, revision rollback, restore) reaches it.
-        // Fallbacks read committed preferences, which is correct precisely for the keys this update does
-        // not carry — a staged read-back would be pre-commit and is never used here.
-        LogShipEndpoint.canonicalUpdate(accepted, logShipHost, logShipPort, logShipProtocol)?.let { fields ->
-            editor.putString("log_ship_host", fields.getValue("log_ship_host"))
-            editor.putInt("log_ship_port", fields.getValue("log_ship_port").toInt())
-            editor.putString("log_ship_protocol", fields.getValue("log_ship_protocol"))
-        }
-
         accepted["dashboard_package"]?.let { next ->
             if (next != dashboardPackage) editor.putBoolean("renderer_launch_pending", true)
         }
@@ -991,39 +949,24 @@ class Config private constructor(
         if (prefs.contains("dashboard_theme_dark")) prefs.edit().remove("dashboard_theme_dark").apply()
     }
 
-    // --- remote log shipping (opt-in) --------------------------------------------------------------
-    // Forward ha-paneld's OWN process logcat (its Log.* output + the Ktor SLF4J library logs,
-    // all emitted by this app's uid → readable with no READ_LOGS and no root) to a central aggregator
-    // (any syslog- or HTTP-ingesting log collector) for fleet-wide debugging without per-panel `adb logcat`. OFF by default
-    // with an EMPTY host — a stock panel ships nothing until deliberately configured. LAN-only by intent;
-    // lines are redacted (tokens/passwords/URL secrets) before they leave the device. No on-panel UI:
-    // set via the HTTP /config endpoint (provision.sh --log-* flags). See logship/LogShipper.
-    val logShipEnabled: Boolean get() = boolPref("log_ship_enabled")
-    /** Full Android system log is a separate opt-in; existing process-log subscriptions stay unchanged. */
-    val logShipSystemEnabled: Boolean get() = boolPref("log_ship_system_enabled")
-    /** Sink host (the log collector to ship to). Empty => shipping stays inert regardless of the flag. */
-    val logShipHost: String get() = stringPref("log_ship_host")
-    val logShipPort: Int get() = intPrefInRange("log_ship_port")
     /**
-     * Transport: "syslog-tcp" (RFC5424 over a stream, the default because it reports its own failures),
-     * "syslog-udp" (RFC5426, what a stock collector listens for on 514) or "http" (NDJSON POST). Normalized on read so a value
-     * stored by an older build — where "syslog" meant TCP — resolves to one of the canonical three.
+     * The direct log sink an older build stored, read only to advertise it to Panel Assistant (protocol
+     * 22) until the owner picks a fleet destination there. Nothing writes these keys any more; null
+     * unless an enabled sink with a host and a valid port is stored.
      */
-    val logShipProtocol: String
-        get() = LogShipEndpoint.protocol(
-            prefs.getString("log_ship_protocol", null)
-                ?: effectiveDefault(specOf("log_ship_protocol")),
-        )
-    fun setLogShipping(enabled: Boolean, host: String, port: Int, protocol: String) {
-        // A user who types a scheme or a host:port into the host box means it, so resolve the three
-        // fields together rather than storing "udp://collector" as a literal hostname.
-        val endpoint = LogShipEndpoint.resolve(host, port, protocol)
-        edit {
-            putBoolean("log_ship_enabled", enabled)
-            putString("log_ship_host", endpoint.host)
-            putInt("log_ship_port", endpoint.port)
-            putString("log_ship_protocol", endpoint.protocol)
-        }
+    internal fun legacyLogSink(): org.json.JSONObject? {
+        val stored = prefs.all
+        val host = (stored["log_ship_host"] as? String)?.trim().orEmpty()
+        val port = stored["log_ship_port"].toString().toIntOrNull() ?: 514
+        if (stored["log_ship_enabled"] != true || host.isEmpty() || port !in 1..65535) return null
+        return org.json.JSONObject().put("enabled", true)
+            .put("system_enabled", stored["log_ship_system_enabled"] == true)
+            .put("host", host).put("port", port)
+            .put("protocol", when (stored["log_ship_protocol"]) {
+                "syslog-udp", "udp" -> "udp"
+                "http" -> "http"
+                else -> "tcp"
+            })
     }
     // Desired Zigbee-router state, persisted so the gateway can be auto-started on boot when nothing
     // else launches it (the NSPanel Pro gateway is not init-started — verified 2026-06-08). Default off.
@@ -1258,7 +1201,6 @@ class Config private constructor(
         val declared = profile?.settingDefaults?.get(spec.key)
         return when (spec.key) {
             "navbar_mode" -> resolveNavbarMode(declared, caps ?: navbarCapabilities())
-            "log_ship_protocol" -> declared ?: logShipAbsentProtocolFallback ?: spec.default
             PresenceMode.KEY -> declared
                 ?: (caps ?: PresenceCapabilityHint.capabilities)?.let(spec::defaultFor) ?: spec.default
             "network_adb" -> if (hardenedSecurityEnabled) "false" else declared ?: spec.default
@@ -1332,9 +1274,6 @@ class Config private constructor(
             "ha_area" -> haArea
             PresenceMode.KEY -> presenceMode.wire
             "navbar_mode" -> navbarMode
-            // A pre-UDP panel has the retired "syslog" spelling on disk. Canonicalize here so the
-            // Configure select, the export bundle and the revision diff all see a declared option.
-            "log_ship_protocol" -> logShipProtocol
             // Same reason: an alias spelling ("follow") or a value from a build that declared a
             // different option set must present as one of THIS build's declared options.
             "dashboard_theme" -> dashboardTheme
@@ -1676,8 +1615,6 @@ class Config private constructor(
         /** The minted device identity. `device_local_` and unregistered: never exported, never restored. */
         internal const val DEVICE_UID_PREF = "device_local_device_uid_v1"
         private const val DEVICE_UID_BYTES = 16
-        private const val LOG_SHIP_TCP_DEFAULT_MIGRATION_PREF =
-            "device_local_log_ship_tcp_default_migrated_v1"
         private const val HA_AREA_USER_OVERRIDE_PREF = "device_local_ha_area_user_override"
         private const val LIGHT_SENSOR_REPORTED_PREF = "device_local_light_sensor_reported"
         internal const val AUTO_SLEEP_GENERATION_PREF = "auto_sleep_generation_v1"

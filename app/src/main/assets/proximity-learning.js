@@ -36,7 +36,7 @@
     var after = cardRoot.querySelector('[data-config-group="Auto-sleep"]') ||
       cardRoot.querySelector('[data-config-group="Behaviour"]');
     if (after) cardRoot.insertBefore(card, after.nextSibling);
-    else cardRoot.insertBefore(card, cardRoot.querySelector('[data-config-group="Logging"]'));
+    else cardRoot.appendChild(card);
   }
   window.repositionProximityLearningCard = placeCard;
   placeCard();

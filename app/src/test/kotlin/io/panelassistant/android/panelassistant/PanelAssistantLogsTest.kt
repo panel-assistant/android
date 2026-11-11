@@ -51,31 +51,53 @@ class PanelAssistantLogsTest {
             assertEquals(123, record.getInt("pid"))
             assertEquals("password=***", record.getString("message"))
             assertEquals(EVENT.toString(), record.getString("timestamp"))
-            assertTrue(fixture.forwarding.last())
             assertFalse(report.toString().contains("hunter2secret"))
             assertEquals(listOf("password=***"), fixture.raw.map { it.substringAfter("Example: ") })
         } finally { fixture.close() }
     }
 
-    @Test fun missingGrantLeavesDirectShippingAndEmitsNoNativeLogs() = runTest {
+    @Test fun helloAdvertisesOnlyAnEnabledStoredLegacySink() = runTest {
+        val stored = mapOf<String, Any?>(
+            "log_ship_enabled" to true, "log_ship_system_enabled" to true, "log_ship_host" to "collector.lan",
+            "log_ship_port" to 1514, "log_ship_protocol" to "syslog-udp",
+        )
+        fun hello(prefs: Map<String, Any?>): JSONObject {
+            val connection = Connection(sources = null)
+            val config = io.panelassistant.android.Config(io.panelassistant.android.fakePreferences(prefs).instance)
+            val fixture = Fixture(this, connection, config = config)
+            try {
+                fixture.start()
+                return connection.hello.getJSONObject("logs")
+            } finally { fixture.close() }
+        }
+        assertEquals(
+            JSONObject().put("enabled", true).put("system_enabled", true).put("host", "collector.lan")
+                .put("port", 1514).put("protocol", "udp").toString(),
+            hello(stored).getJSONObject("saved_sink").toString(),
+        )
+        assertEquals("tcp", hello(stored - "log_ship_protocol").getJSONObject("saved_sink").getString("protocol"))
+        for (absent in listOf(emptyMap(), stored + ("log_ship_enabled" to false), stored + ("log_ship_host" to " "))) {
+            assertFalse(absent.toString(), hello(absent).has("saved_sink"))
+        }
+    }
+
+    @Test fun missingGrantSendsNothingFromThePanel() = runTest {
         val connection = Connection(sources = null)
         val fixture = Fixture(this, connection)
         try {
             fixture.start()
             fixture.emit(line("E", "ordinary error"))
             assertTrue(connection.reports.isEmpty())
-            assertFalse(fixture.forwarding.any { it })
         } finally { fixture.close() }
     }
 
-    @Test fun emptySourceGrantLeavesDirectShippingActive() = runTest {
+    @Test fun emptySourceGrantSendsNothingFromThePanel() = runTest {
         val connection = Connection(sources = JSONObject())
         val fixture = Fixture(this, connection)
         try {
             fixture.start()
             fixture.emit(line("F", "no destination configured"))
             assertTrue(connection.reports.isEmpty())
-            assertFalse(fixture.forwarding.any { it })
         } finally { fixture.close() }
     }
 
@@ -144,7 +166,7 @@ class PanelAssistantLogsTest {
         } finally { fixture.close() }
     }
 
-    @Test fun acknowledgementTimeoutRestoresDirectShippingAndTheNextHelloCannotReuseTheOldGrant() = runTest {
+    @Test fun acknowledgementTimeoutEndsTheGrantAndTheNextHelloCannotReuseIt() = runTest {
         val first = Connection(sources = JSONObject().put("app", 5))
         val second = Connection(sources = null)
         val fixture = Fixture(this, first, second)
@@ -154,13 +176,11 @@ class PanelAssistantLogsTest {
             assertEquals(1, first.reports.size)
             advanceTimeBy(15_000)
             runCurrent()
-            assertFalse(fixture.forwarding.last())
             advanceTimeBy(1_000)
             runCurrent()
             assertEquals("panel_assistant/hello", second.hello.getString("type"))
             fixture.emit(line("E", "new session has no log grant"))
             assertTrue(second.reports.isEmpty())
-            assertFalse(fixture.forwarding.last())
         } finally { fixture.close() }
     }
 
@@ -204,23 +224,25 @@ class PanelAssistantLogsTest {
             fixture.emit(line("E", "queued before outage"))
             first.inbound.close(IOException("socket lost before acknowledgement"))
             runCurrent()
-            assertFalse(fixture.forwarding.last())
             advanceTimeBy(1_000)
             runCurrent()
             assertEquals("unsent event must survive reconnection", 1, second.reports.size)
             assertEquals(listOf("queued before outage"), second.reports.single().messages())
             val event = second.reports.single().getJSONArray("records").getJSONObject(0)
             assertEquals(EVENT.toString(), event.getString("timestamp"))
-            assertTrue(fixture.forwarding.last())
         } finally { fixture.close() }
     }
 
-    private class Fixture(private val scope: TestScope, vararg connections: Connection, capacity: Int = 3) : AutoCloseable {
+    private class Fixture(
+        private val scope: TestScope,
+        vararg connections: Connection,
+        capacity: Int = 3,
+        config: io.panelassistant.android.Config? = null,
+    ) : AutoCloseable {
         private val captureScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val input = Channel<Pair<List<String>, CompletableDeferred<Unit>>>(Channel.UNLIMITED)
         private val systemInput = Channel<Pair<List<String>, CompletableDeferred<Unit>>>(Channel.UNLIMITED)
         val raw = java.util.concurrent.CopyOnWriteArrayList<String>()
-        val forwarding = mutableListOf<Boolean>()
         private fun capture(input: Channel<Pair<List<String>, CompletableDeferred<Unit>>>, longRecords: Boolean = false) =
             LogCapture(captureScope, emptyList(), { emptyList() }, longLogcatRecords = longRecords, lineStream = { emit ->
             for ((lines, done) in input) {
@@ -231,7 +253,8 @@ class PanelAssistantLogsTest {
         private val capture = capture(input)
         private val systemCapture = capture(systemInput, longRecords = true)
         private val viewer = capture.subscribe(raw::add)
-        private val sender = PanelAssistantLogs(mapOf("app" to capture, "system" to systemCapture), forwarding::add, { JSONObject() }, capacity)
+        private val sender = if (config != null) PanelAssistantLogs(config, capture, systemCapture)
+            else PanelAssistantLogs(mapOf("app" to capture, "system" to systemCapture), { null }, capacity)
         private val pending = ArrayDeque(connections.toList())
         private var accepted = false
         private val owner = PanelAssistantTransportOwner(

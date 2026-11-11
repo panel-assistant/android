@@ -1265,8 +1265,6 @@ class CatalogueTest(unittest.TestCase):
             "configure.duration.minutes": "{count} min",
             "configure.voice.import_button": "Import",
             "dashboard.fact.model": "Model",
-            "configure.enum.log_ship_protocol.syslog_tcp": "Syslog TCP",
-            "configure.enum.log_ship_protocol.syslog_udp": "Syslog UDP",
         }
         for key, text in cases.items():
             record = source["strings"][key]

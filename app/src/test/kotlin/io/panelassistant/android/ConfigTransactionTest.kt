@@ -2779,61 +2779,6 @@ class ConfigTransactionTest {
         assertEquals(true, prefs.values["device_local_setup_home_dashboard_migrated_v2"])
     }
 
-    @Test fun freshConfigTakesTcpDefaultWithoutMaterialisingAnOldTransport() {
-        val prefs = fakePreferences()
-        val config = Config(prefs.instance)
-
-        config.migrateLogShipTcpDefault()
-
-        assertEquals("syslog-tcp", config.logShipProtocol)
-        assertFalse(prefs.values.containsKey("log_ship_protocol"))
-        assertEquals(true, prefs.values["device_local_log_ship_tcp_default_migrated_v1"])
-    }
-
-    @Test fun upgradedAbsentProtocolKeepsItsPreviousEffectiveUdpTransport() {
-        val prefs = fakePreferences(initial = mapOf("panel_id" to "existing-panel"))
-        val config = Config(prefs.instance)
-
-        config.migrateLogShipTcpDefault()
-        config.migrateLogShipTcpDefault()
-
-        assertEquals("syslog-udp", config.logShipProtocol)
-        assertEquals("syslog-udp", prefs.values["log_ship_protocol"])
-    }
-
-    @Test fun migrationNeverRewritesExplicitLogShipProtocols() {
-        listOf("syslog-udp", "syslog-tcp", "http", "syslog").forEach { protocol ->
-            val prefs = fakePreferences(initial = mapOf("panel_id" to "existing", "log_ship_protocol" to protocol))
-            val config = Config(prefs.instance)
-
-            config.migrateLogShipTcpDefault()
-
-            assertEquals(protocol, prefs.values["log_ship_protocol"])
-            assertEquals(if (protocol == "syslog") "syslog-tcp" else protocol, config.logShipProtocol)
-        }
-    }
-
-    @Test fun failedDefaultMigrationKeepsUdpInMemoryThenRetriesDurablyAndIdempotently() {
-        val prefs = fakePreferences(initial = mapOf("panel_id" to "existing"), commitSucceeds = false)
-        val config = Config(prefs.instance)
-
-        config.migrateLogShipTcpDefault()
-
-        assertFalse(prefs.values.containsKey("device_local_log_ship_tcp_default_migrated_v1"))
-        assertFalse(prefs.values.containsKey("log_ship_protocol"))
-        assertEquals("syslog-udp", config.logShipProtocol)
-
-        prefs.commitsSucceed.set(true)
-        config.migrateLogShipTcpDefault()
-        assertEquals(true, prefs.values["device_local_log_ship_tcp_default_migrated_v1"])
-        assertEquals("syslog-udp", prefs.values["log_ship_protocol"])
-        assertEquals("syslog-udp", config.logShipProtocol)
-
-        val afterRetry = prefs.values.toMap()
-        config.migrateLogShipTcpDefault()
-        assertEquals(afterRetry, prefs.values)
-    }
-
     private fun profile(
         id: String,
         revision: String = "revision-a",
@@ -2845,76 +2790,11 @@ class ConfigTransactionTest {
         hasButtonBacklight = hasButtonBacklight,
     )
 
-    // ---- log-sink address consistency (0.9.7) ----------------------------------------------------
-
-    private val desyncPrefs = mapOf(
-        "log_ship_host" to "old.lan",
-        "log_ship_port" to 514,
-        "log_ship_protocol" to "syslog-tcp",
-    )
-
     /** Stage a bundle import exactly as applyAccepted does: per-key first, then the dependency pass. */
     private fun stageImport(config: Config, editor: SharedPreferences.Editor, accepted: Map<String, String>) {
         accepted.forEach { (key, value) ->
             SettingsRegistry.spec(key)?.let { spec -> config.stage(editor, spec, value) }
         }
         config.stageImportDependencies(editor, accepted)
-    }
-
-    @Test fun anImportedEmbeddedSinkAddressRewritesAllThreeFieldsInOneTransaction() {
-        // Without the dependency pass the host is stored verbatim and Port/Protocol keep describing
-        // somewhere else, so the panel ships to one destination while every surface reports another.
-        val prefs = fakePreferences(initial = desyncPrefs)
-        val config = Config(prefs.instance)
-        val editor = config.editor()
-
-        stageImport(config, editor, mapOf("log_ship_host" to "udp://collector.lan:1514"))
-        assertTrue(config.commit(editor))
-
-        assertEquals("collector.lan", prefs.values["log_ship_host"])
-        assertEquals(1514, prefs.values["log_ship_port"])
-        assertEquals("syslog-udp", prefs.values["log_ship_protocol"])
-        assertEquals("collector.lan", config.logShipHost)
-        assertEquals(1514, config.logShipPort)
-        assertEquals("syslog-udp", config.logShipProtocol)
-    }
-
-    @Test fun theStagedSinkTripleDoesNotDependOnAcceptedIterationOrder() {
-        // Same three entries in both directions; the committed destination must be identical.
-        val entries = listOf(
-            "log_ship_host" to "udp://collector.lan:1514",
-            "log_ship_port" to "514",
-            "log_ship_protocol" to "syslog-tcp",
-        )
-        val committed = listOf(entries, entries.reversed()).map { ordering ->
-            val prefs = fakePreferences(initial = desyncPrefs)
-            val config = Config(prefs.instance)
-            val editor = config.editor()
-            stageImport(config, editor, linkedMapOf(*ordering.toTypedArray()))
-            assertTrue(config.commit(editor))
-            Triple(
-                prefs.values["log_ship_host"], prefs.values["log_ship_port"], prefs.values["log_ship_protocol"],
-            )
-        }
-        assertEquals(committed[0], committed[1])
-        assertEquals(Triple("collector.lan", 1514, "syslog-udp"), committed[0])
-    }
-
-    @Test fun aFailedCommitLeavesTheSinkTripleAtItsPreviousConsistentDestination() {
-        // Partial admission must recover atomically: the three fields are staged into one editor, so a
-        // failed commit writes none of them rather than leaving a host that disagrees with its port.
-        val prefs = fakePreferences(initial = desyncPrefs, commitSucceeds = false)
-        val config = Config(prefs.instance)
-        val editor = config.editor()
-
-        stageImport(config, editor, mapOf("log_ship_host" to "udp://collector.lan:1514"))
-        assertFalse(config.commit(editor))
-
-        assertEquals("old.lan", prefs.values["log_ship_host"])
-        assertEquals(514, prefs.values["log_ship_port"])
-        assertEquals("syslog-tcp", prefs.values["log_ship_protocol"])
-        assertEquals("old.lan", config.logShipHost)
-        assertEquals(514, config.logShipPort)
-        assertEquals("syslog-tcp", config.logShipProtocol)
     }
 }

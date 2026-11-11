@@ -110,7 +110,7 @@ internal class ServiceStorageHealth(
             tag = TAG,
             name = "storage-health",
             // The shared health authority already retains a controlled failure category. Do not copy
-            // SQLite messages or app-private paths into log shipping/support output.
+            // SQLite messages or app-private paths into forwarded logs or support output.
             onError = { error -> Log.w(TAG, "storage health check failed (${error.javaClass.simpleName})") },
         ) {
             repeat(STORAGE_HEALTH_CHECK_ATTEMPTS) { index ->

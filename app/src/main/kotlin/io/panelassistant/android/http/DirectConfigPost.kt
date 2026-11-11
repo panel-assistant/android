@@ -277,7 +277,6 @@ internal class DirectConfigPost(
         }
         try {
         lateinit var mutationPlan: DirectConfigMutationPlan
-        lateinit var expectedReadBack: Map<String, String>
         // Partial-merge: apply ONLY keys present, so a fleet tool can set one field without clobbering
         // the rest. The UI form sends every key (blank = clear), preserving its full-replace behaviour.
         // Persisted fields are staged into one editor and committed atomically, so a power loss mid-apply
@@ -313,7 +312,6 @@ internal class DirectConfigPost(
                         posted = postedValues,
                         before = directMutationValues(),
                     )
-                    expectedReadBack = directConfigExpectedReadBack(config, postedValues)
                     if (mutationPlan.isNoOp) return@synchronizedTransaction true
                     if (ambientSourceOwner != null &&
                         (config.haAuthSnapshot().stableOwner() != ambientSourceOwner || config.autoBrightnessHaEntity != previousAmbientSource)
@@ -369,7 +367,6 @@ internal class DirectConfigPost(
                         // defeating its fresh-opt-in latch reset and bootstrap semantics.
                         entityLearningChanged = postedEntityLearning
                     }
-                    stageDirectLogShipping(config, postedValues)
                     // Credential groups carry dependent-clear semantics which cannot be represented as
                     // independent generic keys. Keep their actual owner in one production-used helper so
                     // the behavioural contract can prove the HA session transitions.
@@ -537,7 +534,6 @@ internal class DirectConfigPost(
             config,
             postedValues,
             mutationPlan.changedKeys,
-            expectedReadBack,
         )
         liveApplied.addAll(0, ordinaryOutcomes.applied)
         ordinaryOutcomes.rejected.filterNot(liveRejected::contains).forEach(liveRejected::add)

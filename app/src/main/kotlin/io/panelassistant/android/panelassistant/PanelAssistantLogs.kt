@@ -10,21 +10,11 @@ import org.json.JSONObject
 /** Session-owned log subscription. The transport loop is the sole sender and acknowledgement owner. */
 internal class PanelAssistantLogs(
     private val captures: Map<String, LogCapture>,
-    private val forwarding: (Boolean) -> Unit,
-    private val savedSink: () -> JSONObject,
+    private val savedSink: () -> JSONObject?,
     private val capacity: Int = 1_000,
 ) {
-    constructor(config: Config, app: LogCapture, system: LogCapture, forwarding: (Boolean) -> Unit) : this(
-        mapOf("app" to app, "system" to system), forwarding, {
-            JSONObject().put("enabled", config.logShipEnabled).put("system_enabled", config.logShipSystemEnabled)
-                .put("host", config.logShipHost).put("port", config.logShipPort)
-                .put("protocol", when (config.logShipProtocol) {
-                    "syslog-udp" -> "udp"
-                    "http" -> "http"
-                    else -> "tcp"
-                })
-        },
-    )
+    constructor(config: Config, app: LogCapture, system: LogCapture) :
+        this(mapOf("app" to app, "system" to system), config::legacyLogSink)
 
     private data class Entry(val source: String, val priority: Int, val json: JSONObject, val bytes: Int)
     private data class Pending(val id: Long, val records: Int, val deadline: Long)
@@ -38,7 +28,7 @@ internal class PanelAssistantLogs(
 
     init { require(capacity > 0) }
 
-    fun hello(): JSONObject = JSONObject().put("saved_sink", savedSink())
+    fun hello(): JSONObject = JSONObject().apply { savedSink()?.let { put("saved_sink", it) } }
 
     @Synchronized fun open(grant: Map<String, Int>) {
         disconnect()
@@ -55,7 +45,6 @@ internal class PanelAssistantLogs(
         bytes = retained.sumOf { it.bytes }
         val current = Any()
         generation = current
-        forwarding(true)
         subscriptions = grant.mapNotNull { (source, minimum) ->
             captures[source]?.subscribeRecords { record -> enqueue(current, source, minimum, record) }
         }
@@ -63,13 +52,11 @@ internal class PanelAssistantLogs(
     }
 
     @Synchronized fun disconnect() {
-        val active = generation != null
         generation = null
         subscriptions.forEach { it.close() }
         subscriptions = emptyList()
         pending?.let { drop(it.records) }
         pending = null
-        if (active) forwarding(false)
     }
 
     @Synchronized private fun enqueue(current: Any, source: String, minimum: Int, record: LogCaptureRecord) {

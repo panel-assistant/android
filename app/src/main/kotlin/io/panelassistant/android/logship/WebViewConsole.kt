@@ -30,8 +30,7 @@ internal data class ConsoleEvent(val level: Char, val text: String, val timestam
 
 /**
  * Pure mapping from CDP event frames to [ConsoleEvent]s and from events to logcat-threadtime-shaped
- * lines, so the viewer's level filter and the shipper's syslog severity read a console line exactly as
- * they read a logcat line.
+ * lines, so the viewer's level filter reads a console line exactly as it reads a logcat line.
  */
 internal object CdpConsoleMapper {
     const val TAG = "webview/console"
@@ -223,7 +222,7 @@ internal class ReplayHighWater {
 /**
  * The producer behind [LogCapture.webView]. It never starts the CDP relay: it attaches only while the
  * relay the user started from `/inspect` is listening on loopback, and backs off cheaply otherwise.
- * It stays idle unless [enabled] (log shipping configured) holds. It reads events and never evaluates
+ * It stays idle unless [enabled] (outside Hardened mode) holds. It reads events and never evaluates
  * anything in the page; every emit is non-blocking, so a slow sink cannot back-pressure the dashboard.
  */
 internal class WebViewConsoleStream(

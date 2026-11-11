@@ -101,7 +101,6 @@
       "System": cfg.i18nText("configure.group.system", "System"),
       "Sensors": cfg.i18nText("configure.group.sensors", "Sensors"),
       "Diagnostics": cfg.i18nText("configure.group.diagnostics", "Diagnostics"),
-      "Logging": cfg.i18nText("configure.group.logging", "Logging"),
       "Voice": cfg.i18nText("configure.group.voice", "Voice"),
       "Home Assistant connection": cfg.i18nText("configure.group.ha_connection", "Home Assistant connection"),
       "Dashboard": cfg.i18nText("configure.group.dashboard", "Dashboard"),
@@ -120,7 +119,7 @@
     "Identity": "configure-identity", "Behaviour": "configure-behaviour",
     "Auto-sleep": "configure-auto-sleep",
     "Display": "configure-display", "System": "configure-system", "Sensors": "configure-sensors",
-    "Diagnostics": "configure-diagnostics", "Logging": "configure-logging",
+    "Diagnostics": "configure-diagnostics",
     "Home Assistant connection": "configure-ha-connection", "Dashboard": "configure-dashboard",
     "Built-in renderer": "configure-builtin-renderer"
   };
@@ -239,11 +238,6 @@
     moveGroupTo("Built-in renderer", 4);
     var behaviourIndex = groups.indexOf("Behaviour");
     if (behaviourIndex >= 0) moveGroupTo("Auto-sleep", behaviourIndex + 1);
-    var loggingIndex = groups.indexOf("Logging");
-    if (loggingIndex >= 0 && loggingIndex !== groups.length - 1) {
-      groups.splice(loggingIndex, 1);
-      groups.push("Logging");
-    }
     var autoSleepFields = fieldsForConfigGroup("Auto-sleep");
     var nextAutoSleepSignature = autoSleepCardSignature(autoSleepFields);
     var retainedAutoSleepPanel = document.getElementById("auto-sleep-status");

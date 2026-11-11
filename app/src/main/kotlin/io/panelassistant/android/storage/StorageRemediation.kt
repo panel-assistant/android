@@ -12,7 +12,7 @@ import java.nio.file.LinkOption
 
 /**
  * The classes of disposable data remediation may remove. Rotated logs are deliberately absent: the
- * app writes no log files (log capture is an in-memory ring and log shipping is UDP), so there is
+ * app writes no log files (log capture is an in-memory ring), so there is
  * nothing on disk for that class to own. History rows are pruned inside the database by the existing
  * retention rules, never by deleting files.
  */

@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * [LogCapture.redact] is the last line of defence before a log line reaches ANY consumer — the
- * remote [LogShipper] sink and the `:8888` live log viewer both read the same redacted stream — so
+ * Panel Assistant log stream and the `:8888` live log viewer both read the same redacted stream — so
  * the secret shapes it strips are pinned here. Capture is the app's own logcat, which can carry broker
  * creds, HA tokens, and URLs with query secrets — none of which should escape verbatim.
  */
