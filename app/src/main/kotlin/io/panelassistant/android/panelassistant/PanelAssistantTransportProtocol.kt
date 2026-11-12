@@ -40,6 +40,7 @@ internal data class PanelAssistantSession(
     val expectedEntityCount: Int? = null,
     /** Session-only source minimum priorities; absent unless `logs` was granted. */
     val logs: Map<String, Int>? = null,
+    val logsStream: String? = null,
 ) {
     /** The session token is a bearer for this session's requests; keep it out of logs. */
     override fun toString(): String =
@@ -471,7 +472,10 @@ internal object PanelAssistantTransportProtocol {
                 voiceStream,
                 (result.opt("entry_id") as? String)?.takeIf(ENTRY_ID::matches),
                 (result.opt("expected_entity_count") as? Int)?.takeIf { it > 0 },
-                if (CAPABILITY_LOGS in capabilities) logsGrant(result.optJSONObject("logs")) else null),
+                if (CAPABILITY_LOGS in capabilities) logsGrant(result.optJSONObject("logs")) else null,
+                if (CAPABILITY_LOGS in capabilities) result.optJSONObject("logs")?.let { logs ->
+                    (logs.opt("stream") as? String)?.takeIf { logs.opt("reliable") == 1 && it.matches(Regex("[0-9a-f]{32}")) }
+                } else null),
         )
     }
 

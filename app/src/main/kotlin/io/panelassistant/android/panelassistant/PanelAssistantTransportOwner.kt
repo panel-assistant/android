@@ -245,6 +245,7 @@ internal class PanelAssistantTransportOwner(
             val previous = demand
             val sameHomeAssistant = previous != null && next != null &&
                 !haOriginChanges(previous.credential.url, next.credential.url)
+            logs?.authority(next?.credential)
             demand = next
             run = generation.incrementAndGet()
             if (!sameHomeAssistant) onLifecycleRetired()
@@ -310,6 +311,7 @@ internal class PanelAssistantTransportOwner(
             job?.cancel()
             job = null
             demand = null
+            logs?.close()
         }
         status = PanelAssistantTransportStatus()
     }
@@ -426,7 +428,7 @@ internal class PanelAssistantTransportOwner(
                                         attemptedRoute = null // a local owner change, not the route's fault
                                         throw PanelAssistantProtocolException("panel state owner changed during hello")
                                     }
-                                    logs?.open(outcome.session.logs.orEmpty())
+                                    logs?.open(outcome.session.logs.orEmpty(), outcome.session.logsStream)
                                     reporting?.open(
                                         described,
                                         PanelAssistantTransportProtocol.CAPABILITY_UNKNOWN_STATE in outcome.session.capabilities,
@@ -755,7 +757,7 @@ internal class PanelAssistantTransportOwner(
                 }
                 continue
             }
-            if (frame.optString("type") == "result" && id != null && logs?.result(id, frame.opt("success") == true) == true) {
+            if (frame.optString("type") == "result" && id != null && logs?.result(id, frame.opt("success") == true, frame.optJSONObject("result")) == true) {
                 val result = PanelAssistantTransportProtocol.reportResult(frame)
                 if (result is PanelAssistantReportResult.Failed &&
                     result.code == PanelAssistantTransportProtocol.CODE_SESSION_UNKNOWN
