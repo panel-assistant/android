@@ -72,7 +72,7 @@ import kotlinx.coroutines.withContext
  * and `ha_token` (a long-lived access token set at provisioning); with either blank this activity
  * shows nothing useful, so entry points should gate on [Config.haUrl].
  *
- * Deliberately NOT a Companion replacement: no notifications, no sensors, no media/file-chooser
+ * Deliberately NOT a Companion replacement: no Android push notifications, no sensors, no media/file-chooser
  * support — users who need those run the Companion app instead. The renderer's whole job is to
  * paint the dashboard and stay alive: a killed renderer process is rebuilt in place rather than
  * crashing the app (the page-level half of the never-blank guarantee).
@@ -130,6 +130,7 @@ class DashboardActivity : AppCompatActivity() {
     // scripts cannot be replaced in an existing WebView, so a policy change rebuilds it (below).
     private var dashboardThemeSignature = DashboardTheme.DEFAULT
     private var dashboardThemePolicy: String? = null
+    private var dashboardNotificationsEnabled: Boolean? = null
     // The credential the renderer last built or re-admitted a dashboard with. Kept across a teardown: a
     // refused login belongs to it, and changing it is the consent that lets the renderer ask again.
     private var builtAuthOwner: HaAuthOwner? = null
@@ -147,6 +148,7 @@ class DashboardActivity : AppCompatActivity() {
         override fun rendererCurrent(generation: Long) = this@DashboardActivity.rendererCurrent(generation)
         override fun routeCurrent() = rendererRoute?.let { HaConnectionRoutes.isCurrent(activityConfig, it) } == true
         override fun currentWeb() = web
+        override fun frontendConnected() = this@DashboardActivity.frontendConnected
         override fun entityFilterLease() = entityGate.entityFilterLease
         override fun onConnectionStatus(
             event: ExternalBusProtocol.ConnectionEvent,
@@ -694,6 +696,7 @@ class DashboardActivity : AppCompatActivity() {
                 filter = entityGate.preparedSignature.takeIf { dashboardBuilt },
                 theme = dashboardThemeSignature.takeIf { dashboardBuilt },
                 themePolicy = dashboardThemePolicy.takeIf { dashboardBuilt },
+                notifications = dashboardNotificationsEnabled.takeIf { dashboardBuilt },
             ),
             wanted = RendererConfiguration(
                 admittedUrl = normalizedUrl,
@@ -702,6 +705,7 @@ class DashboardActivity : AppCompatActivity() {
                 filter = prepared.signature,
                 theme = config.dashboardThemeEffective,
                 themePolicy = config.dashboardTheme,
+                notifications = config.notificationsEnabled,
             ),
         )
         routeChangePending = false
@@ -2142,6 +2146,7 @@ class DashboardActivity : AppCompatActivity() {
     ): WebView = createDashboardWebView(this, config, activityOwner, {
         dashboardThemeSignature = it
         dashboardThemePolicy = config.dashboardTheme
+        dashboardNotificationsEnabled = config.notificationsEnabled
     }, entityGate, bridge).apply {
         webChromeClient = dashboardChromeClient(generation)
         webViewClient = object : WebViewClient() {

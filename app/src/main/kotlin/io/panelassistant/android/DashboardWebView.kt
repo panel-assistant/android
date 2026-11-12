@@ -142,6 +142,25 @@ internal fun createDashboardWebView(
             )
         }
     }
+    if (config.notificationsEnabled) runCatching {
+        if (webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            addJavascriptInterface(bridge.notificationAdmission, "__panelNotificationAdmission")
+            val strings = io.panelassistant.android.i18n.CatalogueLoader.assets(activity).strings(
+                io.panelassistant.android.i18n.CatalogueLoader.nativeLocale(config.uiLanguage),
+            )
+            val labels = org.json.JSONObject().apply {
+                listOf("surface", "empty", "expired", "reminder", "close", "dismiss").forEach {
+                    put(it, strings.get("dashboard.notification.$it"))
+                }
+            }
+            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
+                this,
+                "if(window.top===window){window.__panelNotificationStrings=$labels;}\n" +
+                    resources.assets.open("notifications.js").bufferedReader().use { it.readText() },
+                documentStartOrigins,
+            )
+        }
+    }.onFailure { Log.w(TAG, "panel notifications unavailable", it) }
     entityGate.installDocumentStartFilter(this, config, documentStartOrigins)
     if (config.dashboardEntityLearningEnabled) runCatching {
         if (webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {

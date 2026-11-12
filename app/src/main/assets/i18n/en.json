@@ -11218,6 +11218,78 @@
       "softMaxChars": 17,
       "hardMaxChars": 24
     },
+    "dashboard.notification.close": {
+      "text": "Close",
+      "sourceHash": "7d9eb7acb13e24625c404401d8e88b2350e32162455885f18276cf802f7701ed",
+      "surface": "dashboard",
+      "context": "Close voluntary details without clearing the notification.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 48,
+      "hardMaxChars": 96
+    },
+    "dashboard.notification.dismiss": {
+      "text": "Dismiss",
+      "sourceHash": "48845bff334a50a59aaecf499f28a7a24c3b4b891b8b18a9f1169ad8e8a6b261",
+      "surface": "dashboard",
+      "context": "Clear the current notification on this panel. No acknowledgement to Home Assistant.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 48,
+      "hardMaxChars": 96
+    },
+    "dashboard.notification.empty": {
+      "text": "No notifications",
+      "sourceHash": "cbce2040cca5abeaaebd74253d23b90e1c8bab6f304468d9e6bc6fbde3764c79",
+      "surface": "dashboard",
+      "context": "Disabled notification trigger when the single notification slot is empty.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 48,
+      "hardMaxChars": 96
+    },
+    "dashboard.notification.expired": {
+      "text": "The notification has expired or was cleared.",
+      "sourceHash": "6fe6f709847c9635edbb344ef5307dbe7dbed7adc1a9bff112a94ff40cf12d54",
+      "surface": "dashboard",
+      "context": "Message shown if the notification expires while its details are open.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 48,
+      "hardMaxChars": 96
+    },
+    "dashboard.notification.reminder": {
+      "text": "Notification",
+      "sourceHash": "7d31b83313991d4c969b95ff28385ff891514dbe7a93c93c5db8145ad031420f",
+      "surface": "dashboard",
+      "context": "Notification heading and trigger label when no title was supplied.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 48,
+      "hardMaxChars": 96
+    },
+    "dashboard.notification.surface": {
+      "text": "Panel notifications",
+      "sourceHash": "71012433a9dddd5d0de1b9e511cf005b3782b1641a7c82a6303c7e015992b2f7",
+      "surface": "dashboard",
+      "context": "Accessible name for the dashboard notification region.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 48,
+      "hardMaxChars": 96
+    },
     "dashboard.open_in_ha.title": {
       "text": "Open Home Assistant (this panel's device page when known)",
       "sourceHash": "c1ebd660a6252ac9e9206b75eb08e9460c1207531d23e63f3f8cc137463f61c6",
@@ -33387,6 +33459,42 @@
       ],
       "softMaxChars": 70,
       "hardMaxChars": 90
+    },
+    "settings.notifications_enabled.help": {
+      "text": "Reserve a small notification area on this panel's built-in dashboard. Tap a reminder to read it. Notifications do not wake the screen, play sounds or use an indicator. Changing this reloads the dashboard.",
+      "sourceHash": "6b9b89086f1447c7f53c872188b0833d5fa21a57dc1202d961315fe7f8341a07",
+      "surface": "settings",
+      "context": "Configure > System: help for the optional quiet panel notification preview.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 204,
+      "hardMaxChars": 252
+    },
+    "settings.notifications_enabled.label": {
+      "text": "Panel notifications",
+      "sourceHash": "71012433a9dddd5d0de1b9e511cf005b3782b1641a7c82a6303c7e015992b2f7",
+      "surface": "settings",
+      "context": "Configure > System: optional quiet dashboard notification area. Default off.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 48,
+      "hardMaxChars": 96
+    },
+    "settings.notifications_enabled.summary": {
+      "text": "Show quiet reminders in the built-in dashboard.",
+      "sourceHash": "5053a01e58bbeddc1eeea0a5428c07442eb1f40f9fe65a448f07cd3e27924310",
+      "surface": "settings",
+      "context": "Configure > System: summary below the optional panel notifications toggle.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 48,
+      "hardMaxChars": 96
     },
     "settings.panel_id.help": {
       "text": "Stable id used in entity IDs (lowercase, digits, underscores; 63 characters maximum).",

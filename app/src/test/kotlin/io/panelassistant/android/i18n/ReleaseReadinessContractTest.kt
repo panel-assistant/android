@@ -17,6 +17,8 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
     TranslationState.ENGLISH_FALLBACK ->
         (locale to key) in APPROVED_PROFILES_ENGLISH_FALLBACKS || key.startsWith(DEFERRED_VOICE_TUNING_PREFIX) ||
             key in DEFERRED_PROXIMITY_OPTIONAL_KEYS ||
+            // The first notification preview has explicit English fallback records pending translation review.
+            key.startsWith("dashboard.notification.") || key.startsWith("settings.notifications_enabled.") ||
             DEFERRED_VOICE_CAPTURE_PATTERN.matches(key) ||
             EarlyAccessReviewHold.holds(locale, key, translated)
 }

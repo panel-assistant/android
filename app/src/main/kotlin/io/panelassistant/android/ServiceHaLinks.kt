@@ -136,6 +136,7 @@ internal class ServiceHaLinks(
             voice = panelAssistantVoice,
             voiceStream = voiceStream,
             logs = panelAssistantLogs,
+            notifications = PanelNotificationRuntime,
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },
             onConnection = { session, accepted ->
                 val route = session.route

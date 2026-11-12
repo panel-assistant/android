@@ -467,6 +467,17 @@ class ExternalAppV2ProtocolTest {
 }
 
 class HaPaneldV2ProtocolTest {
+    @Test fun `notification readiness requires typed supported renderer version`() {
+        for (ready in listOf(true, false)) {
+            assertEquals(HaPaneldV2Protocol.Incoming.NotificationRendererReady(ready),
+                HaPaneldV2Protocol.parse("""{"type":"notificationRendererReady","payload":{"ready":$ready,"version":1}}"""))
+        }
+        for (payload in listOf("{}", "{\"ready\":\"true\",\"version\":1}", "{\"ready\":true,\"version\":2}")) {
+            assertTrue(HaPaneldV2Protocol.parse("""{"type":"notificationRendererReady","payload":$payload}""")
+                is HaPaneldV2Protocol.Incoming.Malformed)
+        }
+    }
+
     @Test fun `private telemetry has typed bounded envelopes`() {
         assertEquals(
             HaPaneldV2Protocol.Incoming.EntityFilterSubscriptionModified,
