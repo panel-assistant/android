@@ -247,6 +247,7 @@ class PanelAssistantLogsTest {
             fixture.emit(line("W", "captured offline"))
             advanceTimeBy(1_000)
             runCurrent()
+            assertEquals("ambiguous batch must be resent", 1, second.reports.size)
             assertEquals(original.getJSONArray("records").toString(), second.reports.single().getJSONArray("records").toString())
             assertEquals(original.getLong("sequence"), second.reports.single().getLong("sequence"))
             assertEquals(original.getString("stream"), second.reports.single().getString("stream"))
@@ -276,6 +277,7 @@ class PanelAssistantLogsTest {
         val restarted = Fixture(this, second, spoolDirectory = directory)
         try {
             restarted.start()
+            assertEquals("durable selected batch must be replayed", 1, second.reports.size)
             val replay = second.reports.single()
             assertEquals(original!!.getString("stream"), replay.getString("stream"))
             assertEquals(original!!.getLong("sequence"), replay.getLong("sequence"))
@@ -374,8 +376,10 @@ class PanelAssistantLogsTest {
         val restored = Fixture(this, second, spoolDirectory = directory)
         try {
             restored.start()
+            assertEquals("protected pending must be present", 1, second.reports.size)
             assertEquals(original!!.getJSONArray("records").toString(), second.reports.single().getJSONArray("records").toString())
             second.ack(second.reports.single()); runCurrent()
+            assertEquals("retained backfill follows acknowledged pending", 2, second.reports.size)
             val overflow = second.reports.last()
             assertTrue("evicted events are observable", overflow.getJSONObject("drops").getLong("spool_overflow") > 0)
             assertEquals(overflow.getLong("dropped"), overflow.getJSONObject("drops").getLong("spool_overflow"))
