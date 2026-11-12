@@ -2,6 +2,7 @@ package io.panelassistant.android.panelassistant
 
 import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.logship.LogCapture
+import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import kotlinx.coroutines.CompletableDeferred
@@ -233,11 +234,135 @@ class PanelAssistantLogsTest {
         } finally { fixture.close() }
     }
 
+    @Test fun sharedSettingsWithNarrowerSourcesKeepTheBatchInFlightWithoutReconnecting() = runTest {
+        val connection = Connection(sources = JSONObject().put("app", 5))
+        val config = io.panelassistant.android.Config(io.panelassistant.android.fakePreferences().instance)
+        val fixture = Fixture(this, connection, sharedSettings = config)
+        try {
+            fixture.start()
+            fixture.emit(line("W", "in flight"))
+            fixture.emit(line("W", "queued warning"), line("E", "queued error"))
+            assertEquals(1, connection.reports.size)
+
+            connection.apply("s1", applyArgs("rev-a", 2, JSONObject().put("app", 6)))
+            runCurrent()
+            val answer = connection.answers.single()
+            assertEquals(listOf("s1", "applied"), listOf("command_id", "outcome").map(answer::getString))
+            assertEquals("""{"id":"rev-a","revision":2}""", answer.getJSONObject("result").toString())
+            // The grant changes in place: hello is still the session's only one (single() refuses a second).
+            assertEquals("panel_assistant/hello", connection.hello.getString("type"))
+            assertEquals(1, connection.reports.size)
+
+            // The batch sent under the earlier grant is still this session's: its answer is accepted, nothing is dropped.
+            connection.ack(connection.reports.single())
+            runCurrent()
+            assertEquals(listOf("queued error"), connection.reports.last().messages())
+            assertEquals(0, connection.reports.last().getInt("dropped"))
+            connection.ack(connection.reports.last())
+            runCurrent()
+            fixture.emit(line("W", "later warning"), line("E", "later error"))
+            assertEquals(listOf("later error"), connection.reports.last().messages())
+            assertEquals(0, connection.reports.last().getInt("dropped"))
+        } finally { fixture.close() }
+    }
+
+    @Test fun sharedSettingsWithTheLiveSourcesRestartNothingAndDropNothing() = runTest {
+        val connection = Connection(sources = JSONObject().put("app", 5))
+        val config = io.panelassistant.android.Config(io.panelassistant.android.fakePreferences().instance)
+        val fixture = Fixture(this, connection, sharedSettings = config)
+        try {
+            fixture.start()
+            fixture.emit(line("W", "in flight"))
+            connection.apply("s1", applyArgs("rev-a", 1, JSONObject().put("app", 5)))
+            runCurrent()
+            assertEquals("applied", connection.answers.single().getString("outcome"))
+            connection.ack(connection.reports.single())
+            runCurrent()
+            fixture.emit(line("W", "after"))
+            assertEquals(listOf(listOf("in flight"), listOf("after")), connection.reports.map { it.messages() })
+            assertEquals(listOf(0, 0), connection.reports.map { it.getInt("dropped") })
+        } finally { fixture.close() }
+    }
+
+    @Test fun sharedSettingsRepeatAppliesOnceAndAnInvalidValueChangesNothing() = runTest {
+        val connection = Connection(sources = JSONObject().put("app", 5))
+        val config = io.panelassistant.android.Config(io.panelassistant.android.fakePreferences().instance)
+        val fixture = Fixture(this, connection, sharedSettings = config)
+        try {
+            fixture.start()
+            connection.apply("s1", applyArgs("rev-a", 2, JSONObject().put("app", 6)))
+            runCurrent()
+            // The same id and revision again is acknowledged and changes nothing, even with other values.
+            connection.apply("s2", applyArgs("rev-a", 2, JSONObject().put("app", 5)))
+            runCurrent()
+            assertEquals(listOf("applied", "applied"), connection.answers.map { it.getString("outcome") })
+            fixture.emit(line("W", "still below the floor"), line("E", "error"))
+            assertEquals(listOf(listOf("error")), connection.reports.map { it.messages() })
+            connection.ack(connection.reports.single())
+            runCurrent()
+
+            val invalid = listOf(
+                applyArgs("rev-b", 3, JSONObject().put("app", 9)),
+                applyArgs("rev-b", 3, JSONObject().put("kernel", 5)),
+                applyArgs("rev-b!", 3, JSONObject().put("app", 5)),
+                applyArgs("rev-b", 0, JSONObject().put("app", 5)),
+                applyArgs("rev-b", 1L shl 53, JSONObject().put("app", 5)),
+                applyArgs("rev-b", 3, JSONObject().put("app", 5)).put("revision", "3"),
+                applyArgs("rev-b", 3, JSONObject().put("app", 5)).put("revision", 3.5),
+                applyArgs("rev-b", 3, JSONObject().put("app", 5)).put("settings", "logs"),
+            )
+            invalid.forEachIndexed { index, args -> connection.apply("bad$index", args) }
+            runCurrent()
+            assertEquals(List(invalid.size) { "refused/invalid_value" }, connection.answers.drop(2).map { it.getString("outcome") + "/" + it.optString("code") })
+            assertEquals(io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsRevision("rev-a", 2), config.sharedSettingsApplied())
+            fixture.emit(line("W", "still below the floor"), line("E", "second error"))
+            assertEquals(listOf(listOf("error"), listOf("second error")), connection.reports.map { it.messages() })
+
+            // A key this build does not know is ignored, so a later revision can add settings.
+            connection.apply("s3", applyArgs("rev-c", 3, JSONObject().put("app", 6)).also { it.getJSONObject("settings").put("theme", "dark") })
+            runCurrent()
+            assertEquals("applied", connection.answers.last().getString("outcome"))
+        } finally { fixture.close() }
+    }
+
+    @Test fun helloOffersTheAppliedRevisionUntilThePanelSignsInToAnotherHomeAssistant() = runTest {
+        val first = Connection(sources = JSONObject().put("app", 5))
+        val second = Connection(sources = JSONObject().put("app", 5))
+        val third = Connection(sources = JSONObject().put("app", 5))
+        val config = io.panelassistant.android.Config(io.panelassistant.android.fakePreferences(mapOf("ha_url" to "https://ha.example")).instance)
+        val fixture = Fixture(this, first, second, third, sharedSettings = config)
+        try {
+            fixture.start()
+            assertEquals("{}", first.hello.getJSONObject("shared_settings").toString())
+            first.apply("s1", applyArgs("rev-a", 4, JSONObject().put("app", 6)))
+            runCurrent()
+            assertEquals("applied", first.answers.single().getString("outcome"))
+
+            first.inbound.close(IOException("socket lost"))
+            runCurrent()
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals("""{"id":"rev-a","revision":4}""", second.hello.getJSONObject("shared_settings").toString())
+
+            assertTrue(config.setHaConnection("https://another.example", "token"))
+            second.inbound.close(IOException("socket lost"))
+            runCurrent()
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals("{}", third.hello.getJSONObject("shared_settings").toString())
+        } finally { fixture.close() }
+    }
+
+    private fun applyArgs(id: String, revision: Long, sources: JSONObject): JSONObject = JSONObject()
+        .put("id", id).put("revision", revision).put("settings", JSONObject().put("logs", JSONObject().put("sources", sources)))
+
     private class Fixture(
         private val scope: TestScope,
         vararg connections: Connection,
         capacity: Int = 3,
         config: io.panelassistant.android.Config? = null,
+        /** Serve `shared_settings.apply` from this Config, as production does, and offer management for it. */
+        sharedSettings: io.panelassistant.android.Config? = null,
     ) : AutoCloseable {
         private val captureScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val input = Channel<Pair<List<String>, CompletableDeferred<Unit>>>(Channel.UNLIMITED)
@@ -268,6 +393,10 @@ class PanelAssistantLogsTest {
             log = {},
             onConnection = { _, _ -> accepted = true; true },
             logs = sender,
+            management = sharedSettings?.let {
+                PanelAssistantManagement.of({ PanelAssistantManagementSnapshot("", "") }, { _, _ -> null })
+            },
+            sharedSettings = sharedSettings?.let(PanelAssistantSharedSettingsStore::of),
         )
 
         fun start() {
@@ -312,16 +441,28 @@ class PanelAssistantLogsTest {
                     // Like PA, grant only capabilities this panel offered; older panels still authenticate.
                     val offered = frame.getJSONArray("capabilities")
                     val grantLogs = sources != null && (0 until offered.length()).any { offered.getString(it) == "logs" }
+                    val grantManagement = (0 until offered.length()).any { offered.getString(it) == "management" }
                     inbound.trySend(JSONObject().put("id", frame.getLong("id"))
                     .put("type", "result").put("success", true).put("result", JSONObject()
                         .put("protocol", 5).put("session", "session")
                         .put("integration", JSONObject().put("version", "0.3.0"))
-                        .put("capabilities", JSONArray(if (grantLogs) listOf("logs") else emptyList<String>()))
+                        .put("capabilities", JSONArray(listOfNotNull("logs".takeIf { grantLogs }, "management".takeIf { grantManagement })))
                         .put("channels", JSONObject().put("accepted", 0).put("unknown", JSONArray()))
                         .apply { if (grantLogs) put("logs", JSONObject().put("sources", sources)) }).toString())
                 }
                 "ping" -> inbound.trySend(JSONObject().put("id", frame.getLong("id")).put("type", "pong").toString())
+                "panel_assistant/command_result" -> inbound.trySend(JSONObject().put("id", frame.getLong("id"))
+                    .put("type", "result").put("success", true).put("result", JSONObject()).toString())
             }
+        }
+
+        val answers: List<JSONObject> get() = sent.filter { it.optString("type") == "panel_assistant/command_result" }
+
+        /** Panel Assistant's `shared_settings.apply` (protocol section 25.3) on this session. */
+        fun apply(commandId: String, args: JSONObject) {
+            inbound.trySend(JSONObject().put("id", 1).put("type", "event").put("event", JSONObject()
+                .put("kind", "manage").put("command_id", commandId).put("session", "session")
+                .put("op", "shared_settings.apply").put("args", args).put("deadline_ms", 10_000)).toString())
         }
 
         fun ack(frame: JSONObject) {

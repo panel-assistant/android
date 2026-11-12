@@ -24,6 +24,9 @@ internal class PanelAssistantLogs(
     private var pending: Pending? = null
     private var generation: Any? = null
     private var subscriptions = emptyList<AutoCloseable>()
+    /** The live session's grant and its identity; [regrant] changes only the session it was leased for. */
+    private var grant = emptyMap<String, Int>()
+    private var lease: Any? = null
     val wake = Channel<Unit>(Channel.CONFLATED)
 
     init { require(capacity > 0) }
@@ -32,12 +35,45 @@ internal class PanelAssistantLogs(
 
     @Synchronized fun open(grant: Map<String, Int>) {
         disconnect()
+        lease = Any()
+        this.grant = grant
         if (grant.isEmpty()) {
             queue.clear()
             bytes = 0
             dropped = 0
             return
         }
+        subscribe(grant)
+    }
+
+    /** The live session's identity for [regrant]; null while none is open. */
+    @Synchronized fun lease(): Any? = lease
+
+    /**
+     * Replace the live grant of the session [leased] in place (protocol section 25.3): equal sources change
+     * nothing, and the batch in flight stays this session's, so its answer is still accepted. False when that
+     * session has ended.
+     */
+    @Synchronized fun regrant(leased: Any?, grant: Map<String, Int>): Boolean {
+        if (leased == null || leased !== lease) return false
+        if (grant == this.grant) return true
+        this.grant = grant
+        val previous = subscriptions
+        if (grant.isEmpty()) {
+            generation = null
+            subscriptions = emptyList()
+            queue.clear()
+            bytes = 0
+            dropped = 0
+        } else {
+            // Subscribe before closing, so a capture kept by both grants never idles out and restarts.
+            subscribe(grant)
+        }
+        previous.forEach { it.close() }
+        return true
+    }
+
+    private fun subscribe(grant: Map<String, Int>) {
         // A replacement policy cannot send records admitted by a broader previous grant.
         val retained = queue.filter { it.priority >= (grant[it.source] ?: Int.MAX_VALUE) }
         queue.clear()
@@ -53,6 +89,8 @@ internal class PanelAssistantLogs(
 
     @Synchronized fun disconnect() {
         generation = null
+        lease = null
+        grant = emptyMap()
         subscriptions.forEach { it.close() }
         subscriptions = emptyList()
         pending?.let { drop(it.records) }

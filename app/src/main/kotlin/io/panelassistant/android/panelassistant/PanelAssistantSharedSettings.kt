@@ -1,0 +1,72 @@
+package io.panelassistant.android.panelassistant
+
+import org.json.JSONObject
+
+/** The shared-settings revision this panel last answered `applied` for (protocol section 25.1). */
+internal data class PanelAssistantSharedSettingsRevision(val id: String, val revision: Long)
+
+/** Where the applied revision lives: on the panel, outside its settings backup, forgotten with the Home Assistant binding. */
+internal interface PanelAssistantSharedSettingsStore {
+    fun applied(): PanelAssistantSharedSettingsRevision?
+    fun record(applied: PanelAssistantSharedSettingsRevision): Boolean
+
+    companion object {
+        fun of(config: io.panelassistant.android.Config): PanelAssistantSharedSettingsStore = object : PanelAssistantSharedSettingsStore {
+            override fun applied() = config.sharedSettingsApplied()
+            override fun record(applied: PanelAssistantSharedSettingsRevision) = config.recordSharedSettingsApplied(applied)
+        }
+    }
+}
+
+internal object PanelAssistantSharedSettings {
+    private val ID = Regex("^[A-Za-z0-9_-]{1,64}$")
+    private const val MAX_REVISION = (1L shl 53) - 1
+
+    /** The hello offer: the applied id and revision, or `{}` when none was applied from this Home Assistant. */
+    fun offer(store: PanelAssistantSharedSettingsStore): JSONObject = JSONObject().apply {
+        store.applied()?.let { put("id", it.id).put("revision", it.revision) }
+    }
+
+    fun valid(id: String, revision: Long): Boolean = ID.matches(id) && revision in 1..MAX_REVISION
+
+    /**
+     * Run `shared_settings.apply` (section 25.3). Everything is validated before anything changes; a key under
+     * `settings` this build does not know is ignored. [regrant] replaces the session's live log grant and is
+     * asked only when the session holds `logs`; false means the session ended.
+     */
+    fun apply(
+        args: JSONObject,
+        store: PanelAssistantSharedSettingsStore,
+        logsGranted: Boolean,
+        regrant: (Map<String, Int>) -> Boolean,
+    ): PanelAssistantManageReply {
+        val invalid = PanelAssistantManageReply(
+            PanelAssistantTransportProtocol.OUTCOME_REFUSED, PanelAssistantCommandProcessor.CODE_INVALID_VALUE, null,
+        )
+        val id = args.opt("id") as? String ?: return invalid
+        // Strict: a string, a fraction or a boolean is not a revision, though optLong would coerce some of them.
+        val revision = when (val raw = args.opt("revision")) {
+            is Int -> raw.toLong()
+            is Long -> raw
+            else -> return invalid
+        }
+        if (!valid(id, revision)) return invalid
+        val settings = args.opt("settings") as? JSONObject ?: return invalid
+        val logs = if (settings.has("logs")) {
+            runCatching { PanelAssistantTransportProtocol.logsGrant(settings.opt("logs") as? JSONObject) }.getOrNull() ?: return invalid
+        } else {
+            null
+        }
+        val applied = PanelAssistantSharedSettingsRevision(id, revision)
+        val answer = PanelAssistantManageReply(
+            PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, JSONObject().put("id", id).put("revision", revision),
+        )
+        if (store.applied() == applied) return answer
+        val failed = PanelAssistantManageReply(
+            PanelAssistantTransportProtocol.OUTCOME_FAILED, PanelAssistantCommandProcessor.CODE_FAILED, null,
+        )
+        if (!store.record(applied)) return failed
+        if (logs != null && logsGranted && !regrant(logs)) return failed
+        return answer
+    }
+}

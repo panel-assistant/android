@@ -207,6 +207,8 @@ internal object PanelAssistantTransportProtocol {
     const val MANAGE_BUNDLE = "bundle"
     const val MANAGE_SNAPSHOT = "snapshot"
     const val MANAGE_SETTINGS = "settings"
+    /** Apply Panel Assistant's installation-wide shared settings (section 25.3). */
+    const val MANAGE_SHARED_SETTINGS_APPLY = "shared_settings.apply"
     /** Read the Area from Home Assistant again now; it carries no value, the panel keeps its own rule. */
     const val MANAGE_HA_AREA_REFRESH = "ha_area.refresh"
     /**
@@ -300,6 +302,8 @@ internal object PanelAssistantTransportProtocol {
         /** The panel's Sendspin client id, sent exactly when [capabilities] offers `voice_stream_session`. */
         voiceStreamClientId: String? = null,
         logs: JSONObject? = null,
+        /** The shared-settings offer (section 25.1), sent only beside `management`. */
+        sharedSettings: JSONObject? = null,
     ): String = JSONObject()
         .put("id", id)
         .put("type", COMMAND_HELLO)
@@ -315,6 +319,7 @@ internal object PanelAssistantTransportProtocol {
         .put("capabilities", JSONArray(capabilities))
         .put("channels", JSONArray(channels.map { it.toJson() }))
         .apply { if (logs != null && CAPABILITY_LOGS in capabilities) put("logs", logs) }
+        .apply { if (sharedSettings != null && CAPABILITY_MANAGEMENT in capabilities) put("shared_settings", sharedSettings) }
         .apply { if (addresses.isNotEmpty()) put("addresses", JSONArray(addresses)) }
         // An explicit statement that these channels cannot be served here, so the integration removes their
         // entities; a channel merely absent from both lists changes nothing. Omitted when empty.
@@ -475,7 +480,7 @@ internal object PanelAssistantTransportProtocol {
         )
     }
 
-    private fun logsGrant(grant: JSONObject?): Map<String, Int> {
+    internal fun logsGrant(grant: JSONObject?): Map<String, Int> {
         val sources = grant?.optJSONObject("sources")
             ?: throw PanelAssistantProtocolException("hello result grants logs without usable sources")
         val parsed = LinkedHashMap<String, Int>()

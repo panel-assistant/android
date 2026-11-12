@@ -117,7 +117,11 @@ internal class PanelAssistantManagementRequests(
     private val session: PanelAssistantSession,
     private val monotonicMillis: () -> Long,
     private val maxRemembered: Int = 64,
+    private val sharedSettings: PanelAssistantSharedSettingsStore? = null,
+    private val logs: PanelAssistantLogs? = null,
 ) {
+    /** The log grant this session opened; a late request never changes a later session's grant. */
+    private val logLease = logs?.lease()
     val wake = Channel<Unit>(Channel.CONFLATED)
     private val job = SupervisorJob(parent.coroutineContext[Job])
     private val scope = CoroutineScope(parent.coroutineContext + job)
@@ -316,6 +320,16 @@ internal class PanelAssistantManagementRequests(
                         Answer(event.commandId, PanelAssistantTransportProtocol.OUTCOME_FAILED, code, null)
                     else -> refused(code)
                 }
+            }
+            PanelAssistantTransportProtocol.MANAGE_SHARED_SETTINGS_APPLY -> {
+                val store = sharedSettings ?: return refused(PanelAssistantCommandProcessor.CODE_UNKNOWN_COMMAND)
+                val logsGranted = logs != null && PanelAssistantTransportProtocol.CAPABILITY_LOGS in session.capabilities
+                val reply = synchronized(store) {
+                    PanelAssistantSharedSettings.apply(event.args ?: JSONObject(), store, logsGranted) { sources ->
+                        !closed && logs?.regrant(logLease, sources) == true
+                    }
+                }
+                Answer(event.commandId, reply.outcome, reply.code, reply.result)
             }
             else -> {
                 val reply = management.request(event.op, event.args ?: JSONObject()) {

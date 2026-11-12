@@ -718,6 +718,23 @@ class Config private constructor(
         return durableCommit { putBoolean(UI_ROUTES_CLOSED_PREF, closed) }
     }
 
+    /** The shared-settings revision last applied (protocol section 25.1); forgotten with the Home Assistant binding. */
+    internal fun sharedSettingsApplied(): io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsRevision? =
+        synchronized(CONFIG_LOCK) {
+            val id = prefs.getString(SHARED_SETTINGS_ID_PREF, null) ?: return@synchronized null
+            val revision = prefs.getLong(SHARED_SETTINGS_REVISION_PREF, 0L)
+            if (!io.panelassistant.android.panelassistant.PanelAssistantSharedSettings.valid(id, revision)) return@synchronized null
+            io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsRevision(id, revision)
+        }
+
+    internal fun recordSharedSettingsApplied(applied: io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsRevision): Boolean =
+        synchronized(CONFIG_LOCK) {
+            durableCommit {
+                putString(SHARED_SETTINGS_ID_PREF, applied.id)
+                putLong(SHARED_SETTINGS_REVISION_PREF, applied.revision)
+            }
+        }
+
     // Per-panel intended "home" dashboard path (e.g. "/lovelace/0"). When set, a reload keeps the hard
     // restart but re-navigates HERE once the frontend is back up, instead of leaving the Companion on its
     // user-default view. Empty = keep current behaviour (cold-start to the Companion default).
@@ -1615,6 +1632,9 @@ class Config private constructor(
         internal const val SECURITY_MODE_PREF = "device_local_hardened_security"
         /** The minted device identity. `device_local_` and unregistered: never exported, never restored. */
         internal const val DEVICE_UID_PREF = "device_local_device_uid_v1"
+        /** The applied shared-settings revision. `device_local_` and unregistered: never exported, never restored. */
+        internal const val SHARED_SETTINGS_ID_PREF = "device_local_shared_settings_id"
+        internal const val SHARED_SETTINGS_REVISION_PREF = "device_local_shared_settings_revision"
         private const val DEVICE_UID_BYTES = 16
         private const val HA_AREA_USER_OVERRIDE_PREF = "device_local_ha_area_user_override"
         private const val LIGHT_SENSOR_REPORTED_PREF = "device_local_light_sensor_reported"
