@@ -60,6 +60,7 @@ internal data class RendererConfigEffects(
                 // Home Assistant, and it is meaningful on every panel (Android 10+ has no HA theme
                 // lever at all today, which is half of what this setting exists to fix).
                 themePolicyChanged = changed("dashboard_theme"),
+                notificationsChanged = changed("notifications_enabled"),
             )
         }
 
@@ -76,11 +77,12 @@ internal data class RendererConfigEffects(
             // The colour-scheme policy is baked into a document-start script, which cannot be replaced
             // in a live WebView, so a change must reach a fresh page load rather than a foregrounding.
             themePolicyChanged: Boolean = false,
+            notificationsChanged: Boolean = false,
         ): RendererConfigEffects {
             // A reload on top of the renderer's own rebuild for a credential, home or theme change would load
             // the rebuilt page a second time; those are foregrounded and the renderer reconciles them.
             val reload = !dashboardChanged && (zoomChanged || darkMode != null)
-            val relaunchForOther = credentialChanged || themePolicyChanged || fullscreenChanged || nativeKioskChanged
+            val relaunchForOther = credentialChanged || themePolicyChanged || fullscreenChanged || nativeKioskChanged || notificationsChanged
             val relaunch = !dashboardChanged && !reload && (relaunchForOther || homeChanged)
             return RendererConfigEffects(dashboardChanged, reload, relaunch, darkMode, relaunchForHomeOnly = relaunch && !relaunchForOther)
         }

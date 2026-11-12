@@ -203,6 +203,7 @@ internal class PanelAssistantTransportOwner(
     private val checkPreferred: suspend () -> Boolean = { false },
     private val onTransportFailure: (io.panelassistant.android.HaConnectionRoute) -> Unit = {},
     private val logs: PanelAssistantLogs? = null,
+    private val notifications: PanelNotificationSink? = null,
 ) : AutoCloseable {
     private val lock = Any()
     private val generation = AtomicLong()
@@ -361,6 +362,7 @@ internal class PanelAssistantTransportOwner(
                             when (capability) {
                                 PanelAssistantTransportProtocol.CAPABILITY_STATE -> reporter != null
                                 PanelAssistantTransportProtocol.CAPABILITY_LOGS -> logs != null
+                                PanelAssistantTransportProtocol.CAPABILITY_NOTIFICATIONS -> notifications != null
                                 PanelAssistantTransportProtocol.CAPABILITY_VOICE -> voice?.offered() == true
                                 PanelAssistantTransportProtocol.CAPABILITY_MEDIA,
                                 PanelAssistantTransportProtocol.CAPABILITY_UNKNOWN_STATE,
@@ -432,7 +434,7 @@ internal class PanelAssistantTransportOwner(
                                     speaking?.open(opened, outcome.session.token, session.baseUrl)
                                     // Start the handshake only once initial sampling can no longer block its carrier.
                                     if (streaming != null && streamGrant != null) streaming.open(outcome.session.token, streamGrant)
-                                    holdSession(run, opened, outcome.session, reporting, commanding, speaking, streaming)
+                                    holdSession(run, opened, outcome.session, reporting, commanding, speaking, streaming, demand.credential)
                                 } finally {
                                     publish(run, PanelAssistantTransportStatus(PanelAssistantTransportPhase.WAITING, attempt))
                                     logs?.disconnect()
@@ -580,6 +582,7 @@ internal class PanelAssistantTransportOwner(
         commanding: PanelAssistantCommandProcessor?,
         speaking: PanelAssistantVoice?,
         streaming: PanelAssistantVoiceStream?,
+        credential: io.panelassistant.android.HaAuthOwner,
     ): String = coroutineScope {
         val frames = Channel<String>(Channel.UNLIMITED)
         val managing = management?.takeIf {
@@ -587,6 +590,9 @@ internal class PanelAssistantTransportOwner(
         // Parented on the owner, not this session scope: a snapshot build that cannot be interrupted must
         // never hold the session's teardown, and with it the reconnect, until it finishes.
         }?.let { PanelAssistantManagementRequests(scope, it, session, monotonicMillis) }
+        val notifying = notifications?.takeIf {
+            PanelAssistantTransportProtocol.CAPABILITY_NOTIFICATIONS in session.capabilities
+        }?.let { PanelAssistantNotifications(this, it, session, credential, monotonicMillis) }
         val reader = launch {
             try {
                 while (true) connection.receive(pingIntervalMs)?.let { frames.send(it) }
@@ -598,10 +604,11 @@ internal class PanelAssistantTransportOwner(
             }
         }
         try {
-            sessionLoop(run, connection, session, reporting, commanding, managing, frames, speaking, streaming)
+            sessionLoop(run, connection, session, reporting, commanding, managing, frames, speaking, streaming, notifying)
         } finally {
             // Retire capture authority before coroutineScope waits for a cancelled socket reader.
             logs?.disconnect()
+            notifying?.close()
             managing?.close()
             reader.cancel()
         }
@@ -617,6 +624,7 @@ internal class PanelAssistantTransportOwner(
         frames: Channel<String>,
         speaking: PanelAssistantVoice?,
         streaming: PanelAssistantVoiceStream?,
+        notifying: PanelAssistantNotifications?,
     ): String {
         var nextMessageId = HELLO_ID + 1
         // Ids of command_result requests awaiting their result, kept apart from report_state results.
@@ -660,6 +668,12 @@ internal class PanelAssistantTransportOwner(
                     continue
                 }
             }
+            val notified = notifying?.next(nextMessageId)
+            if (notified != null) {
+                connection.send(notified)
+                answering += nextMessageId++
+                continue
+            }
             val managed = managing?.next(nextMessageId)
             if (managed != null) {
                 connection.send(managed)
@@ -694,6 +708,7 @@ internal class PanelAssistantTransportOwner(
                 reporting?.wake?.onReceive { null }
                 commanding?.wake?.onReceive { null }
                 managing?.wake?.onReceive { null }
+                notifying?.wake?.onReceive { null }
                 restartWake.onReceive { null }
                 speaking?.wake?.onReceive { null }
                 streaming?.wake?.onReceive { null }
@@ -715,6 +730,8 @@ internal class PanelAssistantTransportOwner(
                 }
                 is PanelAssistantSessionEvent.Manage ->
                     managing?.onRequest(event) ?: log("native transport ignored a management request: not granted")
+                is PanelAssistantSessionEvent.Notification ->
+                    notifying?.onNotification(event) ?: log("native transport ignored a notification: not granted")
                 PanelAssistantSessionEvent.MalformedCommand -> log("native transport ignored a command without an id")
                 is PanelAssistantSessionEvent.Ignored -> log("native transport ignored event kind ${event.kind}")
                 null -> Unit

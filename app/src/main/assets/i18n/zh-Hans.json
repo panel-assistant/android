@@ -3973,6 +3973,36 @@
       "state": "machine-cross-checked",
       "text": "排名靠前的实体"
     },
+    "dashboard.notification.close": {
+      "text": "Close",
+      "sourceHash": "7d9eb7acb13e24625c404401d8e88b2350e32162455885f18276cf802f7701ed",
+      "state": "english-fallback"
+    },
+    "dashboard.notification.dismiss": {
+      "text": "Dismiss",
+      "sourceHash": "48845bff334a50a59aaecf499f28a7a24c3b4b891b8b18a9f1169ad8e8a6b261",
+      "state": "english-fallback"
+    },
+    "dashboard.notification.empty": {
+      "text": "No notifications",
+      "sourceHash": "cbce2040cca5abeaaebd74253d23b90e1c8bab6f304468d9e6bc6fbde3764c79",
+      "state": "english-fallback"
+    },
+    "dashboard.notification.expired": {
+      "text": "The notification has expired or was cleared.",
+      "sourceHash": "6fe6f709847c9635edbb344ef5307dbe7dbed7adc1a9bff112a94ff40cf12d54",
+      "state": "english-fallback"
+    },
+    "dashboard.notification.reminder": {
+      "text": "Notification",
+      "sourceHash": "7d31b83313991d4c969b95ff28385ff891514dbe7a93c93c5db8145ad031420f",
+      "state": "english-fallback"
+    },
+    "dashboard.notification.surface": {
+      "text": "Panel notifications",
+      "sourceHash": "71012433a9dddd5d0de1b9e511cf005b3782b1641a7c82a6303c7e015992b2f7",
+      "state": "english-fallback"
+    },
     "dashboard.open_in_ha.title": {
       "sourceHash": "c1ebd660a6252ac9e9206b75eb08e9460c1207531d23e63f3f8cc137463f61c6",
       "state": "machine-cross-checked",
@@ -10982,6 +11012,21 @@
       "text": "安全风险。让 ADB 在重启后仍监听端口 5555。",
       "sourceHash": "08712f193dc3e77aff305d6dfe706466ed3bcaa53f85c48c5519a6d30a39a924",
       "state": "machine-cross-checked"
+    },
+    "settings.notifications_enabled.help": {
+      "text": "Reserve a small notification area on this panel's built-in dashboard. Tap a reminder to read it. Notifications do not wake the screen, play sounds or use an indicator. Changing this reloads the dashboard.",
+      "sourceHash": "6b9b89086f1447c7f53c872188b0833d5fa21a57dc1202d961315fe7f8341a07",
+      "state": "english-fallback"
+    },
+    "settings.notifications_enabled.label": {
+      "text": "Panel notifications",
+      "sourceHash": "71012433a9dddd5d0de1b9e511cf005b3782b1641a7c82a6303c7e015992b2f7",
+      "state": "english-fallback"
+    },
+    "settings.notifications_enabled.summary": {
+      "text": "Show quiet reminders in the built-in dashboard.",
+      "sourceHash": "5053a01e58bbeddc1eeea0a5428c07442eb1f40f9fe65a448f07cd3e27924310",
+      "state": "english-fallback"
     },
     "settings.panel_id.help": {
       "sourceHash": "f6f3b34b5d382474a82ac87481b3a630471efddad5ca8ed1b5cccdf94edae85e",

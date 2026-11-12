@@ -794,6 +794,7 @@ class Config private constructor(
     val dashboardFullscreen: Boolean get() = boolPref("dashboard_fullscreen")
 
     /** Visibility of the panel's dashboard network warning; diagnostic checks stay independent. */
+    val notificationsEnabled: Boolean get() = boolPref("notifications_enabled")
     val dashboardNetworkWarning: Boolean get() = boolPref("dashboard_network_warning")
 
     /** Ask Home Assistant's own frontend to enter its native kiosk mode. This is independent of

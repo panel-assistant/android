@@ -16,6 +16,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import io.panelassistant.android.panelassistant.PanelNotification
 import java.util.LinkedHashMap
 
 internal class ExternalV2BridgeUnavailable(cause: Throwable) : RuntimeException(cause)
@@ -53,6 +56,7 @@ internal class DashboardFrontendBridge(
         /** The connection route the renderer was built on is still the configured one. */
         fun routeCurrent(): Boolean
         fun currentWeb(): WebView?
+        fun frontendConnected(): Boolean
         /** Read at document start, never captured: the activity replaces its lease as the filter changes. */
         fun entityFilterLease(): EntityFilterTelemetry.Lease?
         fun onConnectionStatus(event: ExternalBusProtocol.ConnectionEvent, generation: Long, session: ExternalBusController.Session)
@@ -65,6 +69,8 @@ internal class DashboardFrontendBridge(
     private val externalBus = ExternalBusController()
     var session: ExternalBusController.Session? = null
         private set
+    private var notificationAttachment: PanelNotificationRuntime.Attachment? = null
+    val notificationAdmission = PanelNotificationAdmission()
     private var v2BridgeDocument: V2BridgeDocument? = null
     private var v2ListenerView: WebView? = null
     private var expectedPageStartUrl: String? = null
@@ -88,6 +94,7 @@ internal class DashboardFrontendBridge(
         config: Config,
         generation: Long,
     ): ExternalBusController.Session {
+        retireNotifications()
         clearBusTimeouts()
         authQueue.clear()
         val session = externalBus.beginDocument(generation, config.dashboardNativeKiosk)
@@ -107,6 +114,7 @@ internal class DashboardFrontendBridge(
 
     /** The document a WebView about to be created will load: opened before the listeners are installed. */
     fun openDocumentForCreate(config: Config, generation: Long) {
+        retireNotifications()
         val session = externalBus.beginDocument(generation, config.dashboardNativeKiosk)
         this.session = session
         v2Handshake.begin(session)
@@ -116,6 +124,7 @@ internal class DashboardFrontendBridge(
 
     /** WebView creation failed after [openDocumentForCreate]. */
     fun abandonCreate() {
+        retireNotifications()
         externalBus.invalidate()
         session = null
         v2BridgeDocument = null
@@ -131,6 +140,7 @@ internal class DashboardFrontendBridge(
 
     /** Local recovery documents never need credentials or the external bus. */
     fun suspend(view: WebView) {
+        retireNotifications()
         clearBusTimeouts()
         authQueue.clear()
         externalBus.invalidate()
@@ -141,6 +151,7 @@ internal class DashboardFrontendBridge(
 
     /** The renderer is being torn down; [removeListeners] follows for the view being destroyed. */
     fun teardown() {
+        retireNotifications()
         externalBus.invalidate()
         session = null
         v2BridgeDocument = null
@@ -152,6 +163,7 @@ internal class DashboardFrontendBridge(
 
     /** The renderer process died under the current WebView. */
     fun invalidateForCrash() {
+        retireNotifications()
         externalBus.invalidate()
         session = null
         v2BridgeDocument = null
@@ -340,6 +352,15 @@ internal class DashboardFrontendBridge(
     ) {
         if (!current(generation, session)) return
         when (incoming) {
+            is HaPaneldV2Protocol.Incoming.NotificationRendererReady -> {
+                retireNotifications()
+                if (incoming.ready && config.notificationsEnabled) {
+                    val credential = config.haAuthSnapshot().stableOwner()
+                    notificationAttachment = PanelNotificationRuntime.attach(credential) { notification, admit ->
+                        deliverNotification(notification, config, generation, session, admit)
+                    }
+                }
+            }
             HaPaneldV2Protocol.Incoming.EntityFilterSubscriptionModified -> {
                 val lease = filterLease ?: return
                 if (config.dashboardEntityFilterEnabled) EntityFilterTelemetry.subscriptionModified(lease)
@@ -365,6 +386,47 @@ internal class DashboardFrontendBridge(
             is HaPaneldV2Protocol.Incoming.Malformed ->
                 Log.w(TAG, "ignored malformed haPaneldV2 envelope (${incoming.reason})")
             is HaPaneldV2Protocol.Incoming.Unknown -> Unit
+        }
+    }
+
+    private fun retireNotifications() {
+        notificationAdmission.revokeAll()
+        PanelNotificationRuntime.detach(notificationAttachment)
+        notificationAttachment = null
+    }
+
+    private suspend fun deliverNotification(
+        notification: PanelNotification,
+        config: Config,
+        generation: Long,
+        session: ExternalBusController.Session,
+        admit: () -> Boolean,
+    ): String? = suspendCancellableCoroutine { continuation ->
+        main.post {
+            if (!continuation.isActive) return@post
+            fun available() = current(generation, session) && config.notificationsEnabled && host.frontendConnected()
+            if (!admit()) { continuation.resume("expired"); return@post }
+            val view = host.currentWeb()
+            if (view == null || !available()) { continuation.resume("hardware_unavailable"); return@post }
+            // The one-use check runs synchronously at JS execution. Cancellation, document retirement
+            // and deadlines can revoke a queued evaluation before it reaches the mounted surface.
+            val token = notificationAdmission.issue { continuation.isActive && admit() && available() }
+            continuation.invokeOnCancellation { notificationAdmission.revoke(token) }
+            val script = notificationAdmission.script(token, notification)
+            try {
+                view.evaluateJavascript(script) { result ->
+                    notificationAdmission.revoke(token)
+                    if (continuation.isActive) continuation.resume(when {
+                        !admit() -> "expired"
+                        !available() || host.currentWeb() !== view -> "hardware_unavailable"
+                        result == "true" -> null
+                        else -> "hardware_unavailable"
+                    })
+                }
+            } catch (_: Exception) {
+                notificationAdmission.revoke(token)
+                if (continuation.isActive) continuation.resume("failed")
+            }
         }
     }
 

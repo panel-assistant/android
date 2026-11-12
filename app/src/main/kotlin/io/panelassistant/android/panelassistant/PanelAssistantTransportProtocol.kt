@@ -113,6 +113,14 @@ internal sealed interface PanelAssistantSessionEvent {
         val origin: PanelAssistantRelayOrigin? = null,
     ) : PanelAssistantSessionEvent
 
+    data class Notification(
+        val commandId: String,
+        val session: String?,
+        val deadlineMs: Long?,
+        val notification: JSONObject?,
+        val relayed: Boolean = false,
+    ) : PanelAssistantSessionEvent
+
     /** A command event with no usable `command_id`: there is nothing to answer it with. */
     data object MalformedCommand : PanelAssistantSessionEvent
 
@@ -150,6 +158,7 @@ internal object PanelAssistantTransportProtocol {
 
     const val CAPABILITY_STATE = "state"
     const val CAPABILITY_LOGS = "logs"
+    const val CAPABILITY_NOTIFICATIONS = "notifications_v1"
     const val CAPABILITY_COMMANDS = "commands"
     const val CAPABILITY_APPROVAL = "approval"
 
@@ -256,6 +265,7 @@ internal object PanelAssistantTransportProtocol {
             CAPABILITY_REST_RETIRED,
             CAPABILITY_UNKNOWN_STATE,
             CAPABILITY_LOGS,
+            CAPABILITY_NOTIFICATIONS,
         )
 
     /**
@@ -264,7 +274,7 @@ internal object PanelAssistantTransportProtocol {
      * text, so a change to the handshake vocabulary changes the digest the integration records.
      */
     internal const val CANONICAL_CONTRACT: String =
-        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/ui_update","panel_assistant/report_log"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_retired","unknown_state","logs"]}"""
+        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/ui_update","panel_assistant/report_log"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_retired","unknown_state","logs","notifications_v1"]}"""
 
     val CONTRACT_DIGEST: String = MessageDigest.getInstance("SHA-256")
         .digest(CANONICAL_CONTRACT.toByteArray(Charsets.UTF_8))
@@ -495,6 +505,15 @@ internal object PanelAssistantTransportProtocol {
         val kind = (event.opt("kind") as? String)?.takeIf(CODE::matches).orEmpty()
         if (kind == "command") return command(event)
         if (kind == "manage") return manage(event)
+        if (kind == "notification") {
+            val commandId = (event.opt("command_id") as? String)?.takeIf(COMMAND_ID::matches)
+                ?: return PanelAssistantSessionEvent.MalformedCommand
+            return PanelAssistantSessionEvent.Notification(commandId, event.opt("session") as? String,
+                deadline(event), event.optJSONObject("notification")?.takeIf {
+                    event.toString().toByteArray(Charsets.UTF_8).size <= 16 * 1024 &&
+                        event.keys().asSequence().all { key -> key in setOf("kind", "command_id", "session", "deadline_ms", "notification") }
+                }, event.has("origin"))
+        }
         if (kind == "lifecycle") return lifecycleNotice(event)?.let { PanelAssistantSessionEvent.Lifecycle(it) }
             ?: PanelAssistantSessionEvent.Ignored(kind)
         if (kind != "session_closed") return PanelAssistantSessionEvent.Ignored(kind)

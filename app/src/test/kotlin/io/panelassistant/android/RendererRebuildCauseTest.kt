@@ -28,6 +28,13 @@ class RendererRebuildCauseTest {
         assertEquals(emptyList<RendererRebuildCause>(), causes(wanted))
     }
 
+    @Test fun changingNotificationEnablementRebuildsOnceWithoutReresolvingTheDashboard() {
+        val found = causes(wanted.copy(notifications = false), wanted.copy(notifications = true))
+        assertEquals(listOf(RendererRebuildCause.NOTIFICATIONS), found)
+        assertTrue(found.none { it.readmit || it.resolveHome })
+        assertEquals(emptyList<RendererRebuildCause>(), causes(wanted.copy(notifications = null), wanted.copy(notifications = true)))
+    }
+
     /**
      * Before the first dashboard WebView, nothing has baked a theme or a filter yet: the build to come bakes
      * the configured ones. Comparing against a placeholder announced a theme restart on a cold start.

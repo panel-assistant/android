@@ -489,6 +489,13 @@ object SettingsRegistry {
             },
         ),
         SettingSpec(
+            key = "notifications_enabled", type = SettingType.BOOL, group = "System",
+            renderer = RendererApply.REBUILD,
+            tier = Tier.ADVANCED, summary = "Show quiet reminders in the built-in dashboard.",
+            label = "Panel notifications", default = "false", scope = Scope.DEVICE,
+            help = "Reserve a small notification area on this panel's built-in dashboard. Tap a reminder to read it. Notifications do not wake the screen, play sounds or use an indicator. Changing this reloads the dashboard.",
+        ),
+        SettingSpec(
             key = "dashboard_network_warning", type = SettingType.BOOL, group = "System",
             renderer = RendererApply.LIVE,
             tier = Tier.ADVANCED, summary = "Warn on the dashboard when the network drops.",

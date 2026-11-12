@@ -341,6 +341,7 @@ internal object HaPaneldV2Protocol {
     const val MAX_MESSAGE_CHARS = EntityBridgePayloadLimits.MAX_MESSAGE_CHARS
 
     sealed interface Incoming {
+        data class NotificationRendererReady(val ready: Boolean) : Incoming
         data object EntityFilterSubscriptionModified : Incoming
         data class EntityFilterTrafficMetrics(val payload: String) : Incoming
         data class EntityLearningAccesses(val payload: String) : Incoming
@@ -358,6 +359,12 @@ internal object HaPaneldV2Protocol {
         val type = envelope.opt("type") as? String
             ?: return Incoming.Malformed("missing-type")
         return when (type) {
+            "notificationRendererReady" -> {
+                val payload = envelope.optJSONObject("payload")
+                val ready = payload?.opt("ready") as? Boolean
+                if (ready == null || payload.opt("version") != 1) Incoming.Malformed("invalid-notification-readiness")
+                else Incoming.NotificationRendererReady(ready)
+            }
             "entityFilterSubscriptionModified" -> Incoming.EntityFilterSubscriptionModified
             "entityFilterTrafficMetrics" -> (envelope.opt("payload") as? String)
                 ?.let(Incoming::EntityFilterTrafficMetrics) ?: Incoming.Malformed("invalid-traffic-payload")
