@@ -266,6 +266,49 @@ class PanelAssistantLogsTest {
         } finally { fixture.close() }
     }
 
+    @Test fun sharedSettingsThatTurnLogsOnStartCaptureWithoutReconnecting() = runTest {
+        // The default policy sends nothing, so the first policy an owner saves goes from an empty grant to a floor.
+        val connection = Connection(sources = JSONObject())
+        val config = io.panelassistant.android.Config(io.panelassistant.android.fakePreferences().instance)
+        val fixture = Fixture(this, connection, sharedSettings = config)
+        try {
+            fixture.start()
+            fixture.emit(line("E", "before the policy"))
+            assertEquals(0, connection.reports.size)
+
+            connection.apply("s1", applyArgs("rev-a", 2, JSONObject().put("app", 5)))
+            runCurrent()
+            assertEquals("applied", connection.answers.single().getString("outcome"))
+            fixture.emit(line("I", "below the floor"), line("W", "first warning"))
+            assertEquals("panel_assistant/hello", connection.hello.getString("type"))
+            assertEquals(listOf(listOf("first warning")), connection.reports.map { it.messages() })
+            assertEquals(0, connection.reports.single().getInt("dropped"))
+        } finally { fixture.close() }
+    }
+
+    @Test fun sharedSettingsThatTurnLogsOffStopCaptureAndKeepTheBatchInFlight() = runTest {
+        val connection = Connection(sources = JSONObject().put("app", 5))
+        val config = io.panelassistant.android.Config(io.panelassistant.android.fakePreferences().instance)
+        val fixture = Fixture(this, connection, sharedSettings = config)
+        try {
+            fixture.start()
+            fixture.emit(line("W", "in flight"))
+            fixture.emit(line("E", "queued"))
+            assertEquals(1, connection.reports.size)
+
+            connection.apply("s1", applyArgs("rev-a", 2, JSONObject()))
+            runCurrent()
+            assertEquals("applied", connection.answers.single().getString("outcome"))
+            // The answer to the batch already sent is still accepted, and nothing more is sent.
+            connection.ack(connection.reports.single())
+            runCurrent()
+            fixture.emit(line("E", "after logs were turned off"))
+            runCurrent()
+            assertEquals(listOf(listOf("in flight")), connection.reports.map { it.messages() })
+            assertEquals("panel_assistant/hello", connection.hello.getString("type"))
+        } finally { fixture.close() }
+    }
+
     @Test fun sharedSettingsWithTheLiveSourcesRestartNothingAndDropNothing() = runTest {
         val connection = Connection(sources = JSONObject().put("app", 5))
         val config = io.panelassistant.android.Config(io.panelassistant.android.fakePreferences().instance)
