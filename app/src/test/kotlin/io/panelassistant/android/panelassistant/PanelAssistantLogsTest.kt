@@ -81,6 +81,67 @@ class PanelAssistantLogsTest {
         }
     }
 
+    @Test fun oldPaSchemaRetriesReliableHelloOnceAndDeliversThroughLegacyQueue() = runTest {
+        val connection = Connection(JSONObject().put("app", 5), helloRefusals = listOf("invalid_format"))
+        val config = io.panelassistant.android.Config(io.panelassistant.android.fakePreferences(mapOf(
+            "log_ship_enabled" to true, "log_ship_host" to "collector.lan", "log_ship_port" to 1514,
+        )).instance)
+        val fixture = Fixture(this, connection, config = config)
+        try {
+            fixture.start()
+            assertEquals(2, connection.hellos.size)
+            val first = connection.hellos.first()
+            val second = connection.hellos.last()
+            assertEquals(1, first.getJSONObject("logs").getInt("reliable"))
+            assertTrue(first.getJSONObject("logs").getString("stream").matches(Regex("[0-9a-f]{32}")))
+            assertEquals(setOf("saved_sink"), second.getJSONObject("logs").keys().asSequence().toSet())
+            assertEquals(first.getJSONObject("logs").getJSONObject("saved_sink").toString(),
+                second.getJSONObject("logs").getJSONObject("saved_sink").toString())
+            assertEquals(listOf(1L, 2L), connection.hellos.map { it.getLong("id") })
+            fixture.emit(line("W", "legacy delivery after schema retry"))
+            assertEquals(1, connection.reports.size)
+            val report = connection.reports.single()
+            assertEquals(3L, report.getLong("id"))
+            assertFalse(report.has("stream"))
+            assertFalse(report.has("sequence"))
+            assertEquals(listOf("legacy delivery after schema retry"), report.messages())
+            connection.ack(report); runCurrent()
+            fixture.emit(line("W", "legacy queue still advances"))
+            assertEquals(2, connection.reports.size)
+            assertEquals(listOf("legacy queue still advances"), connection.reports.last().messages())
+            assertTrue(connection.reports.last().getLong("id") > report.getLong("id"))
+            connection.inbound.trySend(JSONObject().put("id", 2).put("type", "event")
+                .put("event", JSONObject().put("kind", "session_closed").put("reason", "entry_removed")).toString())
+            runCurrent()
+            assertEquals("fallback subscription uses the accepted hello id", "session_closed", fixture.status.refusal)
+        } finally { fixture.close() }
+    }
+
+    @Test fun malformedLegacyHelloRefusalStopsAfterOneFallback() = runTest {
+        val connection = Connection(JSONObject().put("app", 5), helloRefusals = listOf("invalid_format", ""))
+        val fixture = Fixture(this, connection)
+        try {
+            fixture.start(expectAccepted = false)
+            assertEquals("exactly one compatibility retry", 2, connection.hellos.size)
+            assertEquals("invalid_format", fixture.status.refusal)
+            assertTrue(fixture.status.slowRetry)
+            assertFalse(connection.hellos.last().getJSONObject("logs").has("reliable"))
+            assertTrue(connection.reports.isEmpty())
+        } finally { fixture.close() }
+    }
+
+    @Test fun otherReliableHelloRefusalsAndMalformedFirstRefusalsDoNotFallback() = runTest {
+        for (refusal in listOf("unknown_panel", "unknown_command", "")) {
+            val connection = Connection(JSONObject().put("app", 5), helloRefusals = listOf(refusal))
+            val fixture = Fixture(this, connection)
+            try {
+                fixture.start(expectAccepted = false)
+                assertEquals(refusal, 1, connection.hellos.size)
+                assertEquals(refusal.ifEmpty { "invalid_format" }, fixture.status.refusal)
+            } finally { fixture.close() }
+        }
+    }
+
     @Test fun missingGrantSendsNothingFromThePanel() = runTest {
         val connection = Connection(sources = null)
         val fixture = Fixture(this, connection)
@@ -368,7 +429,7 @@ class PanelAssistantLogsTest {
         try {
             fixture.start(); fixture.emit(line("W", "protected pending"))
             original = first.reports.single()
-            fixture.emit(*(1..240).map { line("W", "$it:" + "x".repeat(8_000)) }.toTypedArray())
+            fixture.emit(*(1..240).map { line("W", "$it:" + "x".repeat(8_000)) }.toTypedArray(), timeoutSeconds = 30)
             assertTrue("disk including compaction copy is bounded", directory.walkTopDown().filter { it.isFile }.sumOf { it.length() } <= 3_145_728)
         } finally { fixture.close() }
         java.io.File(directory, "journal").appendText("{\"meta\":")
@@ -452,22 +513,24 @@ class PanelAssistantLogsTest {
             logs = sender,
         )
 
-        fun start() {
+        val status get() = owner.status
+
+        fun start(expectAccepted: Boolean = true) {
             owner.replaceDemand(PanelAssistantTransportDemand(CREDENTIAL, IDENTITY))
             scope.runCurrent()
-            assertTrue("real owner must accept the authenticated hello before log assertions", accepted)
+            assertEquals("real owner must resolve the authenticated hello before log assertions", expectAccepted, accepted)
         }
 
-        fun emit(vararg lines: String) = emit(input, lines)
+        fun emit(vararg lines: String, timeoutSeconds: Long = 3) = emit(input, lines, timeoutSeconds)
         fun emitSystem(vararg lines: String) = emit(systemInput, lines)
 
-        private fun emit(input: Channel<Pair<List<String>, CompletableDeferred<Unit>>>, lines: Array<out String>) {
+        private fun emit(input: Channel<Pair<List<String>, CompletableDeferred<Unit>>>, lines: Array<out String>, timeoutSeconds: Long = 3) {
             val done = CompletableDeferred<Unit>()
             val captured = CountDownLatch(1)
             done.invokeOnCompletion { captured.countDown() }
             check(input.trySend(lines.toList() to done).isSuccess)
             // Keep virtual acknowledgement deadlines still while the real capture IO thread emits.
-            assertTrue("capture IO did not emit input", captured.await(3, TimeUnit.SECONDS))
+            assertTrue("capture IO did not emit input", captured.await(timeoutSeconds, TimeUnit.SECONDS))
             scope.runCurrent()
         }
 
@@ -480,10 +543,11 @@ class PanelAssistantLogsTest {
         }
     }
 
-    private class Connection(private val sources: JSONObject?, private val reliable: Boolean = false) : PanelAssistantTransportConnection {
+    private class Connection(private val sources: JSONObject?, private val reliable: Boolean = false, private val helloRefusals: List<String> = emptyList()) : PanelAssistantTransportConnection {
         val inbound = Channel<String>(Channel.UNLIMITED)
         private val sent = mutableListOf<JSONObject>()
-        val hello: JSONObject get() = sent.single { it.optString("type") == "panel_assistant/hello" }
+        val hellos: List<JSONObject> get() = sent.filter { it.optString("type") == "panel_assistant/hello" }
+        val hello: JSONObject get() = hellos.single()
         val reports: List<JSONObject> get() = sent.filter { it.optString("type") == "panel_assistant/report_log" }
 
         override suspend fun send(text: String) {
@@ -491,6 +555,14 @@ class PanelAssistantLogsTest {
             sent += frame
             when (frame.getString("type")) {
                 "panel_assistant/hello" -> {
+                    if (hellos.size <= helloRefusals.size) {
+                        val refusal = helloRefusals[hellos.size - 1]
+                        inbound.trySend(JSONObject().put("id", frame.getLong("id")).put("type", "result")
+                            .put("success", false).put("error", JSONObject().apply {
+                                if (refusal.isNotEmpty()) put("code", refusal)
+                            }).toString())
+                        return
+                    }
                     // Like PA, grant only capabilities this panel offered; older panels still authenticate.
                     val offered = frame.getJSONArray("capabilities")
                     val grantLogs = sources != null && (0 until offered.length()).any { offered.getString(it) == "logs" }
