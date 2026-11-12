@@ -11,9 +11,23 @@ internal interface PanelAssistantSharedSettingsStore {
     fun record(applied: PanelAssistantSharedSettingsRevision): Boolean
 
     companion object {
+        /** `device_local_` and unregistered in Config: never exported, never restored. */
+        internal const val ID_PREF = "device_local_shared_settings_id"
+        internal const val REVISION_PREF = "device_local_shared_settings_revision"
+
         fun of(config: io.panelassistant.android.Config): PanelAssistantSharedSettingsStore = object : PanelAssistantSharedSettingsStore {
-            override fun applied() = config.sharedSettingsApplied()
-            override fun record(applied: PanelAssistantSharedSettingsRevision) = config.recordSharedSettingsApplied(applied)
+            override fun applied(): PanelAssistantSharedSettingsRevision? = config.synchronizedTransaction {
+                val id = config.prefs.getString(ID_PREF, null) ?: return@synchronizedTransaction null
+                val revision = config.prefs.getLong(REVISION_PREF, 0L)
+                if (PanelAssistantSharedSettings.valid(id, revision)) PanelAssistantSharedSettingsRevision(id, revision) else null
+            }
+
+            override fun record(applied: PanelAssistantSharedSettingsRevision): Boolean = config.synchronizedTransaction {
+                config.durableCommit {
+                    putString(ID_PREF, applied.id)
+                    putLong(REVISION_PREF, applied.revision)
+                }
+            }
         }
     }
 }

@@ -314,7 +314,7 @@ class PanelAssistantLogsTest {
             invalid.forEachIndexed { index, args -> connection.apply("bad$index", args) }
             runCurrent()
             assertEquals(List(invalid.size) { "refused/invalid_value" }, connection.answers.drop(2).map { it.getString("outcome") + "/" + it.optString("code") })
-            assertEquals(io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsRevision("rev-a", 2), config.sharedSettingsApplied())
+            assertEquals(io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsRevision("rev-a", 2), PanelAssistantSharedSettingsStore.of(config).applied())
             fixture.emit(line("W", "still below the floor"), line("E", "second error"))
             assertEquals(listOf(listOf("error"), listOf("second error")), connection.reports.map { it.messages() })
 
