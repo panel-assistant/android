@@ -493,7 +493,7 @@ object SettingsRegistry {
             renderer = RendererApply.REBUILD,
             tier = Tier.ADVANCED, summary = "Show quiet reminders in the built-in dashboard.",
             label = "Panel notifications", default = "false", scope = Scope.DEVICE,
-            help = "Reserve a small notification area on this panel's built-in dashboard. Tap a reminder to read it. Notifications do not wake the screen, play sounds or use an indicator. Changing this reloads the dashboard.",
+            help = "Show a yellow dot for unread reminders without resizing the dashboard. Tap it to read. Notifications do not wake the screen, play sounds or light panel LEDs. Changing this reloads the dashboard.",
         ),
         SettingSpec(
             key = "dashboard_network_warning", type = SettingType.BOOL, group = "System",

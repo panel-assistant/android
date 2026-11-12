@@ -9854,8 +9854,8 @@
    "state": "machine-cross-checked"
   },
   "settings.notifications_enabled.help": {
-    "text": "Reserve a small notification area on this panel's built-in dashboard. Tap a reminder to read it. Notifications do not wake the screen, play sounds or use an indicator. Changing this reloads the dashboard.",
-    "sourceHash": "6b9b89086f1447c7f53c872188b0833d5fa21a57dc1202d961315fe7f8341a07",
+    "text": "Show a yellow dot for unread reminders without resizing the dashboard. Tap it to read. Notifications do not wake the screen, play sounds or light panel LEDs. Changing this reloads the dashboard.",
+    "sourceHash": "18ccdcdd5249bc6892d057783618289795bae5e37dea4d9d2c9c6ec637ea7ea9",
     "state": "english-fallback"
   },
   "settings.notifications_enabled.label": {
