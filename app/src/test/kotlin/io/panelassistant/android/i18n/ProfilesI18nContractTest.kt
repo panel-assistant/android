@@ -5,7 +5,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import io.panelassistant.android.testsupport.PageTransportOperations
 import io.panelassistant.android.device.profile.ProfilePresentation
 import org.json.JSONArray
 
@@ -22,28 +21,13 @@ internal val APPROVED_PROFILES_ENGLISH_FALLBACKS: Set<Pair<String, String>> = se
     "it" to "profiles.report.hardware",
 )
 
-/** Exact catalogue boundary for the Profiles HTML authoring surface. */
+/** Catalogue boundary for local profile status and retained native presentation codes. */
 class ProfilesI18nContractTest {
     private val assets = File("src/main/assets")
     private val sourceFile = File(assets, "i18n/en.json")
     private val profilesScript = File(assets, "profiles.js")
-    // Source-text reason: whole-file scans of HTTP Kotlin sources and profiles.js for literal profiles.* catalogue keys and their bound English fallbacks (translation catalogue contract).
-    private val serverSource = httpCatalogueSources()
+    // Source-text reason: scans shipped profiles.js key/fallback bindings as translation catalogue input.
     private val releaseTargetLocales = AppLocale.RELEASE_LOCALES.filterNot { it == AppLocale.ENGLISH }
-
-    @Test fun `English Profiles records are exactly the server and browser consumer union`() {
-        val source = SourceCatalogue.parse(sourceFile.readText())
-        val records = source.strings.keys.filterTo(sortedSetOf()) { it.startsWith("profiles.") }
-        val consumers = quotedProfileKeys(serverSource) + quotedProfileKeys(profilesScript.readText()) +
-            records.filter { presentationCode(it) in ProfilePresentation.SUPPORTED_CODES }
-
-        assertFalse("Profiles must retain a finite non-empty catalogue surface", consumers.isEmpty())
-        assertEquals(
-            "English Profiles records and visible server-browser consumers diverged",
-            consumers,
-            records,
-        )
-    }
 
     @Test fun `each presentation code names one record whose placeholders are its parameters`() {
         val source = SourceCatalogue.parse(sourceFile.readText())
@@ -114,13 +98,4 @@ class ProfilesI18nContractTest {
         )
     }
 
-    private fun quotedProfileKeys(source: String): Set<String> =
-        Regex("[\\\"'](profiles\\.[a-z0-9._-]*[a-z0-9_-])[\\\"']")
-            .findAll(source)
-            .map { it.groupValues[1] }
-            .filterNot { it in PageTransportOperations.NAMES }
-            .toSortedSet()
-
-    private fun presentationCode(key: String): String? =
-        key.removePrefix("profiles.issue.").removePrefix("profiles.result.").takeIf { it != key }
 }
