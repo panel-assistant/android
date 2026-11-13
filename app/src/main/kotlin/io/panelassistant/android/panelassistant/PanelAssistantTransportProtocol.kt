@@ -40,6 +40,7 @@ internal data class PanelAssistantSession(
     val expectedEntityCount: Int? = null,
     /** Session-only source minimum priorities; absent unless `logs` was granted. */
     val logs: Map<String, Int>? = null,
+    val logsStream: String? = null,
 ) {
     /** The session token is a bearer for this session's requests; keep it out of logs. */
     override fun toString(): String =
@@ -158,7 +159,7 @@ internal object PanelAssistantTransportProtocol {
 
     const val CAPABILITY_STATE = "state"
     const val CAPABILITY_LOGS = "logs"
-    const val CAPABILITY_NOTIFICATIONS = "notifications_v1"
+    const val CAPABILITY_NOTIFICATIONS = "notifications_v2"
     const val CAPABILITY_COMMANDS = "commands"
     const val CAPABILITY_APPROVAL = "approval"
 
@@ -276,7 +277,7 @@ internal object PanelAssistantTransportProtocol {
      * text, so a change to the handshake vocabulary changes the digest the integration records.
      */
     internal const val CANONICAL_CONTRACT: String =
-        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/ui_update","panel_assistant/report_log"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_retired","unknown_state","logs","notifications_v1"]}"""
+        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/ui_update","panel_assistant/report_log"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_retired","unknown_state","logs","notifications_v2"]}"""
 
     val CONTRACT_DIGEST: String = MessageDigest.getInstance("SHA-256")
         .digest(CANONICAL_CONTRACT.toByteArray(Charsets.UTF_8))
@@ -476,7 +477,10 @@ internal object PanelAssistantTransportProtocol {
                 voiceStream,
                 (result.opt("entry_id") as? String)?.takeIf(ENTRY_ID::matches),
                 (result.opt("expected_entity_count") as? Int)?.takeIf { it > 0 },
-                if (CAPABILITY_LOGS in capabilities) logsGrant(result.optJSONObject("logs")) else null),
+                if (CAPABILITY_LOGS in capabilities) logsGrant(result.optJSONObject("logs")) else null,
+                if (CAPABILITY_LOGS in capabilities) result.optJSONObject("logs")?.let { logs ->
+                    (logs.opt("stream") as? String)?.takeIf { logs.opt("reliable") == 1 && it.matches(Regex("[0-9a-f]{32}")) }
+                } else null),
         )
     }
 

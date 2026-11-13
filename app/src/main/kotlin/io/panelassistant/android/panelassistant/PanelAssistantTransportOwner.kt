@@ -247,6 +247,7 @@ internal class PanelAssistantTransportOwner(
             val previous = demand
             val sameHomeAssistant = previous != null && next != null &&
                 !haOriginChanges(previous.credential.url, next.credential.url)
+            logs?.authority(next?.credential)
             demand = next
             run = generation.incrementAndGet()
             if (!sameHomeAssistant) onLifecycleRetired()
@@ -312,6 +313,7 @@ internal class PanelAssistantTransportOwner(
             job?.cancel()
             job = null
             demand = null
+            logs?.close()
         }
         status = PanelAssistantTransportStatus()
     }
@@ -384,7 +386,8 @@ internal class PanelAssistantTransportOwner(
                         }
                         val offer = reporter?.offer()
                         val described = offer?.descriptors.orEmpty()
-                        when (val outcome = handshake(opened, demand.identity, offered, described, offer?.unsupported.orEmpty(), streamClientId)) {
+                        val (outcome, helloId) = handshake(opened, demand.identity, offered, described, offer?.unsupported.orEmpty(), streamClientId)
+                        when (outcome) {
                             is PanelAssistantHelloOutcome.Accepted -> {
                                 if (generation.get() != run || !onConnection(session, outcome.session)) {
                                     throw PanelAssistantProtocolException("Home Assistant connection owner changed")
@@ -428,7 +431,7 @@ internal class PanelAssistantTransportOwner(
                                         attemptedRoute = null // a local owner change, not the route's fault
                                         throw PanelAssistantProtocolException("panel state owner changed during hello")
                                     }
-                                    logs?.open(outcome.session.logs.orEmpty())
+                                    logs?.open(outcome.session.logs.orEmpty(), outcome.session.logsStream)
                                     reporting?.open(
                                         described,
                                         PanelAssistantTransportProtocol.CAPABILITY_UNKNOWN_STATE in outcome.session.capabilities,
@@ -436,7 +439,7 @@ internal class PanelAssistantTransportOwner(
                                     speaking?.open(opened, outcome.session.token, session.baseUrl)
                                     // Start the handshake only once initial sampling can no longer block its carrier.
                                     if (streaming != null && streamGrant != null) streaming.open(outcome.session.token, streamGrant)
-                                    holdSession(run, opened, outcome.session, reporting, commanding, speaking, streaming, demand.credential)
+                                    holdSession(run, opened, outcome.session, reporting, commanding, speaking, streaming, demand.credential, helloId)
                                 } finally {
                                     publish(run, PanelAssistantTransportStatus(PanelAssistantTransportPhase.WAITING, attempt))
                                     logs?.disconnect()
@@ -444,6 +447,7 @@ internal class PanelAssistantTransportOwner(
                                     streaming?.close()
                                     commanding?.close()
                                     reporting?.close()
+                                    management?.localAdb?.sessionEnded(outcome.session.token)
                                     // Every way an accepted session ends reopens the window: a Core
                                     // restart is a bare socket close, never a session_closed event.
                                     warmUntil = monotonicMillis() + warmupWindowMs
@@ -546,7 +550,7 @@ internal class PanelAssistantTransportOwner(
         described: List<PanelAssistantChannelDescriptor>,
         unsupported: List<String>,
         voiceStreamClientId: String?,
-    ): PanelAssistantHelloOutcome {
+    ): Pair<PanelAssistantHelloOutcome, Long> {
         val currentAddresses = try {
             addresses()
         } catch (cancelled: CancellationException) {
@@ -554,17 +558,34 @@ internal class PanelAssistantTransportOwner(
         } catch (_: Exception) {
             emptyList()
         }
-        connection.send(PanelAssistantTransportProtocol.hello(
-            HELLO_ID, identity, offered, described, unsupported, currentAddresses, voiceStreamClientId, logs?.hello(),
-            sharedSettings?.let(PanelAssistantSharedSettings::offer),
-        ))
+        val logOffer = logs?.hello()
+        val sharedSettingsOffer = sharedSettings?.let(PanelAssistantSharedSettings::offer)
+        var helloId = HELLO_ID
+        fun hello() = PanelAssistantTransportProtocol.hello(
+            helloId, identity, offered, described, unsupported, currentAddresses, voiceStreamClientId, logOffer,
+            sharedSettingsOffer,
+        )
+        connection.send(hello())
         val deadline = monotonicMillis() + helloTimeoutMs
         while (true) {
             val remaining = deadline - monotonicMillis()
             if (remaining <= 0) throw PanelAssistantProtocolException("hello was not answered")
             val text = connection.receive(remaining)
                 ?: throw PanelAssistantProtocolException("hello was not answered")
-            PanelAssistantTransportProtocol.helloOutcome(parse(text), HELLO_ID, offered)?.let { return it }
+            val frame = parse(text)
+            val outcome = PanelAssistantTransportProtocol.helloOutcome(frame, helloId, offered) ?: continue
+            if (helloId == HELLO_ID && logOffer?.opt("reliable") == 1 &&
+                outcome is PanelAssistantHelloOutcome.Refused &&
+                frame.optJSONObject("error")?.opt("code") == PanelAssistantTransportProtocol.CODE_INVALID_FORMAT
+            ) {
+                // Older PA schemas reject these nested fields. Retry once with legacy logs and a fresh WS id.
+                logOffer.remove("reliable")
+                logOffer.remove("stream")
+                helloId++
+                connection.send(hello())
+                continue
+            }
+            return outcome to helloId
         }
     }
 
@@ -586,6 +607,7 @@ internal class PanelAssistantTransportOwner(
         speaking: PanelAssistantVoice?,
         streaming: PanelAssistantVoiceStream?,
         credential: io.panelassistant.android.HaAuthOwner,
+        helloId: Long,
     ): String = coroutineScope {
         val frames = Channel<String>(Channel.UNLIMITED)
         val managing = management?.takeIf {
@@ -607,7 +629,7 @@ internal class PanelAssistantTransportOwner(
             }
         }
         try {
-            sessionLoop(run, connection, session, reporting, commanding, managing, frames, speaking, streaming, notifying)
+            sessionLoop(run, connection, session, reporting, commanding, managing, frames, speaking, streaming, notifying, helloId)
         } finally {
             // Retire capture authority before coroutineScope waits for a cancelled socket reader.
             logs?.disconnect()
@@ -628,8 +650,9 @@ internal class PanelAssistantTransportOwner(
         speaking: PanelAssistantVoice?,
         streaming: PanelAssistantVoiceStream?,
         notifying: PanelAssistantNotifications?,
+        helloId: Long,
     ): String {
-        var nextMessageId = HELLO_ID + 1
+        var nextMessageId = helloId + 1
         // Ids of command_result requests awaiting their result, kept apart from report_state results.
         val answering = HashSet<Long>()
         val restartAnswers = HashMap<Long, CompletableDeferred<Boolean>>()
@@ -720,9 +743,9 @@ internal class PanelAssistantTransportOwner(
             } ?: continue
             pongDeadline = null
             val frame = parse(text)
-            if (streaming != null && streaming.onFrame(frame, HELLO_ID)) continue
-            if (speaking != null && speaking.onFrame(frame, HELLO_ID)) continue
-            when (val event = PanelAssistantTransportProtocol.sessionEvent(frame, HELLO_ID)) {
+            if (streaming != null && streaming.onFrame(frame, helloId)) continue
+            if (speaking != null && speaking.onFrame(frame, helloId)) continue
+            when (val event = PanelAssistantTransportProtocol.sessionEvent(frame, helloId)) {
                 is PanelAssistantSessionEvent.Lifecycle -> lifecycleCurrent(run) { onLifecycleNotice(event.notice) }
                 is PanelAssistantSessionEvent.Closed -> return event.reason
                 // A command the sidebar relays runs as its browser's user, through the same door as a `/ui` frame.
@@ -758,7 +781,7 @@ internal class PanelAssistantTransportOwner(
                 }
                 continue
             }
-            if (frame.optString("type") == "result" && id != null && logs?.result(id, frame.opt("success") == true) == true) {
+            if (frame.optString("type") == "result" && id != null && logs?.result(id, frame.opt("success") == true, frame.optJSONObject("result")) == true) {
                 val result = PanelAssistantTransportProtocol.reportResult(frame)
                 if (result is PanelAssistantReportResult.Failed &&
                     result.code == PanelAssistantTransportProtocol.CODE_SESSION_UNKNOWN
@@ -767,7 +790,7 @@ internal class PanelAssistantTransportOwner(
                 }
                 continue
             }
-            if (reporting != null && id != HELLO_ID) {
+            if (reporting != null && id != helloId) {
                 val result = PanelAssistantTransportProtocol.reportResult(frame)
                 if (result is PanelAssistantReportResult.Failed &&
                     result.code == PanelAssistantTransportProtocol.CODE_SESSION_UNKNOWN

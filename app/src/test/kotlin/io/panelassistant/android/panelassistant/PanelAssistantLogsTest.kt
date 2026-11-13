@@ -82,6 +82,67 @@ class PanelAssistantLogsTest {
         }
     }
 
+    @Test fun oldPaSchemaRetriesReliableHelloOnceAndDeliversThroughLegacyQueue() = runTest {
+        val connection = Connection(JSONObject().put("app", 5), helloRefusals = listOf("invalid_format"))
+        val config = io.panelassistant.android.Config(io.panelassistant.android.fakePreferences(mapOf(
+            "log_ship_enabled" to true, "log_ship_host" to "collector.lan", "log_ship_port" to 1514,
+        )).instance)
+        val fixture = Fixture(this, connection, config = config)
+        try {
+            fixture.start()
+            assertEquals(2, connection.hellos.size)
+            val first = connection.hellos.first()
+            val second = connection.hellos.last()
+            assertEquals(1, first.getJSONObject("logs").getInt("reliable"))
+            assertTrue(first.getJSONObject("logs").getString("stream").matches(Regex("[0-9a-f]{32}")))
+            assertEquals(setOf("saved_sink"), second.getJSONObject("logs").keys().asSequence().toSet())
+            assertEquals(first.getJSONObject("logs").getJSONObject("saved_sink").toString(),
+                second.getJSONObject("logs").getJSONObject("saved_sink").toString())
+            assertEquals(listOf(1L, 2L), connection.hellos.map { it.getLong("id") })
+            fixture.emit(line("W", "legacy delivery after schema retry"))
+            assertEquals(1, connection.reports.size)
+            val report = connection.reports.single()
+            assertEquals(3L, report.getLong("id"))
+            assertFalse(report.has("stream"))
+            assertFalse(report.has("sequence"))
+            assertEquals(listOf("legacy delivery after schema retry"), report.messages())
+            connection.ack(report); runCurrent()
+            fixture.emit(line("W", "legacy queue still advances"))
+            assertEquals(2, connection.reports.size)
+            assertEquals(listOf("legacy queue still advances"), connection.reports.last().messages())
+            assertTrue(connection.reports.last().getLong("id") > report.getLong("id"))
+            connection.inbound.trySend(JSONObject().put("id", 2).put("type", "event")
+                .put("event", JSONObject().put("kind", "session_closed").put("reason", "entry_removed")).toString())
+            runCurrent()
+            assertEquals("fallback subscription uses the accepted hello id", "session_closed", fixture.status.refusal)
+        } finally { fixture.close() }
+    }
+
+    @Test fun malformedLegacyHelloRefusalStopsAfterOneFallback() = runTest {
+        val connection = Connection(JSONObject().put("app", 5), helloRefusals = listOf("invalid_format", ""))
+        val fixture = Fixture(this, connection)
+        try {
+            fixture.start(expectAccepted = false)
+            assertEquals("exactly one compatibility retry", 2, connection.hellos.size)
+            assertEquals("invalid_format", fixture.status.refusal)
+            assertTrue(fixture.status.slowRetry)
+            assertFalse(connection.hellos.last().getJSONObject("logs").has("reliable"))
+            assertTrue(connection.reports.isEmpty())
+        } finally { fixture.close() }
+    }
+
+    @Test fun otherReliableHelloRefusalsAndMalformedFirstRefusalsDoNotFallback() = runTest {
+        for (refusal in listOf("unknown_panel", "unknown_command", "")) {
+            val connection = Connection(JSONObject().put("app", 5), helloRefusals = listOf(refusal))
+            val fixture = Fixture(this, connection)
+            try {
+                fixture.start(expectAccepted = false)
+                assertEquals(refusal, 1, connection.hellos.size)
+                assertEquals(refusal.ifEmpty { "invalid_format" }, fixture.status.refusal)
+            } finally { fixture.close() }
+        }
+    }
+
     @Test fun missingGrantSendsNothingFromThePanel() = runTest {
         val connection = Connection(sources = null)
         val fixture = Fixture(this, connection)
@@ -309,6 +370,29 @@ class PanelAssistantLogsTest {
         } finally { fixture.close() }
     }
 
+    @Test fun sharedSettingsNarrowAReliableSpoolInTheSessionOnTheSameStream() = runTest {
+        val connection = Connection(JSONObject().put("app", 5), reliable = true)
+        val config = io.panelassistant.android.Config(io.panelassistant.android.fakePreferences().instance)
+        val fixture = Fixture(this, connection, sharedSettings = config)
+        try {
+            fixture.start()
+            fixture.emit(line("W", "before the change"))
+            val first = connection.reports.single()
+            connection.ack(first)
+            runCurrent()
+
+            connection.apply("s1", applyArgs("rev-a", 2, JSONObject().put("app", 6)))
+            runCurrent()
+            assertEquals("applied", connection.answers.single().getString("outcome"))
+            fixture.emit(line("W", "below the new floor"), line("E", "after the change"))
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(listOf(listOf("before the change"), listOf("after the change")), connection.reports.map { it.messages() })
+            assertEquals(first.getString("stream"), connection.reports.last().getString("stream"))
+            assertEquals("panel_assistant/hello", connection.hello.getString("type"))
+        } finally { fixture.close() }
+    }
+
     @Test fun sharedSettingsWithTheLiveSourcesRestartNothingAndDropNothing() = runTest {
         val connection = Connection(sources = JSONObject().put("app", 5))
         val config = io.panelassistant.android.Config(io.panelassistant.android.fakePreferences().instance)
@@ -399,6 +483,230 @@ class PanelAssistantLogsTest {
     private fun applyArgs(id: String, revision: Long, sources: JSONObject): JSONObject = JSONObject()
         .put("id", id).put("revision", revision).put("settings", JSONObject().put("logs", JSONObject().put("sources", sources)))
 
+    @Test fun reliableLostAcknowledgementReplaysIdenticalBatchAfterReconnect() = runTest {
+        val first = Connection(JSONObject().put("app", 5), reliable = true)
+        val second = Connection(JSONObject().put("app", 5), reliable = true)
+        val fixture = Fixture(this, first, second)
+        try {
+            fixture.start()
+            assertEquals(1, first.hello.getJSONObject("logs").optInt("reliable"))
+            fixture.emit(line("W", "ambiguous reliable batch"))
+            val original = first.reports.single()
+            first.inbound.close(IOException("lost acknowledgement"))
+            runCurrent()
+            fixture.emit(line("W", "captured offline"))
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals("ambiguous batch must be resent", 1, second.reports.size)
+            assertEquals(original.getJSONArray("records").toString(), second.reports.single().getJSONArray("records").toString())
+            assertEquals(original.getLong("sequence"), second.reports.single().getLong("sequence"))
+            assertEquals(original.getString("stream"), second.reports.single().getString("stream"))
+            second.ack(second.reports.single())
+            runCurrent()
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(listOf("captured offline"), second.reports.last().messages())
+        } finally { fixture.close() }
+    }
+
+    @Test fun durablePendingAndOfflineCaptureSurviveAWholeLogsCallerRestart() = runTest {
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs").toFile()
+        val first = Connection(JSONObject().put("app", 5), reliable = true)
+        val fixture = Fixture(this, first, spoolDirectory = directory)
+        var original: JSONObject? = null
+        try {
+            fixture.start()
+            fixture.emit(line("W", "password=never-persist-this"))
+            original = first.reports.single()
+            first.inbound.close(IOException("Core stopped"))
+            runCurrent()
+            fixture.emit(line("E", "offline process marker"))
+            assertFalse(directory.walkTopDown().filter { it.isFile }.any { it.readText().contains("never-persist-this") })
+        } finally { fixture.close() }
+        val second = Connection(JSONObject().put("app", 5), reliable = true)
+        val restarted = Fixture(this, second, spoolDirectory = directory)
+        try {
+            restarted.start()
+            assertEquals("durable selected batch must be replayed", 1, second.reports.size)
+            val replay = second.reports.single()
+            assertEquals(original!!.getString("stream"), replay.getString("stream"))
+            assertEquals(original!!.getLong("sequence"), replay.getLong("sequence"))
+            assertEquals(original!!.getJSONArray("records").toString(), replay.getJSONArray("records").toString())
+            second.ack(replay)
+            runCurrent()
+            assertEquals(listOf("offline process marker"), second.reports.last().messages())
+            second.ack(second.reports.last())
+            runCurrent()
+        } finally { restarted.close() }
+        val third = Connection(JSONObject().put("app", 5), reliable = true)
+        val again = Fixture(this, third, spoolDirectory = directory)
+        try {
+            again.start()
+            assertTrue("acknowledged batches stay removed after restart", third.reports.isEmpty())
+            again.emit(line("W", "new event"))
+            assertEquals(3, third.reports.single().getLong("sequence"))
+        } finally { again.close(); directory.deleteRecursively() }
+    }
+
+    @Test fun reliableWrongEchoAndErrorsRetainTheExactSelectedBatch() = runTest {
+        val connection = Connection(JSONObject().put("app", 5), reliable = true)
+        val fixture = Fixture(this, connection)
+        try {
+            fixture.start()
+            fixture.emit(line("W", "one selected batch"))
+            val first = connection.reports.single()
+            connection.ack(JSONObject(first.toString()).put("sequence", first.getLong("sequence") + 1))
+            runCurrent()
+            advanceTimeBy(1_000); runCurrent()
+            assertEquals(2, connection.reports.size)
+            assertEquals(first.getLong("sequence"), connection.reports.last().getLong("sequence"))
+            connection.reject(connection.reports.last())
+            runCurrent()
+            advanceTimeBy(1_000); runCurrent()
+            assertEquals(3, connection.reports.size)
+            assertEquals(first.getJSONArray("records").toString(), connection.reports.last().getJSONArray("records").toString())
+        } finally { fixture.close() }
+    }
+
+    @Test fun liveEventsPrecedePacedBackfillAfterPendingReplay() = runTest {
+        val first = Connection(JSONObject().put("app", 5), reliable = true)
+        val second = Connection(JSONObject().put("app", 5), reliable = true)
+        val fixture = Fixture(this, first, second)
+        try {
+            fixture.start()
+            fixture.emit(line("W", "pending"))
+            fixture.emit(*(1..450).map { line("W", "backfill $it") }.toTypedArray())
+            first.inbound.close(IOException("restart")); runCurrent()
+            advanceTimeBy(1_000); runCurrent()
+            fixture.emit(line("W", "live priority"))
+            second.ack(second.reports.single()); runCurrent()
+            assertEquals(listOf("live priority"), second.reports.last().messages())
+            second.ack(second.reports.last()); runCurrent()
+            assertEquals((1..200).map { "backfill $it" }, second.reports.last().messages())
+            second.ack(second.reports.last()); runCurrent()
+            assertEquals("backfill waits a second", 3, second.reports.size)
+            advanceTimeBy(999); runCurrent()
+            assertEquals(3, second.reports.size)
+            advanceTimeBy(1); runCurrent()
+            assertEquals((201..400).map { "backfill $it" }, second.reports.last().messages())
+        } finally { fixture.close() }
+    }
+
+    @Test fun authorityAndTightenedGrantPurgeBeforeAnyReplay() = runTest {
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-policy").toFile()
+        val first = Connection(JSONObject().put("app", 5), reliable = true)
+        val fixture = Fixture(this, first, spoolDirectory = directory)
+        try { fixture.start(); fixture.emit(line("W", "old warning"), line("E", "allowed error")) }
+        finally { fixture.close() }
+        val second = Connection(JSONObject().put("app", 6), reliable = true)
+        val narrowed = Fixture(this, second, spoolDirectory = directory)
+        try {
+            narrowed.start()
+            assertEquals(listOf("allowed error"), second.reports.single().messages())
+            assertEquals(2, second.reports.single().getLong("sequence"))
+            narrowed.sender.authority(CREDENTIAL.copy(refreshToken = "different-owner"))
+            assertFalse("old policy must not survive an authority change", narrowed.sender.hello().getString("stream") == first.hello.getJSONObject("logs").getString("stream"))
+            assertEquals(null, narrowed.sender.next(50, 1_000, "new session"))
+        } finally { narrowed.close(); directory.deleteRecursively() }
+    }
+
+    @Test fun boundedSpoolPreservesPendingAndPersistsOverflowThroughCompactionAndTornTail() = runTest {
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-overflow").toFile()
+        val first = Connection(JSONObject().put("app", 5), reliable = true)
+        val fixture = Fixture(this, first, spoolDirectory = directory)
+        var original: JSONObject? = null
+        try {
+            fixture.start(); fixture.emit(line("W", "protected pending"))
+            original = first.reports.single()
+            fixture.emit(*(1..240).map { line("W", "$it:" + "x".repeat(8_000)) }.toTypedArray(), timeoutSeconds = 30)
+            assertTrue("disk including compaction copy is bounded", directory.walkTopDown().filter { it.isFile }.sumOf { it.length() } <= 3_145_728)
+        } finally { fixture.close() }
+        java.io.File(directory, "journal").appendText("{\"meta\":")
+        val second = Connection(JSONObject().put("app", 5), reliable = true)
+        val restored = Fixture(this, second, spoolDirectory = directory)
+        try {
+            restored.start()
+            assertEquals("protected pending must be present", 1, second.reports.size)
+            assertEquals(original!!.getJSONArray("records").toString(), second.reports.single().getJSONArray("records").toString())
+            second.ack(second.reports.single()); runCurrent()
+            assertEquals("retained backfill follows acknowledged pending", 2, second.reports.size)
+            val overflow = second.reports.last()
+            assertTrue("evicted events are observable", overflow.getJSONObject("drops").getLong("spool_overflow") > 0)
+            assertEquals(overflow.getLong("dropped"), overflow.getJSONObject("drops").getLong("spool_overflow"))
+            assertTrue(overflow.messages().first().substringBefore(':').toInt() > 1)
+        } finally { restored.close(); directory.deleteRecursively() }
+    }
+
+    @Test fun failedJournalWriteDoesNotAdmitCaptureOrDeleteUnacknowledgedRecords() = runTest {
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-io").toFile()
+        val preserved = java.io.File(directory.parentFile, directory.name + "-preserved")
+        val first = Connection(JSONObject().put("app", 5), reliable = true)
+        val fixture = Fixture(this, first, spoolDirectory = directory)
+        try {
+            fixture.start(); fixture.emit(line("W", "durable before failure"))
+            assertTrue(directory.renameTo(preserved))
+            directory.writeText("storage temporarily unavailable")
+            fixture.emit(line("W", "must not claim durable admission"))
+            first.ack(first.reports.single()); runCurrent()
+            assertFalse("failed persistence withdraws reliable offer", fixture.sender.hello().has("reliable"))
+        } finally {
+            fixture.close()
+            directory.delete()
+            assertTrue(preserved.renameTo(directory))
+        }
+        val second = Connection(JSONObject().put("app", 5), reliable = true)
+        val recovered = Fixture(this, second, spoolDirectory = directory)
+        try {
+            recovered.start()
+            assertEquals(listOf("durable before failure"), second.reports.single().messages())
+            second.ack(second.reports.single()); runCurrent()
+            assertEquals("failed capture never became durable", 1, second.reports.size)
+        } finally { recovered.close(); directory.deleteRecursively() }
+    }
+
+    @Test fun failedSpoolFallsBackToSessionOwnedLegacyCaptureWithoutLosingDurableCustody() = runTest {
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-legacy-recovery").toFile()
+        val preserved = java.io.File(directory.parentFile, directory.name + "-preserved")
+        val first = Connection(JSONObject().put("app", 5), reliable = true)
+        val second = Connection(JSONObject().put("app", 5))
+        val third = Connection(JSONObject().put("app", 5))
+        val fixture = Fixture(this, first, second, third, spoolDirectory = directory)
+        try {
+            fixture.start()
+            fixture.emit(line("W", "durable before failure"))
+            assertTrue(directory.renameTo(preserved))
+            directory.writeText("temporarily unavailable")
+            fixture.emit(line("W", "cannot be persisted"))
+            assertFalse("a failed journal withdraws its reliable offer", fixture.sender.hello().has("reliable"))
+            assertTrue(directory.delete())
+            assertTrue(preserved.renameTo(directory))
+            first.ack(first.reports.single()); runCurrent()
+            fixture.emit(line("W", "failed reliable session must not become volatile"))
+            assertEquals(1, first.reports.size)
+            first.inbound.close(IOException("reconnect after storage recovery"))
+            runCurrent(); advanceTimeBy(1_000); runCurrent()
+            assertFalse("the reconnect negotiates legacy logs", second.hello.getJSONObject("logs").has("reliable"))
+            fixture.emit(line("W", "é".repeat(4_097)), line("W", "live legacy event after recovery"))
+            assertEquals(listOf("live legacy event after recovery"), second.reports.flatMap { it.messages() })
+            assertEquals("invalid legacy capture remains observable", 1, second.reports.single().getInt("dropped"))
+            second.ack(second.reports.single()); runCurrent()
+            second.inbound.close(IOException("legacy disconnect")); runCurrent()
+            fixture.emit(line("W", "legacy capture must stop while disconnected"))
+            advanceTimeBy(1_000); runCurrent()
+            fixture.emit(line("W", "third session live event"))
+            assertEquals(listOf("third session live event"), third.reports.flatMap { it.messages() })
+        } finally {
+            fixture.close()
+            if (preserved.exists()) { directory.delete(); assertTrue(preserved.renameTo(directory)) }
+        }
+        val reliable = Connection(JSONObject().put("app", 5), reliable = true)
+        val restarted = Fixture(this, reliable, spoolDirectory = directory)
+        try {
+            restarted.start()
+            assertEquals("failed ACK and legacy fallback retain durable custody", listOf("durable before failure"), reliable.reports.single().messages())
+        } finally { restarted.close(); directory.deleteRecursively() }
+    }
+
     private class Fixture(
         private val scope: TestScope,
         vararg connections: Connection,
@@ -406,6 +714,7 @@ class PanelAssistantLogsTest {
         config: io.panelassistant.android.Config? = null,
         /** Serve `shared_settings.apply` from this Config, as production does, and offer management for it. */
         sharedSettings: io.panelassistant.android.Config? = null,
+        spoolDirectory: java.io.File? = null,
     ) : AutoCloseable {
         private val captureScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val input = Channel<Pair<List<String>, CompletableDeferred<Unit>>>(Channel.UNLIMITED)
@@ -421,8 +730,8 @@ class PanelAssistantLogsTest {
         private val capture = capture(input)
         private val systemCapture = capture(systemInput, longRecords = true)
         private val viewer = capture.subscribe(raw::add)
-        private val sender = if (config != null) PanelAssistantLogs(config, capture, systemCapture)
-            else PanelAssistantLogs(mapOf("app" to capture, "system" to systemCapture), { null }, capacity)
+        val sender = if (config != null) PanelAssistantLogs(config, capture, systemCapture)
+            else PanelAssistantLogs(mapOf("app" to capture, "system" to systemCapture), { null }, capacity, spoolDirectory)
         private val pending = ArrayDeque(connections.toList())
         private var accepted = false
         private val owner = PanelAssistantTransportOwner(
@@ -442,22 +751,24 @@ class PanelAssistantLogsTest {
             sharedSettings = sharedSettings?.let(PanelAssistantSharedSettingsStore::of),
         )
 
-        fun start() {
+        val status get() = owner.status
+
+        fun start(expectAccepted: Boolean = true) {
             owner.replaceDemand(PanelAssistantTransportDemand(CREDENTIAL, IDENTITY))
             scope.runCurrent()
-            assertTrue("real owner must accept the authenticated hello before log assertions", accepted)
+            assertEquals("real owner must resolve the authenticated hello before log assertions", expectAccepted, accepted)
         }
 
-        fun emit(vararg lines: String) = emit(input, lines)
+        fun emit(vararg lines: String, timeoutSeconds: Long = 3) = emit(input, lines, timeoutSeconds)
         fun emitSystem(vararg lines: String) = emit(systemInput, lines)
 
-        private fun emit(input: Channel<Pair<List<String>, CompletableDeferred<Unit>>>, lines: Array<out String>) {
+        private fun emit(input: Channel<Pair<List<String>, CompletableDeferred<Unit>>>, lines: Array<out String>, timeoutSeconds: Long = 3) {
             val done = CompletableDeferred<Unit>()
             val captured = CountDownLatch(1)
             done.invokeOnCompletion { captured.countDown() }
             check(input.trySend(lines.toList() to done).isSuccess)
             // Keep virtual acknowledgement deadlines still while the real capture IO thread emits.
-            assertTrue("capture IO did not emit input", captured.await(3, TimeUnit.SECONDS))
+            assertTrue("capture IO did not emit input", captured.await(timeoutSeconds, TimeUnit.SECONDS))
             scope.runCurrent()
         }
 
@@ -470,10 +781,11 @@ class PanelAssistantLogsTest {
         }
     }
 
-    private class Connection(private val sources: JSONObject?) : PanelAssistantTransportConnection {
+    private class Connection(private val sources: JSONObject?, private val reliable: Boolean = false, private val helloRefusals: List<String> = emptyList()) : PanelAssistantTransportConnection {
         val inbound = Channel<String>(Channel.UNLIMITED)
         private val sent = mutableListOf<JSONObject>()
-        val hello: JSONObject get() = sent.single { it.optString("type") == "panel_assistant/hello" }
+        val hellos: List<JSONObject> get() = sent.filter { it.optString("type") == "panel_assistant/hello" }
+        val hello: JSONObject get() = hellos.single()
         val reports: List<JSONObject> get() = sent.filter { it.optString("type") == "panel_assistant/report_log" }
 
         override suspend fun send(text: String) {
@@ -481,6 +793,14 @@ class PanelAssistantLogsTest {
             sent += frame
             when (frame.getString("type")) {
                 "panel_assistant/hello" -> {
+                    if (hellos.size <= helloRefusals.size) {
+                        val refusal = helloRefusals[hellos.size - 1]
+                        inbound.trySend(JSONObject().put("id", frame.getLong("id")).put("type", "result")
+                            .put("success", false).put("error", JSONObject().apply {
+                                if (refusal.isNotEmpty()) put("code", refusal)
+                            }).toString())
+                        return
+                    }
                     // Like PA, grant only capabilities this panel offered; older panels still authenticate.
                     val offered = frame.getJSONArray("capabilities")
                     val grantLogs = sources != null && (0 until offered.length()).any { offered.getString(it) == "logs" }
@@ -491,7 +811,9 @@ class PanelAssistantLogsTest {
                         .put("integration", JSONObject().put("version", "0.3.0"))
                         .put("capabilities", JSONArray(listOfNotNull("logs".takeIf { grantLogs }, "management".takeIf { grantManagement })))
                         .put("channels", JSONObject().put("accepted", 0).put("unknown", JSONArray()))
-                        .apply { if (grantLogs) put("logs", JSONObject().put("sources", sources)) }).toString())
+                        .apply { if (grantLogs) put("logs", JSONObject().put("sources", sources).apply {
+                            if (reliable) { put("reliable", 1); put("stream", frame.getJSONObject("logs").optString("stream")) }
+                        }) }).toString())
                 }
                 "ping" -> inbound.trySend(JSONObject().put("id", frame.getLong("id")).put("type", "pong").toString())
                 "panel_assistant/command_result" -> inbound.trySend(JSONObject().put("id", frame.getLong("id"))
@@ -511,7 +833,9 @@ class PanelAssistantLogsTest {
         fun ack(frame: JSONObject) {
             inbound.trySend(JSONObject().put("id", frame.getLong("id")).put("type", "result")
                 .put("success", true).put("result", JSONObject().put("accepted", frame.getJSONArray("records").length())
-                    .put("dropped", 0)).toString())
+                    .put("dropped", 0).apply {
+                        if (frame.has("stream")) { put("stream", frame.getString("stream")); put("sequence", frame.getLong("sequence")) }
+                    }).toString())
         }
 
         fun reject(frame: JSONObject) {

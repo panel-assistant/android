@@ -3730,6 +3730,40 @@
       "softMaxChars": 150,
       "hardMaxChars": 215
     },
+    "configure.network_adb.managed_available": {
+      "text": "This panel has lost its Home Assistant connection. Turning this on takes ADB back from Panel Assistant until the panel connects again.",
+      "sourceHash": "02aa42624aabbe764eabac336e498e416d11ac459c0a901f3df357ac6c6513ab",
+      "surface": "configure",
+      "context": "Configure > System > Network ADB: shown under the switch when the panel has been without its Home Assistant connection long enough that the owner may turn network ADB on although Panel Assistant manages it; the switch is enabled.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [
+        "Panel Assistant",
+        "Home Assistant",
+        "ADB"
+      ],
+      "softMaxChars": 170,
+      "hardMaxChars": 240
+    },
+    "configure.network_adb.managed_waiting": {
+      "text": "Panel Assistant manages ADB on this panel and keeps it off. This panel has lost its Home Assistant connection; this switch works after {minutes} minutes without it.",
+      "sourceHash": "3629d98dc5c57aadc5d95eff248532aab6eed586ffbc512d4264538ec84f3ae9",
+      "surface": "configure",
+      "context": "Configure > System > Network ADB: shown under the disabled switch while Panel Assistant keeps network ADB off and the panel has just lost its Home Assistant connection; {minutes} is a whole number of minutes.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [
+        "{minutes}"
+      ],
+      "frozen": [
+        "Panel Assistant",
+        "Home Assistant",
+        "ADB"
+      ],
+      "softMaxChars": 200,
+      "hardMaxChars": 280
+    },
     "configure.oauth.browser_recommended": {
       "text": "Browser sign-in is recommended; the long-lived token remains available as an advanced fallback.",
       "sourceHash": "cf970982eab16b244e4b741429787443be4627c11c694862e71bd2b3981661b5",
@@ -11222,7 +11256,7 @@
       "text": "Close",
       "sourceHash": "7d9eb7acb13e24625c404401d8e88b2350e32162455885f18276cf802f7701ed",
       "surface": "dashboard",
-      "context": "Close voluntary details without clearing the notification.",
+      "context": "Collapse the temporary arrival presentation without dismissing the native Home Assistant notification.",
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
@@ -11234,7 +11268,7 @@
       "text": "Dismiss",
       "sourceHash": "48845bff334a50a59aaecf499f28a7a24c3b4b891b8b18a9f1169ad8e8a6b261",
       "surface": "dashboard",
-      "context": "Clear the current notification on this panel. No acknowledgement to Home Assistant.",
+      "context": "Dismiss this canonical notification from the shared Home Assistant pending list, on all dashboards.",
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
@@ -11283,6 +11317,18 @@
       "sourceHash": "71012433a9dddd5d0de1b9e511cf005b3782b1641a7c82a6303c7e015992b2f7",
       "surface": "dashboard",
       "context": "Accessible name for the dashboard notification region.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 48,
+      "hardMaxChars": 96
+    },
+    "dashboard.notification.view": {
+      "text": "View notifications",
+      "sourceHash": "f19cdfc25690f015cf404f30286b3515c1688c5d12e9d516334259053a1ddd86",
+      "surface": "dashboard",
+      "context": "Open Home Assistant's existing notification drawer; this does not dismiss pending notifications.",
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
@@ -27491,6 +27537,40 @@
       "softMaxChars": 180,
       "hardMaxChars": 360
     },
+    "profiles.management.central": {
+      "text": "Manage profiles in Panel Assistant: choose All panels, then Profiles.",
+      "sourceHash": "300cc6041fda9bfb73c6812e3f3b2197f33e6c9caa2a07e47450f0262cb0f06f",
+      "surface": "profiles",
+      "context": "Read-only local profile status page; central profile management guidance. Earliest availability is the 1.1 development line.",
+      "risk": "ordinary",
+      "siblings": [
+        "profiles.management.central",
+        "profiles.management.offline"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
+      "softMaxChars": 180,
+      "hardMaxChars": 320
+    },
+    "profiles.management.offline": {
+      "text": "The panel keeps its active profile and recovery copy available while Home Assistant is offline.",
+      "sourceHash": "d287baa4b7dbf6a9cb3c516d5439f34354bf64a19a48151cf6f4b3c81a708dab",
+      "surface": "profiles",
+      "context": "Read-only local profile status page; central profile management guidance. Earliest availability is the 1.1 development line.",
+      "risk": "ordinary",
+      "siblings": [
+        "profiles.management.central",
+        "profiles.management.offline"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "Home Assistant"
+      ],
+      "softMaxChars": 180,
+      "hardMaxChars": 320
+    },
     "profiles.maturity.draft": {
       "text": "draft",
       "sourceHash": "7743ce348d9284d677a185f33295b92266cc435a5b5f775029b300066d26693a",
@@ -33461,14 +33541,16 @@
       "hardMaxChars": 90
     },
     "settings.notifications_enabled.help": {
-      "text": "Show a yellow dot for unread reminders without resizing the dashboard. Tap it to read. Notifications do not wake the screen, play sounds or light panel LEDs. Changing this reloads the dashboard.",
-      "sourceHash": "18ccdcdd5249bc6892d057783618289795bae5e37dea4d9d2c9c6ec637ea7ea9",
+      "text": "Show brief alerts for notifications marked important. Routine messages stay in Home Assistant's Notifications list. No screen wake, sounds or LEDs. Changing this reloads the dashboard.",
+      "sourceHash": "5e05b7b3dd431070c4b188f64932eef33367829b73f020966b7f32fa50bacd63",
       "surface": "settings",
       "context": "Configure > System: help for the optional quiet panel notification preview.",
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Home Assistant"
+      ],
       "softMaxChars": 204,
       "hardMaxChars": 252
     },
@@ -33485,8 +33567,8 @@
       "hardMaxChars": 96
     },
     "settings.notifications_enabled.summary": {
-      "text": "Show quiet reminders in the built-in dashboard.",
-      "sourceHash": "5053a01e58bbeddc1eeea0a5428c07442eb1f40f9fe65a448f07cd3e27924310",
+      "text": "Show important notifications over the dashboard.",
+      "sourceHash": "f1e4e595581ea0eaad9f3f1c7c46781f590b2da5f9a6c3e00cc8d04e152a95af",
       "surface": "settings",
       "context": "Configure > System: summary below the optional panel notifications toggle.",
       "risk": "ordinary",

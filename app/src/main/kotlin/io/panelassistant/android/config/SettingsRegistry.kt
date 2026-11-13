@@ -491,9 +491,9 @@ object SettingsRegistry {
         SettingSpec(
             key = "notifications_enabled", type = SettingType.BOOL, group = "System",
             renderer = RendererApply.REBUILD,
-            tier = Tier.ADVANCED, summary = "Show quiet reminders in the built-in dashboard.",
+            tier = Tier.ADVANCED, summary = "Show important notifications over the dashboard.",
             label = "Panel notifications", default = "false", scope = Scope.DEVICE,
-            help = "Show a yellow dot for unread reminders without resizing the dashboard. Tap it to read. Notifications do not wake the screen, play sounds or light panel LEDs. Changing this reloads the dashboard.",
+            help = "Show brief alerts for notifications marked important. Routine messages stay in Home Assistant's Notifications list. No screen wake, sounds or LEDs. Changing this reloads the dashboard.",
         ),
         SettingSpec(
             key = "dashboard_network_warning", type = SettingType.BOOL, group = "System",

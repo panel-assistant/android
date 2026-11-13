@@ -362,7 +362,7 @@ internal object HaPaneldV2Protocol {
             "notificationRendererReady" -> {
                 val payload = envelope.optJSONObject("payload")
                 val ready = payload?.opt("ready") as? Boolean
-                if (ready == null || payload.opt("version") != 1) Incoming.Malformed("invalid-notification-readiness")
+                if (ready == null || payload.opt("version") != 2) Incoming.Malformed("invalid-notification-readiness")
                 else Incoming.NotificationRendererReady(ready)
             }
             "entityFilterSubscriptionModified" -> Incoming.EntityFilterSubscriptionModified
