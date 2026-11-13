@@ -29,6 +29,7 @@ internal class PanelAssistantLogs(
     private val spool = PanelLogSpool(spoolDirectory)
     private var reliable = false
     private var connected = false
+    private val durableCapture: Boolean get() = reliable || (spool.healthy && spool.grant.isNotEmpty())
     private var retryAt = 0L
     private var lastNow = 0L
     private val queue = ArrayDeque<Entry>()
@@ -89,7 +90,7 @@ internal class PanelAssistantLogs(
 
     @Synchronized fun disconnect() {
         connected = false
-        if (!reliable && spool.grant.isEmpty()) stopCaptures()
+        if (!durableCapture) stopCaptures()
         if (!reliable) pending?.let { drop(it.records) }
         pending = null
         spool.disconnected()
@@ -117,12 +118,12 @@ internal class PanelAssistantLogs(
         if (generation !== current || record.priority < minimum) return
         if (record.pid < 0 || record.priority !in 2..7 || record.tag.length > 128 ||
             record.message.toByteArray(Charsets.UTF_8).size > 8_192) {
-            if (reliable || spool.grant.isNotEmpty()) spool.invalid() else drop(1)
+            if (durableCapture) spool.invalid() else drop(1)
         } else {
             val json = JSONObject().put("timestamp", record.timestamp).put("source", source)
                 .put("priority", record.priority).put("tag", record.tag).put("pid", record.pid)
                 .put("message", record.message)
-            if (reliable || spool.grant.isNotEmpty()) {
+            if (durableCapture) {
                 spool.append(json, connected)
                 wake.trySend(Unit)
                 return

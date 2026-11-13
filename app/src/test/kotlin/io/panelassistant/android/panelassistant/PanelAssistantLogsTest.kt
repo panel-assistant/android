@@ -475,6 +475,49 @@ class PanelAssistantLogsTest {
         } finally { recovered.close(); directory.deleteRecursively() }
     }
 
+    @Test fun failedSpoolFallsBackToSessionOwnedLegacyCaptureWithoutLosingDurableCustody() = runTest {
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-legacy-recovery").toFile()
+        val preserved = java.io.File(directory.parentFile, directory.name + "-preserved")
+        val first = Connection(JSONObject().put("app", 5), reliable = true)
+        val second = Connection(JSONObject().put("app", 5))
+        val third = Connection(JSONObject().put("app", 5))
+        val fixture = Fixture(this, first, second, third, spoolDirectory = directory)
+        try {
+            fixture.start()
+            fixture.emit(line("W", "durable before failure"))
+            assertTrue(directory.renameTo(preserved))
+            directory.writeText("temporarily unavailable")
+            fixture.emit(line("W", "cannot be persisted"))
+            assertFalse("a failed journal withdraws its reliable offer", fixture.sender.hello().has("reliable"))
+            assertTrue(directory.delete())
+            assertTrue(preserved.renameTo(directory))
+            first.ack(first.reports.single()); runCurrent()
+            fixture.emit(line("W", "failed reliable session must not become volatile"))
+            assertEquals(1, first.reports.size)
+            first.inbound.close(IOException("reconnect after storage recovery"))
+            runCurrent(); advanceTimeBy(1_000); runCurrent()
+            assertFalse("the reconnect negotiates legacy logs", second.hello.getJSONObject("logs").has("reliable"))
+            fixture.emit(line("W", "é".repeat(4_097)), line("W", "live legacy event after recovery"))
+            assertEquals(listOf("live legacy event after recovery"), second.reports.flatMap { it.messages() })
+            assertEquals("invalid legacy capture remains observable", 1, second.reports.single().getInt("dropped"))
+            second.ack(second.reports.single()); runCurrent()
+            second.inbound.close(IOException("legacy disconnect")); runCurrent()
+            fixture.emit(line("W", "legacy capture must stop while disconnected"))
+            advanceTimeBy(1_000); runCurrent()
+            fixture.emit(line("W", "third session live event"))
+            assertEquals(listOf("third session live event"), third.reports.flatMap { it.messages() })
+        } finally {
+            fixture.close()
+            if (preserved.exists()) { directory.delete(); assertTrue(preserved.renameTo(directory)) }
+        }
+        val reliable = Connection(JSONObject().put("app", 5), reliable = true)
+        val restarted = Fixture(this, reliable, spoolDirectory = directory)
+        try {
+            restarted.start()
+            assertEquals("failed ACK and legacy fallback retain durable custody", listOf("durable before failure"), reliable.reports.single().messages())
+        } finally { restarted.close(); directory.deleteRecursively() }
+    }
+
     private class Fixture(
         private val scope: TestScope,
         vararg connections: Connection,
