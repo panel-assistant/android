@@ -131,7 +131,7 @@ h2 small{text-transform:none;letter-spacing:0;color:var(--ok-dim);font-weight:40
 .card{background:var(--card);border:1px solid var(--card-border);border-radius:12px;padding:14px 16px;margin:0 0 18px;break-inside:avoid;-webkit-column-break-inside:avoid;box-sizing:border-box;--single-column:0}
 /* Card title-bar: a subtly demarcated full-width header (slight tint + divider) separating the title
    from content. Also the intended drag handle for card reordering + home for a collapse triangle. */
-.card h2{margin:-14px -16px 12px;padding:9px 16px;background:var(--card-head);border-bottom:1px solid var(--divider);border-radius:12px 12px 0 0}
+.card h2{margin:-14px -16px 12px;padding:9px 16px;background:var(--card-head);border-bottom:1px solid var(--divider);border-radius:12px 12px 0 0;font-size:.95rem;color:var(--accent2);text-transform:uppercase;letter-spacing:.04em}
 /* component:end */
 .card-title-action{float:right;color:var(--accent2);font-size:.78rem;text-transform:none;letter-spacing:0;text-decoration:none;font-weight:500}
 .card-title-action:hover{color:var(--text-bright);text-decoration:underline}
@@ -206,7 +206,9 @@ input,button{font-size:.95rem;padding:8px 11px;border-radius:8px;border:1px soli
 input{width:100%}
 input[type=checkbox]{width:auto;flex:none}   /* checkboxes keep their natural size (never the 100% above) */
 button{background:var(--primary);border-color:var(--primary);color:var(--primary-text);cursor:pointer;align-self:flex-start}
+/* component:begin */
 .note{color:var(--ok-dim);margin-top:8px;font-size:.82rem}
+/* component:end */
 .prox-learning-state{font-weight:650;margin:.2rem 0 .35rem}
 .prox-learning-evidence{font-size:.78rem;margin:.45rem 0}
 .prox-learning-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
@@ -415,18 +417,21 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 .frow{flex-wrap:wrap}
 .frow .flabel{flex:1;min-width:min-content;max-width:100%}
 .frow .fctl{margin-left:auto}
-.frow .flabel small{display:block;color:var(--dim);font-weight:400;font-size:.8em;margin-top:2px;overflow-wrap:anywhere}
+.frow .flabel small,.frow>small{display:block;color:var(--dim);font-weight:400;font-size:.8em;margin-top:2px;overflow-wrap:anywhere}
+.frow>small{flex:1 1 100%;order:1;margin-top:-8px}
+.frow p.flabel,.frow .flabel p{margin:0}
 .frow .fctl{flex:0 0 auto;display:flex;align-items:center;gap:12px;max-width:50%}
 /* An action row keeps its button on one line: when a translation no longer fits beside the label, the
    button moves below it intact instead of wrapping inside itself. */
 .frow.frow-action{flex-wrap:wrap}
 .frow.frow-action .flabel{flex:1 1 10em}
-.frow.frow-action .fctl{max-width:100%;margin-left:auto}
-.frow.frow-action .fctl>.pbtn{white-space:nowrap}
+.frow.frow-action .fctl{max-width:100%;margin-left:auto;flex-wrap:wrap}
+/* A button in any row keeps its text on one line; the control beside it yields the width instead. */
+.frow .fctl>.pbtn{white-space:nowrap;flex-shrink:0}
 .frow.dependency-disabled{opacity:.48}
 /* Keep native dropdowns aligned with the text fields beside them.  WebView's native select
    metrics are otherwise shorter than equivalent inputs even when padding and font match. */
-.frow input[type=text],.frow input[type=password],.frow input[type=number],.frow select{box-sizing:border-box;height:34px;background:var(--input-bg2);border:1px solid var(--border2);color:var(--text);border-radius:6px;padding:6px 8px;min-width:170px;font:inherit}
+.frow input[type=text],.frow input[type=password],.frow input[type=number],.frow input[type=search],.frow select{box-sizing:border-box;height:34px;background:var(--input-bg2);border:1px solid var(--border2);color:var(--text);border-radius:6px;padding:6px 8px;min-width:170px;font:inherit}
 /* A linked setting adds its HA-exposure button beside the control. Let a direct native select yield
    its 170px preferred width inside the 50% control column instead of spilling the exact button+gap
    excess beyond a 400px masonry card. Wrapped pickers retain their narrower dedicated rules below. */
@@ -559,7 +564,7 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
   .frow.frow-compact .flabel{flex:1 1 0;min-width:0}
   .frow.frow-compact .fctl{width:auto}
   .frow.frow-action .flabel{flex:0 0 auto}
-  .frow .fctl input[type=text],.frow .fctl input[type=password],.frow .fctl input[type=number],.frow .fctl select{
+  .frow .fctl input[type=text],.frow .fctl input[type=password],.frow .fctl input[type=number],.frow .fctl input[type=search],.frow .fctl select{
     flex:1 1 auto;width:100%;min-width:0;box-sizing:border-box
   }
 }
@@ -590,8 +595,9 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 /* component:begin */
 .log-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 10px}
 .log-source,.log-actions{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.log-source{font-size:.8rem}
 .log-toolbar select{font:inherit;font-size:.8rem;padding:6px 8px;border-radius:8px;border:1px solid var(--border-strong);background:var(--input-bg);color:var(--text)}
-.log-toolbar .log-filter{width:auto;min-width:140px;flex:1 1 220px;margin:0}
+.log-toolbar .log-filter{width:auto;min-width:140px;flex:1 1 220px;margin:0;box-sizing:border-box;font-size:.95rem;padding:8px 11px;border-radius:8px;border:1px solid var(--border-strong);background:var(--input-bg);color:var(--text)}
 .log-actions{margin-left:auto}
 .log-toolbar .log-follow{display:flex;flex-direction:row;align-items:center;gap:4px;margin:0;white-space:nowrap}
 .logview{height:60vh;overflow-y:auto;background:var(--chart-bg);border:1px solid var(--divider);border-radius:8px;padding:8px 10px;font:.78rem/1.45 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-all}
@@ -672,6 +678,26 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 .wiz details summary{cursor:pointer;color:var(--accent)}
 .wiz details p{color:var(--dim);font-size:.9rem;line-height:1.55}
 @media (max-width:600px){.wiz{padding-left:2px;padding-right:2px}.wiz-dots{gap:10px}}
+/* Status text: muted, and the error colour when the controller marks it. */
+.muted[data-kind=error]{color:var(--status-bad)}
+/* The checkbox behind a .toggle switch is kept for state and focus but not drawn. */
+:where(input):has(+.toggle){position:absolute;opacity:0;width:1px;height:1px;margin:0}
+/* A multi-line text field in a row: full row width under its label, field colours, monospace. */
+.frow textarea{box-sizing:border-box;flex:1 1 100%;width:100%;min-height:18em;resize:vertical;padding:6px 8px;background:var(--input-bg2);border:1px solid var(--border2);border-radius:6px;color:var(--text);font:.8rem/1.6 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2}
+/* A preview block written into a pre keeps its line breaks and wraps; an empty one takes no space. */
+pre.wiz-preview{white-space:pre-wrap}
+pre.wiz-preview:empty{display:none}
+/* A log line built from parts reads as one text run. */
+.lg-line>span+span::before{content:" "}
+/* A row whose menu sits directly in the row (no .fctl) lets a long unbroken label, such as an entity id, wrap. */
+.frow:has(>select) .flabel{min-width:0;overflow-wrap:anywhere}
+/* component:end */
+/* component:begin */
+/* Phone width (Panel Assistant sidebar on a phone): a card title keeps one line in every locale, so the uppercase
+   tracking goes and the type steps down; its lowercase status suffix drops onto its own line beneath.
+   Long translated action labels keep one line: tighter side padding, never wider than the card. */
+@media (max-width:479px){.card h2{font-size:.8rem;letter-spacing:0}.card h2 small{display:block}
+  .pbtn{font-size:.75rem;padding-left:8px;padding-right:8px;max-width:100%;box-sizing:border-box}}
 /* component:end */
 /* Completion navigation: the two next-step buttons a new owner actually wants, prominent rather than
    quiet links. Stacks on a narrow panel. */
@@ -703,11 +729,8 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 @media (prefers-reduced-motion:reduce){
   .ef-counting::before{animation:none;opacity:.85}
 }
-/* Phone width, last so it wins over the base rules above. Phone width (Panel Assistant sidebar on a phone): a card title keeps one line in every locale, so the uppercase
-   tracking goes and the type steps down; its lowercase status suffix drops onto its own line beneath. */
-@media (max-width:479px){.card h2{font-size:.8rem;letter-spacing:0}.card h2 small{display:block}
-  /* Long translated action labels keep one line: tighter side padding, never wider than the card. */
-  .pbtn{font-size:.75rem;padding-left:8px;padding-right:8px;max-width:100%;box-sizing:border-box}.entity-issue{padding-left:7px;padding-right:7px}
+/* Phone width, last so it wins over the base rules above. */
+@media (max-width:479px){.entity-issue{padding-left:7px;padding-right:7px}
   /* Sentence case keeps the full Entities headings readable without shrinking their type. The long
      rescan action uses the card's spare side padding, with the table headers' compact type size. */
   .entity-cards h2{text-transform:none;padding-left:12px;padding-right:12px}
