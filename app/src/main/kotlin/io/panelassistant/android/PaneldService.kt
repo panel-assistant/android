@@ -730,7 +730,7 @@ class PaneldService : Service() {
         haLinks = ServiceHaLinks(
             this, scope, config, teardownBoundary, panelAssistantReporter, panelAssistantCommands,
             voiceAudio.panelAssistantVoice, voiceAudio.voiceStream, { runtime }, { server },
-            panelAssistantLogs = io.panelassistant.android.panelassistant.PanelAssistantLogs(config, logCaptureApp, logCaptureSystem),
+            panelAssistantLogs = io.panelassistant.android.panelassistant.PanelAssistantLogs(config, logCaptureApp, logCaptureSystem, java.io.File(noBackupFilesDir, "panel-log-spool")),
         )
         displayPower.bindHaAmbient()
         controls.buildLighting()

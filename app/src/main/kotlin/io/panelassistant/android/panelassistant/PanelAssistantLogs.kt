@@ -1,23 +1,36 @@
 package io.panelassistant.android.panelassistant
 
 import io.panelassistant.android.Config
+import io.panelassistant.android.HaAuthOwner
+import io.panelassistant.android.haAuthSnapshot
+import io.panelassistant.android.stableOwner
+import java.io.File
+import java.security.MessageDigest
 import io.panelassistant.android.logship.LogCapture
 import io.panelassistant.android.logship.LogCaptureRecord
 import kotlinx.coroutines.channels.Channel
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Session-owned log subscription. The transport loop is the sole sender and acknowledgement owner. */
+/** Capture policy outlives a reliable session; the transport loop alone selects and acknowledges batches. */
 internal class PanelAssistantLogs(
     private val captures: Map<String, LogCapture>,
     private val savedSink: () -> JSONObject?,
     private val capacity: Int = 1_000,
+    spoolDirectory: File? = null,
 ) {
-    constructor(config: Config, app: LogCapture, system: LogCapture) :
-        this(mapOf("app" to app, "system" to system), config::legacyLogSink)
+    constructor(config: Config, app: LogCapture, system: LogCapture, spoolDirectory: File? = null) :
+        this(mapOf("app" to app, "system" to system), config::legacyLogSink, spoolDirectory = spoolDirectory) {
+        authority(config.haAuthSnapshot().stableOwner())
+    }
 
     private data class Entry(val source: String, val priority: Int, val json: JSONObject, val bytes: Int)
     private data class Pending(val id: Long, val records: Int, val deadline: Long)
+    private val spool = PanelLogSpool(spoolDirectory)
+    private var reliable = false
+    private var connected = false
+    private var retryAt = 0L
+    private var lastNow = 0L
     private val queue = ArrayDeque<Entry>()
     private var bytes = 0
     private var dropped = 0
@@ -28,10 +41,37 @@ internal class PanelAssistantLogs(
 
     init { require(capacity > 0) }
 
-    fun hello(): JSONObject = JSONObject().apply { savedSink()?.let { put("saved_sink", it) } }
+    @Synchronized fun hello(): JSONObject = JSONObject().apply {
+        savedSink()?.let { put("saved_sink", it) }
+        if (spool.healthy) { put("reliable", 1); put("stream", spool.stream) }
+    }
 
-    @Synchronized fun open(grant: Map<String, Int>) {
+    @Synchronized fun authority(owner: HaAuthOwner?) {
+        val key = owner?.let {
+            val values = listOf(it.url.trim().trimEnd('/'), it.refreshToken, it.clientId, it.staticAccessToken)
+            MessageDigest.getInstance("SHA-256").digest(JSONArray(values).toString().toByteArray(Charsets.UTF_8))
+                .joinToString("") { byte -> "%02x".format(byte) }
+        }.orEmpty()
+        stopCaptures()
+        connected = false
+        pending = null
+        queue.clear()
+        bytes = 0
+        dropped = 0
+        if (spool.authority(key)) subscribe(spool.grant)
+    }
+
+    @Synchronized fun open(grant: Map<String, Int>, stream: String? = null) {
         disconnect()
+        stopCaptures()
+        connected = true
+        reliable = stream != null && stream == spool.stream && spool.healthy
+        if (reliable) {
+            if (spool.policy(grant)) subscribe(grant)
+            wake.trySend(Unit)
+            return
+        }
+        spool.policy(emptyMap())
         if (grant.isEmpty()) {
             queue.clear()
             bytes = 0
@@ -43,31 +83,50 @@ internal class PanelAssistantLogs(
         queue.clear()
         queue.addAll(retained)
         bytes = retained.sumOf { it.bytes }
-        val current = Any()
-        generation = current
-        subscriptions = grant.mapNotNull { (source, minimum) ->
-            captures[source]?.subscribeRecords { record -> enqueue(current, source, minimum, record) }
-        }
+        subscribe(grant)
         wake.trySend(Unit)
     }
 
     @Synchronized fun disconnect() {
+        connected = false
+        if (!reliable && spool.grant.isEmpty()) stopCaptures()
+        if (!reliable) pending?.let { drop(it.records) }
+        pending = null
+        spool.disconnected()
+        retryAt = 0L
+    }
+
+    private fun stopCaptures() {
         generation = null
         subscriptions.forEach { it.close() }
         subscriptions = emptyList()
-        pending?.let { drop(it.records) }
-        pending = null
     }
+
+    private fun subscribe(grant: Map<String, Int>) {
+        stopCaptures()
+        val current = Any()
+        generation = current.takeIf { grant.isNotEmpty() }
+        subscriptions = grant.mapNotNull { (source, minimum) ->
+            captures[source]?.subscribeRecords { record -> enqueue(current, source, minimum, record) }
+        }
+    }
+
+    @Synchronized fun close() { disconnect(); stopCaptures() }
 
     @Synchronized private fun enqueue(current: Any, source: String, minimum: Int, record: LogCaptureRecord) {
         if (generation !== current || record.priority < minimum) return
         if (record.pid < 0 || record.priority !in 2..7 || record.tag.length > 128 ||
             record.message.toByteArray(Charsets.UTF_8).size > 8_192) {
-            drop(1)
+            if (reliable || spool.grant.isNotEmpty()) spool.invalid() else drop(1)
         } else {
             val json = JSONObject().put("timestamp", record.timestamp).put("source", source)
                 .put("priority", record.priority).put("tag", record.tag).put("pid", record.pid)
                 .put("message", record.message)
+            if (reliable || spool.grant.isNotEmpty()) {
+                spool.append(json, connected)
+                wake.trySend(Unit)
+                return
+            }
             val entry = Entry(source, record.priority, json, json.toString().toByteArray(Charsets.UTF_8).size)
             while (queue.isNotEmpty() && (queue.size >= capacity || bytes + entry.bytes > QUEUE_BYTES)) {
                 bytes -= queue.removeFirst().bytes
@@ -79,9 +138,21 @@ internal class PanelAssistantLogs(
         wake.trySend(Unit)
     }
 
-    /** Taking a batch transfers it out of the queue; a failed/ambiguous request is never replayed. */
+    /** Reliable selection is durable until an exact acknowledgement; legacy selection transfers ownership. */
     @Synchronized fun next(id: Long, now: Long, session: String): JSONObject? {
-        if (generation == null || pending != null || (queue.isEmpty() && dropped == 0)) return null
+        lastNow = now
+        if (!connected || generation == null || pending != null) return null
+        if (reliable) {
+            if (now < retryAt) return null
+            val offeredStream = spool.stream
+            val selected = spool.select(now)
+            if (spool.stream != offeredStream) throw PanelAssistantProtocolException("log stream exhausted")
+            val frame = selected ?: return null
+            frame.put("id", id).put("type", "panel_assistant/report_log").put("session", session)
+            pending = Pending(id, frame.getJSONArray("records").length(), now + ACK_TIMEOUT_MS)
+            return frame
+        }
+        if (queue.isEmpty() && dropped == 0) return null
         val records = JSONArray()
         var batchBytes = 2
         while (queue.isNotEmpty() && records.length() < 200) {
@@ -99,15 +170,20 @@ internal class PanelAssistantLogs(
         return frame
     }
 
-    @Synchronized fun result(id: Long, delivered: Boolean = true): Boolean {
+    @Synchronized fun result(id: Long, delivered: Boolean = true, result: JSONObject? = null): Boolean {
         val request = pending?.takeIf { it.id == id } ?: return false
-        if (!delivered) drop(request.records)
+        if (reliable) {
+            val acknowledged = delivered && spool.acknowledge(result?.opt("stream"), result?.opt("sequence"))
+            retryAt = if (acknowledged) 0L else lastNow + 1_000
+        } else if (!delivered) drop(request.records)
         pending = null
         wake.trySend(Unit)
         return true
     }
 
-    @Synchronized fun deadline(): Long? = pending?.deadline
+    @Synchronized fun deadline(): Long? = pending?.deadline ?: if (connected && reliable) {
+        if (retryAt > lastNow) retryAt else spool.nextDeadline(lastNow)
+    } else null
     @Synchronized fun expire(now: Long): Boolean = pending?.let { now >= it.deadline } ?: false
 
     private fun drop(count: Int) { dropped = (dropped.toLong() + count).coerceAtMost(Int.MAX_VALUE.toLong()).toInt() }
