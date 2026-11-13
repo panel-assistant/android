@@ -801,6 +801,16 @@ details.disclosure p{color:var(--dim);font-size:.9rem;line-height:1.55}
 .profile-issue.info{border-left-color:var(--profile-issue-info)}
 .profile-issue-loc{display:block;color:var(--dim);font-size:.74rem;margin-bottom:2px}
 .profile-empty{font-size:.84rem;color:var(--dim)}
-@media (max-width:857px){.profile-toolbar{padding:8px}.profile-actions .pbtn{text-align:center;padding-left:5px;padding-right:5px}.profile-editor,.profile-source-fallback{height:52vh;min-height:226px}.profile-editor-meta{display:none}}
+/* Review under the editor: validation issues and the changes against the panel's active profile, side by side
+   on a wide page and stacked on a narrow one. A comparison row is the path, then before → after. */
+.profile-review{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;align-items:start}
+.profile-review>section{min-width:0}
+.profile-review h3{font-size:.76rem;text-transform:uppercase;letter-spacing:.05em;color:var(--accent2);margin:0 0 7px}
+.profile-diff{display:flex;flex-direction:column;gap:7px}
+.profile-diff-row{display:grid;grid-template-columns:minmax(90px,.8fr) minmax(0,1.2fr);gap:8px;padding:6px 0;border-bottom:1px solid var(--divider);font-size:.82rem}
+.profile-diff-row:last-child{border-bottom:0}
+.profile-diff-path{color:var(--accent);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;min-width:0;overflow-wrap:anywhere}
+.profile-diff-value{min-width:0;overflow-wrap:anywhere}
+@media (max-width:857px){.profile-review{grid-template-columns:1fr}.profile-toolbar{padding:8px}.profile-actions .pbtn{text-align:center;padding-left:5px;padding-right:5px}.profile-editor,.profile-source-fallback{height:52vh;min-height:226px}.profile-editor-meta{display:none}}
 @media (max-width:520px){.profile-pickers{min-width:100%;max-width:none}.profile-actions{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-left:0}.profile-action-group{display:contents}.profile-action-group+.profile-action-group{padding-left:0;border-left:0}.profile-toolbar select{font-size:.82rem}.profile-editor-head{padding:8px 10px}}
 /* component:end */
