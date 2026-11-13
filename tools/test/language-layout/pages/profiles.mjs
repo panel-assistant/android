@@ -1,4 +1,4 @@
-// Read-only profile status, mirroring profilesBody(strings) inside the production page shell.
+// Local profile status and recovery, mirroring profilesBody(strings) inside the production page shell.
 import { tabbedPage } from '../harness.mjs';
 
 export function profilesBody(s) {
@@ -11,8 +11,18 @@ export function profilesBody(s) {
     <div id="profile-status" role="status" aria-live="polite">${t('profiles.status.loading_catalog')}</div>
     <dl id="profile-runtime"></dl>
     <div id="profile-catalog-issues"></div>
+    <p>
+      <button class="pbtn" id="profile-auto" type="button" data-hardened-approval aria-describedby="hardened-approval-description" disabled>${t('profiles.action.use_automatic')}</button>
+      <button class="pbtn" id="profile-rollback" type="button" data-hardened-approval aria-describedby="hardened-approval-description" disabled>${t('profiles.action.rollback')}</button>
+      <button class="pbtn" id="profile-export" type="button" disabled>${t('profiles.action.export')}</button>
+    </p>
   </section>
 </main>
+<dialog id="profile-modal" aria-labelledby="profile-modal-title">
+  <h2 id="profile-modal-title"></h2><p id="profile-modal-detail" style="white-space:pre-wrap;overflow-wrap:anywhere"></p>
+  <p><button class="pbtn" id="profile-modal-cancel" type="button">${t('profiles.action.cancel')}</button>
+  <button class="pbtn primary" id="profile-modal-confirm" type="button" data-hardened-approval aria-describedby="hardened-approval-description">${t('profiles.action.confirm')}</button></p>
+</dialog>
 <script src="assets/profiles.js"></script>`;
 }
 

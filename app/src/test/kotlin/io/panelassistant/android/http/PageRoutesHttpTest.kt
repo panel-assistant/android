@@ -15,7 +15,7 @@ import java.io.File
 
 class PageRoutesHttpTest {
 
-    @Test fun `profiles page directs central management and exposes status without local authoring`() {
+    @Test fun `profiles page directs central management and retains local recovery without authoring`() {
         PaneldServerHttpFixture().use { fixture ->
             fixture.enablePages()
             testApplication {
@@ -28,8 +28,12 @@ class PageRoutesHttpTest {
                 assertTrue(html.contains("Manage profiles in Panel Assistant: choose All panels, then Profiles."))
                 assertTrue(html.contains("id=\"profile-runtime\""))
                 assertTrue(html.contains("src=\"assets/profiles.js\""))
-                assertFalse(Regex("""id="(?:profile-(?:editor|new|edit|fork|import|activate|rollback|delete)|savebtn)"""").containsMatchIn(html))
+                assertFalse(Regex("""id="(?:profile-(?:editor|new|edit|fork|import|activate|delete)|savebtn)"""").containsMatchIn(html))
                 assertFalse(html.contains("codemirror.js"))
+                for (id in listOf("profile-auto", "profile-rollback", "profile-export", "profile-modal-confirm")) {
+                    assertTrue("Missing recovery control $id", html.contains("id=\"$id\""))
+                }
+                assertTrue(html.contains("<dialog id=\"profile-modal\""))
             }
         }
     }

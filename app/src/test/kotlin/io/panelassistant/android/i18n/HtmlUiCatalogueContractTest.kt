@@ -275,7 +275,7 @@ class HtmlUiCatalogueContractTest {
     }
 
     private fun literalKeys(source: String, function: String): Set<String> =
-        Regex("$function\\(\\s*[\\\"']((?:shell|dashboard|configure|profiles|entities)\\.[a-z0-9._-]+)[\\\"'](?=\\s*[,\\)])")
+        Regex("(?<![A-Za-z0-9_$])$function\\(\\s*[\\\"']((?:shell|dashboard|configure|profiles|entities)\\.[a-z0-9._-]+)[\\\"'](?=\\s*[,\\)])")
             .findAll(source)
             .mapTo(sortedSetOf()) { it.groupValues[1] }
 
