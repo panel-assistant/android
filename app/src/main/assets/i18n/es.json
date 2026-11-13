@@ -1725,8 +1725,8 @@
     },
     "configure.proximity.setup.required": {
       "sourceHash": "971684a549196212c949dbd0bfff1671dcd4cac05c51f873413aae1ecc0450e6",
-      "state": "english-fallback",
-      "text": "Proximity is not set up. It is optional; touch always wakes the panel."
+      "state": "machine-cross-checked",
+      "text": "La proximidad no está configurada. Es opcional; tocar el panel siempre lo despierta."
     },
     "configure.proximity.setup.reset": {
       "sourceHash": "8ce491fb3c0b3e323b74408d14bc079e230a7b02841006762c14803f7114f38b",

@@ -16,15 +16,10 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
     TranslationState.MACHINE_DRAFT -> locale in AppLocale.EARLY_ACCESS_LOCALES
     TranslationState.ENGLISH_FALLBACK ->
         (locale to key) in APPROVED_PROFILES_ENGLISH_FALLBACKS ||
-            key in DEFERRED_PROXIMITY_OPTIONAL_KEYS ||
             // The first notification preview has explicit English fallback records pending translation review.
             key.startsWith("dashboard.notification.") || key.startsWith("settings.notifications_enabled.") ||
             EarlyAccessReviewHold.holds(locale, key, translated)
 }
-
-// The proximity card's "optional" wording ships in English until its translation pass; remove each key as its
-// translations land.
-internal val DEFERRED_PROXIMITY_OPTIONAL_KEYS = setOf("configure.proximity.setup.required")
 
 class ReleaseReadinessContractTest {
     // Source-text reason: loads the shipped i18n catalogues as input data.

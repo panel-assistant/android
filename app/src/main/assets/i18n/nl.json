@@ -12214,9 +12214,9 @@
    "state": "machine-cross-checked"
   },
   "configure.proximity.setup.required": {
-   "text": "Proximity is not set up. It is optional; touch always wakes the panel.",
+   "text": "Nabijheid is niet ingesteld. Het is optioneel; aanraking maakt het paneel altijd wakker.",
    "sourceHash": "971684a549196212c949dbd0bfff1671dcd4cac05c51f873413aae1ecc0450e6",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "configure.proximity.setup.stage.timed_out": {
    "text": "Time-out bij instellen. Bestaande kalibratie is ongewijzigd.",
