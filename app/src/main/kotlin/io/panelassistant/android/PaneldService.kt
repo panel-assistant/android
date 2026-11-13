@@ -1439,8 +1439,12 @@ class PaneldService : Service() {
             "Zigbee" to controllers.zigbee.status,
             "Relays" to controllers.relayCount.let { if (it > 0) it.toString() else "none" },
             "CPU profile" to (controllers.cpuTier ?: "n/a"),
-            "Network ADB" to networkAdbDiagnostic(controllers.networkAdbPersisted, controllers.networkAdbActive),
-            "USB debugging" to controls.usbDebugging.statusText(),
+            "Network ADB" to networkAdbDiagnostic(
+                controllers.networkAdbPersisted, controllers.networkAdbActive,
+                io.panelassistant.android.control.ManagedNetworkAdb.managed,
+                io.panelassistant.android.control.ManagedNetworkAdb.ownerSwitchWaitMs(),
+            ),
+            "USB debugging" to io.panelassistant.android.control.usbDebuggingDiagnostic(controls.usbDebugging.statusText()),
             "Audio playback" to voiceAudio.audio.snapshot().statusText(),
         )
         appDatabase?.let { extras["App database"] = it }
@@ -1870,9 +1874,9 @@ class PaneldService : Service() {
                 tag = TAG,
                 name = "update-check",
             ) {
-                // Refresh release observations only; installation requires an explicit request.
+                // Refresh release observations only, never without a Companion app; installs need a request.
                 runCatching {
-                    UpdateChecker.check(
+                    UpdateChecker.scheduledCheck(
                         this@PaneldService,
                         "stable",
                         profile.companionMaxVersion,
