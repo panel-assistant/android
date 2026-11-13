@@ -18,18 +18,18 @@
   --icon:#7c8a99;--icon-dim:#6a7a8a;--hover:#1a1a1a;--knob:#eee;--disabled-bg:#222;--disabled-fg:#666;
   --shadow:#000;--shimA:#141414;--shimB:#1f1f1f;--plot:#0d0d0d;--vtagrec-bg:#1f4d2e;--vtagrec-fg:#8fe0a8;
   --setup-bg:#3a2f10;--setup-fg:#f5c451;--setup-link:#ffd97a;--crit-bg:#3a1512;--crit-fg:#ffb3a6;
-  --crit-link:#ffc9bf;--info-bg:#12233a;--info-bd:#2a557a;--info-fg:#9cc4ee;--info-link:#bcd9f5;
-  --api-desc:#667;--api-error:#d9534f;--api-ok:#5ad18a;--autobright-band:rgba(74,158,255,.15);
-  --autobright-grid:#343a44;--autobright-label:#888;--backup-plain-warn:#c88;--cap-degraded:#d9a528;
-  --cap-none:#d04a3b;--cap-ok:#48c774;--cfglink:#4a6a8a;--chart-bg:#0d0d0d;--chart-blocked:#f5a623;
-  --chart-cpu:#4a9eff;--chart-expected:#f1bd52;--chart-gpu:#f5a623;--chart-grid:#383838;
-  --chart-interaction:#d04a3b;--chart-label:#888;--chart-observed:#4a9eff;--chart-proposed:#b77cff;
-  --chart-ram:#48c774;--chart-updates:#4a9eff;--edge-crit:#e05a48;--edge-info:#3d7fd0;--fact-warn:#f5c451;
-  --fg-bad:#d04a3b;--fg-faint:#666;--fg-muted:#888;--fg-ok:#48c774;--fg-warn:#d9a528;--highlight:#4a9eff;
-  --install-rule:#2a2a2a;--link:#9cf;--listbox-shadow:rgba(0,0,0,.28);--log-error:#f07868;--log-info:#cfcfcf;
-  --log-verbose:#777;--log-warn:#f5c451;--primary-text:#fff;--pkg-active:#3fb950;--pkg-dialog-bg:#1a1a1a;
-  --pkg-dialog-border:#333;--pkg-dialog-fg:#eee;--pkg-divider:#222;--pkg-note:#9aa;--pkg-protected:#777;
-  --primary:#2557a7;--profile-danger-border:#8b342f;--profile-danger-fg:#ffb3a6;
+  --profile-danger-fg:#ffb3a6;--crit-link:#ffc9bf;--info-bg:#12233a;--info-bd:#2a557a;--info-fg:#9cc4ee;
+  --info-link:#bcd9f5;--api-desc:#667;--api-error:#d9534f;--api-ok:#5ad18a;
+  --autobright-band:rgba(74,158,255,.15);--autobright-grid:#343a44;--autobright-label:#888;
+  --backup-plain-warn:#c88;--cap-degraded:#d9a528;--cap-none:#d04a3b;--cap-ok:#48c774;--cfglink:#4a6a8a;
+  --chart-bg:#0d0d0d;--chart-blocked:#f5a623;--chart-cpu:#4a9eff;--chart-expected:#f1bd52;--chart-gpu:#f5a623;
+  --chart-grid:#383838;--chart-interaction:#d04a3b;--chart-label:#888;--chart-observed:#4a9eff;
+  --chart-proposed:#b77cff;--chart-ram:#48c774;--chart-updates:#4a9eff;--edge-crit:#e05a48;
+  --edge-info:#3d7fd0;--fact-warn:#f5c451;--fg-bad:#d04a3b;--fg-faint:#666;--fg-muted:#888;--fg-ok:#48c774;
+  --fg-warn:#d9a528;--highlight:#4a9eff;--install-rule:#2a2a2a;--link:#9cf;--listbox-shadow:rgba(0,0,0,.28);
+  --log-error:#f07868;--log-info:#cfcfcf;--log-verbose:#777;--log-warn:#f5c451;--primary-text:#fff;
+  --pkg-active:#3fb950;--pkg-dialog-bg:#1a1a1a;--pkg-dialog-border:#333;--pkg-dialog-fg:#eee;
+  --pkg-divider:#222;--pkg-note:#9aa;--pkg-protected:#777;--primary:#2557a7;--profile-danger-border:#8b342f;
   --profile-editor-active-line:rgba(127,153,204,.09);--profile-editor-selection:rgba(77,121,195,.35);
   --profile-issue-error:#d05248;--profile-issue-info:#4284bb;--profile-issue-warning:#c6952d;
   --profile-modal-backdrop:rgba(0,0,0,.66);--profile-modal-shadow:rgba(0,0,0,.5);--profile-ok-fg:#9ee5ad;
@@ -48,8 +48,8 @@
   --accent2:#0b6a8e;--ok-dim:#3f7d49;--icon:#5b6b7a;--icon-dim:#74818f;--hover:#e9ecef;--knob:#fff;
   --disabled-bg:#e2e5e9;--disabled-fg:#9aa3ad;--shadow:rgba(0,0,0,.18);--shimA:#e8eaee;--shimB:#f6f7f9;
   --plot:#e8ecf0;--vtagrec-bg:#d9efe0;--vtagrec-fg:#1f6b3a;--setup-bg:#fcf4dc;--setup-fg:#7a5a10;
-  --setup-link:#8a6400;--crit-bg:#fceceb;--crit-fg:#a02c20;--crit-link:#7c1f16;--info-bg:#e9f1fb;
-  --info-bd:#b9d2ec;--info-fg:#26567e;--info-link:#1a4468;}}
+  --setup-link:#8a6400;--crit-bg:#fceceb;--crit-fg:#a02c20;--profile-danger-fg:#a02c20;--crit-link:#7c1f16;
+  --info-bg:#e9f1fb;--info-bd:#b9d2ec;--info-fg:#26567e;--info-link:#1a4468;}}
 :root[data-theme=light],:host([theme=light]){color-scheme:light;
   --bg:#f2f3f5;--card:#fff;--card-head:#e7ebef;--input-bg:#f6f7f9;--input-bg2:#fafbfc;--card-border:#d9dde3;
   --divider:#e4e7ec;--config-divider:#e4e7ec;--border:#c9cfd7;--border2:#c4cad2;--border-strong:#b6bec8;
@@ -57,8 +57,8 @@
   --accent2:#0b6a8e;--ok-dim:#3f7d49;--icon:#5b6b7a;--icon-dim:#74818f;--hover:#e9ecef;--knob:#fff;
   --disabled-bg:#e2e5e9;--disabled-fg:#9aa3ad;--shadow:rgba(0,0,0,.18);--shimA:#e8eaee;--shimB:#f6f7f9;
   --plot:#e8ecf0;--vtagrec-bg:#d9efe0;--vtagrec-fg:#1f6b3a;--setup-bg:#fcf4dc;--setup-fg:#7a5a10;
-  --setup-link:#8a6400;--crit-bg:#fceceb;--crit-fg:#a02c20;--crit-link:#7c1f16;--info-bg:#e9f1fb;
-  --info-bd:#b9d2ec;--info-fg:#26567e;--info-link:#1a4468;}
+  --setup-link:#8a6400;--crit-bg:#fceceb;--crit-fg:#a02c20;--profile-danger-fg:#a02c20;--crit-link:#7c1f16;
+  --info-bg:#e9f1fb;--info-bd:#b9d2ec;--info-fg:#26567e;--info-link:#1a4468;}
 /* tokens:end */
 body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:var(--bg);color:var(--text)}
 .wrap{max-width:1860px;margin:0 auto;padding:20px}             /* cap + centre: up to 4 masonry cols on a 1920/2560 panel */
@@ -126,8 +126,8 @@ h2 small{text-transform:none;letter-spacing:0;color:var(--ok-dim);font-weight:40
    box the columns are computed from, so nothing downstream has to restate a padding to know the regime.
    Inline-size containment leaves a block-level .cards at its parent's width, and no position:fixed
    element lives inside a card (the entity listbox is a deliberate body-level portal). */
-.cards{columns:400px;column-gap:18px;container:panelcards/inline-size}
 /* component:begin */
+.cards{columns:400px;column-gap:18px;container:panelcards/inline-size}
 .card{background:var(--card);border:1px solid var(--card-border);border-radius:12px;padding:14px 16px;margin:0 0 18px;break-inside:avoid;-webkit-column-break-inside:avoid;box-sizing:border-box;--single-column:0}
 /* Card title-bar: a subtly demarcated full-width header (slight tint + divider) separating the title
    from content. Also the intended drag handle for card reordering + home for a collapse triangle. */
@@ -150,7 +150,9 @@ h2 small{text-transform:none;letter-spacing:0;color:var(--ok-dim);font-weight:40
    column plus the 18px gap that would precede a second needs 418px, so below 818px there is exactly one
    column, whatever the padding, the scrollbar, or the width of an embedding iframe.
    --single-column publishes that regime for the one script that must agree with it (configure.js). */
+/* component:begin */
 @container panelcards (width < 818px){.card{content-visibility:auto;contain-intrinsic-size:auto 300px;--single-column:1}}
+/* component:end */
 /* The Dashboard owns its card footprints through card-size-memory.js. A fixed off-screen placeholder
    corrupts both restored scroll placement and learned card sizes, so the Dashboard always uses real heights. */
 @container panelcards (width < 818px){#dashboard-cards>.card{content-visibility:visible;contain-intrinsic-size:auto}}
@@ -382,14 +384,17 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 .cfg-desc-switch{display:inline-flex;flex-direction:row;white-space:nowrap;margin:0;align-items:center;gap:8px;font-size:.88rem;color:var(--text);cursor:pointer}
 .cfg-desc-switch input{position:absolute;opacity:0;width:0;height:0;margin:0}
 .cfg-count{font-size:.8rem;font-variant-numeric:tabular-nums}
+/* component:begin */
 /* A label's last word, the advanced diamond and the help button never wrap apart. */
 .flabel-tail{white-space:nowrap}
 .adv-mark{display:inline-block;margin-left:.3rem;font-size:.55em;line-height:1;color:var(--dim);vertical-align:middle}
 .info-btn{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin-left:.4rem;padding:0;vertical-align:middle;position:relative;top:-.1em;border-radius:50%;border:1px solid var(--border-strong);background:transparent;color:var(--accent2);font:italic 700 .72rem/1 Georgia,serif;cursor:pointer}
 .info-btn::before{content:"i"}
 .info-btn:hover,.info-btn[aria-expanded=true]{background:var(--info-bg);border-color:var(--info-bd)}
+/* component:end */
 #cfg-groups.cfg-nosum .fsum{display:none}
 .cfg-more{display:block;width:100%;margin:8px 0 0;padding:8px 0 0;border:0;border-top:1px solid var(--config-divider);background:none;color:var(--accent2);font:inherit;font-size:.8rem;text-align:left;cursor:pointer}
+/* component:begin */
 /* One help popover per page, in the top layer where supported, fixed otherwise. It scrolls within
    itself and never hands a scroll on to the page. */
 .cfg-help{display:none;position:fixed;inset:auto;margin:0;z-index:40;box-sizing:border-box;width:min(360px,calc(100vw - 32px));max-height:min(60vh,420px);overflow:auto;overscroll-behavior:contain;background:var(--card);color:var(--text);border:1px solid var(--border-strong);border-radius:10px;box-shadow:0 18px 55px var(--shadow);padding:12px 14px}
@@ -405,6 +410,7 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 .cfg-help-body code{font-size:.92em}
 .cfg-help-foot{margin-top:8px;padding-top:8px;border-top:1px solid var(--divider);font-size:.76rem}
 @media (max-width:600px){.cfg-help{left:16px;right:16px;top:auto;bottom:calc(16px + env(safe-area-inset-bottom,0px));width:auto;max-height:55vh}}
+/* component:end */
 /* Configure dividers get a slightly stronger dark-only token than dense tables; light mode retains its
    existing divider colour. Compact subgroups and each card's first row still remove their rule below. */
 /* component:begin */
@@ -739,3 +745,72 @@ pre.wiz-preview:empty{display:none}
   /* The entity table's sortable headers are single words that cannot wrap: smaller header type lets the
      Override column fit its longest translation while the entity column keeps its own header whole. */
   .entity-table th{font-size:.72rem}.entity-table .col-override{width:124px}}
+/* component:begin */
+/* Collapsible card: <details class="card"><summary>Title</summary>…</details>. The summary is the card's
+   title bar, drawn as .card h2 is, with a disclosure triangle before the title. Closed, the card is its
+   title bar alone; the bar keeps its height and border width in both states, so opening never moves it. */
+details.card>summary{display:block;list-style:none;position:relative;margin:-14px -16px 12px;padding:9px 16px 9px 32px;background:var(--card-head);border-bottom:1px solid var(--divider);border-radius:12px 12px 0 0;font-size:.95rem;font-weight:700;color:var(--accent2);text-transform:uppercase;letter-spacing:.04em;cursor:pointer;-webkit-user-select:none;user-select:none}
+details.card>summary::-webkit-details-marker{display:none}
+details.card>summary::before{content:"";position:absolute;left:14px;top:50%;margin-top:-5px;border-style:solid;border-width:5px 0 5px 7px;border-color:transparent transparent transparent currentColor;transition:transform .15s}
+details.card[open]>summary::before{transform:rotate(90deg)}
+details.card:not([open])>summary{margin-bottom:-14px;border-bottom-color:transparent;border-radius:12px}
+details.card>summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+details.card>summary small{text-transform:none;letter-spacing:0;color:var(--ok-dim);font-weight:400}
+details.card>summary .pill{float:right;color:var(--text)}
+details.card>summary+.frow{border-top:0}
+/* An off-screen closed card is only its title bar, so its single-column placeholder is that size. */
+details.card:not([open]){contain-intrinsic-size:auto 40px}
+@media (max-width:479px){details.card>summary{font-size:.8rem;letter-spacing:0}details.card>summary small{display:block}}
+/* Light in-card disclosure for secondary text, the guided setup's look: <details class="disclosure"><summary>…</summary><p>…</p></details>. */
+details.disclosure{margin:10px 0 0}
+details.disclosure>summary{cursor:pointer;color:var(--accent)}
+details.disclosure>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
+details.disclosure p{color:var(--dim);font-size:.9rem;line-height:1.55}
+/* Profile editor surface: a toolbar of pickers and action groups, the editor pane (CodeMirror host or its
+   textarea fallback), a status line, issue rows by severity and an empty state. The CodeMirror theme itself
+   lives in the editor bundle and reads the --profile-editor-* tokens. */
+.profile-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px;margin:0 0 10px;background:var(--card);border:1px solid var(--card-border);border-radius:10px;box-shadow:0 6px 14px -12px var(--shadow)}
+.profile-pickers{display:flex;align-items:center;gap:8px;min-width:min(280px,100%);max-width:640px;flex:1 1 280px}
+.profile-pickers>label{flex:none;white-space:nowrap}
+.profile-toolbar select{min-width:0;max-width:100%;flex:1 1 auto;contain:paint}
+.profile-actions{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex:0 1 auto;margin-left:auto;flex-wrap:wrap}
+.profile-action-group{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.profile-action-group+.profile-action-group{padding-left:12px;border-left:1px solid var(--divider)}
+.profile-actions [hidden]{display:none}
+.profile-status{min-height:1.4em;margin:0 2px 10px;color:var(--text-soft)}
+.profile-status.error,.profile-status[data-kind=error]{color:var(--profile-danger-fg)}
+.profile-status.ok,.profile-status[data-kind=ok]{color:var(--profile-ok-fg)}
+.profile-editor-pane{display:flex;flex-direction:column;min-width:0;margin:0 0 14px;background:var(--card);border:1px solid var(--card-border);border-radius:12px;overflow:hidden}
+.profile-editor-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;background:var(--card-head);border-bottom:1px solid var(--divider)}
+.profile-editor-head h2{margin:0}
+.profile-editor-meta{font-size:.78rem;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.profile-editor,.profile-source-fallback{height:min(60vh,640px);min-height:272px}
+.profile-editor{background:var(--input-bg2)}
+.profile-editor .cm-editor{height:100%;font-size:13px}
+.profile-editor .cm-scroller{overflow:auto;font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;line-height:1.45}
+.profile-editor .cm-gutters{background:var(--input-bg);color:var(--dim);border-right:1px solid var(--divider)}
+.profile-editor .cm-content{caret-color:var(--text)}
+.profile-editor .cm-activeLine,.profile-editor .cm-activeLineGutter{background:var(--profile-editor-active-line)}
+.profile-editor .cm-selectionBackground{background:var(--profile-editor-selection)!important}
+.profile-editor .cm-tooltip{background:var(--card);color:var(--text);border-color:var(--border-strong)}
+.profile-source-fallback{display:block;box-sizing:border-box;width:100%;margin:0;padding:12px 16px;resize:vertical;border:0;border-radius:0;background:var(--input-bg2);color:var(--text);font:13px/1.45 ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;tab-size:2}
+.profile-issues{display:flex;flex-direction:column;gap:7px}
+.profile-issue{border-left:3px solid var(--border-strong);padding:6px 8px;background:var(--input-bg2);border-radius:0 6px 6px 0;font-size:.84rem;overflow-wrap:anywhere}
+.profile-issue.error{border-left-color:var(--profile-issue-error)}
+.profile-issue.warning{border-left-color:var(--profile-issue-warning)}
+.profile-issue.info{border-left-color:var(--profile-issue-info)}
+.profile-issue-loc{display:block;color:var(--dim);font-size:.74rem;margin-bottom:2px}
+.profile-empty{font-size:.84rem;color:var(--dim)}
+/* Review under the editor: validation issues and the changes against the panel's active profile, side by side
+   on a wide page and stacked on a narrow one. A comparison row is the path, then before → after. */
+.profile-review{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;align-items:start}
+.profile-review>section{min-width:0}
+.profile-review h3{font-size:.76rem;text-transform:uppercase;letter-spacing:.05em;color:var(--accent2);margin:0 0 7px}
+.profile-diff{display:flex;flex-direction:column;gap:7px}
+.profile-diff-row{display:grid;grid-template-columns:minmax(90px,.8fr) minmax(0,1.2fr);gap:8px;padding:6px 0;border-bottom:1px solid var(--divider);font-size:.82rem}
+.profile-diff-row:last-child{border-bottom:0}
+.profile-diff-path{color:var(--accent);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;min-width:0;overflow-wrap:anywhere}
+.profile-diff-value{min-width:0;overflow-wrap:anywhere}
+@media (max-width:857px){.profile-review{grid-template-columns:1fr}.profile-toolbar{padding:8px}.profile-actions .pbtn{text-align:center;padding-left:5px;padding-right:5px}.profile-editor,.profile-source-fallback{height:52vh;min-height:226px}.profile-editor-meta{display:none}}
+@media (max-width:520px){.profile-pickers{min-width:100%;max-width:none}.profile-actions{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-left:0}.profile-action-group{display:contents}.profile-action-group+.profile-action-group{padding-left:0;border-left:0}.profile-toolbar select{font-size:.82rem}.profile-editor-head{padding:8px 10px}}
+/* component:end */
