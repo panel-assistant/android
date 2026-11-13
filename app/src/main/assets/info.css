@@ -773,7 +773,7 @@ details.disclosure p{color:var(--dim);font-size:.9rem;line-height:1.55}
 .profile-pickers{display:flex;align-items:center;gap:8px;min-width:min(280px,100%);max-width:640px;flex:1 1 280px}
 .profile-pickers>label{flex:none;white-space:nowrap}
 .profile-toolbar select{min-width:0;max-width:100%;flex:1 1 auto;contain:paint}
-.profile-actions{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex:1 1 auto;margin-left:auto;flex-wrap:wrap}
+.profile-actions{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex:0 1 auto;margin-left:auto;flex-wrap:wrap}
 .profile-action-group{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .profile-action-group+.profile-action-group{padding-left:12px;border-left:1px solid var(--divider)}
 .profile-actions [hidden]{display:none}
