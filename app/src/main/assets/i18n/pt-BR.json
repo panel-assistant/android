@@ -1714,9 +1714,9 @@
       "state": "machine-cross-checked"
     },
     "configure.proximity.setup.required": {
-      "text": "Proximity is not set up. It is optional; touch always wakes the panel.",
+      "text": "A proximidade não está configurada. Ela é opcional; o toque sempre ativa o painel.",
       "sourceHash": "971684a549196212c949dbd0bfff1671dcd4cac05c51f873413aae1ecc0450e6",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.proximity.setup.reset": {
       "text": "Restaurar padrões do perfil",
