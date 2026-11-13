@@ -4028,6 +4028,11 @@
       "sourceHash": "71012433a9dddd5d0de1b9e511cf005b3782b1641a7c82a6303c7e015992b2f7",
       "state": "english-fallback"
     },
+    "dashboard.notification.view": {
+      "text": "View notifications",
+      "sourceHash": "f19cdfc25690f015cf404f30286b3515c1688c5d12e9d516334259053a1ddd86",
+      "state": "english-fallback"
+    },
     "dashboard.open_in_ha.title": {
       "text": "Home Assistant öffnen (wenn bekannt, die Geräteseite dieses Panels)",
       "sourceHash": "c1ebd660a6252ac9e9206b75eb08e9460c1207531d23e63f3f8cc137463f61c6",
@@ -11014,8 +11019,8 @@
       "state": "machine-cross-checked"
     },
     "settings.notifications_enabled.help": {
-      "text": "Show a yellow dot for unread reminders without resizing the dashboard. Tap it to read. Notifications do not wake the screen, play sounds or light panel LEDs. Changing this reloads the dashboard.",
-      "sourceHash": "18ccdcdd5249bc6892d057783618289795bae5e37dea4d9d2c9c6ec637ea7ea9",
+      "text": "Show brief alerts for notifications marked important. Routine messages stay in Home Assistant's Notifications list. No screen wake, sounds or LEDs. Changing this reloads the dashboard.",
+      "sourceHash": "5e05b7b3dd431070c4b188f64932eef33367829b73f020966b7f32fa50bacd63",
       "state": "english-fallback"
     },
     "settings.notifications_enabled.label": {
@@ -11024,8 +11029,8 @@
       "state": "english-fallback"
     },
     "settings.notifications_enabled.summary": {
-      "text": "Show quiet reminders in the built-in dashboard.",
-      "sourceHash": "5053a01e58bbeddc1eeea0a5428c07442eb1f40f9fe65a448f07cd3e27924310",
+      "text": "Show important notifications over the dashboard.",
+      "sourceHash": "f1e4e595581ea0eaad9f3f1c7c46781f590b2da5f9a6c3e00cc8d04e152a95af",
       "state": "english-fallback"
     },
     "settings.panel_id.help": {

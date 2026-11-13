@@ -470,9 +470,9 @@ class HaPaneldV2ProtocolTest {
     @Test fun `notification readiness requires typed supported renderer version`() {
         for (ready in listOf(true, false)) {
             assertEquals(HaPaneldV2Protocol.Incoming.NotificationRendererReady(ready),
-                HaPaneldV2Protocol.parse("""{"type":"notificationRendererReady","payload":{"ready":$ready,"version":1}}"""))
+                HaPaneldV2Protocol.parse("""{"type":"notificationRendererReady","payload":{"ready":$ready,"version":2}}"""))
         }
-        for (payload in listOf("{}", "{\"ready\":\"true\",\"version\":1}", "{\"ready\":true,\"version\":2}")) {
+        for (payload in listOf("{}", "{\"ready\":\"true\",\"version\":2}", "{\"ready\":true,\"version\":1}")) {
             assertTrue(HaPaneldV2Protocol.parse("""{"type":"notificationRendererReady","payload":$payload}""")
                 is HaPaneldV2Protocol.Incoming.Malformed)
         }

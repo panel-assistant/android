@@ -11,28 +11,38 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
-/** N1 is plain advisory text. Unsupported content is refused rather than silently omitted. */
-internal data class PanelNotification(val id: String, val message: String, val title: String?) {
-    fun json(): JSONObject = JSONObject().put("id", id).put("message", message).apply { title?.let { put("title", it) } }
+/** Arrival metadata only. The mounted HA subscription owns pending content and dismissal. */
+internal data class PanelNotification(
+    val id: String,
+    val message: String? = null,
+    val title: String? = null,
+    val prominence: String = "passive",
+) {
+    fun json(): JSONObject = JSONObject().put("id", id).put("prominence", prominence).apply {
+        message?.let { put("message", it) }
+        title?.let { put("title", it) }
+    }
 
     companion object {
         fun parse(value: JSONObject?, commandId: String): PanelNotification? {
             value ?: return null
             if (value.toString().toByteArray(Charsets.UTF_8).size > 16 * 1024 ||
-                value.keys().asSequence().any { it !in setOf("id", "message", "title") }) return null
-            if (value.opt("id") != commandId) return null
+                value.keys().asSequence().any { it !in setOf("id", "message", "title", "prominence") }) return null
+            if (commandId.isEmpty() || commandId.length > 128 || value.opt("id") != commandId) return null
             fun boundedText(key: String, maxBytes: Int): String? = (value.opt(key) as? String)?.takeIf {
                 it.toByteArray(Charsets.UTF_8).size <= maxBytes &&
                     it.none { char -> char < ' ' && char != '\n' && char != '\t' || char == '\u007f' }
             }
-            val message = boundedText("message", 4096)?.takeIf { it.isNotBlank() } ?: return null
+            val message = if (value.has("message")) boundedText("message", 4096)?.takeIf { it.isNotBlank() } ?: return null else null
             val title = if (value.has("title")) boundedText("title", 256) ?: return null else null
-            return PanelNotification(commandId, message, title)
+            val prominence = if (value.has("prominence")) value.opt("prominence") as? String ?: return null else "passive"
+            if (prominence !in setOf("passive", "active", "time-sensitive", "critical")) return null
+            return PanelNotification(commandId, message, title, prominence)
         }
     }
 }
 
-/** Null means the current mounted renderer admitted the text; otherwise a closed refusal code. */
+/** Null means the current mounted renderer admitted arrival metadata; otherwise a closed refusal code. */
 internal fun interface PanelNotificationSink {
     suspend fun deliver(notification: PanelNotification, credential: HaAuthOwner, admit: () -> Boolean): String?
 }

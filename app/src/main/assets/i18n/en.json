@@ -11222,7 +11222,7 @@
       "text": "Close",
       "sourceHash": "7d9eb7acb13e24625c404401d8e88b2350e32162455885f18276cf802f7701ed",
       "surface": "dashboard",
-      "context": "Close voluntary details without clearing the notification.",
+      "context": "Collapse the temporary arrival presentation without dismissing the native Home Assistant notification.",
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
@@ -11234,7 +11234,7 @@
       "text": "Dismiss",
       "sourceHash": "48845bff334a50a59aaecf499f28a7a24c3b4b891b8b18a9f1169ad8e8a6b261",
       "surface": "dashboard",
-      "context": "Clear the current notification on this panel. No acknowledgement to Home Assistant.",
+      "context": "Dismiss this canonical notification from the shared Home Assistant pending list, on all dashboards.",
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
@@ -11283,6 +11283,18 @@
       "sourceHash": "71012433a9dddd5d0de1b9e511cf005b3782b1641a7c82a6303c7e015992b2f7",
       "surface": "dashboard",
       "context": "Accessible name for the dashboard notification region.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 48,
+      "hardMaxChars": 96
+    },
+    "dashboard.notification.view": {
+      "text": "View notifications",
+      "sourceHash": "f19cdfc25690f015cf404f30286b3515c1688c5d12e9d516334259053a1ddd86",
+      "surface": "dashboard",
+      "context": "Open Home Assistant's existing notification drawer; this does not dismiss pending notifications.",
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
@@ -33461,14 +33473,16 @@
       "hardMaxChars": 90
     },
     "settings.notifications_enabled.help": {
-      "text": "Show a yellow dot for unread reminders without resizing the dashboard. Tap it to read. Notifications do not wake the screen, play sounds or light panel LEDs. Changing this reloads the dashboard.",
-      "sourceHash": "18ccdcdd5249bc6892d057783618289795bae5e37dea4d9d2c9c6ec637ea7ea9",
+      "text": "Show brief alerts for notifications marked important. Routine messages stay in Home Assistant's Notifications list. No screen wake, sounds or LEDs. Changing this reloads the dashboard.",
+      "sourceHash": "5e05b7b3dd431070c4b188f64932eef33367829b73f020966b7f32fa50bacd63",
       "surface": "settings",
       "context": "Configure > System: help for the optional quiet panel notification preview.",
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Home Assistant"
+      ],
       "softMaxChars": 204,
       "hardMaxChars": 252
     },
@@ -33485,8 +33499,8 @@
       "hardMaxChars": 96
     },
     "settings.notifications_enabled.summary": {
-      "text": "Show quiet reminders in the built-in dashboard.",
-      "sourceHash": "5053a01e58bbeddc1eeea0a5428c07442eb1f40f9fe65a448f07cd3e27924310",
+      "text": "Show important notifications over the dashboard.",
+      "sourceHash": "f1e4e595581ea0eaad9f3f1c7c46781f590b2da5f9a6c3e00cc8d04e152a95af",
       "surface": "settings",
       "context": "Configure > System: summary below the optional panel notifications toggle.",
       "risk": "ordinary",

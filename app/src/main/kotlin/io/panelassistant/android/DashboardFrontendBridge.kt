@@ -410,18 +410,24 @@ internal class DashboardFrontendBridge(
             if (view == null || !available()) { continuation.resume("hardware_unavailable"); return@post }
             // The one-use check runs synchronously at JS execution. Cancellation, document retirement
             // and deadlines can revoke a queued evaluation before it reaches the mounted surface.
-            val token = notificationAdmission.issue { continuation.isActive && admit() && available() }
+            val token = notificationAdmission.issue({ continuation.isActive && admit() && available() }) { accepted ->
+                main.post {
+                    if (continuation.isActive) continuation.resume(when {
+                        !admit() -> "expired"
+                        !available() || host.currentWeb() !== view -> "hardware_unavailable"
+                        accepted -> null
+                        else -> "hardware_unavailable"
+                    })
+                }
+            }
             continuation.invokeOnCancellation { notificationAdmission.revoke(token) }
             val script = notificationAdmission.script(token, notification)
             try {
                 view.evaluateJavascript(script) { result ->
-                    notificationAdmission.revoke(token)
-                    if (continuation.isActive) continuation.resume(when {
-                        !admit() -> "expired"
-                        !available() || host.currentWeb() !== view -> "hardware_unavailable"
-                        result == "true" -> null
-                        else -> "hardware_unavailable"
-                    })
+                    if (result != "true") {
+                        notificationAdmission.revoke(token)
+                        if (continuation.isActive) continuation.resume(if (!admit()) "expired" else "hardware_unavailable")
+                    }
                 }
             } catch (_: Exception) {
                 notificationAdmission.revoke(token)

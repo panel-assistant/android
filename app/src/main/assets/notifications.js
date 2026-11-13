@@ -1,260 +1,219 @@
-/* Dashboard notification surface. Loaded only for an enabled, admitted HA document. */
+/* Transient arrival presentation; Home Assistant owns the pending notification list. */
 (function () {
   'use strict';
   if (window.top !== window) return;
   if (window.__panelNotifications) window.__panelNotifications.teardown();
 
-  var RETENTION_MS = 5 * 60 * 1000;
+  var levels = {passive: 0, active: 1, 'time-sensitive': 2, critical: 3};
+  var durations = {active: 5000, 'time-sensitive': 10000, critical: 20000};
   var strings = window.__panelNotificationStrings || {};
+  var root = null, main = null, surface = null, shadow = null, connection = null;
+  var records = Object.create(null), pending = new Map(), seen = new Set();
+  var presentation = null, collapseTimer = null, pendingTimer = null;
+  var unsubscribe = null, rootObserver = null, bodyObserver = null, waitTimer = null, waitPoll = null;
+  var stopped = false, ready = false, snapshotReceived = false, generation = 0;
   function label(key, fallback) { return typeof strings[key] === 'string' && strings[key] ? strings[key] : fallback; }
-  var item = null, expiresAt = 0, expiryTimer = null, stopped = false;
-  var main = null, root = null, surface = null, shadow = null, menu = null, menuResize = null, menuObserver = null;
-  var expanded = false, ready = false, rootObserver = null, bodyObserver = null;
-  var waitObserver = null, waitTimer = null;
-
+  function attached() { return !stopped && main && main.isConnected && root && root.isConnected && surface && surface.isConnected && main.parentNode === root.shadowRoot; }
   function report(value) {
     if (ready === value) return;
     ready = value;
     if (window.haPaneldV2 && typeof window.haPaneldV2.postMessage === 'function') {
-      window.haPaneldV2.postMessage(JSON.stringify({
-        type: 'notificationRendererReady', payload: { ready: value, version: 1 }
-      }));
+      window.haPaneldV2.postMessage(JSON.stringify({type: 'notificationRendererReady', payload: {ready: value, version: 2}}));
     }
   }
-
-  function attached() {
-    return !stopped && main && main.isConnected && root && root.isConnected &&
-      surface && surface.isConnected &&
-      main.parentNode === root.shadowRoot && surface.parentNode === root.shadowRoot;
+  function collapse() {
+    if (collapseTimer !== null) window.clearTimeout(collapseTimer);
+    collapseTimer = null;
+    presentation = null;
+    if (shadow) shadow.getElementById('notification-arrival').hidden = true;
   }
-
-  function menuHost(node) {
-    // HA's menu host remains connected in kiosk mode but renders no button.
-    if (!node) return null;
-    if (node.localName === 'ha-menu-button') return node;
-    var trees = node.shadowRoot ? [node.shadowRoot.children, node.children] : [node.children];
-    for (var t = 0; t < trees.length; t++) {
-      var children = trees[t];
-      if (children) for (var i = 0; i < children.length; i++) {
-        var found = menuHost(children[i]);
-        if (found) return found;
-      }
-    }
-    return null;
+  function clearTransient() {
+    collapse();
+    pending.forEach(function (intent) { intent.resolve(false); }); pending.clear();
+    if (pendingTimer !== null) window.clearTimeout(pendingTimer);
+    pendingTimer = null;
   }
-
-  function positionIndicator() {
-    if (!attached()) return;
-    var candidate = item ? menuHost(main) : null;
-    if (!item && menuObserver) { menuObserver.disconnect(); menuObserver = null; }
-    if (item && !menuObserver && main.shadowRoot) {
-      menuObserver = new MutationObserver(positionIndicator);
-      menuObserver.observe(main.shadowRoot, {childList: true, subtree: true});
-    }
-    if (candidate !== menu) {
-      if (menuResize) menuResize.disconnect();
-      menu = candidate;
-      if (menu) {
-        if (menuObserver) menuObserver.disconnect();
-        menuObserver = new MutationObserver(positionIndicator);
-        // Keep watching the header's shadow ancestors while it renders empty or is replaced.
-        var ancestor = menu;
-        while (ancestor && ancestor !== root) {
-          if (ancestor.shadowRoot) menuObserver.observe(ancestor.shadowRoot, {childList: true, subtree: true});
-          var tree = ancestor.getRootNode();
-          ancestor = tree && tree.host;
-        }
-      }
-      if (menu && window.ResizeObserver) {
-        menuResize = new ResizeObserver(positionIndicator);
-        menuResize.observe(menu);
-      }
-    }
-    var button = shadow.getElementById('notification-toggle');
-    var control = menu && menu.shadowRoot && menu.shadowRoot.querySelector('ha-icon-button');
-    var bounds = control && control.getBoundingClientRect();
-    if (bounds && (!bounds.width || !bounds.height || getComputedStyle(control).visibility === 'hidden')) bounds = null;
-    button.style.top = bounds ? Math.max(0, bounds.top) + 'px' : 'auto';
-    button.style.right = bounds ? Math.max(0, window.innerWidth - bounds.right) + 'px' : '12px';
-    button.style.bottom = bounds ? 'auto' : '12px';
-  }
-
-  function text(id, value) { shadow.getElementById(id).textContent = value; }
-
   function render() {
-    if (!attached()) return;
-    var button = shadow.getElementById('notification-toggle');
-    var details = shadow.getElementById('notification-details');
-    button.hidden = !item;
-    button.disabled = !item;
-    button.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-    button.setAttribute('aria-label', item ? (item.title || label('reminder', 'Notification')) : label('empty', 'No notifications'));
-    text('notification-title', item && item.title ? item.title : label('reminder', 'Notification'));
-    text('notification-message', item ? item.message : label('expired', 'The notification has expired or was cleared.'));
-    shadow.getElementById('notification-dismiss').disabled = !item;
-    details.hidden = !expanded;
-    positionIndicator();
+    if (!attached() || !presentation) return;
+    var record = records[presentation.id];
+    if (!record) { collapse(); return; }
+    var card = shadow.getElementById('notification-arrival');
+    card.setAttribute('data-prominence', presentation.prominence);
+    card.setAttribute('role', presentation.prominence === 'critical' ? 'alert' : 'status');
+    shadow.getElementById('notification-title').textContent = typeof record.title === 'string' ? record.title.slice(0, 1024) : label('reminder', 'Notification');
+    shadow.getElementById('notification-message').textContent = typeof record.message === 'string' ? record.message.slice(0, 16384) : '';
+    shadow.getElementById('notification-dismiss').disabled = presentation.dismissing;
+    card.hidden = false;
   }
-
-  function expireIfDue() {
-    if (item && Date.now() >= expiresAt) {
-      item = null; expiresAt = 0;
-      if (expiryTimer !== null) window.clearTimeout(expiryTimer);
-      expiryTimer = null;
-      render();
+  function present(intent) {
+    if (!attached() || !ready || !records[intent.id]) return;
+    var remaining = intent.receivedAt + durations[intent.prominence] - performance.now();
+    if (remaining <= 0 || (presentation && levels[presentation.prominence] > levels[intent.prominence])) return;
+    collapse();
+    presentation = {id: intent.id, prominence: intent.prominence, dismissing: false};
+    render();
+    collapseTimer = window.setTimeout(collapse, remaining);
+  }
+  function flushPending() {
+    if (pendingTimer !== null) window.clearTimeout(pendingTimer);
+    pendingTimer = null;
+    var now = performance.now(), next = Infinity;
+    pending.forEach(function (intent, id) {
+      if (now >= intent.waitUntil || !intent.admit()) { pending.delete(id); intent.resolve(false); }
+      else if (records[id]) {
+        pending.delete(id); remember(id);
+        if (intent.prominence !== 'passive') present(intent);
+        intent.resolve(true);
+      }
+      else next = Math.min(next, intent.waitUntil);
+    });
+    if (next !== Infinity) pendingTimer = window.setTimeout(flushPending, Math.max(1, next - now));
+  }
+  function update(event) {
+    if (!attached() || !event || !event.notifications || typeof event.notifications !== 'object') return;
+    if (event.type === 'current') {
+      // A reconnect snapshot is reconciliation, never a new arrival or permission to replay.
+      if (snapshotReceived) clearTransient();
+      records = Object.create(null); snapshotReceived = true;
+    } else if (event.type !== 'added' && event.type !== 'updated' && event.type !== 'removed') return;
+    Object.keys(event.notifications).forEach(function (id) {
+      if (event.type === 'removed') {
+        delete records[id];
+        if (pending.has(id)) { pending.get(id).resolve(false); pending.delete(id); }
+        if (presentation && presentation.id === id) collapse();
+      } else {
+        var record = event.notifications[id];
+        if (record && typeof record === 'object') records[id] = record;
+      }
+    });
+    if (snapshotReceived) report(true);
+    render(); flushPending();
+  }
+  function remember(id) {
+    seen.add(id);
+    while (seen.size > 64) seen.delete(seen.values().next().value);
+  }
+  function show(value, admit) {
+    if (!attached() || !ready || !value || typeof value.id !== 'string' || !value.id || value.id.length > 128) return Promise.resolve(false);
+    var prominence = value.prominence === undefined ? 'passive' : value.prominence;
+    if (!Object.prototype.hasOwnProperty.call(levels, prominence)) return Promise.resolve(false);
+    admit = typeof admit === 'function' ? admit : function () { return true; };
+    if (!admit()) return Promise.resolve(false);
+    if (seen.has(value.id)) return Promise.resolve(true);
+    var now = performance.now();
+    var intent = {id: value.id, prominence: prominence, receivedAt: now, waitUntil: now + 2000, admit: admit};
+    if (records[value.id]) {
+      remember(value.id);
+      if (prominence !== 'passive') present(intent);
+      return Promise.resolve(true);
     }
+    // The native queue was created before delivery, but its subscription callback can follow
+    // the arrival command. Retain bounded metadata under the original execution/deadline guard.
+    return new Promise(function (resolve) {
+      intent.resolve = resolve;
+      if (pending.has(value.id)) pending.get(value.id).resolve(false);
+      if (pending.size >= 8) {
+        var oldest = pending.keys().next().value;
+        pending.get(oldest).resolve(false); pending.delete(oldest);
+      }
+      pending.set(value.id, intent); flushPending();
+    });
   }
-
-  function clear(id) {
-    if (!item || item.id !== id) return false;
-    item = null; expiresAt = 0;
-    if (expiryTimer !== null) window.clearTimeout(expiryTimer);
-    expiryTimer = null;
-    render();
-    return true;
+  function dismiss() {
+    if (!presentation || presentation.dismissing || !attached()) return;
+    var owned = presentation, ownedGeneration = generation;
+    owned.dismissing = true; render();
+    // The subscription removal, not this promise, owns disappearance. A stale completion
+    // must not affect a newer arrival or a replacement HA document.
+    Promise.resolve().then(function () {
+      if (!attached() || generation !== ownedGeneration || presentation !== owned) return;
+      return root.hass.callService('persistent_notification', 'dismiss', {notification_id: owned.id});
+    }).catch(function () {
+      if (generation === ownedGeneration && presentation === owned) { owned.dismissing = false; render(); }
+    });
   }
-
-  function show(value) {
-    expireIfDue();
-    if (!attached() || !ready || !value || typeof value !== 'object' ||
-        typeof value.id !== 'string' || !value.id || value.id.length > 128 ||
-        typeof value.message !== 'string' || !value.message || value.message.length > 4096 ||
-        (value.title !== undefined && (typeof value.title !== 'string' || value.title.length > 256))) return false;
-    if (expanded && item && item.id !== value.id) return false;
-    item = {id: value.id, title: value.title || '', message: value.message};
-    expiresAt = Date.now() + RETENTION_MS;
-    if (expiryTimer !== null) window.clearTimeout(expiryTimer);
-    expiryTimer = window.setTimeout(expireIfDue, RETENTION_MS);
-    render();
-    return true;
-  }
-
+  function disconnected() { report(false); clearTransient(); records = Object.create(null); snapshotReceived = false; }
   function unmount() {
-    report(false);
+    generation++; report(false); clearTransient();
     if (rootObserver) rootObserver.disconnect();
     rootObserver = null;
+    if (connection) connection.removeEventListener('disconnected', disconnected);
+    if (unsubscribe) unsubscribe();
+    unsubscribe = null;
     if (surface) surface.remove();
-    if (menuResize) menuResize.disconnect();
-    if (menuObserver) menuObserver.disconnect();
-    menuObserver = menuResize = menu = null;
-    main = root = surface = shadow = null;
+    root = main = surface = shadow = connection = null;
+    records = Object.create(null); snapshotReceived = false;
   }
-
   function mount() {
     if (stopped) return false;
     var candidate = document.querySelector('home-assistant');
     var candidateMain = candidate && candidate.shadowRoot && candidate.shadowRoot.querySelector('home-assistant-main');
-    if (!candidateMain || !candidateMain.isConnected) return false;
-    if (attached() && candidateMain === main) return true;
-    unmount();
-    root = candidate; main = candidateMain;
+    var hass = candidate && candidate.hass;
+    if (!candidateMain || !candidateMain.isConnected || !hass || !hass.connection || !hass.connected || typeof hass.connection.subscribeMessage !== 'function') return false;
+    if (attached() && main === candidateMain && connection === hass.connection) return true;
+    unmount(); root = candidate; main = candidateMain; connection = hass.connection;
     surface = document.createElement('panel-assistant-notification-surface');
-    surface.setAttribute('aria-label', label('surface', 'Panel notifications'));
     shadow = surface.attachShadow({mode: 'open'});
     shadow.innerHTML = '<style>' +
-      ':host{position:fixed;inset:0;z-index:5;pointer-events:none;color:var(--primary-text-color,#212121);font-family:var(--paper-font-body1_-_font-family,Roboto,Arial,sans-serif);}' +
-      '*{box-sizing:border-box}button{font:inherit;touch-action:manipulation;-webkit-tap-highlight-color:transparent;cursor:pointer;}' +
-      'button:focus-visible{outline:3px solid var(--primary-color,#03a9f4);outline-offset:2px;}' +
-      '[hidden]{display:none!important}#notification-toggle{position:fixed;pointer-events:auto;width:24px;height:24px;padding:4px;border:0;border-radius:50%;background:transparent;}' +
-      '#notification-dot{display:block;width:16px;height:16px;border:2px solid var(--app-header-background-color,var(--primary-background-color,#fafafa));border-radius:50%;background:var(--warning-color,#ffca28);}' +
-      '.details{position:absolute;pointer-events:auto;top:12px;right:12px;left:12px;max-width:560px;max-height:calc(100% - 24px);margin:0 auto;display:flex;flex-direction:column;padding:16px;gap:12px;border:1px solid var(--divider-color,#ddd);border-radius:12px;box-shadow:0 4px 20px #0005;background:var(--card-background-color,#fff);}' +
-      '.content{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;}' +
-      'h2{font:600 24px/1.25 Roboto,Arial,sans-serif;margin:0 0 10px;word-break:break-word;overflow-wrap:anywhere;}' +
-      'p{font:400 20px/1.4 Roboto,Arial,sans-serif;margin:0;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;}' +
-      '.actions{display:flex;gap:10px;flex-shrink:0;justify-content:flex-end;}' +
-      '.actions button{min-height:48px;min-width:88px;border:1px solid var(--divider-color,#ddd);border-radius:8px;background:transparent;color:var(--primary-text-color,#212121);padding:10px 16px;font-size:16px;}' +
-      '.actions #notification-dismiss{color:var(--primary-color,#007da8);}.actions button:disabled{opacity:.5;cursor:default;}' +
-      '@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}' +
-      '@media(forced-colors:active){#notification-dot{background:Highlight;forced-color-adjust:none}}' +
-      '</style><button type="button" id="notification-toggle" aria-controls="notification-details" aria-expanded="false" hidden><span id="notification-dot" aria-hidden="true"></span></button>' +
-      '<section class="details" id="notification-details" aria-labelledby="notification-title" hidden><div class="content"><h2 id="notification-title"></h2><p id="notification-message"></p></div><div class="actions"><button type="button" id="notification-close">Close</button><button type="button" id="notification-dismiss">Dismiss</button></div></section>';
-    text('notification-close', label('close', 'Close'));
-    text('notification-dismiss', label('dismiss', 'Dismiss'));
-    shadow.getElementById('notification-toggle').addEventListener('click', function () {
-      expireIfDue();
-      if (!item) return;
-      expanded = !expanded; render();
-      if (expanded) shadow.getElementById('notification-close').focus();
+      ':host{position:fixed;inset:0;z-index:5;pointer-events:none;color:var(--primary-text-color,#212121);font-family:var(--paper-font-body1_-_font-family,Roboto,Arial,sans-serif)}' +
+      '*{box-sizing:border-box}[hidden]{display:none!important}' +
+      '#notification-arrival{position:absolute;pointer-events:auto;bottom:12px;right:12px;left:12px;margin:0 auto;max-width:440px;max-height:calc(100% - 24px);display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--divider-color,#ddd);border-radius:12px;box-shadow:0 4px 16px #0004;background:var(--card-background-color,#fff)}' +
+      '#notification-arrival[data-prominence="time-sensitive"]{top:12px;bottom:auto;max-width:560px;border-top:5px solid var(--warning-color,#ffca28)}' +
+      '#notification-arrival[data-prominence="critical"]{top:12px;bottom:auto;max-width:560px;padding:20px;border:3px solid var(--error-color,#db4437)}' +
+      '.content{min-height:0;overflow:auto;overscroll-behavior:contain}h2{font:600 18px/1.25 Roboto,Arial,sans-serif;margin:0 0 6px;overflow-wrap:anywhere}' +
+      'p{font:400 16px/1.4 Roboto,Arial,sans-serif;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}' +
+      '[data-prominence="critical"] h2{font-size:28px}[data-prominence="critical"] p{font-size:22px;-webkit-line-clamp:8}' +
+      '.actions{display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}button{font:inherit;min-height:48px;min-width:48px;padding:8px 12px;border:1px solid var(--divider-color,#ddd);border-radius:8px;background:transparent;color:inherit;touch-action:manipulation;cursor:pointer}' +
+      'button:focus-visible{outline:3px solid var(--primary-color,#03a9f4);outline-offset:2px}button:disabled{opacity:.5;cursor:default}' +
+      '</style><section id="notification-arrival" hidden><div class="content"><h2 id="notification-title"></h2><p id="notification-message"></p></div><div class="actions"><button type="button" id="notification-view"></button><button type="button" id="notification-close"></button><button type="button" id="notification-dismiss"></button></div></section>';
+    shadow.getElementById('notification-view').textContent = label('view', 'View notifications');
+    shadow.getElementById('notification-close').textContent = label('close', 'Close');
+    shadow.getElementById('notification-dismiss').textContent = label('dismiss', 'Dismiss');
+    shadow.getElementById('notification-close').addEventListener('click', collapse);
+    shadow.getElementById('notification-dismiss').addEventListener('click', dismiss);
+    shadow.getElementById('notification-view').addEventListener('click', function () {
+      collapse();
+      main.dispatchEvent(new CustomEvent('hass-show-notifications', {bubbles: true, composed: true}));
     });
-    shadow.getElementById('notification-close').addEventListener('click', function () {
-      expanded = false; render(); shadow.getElementById('notification-toggle').focus();
-    });
-    shadow.getElementById('notification-dismiss').addEventListener('click', function () {
-      if (item) clear(item.id);
-      expanded = false; render();
-    });
-    surface.addEventListener('keydown', function (event) {
-      if (event.key === 'Escape' && expanded) { event.preventDefault(); expanded = false; render(); shadow.getElementById('notification-toggle').focus(); }
-    });
+    surface.addEventListener('keydown', function (event) { if (event.key === 'Escape') { event.preventDefault(); collapse(); } });
     root.shadowRoot.appendChild(surface);
-    render();
-    rootObserver = new MutationObserver(function () {
-      if (!attached()) { unmount(); waitForMount(); }
-    });
+    rootObserver = new MutationObserver(function () { if (!attached()) { unmount(); waitForMount(); } });
     rootObserver.observe(root.shadowRoot, {childList: true});
-    report(true);
+    connection.addEventListener('disconnected', disconnected);
+    var ownedConnection = connection, ownedGeneration = generation;
+    try {
+      Promise.resolve(connection.subscribeMessage(function (event) {
+        if (generation === ownedGeneration && attached()) update(event);
+      }, {type: 'persistent_notification/subscribe'})).then(function (remove) {
+        if (stopped || generation !== ownedGeneration || connection !== ownedConnection) remove();
+        else unsubscribe = remove;
+      }).catch(function () { if (generation === ownedGeneration) disconnected(); });
+    } catch (_) { disconnected(); }
     return true;
   }
-
   function stopWaiting() {
-    if (waitObserver) waitObserver.disconnect();
-    waitObserver = null;
     if (waitTimer !== null) window.clearTimeout(waitTimer);
-    waitTimer = null;
+    if (waitPoll !== null) window.clearInterval(waitPoll);
+    waitTimer = waitPoll = null;
   }
-
-  function observeMountCandidates() {
-    if (!waitObserver) return;
-    waitObserver.observe(document.documentElement, {childList: true, subtree: true});
-    var app = document.querySelector('home-assistant');
-    if (app && app.shadowRoot) waitObserver.observe(app.shadowRoot, {childList: true});
-  }
-
-  function attemptMount() {
-    // A rejected layout removes its own nodes; do not observe those mutations as another attempt.
-    if (waitObserver) waitObserver.disconnect();
-    if (mount()) { stopWaiting(); return; }
-    observeMountCandidates();
-  }
-
   function waitForMount() {
     stopWaiting();
     if (mount()) return;
-    waitObserver = new MutationObserver(attemptMount);
-    observeMountCandidates();
+    waitPoll = window.setInterval(function () { if (mount()) stopWaiting(); }, 100);
     waitTimer = window.setTimeout(function () { stopWaiting(); report(false); }, 15000);
-    if (window.customElements && window.customElements.whenDefined) {
-      window.customElements.whenDefined('home-assistant').then(function () {
-        if (!stopped && !attached() && waitObserver) attemptMount();
-      });
-    }
   }
-
-  function onVisible() { if (!document.hidden) expireIfDue(); }
-  function onResize() { if (attached()) positionIndicator(); }
-  function onLocationChanged() { window.requestAnimationFrame(onResize); }
   function teardown() {
     if (stopped) return;
     stopped = true; stopWaiting();
-    if (expiryTimer !== null) window.clearTimeout(expiryTimer);
-    expiryTimer = null; item = null; expiresAt = 0;
     if (bodyObserver) bodyObserver.disconnect();
-    bodyObserver = null; unmount();
-    document.removeEventListener('visibilitychange', onVisible);
-    window.removeEventListener('resize', onResize);
-    window.removeEventListener('location-changed', onLocationChanged);
+    bodyObserver = null; unmount(); seen.clear();
     document.removeEventListener('DOMContentLoaded', start);
   }
-  window.__panelNotifications = {show: show, clear: clear, teardown: teardown};
-  document.addEventListener('visibilitychange', onVisible);
-  window.addEventListener('resize', onResize);
-  window.addEventListener('location-changed', onLocationChanged);
+  window.__panelNotifications = {show: show, teardown: teardown};
   function start() {
     if (stopped) return;
-    if (document.body) {
-      bodyObserver = new MutationObserver(function () { if (!attached() && !stopped) waitForMount(); });
-      bodyObserver.observe(document.body, {childList: true});
-    }
+    bodyObserver = new MutationObserver(function () { if (!attached() && !stopped) waitForMount(); });
+    bodyObserver.observe(document.body, {childList: true});
     waitForMount();
   }
   if (document.documentElement && document.body) start();

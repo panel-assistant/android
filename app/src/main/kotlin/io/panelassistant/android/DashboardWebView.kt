@@ -149,7 +149,7 @@ internal fun createDashboardWebView(
                 io.panelassistant.android.i18n.CatalogueLoader.nativeLocale(config.uiLanguage),
             )
             val labels = org.json.JSONObject().apply {
-                listOf("surface", "empty", "expired", "reminder", "close", "dismiss").forEach {
+                listOf("reminder", "close", "dismiss", "view").forEach {
                     put(it, strings.get("dashboard.notification.$it"))
                 }
             }

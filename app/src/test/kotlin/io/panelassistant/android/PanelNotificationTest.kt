@@ -17,7 +17,7 @@ import org.junit.Test
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class PanelNotificationTest {
     private val owner = HaAuthOwner("http://ha.local:8123", "refresh", "client", "")
-    private val session = PanelAssistantSession(5, "session", listOf("notifications_v1"), "preview")
+    private val session = PanelAssistantSession(5, "session", listOf("notifications_v2"), "preview")
 
     /** The actual subscription parser feeds the session processor, rather than a second wire model. */
     private fun event(id: String = "n1", message: String = "Laundry ready", deadline: Long = 1000,
@@ -163,6 +163,77 @@ class PanelNotificationTest {
             PanelNotificationRuntime.detach(second)
         }
         assertEquals("hardware_unavailable", PanelNotificationRuntime.deliver(text, owner) { true })
+    }
+
+    @Test fun `native queue arrival metadata preserves each explicit prominence and defaults quiet`() = runTest {
+        val seen = mutableListOf<PanelNotification>()
+        val processor = PanelAssistantNotifications(backgroundScope, PanelNotificationSink { value, _, _ ->
+            seen += value
+            null
+        }, session, owner) { testScheduler.currentTime }
+        listOf("passive", "active", "time-sensitive", "critical").forEachIndexed { index, level ->
+            processor.onNotification(event("rank$index") {
+                getJSONObject("notification").put("prominence", level).remove("message")
+            })
+            runCurrent()
+            assertEquals("applied", JSONObject(processor.next(20 + index.toLong())!!).getString("outcome"))
+            assertEquals(level, seen.last().prominence)
+            assertNull("metadata need not duplicate native HA content", seen.last().message)
+            assertEquals(level, seen.last().json().getString("prominence"))
+        }
+        processor.onNotification(event("default"))
+        runCurrent()
+        assertEquals("passive", seen.last().prominence)
+        assertEquals("applied", JSONObject(processor.next(25)!!).getString("outcome"))
+        listOf<Any>("urgent", 3, JSONObject.NULL).forEachIndexed { index, malformed ->
+            processor.onNotification(event("bad-rank$index") { getJSONObject("notification").put("prominence", malformed) })
+            runCurrent()
+            assertEquals("invalid_value", JSONObject(processor.next(30 + index.toLong())!!).getString("code"))
+        }
+        assertEquals(5, seen.size)
+        processor.close()
+    }
+
+    @Test fun `deferred renderer completion remains guarded one use and bounded`() {
+        val admission = PanelNotificationAdmission()
+        val answers = mutableListOf<Boolean>()
+        var valid = true
+        val delivered = admission.issue({ valid }, answers::add)
+        assertTrue(admission.take(delivered))
+        assertFalse(admission.take(delivered))
+        assertTrue(admission.current(delivered))
+        assertTrue(answers.isEmpty())
+        admission.finish(delivered, true)
+        admission.finish(delivered, true)
+        assertEquals(listOf(true), answers)
+        assertFalse(admission.current(delivered))
+
+        val expired = admission.issue({ valid }, answers::add)
+        assertTrue(admission.take(expired))
+        valid = false
+        assertFalse(admission.current(expired))
+        admission.finish(expired, true)
+        assertEquals(listOf(true, false), answers)
+        valid = true
+        val cancelled = admission.issue({ true }, answers::add)
+        assertTrue(admission.take(cancelled))
+        admission.revoke(cancelled)
+        assertFalse(admission.current(cancelled))
+        admission.finish(cancelled, true)
+        assertEquals(2, answers.size)
+        val retired = admission.issue({ true }, answers::add)
+        assertTrue(admission.take(retired))
+        admission.revokeAll()
+        assertEquals(listOf(true, false, false), answers)
+        assertFalse(admission.current(retired))
+        val evicted = admission.issue({ true }, answers::add)
+        assertTrue(admission.take(evicted))
+        repeat(8) { admission.issue { true } }
+        assertEquals(listOf(true, false, false, false), answers)
+        assertFalse(admission.current(evicted))
+        val notExecuted = admission.issue({ true }, answers::add)
+        admission.finish(notExecuted, true)
+        assertFalse(answers.last())
     }
 
     @Test fun `execution tokens are one use bounded and reject expired cancelled or retired requests`() {
