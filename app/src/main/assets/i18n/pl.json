@@ -8148,6 +8148,16 @@
    "sourceHash": "8dcc0f365a8b784611d40796c3fbf3a4939d47732150f588df1cf5c6cefea373",
    "state": "machine-cross-checked"
   },
+  "profiles.management.central": {
+    "text": "Zarządzaj profilami w Panel Assistant: wybierz „Wszystkie panele”, a następnie „Profile”.",
+    "sourceHash": "300cc6041fda9bfb73c6812e3f3b2197f33e6c9caa2a07e47450f0262cb0f06f",
+    "state": "machine-cross-checked"
+  },
+  "profiles.management.offline": {
+    "text": "Panel zachowuje aktywny profil i kopię do przywracania, gdy Home Assistant jest offline.",
+    "sourceHash": "d287baa4b7dbf6a9cb3c516d5439f34354bf64a19a48151cf6f4b3c81a708dab",
+    "state": "machine-cross-checked"
+  },
   "profiles.maturity.draft": {
    "text": "wersja robocza",
    "sourceHash": "7743ce348d9284d677a185f33295b92266cc435a5b5f775029b300066d26693a",

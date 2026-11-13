@@ -164,12 +164,6 @@ for (const browserName of BROWSERS) {
           assert.ok(!errors.some((line) => /\((b|d) /.test(line)), `${view.name}: panel sizes must not block on overflow or wrapping\n${errors.join('\n')}`);
         }
       }
-      // Profiles must run the production CodeMirror editor, never the plain-textarea fallback.
-      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-      const page = await context.newPage();
-      await page.route('**/profile-editor/codemirror.js', (route) => route.abort());
-      await assert.rejects(measureCell(page, origin, profiles, VIEWS.find((item) => item.name === 'direct-desktop'), 'dark', 'en'), /fell back from CodeMirror/);
-      await context.close();
     } finally {
       await browser.close();
     }

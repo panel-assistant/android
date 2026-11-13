@@ -364,26 +364,4 @@ class AssetSyntaxTest {
         }
     }
 
-    @Test fun wrongDeviceProfileCannotEnterActivationFlow() {
-        val dir = assetsDir
-        assumeTrue("assets dir not found (skipping)", dir != null)
-        Node.assumeAvailable()
-        val script = """
-            ${ProfilesAssetHarness.SCRIPT}
-            (async () => {
-              const summary={ref:{id:'wrong.device',revision:'a'.repeat(64)},matches_this_device:false,compatible:true,active:false,origin:'imported'};
-              const rig = await loadProfiles([summary]);
-              const button = rig.node('profile-activate');
-              assert.equal(button.disabled, true, 'wrong-device activation is disabled after loading YAML');
-              // Invoke the registered handler too: programmatic dispatch must not open approval.
-              button.dispatch('click');
-              await flush();
-              assert.equal(rig.node('profile-modal').hidden, true, 'wrong-device activation opened confirmation');
-              assert.match(rig.node('profile-status').textContent, /does not match this device/);
-              assert.equal(rig.requests.filter(request => request.op === 'profiles.select').length, 0);
-            })().catch(error => { console.error(error); process.exitCode = 1; });
-        """.trimIndent()
-        val (code, out) = Node.run("-e", script, File(dir, "profiles.js").absolutePath)
-        assertEquals("Wrong-device profile reached activation flow:\n$out", 0, code)
-    }
 }

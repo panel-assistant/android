@@ -15,6 +15,25 @@ import java.io.File
 
 class PageRoutesHttpTest {
 
+    @Test fun `profiles page directs central management and exposes status without local authoring`() {
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.enablePages()
+            testApplication {
+                application { fixture.mount(this) }
+                val response = client.get("/profiles?lang=en") {
+                    header(HttpHeaders.Cookie, "wiz_escape=1")
+                }
+                assertEquals(HttpStatusCode.OK, response.status)
+                val html = response.bodyAsText()
+                assertTrue(html.contains("Manage profiles in Panel Assistant: choose All panels, then Profiles."))
+                assertTrue(html.contains("id=\"profile-runtime\""))
+                assertTrue(html.contains("src=\"assets/profiles.js\""))
+                assertFalse(Regex("""id="(?:profile-(?:editor|new|edit|fork|import|activate|rollback|delete)|savebtn)"""").containsMatchIn(html))
+                assertFalse(html.contains("codemirror.js"))
+            }
+        }
+    }
+
     @Test fun `missing browser pages show Pickles beneath production admission and retain machine errors`() {
         PaneldServerHttpFixture().use { fixture ->
             fixture.enablePages()
@@ -167,7 +186,7 @@ class PageRoutesHttpTest {
                 application { fixture.server.mount(this) }
                 for ((path, marker) in listOf(
                     "setup" to "id=\"wiz-step\"",
-                    "profiles" to "id=\"profile-editor\"",
+                    "profiles" to "id=\"profile-runtime\"",
                     "entities" to "entities.disabled.title",
                     "logs" to "id=\"lg-out\"",
                 )) {
