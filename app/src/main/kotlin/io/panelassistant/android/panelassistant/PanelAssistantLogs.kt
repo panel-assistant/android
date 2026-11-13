@@ -38,6 +38,9 @@ internal class PanelAssistantLogs(
     private var pending: Pending? = null
     private var generation: Any? = null
     private var subscriptions = emptyList<AutoCloseable>()
+    /** The live session's grant and its identity; [regrant] changes only the session it was leased for. */
+    private var grant = emptyMap<String, Int>()
+    private var lease: Any? = null
     val wake = Channel<Unit>(Channel.CONFLATED)
 
     init { require(capacity > 0) }
@@ -66,6 +69,8 @@ internal class PanelAssistantLogs(
         disconnect()
         stopCaptures()
         connected = true
+        lease = Any()
+        this.grant = grant
         reliable = stream != null && stream == spool.stream && spool.healthy
         if (reliable) {
             if (spool.policy(grant)) subscribe(grant)
@@ -88,7 +93,56 @@ internal class PanelAssistantLogs(
         wake.trySend(Unit)
     }
 
+    /** The live session's identity for [regrant]; null while none is open. */
+    @Synchronized fun lease(): Any? = lease
+
+    /**
+     * Replace the live grant of the session [leased] in place (protocol section 25.3), with no reconnect: equal
+     * sources change nothing, and the batch in flight stays this session's, so its answer is still taken. A
+     * reliable spool keeps that batch as sent and prunes only queued records. False when that session has ended
+     * or the spool could not record the new floors; the grant is then unchanged, so a repeat tries again.
+     */
+    @Synchronized fun regrant(leased: Any?, grant: Map<String, Int>): Boolean {
+        if (leased == null || leased !== lease) return false
+        if (grant == this.grant) return true
+        if (reliable) {
+            if (!spool.narrow(grant)) {
+                stopCaptures()
+                return false
+            }
+            resubscribe(grant)
+        } else if (grant.isEmpty()) {
+            stopCaptures()
+            queue.clear()
+            bytes = 0
+            dropped = 0
+        } else {
+            // A replacement policy cannot send records admitted by a broader previous grant.
+            val retained = queue.filter { it.priority >= (grant[it.source] ?: Int.MAX_VALUE) }
+            queue.clear()
+            queue.addAll(retained)
+            bytes = retained.sumOf { it.bytes }
+            resubscribe(grant)
+        }
+        this.grant = grant
+        wake.trySend(Unit)
+        return true
+    }
+
+    /** Subscribe the new floors before closing the old, so a capture both grants keep never idles out and restarts. */
+    private fun resubscribe(grant: Map<String, Int>) {
+        val previous = subscriptions
+        val current = Any()
+        generation = current.takeIf { grant.isNotEmpty() }
+        subscriptions = grant.mapNotNull { (source, minimum) ->
+            captures[source]?.subscribeRecords { record -> enqueue(current, source, minimum, record) }
+        }
+        previous.forEach { it.close() }
+    }
+
     @Synchronized fun disconnect() {
+        lease = null
+        grant = emptyMap()
         connected = false
         if (!durableCapture) stopCaptures()
         if (!reliable) pending?.let { drop(it.records) }

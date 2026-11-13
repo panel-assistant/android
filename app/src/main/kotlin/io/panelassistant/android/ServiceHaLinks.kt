@@ -137,6 +137,7 @@ internal class ServiceHaLinks(
             voiceStream = voiceStream,
             logs = panelAssistantLogs,
             notifications = PanelNotificationRuntime,
+            sharedSettings = io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.of(config),
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },
             onConnection = { session, accepted ->
                 val route = session.route

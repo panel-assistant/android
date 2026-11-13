@@ -209,6 +209,9 @@ internal fun Config.forgetHaRoutes(editor: SharedPreferences.Editor) {
     editor.remove(HaConnectionRoutes.RECORD_KEY)
     // A new binding reopens the REST routes until its Panel Assistant grants both UI families (section 20.8).
     editor.remove(Config.UI_ROUTES_CLOSED_PREF)
+    // A shared-settings revision belongs to the Home Assistant that sent it (section 25.1).
+    editor.remove(io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.ID_PREF)
+    editor.remove(io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.REVISION_PREF)
     editor.putLong(HaConnectionRoutes.EPOCH_KEY, haRouteEpoch() + 1)
 }
 

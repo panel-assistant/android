@@ -54,6 +54,19 @@ internal class PanelLogSpool(private val directory: File? = null) {
         return commit(next, removed)
     }
 
+    /**
+     * A live change of floors in the session (protocol section 25.3), unlike [policy]'s replacement at hello:
+     * the selected batch stays exactly as sent, so its acknowledgement still clears it and nothing it holds is
+     * selected again under a new sequence. Queued records below the new floors are removed.
+     */
+    fun narrow(sources: Map<String, Int>): Boolean {
+        val selected = pendingIds().toSet()
+        val removed = entries.filter {
+            it.id !in selected && it.record.getInt("priority") < (sources[it.record.getString("source")] ?: Int.MAX_VALUE)
+        }.map { it.id }
+        return commit(copyMeta().put("grant", JSONObject(sources)), removed)
+    }
+
     fun disconnected() { entries.forEach { it.live = false }; backfillAt = 0L }
 
     fun append(record: JSONObject, live: Boolean): Boolean {

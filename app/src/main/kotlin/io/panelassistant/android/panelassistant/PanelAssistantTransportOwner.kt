@@ -204,6 +204,8 @@ internal class PanelAssistantTransportOwner(
     private val onTransportFailure: (io.panelassistant.android.HaConnectionRoute) -> Unit = {},
     private val logs: PanelAssistantLogs? = null,
     private val notifications: PanelNotificationSink? = null,
+    /** Where the applied shared-settings revision is kept; null serves no `shared_settings.apply` and makes no offer. */
+    private val sharedSettings: PanelAssistantSharedSettingsStore? = null,
 ) : AutoCloseable {
     private val lock = Any()
     private val generation = AtomicLong()
@@ -557,9 +559,11 @@ internal class PanelAssistantTransportOwner(
             emptyList()
         }
         val logOffer = logs?.hello()
+        val sharedSettingsOffer = sharedSettings?.let(PanelAssistantSharedSettings::offer)
         var helloId = HELLO_ID
         fun hello() = PanelAssistantTransportProtocol.hello(
             helloId, identity, offered, described, unsupported, currentAddresses, voiceStreamClientId, logOffer,
+            sharedSettingsOffer,
         )
         connection.send(hello())
         val deadline = monotonicMillis() + helloTimeoutMs
@@ -610,7 +614,7 @@ internal class PanelAssistantTransportOwner(
             PanelAssistantTransportProtocol.CAPABILITY_MANAGEMENT in session.capabilities
         // Parented on the owner, not this session scope: a snapshot build that cannot be interrupted must
         // never hold the session's teardown, and with it the reconnect, until it finishes.
-        }?.let { PanelAssistantManagementRequests(scope, it, session, monotonicMillis) }
+        }?.let { PanelAssistantManagementRequests(scope, it, session, monotonicMillis, sharedSettings = sharedSettings, logs = logs) }
         val notifying = notifications?.takeIf {
             PanelAssistantTransportProtocol.CAPABILITY_NOTIFICATIONS in session.capabilities
         }?.let { PanelAssistantNotifications(this, it, session, credential, monotonicMillis) }
