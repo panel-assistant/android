@@ -122,6 +122,13 @@ internal class PanelAssistantManagementRequests(
 ) {
     /** The log grant this session opened; a late request never changes a later session's grant. */
     private val logLease = logs?.lease()
+    /**
+     * Shared-settings applies in the order the session received them (section 25.3): each takes a ticket when
+     * received, and one whose worker runs after a later ticket's answers `superseded` and changes nothing, so
+     * concurrent workers can never leave the panel on an older revision than Panel Assistant recorded.
+     */
+    private var sharedSettingsReceived = 0L
+    private var sharedSettingsRan = 0L
     val wake = Channel<Unit>(Channel.CONFLATED)
     private val job = SupervisorJob(parent.coroutineContext[Job])
     private val scope = CoroutineScope(parent.coroutineContext + job)
@@ -169,9 +176,14 @@ internal class PanelAssistantManagementRequests(
             }
             answers[event.commandId] = null
         }
+        val ticket = if (event.op == PanelAssistantTransportProtocol.MANAGE_SHARED_SETTINGS_APPLY) {
+            synchronized(lock) { ++sharedSettingsReceived }
+        } else {
+            0L
+        }
         scope.launch {
             val answer = try {
-                run(event, receivedAt)
+                run(event, receivedAt, ticket)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -285,7 +297,7 @@ internal class PanelAssistantManagementRequests(
         })
     }
 
-    private suspend fun run(event: PanelAssistantSessionEvent.Manage, receivedAt: Long): Answer {
+    private suspend fun run(event: PanelAssistantSessionEvent.Manage, receivedAt: Long, ticket: Long = 0L): Answer {
         fun refused(code: String) = Answer(event.commandId, PanelAssistantTransportProtocol.OUTCOME_REFUSED, code, null)
         val deadline = event.deadlineMs ?: return refused(PanelAssistantCommandProcessor.CODE_INVALID_VALUE)
         if (monotonicMillis() - receivedAt > deadline) return refused(PanelAssistantCommandProcessor.CODE_EXPIRED)
@@ -325,8 +337,13 @@ internal class PanelAssistantManagementRequests(
                 val store = sharedSettings ?: return refused(PanelAssistantCommandProcessor.CODE_UNKNOWN_COMMAND)
                 val logsGranted = logs != null && PanelAssistantTransportProtocol.CAPABILITY_LOGS in session.capabilities
                 val reply = synchronized(store) {
-                    PanelAssistantSharedSettings.apply(event.args ?: JSONObject(), store, logsGranted) { sources ->
-                        !closed && logs?.regrant(logLease, sources) == true
+                    if (ticket < sharedSettingsRan) {
+                        PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_SUPERSEDED, null, null)
+                    } else {
+                        sharedSettingsRan = ticket
+                        PanelAssistantSharedSettings.apply(event.args ?: JSONObject(), store, logsGranted) { sources ->
+                            !closed && logs?.regrant(logLease, sources) == true
+                        }
                     }
                 }
                 Answer(event.commandId, reply.outcome, reply.code, reply.result)
