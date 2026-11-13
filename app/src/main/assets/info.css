@@ -425,8 +425,9 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
    button moves below it intact instead of wrapping inside itself. */
 .frow.frow-action{flex-wrap:wrap}
 .frow.frow-action .flabel{flex:1 1 10em}
-.frow.frow-action .fctl{max-width:100%;margin-left:auto}
-.frow.frow-action .fctl>.pbtn{white-space:nowrap}
+.frow.frow-action .fctl{max-width:100%;margin-left:auto;flex-wrap:wrap}
+/* A button in any row keeps its text on one line; the control beside it yields the width instead. */
+.frow .fctl>.pbtn{white-space:nowrap}
 .frow.dependency-disabled{opacity:.48}
 /* Keep native dropdowns aligned with the text fields beside them.  WebView's native select
    metrics are otherwise shorter than equivalent inputs even when padding and font match. */
