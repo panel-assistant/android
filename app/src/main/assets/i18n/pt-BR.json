@@ -3989,39 +3989,39 @@
       "state": "machine-cross-checked"
     },
     "dashboard.notification.close": {
-      "text": "Close",
+      "text": "Fechar",
       "sourceHash": "7d9eb7acb13e24625c404401d8e88b2350e32162455885f18276cf802f7701ed",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.notification.dismiss": {
-      "text": "Dismiss",
+      "text": "Dispensar",
       "sourceHash": "48845bff334a50a59aaecf499f28a7a24c3b4b891b8b18a9f1169ad8e8a6b261",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.notification.empty": {
-      "text": "No notifications",
+      "text": "Nenhuma notificação",
       "sourceHash": "cbce2040cca5abeaaebd74253d23b90e1c8bab6f304468d9e6bc6fbde3764c79",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.notification.expired": {
-      "text": "The notification has expired or was cleared.",
+      "text": "A notificação expirou ou foi removida.",
       "sourceHash": "6fe6f709847c9635edbb344ef5307dbe7dbed7adc1a9bff112a94ff40cf12d54",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.notification.reminder": {
-      "text": "Notification",
+      "text": "Notificação",
       "sourceHash": "7d31b83313991d4c969b95ff28385ff891514dbe7a93c93c5db8145ad031420f",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.notification.surface": {
-      "text": "Panel notifications",
+      "text": "Notificações do painel",
       "sourceHash": "71012433a9dddd5d0de1b9e511cf005b3782b1641a7c82a6303c7e015992b2f7",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.notification.view": {
-      "text": "View notifications",
+      "text": "Ver notificações",
       "sourceHash": "f19cdfc25690f015cf404f30286b3515c1688c5d12e9d516334259053a1ddd86",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.open_in_ha.title": {
       "text": "Abrir Home Assistant (página do dispositivo deste painel, quando conhecida)",
@@ -11094,19 +11094,19 @@
       "state": "machine-cross-checked"
     },
     "settings.notifications_enabled.help": {
-      "text": "Show brief alerts for notifications marked important. Routine messages stay in Home Assistant's Notifications list. No screen wake, sounds or LEDs. Changing this reloads the dashboard.",
+      "text": "Exibe brevemente notificações importantes. As demais ficam na lista de notificações do Home Assistant. Sem ativar a tela, sons ou LEDs. Esta alteração recarrega o painel.",
       "sourceHash": "5e05b7b3dd431070c4b188f64932eef33367829b73f020966b7f32fa50bacd63",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.notifications_enabled.label": {
-      "text": "Panel notifications",
+      "text": "Notificações do painel",
       "sourceHash": "71012433a9dddd5d0de1b9e511cf005b3782b1641a7c82a6303c7e015992b2f7",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.notifications_enabled.summary": {
-      "text": "Show important notifications over the dashboard.",
+      "text": "Mostrar notificações importantes sobre o painel.",
       "sourceHash": "f1e4e595581ea0eaad9f3f1c7c46781f590b2da5f9a6c3e00cc8d04e152a95af",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.panel_id.help": {
       "text": "Identificador estável usado em IDs de entidades (minúsculas, dígitos, sublinhados; máximo de 63 caracteres).",

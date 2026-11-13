@@ -16,8 +16,6 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
     TranslationState.MACHINE_DRAFT -> locale in AppLocale.EARLY_ACCESS_LOCALES
     TranslationState.ENGLISH_FALLBACK ->
         (locale to key) in APPROVED_PROFILES_ENGLISH_FALLBACKS ||
-            // The first notification preview has explicit English fallback records pending translation review.
-            key.startsWith("dashboard.notification.") || key.startsWith("settings.notifications_enabled.") ||
             EarlyAccessReviewHold.holds(locale, key, translated)
 }
 
