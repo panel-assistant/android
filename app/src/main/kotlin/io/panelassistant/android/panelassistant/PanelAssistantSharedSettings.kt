@@ -46,7 +46,7 @@ internal object PanelAssistantSharedSettings {
     /**
      * Run `shared_settings.apply` (section 25.3). Everything is validated before anything changes; a key under
      * `settings` this build does not know is ignored. [regrant] replaces the session's live log grant and is
-     * asked only when the session holds `logs`; false means the session ended.
+     * asked only when the session holds `logs`; false means the session ended or the grant could not be recorded.
      */
     fun apply(
         args: JSONObject,
@@ -79,8 +79,10 @@ internal object PanelAssistantSharedSettings {
         val failed = PanelAssistantManageReply(
             PanelAssistantTransportProtocol.OUTCOME_FAILED, PanelAssistantCommandProcessor.CODE_FAILED, null,
         )
-        if (!store.record(applied)) return failed
+        // The settings first, the record after: a revision is recorded only once it took effect, so a failed
+        // attempt is tried again by a repeat or the next hello rather than skipped as already applied.
         if (logs != null && logsGranted && !regrant(logs)) return failed
+        if (!store.record(applied)) return failed
         return answer
     }
 }

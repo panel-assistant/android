@@ -99,14 +99,18 @@ internal class PanelAssistantLogs(
     /**
      * Replace the live grant of the session [leased] in place (protocol section 25.3), with no reconnect: equal
      * sources change nothing, and the batch in flight stays this session's, so its answer is still taken. A
-     * reliable spool applies the floors as a narrowed hello grant would. False when that session has ended.
+     * reliable spool keeps that batch as sent and prunes only queued records. False when that session has ended
+     * or the spool could not record the new floors; the grant is then unchanged, so a repeat tries again.
      */
     @Synchronized fun regrant(leased: Any?, grant: Map<String, Int>): Boolean {
         if (leased == null || leased !== lease) return false
         if (grant == this.grant) return true
-        this.grant = grant
         if (reliable) {
-            if (spool.policy(grant)) resubscribe(grant) else stopCaptures()
+            if (!spool.narrow(grant)) {
+                stopCaptures()
+                return false
+            }
+            resubscribe(grant)
         } else if (grant.isEmpty()) {
             stopCaptures()
             queue.clear()
@@ -120,6 +124,7 @@ internal class PanelAssistantLogs(
             bytes = retained.sumOf { it.bytes }
             resubscribe(grant)
         }
+        this.grant = grant
         wake.trySend(Unit)
         return true
     }

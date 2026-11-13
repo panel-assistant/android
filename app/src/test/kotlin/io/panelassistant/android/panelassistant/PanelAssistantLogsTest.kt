@@ -393,6 +393,48 @@ class PanelAssistantLogsTest {
         } finally { fixture.close() }
     }
 
+    @Test fun sharedSettingsNarrowingAReliableBatchInFlightKeepsItsAcknowledgement() = runTest {
+        val connection = Connection(JSONObject().put("app", 5), reliable = true)
+        val config = io.panelassistant.android.Config(io.panelassistant.android.fakePreferences().instance)
+        val fixture = Fixture(this, connection, sharedSettings = config)
+        try {
+            fixture.start()
+            fixture.emit(line("W", "removed warning"), line("E", "retained error"), line("W", "queued warning"))
+            val first = connection.reports.single()
+            connection.apply("s1", applyArgs("rev-new", 2, JSONObject().put("app", 6)))
+            runCurrent()
+            assertEquals("applied", connection.answers.single().getString("outcome"))
+            // The batch sent before the change is acknowledged as sent; nothing in it is selected again.
+            connection.ack(first)
+            runCurrent()
+            advanceTimeBy(1_001)
+            runCurrent()
+            val again = connection.reports.drop(1).flatMap { it.messages() }
+            assertTrue("acknowledged records sent again: $again", first.messages().none { it in again })
+            assertTrue("a queued record below the new floor was sent: $again", "queued warning" !in again)
+        } finally { fixture.close() }
+    }
+
+    @Test fun sharedSettingsAnswerFailedWhenTheSpoolCannotRecordTheNewFloors() = runTest {
+        val directory = java.nio.file.Files.createTempDirectory("shared-settings-spool").toFile()
+        val preserved = java.io.File(directory.parentFile, directory.name + "-preserved")
+        val connection = Connection(JSONObject().put("app", 5), reliable = true)
+        val config = io.panelassistant.android.Config(io.panelassistant.android.fakePreferences().instance)
+        val fixture = Fixture(this, connection, sharedSettings = config, spoolDirectory = directory)
+        try {
+            fixture.start()
+            assertTrue(directory.renameTo(preserved))
+            directory.writeText("storage unavailable")
+            connection.apply("s1", applyArgs("rev-new", 2, JSONObject().put("app", 6)))
+            runCurrent()
+            // A repeat of the same revision is tried again, not answered from a record of a change that never took.
+            connection.apply("s2", applyArgs("rev-new", 2, JSONObject().put("app", 6)))
+            runCurrent()
+            assertEquals(listOf("failed", "failed"), connection.answers.map { it.getString("outcome") })
+            assertEquals(null, PanelAssistantSharedSettingsStore.of(config).applied())
+        } finally { fixture.close(); directory.delete(); preserved.deleteRecursively() }
+    }
+
     @Test fun sharedSettingsWithTheLiveSourcesRestartNothingAndDropNothing() = runTest {
         val connection = Connection(sources = JSONObject().put("app", 5))
         val config = io.panelassistant.android.Config(io.panelassistant.android.fakePreferences().instance)
