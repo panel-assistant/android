@@ -352,6 +352,12 @@ internal class PaneldServerHttpFixture(
     )
 
     /** Real page rendering with deterministic identity, renderer discovery and bundled catalogues. */
+    /** The device profile's reference links the pages show; read on every render. */
+    var profileLinks: List<io.panelassistant.android.device.profile.ProfileLink> = emptyList()
+
+    /** The camera every later render sees; the page enablers reset it to an absent camera, so call this after them. */
+    fun useCamera(surface: io.panelassistant.android.camera.CameraSurface) = server.field("camera", surface)
+
     fun enablePages() {
         config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Contract <panel>")
         config.setRaw(requireNotNull(SettingsRegistry.spec("manufacturer")), "Contract manufacturer")
@@ -371,10 +377,11 @@ internal class PaneldServerHttpFixture(
             when (method.name) {
                 "getRecommendedWebView" -> null
                 "getAppCanSu" -> false
-                "getProfileLinks" -> emptyList<Any>()
+                "getProfileLinks" -> profileLinks
                 "getHasRecents" -> false
                 "getId" -> "generic"
                 "getSocClass" -> "unknown"
+                "getManufacturer", "getModel" -> null
                 else -> error("Unexpected page profile read: ${method.name}")
             }
         } as io.panelassistant.android.device.DeviceProfile
@@ -397,6 +404,8 @@ internal class PaneldServerHttpFixture(
     fun enableConfigurePage(proximity: Boolean = false, root: Boolean = false) {
         config.markPanelAssistantConnected()
         config.setDashboardPackage(io.panelassistant.android.control.SystemController.BUILTIN_DASHBOARD)
+        server.field("pendingLiveSettings", { emptyMap<String, String>() })
+        server.field("stalledLiveSettings", { emptySet<String>() })
         val sensor = PaneldServer::class.java.getDeclaredField("sensors").run {
             isAccessible = true
             get(server)

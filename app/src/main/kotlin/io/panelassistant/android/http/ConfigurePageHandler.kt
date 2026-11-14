@@ -25,6 +25,7 @@ internal class ConfigurePageHandler(
         configureBody(
             strings, sensors.hasProximity(), configureSetupBanners(strings),
             if (embedded) null else LocalAdminEndpoint.externalUrl(localIpv4(), localIpv6(), config.httpPort),
+            embedded = embedded,
         )
 
     private fun configureSetupBanners(strings: AppStrings): String {

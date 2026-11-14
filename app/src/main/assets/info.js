@@ -717,6 +717,11 @@ function localizedInfoArgs(){var locale=window.HaI18n&&typeof window.HaI18n.loca
 (function(){
  if(document.body.getAttribute('data-hydrate')!=='1'&&document.body.getAttribute('data-hydrate')!=='cold')return;
  function apply(d){
+  // The sidebar's shell carries no panel state: its security mode, camera card and profile note arrive here,
+  // ahead of the controls and screenshot below that read the mode. A LAN page has none of these placeholders.
+  if(d.hardened===true&&!document.body.hasAttribute('data-hardened'))document.body.setAttribute('data-hardened','1');
+  var pn=document.getElementById('profnote');if(pn&&typeof d.profileNote==='string')pn.innerHTML=d.profileNote;
+  var cam=document.getElementById('camzone');if(cam&&typeof d.camera==='string'){cam.insertAdjacentHTML('afterend',d.camera);cam.remove();cameraCard('camtbl','camhdr');}
   var bz=document.getElementById('bannerzone');if(bz&&typeof d.banners==='string')bz.innerHTML=d.banners;
   Object.keys(d.cards||{}).forEach(function(id){var el=document.getElementById(id);if(!el)return;
    var card=el.closest('.card');

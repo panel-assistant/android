@@ -210,6 +210,8 @@ internal class ConfigValueProjection(
         hints: Map<String, String>,
         manufacturer: String?,
         model: String?,
+        /** The panel's own page address; the camera help names its stream at this host, wherever the page is shown. */
+        panelUrl: String? = null,
     ): String {
         fun s(v: String) = Json.str(v)
         val displaySizingAvailable = caps.canSetDisplay
@@ -245,6 +247,7 @@ internal class ConfigValueProjection(
             val autoSleepActivityHidden = spec.key == "auto_sleep_activity" && !config.autoSleep
             val available = spec.availableWhen(caps) && !autoSleepActivityHidden
             val displaySizing = spec.key == "dashboard_zoom" && displaySizingAvailable
+            val cameraPanelUrl = panelUrl?.takeIf { spec.key == "camera_enabled" }?.let { "\"panelUrl\":${s(it)}," }.orEmpty()
             val pickerJson = spec.picker?.let { s(it) } ?: nullJson
             val minJson = spec.min?.toString() ?: nullJson
             val maxJson = spec.max?.toString() ?: nullJson
@@ -280,6 +283,7 @@ internal class ConfigValueProjection(
                 "\"readOnly\":${spec.readOnly}," +
                 "\"available\":$available," +
                 "\"displaySizingAvailable\":$displaySizing," +
+                cameraPanelUrl +
                 "\"options\":[$opts]," +
                 "\"optionLabels\":[$optionLabels]," +
                 "\"picker\":$pickerJson," +

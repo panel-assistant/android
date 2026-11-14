@@ -80,9 +80,21 @@
     return !cfg.descriptions && f.shortDescriptionUsefulInPopover === true && !!String(f.summary || "").trim();
   }
   function helpAvailable(f) { return hasLongHelp(f) || includeHiddenSummary(f); }
+  // The LAN page names the app's version in its markup; the sidebar's page does not, so it reads it from the
+  // panel's health line (`ha-paneld <version> …`) over the panel connection.
+  var tools = document.getElementById("cfg-tools");
+  var appVersion = tools && tools.getAttribute("data-app-version") || "";
+  if (!appVersion && cfg.EMBEDDED && window.PaneldTransport) {
+    try {
+      window.PaneldTransport.request("health").then(function (reply) {
+        var line = reply && reply.outcome === "applied" && typeof reply.result === "string" ? reply.result : "";
+        var named = line.match(/^ha-paneld (\S+)/);
+        if (named) appVersion = named[1];
+      }, function () {});
+    } catch (_) {}
+  }
   function helpWebsiteUrl(f) {
-    var tools = document.getElementById("cfg-tools");
-    var version = tools && tools.getAttribute("data-app-version") || "";
+    var version = appVersion;
     var locale = window.HaI18n && typeof window.HaI18n.locale === "string" ? window.HaI18n.locale : (document.documentElement.lang || "en");
     return "https://panel-assistant.io/go/settings?v=" + encodeURIComponent(version) +
       "&lang=" + encodeURIComponent(locale) + "&section=" + encodeURIComponent(f.key);
@@ -183,8 +195,9 @@
     }
     if (f.key === "camera_enabled") {
       // The page is panel-rendered even in Home Assistant's sidebar, whose document host is HA.
-      // Keep the panel's endpoint in that rendering context rather than borrowing the iframe's host.
-      var panelUrl = helpPop && helpPop.getAttribute("data-panel-url");
+      // Keep the panel's endpoint rather than borrowing the iframe's host: the LAN page names it in its
+      // markup, and the sidebar's page, which does not, gets it with the settings schema over the panel connection.
+      var panelUrl = (helpPop && helpPop.getAttribute("data-panel-url")) || f.panelUrl;
       var host = "";
       try { if (panelUrl) host = new URL(panelUrl).hostname; } catch (_) {}
       if (!host && !cfg.EMBEDDED) host = location.hostname;

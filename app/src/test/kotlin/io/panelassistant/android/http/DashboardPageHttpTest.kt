@@ -149,6 +149,31 @@ class DashboardPageHttpTest {
         }
     }
 
+    @Test fun `the sidebar's configure page gets the camera help's panel address over the panel connection`() {
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.enablePages()
+            fixture.enableConfigurePage()
+            testApplication {
+                application { fixture.mount(this) }
+                startApplication()
+                val panelUrl = { html: String -> requireNotNull(Regex("id=\"cfg-help\" class=\"cfg-help\" data-panel-url=\"([^\"]*)\"").find(html)) { html }.groupValues[1] }
+                val lan = panelUrl(client.get("/configure?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }.bodyAsText())
+                assertTrue("the LAN Configure page names the panel's address", lan.isNotEmpty())
+                assertEquals("", panelUrl(relayedPage(fixture, "configure")))
+                val answer = java.util.concurrent.LinkedBlockingQueue<io.panelassistant.android.ManageReply>()
+                fixture.door.manage(
+                    java.util.UUID.randomUUID().toString(), "config.schema", org.json.JSONObject(),
+                    io.panelassistant.android.CommandOrigin.user("0123456789abcdef0123456789abcdef").withConnection("relay-1"),
+                ) { answer.put(it) }
+                val reply = requireNotNull(answer.poll(20, java.util.concurrent.TimeUnit.SECONDS))
+                assertEquals(reply.toString(), "applied", reply.outcome)
+                val schema = reply.result as? org.json.JSONArray ?: org.json.JSONArray(reply.result.toString())
+                val camera = (0 until schema.length()).map(schema::getJSONObject).single { it.getString("key") == "camera_enabled" }
+                assertEquals("the camera help's address arrives with the relayed settings schema", lan, camera.optString("panelUrl"))
+            }
+        }
+    }
+
     @Test fun `a panel without root offers the screenshot only where the accessibility capture serves`() {
         PaneldServerHttpFixture().use { fixture ->
             fixture.enablePages()
