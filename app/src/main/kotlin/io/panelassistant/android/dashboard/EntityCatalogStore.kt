@@ -683,6 +683,11 @@ class EntityCatalogStore internal constructor(
         arrayOf(instance, path),
     ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else "{}" }
 
+    /** Committed source and complete STATIC membership from one bounded database result row. */
+    internal fun evidenceJson(instance: String, path: String): String = readableDatabase.rawQuery(
+        EntityCatalogEvidence.SQL, EntityCatalogEvidence.selectionArgs(instance, path),
+    ).use { cursor -> EntityCatalogEvidence.consume(cursor, instance, path) }
+
     fun entitiesJson(
         instance: String,
         path: String,
