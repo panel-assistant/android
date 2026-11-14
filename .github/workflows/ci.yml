@@ -116,6 +116,9 @@ jobs:
     timeout-minutes: 10
     strategy:
       fail-fast: false
+      # Two Gradle builds at a time: three at once beside the browser tests used all 20 GiB of the runner and
+      # every leg passed ten minutes; two at once peaked at 15.8 GiB.
+      max-parallel: 2
       matrix:
         include:
           - {name: unit tests 1/2, tasks: ":app:testDebugUnitTest -Phapaneld.testShard=1/2", apks: "no", fixtures: true}
