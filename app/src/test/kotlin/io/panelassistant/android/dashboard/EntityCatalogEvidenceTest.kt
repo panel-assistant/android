@@ -220,7 +220,6 @@ class EntityCatalogEvidenceTest {
         }
     }
     private fun query(db: Connection): ResultSet = db.prepareStatement(EntityCatalogEvidence.SQL).run {
-        closeOnCompletion()
         EntityCatalogEvidence.selectionArgs("instance", "home").forEachIndexed { index, value -> setString(index + 1, value) }
         executeQuery()
     }
