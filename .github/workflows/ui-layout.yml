@@ -34,8 +34,7 @@ defaults:
 # playwright-core version (a test in tools/test enforces it). Chromium is that image's build, passed to the
 # tests as CHROME.
 jobs:
-  # The rest of tools/test: behaviour tests and the layout gate's own negative controls, in four shards
-  # (three took 7.7 minutes each on the private CI's two-CPU jobs).
+  # The rest of tools/test: behaviour tests and the layout gate's own negative controls, in three shards.
   suite:
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !endsWith(github.actor, '[bot]') && !endsWith(github.triggering_actor, '[bot]') && vars.CI_RUNNER == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     container:
@@ -45,8 +44,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
-    name: suite · ${{ matrix.shard }}/4
+        shard: [1, 2, 3]
+    name: suite · ${{ matrix.shard }}/3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -71,7 +70,7 @@ jobs:
           # Tests that read app/build/test-fixtures need the JVM unit tests' output, so ci.yml runs them.
           tests=()
           for test in ./*.test.mjs; do grep -q 'test-fixtures' "$test" || tests+=("$test"); done
-          node --test --test-shard=${{ matrix.shard }}/4 "${tests[@]}"
+          node --test --test-shard=${{ matrix.shard }}/3 "${tests[@]}"
 
   # Each job runs a group of one browser's pages two at a time, each in its own process and fixture server.
   layout:
