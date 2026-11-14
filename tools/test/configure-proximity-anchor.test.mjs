@@ -90,8 +90,9 @@ async function open(engine, t, viewport, colorScheme, hash) {
 for (const engine of engines) for (const vp of viewports) for (const scheme of ['light', 'dark']) {
   (engine.available ? test : test.skip)(`${engine.name} ${vp.name} ${scheme}: /configure#cfg-proximity-learning flashes and shows the setup card`, async (t) => {
     const { p, errors } = await open(engine, t, vp, scheme, ID);
-    await p.waitForFunction((id) => document.getElementById(id)?.classList.contains('flash'), ID, { timeout: 5000 });
-    await p.waitForTimeout(1500); // settle: the jump repeats for 1400 ms after each render
+    // Read the recorded animation after it ends: a busy runner may return from page load
+    // after the class has already gone. The jump's 1400 ms settle window has also ended.
+    await p.waitForFunction(() => window.__flash.off, null, { timeout: 3000 });
     const box = await p.evaluate((id) => {
       const el = document.getElementById(id), r = el.getBoundingClientRect();
       const button = [...el.querySelectorAll('button')].find((b) => !b.hidden);
@@ -103,7 +104,6 @@ for (const engine of engines) for (const vp of viewports) for (const scheme of [
     assert.ok(box.left >= 0 && box.right <= vp.width && box.scrollW <= vp.width, `card must not overflow horizontally: ${JSON.stringify(box)}`);
     assert.equal(box.text, startText);
     assert.equal(box.disabled, false, 'a panel that needs calibration offers an enabled setup button');
-    await p.waitForFunction(() => window.__flash.off, null, { timeout: 3000 });
     const flash = await p.evaluate(() => window.__flash.off - window.__flash.on);
     assert.ok(flash >= 1500, `the card must flash for about 1.8 s, not ${Math.round(flash)} ms`);
     assert.deepEqual(errors, []);

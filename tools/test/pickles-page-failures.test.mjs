@@ -47,7 +47,7 @@ for (const [engine, type, launch] of [
   ['Chromium', chromium, { executablePath: process.env.CHROME || '/usr/bin/chromium', args: ['--no-sandbox'] }],
   ['WebKit', webkit, {}],
 ]) {
-  test(`production initial-load failures and 404 show Pickles safely at 480px in ${engine}`, async (t) => {
+  test(`production initial-load failures and 404 show safe recovery at 480px in ${engine}`, async (t) => {
     let maxActionBottom = 0;
     const browser = await type.launch(launch);
     try {
@@ -60,6 +60,32 @@ for (const [engine, type, launch] of [
           await page.addInitScript(() => { const timeout = window.setTimeout; window.setTimeout = (fn, ms, ...args) => timeout(fn, ms === 3000 ? 0 : ms, ...args); });
           try {
             await page.goto(`${rig.url}?theme=${theme}`);
+            if (surface === 'profiles') {
+              // The local profile page keeps central-management guidance and reports unavailable
+              // recovery data inline; authoring and its former full-page error state are retired.
+              const status = page.locator('#profile-status');
+              await status.filter({ hasText: '<script>{x}</script> load unavailable' }).waitFor();
+              assert.equal(await status.locator('script,img').count(), 0);
+              assert.equal(await page.locator('main.pickles').count(), 0);
+              assert.equal(await page.locator('#profile-management').isVisible(), true);
+              assert.equal(await page.locator('#profile-runtime dd').count(), 0);
+              for (const action of ['auto', 'rollback', 'export']) {
+                assert.equal(await page.locator(`#profile-${action}`).isDisabled(), true);
+              }
+              assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 480), `${surface}/${locale}/${theme}`);
+              if (locale === 'en') {
+                rig.recover();
+                await page.reload();
+                await page.waitForFunction(() => document.querySelector('#profile-status').textContent === '');
+                assert.equal(await page.locator('#profile-runtime dd').count(), 3);
+                assert.equal(await page.locator('#profile-auto').isEnabled(), true);
+                assert.equal(await page.locator('#profile-rollback').isDisabled(), true);
+                assert.equal(await page.locator('#profile-export').isDisabled(), true);
+                assert.ok(rig.reads() >= 2, 'Reload retries the current profile page');
+              }
+              assert.deepEqual(errors, [], `${surface}/${locale}/${theme}`);
+              continue;
+            }
             await page.locator('main.pickles').waitFor();
             await page.locator('main.pickles img').evaluate(image => image.decode());
             const result = await page.evaluate(() => {
@@ -74,7 +100,7 @@ for (const [engine, type, launch] of [
             if (surface !== '404') {
               // The diagnostic names the failed read and its outcome code (a 503 is hardware_unavailable).
               assert.ok(result.diagnostic.includes(names[surface]), `${surface}: ${result.diagnostic}`);
-              assert.ok(result.diagnostic.includes(surface === 'profiles' ? '<script>{x}</script>' : 'hardware_unavailable'), `${surface}: ${result.diagnostic}`);
+              assert.ok(result.diagnostic.includes('hardware_unavailable'), `${surface}: ${result.diagnostic}`);
               assert.equal(await page.locator('main.pickles code').getAttribute('lang'), 'und');
               if (locale === 'en') {
                 rig.recover();
@@ -83,7 +109,6 @@ for (const [engine, type, launch] of [
                 if (surface === 'configure') await page.locator('#cfg-touch_sound').waitFor();
                 if (surface === 'dashboard') await page.locator('#infotbl').filter({ hasText: 'loaded' }).waitFor();
                 if (surface === 'api') await page.locator('#root details').waitFor();
-                if (surface === 'profiles') await page.locator('#profile-status').filter({ hasText: 'No profiles are available.' }).waitFor();
                 assert.equal(await page.locator('main.pickles').count(), 0, 'successful initial load retains page');
               }
             }
@@ -92,7 +117,7 @@ for (const [engine, type, launch] of [
         }
       }
     } finally { await browser.close(); }
-    t.diagnostic(`90 failure samples; maximum action bottom ${maxActionBottom}px`);
+    t.diagnostic(`90 failure samples (18 inline profile failures); maximum Pickles action bottom ${maxActionBottom}px`);
   });
 
   test(`usable stale Dashboard and optional Configure data survive failed reads in ${engine}`, async () => {
