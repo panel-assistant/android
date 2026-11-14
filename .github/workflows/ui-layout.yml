@@ -134,6 +134,7 @@ jobs:
     if: always()
     needs: [suite, layout]
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - name: Every layout and suite job passed
         run: |
@@ -141,10 +142,12 @@ jobs:
           test "${{ needs.suite.result }}" = success
           test "${{ needs.layout.result }}" = success
 
-  # Report-only layout stability; not part of the aggregate and not run on pushes to main.
+  # Report-only layout stability; not part of the aggregate and not run on pushes to main. A private CI
+  # rehearsal (CI_REHEARSAL) skips it too: nobody reads its report there, and it added 4.5 minutes.
   cls:
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && vars.CI_REHEARSAL != 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

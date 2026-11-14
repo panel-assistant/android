@@ -581,6 +581,32 @@ val unitTestGeneratedAssetExcludes = listOf("cdprelay-arm*", "hapaneld-helper-ar
 val unitTestForks = providers.gradleProperty("hapaneld.testForks").map { it.toInt() }
     .orElse((Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 6))
 
+// CI splits each JVM unit-test task across jobs so no job passes ten minutes: -Phapaneld.testShard=K/N
+// runs the test classes whose top-level class name hashes to K-1 modulo N, so the N shards together run
+// every class exactly once. Classes that write fixtures another job reads stay in shard 1, the job that
+// uploads them. Without the property every class runs, as before.
+val unitTestShard: Pair<Int, Int>? = providers.gradleProperty("hapaneld.testShard").orNull?.let { spec ->
+    val parts = spec.split('/').mapNotNull { it.trim().toIntOrNull() }
+    require(parts.size == 2 && parts[1] >= 1 && parts[0] in 1..parts[1]) {
+        "hapaneld.testShard must be K/N with 1 <= K <= N, not '$spec'"
+    }
+    parts[0] to parts[1]
+}
+val unitTestShardFirstClasses = setOf("io/panelassistant/android/http/PicklesPageFixtureTest")
+
+tasks.withType<Test>().matching { it.name.endsWith("UnitTest") }.configureEach {
+    val shard = unitTestShard ?: return@configureEach
+    val (index, count) = shard
+    val first = unitTestShardFirstClasses
+    inputs.property("testShard", "$index/$count")
+    exclude { element ->
+        if (element.isDirectory || !element.path.endsWith(".class")) return@exclude false
+        val topLevel = element.path.removeSuffix(".class").substringBefore('$')
+        val owner = if (topLevel in first) 0 else Math.floorMod(topLevel.hashCode(), count)
+        owner != index - 1
+    }
+}
+
 tasks.withType<Test>().configureEach {
     maxParallelForks = unitTestForks.get()
     // PicklesPageFixtureTest writes the localized pages the browser tests render. Declaring the
@@ -671,6 +697,8 @@ afterEvaluate {
         testClassesDirs = debugTests.get().testClassesDirs
         classpath = files(providerAndroidRuntimeJar) + debugTests.get().classpath
         useJUnit()
+        // A sharded run (hapaneld.testShard) runs these two classes once, in shard 1.
+        enabled = unitTestShard == null || unitTestShard.first == 1
         if (callerOnlySelection) {
             requestedTests.forEach { filter.includeTestsMatching(it) }
         } else {
