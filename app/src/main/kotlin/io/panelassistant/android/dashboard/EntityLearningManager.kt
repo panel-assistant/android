@@ -1242,6 +1242,19 @@ class EntityLearningManager(
     private fun encodeDynamicExpressions(expressions: List<EntityLearningProtocol.DynamicExpression>): String =
         JSONArray(expressions.take(MAX_DYNAMIC_EXPRESSIONS).map(EntityLearningProtocol.DynamicExpression::toJson)).toString()
 
+    /** Read only existing committed evidence; obtaining a receipt must never initialize or sync. */
+    internal fun evidenceJson(): String {
+        val generation = effectGeneration.get()
+        val state = currentEffectState()
+        val receipt = try {
+            store.evidenceJson(state.instanceKey, state.dashboardPath)
+        } catch (_: Exception) {
+            return EntityCatalogEvidence.unavailable("read_failed")
+        }
+        return if (generation == effectGeneration.get() && state == currentEffectState()) receipt
+        else EntityCatalogEvidence.unavailable("scope_changed")
+    }
+
     fun entitiesJson(
         query: String,
         filter: String,

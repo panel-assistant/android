@@ -43,6 +43,13 @@ internal class EntityRoutes(
                     ContentType.Application.Json,
                 )
             }
+            get("/dashboard/entities/evidence") {
+                if (!call.request.queryParameters.isEmpty()) {
+                    return@get call.respondText("query arguments are not accepted\n", status = HttpStatusCode.BadRequest)
+                }
+                val response = withContext(Dispatchers.IO) { entityLearning.evidenceJson() }
+                call.respondText(response, ContentType.Application.Json)
+            }
             get("/dashboard/entities/sync") { call.respondText(entityLearning.statusJson(), ContentType.Application.Json) }
             get("/dashboard/entities/issues") {
                 call.respondText(entityLearning.issuesJson(), ContentType.Application.Json)

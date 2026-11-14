@@ -40,11 +40,14 @@ class EntityCatalogStore internal constructor(
     private var restoredOpenPending = false
     private var retainedGuardJoinPending = false
     private var openedRetainedGuard: DatabaseRestoreRecord? = null
+    @Volatile
+    private var evidenceDatabase: SQLiteDatabase? = null
 
     internal fun isBusyRetryAbandoned(): Boolean = busyRetryAbandoned
 
     override fun close() {
         busyRetryAbandoned = true
+        evidenceDatabase = null
         super.close()
     }
     internal val databaseUsageCache = Cached(10_000L, databaseUsageNowMs) { measureUsage(this) }
@@ -216,7 +219,10 @@ class EntityCatalogStore internal constructor(
 
     override fun onOpen(db: SQLiteDatabase) {
         super.onOpen(db)
-        if (retainedGuardJoinPending || !restoredOpenPending) return
+        if (retainedGuardJoinPending || !restoredOpenPending) {
+            evidenceDatabase = db
+            return
+        }
         when (val receipt = DatabaseRestoreTransaction(databaseTarget).settleRestoredAfterOpen()) {
             DatabaseRestoreOpenedReceipt.Absent,
             DatabaseRestoreOpenedReceipt.OrdinaryConsumed -> Unit
@@ -225,6 +231,7 @@ class EntityCatalogStore internal constructor(
                 throw DatabaseRestoreHoldException("database restore receipt could not be consumed")
             }
         }
+        evidenceDatabase = db
     }
 
     fun markStatus(instance: String, path: String, status: String, error: String = ""): Unit =
@@ -682,6 +689,14 @@ class EntityCatalogStore internal constructor(
         "SELECT config_json FROM dashboard WHERE instance=? AND path=?",
         arrayOf(instance, path),
     ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else "{}" }
+
+    /** Committed source and complete STATIC membership from one bounded database result row. */
+    internal fun evidenceJson(instance: String, path: String): String {
+        val db = evidenceDatabase?.takeIf { it.isOpen }
+            ?: return EntityCatalogEvidence.unavailable("database_unopened")
+        return db.rawQuery(EntityCatalogEvidence.SQL, EntityCatalogEvidence.selectionArgs(instance, path))
+            .use { cursor -> EntityCatalogEvidence.consume(cursor, instance, path) }
+    }
 
     fun entitiesJson(
         instance: String,
