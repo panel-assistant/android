@@ -118,7 +118,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: unit tests, tasks: ":app:testDebugUnitTest", apks: "no", fixtures: true}
+          - {name: unit tests 1/2, tasks: ":app:testDebugUnitTest -Phapaneld.testShard=1/2", apks: "no", fixtures: true}
+          - {name: unit tests 2/2, tasks: ":app:testDebugUnitTest -Phapaneld.testShard=2/2", apks: "no"}
           - name: assemble APKs
             tasks: >-
               :app:assembleDebug :app:assembleDebugAndroidTest
