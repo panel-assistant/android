@@ -26,7 +26,7 @@ jobs:
   codeql:
     name: CodeQL · ${{ matrix.language }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 10
     permissions:
       actions: read
       contents: read

@@ -2,7 +2,7 @@
   "_comment": "Median wall-clock ceiling in seconds for recent successful push runs on main, per workflow (release.yml runs only on tags and has none). check_ci_budget.py fails when a workflow's median exceeds its ceiling. Set on 2026-11-10 at the ten-push medians, which predate the set-up step cuts; lower them once ten pushes carry those cuts. Raise a number only with a reason in the commit body; the point of the file is that slowdown is a decision, not drift.",
   "sample_size": 10,
   "budgets": {
-    "CI": 640,
+    "CI": 600,
     "Lint": 130,
     "UI layout": 270,
     "Security analysis": 380,

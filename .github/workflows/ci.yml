@@ -25,9 +25,9 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # The Android build runs on the project's self-hosted runner when one is online: a single ten-core
-  # job with a persistent Gradle home and a preinstalled toolchain finishes the whole Android surface
-  # sooner than four hosted splits. Everything else stays hosted. Pull requests, including Dependabot
+  # The Android build runs on the project's self-hosted runner when one is online: two jobs, the unit
+  # tests and the APKs, with a persistent Gradle home and a preinstalled toolchain. (One job doing both
+  # took 10 to 11 minutes on the private CI, over the ten-minute limit every CI job keeps.) Everything else stays hosted. Pull requests, including Dependabot
   # and forks, always use hosted runners so outside code never runs on the project machine.
   #
   # The two Android jobs below are fixed rather than built from this job's output, so the workflow also
@@ -113,13 +113,15 @@ jobs:
     needs: android-runner
     if: needs.android-runner.outputs.choice == 'self-hosted'
     runs-on: [self-hosted, Linux, X64, ms01-i9]
-    timeout-minutes: 30
+    timeout-minutes: 10
     strategy:
+      fail-fast: false
       matrix:
         include:
-          - name: build and tests
+          - {name: unit tests, tasks: ":app:testDebugUnitTest", apks: "no", fixtures: true}
+          - name: assemble APKs
             tasks: >-
-              :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+              :app:assembleDebug :app:assembleDebugAndroidTest
               :app:assembleRelease -x lintVitalRelease
             apks: both
     steps: &android-steps
@@ -317,7 +319,7 @@ jobs:
 
       # The fixture browser tests render the pages and responses this JVM run produced.
       - name: Upload the JVM test fixtures
-        if: contains(matrix.tasks, ':app:testDebugUnitTest')
+        if: matrix.fixtures
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jvm-test-fixtures
@@ -395,16 +397,18 @@ jobs:
     # resolves to auto (dispatch input first, then CI_ANDROID_RUNNER) and CI_RUNNER is blacksmith. A runs-on cannot read the selector's
     # output on runners that expand jobs before any job runs, so the precedence is restated, not shared.
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !endsWith(github.actor, '[bot]') && !endsWith(github.triggering_actor, '[bot]') && vars.CI_RUNNER == 'blacksmith' && (github.event.inputs.android_runner != '' && github.event.inputs.android_runner != 'repository setting' && github.event.inputs.android_runner || vars.CI_ANDROID_RUNNER || 'auto') == 'auto' && (vars.CI_BLACKSMITH_HEAVY_RUNNER || 'blacksmith-4vcpu-ubuntu-2404') || 'ubuntu-24.04' }}
-    timeout-minutes: 30
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
         # The debug and release APKs share almost no tasks, so they build on separate hosted runners.
         # Full lint runs beside CI in lint.yml, so the release build skips its duplicate fatal lint pass.
         # The release unit tests repeat the debug suite against the release variant; they run nightly
-        # in release-unit-tests.yml rather than on every push.
+        # in release-unit-tests.yml rather than on every push. The debug unit tests run in two shards
+        # (app/build.gradle.kts, hapaneld.testShard): one took up to 9.9 minutes on a standard runner.
         include:
-          - {name: debug unit tests, tasks: ":app:testDebugUnitTest", apks: "no"}
+          - {name: debug unit tests 1/2, tasks: ":app:testDebugUnitTest -Phapaneld.testShard=1/2", apks: "no", fixtures: true}
+          - {name: debug unit tests 2/2, tasks: ":app:testDebugUnitTest -Phapaneld.testShard=2/2", apks: "no"}
           - {name: assemble debug, tasks: ":app:assembleDebug :app:assembleDebugAndroidTest", apks: debug}
           - {name: assemble release, tasks: ":app:assembleRelease -x lintVitalRelease", apks: release}
     steps: *android-steps
@@ -423,7 +427,7 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:47b510dd9230bf0b9bfc9b20102241e577ea7a99334ab4c3ca19f19770e9b8ea
       options: --ipc=host
-    timeout-minutes: 15
+    timeout-minutes: 10
     defaults:
       run:
         shell: bash
@@ -521,7 +525,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.host == 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !endsWith(github.actor, '[bot]') && !endsWith(github.triggering_actor, '[bot]') && vars.CI_RUNNER == 'blacksmith' && (vars.CI_BLACKSMITH_HEAVY_RUNNER || 'blacksmith-4vcpu-ubuntu-2404') || 'ubuntu-24.04' }}
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -612,7 +616,7 @@ jobs:
   dependency-integrity:
     name: Dependency integrity
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !endsWith(github.actor, '[bot]') && !endsWith(github.triggering_actor, '[bot]') && vars.CI_RUNNER == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -744,7 +748,7 @@ jobs:
     name: Release Gradle cache
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'panel-assistant/android'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -236,6 +236,15 @@ class ModesTest(unittest.TestCase):
         self.assertIn("median 29s", out)
 
 
+# Project rule: no CI job runs longer than ten minutes. A job's timeout-minutes
+# is what fails it at ten, on GitHub and on the private CI alike (its runner enforces it too). A job
+# listed here does no work of its own, and the reason says what bounds it instead.
+JOB_MINUTES = 10
+JOB_TIME_EXEMPT = {
+    "release.yml verify": "waits for main's own checks on the source commit, at most 150 polls 10 s apart, and builds or tests nothing itself",
+}
+
+
 class WorkflowContractTest(unittest.TestCase):
     def setUp(self):
         self.config = json.loads((ROOT / ".github/ci-budget.json").read_text(encoding="utf-8"))
@@ -271,6 +280,28 @@ class WorkflowContractTest(unittest.TestCase):
                 self.assertEqual(job["permissions"]["actions"], "read", path)
                 self.assertTrue(all(step.get("continue-on-error") for step in job["steps"]), path)
         self.assertEqual(checked, set(self.config["budgets"]))
+
+    def test_every_job_fails_once_it_has_run_for_ten_minutes(self):
+        exempt = set()
+        for path, workflow in self.workflows.items():
+            for name, job in workflow["jobs"].items():
+                where = f"{path} {name}"
+                if where in JOB_TIME_EXEMPT:
+                    exempt.add(where)
+                    continue
+                limit = job.get("timeout-minutes")
+                self.assertIsInstance(limit, int, f"{where} needs a numeric timeout-minutes")
+                self.assertLessEqual(limit, JOB_MINUTES, where)
+                for step in job.get("steps", []):
+                    if "timeout-minutes" in step:
+                        self.assertLessEqual(step["timeout-minutes"], limit, f"{where} {step.get('name')}")
+        self.assertEqual(exempt, set(JOB_TIME_EXEMPT), "an exemption names a job that no longer exists")
+        for where, reason in JOB_TIME_EXEMPT.items():
+            self.assertGreaterEqual(len(reason.split()), 8, where)
+
+    def test_no_workflow_budget_passes_ten_minutes(self):
+        for workflow, seconds in self.config["budgets"].items():
+            self.assertLessEqual(seconds, JOB_MINUTES * 60, workflow)
 
     def test_the_per_step_budget_is_ten_seconds_and_every_exemption_has_a_reason(self):
         rule = self.config["setup_step"]

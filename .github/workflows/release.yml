@@ -212,7 +212,7 @@ jobs:
     # Everything except the APK: the comparison helpers, SBOMs and release notes. It runs
     # beside the APK build; the seal job joins the two.
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -374,7 +374,7 @@ jobs:
     # Builds the APK in its own job from the same exact-tag checkout as `package`, which validates the
     # tag and its source; the seal job asserts the APK's application id and versionName against the tag.
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -434,7 +434,7 @@ jobs:
     # the exact input set that sign-and-publish verifies.
     needs: [package, package-apk]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
@@ -524,7 +524,7 @@ jobs:
     if: github.event_name == 'push'
     needs: [verify, seal]
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
     environment: release
     permissions:
       contents: write

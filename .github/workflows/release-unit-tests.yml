@@ -17,11 +17,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Two shards (app/build.gradle.kts, hapaneld.testShard): the whole suite took up to 9.2 minutes on a
+  # standard runner, at the ten-minute limit every CI job keeps.
   release-unit-tests:
-    name: Android release unit tests
+    name: Android release unit tests ${{ matrix.shard }}/2
     if: github.repository == 'panel-assistant/android'
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !endsWith(github.actor, '[bot]') && !endsWith(github.triggering_actor, '[bot]') && vars.CI_RUNNER == 'blacksmith' && (vars.CI_BLACKSMITH_HEAVY_RUNNER || 'blacksmith-4vcpu-ubuntu-2404') || 'ubuntu-24.04' }}
-    timeout-minutes: 30
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,6 +64,7 @@ jobs:
           sudo -E env "PATH=$PATH" "JAVA_HOME=$JAVA_HOME" "ANDROID_HOME=$ANDROID_HOME" \
             "GRADLE_USER_HOME=${GRADLE_USER_HOME:-$HOME/.gradle}" \
             ./gradlew :app:processDebugManifest :app:testReleaseUnitTest \
+              -Phapaneld.testShard=${{ matrix.shard }}/2 \
               --configuration-cache \
               --no-daemon \
               --stacktrace
