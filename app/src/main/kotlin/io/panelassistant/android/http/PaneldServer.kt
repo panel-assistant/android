@@ -55,6 +55,9 @@ import io.panelassistant.android.setHaBaseUrl
 import io.panelassistant.android.storage.StorageHealthRuntime
 import io.panelassistant.android.storage.StorageHealthSnapshot
 import io.panelassistant.android.util.CompanionInstaller
+import io.panelassistant.android.util.LocalAdminEndpoint
+import io.panelassistant.android.util.localIpv4
+import io.panelassistant.android.util.localIpv6
 import io.panelassistant.android.util.guardDbAppStaging
 import io.panelassistant.android.util.HaLink
 import io.panelassistant.android.util.InstallPresentation
@@ -533,6 +536,7 @@ class PaneldServer internal constructor(
                                 dashboardAutoHints(system, strings), // what blank ("auto") package fields resolve to → field placeholder
                                 profile.manufacturer,
                                 profile.model,
+                                LocalAdminEndpoint.externalUrl(localIpv4(), localIpv6(), config.httpPort),
                             )
                         },
                         homeDashboards = { entityLearning.homeDashboardCatalog() },

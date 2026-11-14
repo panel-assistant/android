@@ -375,6 +375,7 @@ internal class PaneldServerHttpFixture(
                 "getHasRecents" -> false
                 "getId" -> "generic"
                 "getSocClass" -> "unknown"
+                "getManufacturer", "getModel" -> null
                 else -> error("Unexpected page profile read: ${method.name}")
             }
         } as io.panelassistant.android.device.DeviceProfile

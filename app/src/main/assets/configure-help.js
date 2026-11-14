@@ -183,8 +183,9 @@
     }
     if (f.key === "camera_enabled") {
       // The page is panel-rendered even in Home Assistant's sidebar, whose document host is HA.
-      // Keep the panel's endpoint in that rendering context rather than borrowing the iframe's host.
-      var panelUrl = helpPop && helpPop.getAttribute("data-panel-url");
+      // Keep the panel's endpoint rather than borrowing the iframe's host: the LAN page names it in its
+      // markup, and the sidebar's page, which does not, gets it with the settings schema over the panel connection.
+      var panelUrl = (helpPop && helpPop.getAttribute("data-panel-url")) || f.panelUrl;
       var host = "";
       try { if (panelUrl) host = new URL(panelUrl).hostname; } catch (_) {}
       if (!host && !cfg.EMBEDDED) host = location.hostname;
