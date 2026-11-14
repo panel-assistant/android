@@ -19,6 +19,18 @@ class EntityCatalogEvidenceStoreTest {
     @Before fun before() = HistoricalCatalogFixture.clean(context)
     @After fun after() = HistoricalCatalogFixture.clean(context)
 
+    @Test fun coldDiagnosticDoesNotCreateOrOpenTheCatalogDatabase() {
+        val path = context.getDatabasePath(EntityCatalogStore.DATABASE_NAME)
+        assertFalse(path.exists())
+        EntityCatalogStore(context).use { store ->
+            val receipt = JSONObject(store.evidenceJson("instance", "home"))
+            assertFalse(receipt.getBoolean("available"))
+            assertEquals("database_unopened", receipt.getString("reason"))
+            assertFalse("diagnostic must not create or migrate the database", path.exists())
+        }
+        assertFalse(path.exists())
+    }
+
     @Test fun realStoreReturnsOneCompleteWindowIncludingOrphansAndSuppressesOversizedSource() {
         EntityCatalogStore(context).use { store ->
             val db = store.writableDatabase
@@ -46,7 +58,7 @@ class EntityCatalogEvidenceStoreTest {
             db.execSQL("UPDATE dashboard SET config_json=?", arrayOf<Any>("x".repeat(128 * 1024 + 1)))
             db.rawQuery(EntityCatalogEvidence.SQL, EntityCatalogEvidence.selectionArgs("instance", "home")).use { cursor ->
                 assertTrue(cursor.moveToFirst())
-                assertTrue(cursor.isNull(cursor.getColumnIndexOrThrow("source_json")))
+                assertTrue(cursor.isNull(cursor.getColumnIndexOrThrow("source_hex")))
                 assertTrue(cursor.isNull(cursor.getColumnIndexOrThrow("ids_hex")))
             }
             assertFalse(JSONObject(store.evidenceJson("instance", "home")).getBoolean("available"))

@@ -12,6 +12,7 @@ import java.security.MessageDigest
 internal object EntityCatalogEvidence {
     const val MAX_SOURCE_BYTES = 128 * 1024
     const val MAX_IDS = 10_000
+    const val MAX_ID_BYTES_PER_ID = 255
     const val MAX_ID_BYTES = 64 * 1024
     const val MAX_RESPONSE_BYTES = 192 * 1024
     private const val MAX_SCOPE_BYTES = 4096
@@ -20,14 +21,20 @@ internal object EntityCatalogEvidence {
 
     // CASE gates every variable-size output before SQLite materializes the result. No JSON1 needed.
     val SQL = """
-        WITH ids AS (
-            SELECT entity_id FROM dashboard_entity
-            WHERE instance=? AND path=? AND referenced_by_config=1
-            ORDER BY entity_id COLLATE BINARY LIMIT ${MAX_IDS + 1}
+        WITH memberships AS (
+            SELECT CASE WHEN typeof(entity_id)='text'
+                        AND length(CAST(entity_id AS BLOB))<=$MAX_ID_BYTES_PER_ID
+                        THEN entity_id END AS entity_id,
+                   referenced_by_config
+            FROM dashboard_entity WHERE instance=? AND path=?
+            ORDER BY dashboard_entity.entity_id COLLATE BINARY LIMIT ${MAX_IDS + 1}
+        ), ids AS (
+            SELECT entity_id FROM memberships WHERE referenced_by_config=1
         ), bounds AS (
             SELECT count(*) AS id_count,
                    coalesce(sum(length(CAST(entity_id AS BLOB))),0) AS id_bytes,
-                   coalesce(sum(CASE WHEN typeof(entity_id)='text' THEN 0 ELSE 1 END),0) AS invalid_ids FROM ids
+                   (SELECT count(*) FROM memberships) AS membership_count,
+                   (SELECT count(*) FROM memberships WHERE entity_id IS NULL) AS invalid_ids FROM ids
         ), evidence AS (
             SELECT d.*, b.id_count, b.id_bytes,
                 (typeof(d.config_json)='text' AND length(CAST(d.config_json AS BLOB))<=$MAX_SOURCE_BYTES
@@ -38,13 +45,14 @@ internal object EntityCatalogEvidence {
                  AND d.analyzer_policy_version<=2147483647
                  AND typeof(d.sync_generation)='integer' AND d.sync_generation>0
                  AND typeof(d.last_sync_at)='integer' AND d.last_sync_at>0
-                 AND b.id_count<=$MAX_IDS AND b.id_bytes<=$MAX_ID_BYTES AND b.invalid_ids=0) AS within_bounds
+                 AND b.membership_count<=$MAX_IDS AND b.id_count<=$MAX_IDS
+                 AND b.id_bytes<=$MAX_ID_BYTES AND b.invalid_ids=0) AS within_bounds
             FROM dashboard d CROSS JOIN bounds b WHERE d.instance=? AND d.path=?
         )
         SELECT within_bounds,
             CASE WHEN within_bounds THEN instance END AS instance,
             CASE WHEN within_bounds THEN path END AS path,
-            CASE WHEN within_bounds THEN config_json END AS source_json,
+            CASE WHEN within_bounds THEN hex(CAST(config_json AS BLOB)) END AS source_hex,
             CASE WHEN within_bounds THEN config_hash END AS native_hash,
             CASE WHEN within_bounds THEN analyzer_policy_version END AS policy,
             CASE WHEN within_bounds THEN sync_generation END AS generation,
@@ -69,8 +77,8 @@ internal object EntityCatalogEvidence {
         if (number("within_bounds") != 1L) return unavailable("evidence_limits")
         return try {
             require(text("instance") == instance && text("path") == path)
-            val source = requireNotNull(text("source_json"))
-            val sourceBytes = utf8(source)
+            val sourceBytes = decodeHex(requireNotNull(text("source_hex")))
+            val source = decodeUtf8(sourceBytes)
             require(sourceBytes.size <= MAX_SOURCE_BYTES)
             SourceSyntax(source).validate()
             val nativeHash = requireNotNull(text("native_hash"))
@@ -189,12 +197,19 @@ internal object EntityCatalogEvidence {
         return ByteArray(bytes.remaining()).also { bytes.get(it) }
     }
 
+    private fun decodeHex(value: String): ByteArray {
+        require(value.length % 2 == 0 && value.all { it in '0'..'9' || it in 'A'..'F' })
+        return ByteArray(value.length / 2) { i -> value.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+    }
+
+    private fun decodeUtf8(bytes: ByteArray): String = Charsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
+        .decode(ByteBuffer.wrap(bytes)).toString()
+
     private fun decodeId(value: String): String {
-        require(value.isNotEmpty() && value.length % 2 == 0 && value.all { it in '0'..'9' || it in 'A'..'F' })
-        val bytes = ByteArray(value.length / 2) { i -> value.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
-        return Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString().also {
-                require(EntityFilterProtocol.isEntityId(it))
-            }
+        require(value.isNotEmpty())
+        return decodeUtf8(decodeHex(value)).also {
+            require(EntityFilterProtocol.isEntityId(it))
+        }
     }
 }

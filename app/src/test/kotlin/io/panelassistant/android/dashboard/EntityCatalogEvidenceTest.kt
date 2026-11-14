@@ -89,11 +89,22 @@ class EntityCatalogEvidenceTest {
         assertUnavailable(read(db))
     }
 
+    @Test fun corruptSqliteTextBytesRefuseEvidenceInsteadOfHashingReplacementCharacters() = database { db ->
+        seed(db)
+        // Actual SQLite TEXT can contain invalid UTF8. A String read would silently substitute U+FFFD.
+        db.createStatement().use { it.executeUpdate("UPDATE dashboard SET config_json=CAST(X'7b2278223a2280227d' AS TEXT)") }
+        query(db).use { rows ->
+            assertTrue(rows.next())
+            assertEquals("7B2278223A2280227D", rows.getString("source_hex"))
+        }
+        assertUnavailable(read(db))
+    }
+
     @Test fun sourceLimitCountsUtf8BytesAndSuppressesOversizeBeforeCursorConsumption() = database { db ->
         seed(db, "{\"x\":\"" + "é".repeat(65_536) + "\"}")
         query(db).use { rows ->
             assertTrue(rows.next())
-            assertNull("SQLite must suppress source before a CursorWindow could materialize it", rows.getString("source_json"))
+            assertNull("SQLite must suppress source before a CursorWindow could materialize it", rows.getString("source_hex"))
             assertFalse(rows.next())
         }
         assertUnavailable(read(db))
@@ -116,6 +127,30 @@ class EntityCatalogEvidenceTest {
         query(db).use { rows ->
             assertTrue(rows.next())
             assertNull("oversized aggregate must not enter CursorWindow", rows.getString("ids_hex"))
+        }
+        assertUnavailable(read(db))
+    }
+
+    @Test fun runtimeOnlyMembershipStillCountsTowardBoundedScopeWork() = database { db ->
+        seed(db)
+        member(db, "a.static")
+        db.autoCommit = false
+        repeat(9_999) { member(db, "a.e" + it.toString(36), static = false) }
+        db.commit(); db.autoCommit = true
+        assertEquals(listOf("a.static"), ids(read(db)))
+        member(db, "a.overflow", static = false)
+        assertUnavailable(read(db))
+    }
+
+    @Test fun oversizedIndividualMembershipIdIsSuppressedAndRefusedEvenWhenRuntimeOnly() = database { db ->
+        seed(db)
+        member(db, "a." + "x".repeat(253))
+        assertTrue("255 UTF8 bytes are valid", read(db).getBoolean("available"))
+        member(db, "a." + "x".repeat(254), static = false)
+        query(db).use { rows ->
+            assertTrue(rows.next())
+            assertNull("bad individual ID suppresses all variable output", rows.getString("ids_hex"))
+            assertNull(rows.getString("source_hex"))
         }
         assertUnavailable(read(db))
     }
