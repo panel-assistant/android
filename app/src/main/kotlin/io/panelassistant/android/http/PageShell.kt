@@ -81,7 +81,9 @@ internal class PageShell(
         val rawFriendlyName = config.friendlyName
         val panelId = esc(rawPanelId)
         val friendlyName = esc(rawFriendlyName)
-        val title = esc(panelBrowserTitle(rawFriendlyName, sectionTitle))
+        // The sidebar's frame names neither the panel nor its build: anyone holding the embed link gets this document.
+        val title = esc(if (embed != null) listOfNotNull("Panel Assistant", sectionTitle?.trim()?.ifBlank { null }).joinToString(" · ")
+            else panelBrowserTitle(rawFriendlyName, sectionTitle))
         // Embedded in Panel Assistant's sidebar, Home Assistant owns the top menu: the header and the mDNS
         // switcher (whose links leave the proxy) are omitted, and the tab bar and everything below it stay.
         // Only validated enum values reach the markup.
@@ -92,10 +94,11 @@ internal class PageShell(
         val socket = !config.hardenedSecurityEnabled || peer?.let { io.panelassistant.android.util.isLoopbackPeer(it) } == true
         val embedAttr = if (embed != null) " data-embedded data-ui-relay" else if (socket) """ data-ui-socket="ui"""" else ""
         // A Hardened panel holds a guarded request until it is approved on its own screen, and the page hears nothing
-        // until then: the mode at render lets a page say so as soon as it sends one.
-        val hardenedAttr = if (config.hardenedSecurityEnabled) " data-hardened" else ""
-        // Embedded keeps only the panel identity install.js names downloads from, as escaped attributes.
-        val header = if (embed != null) """<span id="pswitch" hidden data-self-id="$panelId" data-self-name="$friendlyName"></span>""" else """<div class="hdr"><button id="navburger" class="navburger pbtn" aria-label="${esc(strings.get("shell.menu.label"))}">☰</button><h1>${brandLockup(asset)} <small id="pswitch" data-self-id="$panelId" data-self-name="$friendlyName"><span class="sep">·</span>$friendlyName</small></h1>
+        // until then: the mode at render lets a page say so as soon as it sends one. In the sidebar only Install, whose
+        // body is still rendered from the panel's state, carries it; the Dashboard's arrives with its hydration.
+        val hardenedAttr = if (config.hardenedSecurityEnabled && (embed == null || active == "install")) " data-hardened" else ""
+        // Embedded, the panel's identity stays out of the document; install.js asks the panel for the name it gives downloads.
+        val header = if (embed != null) "" else """<div class="hdr"><button id="navburger" class="navburger pbtn" aria-label="${esc(strings.get("shell.menu.label"))}">☰</button><h1>${brandLockup(asset)} <small id="pswitch" data-self-id="$panelId" data-self-name="$friendlyName"><span class="sep">·</span>$friendlyName</small></h1>
  <span style="display:flex;gap:10px;align-items:center">$rightControls</span></div>
 """
         val switcher = if (embed != null) "" else """<!-- Load switcher.js immediately after the header it measures so responsive collapse finishes before page

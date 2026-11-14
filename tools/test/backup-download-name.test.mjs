@@ -41,3 +41,30 @@ for (const engine of ['Chromium', 'WebKit']) {
     assert.match(names[2], /\.hpb$/);
   });
 }
+
+// The sidebar's page names neither the panel nor anything in its title, so the backup asks the panel for the name
+// over the same connection the archive comes through.
+for (const engine of ['Chromium', 'WebKit']) {
+  const runnable = engine === 'WebKit' || existsSync(chrome);
+  (runnable ? test : test.skip)(`${engine}: in the sidebar a backup is named from the panel's name it asks for`, async (t) => {
+    const source = await readFile(asset, 'utf8');
+    const server = createServer((request, response) => {
+      const path = new URL(request.url, 'http://panel.test').pathname;
+      if (path === '/install.js') { response.writeHead(200, { 'content-type': 'application/javascript' }); response.end(source); return; }
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      response.end(`<!doctype html><html><head>${i18nBridge({})}<title>Panel Assistant · Install</title></head><body data-embedded data-ui-relay><input id="bk-pw" value="secret"><input id="bk-plain" type="checkbox"><input id="bk-comp" type="checkbox"><div id="bk-msg"></div><script>window.CardColumnAlignment={attach:()=>()=>{}};
+window.asked=[];window.PaneldTransport={request:function(op){window.asked.push(op);
+if(op==='config.values')return Promise.resolve({outcome:'applied',result:{settings:{friendly_name:'Hall sidebar'}}});
+if(op==='backup')return Promise.resolve({outcome:'applied',result:new Blob(['HPB1-archive'])});
+return Promise.reject(new Error(op));}};</script><script src="/install.js"></script></body></html>`);
+    });
+    await new Promise((done) => server.listen(0, '127.0.0.1', done));
+    const browser = await (engine === 'WebKit' ? webkit.launch({ headless: true }) : chromium.launch({ executablePath: chrome, headless: true }));
+    t.after(async () => { try { await browser.close(); } finally { server.closeAllConnections?.(); await new Promise((done) => server.close(done)); } });
+    const page = await (await browser.newContext({ acceptDownloads: true })).newPage();
+    await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'domcontentloaded' });
+    const [download] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => window.doBackup(document.createElement('button')))]);
+    assert.match(download.suggestedFilename(), /^Hall[ _]sidebar-backup-\d{8}T\d{9}Z\.hpb$/);
+    assert.deepEqual((await page.evaluate(() => window.asked)).filter((op) => op !== 'radio'), ['backup', 'config.values']);
+  });
+}

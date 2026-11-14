@@ -390,3 +390,28 @@ browserTest('Two readings that already span the window are still not enough to j
 
   await untilCamera(page, 'not keeping up');
 });
+
+// The sidebar's cold shell carries no camera card, profile note or security mode; hydration over the panel
+// connection brings them, and the camera card then follows the panel like a server-rendered one.
+browserTest('the sidebar dashboard mounts its camera card, profile note and mode from hydration', async (t) => {
+  const sidebarShell = () => cameraFixture()
+    .replace('<body data-hydrate="0" data-hardened="0">', '<body data-hydrate="cold">')
+    .replace(/<div class="card" data-layout-key="camera-stream">[\s\S]*?<\/div><\/div>/,
+      '<div class="card"><table id="proftbl"><tr><td>reading…</td></tr></table><div id="profnote"></div></div><div id="camzone" hidden></div></div>');
+  const card = '<div class="card" data-layout-key="camera-stream"><h2>Camera stream <small id="camhdr"></small></h2><table id="camtbl"><tr><td>reading…</td></tr></table></div>';
+  const served = [];
+  const harness = await startHarness(async (path) => {
+    if (path === '/api/v1/info') return json({ hardened: true, camera: card, profileNote: '<p class="note" id="sheet">Vendor sheet</p>', banners: '', controls: '', cards: {}, shot: false });
+    if (path === '/api/v1/camera/status') { served.push(path); return json(cameraIdle); }
+    return null;
+  }, sidebarShell);
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  const page = await browser.newPage();
+  t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+  await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
+  await page.waitForFunction(() => document.getElementById('camtbl') && !document.getElementById('camzone'), null, { timeout: 10_000 });
+  await untilServed(served, 1);
+  await untilCamera(page, 'Session');
+  assert.equal(await page.evaluate(() => document.body.getAttribute('data-hardened')), '1');
+  assert.equal(await page.evaluate(() => document.getElementById('sheet').textContent), 'Vendor sheet');
+});

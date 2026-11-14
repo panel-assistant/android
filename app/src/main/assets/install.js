@@ -194,6 +194,16 @@
   // HTTP 202 is also used for ordinary asynchronous work, so only the structured
   // approval-required body stops the success path.
   var transport = window.PaneldTransport;
+  // The name a download is saved under. The LAN page names the panel in its header; the sidebar's page does
+  // not, so there the panel is asked for it over the same connection the download came through.
+  function downloadName() {
+    var switcher = document.getElementById('pswitch'), named = switcher && switcher.dataset && switcher.dataset.selfName;
+    if (named || !document.body.hasAttribute('data-ui-relay')) return Promise.resolve(named || document.title.split('·')[0]);
+    return transport.request('config.values').then(function (reply) {
+      var settings = reply.outcome === 'applied' && reply.result && reply.result.settings;
+      return settings && typeof settings.friendly_name === 'string' ? settings.friendly_name : '';
+    }, function () { return ''; });
+  }
   function replyBody(reply) {
     var body = reply.result;
     if (typeof body === 'string') return { message: body.trim() };
@@ -739,12 +749,14 @@
         failure.presentation = d.presentation;
         throw failure;
       }).then(function (b) {
+        return downloadName().then(function (panelName) { return { b: b, panelName: panelName }; });
+      }).then(function (named) {
+        var b = named.b, panelName = named.panelName;
         var a = document.createElement('a'), url = URL.createObjectURL(b);
-        var switcher = document.getElementById('pswitch'), panelName = switcher && switcher.dataset && switcher.dataset.selfName;
         // A UTC timestamp keeps a repeat download from sharing a name, so a browser never appends its own
         // suffix after the extension (Safari saved '.hpb-2', which the restore picker refuses).
         var stamp = new Date().toISOString().replace(/[-:.]/g, '');
-        a.href = url; a.download = (panelName || document.title.split('·')[0] || 'panel').trim() + '-backup-' + stamp + '.' + (pw ? 'hpb' : 'zip');
+        a.href = url; a.download = (panelName || 'panel').trim() + '-backup-' + stamp + '.' + (pw ? 'hpb' : 'zip');
         document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
         bkMsg(pw ? t('install.backup.dynamic.downloaded_encrypted', 'Backup downloaded (encrypted) — keep the passphrase.') : t('install.backup.dynamic.downloaded_plain', 'Backup downloaded (unencrypted ZIP).')); btn.disabled = false;
       }).catch(function (e) {
@@ -771,8 +783,10 @@
       if (!r.result || typeof r.result !== 'object' || !Object.keys(r.result).length) throw new Error(t('install.backup.dynamic.export_accepted_without_download', 'Export was accepted without a download.'));
       return new Blob([JSON.stringify(r.result, null, 2)], { type: 'application/json' });
     }).then(function (blob) {
-      var switcher = document.getElementById('pswitch'), panelName = switcher && switcher.dataset && switcher.dataset.selfName;
-      var stem = String(panelName || document.title.split('·')[0] || 'panel').trim().replace(/[^a-zA-Z0-9._-]+/g, '-');
+      return downloadName().then(function (panelName) { return { blob: blob, panelName: panelName }; });
+    }).then(function (named) {
+      var blob = named.blob, panelName = named.panelName;
+      var stem = String(panelName || 'panel').trim().replace(/[^a-zA-Z0-9._-]+/g, '-');
       var link = document.createElement('a'), url = URL.createObjectURL(blob);
       link.href = url; link.download = stem + '-config.json';
       document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);

@@ -53,3 +53,29 @@ for (const engine of engines) for (const embedded of [false, true]) {
     assert.deepEqual(errors, []);
   });
 }
+
+// The sidebar's Configure page carries no app version in its markup; the help's website link takes it from the
+// panel's health line, read over the panel connection.
+for (const engine of engines) {
+  test(`${engine.name}: sidebar help links the website for the panel's own version`, async t => {
+    const browser = await engine.type.launch(engine.launch);
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/*', route => route.fulfill({ contentType: 'text/html',
+      headers: { 'Content-Security-Policy': "sandbox allow-scripts allow-forms allow-popups" },
+      body: `<!doctype html><html><head>${i18nBridge()}</head><body data-embedded data-ui-relay>
+      <div id="cfg-tools" class="cfg-tools"></div>
+      <div id="cfg-help" data-panel-url=""><b id="cfg-help-title"></b><button id="cfg-help-close">Close</button><div id="cfg-help-body"></div><a id="cfg-help-more"></a></div>
+      <script>window.PaneldTransport={request:function(op){return op==='health'?Promise.resolve({outcome:'applied',result:'ha-paneld 7.7.7-rc2 panel=p build=b\\n'}):Promise.reject(new Error(op));}};</script>
+      <script>${state}</script><script>${help}</script><script>
+      document.body.appendChild(ConfigurePage.helpButton({key:'camera_enabled',label:'Camera',help:'Watch the panel camera over RTSP.'}));
+      </script></body></html>` }));
+    await page.goto('https://ha.test/api/panel_assistant/embed/token/configure');
+    await page.getByRole('button', { name: 'About Camera' }).click();
+    const more = new URL(await page.locator('#cfg-help-more').getAttribute('href'));
+    assert.equal(more.searchParams.get('v'), '7.7.7-rc2');
+    assert.deepEqual(errors, []);
+  });
+}
