@@ -489,15 +489,18 @@ jobs:
 
   # Pull requests run the helper suites when they change the helper, workflows or app commands.
   # Pushes and dispatches always run them; an unreadable change list runs them rather than guessing.
+  # The robustness fuzzing exercises only helper/, so it runs when a pull request or push changes
+  # helper/ or this workflow, and on every manual run; the nightly campaign fuzzes far longer.
   changes:
     name: Changed paths
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       host: ${{ steps.diff.outputs.host }}
+      fuzz: ${{ steps.diff.outputs.fuzz }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -505,19 +508,34 @@ jobs:
       - id: diff
         env:
           EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
           host=true
+          fuzz=true
+          fuzz_pattern='^(helper/|\.github/workflows/ci\.yml$)'
           if [ "$EVENT" = pull_request ]; then
             if [ "$(git rev-list --parents -n 1 HEAD | wc -w)" -eq 3 ] && changed="$(git diff --name-only HEAD^1 HEAD)"; then
               pattern='^(helper/|\.github/workflows/|app/src/main/kotlin/)'
               grep -Eq "$pattern" <<<"$changed" || host=false
+              grep -Eq "$fuzz_pattern" <<<"$changed" || fuzz=false
             else
               echo "::warning::the pull request's changed files could not be listed; running every suite"
             fi
+          elif [ "$EVENT" = push ]; then
+            # Everything the push brought, not only its last commit. A new branch or a rewritten
+            # history has no usable before commit, so it fuzzes.
+            if [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && "$BEFORE" != 0000000000000000000000000000000000000000 ]] &&
+               git fetch --no-tags --depth=1 origin "$BEFORE" 2>/dev/null &&
+               changed="$(git diff --name-only "$BEFORE" HEAD)"; then
+              grep -Eq "$fuzz_pattern" <<<"$changed" || fuzz=false
+            else
+              echo "::notice::the push's changed files could not be listed; fuzzing the helper"
+            fi
           fi
-          echo "Helper suites needed: $host" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Helper suites needed: $host; helper fuzzing needed: $fuzz" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "host=$host" >> "$GITHUB_OUTPUT"
+          echo "fuzz=$fuzz" >> "$GITHUB_OUTPUT"
 
   # The root helper (helper/src/) is C, never touched by the Gradle build. This job is the only place
   # it's compiler-checked and unit-tested — host-native (gcc), so it's fast and needs no NDK. The unit
@@ -543,6 +561,7 @@ jobs:
       # daemon is root. Hosted runners are unprivileged, so the suite runs as root.
       # Each run restores the newest corpus and saves its own, so coverage accumulates across runs.
       - name: Restore robustness corpus
+        if: needs.changes.outputs.fuzz == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: helper/fuzz/build/*/corpus
@@ -554,7 +573,7 @@ jobs:
       # daemon is root. Hosted runners are unprivileged, so the suite runs as root.
       - name: Unit tests
         env:
-          FUZZ_SECONDS: ${{ vars.HELPER_FUZZ_SECONDS || '35' }}
+          FUZZ_SECONDS: ${{ needs.changes.outputs.fuzz == 'true' && (vars.HELPER_FUZZ_SECONDS || '35') || '0' }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           trap 'sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE" || true' EXIT
@@ -579,7 +598,7 @@ jobs:
           fi
 
       - name: Save robustness corpus
-        if: always()
+        if: always() && needs.changes.outputs.fuzz == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: helper/fuzz/build/*/corpus
