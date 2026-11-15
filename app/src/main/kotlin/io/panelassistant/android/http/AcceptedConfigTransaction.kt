@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.withoutUnpairedSignInProvenance
 import android.util.Log
 import android.content.Context
 import io.panelassistant.android.Config
@@ -105,7 +106,7 @@ internal class AcceptedConfigTransaction(
      *  Returns false without starting side-effects when the preference commit fails. */
 
     suspend fun applyAccepted(
-        accepted: Map<String, String>,
+        requested: Map<String, String>,
         expectedConfig: String? = null,
         expectedRevision: String? = null,
         expectedHaAuthOwner: HaAuthOwner? = null,
@@ -118,6 +119,7 @@ internal class AcceptedConfigTransaction(
         /** Checked once every lock is held, immediately before the commit: false makes the whole call [ApplyAcceptedResult.Stale]. */
         admit: () -> Boolean = { true },
     ): ApplyAcceptedResult = withContext(Dispatchers.IO) {
+        val accepted = withoutUnpairedSignInProvenance(requested)
         if (existingOperationTicket != null && !InstallProgress.owns(existingOperationTicket)) {
             return@withContext ApplyAcceptedResult.CompatibilityRefused(
                 "the owning panel operation is no longer active",

@@ -21,6 +21,9 @@ internal fun haLifecycleHealthToken(watching: Boolean, snap: HaLifecycle.Snapsho
     return " ha=${snap.state.wireValue}$refused ha_reason=${snap.reason.wireValue}$elapsed$expected$grace"
 }
 
+/** Present only while Home Assistant refuses the panel's sign-in, so a lost sign-in is visible without the screen. */
+internal fun haSignInHealthToken(rejected: Boolean): String = if (rejected) " ha_signin=rejected" else ""
+
 /** Add Panel Assistant's stable discovery pseudonym without exposing the Android ID itself. */
 internal fun panelAssistantDiscoveryHealthToken(deviceUid: String, androidId: String = ""): String =
     panelAssistantDiscoveryId(deviceUid)?.let { did ->
