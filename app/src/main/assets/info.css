@@ -81,8 +81,10 @@ body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:var(--bg
    inner spacing) but never re-added the gap below the bar — so the first card touched the tab row on
    every page. Invisible dark-on-dark; obvious in the light theme. The margin lives on the topbar's
    flow box, so the gap sits in the page and content still scrolls under the stuck bar's shadow. */
+/* component:begin */
 .topbar{position:sticky;top:0;z-index:20;background:var(--bg);box-shadow:0 6px 14px -10px var(--shadow);margin-bottom:16px}
 .topbar .nav{margin-bottom:0;padding-bottom:2px}
+/* component:end */
 .hdr{display:flex;align-items:center;justify-content:space-between;gap:12px;white-space:nowrap}
 /* No header element ever word-wraps — the brand, the panel-switcher (its "· name" + dropdown) and the
    Open in HA / Reveal buttons stay on one line (they collapse/hide on narrow screens instead). */
@@ -352,19 +354,24 @@ body.revealed input.secret,input.secret:focus,input.secret.shown{color:var(--tex
 /* The hamburger shares .pbtn's box (padding/border/radius) so it matches Open in HA / Reveal; here we
    only hide it by default, keep it a fixed flex item, vertically centre it (the generic button rule
    top-aligns otherwise) and give the glyph a touch more size without growing the button height. */
+/* The collapsed state is a class on any ancestor of the bar: the app sets it on body, Panel Assistant on its .topbar. */
+/* component:begin */
 .navburger{display:none;flex:none;align-self:center;font-size:1rem;line-height:1}
+/* component:end */
 .hdr>h1{margin-right:auto}                              /* keep the hamburger + logo together at the left */
-body.nav-collapsed .navburger{display:inline-flex;align-items:center}
-body.nav-collapsed .nav{display:none}                  /* collapsed + closed: just the hamburger */
+/* component:begin */
+.nav-collapsed .navburger{display:inline-flex;align-items:center}
+.nav-collapsed .nav{display:none}                  /* collapsed + closed: just the hamburger */
 /* Open menu: an OVERLAY dropdown (absolute, anchored below the header inside the sticky .topbar) so it
    floats over the page instead of pushing content down. */
-body.nav-collapsed.nav-open .nav{display:flex;flex-direction:column;flex-wrap:nowrap;gap:0;
+.nav-collapsed.nav-open .nav{display:flex;flex-direction:column;flex-wrap:nowrap;gap:0;
   position:absolute;top:100%;left:0;z-index:30;min-width:180px;
   background:var(--input-bg);border:1px solid var(--divider);border-radius:0 0 10px 10px;box-shadow:0 10px 22px -6px var(--shadow);overflow:hidden}
-body.nav-collapsed.nav-open .nav a{width:100%;box-sizing:border-box;border-bottom:1px solid var(--card-border);border-left:3px solid transparent}
-body.nav-collapsed.nav-open .nav a:last-child{border-bottom:0}
-body.nav-collapsed.nav-open .nav a.active{border-left-color:var(--primary);background:var(--card)}
+.nav-collapsed.nav-open .nav a{width:100%;box-sizing:border-box;border-bottom:1px solid var(--card-border);border-left:3px solid transparent}
+.nav-collapsed.nav-open .nav a:last-child{border-bottom:0}
+.nav-collapsed.nav-open .nav a.active{border-left-color:var(--primary);background:var(--card)}
 .nav.nav-measure{flex-wrap:nowrap;overflow:hidden}     /* measurement only — force one line so overflow is detectable */
+/* component:end */
 /* Progressive header hide to prevent horizontal overflow — switcher.js measures the header and drops
    items in priority order until it fits: the GitHub icon first, then the name and version beside the mark, then the mark. */
 body.hdr-hide-gh .hdr .gh{display:none}

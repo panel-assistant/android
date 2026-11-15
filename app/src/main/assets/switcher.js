@@ -5,7 +5,7 @@
 // (path) on that panel. When only this panel is present, the title stays plain text.
 (function () {
   var el = document.getElementById('pswitch');
-  if (!el) return;
+  if (!el || document.body.hasAttribute('data-embedded')) return;   // embedded: Panel Assistant's picker owns panel choice
   var selfId = el.getAttribute('data-self-id') || '';
   var selfName = el.getAttribute('data-self-name') || '';
 
@@ -100,6 +100,8 @@
 // item in the header). Overflow is measured by forcing the nav to a single line (.nav-measure) and
 // comparing its content width to the available width; on load + (debounced) resize we toggle
 // body.nav-collapsed. The hamburger toggles body.nav-open, which drops the tabs as a vertical menu.
+// Embedded in Panel Assistant's sidebar the page has no header: the hamburger is the bar's own first item,
+// and the bar collapses the same way (Panel Assistant's All panels tab bar ports this logic).
 (function () {
   var body = document.body;
   var nav = document.querySelector('.nav');
@@ -141,6 +143,7 @@
   // own frozen guess (profiles.css carried `top:91px`/`83px`, an 8px step where the padding step is 12px,
   // and neither accounted for the ~40px the collapse removes).
   function publishTopbarHeight() {
+    if (body.hasAttribute('data-embedded')) return;   // embedded pages keep their stylesheet offsets
     var bar = document.querySelector('.topbar');
     if (!bar || !document.documentElement.style.setProperty) return;
     var h = Math.round(bar.getBoundingClientRect().height * 100) / 100;
@@ -175,7 +178,7 @@
    (or open a clean URL) and the browser preference rules again. */
 (function () {
   var forced = document.documentElement.getAttribute("data-theme");
-  if (!forced) return;
+  if (!forced || document.body.hasAttribute("data-embedded")) return;   // embedded: the theme comes from Panel Assistant
   document.querySelectorAll(".nav a[href]").forEach(function (a) {
     var u = new URL(a.getAttribute("href"), document.baseURI);
     u.searchParams.set("theme", forced);

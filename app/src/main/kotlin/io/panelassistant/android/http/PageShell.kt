@@ -35,7 +35,7 @@ internal class PageShell(
     ): String {
         // Hiding is presentation for Panel Assistant's sidebar, never access control: the route still answers.
         fun tab(id: String, href: String, label: String): String = if (id in hiddenTabs) "" else
-            """<a href="${setupHref(href, strings, preserveExplicitEnglish)}"${if (id == active) " class=\"active\"" else ""}>${esc(label)}</a>"""
+            """<a href="${setupHref(href, strings, preserveExplicitEnglish)}"${if (id == active) " class=\"active\" aria-current=\"page\"" else ""}>${esc(label)}</a>"""
         // The guided setup tab exists only while the journey is unfinished, then disappears — a healthy
         // panel's navigation is exactly what it was before the wizard existed. Placed first because on an
         // unfinished panel it IS the primary destination (the QR points at it).
@@ -98,10 +98,12 @@ internal class PageShell(
         // body is still rendered from the panel's state, carries it; the Dashboard's arrives with its hydration.
         val hardenedAttr = if (config.hardenedSecurityEnabled && (embed == null || active == "install")) " data-hardened" else ""
         // Embedded, the panel's identity stays out of the document; install.js asks the panel for the name it gives downloads.
-        val header = if (embed != null) "" else """<div class="hdr"><button id="navburger" class="navburger pbtn" aria-label="${esc(strings.get("shell.menu.label"))}">☰</button><h1>${brandLockup(asset)} <small id="pswitch" data-self-id="$panelId" data-self-name="$friendlyName"><span class="sep">·</span>$friendlyName</small></h1>
+        val burger = """<button id="navburger" class="navburger pbtn" aria-label="${esc(strings.get("shell.menu.label"))}">☰</button>"""
+        // Embedded, the bar keeps only its menu button: the tabs still collapse into it when they do not fit one line.
+        val header = if (embed != null) burger else """<div class="hdr">$burger<h1>${brandLockup(asset)} <small id="pswitch" data-self-id="$panelId" data-self-name="$friendlyName"><span class="sep">·</span>$friendlyName</small></h1>
  <span style="display:flex;gap:10px;align-items:center">$rightControls</span></div>
 """
-        val switcher = if (embed != null) "" else """<!-- Load switcher.js immediately after the header it measures so responsive collapse finishes before page
+        val switcher = """<!-- Load switcher.js immediately after the header it measures so responsive collapse finishes before page
      content is parsed and publishes the final header height without causing a post-paint card-wall shift. -->
 <script src="assets/switcher.js"></script>
 """
