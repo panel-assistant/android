@@ -515,7 +515,7 @@ jobs:
           fuzz=true
           fuzz_pattern='^(helper/|\.github/workflows/ci\.yml$)'
           if [ "$EVENT" = pull_request ]; then
-            if [ "$(git rev-list --parents -n 1 HEAD | wc -w)" -eq 3 ] && changed="$(git diff --name-only HEAD^1 HEAD)"; then
+            if [ "$(git rev-list --parents -n 1 HEAD | wc -w)" -eq 3 ] && changed="$(git diff --no-renames --name-only HEAD^1 HEAD)"; then
               pattern='^(helper/|\.github/workflows/|app/src/main/kotlin/)'
               grep -Eq "$pattern" <<<"$changed" || host=false
               grep -Eq "$fuzz_pattern" <<<"$changed" || fuzz=false
@@ -527,7 +527,7 @@ jobs:
             # history has no usable before commit, so it fuzzes.
             if [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && "$BEFORE" != 0000000000000000000000000000000000000000 ]] &&
                git fetch --no-tags --depth=1 origin "$BEFORE" 2>/dev/null &&
-               changed="$(git diff --name-only "$BEFORE" HEAD)"; then
+               changed="$(git diff --no-renames --name-only "$BEFORE" HEAD)"; then
               grep -Eq "$fuzz_pattern" <<<"$changed" || fuzz=false
             else
               echo "::notice::the push's changed files could not be listed; fuzzing the helper"

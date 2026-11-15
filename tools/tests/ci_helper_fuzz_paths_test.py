@@ -43,12 +43,20 @@ class HelperFuzzPaths(unittest.TestCase):
         commit('workflow', '.github/workflows/ci.yml', 'w\n')
         commit('other-workflow', '.github/workflows/lint.yml', 'l\n')
         # Pull request checkouts are GitHub's test merges: HEAD^1 is the base, HEAD^2 the pull request.
-        for name, path in (('pr-docs', 'docs/guide.md'), ('pr-helper', 'helper/fuzz/run.sh')):
+        for name, path in (('pr-docs', 'docs/guide.md'), ('pr-helper', 'helper/fuzz/run.sh'), ('pr-rename-out', None)):
             git(cls.source, 'checkout', '-q', '-b', name, cls.commits['base'])
-            commit(name + '-change', path, name + '\n')
+            if path:
+                commit(name + '-change', path, name + '\n')
+            else:
+                git(cls.source, 'mv', 'helper/src/daemon.c', 'moved.c')
+                git(cls.source, 'commit', '-qm', name + '-change')
             git(cls.source, 'checkout', '-q', 'main')
             git(cls.source, 'merge', '-q', '--no-ff', '-m', name, name)
             cls.commits[name] = git(cls.source, 'rev-parse', 'HEAD')
+        # A helper file moved out of helper/ still changes the helper; git's rename detection would list only its new path.
+        git(cls.source, 'mv', 'helper/fuzz/run.sh', 'outside.sh')
+        git(cls.source, 'commit', '-qm', 'rename-out')
+        cls.commits['rename-out'] = git(cls.source, 'rev-parse', 'HEAD')
 
     @classmethod
     def tearDownClass(cls):
@@ -74,6 +82,7 @@ class HelperFuzzPaths(unittest.TestCase):
         self.assertEqual('false', self.outputs('push', c['helper'], c['docs'])['fuzz'])
         self.assertEqual('false', self.outputs('push', c['base'], c['kotlin'])['fuzz'])
         self.assertEqual('false', self.outputs('push', c['workflow'], c['other-workflow'])['fuzz'])
+        self.assertEqual('true', self.outputs('push', c['pr-rename-out'], c['rename-out'])['fuzz'], 'a helper file moved out')
         # The helper suites themselves still run on every push.
         self.assertEqual('true', self.outputs('push', c['helper'], c['docs'])['host'])
 
@@ -81,6 +90,7 @@ class HelperFuzzPaths(unittest.TestCase):
         c = self.commits
         self.assertEqual({'host': 'false', 'fuzz': 'false'}, self.outputs('pull_request', '', c['pr-docs']))
         self.assertEqual({'host': 'true', 'fuzz': 'true'}, self.outputs('pull_request', '', c['pr-helper']))
+        self.assertEqual({'host': 'true', 'fuzz': 'true'}, self.outputs('pull_request', '', c['pr-rename-out']), 'a helper file moved out')
 
     def test_an_unreadable_push_and_a_manual_run_fuzz(self):
         c = self.commits
