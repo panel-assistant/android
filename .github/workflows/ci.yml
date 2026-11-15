@@ -464,7 +464,7 @@ jobs:
           tests=()
           for test in ./*.test.mjs; do if grep -q 'test-fixtures' "$test"; then tests+=("$test"); fi; done
           test "${#tests[@]}" -gt 0
-          node --test "${tests[@]}"
+          node --test --test-concurrency=4 "${tests[@]}"
 
   android-build:
     name: Android build
