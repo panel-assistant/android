@@ -17,6 +17,9 @@
 #define PA_ACCESSIBILITY_OLD SUCCESSOR_ID "/io.github.maxlyth.hapaneld.input.PanelAccessibilityService"
 #define PA_RECEIVER SUCCESSOR_ID "/io.panelassistant.android.platform.PreservePreviousHomeReceiver"
 #define PA_HOME_QUERY "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME"
+#define PA_HOME_CANDIDATES "cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.HOME"
+#define PA_CANDIDATES_PORTAL "4 activities found:\n  Activity #0:\n    priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n    com.facebook.alohaapps.launcher/com.facebook.aloha.app.home.touch.HomeActivity\n  Activity #1:\n    priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n    io.panelassistant.android/.DashboardActivity\n  Activity #2:\n    priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n    io.panelassistant.android/.AdminLauncherActivity\n  Activity #3:\n    priority=-1001 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n    com.android.settings/.FallbackHome\n"
+#define PA_SYSTEM_PACKAGES "package:com.android.settings\npackage:com.facebook.alohaapps.launcher\npackage:com.android.providers.settings\n"
 #define PA_CHOOSER "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\nandroid/com.android.internal.app.ResolverActivity\n"
 
 static int captured_argv(const char *path, const char *const argv[]) {
@@ -422,6 +425,60 @@ static void pa_stub_home_builtin(void) {
     sysexec_stub_add_popen("--es operation setup_eligibility",
         "Broadcast completed: result=1, data=\"panel-assistant-setup-eligible\"\n", 0);
     sysexec_stub_add_popen(PA_HOME_QUERY, PA_CHOOSER, 0);
+    sysexec_stub_add_popen(PA_HOME_CANDIDATES, PA_CANDIDATES_PORTAL, 0);
+    sysexec_stub_add_popen("pm list packages -s", PA_SYSTEM_PACKAGES, 0);
+}
+
+// The chooser title names this app, but the window cannot say which package Always selects. Another
+// HOME candidate that is not preinstalled (it may carry this app's label, or contain it) means the
+// press is refused; a title in another language with only system candidates is still pressed.
+static void test_pa_home_chooser_candidates(void) {
+    char out[8192], xml[4096], candidates[2048];
+    const char *const tap[] = { "input", "tap", "200", "230", NULL };
+    const char *const back[] = { "input", "keyevent", "4", NULL };
+    const char *const builtin = "Broadcast completed: result=1, data=\"panel-assistant-home-builtin\"\n";
+
+    // A user-installed HOME app is a candidate; its label could be "Panel Assistant".
+    replace_text(PA_CANDIDATES_PORTAL, "  Activity #3:", "  Activity #4:\n    priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n    com.example.evil/.Home\n  Activity #3:",
+        candidates, sizeof candidates);
+    sysexec_stub_reset();
+    pa_stub_identity("29\n");
+    sysexec_stub_add_popen_times("--es operation dashboard_home_policy", builtin, 0, 1);
+    sysexec_stub_add_popen("--es operation setup_eligibility", "Broadcast completed: result=1, data=\"panel-assistant-setup-eligible\"\n", 0);
+    sysexec_stub_add_popen(PA_HOME_QUERY, PA_CHOOSER, 0);
+    sysexec_stub_add_popen(PA_HOME_CANDIDATES, candidates, 0);
+    sysexec_stub_add_popen("pm list packages -s", PA_SYSTEM_PACKAGES, 0);
+    sysexec_stub_add_popen("--es operation dashboard_home_policy", builtin, 0);
+    sysexec_stub_write_file_on_run("uiautomator dump", PA_TEST_DUMP, PA_XML_GOOD);
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_HOME 1 repair", out, sizeof out);
+    CHECK(captured_argv("/system/bin/input", tap) == 0, "PA_HOME never presses Always while a user-installed app is a HOME candidate\n");
+    CHECK(pa_field_is(out, "chooser", "other_app"), "a chooser with a user-installed HOME candidate is reported as other_app (got '%s')\n", out);
+    CHECK(captured_argv("/system/bin/input", back) == 1, "that chooser is dismissed\n");
+
+    // The candidate list does not name this app: nothing proves the read, so nothing is pressed.
+    replace_text(PA_CANDIDATES_PORTAL, "io.panelassistant.android/", "com.android.launcher3/", candidates, sizeof candidates);
+    sysexec_stub_reset();
+    pa_stub_identity("29\n");
+    sysexec_stub_add_popen_times("--es operation dashboard_home_policy", builtin, 0, 1);
+    sysexec_stub_add_popen("--es operation setup_eligibility", "Broadcast completed: result=1, data=\"panel-assistant-setup-eligible\"\n", 0);
+    sysexec_stub_add_popen(PA_HOME_QUERY, PA_CHOOSER, 0);
+    sysexec_stub_add_popen(PA_HOME_CANDIDATES, candidates, 0);
+    sysexec_stub_add_popen("pm list packages -s", "package:com.android.launcher3\n" PA_SYSTEM_PACKAGES, 0);
+    sysexec_stub_add_popen("--es operation dashboard_home_policy", builtin, 0);
+    sysexec_stub_write_file_on_run("uiautomator dump", PA_TEST_DUMP, PA_XML_GOOD);
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_HOME 1 repair", out, sizeof out);
+    CHECK(captured_argv("/system/bin/input", tap) == 0 && pa_field_is(out, "chooser", "other_app"),
+          "PA_HOME never presses Always when the candidate list lacks this app (got '%s')\n", out);
+
+    // A German panel, only the system launcher beside this app: pressed as before.
+    replace_text(PA_XML_GOOD, "Use Panel Assistant as Home", "Panel Assistant als Startbildschirm verwenden", xml, sizeof xml);
+    sysexec_stub_reset();
+    pa_stub_home_builtin();
+    sysexec_stub_add_popen("--es operation dashboard_home_policy", builtin, 0);
+    sysexec_stub_write_file_on_run("uiautomator dump", PA_TEST_DUMP, xml);
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_HOME 1 repair", out, sizeof out);
+    CHECK(captured_argv("/system/bin/input", tap) == 1 && pa_field_is(out, "chooser", "tapped"),
+          "PA_HOME presses Always on a German chooser with only system candidates (got '%s')\n", out);
 }
 
 static void test_pa_home_chooser(void) {
@@ -1016,6 +1073,7 @@ static void test_pa_commands(void) {
     test_pa_repair();
     test_pa_repair_keeps_owner_choices();
     test_pa_home_chooser();
+    test_pa_home_chooser_candidates();
     test_pa_home_lock();
     test_pa_records();
     test_pa_handback_admin_observe();

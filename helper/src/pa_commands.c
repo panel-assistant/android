@@ -12,6 +12,7 @@
 #include "sysexec.h"
 #include "util.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
@@ -927,6 +928,54 @@ static enum pa_chooser_read pa_parse_chooser(char *ui, unsigned *x, unsigned *y)
     return PA_CHOOSER_TAP;
 }
 
+// The chooser's title names a label, and every node in its window is `package="android"`, so the
+// window cannot say which package the Always button would make HOME: another installed app may
+// carry this app's label, or contain it. The package manager can. Always is pressed only when every
+// HOME candidate is this app (either id) or a preinstalled system package, and this app is among
+// them. An unreadable or unexpected list presses nothing. Language-independent: no label is read.
+#define PA_HOME_CANDIDATES_MAX 16
+static int pa_home_candidates_trusted(pa_run *r) {
+    const char *const query[] = { "cmd", "package", "query-activities", "--brief", "-a", "android.intent.action.MAIN",
+                                  "-c", "android.intent.category.HOME", NULL };
+    if (pa_capture(r, query, r->dump, PA_DUMP_MAX) != 0) return 0;
+    char packages[PA_HOME_CANDIDATES_MAX][128];
+    int count = 0, own = 0;
+    for (const char *p = r->dump; *p; ) {
+        const char *end = strchr(p, '\n');
+        size_t len = end ? (size_t)(end - p) : strlen(p);
+        const char *q = p;
+        while (q < p + len && *q == ' ') q++;
+        size_t n = (size_t)(p + len - q);
+        if (n && memchr(q, '/', n)) {
+            const char *slash = memchr(q, '/', n);
+            size_t pkg = (size_t)(slash - q);
+            if (pkg == 0 || pkg >= sizeof packages[0]) return 0;
+            for (const char *c = q; c < p + len; c++)
+                if (!(isalnum((unsigned char)*c) || *c == '.' || *c == '_' || *c == '$' || *c == '/')) return 0;
+            if ((pkg == strlen(r->package) && strncmp(q, r->package, pkg) == 0) ||
+                (pkg == strlen(PA_LEGACY_PACKAGE) && strncmp(q, PA_LEGACY_PACKAGE, pkg) == 0)) {
+                own = 1;
+            } else {
+                if (count == PA_HOME_CANDIDATES_MAX) return 0;
+                memcpy(packages[count], q, pkg);
+                packages[count++][pkg] = '\0';
+            }
+        }
+        if (!end) break;
+        p = end + 1;
+    }
+    if (!own) return 0;
+    if (!count) return 1;
+    const char *const system[] = { "pm", "list", "packages", "-s", NULL };
+    if (pa_capture(r, system, r->dump, PA_DUMP_MAX) != 0) return 0;
+    for (int i = 0; i < count; i++) {
+        char line[160];
+        snprintf(line, sizeof line, "package:%s", packages[i]);
+        if (!pa_has_line(r->dump, line)) return 0;
+    }
+    return 1;
+}
+
 static void pa_chooser(pa_run *r, pa_home_state *st, pa_allowed_fn allowed) {
     snprintf(st->chooser, sizeof st->chooser, "no_button");
     const char *const home_key[] = { "input", "keyevent", "3", NULL };
@@ -948,6 +997,7 @@ static void pa_chooser(pa_run *r, pa_home_state *st, pa_allowed_fn allowed) {
     int has_button = strstr(ui, "resource-id=\"android:id/button_") != NULL;
     unsigned x = 0, y = 0;
     enum pa_chooser_read read = pa_parse_chooser(ui, &x, &y);
+    if (read == PA_CHOOSER_TAP && !pa_home_candidates_trusted(r)) read = PA_CHOOSER_OTHER_APP;
     if (read == PA_CHOOSER_TAP) {
         // Chooser discovery waited on Android: re-read the authority immediately before pressing.
         if (allowed && !allowed(r, st)) {
