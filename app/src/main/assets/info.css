@@ -833,7 +833,7 @@ details.disclosure p{color:var(--dim);font-size:.9rem;line-height:1.55}
 .profile-toolbar.profile-toolbar-start{align-items:center}
 .profile-toolbar-start select,.profile-toolbar-start .pbtn{box-sizing:border-box;height:32px}
 .profile-toolbar-start select{padding:0 8px;border-radius:6px;border:1px solid var(--border2);background:var(--input-bg2);color:var(--text);font:inherit;font-weight:600}
-.profile-toolbar-start .profile-pickers{flex:0 1 640px;min-width:min(14rem,100%)}
+.profile-toolbar-start .profile-pickers{flex:1 1 22rem;min-width:min(14rem,100%)}
 .profile-toolbar-status{flex:1 1 14rem;min-width:0;color:var(--dim);font-size:.82rem;overflow-wrap:anywhere}
 .profile-toolbar-status [data-kind=error]{color:var(--profile-danger-fg)}
 /* A compact toolbar keeps its few actions beside the picker on a phone; the picker yields the width. */
