@@ -215,6 +215,10 @@
         caret = { value: active.value, start: active.selectionStart, end: active.selectionEnd, direction: active.selectionDirection };
       }
     } catch (_) { caret = null; }
+    // Rebuilding removes the cards; removing a control that still has focus (a select whose picker has just
+    // closed) made the browser lay the emptied grid out at once and clamp the scroll to the top (android #211).
+    // Let go of focus first; it returns to the same control below without scrolling.
+    if (row && typeof active.blur === "function") active.blur();
     renderNow();
     if (index < 0 || document.activeElement !== document.body) return;
     var again = focusables(document.getElementById(row.id))[index];
