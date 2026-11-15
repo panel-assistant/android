@@ -887,9 +887,15 @@ details.disclosure.disclosure-spaced{margin:18px 0}
 /* Label and value rows in a card: the value is quiet and may carry the full identifier in its title. */
 .fact-rows>.frow{padding:6px 0}
 .fact-rows>.note{margin:8px 0 2px}
-/* A row of related buttons: one line, each growing to share it; wrapped, each fills its line. */
-.frow.frow-buttons .fctl{display:flex;flex-wrap:wrap;gap:8px;width:100%;max-width:none;margin-left:0}
-.frow.frow-buttons .fctl>.pbtn{flex:1 1 auto;text-align:center}
+/* A group of related buttons: equal columns, so a wrapped group stays regular; one per line on a phone. */
+.frow.frow-buttons .fctl{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(12rem,100%),1fr));gap:8px;width:100%;max-width:none;margin-left:0}
+.frow.frow-buttons .fctl>.pbtn{white-space:normal;text-align:center}
+/* A line of facts: each fact stays whole and carries its separator in front; the separator of the first fact
+   on any line falls in the clipped margin, so no line starts or ends with one. */
+.fact-line{display:block;overflow:hidden}
+.fact-run{display:block;margin-left:-1.1em}
+.fact{display:inline-block;max-width:100%;overflow-wrap:anywhere}
+.fact-sep{display:inline-block;width:1.1em;text-align:center}
 /* A field row's button matches its field's height. */
 .frow.frow-field .fctl>.pbtn{box-sizing:border-box;height:34px}
 /* A toolbar whose controls share one height. */
