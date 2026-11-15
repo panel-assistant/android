@@ -932,12 +932,19 @@ class PaneldServer internal constructor(
      * Bodies that must move as blobs are left to the session's own operations above. Null when no
      * dispatcher holds the name.
      */
-    private suspend fun manageThroughDispatcher(op: String, args: JSONObject, onPending: () -> Unit): PanelAssistantManageReply? {
+    internal suspend fun managedProfileRequest(op: String, args: JSONObject, admit: () -> Boolean): PanelAssistantManageReply? {
+        if (op != "profiles.managed_apply" && op != "profiles.managed_status") return null
+        return manageThroughDispatcher(op, args, {}, admit)
+    }
+
+    private suspend fun manageThroughDispatcher(op: String, args: JSONObject, onPending: () -> Unit, managedAdmission: (() -> Boolean)? = null): PanelAssistantManageReply? {
         val kind = manageTable[op]?.kind ?: return null
         // Panel Assistant changes this panel only through its own operations above and the settings allowlist
         // (protocol section 20.2); through this fall-through it may read, never command, except hand HOME back
         // before it removes the app from a panel whose ADB is closed.
-        if (kind != io.panelassistant.android.ManageKind.READ && op != PanelAssistantTransportProtocol.MANAGE_HAND_BACK_HOME) {
+        if (kind != io.panelassistant.android.ManageKind.READ && op != PanelAssistantTransportProtocol.MANAGE_HAND_BACK_HOME &&
+            !(op == "profiles.managed_apply" && managedAdmission != null)
+        ) {
             return PanelAssistantManageReply(
                 PanelAssistantTransportProtocol.OUTCOME_REFUSED,
                 io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE,
@@ -947,7 +954,8 @@ class PaneldServer internal constructor(
         val dispatcher = door() ?: return null
         val reply = kotlinx.coroutines.suspendCancellableCoroutine<io.panelassistant.android.ManageReply> { waiting ->
             dispatcher.manage(
-                java.util.UUID.randomUUID().toString(), op, args, io.panelassistant.android.CommandOrigin.panelAssistant(),
+                java.util.UUID.randomUUID().toString(), op, args, io.panelassistant.android.CommandOrigin.panelAssistant()
+                    .withManagedProfileAdmission(managedAdmission ?: { false }),
                 blobs = null, onPending = onPending,
             ) { answer -> if (waiting.isActive) waiting.resume(answer) {} }
         }

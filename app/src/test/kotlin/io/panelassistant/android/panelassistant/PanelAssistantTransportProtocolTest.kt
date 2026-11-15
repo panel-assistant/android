@@ -60,6 +60,7 @@ class PanelAssistantTransportProtocolTest {
 
     @Test fun `hello requires schema 3 so old integrations cannot bind an installation identity`() {
         val bare = JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY))
+        assertFalse(bare.has("managed_profiles"))
         assertEquals(0, bare.getJSONArray("capabilities").length())
         assertEquals(0, bare.getJSONArray("channels").length())
         val hello = JSONObject(
@@ -68,6 +69,7 @@ class PanelAssistantTransportProtocolTest {
                 listOfNotNull(PanelAssistantChannelCatalog.describe("relay3")),
             ),
         )
+        assertEquals(1, hello.getJSONObject("managed_profiles").getInt("version"))
         assertEquals(5, hello.getJSONObject("protocol").getInt("min"))
         assertEquals(5, hello.getJSONObject("protocol").getInt("max"))
         assertTrue(Regex("^[0-9a-f]{64}$").matches(hello.getString("contract_digest")))

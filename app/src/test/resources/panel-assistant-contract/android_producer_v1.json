@@ -168,6 +168,7 @@
           "force_update": false
         }],
         "contract_digest": "b90edd84f635e2c0016f8be8f6673bc169cac7caa013b64b9c815deddcc562b5",
+        "managed_profiles": {"version": 1},
         "id": 1,
         "type": "panel_assistant/hello",
         "did": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
@@ -229,7 +230,7 @@
       }
     }
   ],
-  "sourceRevision": "41aebe13c3b8f77323b75941d50186f640d12c73",
+  "sourceRevision": "3c0ab683b752ea050e904b97f37fd358492335d2",
   "channelDescriptors": [
     {
       "entity_category": null,

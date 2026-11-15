@@ -105,6 +105,9 @@ private val PROFILE_REVISION = Regex("^[a-f0-9]{64}$")
  */
 internal fun Route.profileRoutes(dependencies: ProfileRouteDependencies) {
     val admin = dependencies.admin
+    (admin as? io.panelassistant.android.device.profile.RuntimeProfileRegistry)?.let { registry ->
+        manageTable()?.let { table -> registerManagedProfileOperations(table, registry, dependencies) }
+    }
     route("/profiles") { ops {
         get("") {
             val status = admin.status()
@@ -491,7 +494,7 @@ private fun schemaJson(admin: ProfileAdmin): JSONObject {
         }))
 }
 
-private fun statusJson(status: ProfileStatus): JSONObject = JSONObject()
+internal fun statusJson(status: ProfileStatus): JSONObject = JSONObject()
     .put("catalog_revision", status.catalogRevision)
     .put("selection", selectionJson(status.selection))
     .put("active", status.active?.let(::summaryJson) ?: JSONObject.NULL)
@@ -520,6 +523,9 @@ private fun summaryJson(summary: ProfileSummary): JSONObject = JSONObject()
     .put("schema", summary.schema)
     .put("content_version", summary.contentVersion)
     .put("imported_at", summary.importedAtEpochMs ?: JSONObject.NULL)
+    .put("effective_configuration", summary.effectiveConfiguration?.let {
+        JSONObject().put("version", it.version).put("sha256", it.sha256)
+    } ?: JSONObject.NULL)
     .put("author", summary.author ?: JSONObject.NULL)
     .put("maturity", summary.maturity.name.lowercase())
     .put("trusted_provenance", summary.trustedProvenance)

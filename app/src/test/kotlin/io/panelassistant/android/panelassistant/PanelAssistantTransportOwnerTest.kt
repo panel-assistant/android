@@ -1396,6 +1396,31 @@ class PanelAssistantTransportOwnerTest {
         harness.owner.close()
     }
 
+    @Test fun aManagedProfileStillQueuedWhenItsSessionEndsIsNotAdmitted() = runTest {
+        val queued = CompletableDeferred<Unit>()
+        val admitted = mutableListOf<Boolean>()
+        val management = object : PanelAssistantManagement by FakeManagement() {
+            override suspend fun managedProfileRequest(op: String, args: JSONObject, admit: () -> Boolean): PanelAssistantManageReply? {
+                withContext(NonCancellable) { queued.await() }
+                admitted += admit()
+                return PanelAssistantManageReply("refused", "expired", null)
+            }
+        }
+        val first = FakeConnection(Ha.accepting(capabilities = listOf("management")))
+        val harness = harness(first, FakeConnection(Ha.accepting(capabilities = listOf("management"))), management = management)
+        harness.owner.replaceDemand(DEMAND)
+        runCurrent()
+        first.inbound.trySend(Ha.manage("profile1", "profiles.managed_apply", args = JSONObject()))
+        runCurrent()
+        first.inbound.trySend(Ha.sessionClosed("entry_unloaded"))
+        advanceTimeBy(5_000)
+        runCurrent()
+        queued.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(false), admitted)
+        harness.owner.close()
+    }
+
     @Test fun aSessionThatDoesNotGrantManagementNeverRunsIt() = runTest {
         val management = FakeManagement()
         val connection = FakeConnection(Ha.accepting(capabilities = emptyList()))

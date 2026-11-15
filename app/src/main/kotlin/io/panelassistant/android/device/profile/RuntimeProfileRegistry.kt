@@ -144,6 +144,99 @@ class RuntimeProfileRegistry internal constructor(
         clock = System::currentTimeMillis,
     )
 
+    /** Read the durable receipt against the actual native activation and healthy marker. */
+    @Synchronized
+    fun managedStatus(): ManagedProfileResult {
+        ensureHydrated()
+        val receipt = ManagedProfileReceipt.parse(preferences.getString(KEY_MANAGED, ""))
+        val activation = readActivation()
+        val updated = receipt?.let {
+            when {
+                it.state == "preparing" -> it.copy(state = "rejected", error = "interrupted-before-activation")
+                it.state == "applied" && (activation.generation != it.generation ||
+                    activation.phase != ProfileActivationPhase.ACTIVE || readActiveRef() != it.ref ||
+                    readSelection() != ProfileSelection.Pinned(requireNotNull(it.ref))) ->
+                    it.copy(state = "rolled_back", error = "activation-superseded")
+                it.state !in setOf("pending", "applying") -> it
+                activation.generation != it.generation -> it.copy(state = "rolled_back", error = "activation-superseded")
+                activation.phase == ProfileActivationPhase.ACTIVE && readActiveRef() == it.ref &&
+                    readSelection() == ProfileSelection.Pinned(requireNotNull(it.ref)) -> it.copy(state = "applied", error = null)
+                activation.phase == ProfileActivationPhase.PENDING -> it.copy(state = "pending")
+                activation.phase == ProfileActivationPhase.APPLYING -> it.copy(state = "applying")
+                else -> it.copy(state = "rolled_back", error = "activation-rolled-back")
+            }
+        }
+        if (updated != receipt && updated != null && !preferences.put(KEY_MANAGED to updated.stored())) {
+            return ManagedProfileResult(statusLocked(), receipt, "receipt-persist-failed")
+        }
+        return ManagedProfileResult(statusLocked(), updated)
+    }
+
+    /** All admission, import and selection effects share the registry's existing single owner. */
+    @Synchronized
+    fun managedApply(
+        assignmentId: String,
+        intentId: String,
+        sequence: Long,
+        rawYaml: String,
+        expectedCatalogRevision: Long?,
+        admit: () -> Boolean,
+        restartAllowed: () -> Boolean,
+        requestRestart: () -> Boolean,
+    ): ManagedProfileResult {
+        val current = managedStatus()
+        fun refused(code: String) = ManagedProfileResult(statusLocked(), current.receipt, code)
+        val prior = current.receipt
+        if (current.error != null) return current
+        if (!admit()) return refused("expired")
+        if (prior != null && sequence <= prior.sequence) {
+            return if (sequence == prior.sequence && assignmentId == prior.assignmentId && intentId == prior.intentId &&
+                prior.bodySha256 == ProfileYaml.sha256(rawYaml)) current
+            else refused("stale-intent")
+        }
+        if (readActivation().phase in setOf(ProfileActivationPhase.PENDING, ProfileActivationPhase.APPLYING)) return refused("activation-in-progress")
+        if (expectedCatalogRevision != null && expectedCatalogRevision != catalogRevision()) return refused("catalog-stale")
+        if (!restartAllowed()) return refused("destructive-operation-in-progress")
+        val preview = preview(rawYaml)
+        val ref = preview.summary?.ref
+        var receipt = ManagedProfileReceipt(assignmentId, intentId, sequence, ref, "preparing", bodySha256 = ProfileYaml.sha256(rawYaml))
+        if (!admit()) return refused("expired")
+        if (!preferences.put(KEY_MANAGED to receipt.stored())) return refused("receipt-persist-failed")
+        fun reject(code: String): ManagedProfileResult {
+            receipt = receipt.copy(state = "rejected", error = code)
+            val persisted = preferences.put(KEY_MANAGED to receipt.stored())
+            return ManagedProfileResult(statusLocked(), receipt, if (persisted) code else "receipt-persist-failed")
+        }
+        // Exact bundled bytes retain their native trust and fallback role. Newly supplied bytes still
+        // enter the normal untrusted preview/import path, even when they claim a bundled ID.
+        val existing = ref?.let(entries::get)?.takeIf { it.compatible }
+        if (existing == null) {
+            if (!preview.compatible || preview.previewToken == null || ref == null) return reject("profile-incompatible")
+            val imported = importProfile(rawYaml, preview.previewToken)
+            if (imported is ProfileMutation.Rejected) return reject(imported.issues.firstOrNull()?.presentation?.code ?: "profile-import-failed")
+        }
+        if (!admit()) return reject("expired")
+        // The receipt and selection are committed atomically, before a restart can be requested.
+        val generation = readActivation().generation + 1
+        receipt = receipt.copy(state = "pending", generation = generation)
+        val selection = selectManaged(ProfileSelection.Pinned(ref), catalogRevision(), receipt, admit)
+        if (selection is ProfileMutation.Rejected) return reject(if (!admit()) "expired" else
+            selection.issues.firstOrNull()?.presentation?.code ?: "profile-selection-failed")
+        selection as ProfileMutation.Success
+        if (!selection.restartRequired) {
+            val healthy = readActivation().phase == ProfileActivationPhase.ACTIVE && readActiveRef() == ref
+            receipt = receipt.copy(state = if (healthy) "applied" else "rejected", generation = readActivation().generation,
+                error = if (healthy) null else "profile-not-healthy")
+            if (!preferences.put(KEY_MANAGED to receipt.stored())) return ManagedProfileResult(statusLocked(), receipt, "receipt-persist-failed")
+            return ManagedProfileResult(statusLocked(), receipt)
+        }
+        if (!admit() || !restartAllowed() || !runCatching(requestRestart).getOrDefault(false)) {
+            if (!abortPendingActivation("Managed profile restart was not admitted.")) return ManagedProfileResult(statusLocked(), receipt, "activation-abort-persist-failed")
+            return managedStatus()
+        }
+        return managedStatus()
+    }
+
     override fun schema(): ProfileSchemaDescriptor = ProfileMetadata.schema
 
     override fun drivers(): List<ProfileDriverDescriptor> = ProfileMetadata.drivers
@@ -399,7 +492,10 @@ class RuntimeProfileRegistry internal constructor(
     }
 
     @Synchronized
-    override fun select(selection: ProfileSelection, expectedCatalogRevision: Long): ProfileMutation {
+    override fun select(selection: ProfileSelection, expectedCatalogRevision: Long): ProfileMutation =
+        selectManaged(selection, expectedCatalogRevision, null)
+
+    private fun selectManaged(selection: ProfileSelection, expectedCatalogRevision: Long, managed: ManagedProfileReceipt?, admit: () -> Boolean = { true }): ProfileMutation {
         ensureHydrated()
         if (expectedCatalogRevision != catalogRevision()) return staleCatalog()
         if (selection is ProfileSelection.Pinned) {
@@ -441,6 +537,7 @@ class RuntimeProfileRegistry internal constructor(
             message = "Selection staged; restart required.",
             presentation = ProfilePresentation("activation-pending"),
         )
+        if (!admit()) return ProfileMutation.Rejected(statusLocked(), listOf(ProfileIssue(ProfileIssueSeverity.ERROR, "managed", "Managed profile session expired before selection.")))
         if (!preferences.put(
                 *selectionState(selection),
                 KEY_PHASE to next.phase.name,
@@ -449,6 +546,7 @@ class RuntimeProfileRegistry internal constructor(
                 KEY_DESIRED to encode(selection),
                 KEY_MESSAGE to next.message,
                 KEY_PRESENTATION_CODE to "activation-pending",
+                *if (managed != null) arrayOf(KEY_MANAGED to managed.stored()) else emptyArray(),
                 KEY_CATALOG_REVISION to catalogRevision() + 1,
             )) return rejected("activation", "Could not persist the staged selection.", "selection-persist-failed")
         return ProfileMutation.Success(
@@ -1235,6 +1333,9 @@ class RuntimeProfileRegistry internal constructor(
             }.distinctBy { it.url }
         }.orEmpty(),
         importedAtEpochMs = entry.importedAtEpochMs.takeIf { entry.origin == ProfileOrigin.IMPORTED },
+        effectiveConfiguration = entry.document?.takeIf { entry.compatible }?.let {
+            ProfileEffectiveConfiguration.of(it, entry.origin)
+        },
     )
 
     private fun statusLocked(): ProfileStatus {
@@ -1456,6 +1557,7 @@ class RuntimeProfileRegistry internal constructor(
                 }
 
         private const val AUTO = "auto"
+        private const val KEY_MANAGED = "managed_profile_receipt"
         private const val KEY_SELECTION = "selection"
         private const val KEY_PHASE = "activation_phase"
         private const val KEY_GENERATION = "activation_generation"
