@@ -863,8 +863,11 @@ details.disclosure.disclosure-line{margin:18px 0}
 .row-grid>.frow>.fctl{grid-column:2;grid-row:1/-1;align-self:start;display:flex;flex-direction:column;align-items:flex-end;gap:6px;margin:0;width:auto;max-width:none}
 .row-grid>.frow>.fctl>select{box-sizing:border-box;width:9.5rem;height:32px;min-width:0;flex:none}
 .row-grid>.frow>.fctl>.pbtn{box-sizing:border-box;min-height:32px}
-@media (max-width:600px){.row-grid>.frow{padding:4px 0;grid-template-rows:none}.row-grid>.frow>.flabel>small{margin-top:0;line-height:1.25}.row-grid>.frow>.flabel>:not(:first-child){grid-column:1/-1}
-  .row-grid>.frow>.fctl{grid-row:1}.row-grid>.frow>.fctl>select{width:auto;height:28px}}
+@media (max-width:600px){.row-grid>.frow{padding:5px 0;grid-template-rows:none}
+  .row-grid>.frow>.flabel>span:first-child{min-height:0;line-height:1.3}
+  .row-grid>.frow>.flabel>small{margin-top:0;line-height:1.25}
+  .row-grid>.frow>.flabel>:nth-child(n+3){grid-column:1/-1}
+  .row-grid>.frow>.fctl{grid-row:1/span 2}.row-grid>.frow>.fctl>select{width:auto;height:28px}}
 /* A grid of cards: both engines lay out the same columns, cards top-aligned. */
 .card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(400px,100%),1fr));gap:18px;align-items:start;margin:0 0 18px}
 .card-grid>.card{margin:0}
