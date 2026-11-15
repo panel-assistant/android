@@ -843,8 +843,16 @@ details.disclosure p{color:var(--dim);font-size:.9rem;line-height:1.55}
 /* A disclosure whose summary is a line of facts: pill, text and summary share a baseline; open, the text
    follows below at reading width. */
 details.disclosure.disclosure-line{margin:18px 0}
+.disclosure-line>summary{list-style:none}
+.disclosure-line>summary::-webkit-details-marker{display:none}
 .disclosure-line>summary .pill{vertical-align:baseline;color:var(--text);margin-right:10px}
 .disclosure-line>summary .muted{margin-right:10px}
+/* The disclosure triangle belongs to the link text and wraps with it as one unit. */
+.disclosure-line>summary>:last-child{display:inline-block;white-space:nowrap}
+.disclosure-line>summary>:last-child::before{content:"";display:inline-block;margin-right:6px;border-style:solid;border-width:5px 0 5px 7px;border-color:transparent transparent transparent currentColor;transition:transform .15s}
+.disclosure-line[open]>summary>:last-child::before{transform:rotate(90deg)}
+/* A disclosure with the standard gap above and below. */
+details.disclosure.disclosure-spaced{margin:18px 0}
 .disclosure-line>p{max-width:80ch}
 /* A filter bar: label then field, two fields of equal width on one line, wrapping when it must; on a phone
    each label sits above its field and a button stays beside the last field. */
@@ -867,7 +875,10 @@ details.disclosure.disclosure-line{margin:18px 0}
   .row-grid>.frow>.flabel>span:first-child{min-height:0;line-height:1.25}
   .row-grid>.frow>.flabel>small{margin-top:0;font-size:.74rem;line-height:1.2}
   .row-grid>.frow>.flabel>:nth-child(n+3){grid-column:1/-1}
-  .row-grid>.frow>.fctl{grid-row:1/span 2}.row-grid>.frow>.fctl>select{width:auto;height:28px}}
+  .row-grid>.frow>.fctl{grid-row:1/span 2}.row-grid>.frow>.fctl>select{width:auto;height:28px}
+  .row-grid>.frow>.fctl:has(>select){display:contents}
+  .row-grid>.frow>.fctl:has(>select)>select{grid-column:2;grid-row:1/span 2;justify-self:end}
+  .row-grid>.frow>.fctl:has(>select)>:not(select){grid-column:1/-1;justify-self:end;margin-top:4px}}
 /* A grid of cards: both engines lay out the same columns, cards top-aligned. */
 .card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(400px,100%),1fr));gap:18px;align-items:start;margin:0 0 18px}
 .card-grid>.card{margin:0}
@@ -875,16 +886,26 @@ details.disclosure.disclosure-line{margin:18px 0}
 /* Label and value rows in a card: the value is quiet and may carry the full identifier in its title. */
 .fact-rows>.frow{padding:6px 0}
 .fact-rows>.note{margin:8px 0 2px}
+/* A row of related buttons: one line, each growing to share it; wrapped, each fills its line. */
+.frow.frow-buttons .fctl{display:flex;flex-wrap:wrap;gap:8px;width:100%;max-width:none;margin-left:0}
+.frow.frow-buttons .fctl>.pbtn{flex:1 1 auto;text-align:center}
 /* A field row's button matches its field's height. */
 .frow.frow-field .fctl>.pbtn{box-sizing:border-box;height:34px}
 /* A toolbar whose controls share one height. */
 .log-toolbar.log-toolbar-even select,.log-toolbar.log-toolbar-even .log-filter,.log-toolbar.log-toolbar-even .pbtn{box-sizing:border-box;height:32px;padding-top:0;padding-bottom:0}
 /* The profile editor beside its review on a wide page: the editor about 60%, the review column as tall as
    the editor with each list scrolling inside it. */
+/* Review panes drawn as the editor pane is: bordered, with a header bar carrying the title and a body that
+   scrolls its list. Side by side under the editor, stacked on a phone. */
+.profile-review.profile-review-panes{gap:14px;margin:0 0 14px}
+.profile-review-panes>section{display:flex;flex-direction:column;min-height:0;background:var(--card);border:1px solid var(--card-border);border-radius:12px;overflow:hidden}
+.profile-review-panes>section>h3{margin:0;padding:9px 12px;background:var(--card-head);border-bottom:1px solid var(--divider);font-size:1rem;font-weight:400;text-transform:none;letter-spacing:0;color:var(--text)}
+.profile-review-panes>section>div{flex:1 1 auto;min-height:0;overflow:auto;padding:10px 12px}
 @media (min-width:1440px){
-  .profile-workspace{display:grid;grid-template-columns:minmax(720px,60%) minmax(0,1fr);gap:18px;margin:0 0 14px}
-  .profile-workspace>.profile-editor-pane{margin:0}
-  .profile-side{display:flex;flex-direction:column;min-height:0;contain:size}
-  .profile-side .profile-review{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,1fr);flex:1 1 auto;min-height:0}
-  .profile-side .profile-review>section{min-height:0;overflow:auto}}
+  .profile-workspace{display:grid;grid-template-columns:minmax(720px,60%) minmax(0,1fr);column-gap:18px;margin:0 0 14px}
+  .profile-workspace>.profile-side{display:contents}
+  .profile-side>.note{grid-column:1/-1;grid-row:1;margin:0 0 8px}
+  .profile-side>.profile-status{grid-column:1/-1;grid-row:2}
+  .profile-workspace>.profile-editor-pane{grid-column:1;grid-row:3;margin:0}
+  .profile-side>.profile-review{grid-column:2;grid-row:3;grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,1fr);margin:0;contain:size}}
 /* component:end */
