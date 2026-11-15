@@ -316,6 +316,7 @@ internal class ManageDoorTest : PanelRuntimeRig() {
             "dashboard.clear_storage", "companion.repair_url", "tame", "tame.record", "tame.suggest",
             "hand_back_home", "display", "display.density",
             "dashboard.entity_filter", "dashboard.entity_filter.set", "dashboard.entities",
+            "dashboard.entities.evidence",
             "dashboard.entities.sync", "dashboard.entities.sync.set", "dashboard.entities.issues",
             "dashboard.entities.issues.set", "dashboard.entities.activate", "dashboard.entities.policy",
             "dashboard.entities.override", "dashboard.entities.overrides", "dashboard.entities.reset",

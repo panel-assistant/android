@@ -18,7 +18,9 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import io.panelassistant.android.ManageKind
 import io.panelassistant.android.ManageTable
+import io.panelassistant.android.dashboard.EntityLearningManager
 import io.panelassistant.android.security.LocalApprovalBroker
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -79,6 +81,15 @@ class SocketHttpParityMatrixTest {
             ).forEach { (name, value) ->
                 PaneldServer::class.java.getDeclaredField(name).apply { isAccessible = true }.set(fixture.server, value)
             }
+            // The cold manager has no catalogue store; evidence reads should return unavailable on both doors.
+            // Restore the constructor's generation default so that read can reach its absent-store response.
+            val learning = PaneldServer::class.java.getDeclaredField("entityLearning").run {
+                isAccessible = true
+                get(fixture.server) as EntityLearningManager
+            }
+            EntityLearningManager::class.java.getDeclaredField("effectGeneration").apply {
+                isAccessible = true
+            }.set(learning, AtomicLong())
             testApplication {
                 application { fixture.mount(this) }
                 result = withTimeoutOrNull(DEADLINE_MS) { block() }

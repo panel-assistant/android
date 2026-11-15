@@ -52,15 +52,38 @@ class NativeLocalizationContractTest {
         assertTrue(accessibility.contains("android:description=\"@string/a11y_description\""))
     }
 
-    @Test fun nativeUiSinksDoNotEmbedEnglishLiterals() {
-        val sink = Regex(
-            "(?:\\b(?:text|contentDescription|navigationContentDescription|subtitle)\\s*=|" +
-                "\\.(?:setText|setTitle|setMessage|setPositiveButton|setNegativeButton|setNeutralButton|" +
-                "setContentTitle|setContentText)\\s*\\(|" +
-                "\\b(?:menu\\.add|surface\\.(?:heading|detail|caption|action)|text|button|Tile|" +
-                "updateForegroundStatus|startForegroundCompat|announceDeliberateRestart|" +
-                "showBlockedAdmissionScreen|foregroundNotification)\\s*\\()\\s*\"([^\"\\n]*)\"",
+    private val nativeUiSink = Regex(
+        "(?:\\b(?:text|contentDescription|navigationContentDescription|subtitle)\\s*=|" +
+            "\\.(?:setText|setTitle|setMessage|setPositiveButton|setNegativeButton|setNeutralButton|" +
+            "setContentTitle|setContentText)\\s*\\(|" +
+            "\\b(?:menu\\.add|surface\\.(?:heading|detail|caption|action)|" +
+            // Native text helpers take styling arguments; text(name) can instead read a data field.
+            "text(?!\\s*\\(\\s*\"[^\"\\n]*\"\\s*\\))|button|Tile|" +
+            "updateForegroundStatus|startForegroundCompat|announceDeliberateRestart|" +
+            "showBlockedAdmissionScreen|foregroundNotification)\\s*\\()\\s*\"([^\"\\n]*)\"",
+    )
+
+    @Test fun nativeUiSinkScanDistinguishesStyledTextFromDataReaders() {
+        val source = """
+            text("instance")
+            text("source_hex")
+            text("Native heading", 20f, body)
+            text("Native \"heading\"", 20f, body)
+            text("Native commented heading" /* styling */, 20f, body)
+            view.text = "Native label"
+            dialog.setMessage("Native message")
+            surface.heading("Native notice")
+        """.trimIndent()
+        assertEquals(
+            listOf(
+                "Native heading", "Native \\", "Native commented heading",
+                "Native label", "Native message", "Native notice",
+            ),
+            nativeUiSink.findAll(source).map { it.groupValues[1] }.toList(),
         )
+    }
+
+    @Test fun nativeUiSinksDoNotEmbedEnglishLiterals() {
         val deliberateNonLanguageLiterals = setOf(
             "Panel Assistant",
             "v\${BuildConfig.VERSION_NAME}",
@@ -68,7 +91,7 @@ class NativeLocalizationContractTest {
             "\${volume.getPercent()}%",
         )
         productionKotlin.forEach { (name, source) ->
-            val violations = sink.findAll(source)
+            val violations = nativeUiSink.findAll(source)
                 .map { it.groupValues[1] }
                 .filter { literal -> literal.any(Char::isLetter) && literal !in deliberateNonLanguageLiterals }
                 .toList()
