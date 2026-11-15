@@ -129,6 +129,8 @@ h2 small{text-transform:none;letter-spacing:0;color:var(--ok-dim);font-weight:40
 /* component:begin */
 .cards{columns:400px;column-gap:18px;container:panelcards/inline-size}
 .card{background:var(--card);border:1px solid var(--card-border);border-radius:12px;padding:14px 16px;margin:0 0 18px;break-inside:avoid;-webkit-column-break-inside:avoid;box-sizing:border-box;--single-column:0}
+/* A list of setting rows laid out as a card wall: each row stays whole in its column. */
+.cards>.frow{break-inside:avoid;-webkit-column-break-inside:avoid}
 /* Card title-bar: a subtly demarcated full-width header (slight tint + divider) separating the title
    from content. Also the intended drag handle for card reordering + home for a collapse triangle. */
 .card h2{margin:-14px -16px 12px;padding:9px 16px;background:var(--card-head);border-bottom:1px solid var(--divider);border-radius:12px 12px 0 0;font-size:.95rem;color:var(--accent2);text-transform:uppercase;letter-spacing:.04em}
@@ -445,6 +447,11 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 /* WebKit keeps a select's vertical padding inside the fixed 34px box and clips the value text; the
    browser centres select text itself, so only the horizontal padding is needed. */
 .frow select{padding-top:0;padding-bottom:0}
+/* A field row on a wide page: the menu or field follows its label directly and takes the spare width, up to
+   a reading width; a button stays after it. It wraps under the label when the row is too narrow. */
+.frow.frow-field .flabel{flex:0 0 auto}
+.frow.frow-field .fctl{flex:1 1 0;min-width:min(12em,100%);max-width:40rem;margin-left:0}
+.frow.frow-field .fctl>input,.frow.frow-field .fctl>select{flex:1 1 auto;min-width:0}
 /* component:end */
 /* The package picker's inline 92% width excludes its padding and border; on a phone that runs past the edge. */
 #pkgdlg{box-sizing:border-box}
@@ -774,6 +781,8 @@ details.disclosure p{color:var(--dim);font-size:.9rem;line-height:1.55}
 .profile-pickers>label{flex:none;white-space:nowrap}
 .profile-toolbar select{min-width:0;max-width:100%;flex:1 1 auto;contain:paint}
 .profile-actions{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex:0 1 auto;margin-left:auto;flex-wrap:wrap}
+/* A toolbar whose actions follow the picker directly instead of standing at the far edge. */
+.profile-toolbar.profile-toolbar-start .profile-actions{margin-left:0}
 .profile-action-group{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .profile-action-group+.profile-action-group{padding-left:12px;border-left:1px solid var(--divider)}
 .profile-actions [hidden]{display:none}
