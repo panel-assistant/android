@@ -66,6 +66,20 @@ class DashboardRendererHiddenCrashTest {
         assertEquals("a later start rebuilt the renderer again", before + 1, reloads())
     }
 
+    @Test fun aDeferredRebuildLeavesADashboardAnotherPathRebuiltWhileStoppedAlone() = DashboardRendererRig(setupQuestion = true).use { rig -> // the rebuild reaches the entity hold, which this rig paints
+        BuiltinDashboard.clearRendererLatch()
+        val registry = rig.lifecycle(Lifecycle.State.CREATED)
+        val before = reloads()
+        rig.crash()
+        val rebuilt = RecordingWebView("${DashboardRendererRig.HA}/lovelace")
+        rig.show(rebuilt) // a relaunch or setting change built the dashboard again before the start
+
+        registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+
+        assertEquals("the start rebuilt a dashboard that was already rebuilt", before, reloads())
+        assertEquals("the start replaced the rebuilt WebView", rebuilt, rig.get("web"))
+    }
+
     @Test fun aRendererThatDiesWhileTheDashboardIsVisibleIsRebuiltAtOnceWithinTheBudget() = DashboardRendererRig(setupQuestion = true).use { rig -> // the rebuild reaches the entity hold, which this rig paints
         BuiltinDashboard.clearRendererLatch()
         rig.lifecycle(Lifecycle.State.STARTED) // paused behind a dialog is still visible
