@@ -234,3 +234,44 @@ for (const engine of Object.keys(engines)) {
     assert.deepEqual(await urls(p), { created: 2, revoked: 2, live: 0 }, 'every object URL revoked');
   });
 }
+
+for (const engine of Object.keys(engines)) {
+  test(`${engine}: real HA serves the image only with the dashboard's own credential`, { skip: !process.env.NOTIFICATIONS_HA_URL || !process.env.NOTIFICATIONS_HA_TOKEN_FILE || !process.env.NOTIFICATIONS_HA_IMAGE }, async (t) => {
+    const url = process.env.NOTIFICATIONS_HA_URL.replace(/\/$/, '');
+    const imagePath = process.env.NOTIFICATIONS_HA_IMAGE;
+    const { owner: token } = JSON.parse(readFileSync(process.env.NOTIFICATIONS_HA_TOKEN_FILE, 'utf8'));
+    assert.equal((await fetch(url + imagePath)).status, 401, 'the image path needs authentication');
+    const browser = await launch(engine);
+    const id = `panel_image_${engine}_${Date.now()}`;
+    t.after(async () => {
+      try {
+        const done = await fetch(url + '/api/services/persistent_notification/dismiss', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ notification_id: id }) });
+        assert.ok(done.ok);
+      } finally { await browser.close(); }
+    });
+    const p = await browser.newPage({ viewport: { width: 480, height: 480 } }); p.setDefaultTimeout(20000);
+    await p.addInitScript(({ token, url }) => {
+      if (location.origin !== url) return;
+      localStorage.hassTokens = JSON.stringify({ access_token: token, token_type: 'Bearer', expires_in: 172800, hassUrl: url, clientId: url + '/', expires: Date.now() + 172800000, refresh_token: '' });
+      window.notificationEvents = [];
+      window.haPaneldV2 = { postMessage(value) { window.notificationEvents.push(JSON.parse(value)); } };
+    }, { token, url });
+    await p.goto(url + '/profile/general');
+    await p.locator('#ha-launch-screen').waitFor({ state: 'detached' });
+    await p.evaluate(() => { const c = URL.createObjectURL.bind(URL), r = URL.revokeObjectURL.bind(URL); window.live = new Set(); URL.createObjectURL = (b) => { const u = c(b); window.live.add(u); return u; }; URL.revokeObjectURL = (u) => { window.live.delete(u); r(u); }; });
+    await p.addScriptTag({ content: asset });
+    await p.waitForFunction(() => window.notificationEvents.at(-1)?.payload.ready === true);
+    await p.evaluate((id) => document.querySelector('home-assistant').hass.callService('persistent_notification', 'create', { notification_id: id, title: 'Doorbell', message: 'Someone is at the door.' }), id);
+    assert.equal(await p.evaluate(({ id, imagePath }) => window.__panelNotifications.show({ id, prominence: 'critical', image: imagePath }), { id, imagePath }), true);
+    const img = p.locator('#notification-image');
+    await img.waitFor({ state: 'visible' });
+    assert.ok(await img.evaluate((node) => node.naturalWidth > 0 && node.complete));
+    assert.equal(await p.locator('#notification-message').textContent(), 'Someone is at the door.');
+    if (process.env.NOTIFICATIONS_EVIDENCE_DIR) await p.screenshot({ path: `${process.env.NOTIFICATIONS_EVIDENCE_DIR}/${engine}-real-image.png` });
+    await p.evaluate((id) => document.querySelector('home-assistant').hass.callService('persistent_notification', 'dismiss', { notification_id: id }), id);
+    await p.locator('#notification-arrival').waitFor({ state: 'hidden' });
+    assert.equal(await p.evaluate(() => window.live.size), 0, 'native dismissal revoked the object URL');
+    const config = await p.evaluate(() => document.querySelector('home-assistant').hass.config.version);
+    console.log(JSON.stringify({ engine, browser: browser.version(), ha: config, realImage: true }));
+  });
+}
