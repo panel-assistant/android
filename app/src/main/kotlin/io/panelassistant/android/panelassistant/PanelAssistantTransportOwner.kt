@@ -366,7 +366,9 @@ internal class PanelAssistantTransportOwner(
                             when (capability) {
                                 PanelAssistantTransportProtocol.CAPABILITY_STATE -> reporter != null
                                 PanelAssistantTransportProtocol.CAPABILITY_LOGS -> logs != null
-                                PanelAssistantTransportProtocol.CAPABILITY_NOTIFICATIONS -> notifications != null
+                                PanelAssistantTransportProtocol.CAPABILITY_NOTIFICATIONS,
+                                PanelAssistantTransportProtocol.CAPABILITY_NOTIFICATION_IMAGES,
+                                -> notifications != null
                                 PanelAssistantTransportProtocol.CAPABILITY_VOICE -> voice?.offered() == true
                                 PanelAssistantTransportProtocol.CAPABILITY_MEDIA,
                                 PanelAssistantTransportProtocol.CAPABILITY_UNKNOWN_STATE,

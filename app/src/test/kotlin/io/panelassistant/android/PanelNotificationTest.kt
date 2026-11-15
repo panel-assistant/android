@@ -70,6 +70,13 @@ class PanelNotificationTest {
         listOf<JSONObject.() -> Unit>(
             { getJSONObject("notification").put("actions", org.json.JSONArray()) },
             { getJSONObject("notification").put("image", "https://example.org/image") },
+            { getJSONObject("notification").put("image", "//example.org/image") },
+            { getJSONObject("notification").put("image", "@example.org/image") },
+            { getJSONObject("notification").put("image", "/a\\b") },
+            { getJSONObject("notification").put("image", "/a b") },
+            { getJSONObject("notification").put("image", "/") },
+            { getJSONObject("notification").put("image", "/" + "a".repeat(2048)) },
+            { getJSONObject("notification").put("image", org.json.JSONArray().put("/a.png")) },
             { getJSONObject("notification").put("message", "é".repeat(2049)) },
             { getJSONObject("notification").put("title", "é".repeat(129)) },
             { put("data", JSONObject().put("priority", "high")) },
@@ -95,6 +102,17 @@ class PanelNotificationTest {
         assertEquals("applied", JSONObject(processor.next(2)!!).getString("outcome"))
         assertEquals(message, seen!!.message)
         assertEquals("</script>\"\\\n" + "é".repeat(120), seen!!.json().getString("title"))
+        processor.close()
+    }
+
+    @Test fun `a same-HA image path reaches the renderer script unchanged`() = runTest {
+        var seen: PanelNotification? = null
+        val processor = PanelAssistantNotifications(backgroundScope, PanelNotificationSink { text, _, _ -> seen = text; null }, session, owner) { testScheduler.currentTime }
+        processor.onNotification(event { getJSONObject("notification").put("image", "/api/camera_proxy/camera.porch?token=x") })
+        runCurrent()
+        assertEquals("applied", JSONObject(processor.next(2)!!).getString("outcome"))
+        assertEquals("/api/camera_proxy/camera.porch?token=x", seen!!.image)
+        assertEquals("/api/camera_proxy/camera.porch?token=x", seen!!.json().getString("image"))
         processor.close()
     }
 
