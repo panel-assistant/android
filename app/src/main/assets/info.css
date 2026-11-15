@@ -897,7 +897,7 @@ details.disclosure.disclosure-spaced{margin:18px 0}
    the editor with each list scrolling inside it. */
 /* Review panes drawn as the editor pane is: bordered, with a header bar carrying the title and a body that
    scrolls its list. Side by side under the editor, stacked on a phone. */
-.profile-review.profile-review-panes{gap:14px;margin:0 0 14px}
+.profile-review.profile-review-panes{gap:14px;margin:0 0 14px;align-items:stretch}
 .profile-review-panes>section{display:flex;flex-direction:column;min-height:0;background:var(--card);border:1px solid var(--card-border);border-radius:12px;overflow:hidden}
 .profile-review-panes>section>h3{margin:0;padding:9px 12px;background:var(--card-head);border-bottom:1px solid var(--divider);font-size:1rem;font-weight:400;text-transform:none;letter-spacing:0;color:var(--text)}
 .profile-review-panes>section>div{flex:1 1 auto;min-height:0;overflow:auto;padding:10px 12px}
