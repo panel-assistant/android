@@ -908,6 +908,8 @@ details.disclosure.disclosure-spaced{margin:18px 0}
 .profile-review-panes>section{display:flex;flex-direction:column;min-height:0;background:var(--card);border:1px solid var(--card-border);border-radius:12px;overflow:hidden}
 .profile-review-panes>section>h3{margin:0;padding:9px 12px;background:var(--card-head);border-bottom:1px solid var(--divider);font-size:1rem;font-weight:400;text-transform:none;letter-spacing:0;color:var(--text)}
 .profile-review-panes>section>div{flex:1 1 auto;min-height:0;overflow:auto;padding:10px 12px}
+/* Under the editor, a long list scrolls inside its pane instead of lengthening the page. */
+@media (max-width:1439px){.profile-review-panes>section>div{max-height:max(240px,40vh)}}
 @media (min-width:1440px){
   .profile-workspace{display:grid;grid-template-columns:minmax(720px,60%) minmax(0,1fr);column-gap:18px;margin:0 0 14px}
   .profile-workspace>.profile-side{display:contents}
