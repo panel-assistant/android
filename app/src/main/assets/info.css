@@ -717,10 +717,14 @@ pre.wiz-preview:empty{display:none}
 .wiz-cta{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0 0}
 .wiz-cta .pbtn{flex:1 1 auto;text-align:center;min-height:44px;display:inline-flex;align-items:center;justify-content:center}
 @media (max-width:600px){.wiz-cta .pbtn{flex-basis:100%}}
+/* component:begin */
 /* Inline advisories keep their host's footprint and type size; severity uses the shared pill. */
 .notice.notice-inline{background:transparent;border:0;border-radius:0;padding:0;margin:0!important;
   gap:6px 9px;font-size:inherit;color:inherit}
 .notice-inline .notice-text{flex:1 1 12rem}
+/* A note kept to a reading measure on a wide page instead of one line across it. */
+.note-measure{max-width:80ch}
+/* component:end */
 .hd-custom-note.notice-inline{color:var(--dim);font-size:smaller;margin-top:5px!important}
 .autobright-message.notice-inline{font-size:.74rem;margin-top:5px!important}
 /* Entity-filter facts and count stay in place while the verdict pill and headline change. */
