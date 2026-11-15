@@ -7,11 +7,15 @@ package android.media
 internal class ScriptedAudioManager : AudioManager() {
     @Volatile var percent: Int = 0
 
+    /** Music-stream volume writes, so a test can tell an untouched level from one written back. */
+    val musicWrites = java.util.concurrent.atomic.AtomicInteger()
+
     override fun getStreamMaxVolume(streamType: Int): Int = 100
 
     override fun getStreamVolume(streamType: Int): Int = percent
 
     override fun setStreamVolume(streamType: Int, index: Int, flags: Int) {
+        if (streamType == STREAM_MUSIC) musicWrites.incrementAndGet()
         percent = index
     }
 }
