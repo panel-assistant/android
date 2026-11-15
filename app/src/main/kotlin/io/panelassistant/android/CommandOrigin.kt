@@ -19,6 +19,8 @@ internal data class CommandOrigin private constructor(
      * operation sees as its request's headers: never `args`, so no handler reads them as a body or parameters.
      */
     val headers: Map<String, String> = emptyMap(),
+    /** Rechecked by managed profile admission after waiting for the registry owner. */
+    val admitsManagedProfile: () -> Boolean = { true },
 ) {
     val isPanelAssistant: Boolean get() = approvalKey == PANEL_ASSISTANT
     val isUser: Boolean get() = approvalKey.startsWith(USER_PREFIX)
@@ -34,6 +36,8 @@ internal data class CommandOrigin private constructor(
      * from one address hold, cap and close their own; the approval principal otherwise.
      */
     val subscriptionOwner: String get() = connection?.let { "$approvalKey#$it" } ?: approvalKey
+
+    fun withManagedProfileAdmission(admit: () -> Boolean) = copy(admitsManagedProfile = admit)
 
     fun withRequestId(requestId: String?): CommandOrigin = copy(requestId = requestId)
 

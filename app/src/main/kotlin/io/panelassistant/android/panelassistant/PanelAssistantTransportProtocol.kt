@@ -321,6 +321,7 @@ internal object PanelAssistantTransportProtocol {
         .put("channels", JSONArray(channels.map { it.toJson() }))
         .apply { if (logs != null && CAPABILITY_LOGS in capabilities) put("logs", logs) }
         .apply { if (sharedSettings != null && CAPABILITY_MANAGEMENT in capabilities) put("shared_settings", sharedSettings) }
+        .apply { if (CAPABILITY_MANAGEMENT in capabilities) put("managed_profiles", JSONObject().put("version", 1)) }
         .apply { if (addresses.isNotEmpty()) put("addresses", JSONArray(addresses)) }
         // An explicit statement that these channels cannot be served here, so the integration removes their
         // entities; a channel merely absent from both lists changes nothing. Omitted when empty.

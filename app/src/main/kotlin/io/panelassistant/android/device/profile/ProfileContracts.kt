@@ -357,6 +357,7 @@ data class ProfileSummary(
      * signal, and a backup restore rewrites it, so equal values must fall back to a stable tiebreak.
      */
     val importedAtEpochMs: Long? = null,
+    val effectiveConfiguration: ProfileEffectiveConfiguration? = null,
 )
 
 enum class ProfileDriverKind { LED, SCREEN, RADIO, RELAY, SENSOR, INPUT, UPDATE, ACCESS }

@@ -335,6 +335,34 @@ internal class StubTest : PanelRuntimeRig() {
         assertEquals("applied", reconnected.getString("outcome"))
     }
 
+    @Test fun managedProfileAuthorityEntersTheRealServiceDispatcherAndKeepsOtherCommandsRefused() {
+        PaneldServerHttpFixture().use { fixture ->
+            val directory = io.panelassistant.android.testsupport.scratchDirectory("service-managed-profile").toFile()
+            try {
+                val document = io.panelassistant.android.device.profile.testProfileDocument()
+                val raw = io.panelassistant.android.device.profile.ProfileYaml.serialize(document)
+                val registry = io.panelassistant.android.device.profile.RuntimeProfileRegistry(
+                    directory, io.panelassistant.android.device.profile.TransientProfilePreferences(), { emptyMap() },
+                    io.panelassistant.android.device.profile.DeviceFacts("test-panel", "test-device", "fw-1"), "1.1.0", { 0L },
+                )
+                var restarts = 0
+                registerManagedProfileOperations(fixture.manageTable, registry, ProfileRouteDependencies(registry, requestRestart = { restarts++; true }))
+                val args = JSONObject().put("assignment_id", "service:panel").put("intent_id", "a".repeat(64)).put("sequence", 1).put("body", raw)
+                val accepted = kotlinx.coroutines.runBlocking { fixture.server.managedProfileRequest("profiles.managed_apply", args) { true } }!!
+                assertEquals("pending", (accepted.result as JSONObject).getJSONObject("receipt").getString("state"))
+                assertEquals(1, restarts)
+                val denied = kotlinx.coroutines.runBlocking { fixture.server.managedProfileRequest("profiles.managed_apply", JSONObject(args.toString()).put("sequence", 2)) { false } }!!
+                assertEquals("expired", (denied.result as JSONObject).getString("error"))
+                assertEquals(1, restarts)
+                fixture.manageTable.register("unrelated.mutation", ManageKind.COMMAND) { error("unrelated mutation ran") }
+                val noSession = io.panelassistant.android.sensors.HaApiSessionProvider { error("no session needed") }
+                val refused = kotlinx.coroutines.runBlocking { fixture.server.managementRequest("unrelated.mutation", JSONObject(), {}, noSession) }!!
+                assertEquals("not_commandable", refused.code)
+                assertEquals(null, kotlinx.coroutines.runBlocking { fixture.server.managedProfileRequest("unrelated.mutation", JSONObject()) { true } })
+            } finally { directory.deleteRecursively() }
+        }
+    }
+
     @Test fun panelAssistantMayReadButNeverCommandThroughTheFallThrough() {
         PaneldServerHttpFixture().use { fixture ->
             fixture.values["friendly_name"] = "Contract panel"

@@ -31,6 +31,8 @@ internal interface PanelAssistantManagement {
      */
     suspend fun request(op: String, args: JSONObject, onPending: () -> Unit): PanelAssistantManageReply?
 
+    suspend fun managedProfileRequest(op: String, args: JSONObject, admit: () -> Boolean): PanelAssistantManageReply? = null
+
     /** The dispatcher a sidebar-relayed request enters, as a `/ui` frame does (protocol section 20.2); null while none runs. */
     fun door(): io.panelassistant.android.ManageDoor? = null
 
@@ -44,6 +46,7 @@ internal interface PanelAssistantManagement {
             door: () -> io.panelassistant.android.ManageDoor? = { null },
             blobs: PanelAssistantBlobs? = null,
             localAdb: PanelAssistantLocalAdb? = null,
+            managedProfiles: suspend (String, JSONObject, () -> Boolean) -> PanelAssistantManageReply? = { _, _, _ -> null },
             serve: suspend (String, JSONObject, () -> Unit) -> PanelAssistantManageReply? = { _, _, _ -> null },
         ): PanelAssistantManagement = object : PanelAssistantManagement {
             override val localAdb = localAdb
@@ -52,6 +55,8 @@ internal interface PanelAssistantManagement {
             override suspend fun applySettings(settings: Map<String, String>, admit: () -> Boolean) = write(settings, admit)
 
             override suspend fun request(op: String, args: JSONObject, onPending: () -> Unit) = serve(op, args, onPending)
+
+            override suspend fun managedProfileRequest(op: String, args: JSONObject, admit: () -> Boolean) = managedProfiles(op, args, admit)
 
             override fun door() = door()
 
@@ -313,6 +318,12 @@ internal class PanelAssistantManagementRequests(
                     enqueue(Answer(event.commandId, "pending_approval", null, null))
                 },
             )
+            return Answer(event.commandId, reply.outcome, reply.code, reply.result)
+        }
+        if (event.op == "profiles.managed_apply" || event.op == "profiles.managed_status") {
+            val reply = management.managedProfileRequest(event.op, event.args ?: JSONObject()) {
+                !closed && monotonicMillis() - receivedAt <= deadline
+            } ?: return refused(PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE)
             return Answer(event.commandId, reply.outcome, reply.code, reply.result)
         }
         return when (event.op) {
