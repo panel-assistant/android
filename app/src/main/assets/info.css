@@ -827,3 +827,60 @@ details.disclosure p{color:var(--dim);font-size:.9rem;line-height:1.55}
 @media (max-width:857px){.profile-review{grid-template-columns:1fr}.profile-toolbar{padding:8px}.profile-actions .pbtn{text-align:center;padding-left:5px;padding-right:5px}.profile-editor,.profile-source-fallback{height:52vh;min-height:226px}.profile-editor-meta{display:none}}
 @media (max-width:520px){.profile-pickers{min-width:100%;max-width:none}.profile-actions{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-left:0}.profile-action-group{display:contents}.profile-action-group+.profile-action-group{padding-left:0;border-left:0}.profile-toolbar select{font-size:.82rem}.profile-editor-head{padding:8px 10px}}
 /* component:end */
+/* component:begin */
+/* Wide-page layouts used by Panel Assistant's All panels page; no Android page uses these classes. */
+/* A start-aligned toolbar: one control height, centred on its line, its picker in medium weight. */
+.profile-toolbar.profile-toolbar-start{align-items:center}
+.profile-toolbar-start select,.profile-toolbar-start .pbtn{box-sizing:border-box;height:32px}
+.profile-toolbar-start select{padding:0 8px;border-radius:6px;border:1px solid var(--border2);background:var(--input-bg2);color:var(--text);font:inherit;font-weight:600}
+.profile-toolbar-start .profile-pickers{flex:0 1 640px;min-width:min(14rem,100%)}
+.profile-toolbar-status{flex:1 1 14rem;min-width:0;color:var(--dim);font-size:.82rem;overflow-wrap:anywhere}
+.profile-toolbar-status [data-kind=error]{color:var(--profile-danger-fg)}
+/* A compact toolbar keeps its few actions beside the picker on a phone; the picker yields the width. */
+@media (max-width:520px){.profile-toolbar-compact .profile-pickers{flex:1 1 0;min-width:0}
+  .profile-toolbar-compact .profile-actions{width:auto;display:flex}}
+/* A disclosure whose summary is a line of facts: pill, text and summary share a baseline; open, the text
+   follows below at reading width. */
+details.disclosure.disclosure-line{margin:18px 0}
+.disclosure-line>summary .pill{vertical-align:baseline;color:var(--text);margin-right:10px}
+.disclosure-line>summary .muted{margin-right:10px}
+.disclosure-line>p{max-width:80ch}
+/* A filter bar: label then field, two fields of equal width on one line, wrapping when it must; on a phone
+   each label sits above its field and a button stays beside the last field. */
+.field-bar{display:grid;grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr) auto;align-items:center;gap:10px 8px;padding:10px 0}
+.field-bar>input+label{padding-left:16px}
+.field-bar>input{box-sizing:border-box;width:100%;min-width:0;height:32px;padding:0 8px;background:var(--input-bg2);border:1px solid var(--border2);border-radius:6px;color:var(--text);font:inherit}
+.field-bar>.pbtn{box-sizing:border-box;height:32px;white-space:nowrap}
+@media (max-width:900px){.field-bar{grid-template-columns:auto minmax(0,1fr) auto}.field-bar>input:first-of-type{grid-column:span 2}.field-bar>input+label{padding-left:0}}
+@media (max-width:600px){.field-bar{grid-template-columns:minmax(0,1fr) auto;gap:6px 8px}.field-bar>label{grid-column:1/-1}.field-bar>input:first-of-type{grid-column:1/-1;margin-bottom:6px}}
+/* A grid of setting rows: rows align across columns and read left to right; each cell is the name with
+   its control top-aligned at the right and the facts under the name. */
+.row-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(380px,100%),1fr));column-gap:28px}
+.row-grid>.frow{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;align-content:start}
+.row-grid>.frow>.flabel{display:contents}
+.row-grid>.frow>.flabel>*{grid-column:1;min-width:0;overflow-wrap:anywhere}
+.row-grid>.frow>.fctl{grid-column:2;grid-row:1/span 4;align-self:start;display:flex;flex-direction:column;align-items:flex-end;gap:6px;margin:0;width:auto;max-width:none}
+.row-grid>.frow>.fctl>select{box-sizing:border-box;width:9.5rem;height:32px;min-width:0;flex:none}
+.row-grid>.frow>.fctl>.pbtn{box-sizing:border-box;min-height:32px}
+@media (max-width:600px){.row-grid>.frow{padding:8px 0}.row-grid>.frow>.flabel>:not(:first-child){grid-column:1/-1}
+  .row-grid>.frow>.fctl{grid-row:1}.row-grid>.frow>.fctl>select{width:auto;height:30px}}
+/* A grid of cards: both engines lay out the same columns, cards top-aligned. */
+.card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(400px,100%),1fr));gap:18px;align-items:start;margin:0 0 18px}
+.card-grid>.card{margin:0}
+@media (max-width:857px){.card-grid{gap:10px}}
+/* Label and value rows in a card: the value is quiet and may carry the full identifier in its title. */
+.fact-rows>.frow{padding:6px 0}
+.fact-rows>.note{margin:8px 0 2px}
+/* A field row's button matches its field's height. */
+.frow.frow-field .fctl>.pbtn{box-sizing:border-box;height:34px}
+/* A toolbar whose controls share one height. */
+.log-toolbar.log-toolbar-even select,.log-toolbar.log-toolbar-even .log-filter,.log-toolbar.log-toolbar-even .pbtn{box-sizing:border-box;height:32px;padding-top:0;padding-bottom:0}
+/* The profile editor beside its review on a wide page: the editor about 60%, the review column as tall as
+   the editor with each list scrolling inside it. */
+@media (min-width:1440px){
+  .profile-workspace{display:grid;grid-template-columns:minmax(720px,60%) minmax(0,1fr);gap:18px;margin:0 0 14px}
+  .profile-workspace>.profile-editor-pane{margin:0}
+  .profile-side{display:flex;flex-direction:column;min-height:0;contain:size}
+  .profile-side .profile-review{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,1fr);flex:1 1 auto;min-height:0}
+  .profile-side .profile-review>section{min-height:0;overflow:auto}}
+/* component:end */
