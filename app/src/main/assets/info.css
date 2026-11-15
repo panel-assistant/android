@@ -872,9 +872,9 @@ details.disclosure.disclosure-spaced{margin:18px 0}
 .row-grid>.frow>.fctl{grid-column:2;grid-row:1/-1;align-self:start;display:flex;flex-direction:column;align-items:flex-end;gap:6px;margin:0;width:auto;max-width:none}
 .row-grid>.frow>.fctl>select{box-sizing:border-box;width:9.5rem;height:32px;min-width:0;flex:none}
 .row-grid>.frow>.fctl>.pbtn{box-sizing:border-box;min-height:32px}
-@media (max-width:600px){.row-grid>.frow{padding:4px 0;grid-template-rows:none}
-  .row-grid>.frow>.flabel>span:first-child{min-height:0;line-height:1.25}
-  .row-grid>.frow>.flabel>small{margin-top:0;font-size:.74rem;line-height:1.2}
+@media (max-width:600px){.row-grid>.frow{padding:3px 0;grid-template-rows:none}
+  .row-grid>.frow>.flabel>span:first-child{min-height:0;line-height:1.15}
+  .row-grid>.frow>.flabel>small{margin-top:0;font-size:.74rem;line-height:1.15}
   .row-grid>.frow>.flabel>:nth-child(n+3){grid-column:1/-1}
   .row-grid>.frow>.fctl{grid-row:1/span 2}.row-grid>.frow>.fctl>select{width:auto;height:28px}
   .row-grid>.frow>.fctl:has(>select){display:contents}
@@ -888,7 +888,7 @@ details.disclosure.disclosure-spaced{margin:18px 0}
 .fact-rows>.frow{padding:6px 0}
 .fact-rows>.note{margin:8px 0 2px}
 /* A group of related buttons: equal columns, so a wrapped group stays regular; one per line on a phone. */
-.frow.frow-buttons .fctl{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(12rem,100%),1fr));gap:8px;width:100%;max-width:none;margin-left:0}
+.frow.frow-buttons .fctl{display:grid;align-items:stretch;grid-template-columns:repeat(auto-fill,minmax(min(12rem,100%),1fr));gap:8px;width:100%;max-width:none;margin-left:0}
 .frow.frow-buttons .fctl>.pbtn{white-space:normal;text-align:center}
 /* A line of facts: each fact stays whole and carries its separator in front; the separator of the first fact
    on any line falls in the clipped margin, so no line starts or ends with one. */
