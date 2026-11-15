@@ -75,6 +75,12 @@ internal object HaCredentialManager {
         synchronized(lock) { refused = null }
     }
 
+    /** Whether Home Assistant refused the sign-in the panel holds now; a new sign-in or address clears it. */
+    fun signInRejected(config: Config): Boolean {
+        val snapshot = config.haAuthSnapshot()
+        return snapshot.url.isNotBlank() && snapshot.refreshToken.isNotBlank() && isRefused(snapshot.stableOwner())
+    }
+
     private fun isRefused(owner: HaAuthOwner): Boolean = synchronized(lock) { refused == owner }
 
     private fun refresh(config: Config, snapshot: HaAuthSnapshot, route: HaConnectionRoute, nowSec: Long): Outcome {
