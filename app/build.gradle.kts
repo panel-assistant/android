@@ -552,7 +552,6 @@ val unitTestRuntimeReadDirectories = listOf(
 )
 val unitTestRuntimeReadFiles = listOf(
     "build.gradle.kts",
-    "version.properties", // ReleaseIdentityContractTest compares BuildConfig with the declared release identity
     "src/main/AndroidManifest.xml",
     "src/test/resources/panel-assistant-contract/android_producer_v1.json", // producer recorder reads the checked-in corpus
     "../settings.gradle.kts",
@@ -635,6 +634,13 @@ tasks.withType<Test>().configureEach {
     systemProperty("hapaneld.test.runtimeReadDirectories", unitTestRuntimeReadDirectories.joinToString(File.pathSeparator))
     systemProperty("hapaneld.test.runtimeReadFiles", unitTestRuntimeReadFiles.joinToString(File.pathSeparator))
     systemProperty("hapaneld.test.runtimeReadAssetExcludes", unitTestGeneratedAssetExcludes.joinToString(File.pathSeparator))
+    // The declared release identity reaches the tests as values, never as version.properties: a version-code
+    // bump would otherwise change an input of every JVM test task and rerun the whole suite. Debug tests see
+    // only the version name, which moves once per release; the release tests also get the version code.
+    systemProperty("hapaneld.test.declaredVersionName", requireNotNull(appVersion.getProperty("versionName")))
+    if (name.contains("Release")) {
+        systemProperty("hapaneld.test.declaredVersionCode", requireNotNull(appVersion.getProperty("versionCode")))
+    }
     val repositoryDirectory = rootProject.projectDir
     doFirst {
         val repository = repositoryDirectory.toPath().toAbsolutePath().normalize()
