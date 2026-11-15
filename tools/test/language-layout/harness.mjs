@@ -137,7 +137,7 @@ const PEERS = [
 
 /**
  * Mirror of PaneldServer.pageShell() + navBar(). Direct pages carry the header, the mDNS switcher and
- * the ?theme= pin script; embedded pages (`args.embed` of `page.<name>`) drop the header and switcher, take
+ * the ?theme= pin script; embedded pages (`args.embed` of `page.<name>`) drop the header but keep the menu button at the front of the bar, take
  * the theme from it and mark the body data-embedded. The real embedded body is also data-ui-relay; the mirror
  * leaves that out so its pages keep answering from this harness's HTTP fixtures.
  */
@@ -151,13 +151,13 @@ export function shellHtml({ s, catalogues, locale, theme, embed, active, section
   const title = escapeHtml(sectionTitle ? `${PANEL.name} · ${sectionTitle}` : PANEL.name);
   const themeAttr = embed ? ` data-theme="${theme}"` : '';
   const header = embed
-    ? `<span id="pswitch" hidden data-self-id="${PANEL.id}" data-self-name="${PANEL.name}"></span>`
+    ? `<button id="navburger" class="navburger pbtn" aria-label="${s.t('shell.menu.label')}">☰</button><span id="pswitch" hidden data-self-id="${PANEL.id}" data-self-name="${PANEL.name}"></span>`
     : `<div class="hdr"><button id="navburger" class="navburger pbtn" aria-label="${s.t('shell.menu.label')}">☰</button><h1>${BRAND_LOCKUP} <small id="pswitch" data-self-id="${PANEL.id}" data-self-name="${PANEL.name}"><span class="sep">·</span>${PANEL.name}</small></h1>
  <span style="display:flex;gap:10px;align-items:center">${rightControls}</span></div>
 `;
-  const switcher = embed ? '' : '<script src="assets/switcher.js"></script>\n';
+  const switcher = '<script src="assets/switcher.js"></script>\n';
   const href = (path) => (locale === 'en' ? path : `${path}${path.includes('?') ? '&' : '?'}lang=${locale}`);
-  const tab = (id, path, key) => `<a href="${href(path)}"${id === active ? ' class="active"' : ''}>${s.t(key)}</a>`;
+  const tab = (id, path, key) => `<a href="${href(path)}"${id === active ? ' class="active" aria-current="page"' : ''}>${s.t(key)}</a>`;
   const nav = `<div class="nav">${setupTab ? tab('setup', 'setup', 'shell.nav.setup') : ''}${tab('dashboard', './', 'shell.nav.dashboard')}${tab('configure', 'configure', 'shell.nav.configure')}${tab('profiles', 'profiles', 'shell.nav.profile')}${tab('entities', 'entities', 'shell.nav.entities')}${tab('install', 'install', 'shell.nav.install')}${tab('logs', 'logs', 'shell.nav.logs')}<a href="${href('api')}">API</a></div>`;
   const notice = (attrs, severity, title, detail, action) => noticeRow(s, severity, title, detail, action, attrs);
   return `<!doctype html><html lang="${escapeHtml(locale)}"${themeAttr}><head><base href="/"><meta charset="utf-8">
