@@ -837,6 +837,7 @@ details.disclosure p{color:var(--dim);font-size:.9rem;line-height:1.55}
 .profile-toolbar-status{flex:1 1 14rem;min-width:0;color:var(--dim);font-size:.82rem;overflow-wrap:anywhere}
 .profile-toolbar-status [data-kind=error]{color:var(--profile-danger-fg)}
 /* A compact toolbar keeps its few actions beside the picker on a phone; the picker yields the width. */
+@media (max-width:600px){.profile-toolbar-status{flex-basis:100%}}
 @media (max-width:520px){.profile-toolbar-compact .profile-pickers{flex:1 1 0;min-width:0}
   .profile-toolbar-compact .profile-actions{width:auto;display:flex}}
 /* A disclosure whose summary is a line of facts: pill, text and summary share a baseline; open, the text
@@ -856,14 +857,14 @@ details.disclosure.disclosure-line{margin:18px 0}
 /* A grid of setting rows: rows align across columns and read left to right; each cell is the name with
    its control top-aligned at the right and the facts under the name. */
 .row-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(380px,100%),1fr));column-gap:28px}
-.row-grid>.frow{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;align-content:start}
+.row-grid>.frow{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto auto auto 1fr;gap:0 12px}
 .row-grid>.frow>.flabel{display:contents}
 .row-grid>.frow>.flabel>*{grid-column:1;min-width:0;overflow-wrap:anywhere}
-.row-grid>.frow>.fctl{grid-column:2;grid-row:1/span 4;align-self:start;display:flex;flex-direction:column;align-items:flex-end;gap:6px;margin:0;width:auto;max-width:none}
+.row-grid>.frow>.fctl{grid-column:2;grid-row:1/-1;align-self:start;display:flex;flex-direction:column;align-items:flex-end;gap:6px;margin:0;width:auto;max-width:none}
 .row-grid>.frow>.fctl>select{box-sizing:border-box;width:9.5rem;height:32px;min-width:0;flex:none}
 .row-grid>.frow>.fctl>.pbtn{box-sizing:border-box;min-height:32px}
-@media (max-width:600px){.row-grid>.frow{padding:8px 0}.row-grid>.frow>.flabel>:not(:first-child){grid-column:1/-1}
-  .row-grid>.frow>.fctl{grid-row:1}.row-grid>.frow>.fctl>select{width:auto;height:30px}}
+@media (max-width:600px){.row-grid>.frow{padding:6px 0;grid-template-rows:none}.row-grid>.frow>.flabel>small{margin-top:1px}.row-grid>.frow>.flabel>:not(:first-child){grid-column:1/-1}
+  .row-grid>.frow>.fctl{grid-row:1}.row-grid>.frow>.fctl>select{width:auto;height:28px}}
 /* A grid of cards: both engines lay out the same columns, cards top-aligned. */
 .card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(400px,100%),1fr));gap:18px;align-items:start;margin:0 0 18px}
 .card-grid>.card{margin:0}
