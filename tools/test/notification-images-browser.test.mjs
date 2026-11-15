@@ -136,7 +136,8 @@ for (const engine of Object.keys(engines)) {
       '/gif': send('image/gif', Buffer.from('GIF89a\x01\x00\x01\x00\x00\x00\x00;', 'latin1')),
       '/huge': send('image/png', Buffer.concat([png(4, 4), Buffer.alloc(2 * 1024 * 1024)])),
       '/redirect': (res) => { res.writeHead(302, { location: `${ELSEWHERE}/img` }); res.end(); },
-      'elsewhere/img': send('image/png', png(4, 4)),
+      // Another origin that permits CORS, so only the panel's own origin check can refuse it.
+      'elsewhere/img': send('image/png', png(4, 4), 200, { 'access-control-allow-origin': '*' }),
       '/server-error': send('image/png', png(4, 4), 500),
     });
     const cases = ['/big-png', '/big-jpeg', '/svg', '/truncated', '/gif', '/huge', '/redirect', '/server-error'];
@@ -209,6 +210,17 @@ for (const engine of Object.keys(engines)) {
     assert.equal(await p.evaluate(() => window.objectUrls.created), 0, 'late completion creates nothing');
     await p.evaluate(() => window.release[1]());
     await p.waitForFunction(() => window.objectUrls.live.size === 1);
+    // A fetch owner that ignores the abort (a token refresh, say) still cannot attach late.
+    await p.evaluate(() => { window.ignoring = null; window.savedOverride = window.fetchOverride; window.fetchOverride = (path) => new Promise((resolve) => { window.ignoring = () => resolve(new Response(window.pngBytes)); }).then((r) => Object.defineProperty(r, 'url', { value: window.haOrigin + path })); });
+    await add(p, 'g'); await show(p, 'g', '/g', 'critical');
+    await p.evaluate(() => window.queueUpdate({ type: 'removed', notifications: { g: null } }));
+    await p.evaluate(() => window.ignoring());
+    await settled(p);
+    assert.equal(await p.evaluate(() => window.objectUrls.created), 1, 'late completion after removal creates nothing');
+    await p.evaluate(() => { window.fetchOverride = window.savedOverride; });
+    await add(p, 'b2'); await show(p, 'b2', '/b2', 'critical');
+    await p.evaluate(() => window.release.at(-1)());
+    await p.waitForFunction(() => window.objectUrls.live.size === 1);
     // Dismissal.
     await p.evaluate(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-dismiss').click());
     await p.waitForFunction(() => window.objectUrls.live.size === 0);
@@ -231,7 +243,7 @@ for (const engine of Object.keys(engines)) {
     await p.evaluate(() => window.release.at(-1)());
     await p.waitForFunction(() => window.objectUrls.live.size === 1);
     await p.evaluate(() => window.__panelNotifications.teardown());
-    assert.deepEqual(await urls(p), { created: 2, revoked: 2, live: 0 }, 'every object URL revoked');
+    assert.deepEqual(await urls(p), { created: 3, revoked: 3, live: 0 }, 'every object URL revoked');
   });
 }
 

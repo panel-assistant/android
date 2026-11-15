@@ -122,7 +122,6 @@
     Promise.resolve().then(function () {
       return hass.fetchWithAuth(path, {signal: image.controller.signal, credentials: 'same-origin', cache: 'no-store'});
     }).then(function (response) {
-      if (!current()) return null;
       var finalOrigin = null;
       try { finalOrigin = new URL(response.url).origin; } catch (_) {}
       if (!response.ok || finalOrigin !== origin || !response.body) throw new Error('image refused');
@@ -140,7 +139,7 @@
       }
       return pump();
     }).then(function (chunks) {
-      if (!chunks || !current()) return null;
+      if (!chunks) return null;
       var bytes = new Uint8Array(chunks.reduce(function (sum, c) { return sum + c.length; }, 0)), at = 0;
       chunks.forEach(function (c) { bytes.set(c, at); at += c.length; });
       var size = imageSize(bytes);
