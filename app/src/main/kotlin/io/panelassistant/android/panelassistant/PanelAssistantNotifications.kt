@@ -17,17 +17,25 @@ internal data class PanelNotification(
     val message: String? = null,
     val title: String? = null,
     val prominence: String = "passive",
+    /** A root-relative path on the HA the dashboard is signed in to; never a URL. */
+    val image: String? = null,
 ) {
     fun json(): JSONObject = JSONObject().put("id", id).put("prominence", prominence).apply {
         message?.let { put("message", it) }
         title?.let { put("title", it) }
+        image?.let { put("image", it) }
     }
 
     companion object {
+        /** Same rule as Panel Assistant: one leading slash, no authority, backslash, space or control. */
+        fun sameHaPath(path: String): Boolean =
+            path.length > 1 && path.toByteArray(Charsets.UTF_8).size <= 2048 && path.startsWith("/") &&
+                !path.startsWith("//") && path.none { it <= ' ' || it == '\\' || it == '\u007f' }
+
         fun parse(value: JSONObject?, commandId: String): PanelNotification? {
             value ?: return null
             if (value.toString().toByteArray(Charsets.UTF_8).size > 16 * 1024 ||
-                value.keys().asSequence().any { it !in setOf("id", "message", "title", "prominence") }) return null
+                value.keys().asSequence().any { it !in setOf("id", "message", "title", "prominence", "image") }) return null
             if (commandId.isEmpty() || commandId.length > 128 || value.opt("id") != commandId) return null
             fun boundedText(key: String, maxBytes: Int): String? = (value.opt(key) as? String)?.takeIf {
                 it.toByteArray(Charsets.UTF_8).size <= maxBytes &&
@@ -37,7 +45,8 @@ internal data class PanelNotification(
             val title = if (value.has("title")) boundedText("title", 256) ?: return null else null
             val prominence = if (value.has("prominence")) value.opt("prominence") as? String ?: return null else "passive"
             if (prominence !in setOf("passive", "active", "time-sensitive", "critical")) return null
-            return PanelNotification(commandId, message, title, prominence)
+            val image = if (value.has("image")) (value.opt("image") as? String)?.takeIf(::sameHaPath) ?: return null else null
+            return PanelNotification(commandId, message, title, prominence, image)
         }
     }
 }

@@ -21,11 +21,29 @@
       window.haPaneldV2.postMessage(JSON.stringify({type: 'notificationRendererReady', payload: {ready: value, version: 2}}));
     }
   }
+  function dropImage(owner) {
+    if (!owner || !owner.image) return;
+    var image = owner.image;
+    owner.image = null;
+    if (image.timer !== null) window.clearTimeout(image.timer);
+    image.controller.abort();
+    if (image.url) URL.revokeObjectURL(image.url);
+    image.url = null;
+    if (shadow && presentation === owner) {
+      var img = shadow.getElementById('notification-image');
+      img.hidden = true; img.removeAttribute('src');
+    }
+  }
   function collapse() {
     if (collapseTimer !== null) window.clearTimeout(collapseTimer);
     collapseTimer = null;
+    dropImage(presentation);
     presentation = null;
-    if (shadow) shadow.getElementById('notification-arrival').hidden = true;
+    if (shadow) {
+      var img = shadow.getElementById('notification-image');
+      img.hidden = true; img.removeAttribute('src');
+      shadow.getElementById('notification-arrival').hidden = true;
+    }
   }
   function clearTransient() {
     collapse();
@@ -37,6 +55,8 @@
     if (!attached() || !presentation) return;
     var record = records[presentation.id];
     if (!record) { collapse(); return; }
+    // A replaced HA record is a new revision: the image fetched for the old one is not its image.
+    if (record !== presentation.record) { dropImage(presentation); presentation.record = record; }
     var card = shadow.getElementById('notification-arrival');
     card.setAttribute('data-prominence', presentation.prominence);
     card.setAttribute('role', presentation.prominence === 'critical' ? 'alert' : 'status');
@@ -50,9 +70,97 @@
     var remaining = intent.receivedAt + durations[intent.prominence] - performance.now();
     if (remaining <= 0 || (presentation && levels[presentation.prominence] > levels[intent.prominence])) return;
     collapse();
-    presentation = {id: intent.id, prominence: intent.prominence, dismissing: false};
+    presentation = {id: intent.id, prominence: intent.prominence, dismissing: false, record: records[intent.id], image: null};
     render();
     collapseTimer = window.setTimeout(collapse, remaining);
+    if (intent.image) loadImage(presentation, intent.image);
+  }
+  var IMAGE_MAX_BYTES = 2 * 1024 * 1024, IMAGE_MAX_SIDE = 1024, IMAGE_DEADLINE_MS = 10000;
+  function sameHaPath(path) {
+    return typeof path === 'string' && path.length > 1 && path.length <= 2048 && path.charAt(0) === '/' &&
+      path.charAt(1) !== '/' && !/[\u0000-\u0020\u007f\\]/.test(path);
+  }
+  function haOrigin() {
+    try { return new URL(root.hass.auth.data.hassUrl).origin; } catch (_) { return null; }
+  }
+  // Header dimensions of a PNG or baseline/progressive JPEG, read before anything decodes it.
+  function imageSize(bytes) {
+    var n = bytes.length;
+    if (n >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+        bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a &&
+        bytes[12] === 0x49 && bytes[13] === 0x48 && bytes[14] === 0x44 && bytes[15] === 0x52) {
+      return {type: 'image/png', width: ((bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19]) >>> 0,
+        height: ((bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23]) >>> 0};
+    }
+    if (n < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+    var i = 2;
+    while (i + 3 < n) {
+      if (bytes[i] !== 0xff) return null;
+      var marker = bytes[i + 1];
+      if (marker === 0xff) { i++; continue; }
+      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { i += 2; continue; }
+      if (marker === 0xd9 || marker === 0xda) return null;
+      var length = (bytes[i + 2] << 8) | bytes[i + 3];
+      if (length < 2) return null;
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+        if (length < 7 || i + 8 >= n) return null;
+        return {type: 'image/jpeg', height: (bytes[i + 5] << 8) | bytes[i + 6], width: (bytes[i + 7] << 8) | bytes[i + 8]};
+      }
+      i += 2 + length;
+    }
+    return null;
+  }
+  // One fetch through the HA document's own authenticated owner. Any failure leaves the text alone.
+  function loadImage(owner, path) {
+    var hass = root && root.hass, origin = haOrigin();
+    if (!sameHaPath(path) || !hass || typeof hass.fetchWithAuth !== 'function' || !origin) return;
+    var image = {controller: new AbortController(), timer: null, url: null};
+    owner.image = image;
+    var ownedGeneration = generation;
+    function current() { return !stopped && generation === ownedGeneration && presentation === owner && owner.image === image && attached(); }
+    image.timer = window.setTimeout(function () { image.timer = null; dropImage(owner); }, IMAGE_DEADLINE_MS);
+    Promise.resolve().then(function () {
+      return hass.fetchWithAuth(path, {signal: image.controller.signal, credentials: 'same-origin', cache: 'no-store'});
+    }).then(function (response) {
+      if (!current()) return null;
+      var finalOrigin = null;
+      try { finalOrigin = new URL(response.url).origin; } catch (_) {}
+      if (!response.ok || finalOrigin !== origin || !response.body) throw new Error('image refused');
+      var reader = response.body.getReader(), chunks = [], total = 0;
+      function pump() {
+        return reader.read().then(function (step) {
+          if (!current()) { reader.cancel(); return null; }
+          if (step.done) return chunks;
+          total += step.value.length;
+          // Content-Length is advisory; the streamed count is the bound.
+          if (total > IMAGE_MAX_BYTES) { reader.cancel(); throw new Error('image too large'); }
+          chunks.push(step.value);
+          return pump();
+        });
+      }
+      return pump();
+    }).then(function (chunks) {
+      if (!chunks || !current()) return null;
+      var bytes = new Uint8Array(chunks.reduce(function (sum, c) { return sum + c.length; }, 0)), at = 0;
+      chunks.forEach(function (c) { bytes.set(c, at); at += c.length; });
+      var size = imageSize(bytes);
+      if (!size || !size.width || !size.height || size.width > IMAGE_MAX_SIDE || size.height > IMAGE_MAX_SIDE) throw new Error('image header refused');
+      image.url = URL.createObjectURL(new Blob([bytes], {type: size.type}));
+      var img = shadow.getElementById('notification-image');
+      img.width = size.width; img.height = size.height;
+      img.src = image.url;
+      return img.decode().then(function () {
+        if (!current()) return;
+        if (image.timer !== null) window.clearTimeout(image.timer);
+        image.timer = null;
+        img.hidden = false;
+      });
+    }).catch(function () {
+      if (owner.image === image) dropImage(owner);
+    }).then(function () {
+      // A completion that lost its owner keeps nothing alive.
+      if (owner.image !== image && image.url) { URL.revokeObjectURL(image.url); image.url = null; }
+    });
   }
   function flushPending() {
     if (pendingTimer !== null) window.clearTimeout(pendingTimer);
@@ -101,7 +209,8 @@
     if (!admit()) return Promise.resolve(false);
     if (seen.has(value.id)) return Promise.resolve(true);
     var now = performance.now();
-    var intent = {id: value.id, prominence: prominence, receivedAt: now, waitUntil: now + 2000, admit: admit};
+    if (value.image !== undefined && !sameHaPath(value.image)) return Promise.resolve(false);
+    var intent = {id: value.id, prominence: prominence, receivedAt: now, waitUntil: now + 2000, admit: admit, image: value.image};
     if (records[value.id]) {
       remember(value.id);
       if (prominence !== 'passive') present(intent);
@@ -160,12 +269,12 @@
       '#notification-arrival{position:absolute;pointer-events:auto;bottom:12px;right:12px;left:12px;margin:0 auto;max-width:440px;max-height:calc(100% - 24px);display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--divider-color,#ddd);border-radius:12px;box-shadow:0 4px 16px #0004;background:var(--card-background-color,#fff)}' +
       '#notification-arrival[data-prominence="time-sensitive"]{top:12px;bottom:auto;max-width:560px;border-top:5px solid var(--warning-color,#ffca28)}' +
       '#notification-arrival[data-prominence="critical"]{top:12px;bottom:auto;max-width:560px;padding:20px;border:3px solid var(--error-color,#db4437)}' +
-      '.content{min-height:0;overflow:auto;overscroll-behavior:contain}h2{font:600 18px/1.25 Roboto,Arial,sans-serif;margin:0 0 6px;overflow-wrap:anywhere}' +
+      '.content{min-height:0;overflow:auto;overscroll-behavior:contain}#notification-image{display:block;max-width:100%;max-height:40vh;width:auto;height:auto;object-fit:contain;margin:0 auto 8px;border-radius:8px}h2{font:600 18px/1.25 Roboto,Arial,sans-serif;margin:0 0 6px;overflow-wrap:anywhere}' +
       'p{font:400 16px/1.4 Roboto,Arial,sans-serif;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}' +
       '[data-prominence="critical"] h2{font-size:28px}[data-prominence="critical"] p{font-size:22px;-webkit-line-clamp:8}' +
       '.actions{display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}button{font:inherit;min-height:48px;min-width:48px;padding:8px 12px;border:1px solid var(--divider-color,#ddd);border-radius:8px;background:transparent;color:inherit;touch-action:manipulation;cursor:pointer}' +
       'button:focus-visible{outline:3px solid var(--primary-color,#03a9f4);outline-offset:2px}button:disabled{opacity:.5;cursor:default}' +
-      '</style><section id="notification-arrival" hidden><div class="content"><h2 id="notification-title"></h2><p id="notification-message"></p></div><div class="actions"><button type="button" id="notification-view"></button><button type="button" id="notification-close"></button><button type="button" id="notification-dismiss"></button></div></section>';
+      '</style><section id="notification-arrival" hidden><div class="content"><img id="notification-image" alt="" hidden><h2 id="notification-title"></h2><p id="notification-message"></p></div><div class="actions"><button type="button" id="notification-view"></button><button type="button" id="notification-close"></button><button type="button" id="notification-dismiss"></button></div></section>';
     shadow.getElementById('notification-view').textContent = label('view', 'View notifications');
     shadow.getElementById('notification-close').textContent = label('close', 'Close');
     shadow.getElementById('notification-dismiss').textContent = label('dismiss', 'Dismiss');
