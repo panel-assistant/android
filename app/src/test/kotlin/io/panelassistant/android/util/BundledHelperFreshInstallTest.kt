@@ -289,7 +289,6 @@ class BundledHelperFreshInstallTest {
             seclabel u:r:su:s0
     """.trimIndent() + "\n"
 
-    /** The deleted provisioner's leftovers as found on the panels; returns each file with its bytes. */
     @Test fun `once the helper runs, init stops retrying the provisioner's registration it cannot exec`() {
         // init forks for this rc every 5 s for the whole boot, and every exec of it is refused.
         listOf(true, false).forEach { provisioned ->
@@ -332,6 +331,7 @@ class BundledHelperFreshInstallTest {
         }
     }
 
+    /** The deleted provisioner's leftovers as found on the panels; returns each file with its bytes. */
     private fun provisionedLayout(root: File, journals: Boolean = true): Map<File, String> {
         val registration = File(root, "system/etc/init/hapaneld-helper.rc").apply { parentFile!!.mkdirs() }
         writeExecutable(registration, provisionedDataLocalRegistration, 644)
