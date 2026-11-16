@@ -30,8 +30,10 @@ async function page(browser, { dark, width = 480, height = 480 }) {
     window.__panelNotificationStrings = {};
     window.__panelNotificationMark = mark;
     window.haPaneldV2 = { postMessage() {} };
-    host.hass = { themes: { darkMode: dark }, auth: { data: { hassUrl: location.origin } }, connected: true,
-      fetchWithAuth: () => new Promise(() => {}),
+    // A picture arrives through the dashboard's sign-in only when a test supplies one (window.picture).
+    host.hass = { themes: { darkMode: dark }, auth: { data: { hassUrl: 'http://ha.test' } }, connected: true,
+      fetchWithAuth: (path) => (window.picture ? window.picture() : new Promise(() => {}))
+        .then((r) => Object.defineProperty(r, 'url', { value: 'http://ha.test' + path })),
       connection: { addEventListener() {}, removeEventListener() {},
         subscribeMessage(cb) { window.q = cb; queueMicrotask(() => cb({ type: 'current', notifications: {} })); return Promise.resolve(() => {}); } },
       callService() { return Promise.resolve(); } };
@@ -60,6 +62,8 @@ const look = (p) => p.evaluate(() => {
     stacked: s.getElementById('notification-actions').classList.contains('stacked'),
     buttons: buttons.map((b) => ({ text: b.textContent, primary: b.classList.contains('primary'), background: getComputedStyle(b).backgroundColor, box: box(b) })),
     markShown: getComputedStyle(s.querySelector('.mark')).display !== 'none',
+    contentFits: (() => { const c = s.querySelector('.content'); return c.scrollHeight <= c.clientHeight + 1; })(),
+    message: (() => { const m = s.getElementById('notification-message'), lines = m.clientHeight / parseFloat(getComputedStyle(m).lineHeight); return { whole: m.scrollHeight <= m.clientHeight + 1, lines }; })(),
   };
 });
 
@@ -90,7 +94,7 @@ for (const engine of Object.keys(engines)) {
       await arrive(p, 'leak', { prominence: 'critical' });
       let v = await look(p);
       assert.equal(v.pill, 'Critical'); assert.equal(hex(v.dot), CRITICAL);
-      assert.equal(hex(v.edge), edge, 'critical keeps the Notice edge; its signal is the word and dot');
+      assert.equal(hex(v.edge), CRITICAL, 'a critical card is edged in the critical red');
       await p.evaluate(() => window.q({ type: 'removed', notifications: { leak: null } }));
       await arrive(p, 'toast', { prominence: 'active' }, 'The washing machine has finished.');
       v = await look(p);
@@ -100,6 +104,25 @@ for (const engine of Object.keys(engines)) {
       assert.ok(v.card.bottom > v.viewport.height - 30 && v.card.width < v.viewport.width - 30, 'a compact notice at the bottom, sized to its text');
     });
   }
+
+  test(`${engine}: a card with a timeout counts down on its Dismiss button and leaves at zero`, async (t) => {
+    const browser = await launch(engine); t.after(() => browser.close());
+    const p = await page(browser, { dark: false });
+    await arrive(p, 'gate', { prominence: 'time-sensitive', timeout: 3605, actions: [{ action: 'C', title: 'Close it' }] });
+    const dismiss = () => p.evaluate(() => { const s = document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot;
+      return { text: s.getElementById('notification-dismiss').textContent, shown: !s.getElementById('notification-arrival').hidden }; });
+    assert.deepEqual(await dismiss(), { text: 'Dismiss1:00:05', shown: true });
+    await p.clock.runFor(1000);
+    assert.equal((await dismiss()).text, 'Dismiss1:00:04');
+    await p.clock.runFor(5000);
+    assert.equal((await dismiss()).text, 'Dismiss59:59');
+    await p.clock.runFor(3599 * 1000 - 500);
+    assert.deepEqual(await dismiss(), { text: 'Dismiss0:01', shown: true });
+    await p.clock.runFor(1000);
+    assert.equal((await dismiss()).shown, false, 'the card leaves when its time is up');
+    await arrive(p, 'plain', { prominence: 'time-sensitive', actions: [{ action: 'C', title: 'Close it' }] });
+    assert.deepEqual(await dismiss(), { text: 'Dismiss', shown: true }, 'no countdown without a timeout');
+  });
 
   for (const [width, height] of [[480, 480], [360, 640], [1024, 600]]) {
     test(`${engine} ${width}x${height}: long labels stack inside the card; an image is a tile beside the title`, async (t) => {
@@ -112,9 +135,32 @@ for (const engine of Object.keys(engines)) {
       assert.equal(v.form, 'card', 'a toast with a picture is a card');
       assert.ok(v.card.left >= 0 && v.card.right <= width && v.card.bottom <= height, 'card inside the viewport');
       assert.ok(v.card.width <= 600 + 1, 'never wider than the Notice');
-      assert.equal(v.stacked, true, 'labels that do not fit side by side stack at full width');
+      assert.equal(v.stacked, true, 'labels that do not fit side by side go two to a row');
+      const [a, b, c, d] = v.buttons.map((x) => x.box);
+      assert.ok(Math.abs(a.top - b.top) < 1 && Math.abs(c.top - d.top) < 1 && c.top >= a.bottom, 'two buttons to each row');
+      assert.ok(Math.abs(a.width - b.width) < 1 && b.left > a.right, 'two equal columns');
       for (const b of v.buttons) assert.ok(b.box.left >= v.card.left && b.box.right <= v.card.right + 0.5, `${b.text.slice(0, 8)} inside the card`);
       assert.ok(v.image.right <= v.title.left && Math.abs(v.image.width - v.image.height) < 1, 'a square tile beside the title');
+    });
+
+    test(`${engine} ${width}x${height}: a crowded card is never cut mid-line; the message gives way only where it must`, async (t) => {
+      const browser = await launch(engine); t.after(() => browser.close());
+      const p = await page(browser, { dark: true, width, height });
+      const message = 'A parcel was left on the step at 14:02. The courier says it needs a signature, so please bring it in before it rains this afternoon.';
+      await p.evaluate(() => {
+        const c = Object.assign(document.createElement('canvas'), { width: 64, height: 64 });
+        c.getContext('2d').fillRect(0, 0, 64, 64);
+        window.picture = () => new Promise((resolve) => c.toBlob((b) => resolve(new Response(b, { headers: { 'content-type': 'image/png' } })), 'image/png'));
+      });
+      await arrive(p, 'parcel', { prominence: 'critical', image: '/api/image_proxy/image.cam', actions: [{ action: 'C', title: 'Open the cameras' }, { action: 'B', title: 'I have brought it in' }] }, message);
+      // The picture lands after the card is laid out, as it does on a panel.
+      await p.waitForFunction(() => !document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-image').hidden);
+      const v = await look(p);
+      assert.ok(v.image, 'the picture is shown');
+      assert.ok(v.contentFits, 'title and message fit without scrolling');
+      assert.ok(v.message.lines >= 1 && Math.abs(v.message.lines - Math.round(v.message.lines)) < 0.05, `whole lines of message, got ${v.message.lines}`);
+      if (height < 600) assert.ok(v.message.lines <= 2, `held to two lines on a small panel, got ${v.message.lines}`);
+      else assert.ok(v.message.whole, 'the whole message on a larger panel');
     });
   }
 }

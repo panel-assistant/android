@@ -63,6 +63,8 @@
   function hide() {
     if (collapseTimer !== null) window.clearTimeout(collapseTimer);
     collapseTimer = null;
+    if (countTimer !== null) window.clearTimeout(countTimer);
+    countTimer = null;
     dropImage(presentation);
     presentation = null;
     reportActions();
@@ -111,20 +113,36 @@
     Array.prototype.forEach.call(shadow.getElementById('notification-buttons').children, function (button) {
       button.disabled = presentation.dismissing || presentation.hold.busy;
     });
+    countdown();
     card.hidden = false;
     arrange();
     reportActions();
   }
+  // A held card with a timeout shows the time it has left on its Dismiss button, to the second.
+  var countTimer = null;
+  function countdown() {
+    if (countTimer !== null) window.clearTimeout(countTimer);
+    countTimer = null;
+    var count = shadow.getElementById('notification-count'), owned = presentation && presentation.hold;
+    if (!owned || owned.deadline === null) { count.hidden = true; count.textContent = ''; return; }
+    var left = Math.max(0, owned.deadline - performance.now()), s = Math.ceil(left / 1000);
+    var h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, pad = function (n) { return (n < 10 ? '0' : '') + n; };
+    count.textContent = (h ? h + ':' + pad(m) : m) + ':' + pad(s % 60);
+    count.hidden = false;
+    if (left > 0) countTimer = window.setTimeout(countdown, left - (s - 1) * 1000 + 20);
+  }
   // The native Notice's language (Notice.kt): the card is inverted against the dashboard behind it, edged
-  // in the backdrop's accent; severity is the pill's word and dot, never a fill. A routine toast with no
-  // picture is the compact notice: the mark, one line of detail and a single close.
+  // in the backdrop's accent, or in the critical red for a critical card; severity is otherwise the pill's
+  // word and dot, never a fill. A routine toast with no picture is the compact notice: the mark, one line
+  // of detail and a single close.
   function paint(card, record) {
     var dark = backdropDark(), surface = dark ? NOTICE.light : NOTICE.dark, other = dark ? NOTICE.dark : NOTICE.light;
     var prominence = presentation.prominence;
     var compact = !presentation.hold && prominence === 'active' && !presentation.path;
     var dot = prominence === 'critical' ? NOTICE_CRITICAL : prominence === 'time-sensitive' ? (dark ? NOTICE_WARN.light : NOTICE_WARN.dark) : surface.accent;
+    var edge = prominence === 'critical' ? NOTICE_CRITICAL : other.accent;
     var host = surface === NOTICE.light ? 'light' : 'dark';
-    var style = surface.surface + surface.text + surface.secondary + surface.accent + other.accent + dot + scale();
+    var style = surface.surface + surface.text + surface.secondary + surface.accent + edge + dot + scale();
     if (card.getAttribute('data-paint') !== style) {
       card.setAttribute('data-paint', style);
       card.style.setProperty('--n-surface', surface.surface);
@@ -132,7 +150,7 @@
       card.style.setProperty('--n-secondary', surface.secondary);
       card.style.setProperty('--n-muted', surface.muted);
       card.style.setProperty('--n-accent', surface.accent);
-      card.style.setProperty('--n-edge', other.accent);
+      card.style.setProperty('--n-edge', edge);
       card.style.setProperty('--n-dot', dot);
       card.style.setProperty('--n-pill', rgba(surface.accent, 0x24));
       card.style.setProperty('--n-quiet', rgba(surface.text, 0x3D));
@@ -157,11 +175,16 @@
     var v = parseInt(hex.slice(1), 16);
     return 'rgba(' + ((v >> 16) & 255) + ',' + ((v >> 8) & 255) + ',' + (v & 255) + ',' + Math.round(alpha / 255 * 1000) / 1000 + ')';
   }
-  // Notice.actions(): side by side while they fit, stacked at the card's full width when they do not.
+  // Notice.actions(): side by side while they fit. Labels that do not fit go two to a row, wrapping
+  // inside their buttons, so a small panel keeps room for the message; if the message still does not
+  // fit, it is held to two lines and ends in an ellipsis (the full text stays in Home Assistant's list).
   function arrange() {
-    var row = shadow.getElementById('notification-actions');
-    row.classList.remove('stacked');
-    if (row.scrollWidth > row.clientWidth + 1) row.classList.add('stacked');
+    var card = shadow.getElementById('notification-arrival'), row = shadow.getElementById('notification-actions');
+    var content = card.querySelector('.content');
+    row.classList.remove('stacked'); card.classList.remove('tight');
+    if (row.scrollWidth <= row.clientWidth + 1) return;
+    row.classList.add('stacked');
+    if (content.scrollHeight > content.clientHeight + 1) card.classList.add('tight');
   }
   function paintActions(hold) {
     var row = shadow.getElementById('notification-buttons');
@@ -197,11 +220,12 @@
     while (held.size >= MAX_HELD) release(held.keys().next().value);
     // The buttons belong to this exact HA record: any later revision under the same id releases them.
     var owned = {id: intent.id, record: records[intent.id], actions: intent.actions, image: intent.image, order: ++holdOrder, busy: false, timer: null, settle: null,
+      deadline: intent.timeout ? intent.receivedAt + intent.timeout * 1000 : null,
       // A card with buttons needs a surface: quiet delivery still shows the plain card.
       prominence: levels[intent.prominence] < levels.active ? 'active' : intent.prominence};
     held.set(intent.id, owned);
     if (intent.timeout) {
-      var remaining = intent.receivedAt + intent.timeout * 1000 - performance.now();
+      var remaining = owned.deadline - performance.now();
       owned.timer = window.setTimeout(function () { owned.timer = null; release(owned.id); }, Math.max(0, remaining));
     }
     showHeld(owned);
@@ -323,6 +347,7 @@
         if (image.timer !== null) window.clearTimeout(image.timer);
         image.timer = null;
         img.hidden = false;
+        arrange();
       });
     }).catch(function () {
       if (owner.image === image) dropImage(owner);
@@ -497,15 +522,15 @@
       '.lead{display:flex;align-items:center;gap:' + S(18) + '}' +
       '#notification-image{flex:none;width:' + S(130) + ';height:' + S(130) + ';object-fit:cover;border-radius:' + S(12) + '}' +
       'h2{font-weight:500;font-size:' + S(30) + ';line-height:1.2;margin:0;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}' +
-      'p{font-weight:400;font-size:' + S(20) + ';line-height:1.4;color:var(--n-secondary);margin:0;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}' +
-      '[data-prominence="critical"] p{-webkit-line-clamp:8}' +
+      'p{font-weight:400;font-size:' + S(20) + ';line-height:1.4;color:var(--n-secondary);margin:0;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;flex-shrink:0}' +
+      '[data-prominence="critical"] p{-webkit-line-clamp:8}#notification-arrival.tight p{-webkit-line-clamp:2}' +
       '.actions{display:flex;flex-shrink:0;gap:' + S(12) + ';white-space:nowrap}#notification-buttons{display:contents}' +
-      '.actions.stacked{flex-direction:column;white-space:normal}.actions.stacked button{width:100%}' +
+      '.actions.stacked{display:grid;grid-template-columns:1fr 1fr;white-space:normal}.actions.stacked button{width:100%;padding:' + S(8) + ' ' + S(14) + '}' +
       'button{flex:none;font-family:inherit;font-weight:400;font-size:' + S(17) + ';line-height:1.2;min-height:max(48px,' + S(48) + ');min-width:48px;padding:0 ' + S(18) + ';border:1px solid var(--n-quiet);border-radius:' + S(14) + ';background:transparent;color:var(--n-text);touch-action:manipulation;cursor:pointer;overflow-wrap:anywhere}' +
       'button:active{background:var(--n-pressed)}button.primary{font-weight:500;padding:0 ' + S(22) + ';border-color:transparent;background:var(--n-accent);color:var(--n-surface)}' +
       'button:focus-visible{outline:none;border-color:var(--n-accent);box-shadow:0 0 0 2px var(--n-accent)}' +
       'button:disabled{background:var(--n-off);border-color:transparent;color:var(--n-muted);cursor:default}' +
-      '.mark,.x{display:none}' +
+      '.mark,.x{display:none}.count{margin-inline-start:' + S(8) + ';font-variant-numeric:tabular-nums;color:var(--n-secondary)}' +
       '#notification-arrival[data-form="compact"]{top:auto;bottom:' + S(16) + ';width:fit-content;flex-direction:row;align-items:center;gap:' + S(8) + ';padding:' + S(6) + ' 0 ' + S(6) + ' ' + S(10) + ';border-width:max(2px,' + S(2) + ');border-radius:' + S(12) + '}' +
       '[data-form="compact"] .pill,[data-form="compact"] #notification-image,[data-form="compact"] #notification-view,[data-form="compact"] #notification-dismiss,[data-form="compact"] #notification-buttons,[data-form="compact"] .lbl{display:none}' +
       '[data-form="compact"] .mark[src]{display:block;flex:none;width:' + S(43) + ';height:' + S(43) + '}' +
@@ -519,7 +544,7 @@
       '<div class="content"><div class="lead"><img id="notification-image" alt="" hidden><h2 id="notification-title"></h2></div><p id="notification-message"></p></div>' +
       '<div class="actions" id="notification-actions"><span id="notification-buttons"></span><button type="button" id="notification-view"></button>' +
       '<button type="button" id="notification-close"><svg class="x" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><span class="lbl"></span></button>' +
-      '<button type="button" id="notification-dismiss"></button></div></section>';
+      '<button type="button" id="notification-dismiss"><span class="lbl"></span><span class="count" id="notification-count" aria-hidden="true" hidden></span></button></div></section>';
     if (typeof window.__panelNotificationMark === 'string') shadow.querySelector('.mark').src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(window.__panelNotificationMark);
     shadow.querySelector('.content').addEventListener('click', function () {
       if (shadow.getElementById('notification-arrival').getAttribute('data-form') !== 'compact') return;
@@ -529,7 +554,7 @@
     shadow.getElementById('notification-view').textContent = label('view', 'View notifications');
     shadow.querySelector('#notification-close .lbl').textContent = label('close', 'Close');
     shadow.getElementById('notification-close').setAttribute('aria-label', label('close', 'Close'));
-    shadow.getElementById('notification-dismiss').textContent = label('dismiss', 'Dismiss');
+    shadow.querySelector('#notification-dismiss .lbl').textContent = label('dismiss', 'Dismiss');
     shadow.getElementById('notification-close').addEventListener('click', collapse);
     shadow.getElementById('notification-dismiss').addEventListener('click', dismiss);
     shadow.getElementById('notification-view').addEventListener('click', function () {
