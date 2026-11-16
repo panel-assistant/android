@@ -229,7 +229,8 @@ static int capture(const char *path, char *const argv[], unsigned timeout, unsig
     if (executing_slot >= 0) atomic_store(&lease->groups[executing_slot], 0);
     return !*timed_out && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
-/* Reads come from the property area in process: they cannot block, even with the actuator held. */
+/* Reads come from the property area in process: a memory read that waits on init only while init
+ * writes that same property, so it holds the actuator no longer than the old getprop child did. */
 static int property(const char *name, char *out, size_t capacity) {
     return props_get(name, out, capacity);
 }
