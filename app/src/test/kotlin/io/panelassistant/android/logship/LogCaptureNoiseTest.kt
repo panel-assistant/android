@@ -102,6 +102,43 @@ class LogCaptureNoiseTest {
         } finally { sub.close(); cap.close() }
     }
 
+    /** A source that can never start (no LOGCAT helper on a rootless panel) is reported as its count doubles, not every interval. */
+    @Test fun aSourceThatNeverStartsReportsItsRetriesAsTheyDouble() {
+        val warnings = CopyOnWriteArrayList<String>()
+        val attempts = AtomicInteger()
+        val cap = LogCapture(CoroutineScope(Dispatchers.IO), emptyList(), { emptyList() },
+            lineStream = { attempts.incrementAndGet(); throw IOException("helper LOGCAT unavailable") },
+            restartBaseMs = 5, restartMaxMs = 5, noiseSummaryIntervalMs = 2, warningLogger = warnings::add)
+        val sub = cap.subscribe { }
+        try {
+            await { attempts.get() >= 64 }
+        } finally { sub.close(); cap.close() }
+        assertEquals("capture restart: helper LOGCAT unavailable", warnings.first())
+        val counts = warnings.drop(1).map { Regex("repeated (\\d+) times").find(it)!!.groupValues[1].toLong() }
+        assertTrue("retries are reported: $warnings", counts.isNotEmpty())
+        // Every report but a final one at close at least doubles the last; 64 retries fit in 8 reports.
+        counts.dropLast(1).zipWithNext().forEach { (a, b) -> assertTrue("$counts", b >= 2 * a) }
+        assertTrue("$counts", counts.size <= 9)
+        assertTrue("$counts", counts.last() >= attempts.get() - 2L)
+    }
+
+    /** After a pass that delivered output, the same failure is a new outage and is logged at once, not counted on. */
+    @Test fun aFailureAfterRecoveryIsLoggedAtOnce() {
+        val warnings = CopyOnWriteArrayList<String>()
+        val attempts = AtomicInteger()
+        val cap = LogCapture(CoroutineScope(Dispatchers.IO), emptyList(), { emptyList() },
+            lineStream = { emit ->
+                if (attempts.incrementAndGet() == 4) emit("11-07 00:00:00.000 123 123 I Example: streaming")
+                throw IOException("helper offline")
+            }, restartBaseMs = 5, restartMaxMs = 5, noiseSummaryIntervalMs = 600_000, warningLogger = warnings::add)
+        val sub = cap.subscribe { }
+        try {
+            await { attempts.get() >= 6 }
+            await { warnings.count { it == "capture restart: helper offline" } == 2 }
+            assertEquals("capture restart: helper offline (repeated 2 times)", warnings[1])
+        } finally { sub.close(); cap.close() }
+    }
+
     @Test fun helperBacklogUsesSameRuleAndRawDoesNotStartAnotherDump() {
         val dumps = AtomicInteger()
         val native = listOf("[ 1794011128.123 123: 123 I/auditd ]",

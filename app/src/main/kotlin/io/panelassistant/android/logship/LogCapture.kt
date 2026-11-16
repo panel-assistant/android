@@ -97,6 +97,7 @@ class LogCapture(
     private val noise = LogNoise(::renderRecord)
     private var restartWarning: String? = null
     private var restartRepeats = 0L
+    private var restartReported = 0L
     private var dumpFlight: DumpFlight? = null
     private var dumpProcess: Process? = null
     private val dumpLaunchGate = BoundedLaunchGate()
@@ -402,6 +403,7 @@ class LogCapture(
                 var failures = 0
                 while (isActive) {
                     val emittedBefore = emitted.get()
+                    var failure: String? = null
                     try {
                         val records = if (longLogcatRecords) LongLogcatRecords { emit(r, redact(it)) } else null
                         if (producer != null) {
@@ -427,10 +429,12 @@ class LogCapture(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        warnRestart(r, "capture restart: ${e.message}")
+                        failure = "capture restart: ${e.message}"
                     }
                     // A pass that produced output was healthy; one that failed or ended silently repeats.
-                    if (emitted.get() != emittedBefore) failures = 0
+                    // A healthy pass ends the earlier outage, so its own failure is the first of a new one.
+                    if (emitted.get() != emittedBefore) { failures = 0; restartRecovered(r) }
+                    failure?.let { warnRestart(r, it) }
                     val wait = min(restartBaseMs shl min(failures, 20), restartMaxMs)
                     failures++
                     if (isActive) delay(wait)
@@ -445,7 +449,7 @@ class LogCapture(
         run?.cancel()
         run = null
         noise.flush()
-        flushRestartWarning()
+        flushRestartWarning(final = true)
         restartWarning = null
         synchronized(ring) { ring.clear(); rawRing.clear() }
     }
@@ -526,15 +530,30 @@ class LogCapture(
     private fun warnRestart(source: Run, message: String) = synchronized(this) {
         if (closed || run !== source) return@synchronized
         if (restartWarning == message) restartRepeats++ else {
-            flushRestartWarning()
+            flushRestartWarning(final = true)
             restartWarning = message
             warningLogger(message)
         }
     }
 
-    private fun flushRestartWarning() {
-        if (restartRepeats > 0) warningLogger("$restartWarning (repeated $restartRepeats times)")
-        restartRepeats = 0
+    /** A source that produced output has recovered: report what is left, so its next failure is logged as new. */
+    private fun restartRecovered(source: Run) = synchronized(this) {
+        if (closed || run !== source || restartWarning == null) return@synchronized
+        flushRestartWarning(final = true)
+        restartWarning = null
+    }
+
+    /**
+     * A source that cannot start (no LOGCAT helper on a rootless panel) retries once a minute for the
+     * life of the process. Its count is reported when it has doubled since the last report, so a day
+     * of retries logs 12 records rather than 1440; a change of warning or a stop reports what is left.
+     */
+    private fun flushRestartWarning(final: Boolean = false) {
+        if (restartRepeats > restartReported && (final || restartRepeats >= 2 * restartReported)) {
+            warningLogger("$restartWarning (repeated $restartRepeats times)")
+            restartReported = restartRepeats
+        }
+        if (final) { restartRepeats = 0; restartReported = 0 }
     }
 
     private fun renderRecord(record: LogCaptureRecord): String {

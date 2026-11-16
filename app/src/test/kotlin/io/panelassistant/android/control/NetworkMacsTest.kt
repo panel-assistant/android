@@ -19,8 +19,10 @@ class NetworkMacsTest {
         return root
     }
 
-    private fun hardwareBlock(root: File) = JSONObject(
-        PanelAssistantDevice.hardwareJson("fw", "11", null, "0123456789abcdef", NetworkMacs(root).read()),
+    private fun hardwareBlock(root: File) = hardwareBlock(NetworkMacs(root))
+
+    private fun hardwareBlock(macs: NetworkMacs) = JSONObject(
+        PanelAssistantDevice.hardwareJson("fw", "11", null, "0123456789abcdef", macs.read()),
     )
 
     /** A Shelly Wall Display's own wlan0, the address the Shelly integration registers. */
@@ -53,5 +55,25 @@ class NetworkMacsTest {
 
     @Test fun aPanelThatCannotListItsInterfacesSendsNone() {
         assertEquals(emptyList<String>(), NetworkMacs(File("/nonexistent/sys/class/net")).read())
+    }
+
+    /** Each refused listing is an audit record in the panel's system log, so a refusal is not repeated every status. */
+    @Test fun aRefusedListingIsNotRetriedOnLaterStatuses() {
+        var listings = 0
+        val refused = object : File("/sys/class/net") {
+            override fun listFiles(): Array<File>? { listings++; return null }
+        }
+        val macs = NetworkMacs(refused)
+        repeat(3) { assertFalse(hardwareBlock(macs).has("network_macs")) }
+        assertEquals(1, listings)
+    }
+
+    /** A listing that works is read again on every status, so an interface that appears later is reported. */
+    @Test fun anInterfaceThatAppearsLaterIsReported() {
+        val root = sysfs()
+        val macs = NetworkMacs(root)
+        assertFalse(hardwareBlock(macs).has("network_macs"))
+        File(root, "wlan0").apply { mkdirs() }.resolve("address").writeText("00:1a:2b:3c:4d:5e\n")
+        assertEquals("00:1a:2b:3c:4d:5e", hardwareBlock(macs).getJSONArray("network_macs").getString(0))
     }
 }
