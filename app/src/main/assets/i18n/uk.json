@@ -3648,6 +3648,11 @@
     "sourceHash": "7d9eb7acb13e24625c404401d8e88b2350e32162455885f18276cf802f7701ed",
     "state": "machine-cross-checked"
   },
+  "dashboard.notification.critical": {
+    "text": "Critical",
+    "sourceHash": "427dd2969bd140bec3c1bcc7983da982f4815938cd4510ad0b2bad48ac5b55f9",
+    "state": "english-fallback"
+  },
   "dashboard.notification.dismiss": {
     "text": "Видалити",
     "sourceHash": "48845bff334a50a59aaecf499f28a7a24c3b4b891b8b18a9f1169ad8e8a6b261",
@@ -3672,6 +3677,11 @@
     "text": "Сповіщення на панелі",
     "sourceHash": "71012433a9dddd5d0de1b9e511cf005b3782b1641a7c82a6303c7e015992b2f7",
     "state": "machine-cross-checked"
+  },
+  "dashboard.notification.time_sensitive": {
+    "text": "Time-sensitive",
+    "sourceHash": "a3676111e52d93cbc55922deaf89c799332c6997e6ae4312d5b4b75b86d97d79",
+    "state": "english-fallback"
   },
   "dashboard.notification.view": {
     "text": "Переглянути сповіщення",

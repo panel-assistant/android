@@ -8,7 +8,8 @@ from pathlib import Path
 
 
 REPO = Path(__file__).resolve().parents[2]
-PATHS = ["tools/tokens/tokens.py", "tools/tokens/tokens.json", "app/src/main/assets/info.css"]
+PATHS = ["tools/tokens/tokens.py", "tools/tokens/tokens.json", "app/src/main/assets/info.css",
+         "app/src/main/assets/notifications.js"]
 
 
 class TokensTest(unittest.TestCase):
@@ -42,7 +43,7 @@ class TokensTest(unittest.TestCase):
         self.recolour(change)
         stale = self.run_tokens("--check")
         self.assertEqual(stale.returncode, 1)
-        for path in ["PanelTokens.kt", "tools/tokens/tokens.css", "app/src/main/assets/info.css"]:
+        for path in ["PanelTokens.kt", "tools/tokens/tokens.css", "app/src/main/assets/info.css", "app/src/main/assets/notifications.js"]:
             self.assertIn(path, stale.stderr)
 
         self.assertEqual(self.run_tokens().returncode, 0)
@@ -51,6 +52,8 @@ class TokensTest(unittest.TestCase):
         self.assertIn("--bg:#abcdef;", css)
         kotlin = (self.root / "app/src/main/kotlin/io/panelassistant/android/PanelTokens.kt").read_text()
         self.assertIn("accent = 0xFF123456.toInt(),", kotlin)
+        script = (self.root / "app/src/main/assets/notifications.js").read_text()
+        self.assertIn("accent: '#123456'", script)
 
     def test_info_css_keeps_its_own_rules_around_the_generated_region(self):
         info = self.root / "app/src/main/assets/info.css"

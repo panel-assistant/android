@@ -8,6 +8,12 @@
   var levels = {passive: 0, active: 1, 'time-sensitive': 2, critical: 3};
   var durations = {active: 5000, 'time-sensitive': 10000, critical: 20000};
   var strings = window.__panelNotificationStrings || {};
+  /* tokens:begin */
+  // Generated from tools/tokens/tokens.json by tools/tokens/tokens.py; do not edit.
+  var NOTICE = {dark: {surface: '#16181C', text: '#F3F5F7', secondary: '#C3CAD1', muted: '#A9B2BC', accent: '#4FC3F7'},
+    light: {surface: '#F7F8FA', text: '#15181C', secondary: '#3D4650', muted: '#46505B', accent: '#01579B'}};
+  var NOTICE_WARN = {dark: '#D2951F', light: '#A5741A'}, NOTICE_CRITICAL = '#e05a48';
+  /* tokens:end */
   var root = null, main = null, surface = null, shadow = null, connection = null;
   var records = Object.create(null), pending = new Map(), seen = new Set();
   var presentation = null, collapseTimer = null, pendingTimer = null;
@@ -57,6 +63,9 @@
   function hide() {
     if (collapseTimer !== null) window.clearTimeout(collapseTimer);
     collapseTimer = null;
+    if (countTimer !== null) window.clearTimeout(countTimer);
+    countTimer = null;
+    stopTheme();
     dropImage(presentation);
     presentation = null;
     reportActions();
@@ -94,6 +103,7 @@
       dropImage(presentation); presentation.record = record;
     }
     var card = shadow.getElementById('notification-arrival');
+    paint(card, record);
     card.setAttribute('data-prominence', presentation.prominence);
     card.setAttribute('role', presentation.prominence === 'critical' ? 'alert' : 'status');
     shadow.getElementById('notification-title').textContent = typeof record.title === 'string' ? record.title.slice(0, 1024) : label('reminder', 'Notification');
@@ -104,8 +114,104 @@
     Array.prototype.forEach.call(shadow.getElementById('notification-buttons').children, function (button) {
       button.disabled = presentation.dismissing || presentation.hold.busy;
     });
+    countdown();
     card.hidden = false;
+    arrange();
     reportActions();
+  }
+  // A held card with a timeout shows the time it has left on its Dismiss button, to the second.
+  var countTimer = null;
+  function countdown() {
+    if (countTimer !== null) window.clearTimeout(countTimer);
+    countTimer = null;
+    var count = shadow.getElementById('notification-count'), owned = presentation && presentation.hold;
+    if (!owned || owned.deadline === null) { count.hidden = true; count.textContent = ''; return; }
+    var left = Math.max(0, owned.deadline - performance.now()), s = Math.ceil(left / 1000);
+    var h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, pad = function (n) { return (n < 10 ? '0' : '') + n; };
+    count.textContent = (h ? h + ':' + pad(m) : m) + ':' + pad(s % 60);
+    count.hidden = false;
+    if (left > 0) countTimer = window.setTimeout(countdown, left - (s - 1) * 1000 + 20);
+  }
+  // The native Notice's language (Notice.kt): the card is inverted against the dashboard behind it, edged
+  // in the backdrop's accent, or in the critical red for a critical card; severity is otherwise the pill's
+  // word and dot, never a fill. A routine toast with no picture is the compact notice: the mark, one line
+  // of detail and a single close.
+  function paint(card, record) {
+    var dark = backdropDark(), surface = dark ? NOTICE.light : NOTICE.dark, other = dark ? NOTICE.dark : NOTICE.light;
+    paintedDark = dark;
+    if (themeTimer === null) themeTimer = window.setInterval(followTheme, 200);
+    var prominence = presentation.prominence;
+    var compact = !presentation.hold && prominence === 'active' && !presentation.path;
+    var dot = prominence === 'critical' ? NOTICE_CRITICAL : prominence === 'time-sensitive' ? (dark ? NOTICE_WARN.light : NOTICE_WARN.dark) : surface.accent;
+    var edge = prominence === 'critical' ? NOTICE_CRITICAL : other.accent;
+    var host = surface === NOTICE.light ? 'light' : 'dark';
+    var style = surface.surface + surface.text + surface.secondary + surface.accent + edge + dot + scale();
+    if (card.getAttribute('data-paint') !== style) {
+      card.setAttribute('data-paint', style);
+      card.style.setProperty('--n-surface', surface.surface);
+      card.style.setProperty('--n-text', surface.text);
+      card.style.setProperty('--n-secondary', surface.secondary);
+      card.style.setProperty('--n-muted', surface.muted);
+      card.style.setProperty('--n-accent', surface.accent);
+      card.style.setProperty('--n-edge', edge);
+      card.style.setProperty('--n-dot', dot);
+      card.style.setProperty('--n-pill', rgba(surface.accent, 0x24));
+      card.style.setProperty('--n-quiet', rgba(surface.text, 0x3D));
+      card.style.setProperty('--n-pressed', rgba(surface.text, 0x1F));
+      card.style.setProperty('--n-off', rgba(surface.text, 0x14));
+      card.style.setProperty('--s', String(scale()));
+    }
+    card.setAttribute('data-card', host);
+    card.setAttribute('data-form', compact ? 'compact' : 'card');
+    var content = card.querySelector('.content');
+    // The compact notice's text opens the shared list, so it is a button for keyboard and switch access.
+    if (compact) { content.setAttribute('role', 'button'); content.tabIndex = 0; }
+    else { content.removeAttribute('role'); content.removeAttribute('tabindex'); }
+    shadow.getElementById('notification-pill').textContent = prominence === 'critical' ? label('critical', 'Critical')
+      : prominence === 'time-sensitive' ? label('time_sensitive', 'Time-sensitive') : label('reminder', 'Notification');
+  }
+  function backdropDark() {
+    var themes = root && root.hass && root.hass.themes;
+    if (themes && typeof themes.darkMode === 'boolean') return themes.darkMode;
+    return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  }
+  // Notice sizes are for a 480-pixel shortest edge; CSS pixels already carry the display density, so the
+  // native cap at the density is a cap at 1 here.
+  function scale() { return Math.round(Math.min(Math.min(window.innerWidth, window.innerHeight) / 480, 1) * 1000) / 1000; }
+  function rgba(hex, alpha) {
+    var v = parseInt(hex.slice(1), 16);
+    return 'rgba(' + ((v >> 16) & 255) + ',' + ((v >> 8) & 255) + ',' + (v & 255) + ',' + Math.round(alpha / 255 * 1000) / 1000 + ')';
+  }
+  // Notice.actions(): side by side while they fit. Labels that do not fit go two to a row, wrapping
+  // inside their buttons, so a small panel keeps room for the message. A message that still does not
+  // fit is held to the whole lines that do and ends in an ellipsis (the full text stays in Home
+  // Assistant's list), so no line is ever cut through the middle.
+  function arrange() {
+    var card = shadow.getElementById('notification-arrival'), row = shadow.getElementById('notification-actions');
+    var content = card.querySelector('.content'), message = shadow.getElementById('notification-message');
+    row.classList.remove('stacked'); message.style.removeProperty('-webkit-line-clamp');
+    if (row.scrollWidth > row.clientWidth + 1) row.classList.add('stacked');
+    var over = content.scrollHeight - content.clientHeight;
+    if (over <= 1 || card.getAttribute('data-form') === 'compact') return;
+    var line = parseFloat(window.getComputedStyle(message).lineHeight) || 1;
+    message.style.setProperty('-webkit-line-clamp', String(Math.max(1, Math.floor((message.clientHeight - over) / line))));
+  }
+  // A held card can stay up for hours: it follows a theme switch or a resized window. Home Assistant
+  // switches its own theme (a profile setting, or a dark/light schedule) without any event a page script
+  // can hear, so while a card is shown the backdrop's mode is read every 200 ms and a change repaints.
+  var themeTimer = null, paintedDark = null;
+  function followTheme() {
+    if (!attached() || !presentation) { stopTheme(); return; }
+    if (backdropDark() !== paintedDark) render();
+  }
+  function stopTheme() {
+    if (themeTimer !== null) window.clearInterval(themeTimer);
+    themeTimer = null;
+  }
+  var relayoutTimer = null;
+  function relayout() {
+    if (relayoutTimer !== null) return;
+    relayoutTimer = window.setTimeout(function () { relayoutTimer = null; if (attached() && presentation) render(); }, 100);
   }
   function paintActions(hold) {
     var row = shadow.getElementById('notification-buttons');
@@ -113,7 +219,7 @@
     if (!hold) return;
     hold.actions.forEach(function (action) {
       var button = document.createElement('button');
-      button.type = 'button'; button.className = 'notification-action';
+      button.type = 'button'; button.className = row.children.length ? 'notification-action' : 'notification-action primary';
       button.textContent = action.title;
       button.addEventListener('click', function () { tap(hold, action); });
       row.appendChild(button);
@@ -130,7 +236,7 @@
     if (presentation && (presentation.hold ? presentation.hold.order > next.order
       : next !== arriving || levels[presentation.prominence] > levels[next.prominence])) return;
     hide();
-    presentation = {id: next.id, prominence: next.prominence, dismissing: false, record: next.record, image: null, hold: next};
+    presentation = {id: next.id, prominence: next.prominence, dismissing: false, record: next.record, image: null, path: next.image, hold: next};
     paintActions(next);
     render();
     if (next.image) loadImage(presentation, next.image);
@@ -141,11 +247,12 @@
     while (held.size >= MAX_HELD) release(held.keys().next().value);
     // The buttons belong to this exact HA record: any later revision under the same id releases them.
     var owned = {id: intent.id, record: records[intent.id], actions: intent.actions, image: intent.image, order: ++holdOrder, busy: false, timer: null, settle: null,
+      deadline: intent.timeout ? intent.receivedAt + intent.timeout * 1000 : null,
       // A card with buttons needs a surface: quiet delivery still shows the plain card.
       prominence: levels[intent.prominence] < levels.active ? 'active' : intent.prominence};
     held.set(intent.id, owned);
     if (intent.timeout) {
-      var remaining = intent.receivedAt + intent.timeout * 1000 - performance.now();
+      var remaining = owned.deadline - performance.now();
       owned.timer = window.setTimeout(function () { owned.timer = null; release(owned.id); }, Math.max(0, remaining));
     }
     showHeld(owned);
@@ -184,7 +291,7 @@
     var remaining = intent.receivedAt + duration - performance.now();
     if (remaining <= 0 || (presentation && levels[presentation.prominence] > levels[intent.prominence])) return;
     hide();
-    presentation = {id: intent.id, prominence: intent.prominence, dismissing: false, record: records[intent.id], image: null, hold: null};
+    presentation = {id: intent.id, prominence: intent.prominence, dismissing: false, record: records[intent.id], image: null, path: intent.image, hold: null};
     render();
     collapseTimer = window.setTimeout(collapse, remaining);
     if (intent.image) loadImage(presentation, intent.image);
@@ -267,6 +374,7 @@
         if (image.timer !== null) window.clearTimeout(image.timer);
         image.timer = null;
         img.hidden = false;
+        arrange();
       });
     }).catch(function () {
       if (owner.image === image) dropImage(owner);
@@ -429,21 +537,56 @@
     unmount(); root = candidate; main = candidateMain; connection = hass.connection;
     surface = document.createElement('panel-assistant-notification-surface');
     shadow = surface.attachShadow({mode: 'open'});
+    var S = function (px) { return 'calc(' + px + 'px*var(--s,1))'; };
     shadow.innerHTML = '<style>' +
-      ':host{position:fixed;inset:0;z-index:5;pointer-events:none;color:var(--primary-text-color,#212121);font-family:var(--paper-font-body1_-_font-family,Roboto,Arial,sans-serif)}' +
+      ':host{position:fixed;inset:0;z-index:5;pointer-events:none;font-family:Roboto,"Noto Sans",Arial,sans-serif;-webkit-font-smoothing:antialiased}' +
       '*{box-sizing:border-box}[hidden]{display:none!important}' +
-      '#notification-arrival{position:absolute;pointer-events:auto;bottom:12px;right:12px;left:12px;margin:0 auto;max-width:440px;max-height:calc(100% - 24px);display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--divider-color,#ddd);border-radius:12px;box-shadow:0 4px 16px #0004;background:var(--card-background-color,#fff)}' +
-      '#notification-arrival[data-prominence="time-sensitive"]{top:12px;bottom:auto;max-width:560px;border-top:5px solid var(--warning-color,#ffca28)}' +
-      '#notification-arrival[data-prominence="critical"]{top:12px;bottom:auto;max-width:560px;padding:20px;border:3px solid var(--error-color,#db4437)}' +
-      '.content{min-height:0;overflow:auto;overscroll-behavior:contain}#notification-image{display:block;max-width:100%;max-height:40vh;width:auto;height:auto;object-fit:contain;margin:0 auto 8px;border-radius:8px}h2{font:600 18px/1.25 Roboto,Arial,sans-serif;margin:0 0 6px;overflow-wrap:anywhere}' +
-      'p{font:400 16px/1.4 Roboto,Arial,sans-serif;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}' +
-      '[data-prominence="critical"] h2{font-size:28px}[data-prominence="critical"] p{font-size:22px;-webkit-line-clamp:8}' +
-      '.actions{display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}#notification-buttons{display:contents}.notification-action{font-weight:600;max-width:100%;overflow-wrap:anywhere}button{font:inherit;min-height:48px;min-width:48px;padding:8px 12px;border:1px solid var(--divider-color,#ddd);border-radius:8px;background:transparent;color:inherit;touch-action:manipulation;cursor:pointer}' +
-      'button:focus-visible{outline:3px solid var(--primary-color,#03a9f4);outline-offset:2px}button:disabled{opacity:.5;cursor:default}' +
-      '</style><section id="notification-arrival" hidden><div class="content"><img id="notification-image" alt="" hidden><h2 id="notification-title"></h2><p id="notification-message"></p></div><div class="actions"><span id="notification-buttons"></span><button type="button" id="notification-view"></button><button type="button" id="notification-close"></button><button type="button" id="notification-dismiss"></button></div></section>';
+      '#notification-arrival{position:absolute;pointer-events:auto;top:' + S(16) + ';left:' + S(16) + ';right:' + S(16) + ';margin:0 auto;max-width:' + S(600) + ';max-height:calc(100% - ' + S(32) + ');display:flex;flex-direction:column;gap:' + S(18) + ';padding:' + S(24) + ' ' + S(28) + ';border:max(3px,' + S(4) + ') solid var(--n-edge);border-radius:' + S(24) + ';background:var(--n-surface);color:var(--n-text)}' +
+      '.pill{align-self:flex-start;display:inline-flex;align-items:center;max-width:100%;gap:' + S(8) + ';padding:' + S(7) + ' ' + S(14) + ';border-radius:999px;background:var(--n-pill);font-weight:500;font-size:' + S(16) + ';line-height:1.25}' +
+      '.pill span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      '.dot{flex:none;width:' + S(9) + ';height:' + S(9) + ';border-radius:50%;background:var(--n-dot)}' +
+      '.content{min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:' + S(18) + '}' +
+      '.lead{display:flex;align-items:center;gap:' + S(18) + '}' +
+      '#notification-image{flex:none;width:' + S(130) + ';height:' + S(130) + ';object-fit:cover;border-radius:' + S(12) + '}' +
+      'h2{font-weight:500;font-size:' + S(30) + ';line-height:1.2;margin:0;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}' +
+      'p{font-weight:400;font-size:' + S(20) + ';line-height:1.4;color:var(--n-secondary);margin:0;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;flex-shrink:0}' +
+      '[data-prominence="critical"] p{-webkit-line-clamp:8}' +
+      '.actions{display:flex;flex-shrink:0;gap:' + S(12) + ';white-space:nowrap}#notification-buttons{display:contents}' +
+      '.actions.stacked{display:grid;grid-template-columns:1fr 1fr;white-space:normal}.actions.stacked button{width:100%;padding:' + S(8) + ' ' + S(14) + '}' +
+      'button{flex:none;font-family:inherit;font-weight:400;font-size:' + S(17) + ';line-height:1.2;min-height:max(48px,' + S(48) + ');min-width:48px;padding:0 ' + S(18) + ';border:1px solid var(--n-quiet);border-radius:' + S(14) + ';background:transparent;color:var(--n-text);touch-action:manipulation;cursor:pointer;overflow-wrap:anywhere}' +
+      'button:active{background:var(--n-pressed)}button.primary{font-weight:500;padding:0 ' + S(22) + ';border-color:transparent;background:var(--n-accent);color:var(--n-surface)}' +
+      'button:focus-visible{outline:none;border-color:var(--n-accent);box-shadow:0 0 0 2px var(--n-accent)}button.primary:focus-visible{box-shadow:0 0 0 2px var(--n-surface),0 0 0 4px var(--n-text)}' +
+      'button:disabled{background:var(--n-off);border-color:transparent;color:var(--n-muted);cursor:default}' +
+      '.mark,.x{display:none}.count{margin-inline-start:' + S(8) + ';font-variant-numeric:tabular-nums;color:var(--n-secondary)}' +
+      '#notification-arrival[data-form="compact"]{top:auto;bottom:' + S(16) + ';width:fit-content;flex-direction:row;align-items:center;gap:' + S(8) + ';padding:' + S(6) + ' 0 ' + S(6) + ' ' + S(10) + ';border-width:max(2px,' + S(2) + ');border-radius:' + S(12) + '}' +
+      '[data-form="compact"] .pill,[data-form="compact"] #notification-image,[data-form="compact"] #notification-view,[data-form="compact"] #notification-dismiss,[data-form="compact"] #notification-buttons,[data-form="compact"] .lbl{display:none}' +
+      '[data-form="compact"] .mark[src]{display:block;flex:none;width:' + S(43) + ';height:' + S(43) + '}' +
+      '[data-form="compact"] .content{gap:' + S(1) + ';cursor:pointer}' +
+      '[data-form="compact"] h2{font-size:' + S(17) + ';display:block;white-space:nowrap;text-overflow:ellipsis}' +
+      '[data-form="compact"] h2::before{content:"";display:inline-block;vertical-align:middle;margin-inline-end:' + S(6) + ';width:' + S(7) + ';height:' + S(7) + ';border-radius:50%;background:var(--n-dot)}' +
+      '[data-form="compact"] .content:focus-visible{outline:2px solid var(--n-accent);outline-offset:2px;border-radius:4px}' +
+      '[data-form="compact"] p{font-size:' + S(13) + ';-webkit-line-clamp:1}' +
+      '[data-form="compact"] .actions{gap:0}[data-form="compact"] #notification-close{width:max(48px,' + S(48) + ');padding:0;border:0;color:var(--n-secondary)}' +
+      '[data-form="compact"] .x{display:block;margin:auto;width:' + S(18) + ';height:' + S(18) + '}' +
+      '</style><section id="notification-arrival" hidden><img class="mark" alt=""><span class="pill"><span class="dot"></span><span id="notification-pill"></span></span>' +
+      '<div class="content"><div class="lead"><img id="notification-image" alt="" hidden><h2 id="notification-title"></h2></div><p id="notification-message"></p></div>' +
+      '<div class="actions" id="notification-actions"><span id="notification-buttons"></span><button type="button" id="notification-view"></button>' +
+      '<button type="button" id="notification-close"><svg class="x" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><span class="lbl"></span></button>' +
+      '<button type="button" id="notification-dismiss"><span class="lbl"></span><span class="count" id="notification-count" aria-hidden="true" hidden></span></button></div></section>';
+    if (typeof window.__panelNotificationMark === 'string') shadow.querySelector('.mark').src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(window.__panelNotificationMark);
+    var openList = function () {
+      if (shadow.getElementById('notification-arrival').getAttribute('data-form') !== 'compact') return;
+      collapse();
+      main.dispatchEvent(new CustomEvent('hass-show-notifications', {bubbles: true, composed: true}));
+    };
+    shadow.querySelector('.content').addEventListener('click', openList);
+    shadow.querySelector('.content').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openList(); }
+    });
     shadow.getElementById('notification-view').textContent = label('view', 'View notifications');
-    shadow.getElementById('notification-close').textContent = label('close', 'Close');
-    shadow.getElementById('notification-dismiss').textContent = label('dismiss', 'Dismiss');
+    shadow.querySelector('#notification-close .lbl').textContent = label('close', 'Close');
+    shadow.getElementById('notification-close').setAttribute('aria-label', label('close', 'Close'));
+    shadow.querySelector('#notification-dismiss .lbl').textContent = label('dismiss', 'Dismiss');
     shadow.getElementById('notification-close').addEventListener('click', collapse);
     shadow.getElementById('notification-dismiss').addEventListener('click', dismiss);
     shadow.getElementById('notification-view').addEventListener('click', function () {
@@ -485,12 +628,17 @@
     stopped = true; stopWaiting();
     if (bodyObserver) bodyObserver.disconnect();
     bodyObserver = null; unmount(); seen.clear();
+    window.removeEventListener('resize', relayout);
+    if (relayoutTimer !== null) window.clearTimeout(relayoutTimer);
+    relayoutTimer = null;
+    stopTheme();
     document.removeEventListener('DOMContentLoaded', start);
     window.removeEventListener('resize', reportActions);
   }
   window.__panelNotifications = {show: show, teardown: teardown};
   function start() {
     if (stopped) return;
+    window.addEventListener('resize', relayout);
     bodyObserver = new MutationObserver(function () { if (!attached() && !stopped) waitForMount(); });
     bodyObserver.observe(document.body, {childList: true});
     window.addEventListener('resize', reportActions);

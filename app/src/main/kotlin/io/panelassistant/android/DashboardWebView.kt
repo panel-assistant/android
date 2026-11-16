@@ -148,14 +148,17 @@ internal fun createDashboardWebView(
             val strings = io.panelassistant.android.i18n.CatalogueLoader.assets(activity).strings(
                 io.panelassistant.android.i18n.CatalogueLoader.nativeLocale(config.uiLanguage),
             )
+            val mark = resources.assets.open("icon.svg").bufferedReader().use { it.readText() }
             val labels = org.json.JSONObject().apply {
-                listOf("reminder", "close", "dismiss", "view").forEach {
+                listOf("reminder", "close", "dismiss", "view", "time_sensitive", "critical").forEach {
                     put(it, strings.get("dashboard.notification.$it"))
                 }
             }
             androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
                 this,
-                "if(window.top===window){window.__panelNotificationStrings=$labels;}\n" +
+                "if(window.top===window){window.__panelNotificationStrings=$labels;" +
+                    // The published mark the compact notice leads with, as the native CompactNotice does.
+                    "window.__panelNotificationMark=${org.json.JSONObject.quote(mark)};}\n" +
                     resources.assets.open("notifications.js").bufferedReader().use { it.readText() },
                 documentStartOrigins,
             )
