@@ -88,8 +88,14 @@ for (const engine of engines) {
     await p.waitForTimeout(300);
     const before = await p.evaluate(() => ({ y: window.scrollY, top: document.querySelector('#cfg-navbar_mode').getBoundingClientRect().top }));
     assert.ok(before.y > 1000, `the setting must start well down the page: ${JSON.stringify(before)}`);
-    // Record the lowest scroll position reached while the change settles, so a jump that is later undone still fails.
-    await p.evaluate(() => { window.__lowest = window.scrollY; addEventListener('scroll', () => { window.__lowest = Math.min(window.__lowest, window.scrollY); }); });
+    // Record how far the setting strays on screen at every scroll while the change settles, so a jump that is later
+    // undone still fails. The scroll position itself may move: when cards above come back shorter, holding the
+    // setting still means scrolling up by the same amount.
+    await p.evaluate(() => {
+      const top = () => document.querySelector('#cfg-navbar_mode')?.getBoundingClientRect().top;
+      window.__start = top(); window.__strayed = 0;
+      addEventListener('scroll', () => { const now = top(); if (now !== undefined) window.__strayed = Math.max(window.__strayed, Math.abs(now - window.__start)); });
+    });
 
     // As on a panel, where the native picker closes and leaves the select focused while the change settles.
     await select.focus();
@@ -104,10 +110,10 @@ for (const engine of engines) {
     assert.deepEqual(h.posts, [{ navbar_mode: 'Off' }]);
     await p.waitForTimeout(2000);   // the save's reply and the next values update have rendered
 
-    const after = await p.evaluate(() => ({ y: window.scrollY, lowest: window.__lowest,
+    const after = await p.evaluate(() => ({ y: window.scrollY, strayed: window.__strayed,
       top: document.querySelector('#cfg-navbar_mode').getBoundingClientRect().top, value: document.querySelector('#cfg-navbar_mode select').value }));
     assert.equal(after.value, 'Off');
     assert.ok(Math.abs(after.top - before.top) <= 24, `the changed setting must stay where it was on screen: ${JSON.stringify({ before, after })}`);
-    assert.ok(after.lowest >= before.y - 24, `the page must never jump towards the top: ${JSON.stringify({ before, after })}`);
+    assert.ok(after.strayed <= 24, `the setting must never jump away while the change settles: ${JSON.stringify({ before, after })}`);
   });
 }
