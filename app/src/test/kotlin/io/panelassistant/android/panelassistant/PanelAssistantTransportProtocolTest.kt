@@ -11,6 +11,12 @@ import org.junit.Test
 
 class PanelAssistantTransportProtocolTest {
 
+    @Test fun `hello offers no more capabilities than a released integration accepts`() {
+        // Panel Assistant 1.0.x refuses a hello whose capability list is longer than 16, which would
+        // leave the panel with no session at all; extend an existing capability instead.
+        assertTrue(PanelAssistantTransportProtocol.CAPABILITIES.size <= 16)
+    }
+
     @Test fun `entity count estimate is optional and malformed advisory data never rejects hello`() {
         fun session(value: Any?) = (PanelAssistantTransportProtocol.helloOutcome(
             accepted().apply { if (value != null) getJSONObject("result").put("expected_entity_count", value) }, 1L,
@@ -73,7 +79,7 @@ class PanelAssistantTransportProtocolTest {
         assertEquals(5, hello.getJSONObject("protocol").getInt("min"))
         assertEquals(5, hello.getJSONObject("protocol").getInt("max"))
         assertTrue(Regex("^[0-9a-f]{64}$").matches(hello.getString("contract_digest")))
-        assertEquals(listOf("state", "commands", "approval", "voice", "media", "voice_stream_session", "management", "local_adb", "local_adb_commands_v1", "ui_subscribe", "ui_bundle", "rest_retired", "unknown_state", "logs", "notifications_v2", "notification_images_v1", "notification_actions_v1"), hello.getJSONArray("capabilities").let { (0 until it.length()).map(it::getString) })
+        assertEquals(listOf("state", "commands", "approval", "voice", "media", "voice_stream_session", "management", "local_adb", "local_adb_commands_v1", "ui_subscribe", "ui_bundle", "rest_retired", "unknown_state", "logs", "notifications_v2", "notification_rich_v1"), hello.getJSONArray("capabilities").let { (0 until it.length()).map(it::getString) })
         val relay = hello.getJSONArray("channels").getJSONObject(0)
         assertEquals(listOf("relay3", "switch", "relay", "relay3", "relay", "3"), listOf("channel", "platform", "translation_key", "unique_suffix", "family", "index").map { relay.get(it).toString() })
     }
@@ -90,7 +96,7 @@ class PanelAssistantTransportProtocolTest {
         // Pinned as a literal: a digest derived from JSON serialisation could differ between the
         // device's org.json and the JVM's, and the integration records whatever the panel sends.
         assertEquals(
-            "70ce9396094ac31415e5cf40d8b1e5e477291bc744d648e63d163f40cbf264cc",
+            "91b13b197b92b36d9a35368819b9372203d8bb8b9e4bc4bfd1e5832be0c1a1b0",
             PanelAssistantTransportProtocol.CONTRACT_DIGEST,
         )
     }
