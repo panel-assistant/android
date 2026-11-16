@@ -150,9 +150,14 @@ for (const engine of Object.keys(engines)) {
     const p = await page(browser, { dark: false });
     await arrive(p, 'garage', { prominence: 'time-sensitive', actions: [{ action: 'C', title: 'Close it' }] });
     assert.equal(hex((await look(p)).background), DARK_CARD.surface);
+    // Home Assistant's own switch: no media change and no event, only the mode it reports.
     await p.evaluate(() => { document.querySelector('home-assistant').hass.themes.darkMode = true; });
-    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(150); await p.clock.runFor(200);
+    await p.waitForTimeout(150); await p.clock.runFor(200);
     assert.equal(hex((await look(p)).background), LIGHT_CARD.surface, 'inverted again after the switch');
+    // And a dashboard with no theme of its own follows the system setting.
+    await p.evaluate(() => { delete document.querySelector('home-assistant').hass.themes.darkMode; });
+    await p.emulateMedia({ colorScheme: 'light' }); await p.waitForTimeout(150); await p.clock.runFor(200);
+    assert.equal(hex((await look(p)).background), DARK_CARD.surface, 'inverted again after the system switch');
     const before = (await look(p)).buttons[0].box.height;
     await p.setViewportSize({ width: 320, height: 320 }); await p.waitForTimeout(150); await p.clock.runFor(200);
     assert.ok((await look(p)).buttons[0].box.height >= 48 && (await look(p)).card.right <= 320, 'laid out again for the new size');

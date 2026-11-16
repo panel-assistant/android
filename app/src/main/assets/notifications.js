@@ -65,6 +65,7 @@
     collapseTimer = null;
     if (countTimer !== null) window.clearTimeout(countTimer);
     countTimer = null;
+    stopTheme();
     dropImage(presentation);
     presentation = null;
     reportActions();
@@ -137,6 +138,8 @@
   // of detail and a single close.
   function paint(card, record) {
     var dark = backdropDark(), surface = dark ? NOTICE.light : NOTICE.dark, other = dark ? NOTICE.dark : NOTICE.light;
+    paintedDark = dark;
+    if (themeTimer === null) themeTimer = window.setInterval(followTheme, 200);
     var prominence = presentation.prominence;
     var compact = !presentation.hold && prominence === 'active' && !presentation.path;
     var dot = prominence === 'critical' ? NOTICE_CRITICAL : prominence === 'time-sensitive' ? (dark ? NOTICE_WARN.light : NOTICE_WARN.dark) : surface.accent;
@@ -193,7 +196,18 @@
     var line = parseFloat(window.getComputedStyle(message).lineHeight) || 1;
     message.style.setProperty('-webkit-line-clamp', String(Math.max(1, Math.floor((message.clientHeight - over) / line))));
   }
-  // A held card can stay up for hours: it follows a theme switch or a resized window.
+  // A held card can stay up for hours: it follows a theme switch or a resized window. Home Assistant
+  // switches its own theme (a profile setting, or a dark/light schedule) without any event a page script
+  // can hear, so while a card is shown the backdrop's mode is read every 200 ms and a change repaints.
+  var themeTimer = null, paintedDark = null;
+  function followTheme() {
+    if (!attached() || !presentation) { stopTheme(); return; }
+    if (backdropDark() !== paintedDark) render();
+  }
+  function stopTheme() {
+    if (themeTimer !== null) window.clearInterval(themeTimer);
+    themeTimer = null;
+  }
   var relayoutTimer = null;
   function relayout() {
     if (relayoutTimer !== null) return;
@@ -617,6 +631,7 @@
     window.removeEventListener('resize', relayout);
     if (relayoutTimer !== null) window.clearTimeout(relayoutTimer);
     relayoutTimer = null;
+    stopTheme();
     document.removeEventListener('DOMContentLoaded', start);
     window.removeEventListener('resize', reportActions);
   }
@@ -624,10 +639,6 @@
   function start() {
     if (stopped) return;
     window.addEventListener('resize', relayout);
-    if (window.matchMedia) {
-      var scheme = window.matchMedia('(prefers-color-scheme: dark)');
-      if (scheme.addEventListener) scheme.addEventListener('change', relayout); else if (scheme.addListener) scheme.addListener(relayout);
-    }
     bodyObserver = new MutationObserver(function () { if (!attached() && !stopped) waitForMount(); });
     bodyObserver.observe(document.body, {childList: true});
     window.addEventListener('resize', reportActions);
