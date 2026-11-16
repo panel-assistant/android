@@ -164,7 +164,7 @@ function uninstallCard(s, b) {
   return `<div class="card" data-layout-key="uninstall-app">${b.cardTitle(s.t('install.uninstall.title'))}
 <p class="note">${s.t('install.uninstall.description_prefix')} <a href="${b.href('install#cfg-tame')}">${s.t('install.uninstall.tame_link')}</a>${s.t('install.uninstall.description_suffix')}</p>
 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-<select id="uninst-pkg" style="min-width:220px;background:#1c1c1c;color:#eee;border:1px solid #444;border-radius:7px;padding:5px 8px"><option>${s.t('install.shared.loading')}</option></select>
+<select id="uninst-pkg" style="max-width:100%;background:#1c1c1c;color:#eee;border:1px solid #444;border-radius:7px;padding:5px 8px"><option>${s.t('install.shared.loading')}</option></select>
 <button class="pbtn"${b.a11y()} onclick="doUninstall(this)">${s.t('install.uninstall.action')}</button>
 </div>
 <p class="note" id="uninst-msg"></p></div>`;
@@ -273,7 +273,7 @@ function backupCard(s, b) {
 <p class="note"><b>${s.t('install.backup.restore.title')}</b> ${s.t('install.backup.restore.description.with_companion')}</p>
 <div style="display:flex;flex-direction:column;gap:8px;max-width:440px">
 <input type="password" id="rs-pw" placeholder="${s.t('install.backup.restore.passphrase_placeholder')}">
-<label class="pbtn" style="cursor:pointer">⭱ ${s.t('install.backup.restore.choose')}<input type="file" id="rs-file" accept=".hpb,.zip,application/octet-stream,application/zip" style="display:none" onchange="restorePick(this)"></label>
+<label class="pbtn" style="cursor:pointer;align-self:flex-start">⭱ ${s.t('install.backup.restore.choose')}<input type="file" id="rs-file" accept=".hpb,.zip,application/octet-stream,application/zip" style="display:none" onchange="restorePick(this)"></label>
 <div id="rs-preview"></div>
 </div>
 <p class="note" id="bk-msg"></p>
