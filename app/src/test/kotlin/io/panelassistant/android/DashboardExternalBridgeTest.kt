@@ -467,6 +467,28 @@ class ExternalAppV2ProtocolTest {
 }
 
 class HaPaneldV2ProtocolTest {
+    @Test fun `a card tap names the item, a tap token, the action and only a same-HA uri`() {
+        fun parse(payload: String) = HaPaneldV2Protocol.parse("""{"type":"notificationCallback","payload":$payload}""")
+        assertEquals(
+            HaPaneldV2Protocol.Incoming.NotificationCallback(
+                io.panelassistant.android.panelassistant.PanelNotificationCallback("n1", "ab12_-", "CLOSE"), null),
+            parse("""{"id":"n1","tap":"ab12_-","action":"CLOSE"}"""))
+        assertEquals(
+            HaPaneldV2Protocol.Incoming.NotificationCallback(
+                io.panelassistant.android.panelassistant.PanelNotificationCallback("n1", "t", null), null),
+            parse("""{"id":"n1","tap":"t"}"""))
+        assertEquals("/lovelace/cameras",
+            (parse("""{"id":"n1","tap":"t","action":"URI","uri":"/lovelace/cameras"}""") as HaPaneldV2Protocol.Incoming.NotificationCallback).uri)
+        listOf(
+            """{"tap":"t","action":"A"}""", """{"id":"","tap":"t"}""", """{"id":"n1","tap":"bad tap"}""",
+            """{"id":"n1","tap":"${"t".repeat(65)}"}""", """{"id":"n1","tap":"t","action":""}""",
+            """{"id":"n1","tap":"t","action":"A","uri":"/x"}""", """{"id":"n1","tap":"t","action":"URI","uri":"https://e"}""",
+            """{"id":"n1","tap":"t","action":"URI","uri":"//e/x"}""", """{"id":"n1","tap":"t","extra":1}""", "\"x\"",
+        ).forEach { payload ->
+            assertTrue(payload, parse(payload) is HaPaneldV2Protocol.Incoming.Malformed)
+        }
+    }
+
     @Test fun `notification readiness requires typed supported renderer version`() {
         for (ready in listOf(true, false)) {
             assertEquals(HaPaneldV2Protocol.Incoming.NotificationRendererReady(ready),

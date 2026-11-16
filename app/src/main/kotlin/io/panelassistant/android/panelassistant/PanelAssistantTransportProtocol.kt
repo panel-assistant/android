@@ -156,12 +156,16 @@ internal object PanelAssistantTransportProtocol {
     const val COMMAND_COMMAND_RESULT = "panel_assistant/command_result"
     const val COMMAND_RESTART_NOTICE = "panel_assistant/restart_notice"
     const val COMMAND_REPORT_EVENT = "panel_assistant/report_event"
+    /** A tap on a held notification card; Panel Assistant fires the Companion event from its own record. */
+    const val COMMAND_NOTIFICATION_CALLBACK = "panel_assistant/notification_callback"
 
     const val CAPABILITY_STATE = "state"
     const val CAPABILITY_LOGS = "logs"
     const val CAPABILITY_NOTIFICATIONS = "notifications_v2"
     /** A same-HA image path may ride an arrival; the mounted HA document fetches it itself. */
     const val CAPABILITY_NOTIFICATION_IMAGES = "notification_images_v1"
+    /** Companion-style `actions` and `timeout` may ride an arrival; taps answer as notification_callback. */
+    const val CAPABILITY_NOTIFICATION_ACTIONS = "notification_actions_v1"
     const val CAPABILITY_COMMANDS = "commands"
     const val CAPABILITY_APPROVAL = "approval"
 
@@ -272,6 +276,7 @@ internal object PanelAssistantTransportProtocol {
             CAPABILITY_LOGS,
             CAPABILITY_NOTIFICATIONS,
             CAPABILITY_NOTIFICATION_IMAGES,
+            CAPABILITY_NOTIFICATION_ACTIONS,
         )
 
     /**
@@ -280,7 +285,7 @@ internal object PanelAssistantTransportProtocol {
      * text, so a change to the handshake vocabulary changes the digest the integration records.
      */
     internal const val CANONICAL_CONTRACT: String =
-        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/ui_update","panel_assistant/report_log"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_retired","unknown_state","logs","notifications_v2","notification_images_v1"]}"""
+        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/ui_update","panel_assistant/report_log","panel_assistant/notification_callback"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_retired","unknown_state","logs","notifications_v2","notification_images_v1","notification_actions_v1"]}"""
 
     val CONTRACT_DIGEST: String = MessageDigest.getInstance("SHA-256")
         .digest(CANONICAL_CONTRACT.toByteArray(Charsets.UTF_8))
@@ -397,6 +402,18 @@ internal object PanelAssistantTransportProtocol {
             .apply { if (code != null) put("code", code) }
             .apply { if (result != null) put("result", result) }
             .apply { extra?.keys()?.forEach { key -> put(key, extra.get(key)) } }
+            .toString()
+
+    /** One tap on a held notification card: the item, a per-tap token, and the action unless it was cleared. */
+    fun notificationCallback(id: Long, session: String, callback: PanelNotificationCallback): String =
+        JSONObject()
+            .put("id", id)
+            .put("type", COMMAND_NOTIFICATION_CALLBACK)
+            .put("session", session)
+            .put("notification_id", callback.notificationId)
+            .put("tap", callback.tap)
+            .put("event", if (callback.action == null) "cleared" else "action")
+            .apply { callback.action?.let { put("action", it) } }
             .toString()
 
     /** One relayed subscription's update (protocol section 20.4): the `/ui` frame's update with `type` and `session`. */

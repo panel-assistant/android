@@ -9,6 +9,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** Arrival metadata only. The mounted HA subscription owns pending content and dismissal. */
@@ -19,11 +20,21 @@ internal data class PanelNotification(
     val prominence: String = "passive",
     /** A root-relative path on the HA the dashboard is signed in to; never a URL. */
     val image: String? = null,
+    /** Companion-style buttons; their card stays until one is tapped, it is dismissed or [timeout] passes. */
+    val actions: List<Action> = emptyList(),
+    /** Seconds the card is held, when the sender bounded it. */
+    val timeout: Int? = null,
 ) {
+    data class Action(val action: String, val title: String, val uri: String? = null)
+
     fun json(): JSONObject = JSONObject().put("id", id).put("prominence", prominence).apply {
         message?.let { put("message", it) }
         title?.let { put("title", it) }
         image?.let { put("image", it) }
+        if (actions.isNotEmpty()) put("actions", JSONArray(actions.map { action ->
+            JSONObject().put("action", action.action).put("title", action.title).apply { action.uri?.let { put("uri", it) } }
+        }))
+        timeout?.let { put("timeout", it) }
     }
 
     companion object {
@@ -32,10 +43,31 @@ internal data class PanelNotification(
             path.length > 1 && path.toByteArray(Charsets.UTF_8).size <= 2048 && path.startsWith("/") &&
                 !path.startsWith("//") && path.none { it <= ' ' || it == '\\' || it == '\u007f' }
 
+        /** Same rule as Panel Assistant for an action id, label or tag: non-empty, bounded, no control text. */
+        fun plain(value: Any?, maxBytes: Int): String? = (value as? String)?.takeIf {
+            it.isNotEmpty() && it.toByteArray(Charsets.UTF_8).size <= maxBytes && it.none { char -> char < ' ' || char == '\u007f' }
+        }
+
+        private fun actions(value: Any?): List<Action>? {
+            val list = value as? JSONArray ?: return null
+            if (list.length() !in 1..3) return null
+            val actions = (0 until list.length()).map { index ->
+                val item = list.opt(index) as? JSONObject ?: return null
+                if (item.keys().asSequence().any { it !in setOf("action", "title", "uri") }) return null
+                val action = plain(item.opt("action"), 128) ?: return null
+                val title = plain(item.opt("title"), 96) ?: return null
+                val uri = if (item.has("uri") || action == "URI") {
+                    (item.opt("uri") as? String)?.takeIf { action == "URI" && sameHaPath(it) } ?: return null
+                } else null
+                Action(action, title, uri)
+            }
+            return actions.takeIf { it.distinctBy(Action::action).size == it.size }
+        }
+
         fun parse(value: JSONObject?, commandId: String): PanelNotification? {
             value ?: return null
             if (value.toString().toByteArray(Charsets.UTF_8).size > 16 * 1024 ||
-                value.keys().asSequence().any { it !in setOf("id", "message", "title", "prominence", "image") }) return null
+                value.keys().asSequence().any { it !in setOf("id", "message", "title", "prominence", "image", "actions", "timeout") }) return null
             if (commandId.isEmpty() || commandId.length > 128 || value.opt("id") != commandId) return null
             fun boundedText(key: String, maxBytes: Int): String? = (value.opt(key) as? String)?.takeIf {
                 it.toByteArray(Charsets.UTF_8).size <= maxBytes &&
@@ -46,14 +78,22 @@ internal data class PanelNotification(
             val prominence = if (value.has("prominence")) value.opt("prominence") as? String ?: return null else "passive"
             if (prominence !in setOf("passive", "active", "time-sensitive", "critical")) return null
             val image = if (value.has("image")) (value.opt("image") as? String)?.takeIf(::sameHaPath) ?: return null else null
-            return PanelNotification(commandId, message, title, prominence, image)
+            val actions = if (value.has("actions")) actions(value.opt("actions")) ?: return null else emptyList()
+            val timeout = if (value.has("timeout")) (value.opt("timeout") as? Int)?.takeIf { it in 1..86_400 } ?: return null else null
+            return PanelNotification(commandId, message, title, prominence, image, actions, timeout)
         }
     }
 }
 
+/** A tap on a held card: [action] null means the card was dismissed. Panel Assistant validates it against its record. */
+internal data class PanelNotificationCallback(val notificationId: String, val tap: String, val action: String?)
+
 /** Null means the current mounted renderer admitted arrival metadata; otherwise a closed refusal code. */
 internal fun interface PanelNotificationSink {
     suspend fun deliver(notification: PanelNotification, credential: HaAuthOwner, admit: () -> Boolean): String?
+
+    /** The session's route for taps from the document signed in as [credential]; the returned function unbinds it. */
+    fun bindCallbacks(credential: HaAuthOwner, send: (PanelNotificationCallback) -> Boolean): () -> Unit = {}
 }
 
 /** Session-scoped duplicate suppression, deadline admission and bounded result retention. */
@@ -71,7 +111,17 @@ internal class PanelAssistantNotifications(
     private val lock = Any()
     private val answers = LinkedHashMap<String, Answer?>()
     private val outbox = ArrayDeque<Answer>()
+    private val callbacks = ArrayDeque<PanelNotificationCallback>()
     @Volatile private var closed = false
+    private val unbind = sink.bindCallbacks(credential) { callback ->
+        synchronized(lock) {
+            if (closed) return@synchronized false
+            if (callbacks.size >= 16) callbacks.removeFirst()
+            callbacks.addLast(callback)
+            wake.trySend(Unit)
+            true
+        }
+    }
 
     fun onNotification(event: PanelAssistantSessionEvent.Notification) {
         val received = monotonicMillis()
@@ -133,12 +183,15 @@ internal class PanelAssistantNotifications(
         enqueue(answer)
     }
 
-    fun next(id: Long): String? = synchronized(lock) { outbox.removeFirstOrNull() }?.let {
-        PanelAssistantTransportProtocol.commandResult(id, session.token, it.commandId, it.outcome, it.code)
+    fun next(id: Long): String? = synchronized(lock) {
+        outbox.removeFirstOrNull()?.let {
+            PanelAssistantTransportProtocol.commandResult(id, session.token, it.commandId, it.outcome, it.code)
+        } ?: callbacks.removeFirstOrNull()?.let { PanelAssistantTransportProtocol.notificationCallback(id, session.token, it) }
     }
 
     fun close() {
-        synchronized(lock) { closed = true; outbox.clear() }
+        synchronized(lock) { closed = true; outbox.clear(); callbacks.clear() }
+        unbind()
         job.cancel()
     }
 }

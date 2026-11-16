@@ -138,7 +138,8 @@
           "unknown_state",
           "logs",
           "notifications_v2",
-          "notification_images_v1"
+          "notification_images_v1",
+          "notification_actions_v1"
         ],
         "unsupported": [
           "camera_snapshot",
@@ -168,7 +169,7 @@
           "family": "relay",
           "force_update": false
         }],
-        "contract_digest": "555441cfdb91142298817a3c24af243679a52521b12225ba4a81b822cc1b3076",
+        "contract_digest": "70ce9396094ac31415e5cf40d8b1e5e477291bc744d648e63d163f40cbf264cc",
         "managed_profiles": {"version": 1},
         "id": 1,
         "type": "panel_assistant/hello",

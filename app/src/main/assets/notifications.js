@@ -1,4 +1,5 @@
-/* Transient arrival presentation; Home Assistant owns the pending notification list. */
+/* Arrival presentation; Home Assistant owns the pending notification list. A card with
+ * Companion-style actions is held, like a phone's notification shade, until it is dealt with. */
 (function () {
   'use strict';
   if (window.top !== window) return;
@@ -10,6 +11,8 @@
   var root = null, main = null, surface = null, shadow = null, connection = null;
   var records = Object.create(null), pending = new Map(), seen = new Set();
   var presentation = null, collapseTimer = null, pendingTimer = null;
+  // Held cards: bounded, keyed by the HA notification id, never outliving the HA record.
+  var held = new Map(), MAX_HELD = 8;
   var unsubscribe = null, rootObserver = null, bodyObserver = null, waitTimer = null, waitPoll = null;
   var stopped = false, ready = false, snapshotReceived = false, generation = 0;
   function label(key, fallback) { return typeof strings[key] === 'string' && strings[key] ? strings[key] : fallback; }
@@ -34,7 +37,7 @@
       img.hidden = true; img.removeAttribute('src');
     }
   }
-  function collapse() {
+  function hide() {
     if (collapseTimer !== null) window.clearTimeout(collapseTimer);
     collapseTimer = null;
     dropImage(presentation);
@@ -43,10 +46,22 @@
       var img = shadow.getElementById('notification-image');
       img.hidden = true; img.removeAttribute('src');
       shadow.getElementById('notification-arrival').hidden = true;
+      shadow.getElementById('notification-buttons').replaceChildren();
     }
   }
+  // Ends what is shown; a held card still pending takes its place.
+  function collapse() { hide(); showHeld(); }
+  function release(id) {
+    var hold = held.get(id);
+    if (!hold) return;
+    held.delete(id);
+    if (hold.timer !== null) window.clearTimeout(hold.timer);
+    if (hold.settle !== null) window.clearTimeout(hold.settle);
+    if (presentation && presentation.hold === hold) collapse();
+  }
+  function releaseAll() { Array.from(held.keys()).forEach(release); }
   function clearTransient() {
-    collapse();
+    hide();
     pending.forEach(function (intent) { intent.resolve(false); }); pending.clear();
     if (pendingTimer !== null) window.clearTimeout(pendingTimer);
     pendingTimer = null;
@@ -54,23 +69,99 @@
   function render() {
     if (!attached() || !presentation) return;
     var record = records[presentation.id];
-    if (!record) { collapse(); return; }
-    // A replaced HA record is a new revision: the image fetched for the old one is not its image.
-    if (record !== presentation.record) { dropImage(presentation); presentation.record = record; }
+    if (!record) { if (presentation.hold) release(presentation.id); else collapse(); return; }
+    // A replaced HA record is a new revision: its old buttons and image are not its own.
+    if (record !== presentation.record) {
+      if (presentation.hold) { release(presentation.id); return; }
+      dropImage(presentation); presentation.record = record;
+    }
     var card = shadow.getElementById('notification-arrival');
     card.setAttribute('data-prominence', presentation.prominence);
     card.setAttribute('role', presentation.prominence === 'critical' ? 'alert' : 'status');
     shadow.getElementById('notification-title').textContent = typeof record.title === 'string' ? record.title.slice(0, 1024) : label('reminder', 'Notification');
     shadow.getElementById('notification-message').textContent = typeof record.message === 'string' ? record.message.slice(0, 16384) : '';
     shadow.getElementById('notification-dismiss').disabled = presentation.dismissing;
+    shadow.getElementById('notification-view').hidden = !!presentation.hold;
+    shadow.getElementById('notification-close').hidden = !!presentation.hold;
+    Array.prototype.forEach.call(shadow.getElementById('notification-buttons').children, function (button) {
+      button.disabled = presentation.dismissing || presentation.hold.busy;
+    });
     card.hidden = false;
+  }
+  function paintActions(hold) {
+    var row = shadow.getElementById('notification-buttons');
+    row.replaceChildren();
+    if (!hold) return;
+    hold.actions.forEach(function (action) {
+      var button = document.createElement('button');
+      button.type = 'button'; button.className = 'notification-action';
+      button.textContent = action.title;
+      button.addEventListener('click', function () { tap(hold, action); });
+      row.appendChild(button);
+    });
+  }
+  // The newest held card whose HA record is still listed, unless something ranked higher is showing.
+  function showHeld() {
+    if (!attached() || !ready) return;
+    var next = null;
+    held.forEach(function (hold) { if (records[hold.id] && (!next || hold.order > next.order)) next = hold; });
+    if (!next || (presentation && presentation.hold === next)) return;
+    if (presentation && (presentation.hold ? presentation.hold.order > next.order : levels[presentation.prominence] > levels[next.prominence])) return;
+    hide();
+    presentation = {id: next.id, prominence: next.prominence, dismissing: false, record: records[next.id], image: null, hold: next};
+    paintActions(next);
+    render();
+    if (next.image) loadImage(presentation, next.image);
+  }
+  var holdOrder = 0;
+  function hold(intent) {
+    if (held.has(intent.id)) return;
+    while (held.size >= MAX_HELD) release(held.keys().next().value);
+    var owned = {id: intent.id, actions: intent.actions, image: intent.image, order: ++holdOrder, busy: false, timer: null, settle: null,
+      // A card with buttons needs a surface: quiet delivery still shows the plain card.
+      prominence: levels[intent.prominence] < levels.active ? 'active' : intent.prominence};
+    held.set(intent.id, owned);
+    if (intent.timeout) {
+      var remaining = intent.receivedAt + intent.timeout * 1000 - performance.now();
+      owned.timer = window.setTimeout(function () { owned.timer = null; release(owned.id); }, Math.max(0, remaining));
+    }
+    showHeld();
+  }
+  function token() {
+    var bytes = new Uint8Array(12);
+    window.crypto.getRandomValues(bytes);
+    return Array.prototype.map.call(bytes, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+  }
+  function post(hold, action) {
+    if (!window.haPaneldV2 || typeof window.haPaneldV2.postMessage !== 'function') return false;
+    var payload = {id: hold.id, tap: token()};
+    if (action) { payload.action = action.action; if (action.uri) payload.uri = action.uri; }
+    window.haPaneldV2.postMessage(JSON.stringify({type: 'notificationCallback', payload: payload}));
+    return true;
+  }
+  // Panel Assistant fires the event and, unless the sender made it sticky, removes the HA record;
+  // that removal, not this tap, retires the card. A sticky or refused tap re-arms the buttons.
+  function tap(owned, action) {
+    // A disabled button takes no second press while this one is in flight.
+    if (!attached() || held.get(owned.id) !== owned || !post(owned, action)) return;
+    owned.busy = true; render();
+    owned.settle = window.setTimeout(function () {
+      owned.settle = null; owned.busy = false;
+      if (held.get(owned.id) === owned) render();
+    }, 1500);
+  }
+  function arrive(intent) {
+    if (intent.actions) hold(intent);
+    else if (intent.prominence !== 'passive') present(intent);
   }
   function present(intent) {
     if (!attached() || !ready || !records[intent.id]) return;
-    var remaining = intent.receivedAt + durations[intent.prominence] - performance.now();
+    var duration = durations[intent.prominence];
+    if (intent.timeout) duration = Math.min(duration, intent.timeout * 1000);
+    var remaining = intent.receivedAt + duration - performance.now();
     if (remaining <= 0 || (presentation && levels[presentation.prominence] > levels[intent.prominence])) return;
-    collapse();
-    presentation = {id: intent.id, prominence: intent.prominence, dismissing: false, record: records[intent.id], image: null};
+    hide();
+    presentation = {id: intent.id, prominence: intent.prominence, dismissing: false, record: records[intent.id], image: null, hold: null};
     render();
     collapseTimer = window.setTimeout(collapse, remaining);
     if (intent.image) loadImage(presentation, intent.image);
@@ -169,7 +260,7 @@
       if (now >= intent.waitUntil || !intent.admit()) { pending.delete(id); intent.resolve(false); }
       else if (records[id]) {
         pending.delete(id); remember(id);
-        if (intent.prominence !== 'passive') present(intent);
+        arrive(intent);
         intent.resolve(true);
       }
       else next = Math.min(next, intent.waitUntil);
@@ -180,13 +271,17 @@
     if (!attached() || !event || !event.notifications || typeof event.notifications !== 'object') return;
     if (event.type === 'current') {
       // A reconnect snapshot is reconciliation, never a new arrival or permission to replay.
+      // Held cards are not arrivals: those HA still lists come back, the rest go.
       if (snapshotReceived) clearTransient();
       records = Object.create(null); snapshotReceived = true;
+      Object.keys(event.notifications).forEach(function (id) { records[id] = event.notifications[id]; });
+      held.forEach(function (hold) { if (!records[hold.id]) release(hold.id); });
     } else if (event.type !== 'added' && event.type !== 'updated' && event.type !== 'removed') return;
     Object.keys(event.notifications).forEach(function (id) {
       if (event.type === 'removed') {
         delete records[id];
         if (pending.has(id)) { pending.get(id).resolve(false); pending.delete(id); }
+        release(id);
         if (presentation && presentation.id === id) collapse();
       } else {
         var record = event.notifications[id];
@@ -194,7 +289,7 @@
       }
     });
     if (snapshotReceived) report(true);
-    render(); flushPending();
+    render(); showHeld(); flushPending();
   }
   function remember(id) {
     seen.add(id);
@@ -209,10 +304,15 @@
     if (seen.has(value.id)) return Promise.resolve(true);
     var now = performance.now();
     if (value.image !== undefined && !sameHaPath(value.image)) return Promise.resolve(false);
-    var intent = {id: value.id, prominence: prominence, receivedAt: now, waitUntil: now + 2000, admit: admit, image: value.image};
+    var actions = value.actions === undefined ? null : validActions(value.actions);
+    if (actions === false) return Promise.resolve(false);
+    var timeout = value.timeout;
+    if (timeout !== undefined && (typeof timeout !== 'number' || Math.floor(timeout) !== timeout || timeout < 1 || timeout > 86400)) return Promise.resolve(false);
+    var intent = {id: value.id, prominence: prominence, receivedAt: now, waitUntil: now + 2000, admit: admit, image: value.image,
+      actions: actions, timeout: timeout};
     if (records[value.id]) {
       remember(value.id);
-      if (prominence !== 'passive') present(intent);
+      arrive(intent);
       return Promise.resolve(true);
     }
     // The native queue was created before delivery, but its subscription callback can follow
@@ -227,10 +327,39 @@
       pending.set(value.id, intent); flushPending();
     });
   }
+  // Card buttons only reach Home Assistant through the app's bridge; without it the text alone is shown.
+  function validActions(value) {
+    if (!Array.isArray(value) || value.length < 1 || value.length > 3) return false;
+    if (!window.haPaneldV2 || typeof window.haPaneldV2.postMessage !== 'function') return null;
+    var ids = new Set(), out = [];
+    for (var i = 0; i < value.length; i++) {
+      var item = value[i];
+      if (!item || typeof item.action !== 'string' || !item.action || item.action.length > 128 ||
+          typeof item.title !== 'string' || !item.title || item.title.length > 96 || ids.has(item.action)) return false;
+      if ((item.action === 'URI' || item.uri !== undefined) && !(item.action === 'URI' && sameHaPath(item.uri))) return false;
+      ids.add(item.action);
+      out.push(item.uri === undefined ? {action: item.action, title: item.title} : {action: item.action, title: item.title, uri: item.uri});
+    }
+    return out;
+  }
   function dismiss() {
     if (!presentation || presentation.dismissing || !attached()) return;
     var owned = presentation, ownedGeneration = generation;
     owned.dismissing = true; render();
+    if (owned.hold) {
+      // As a swipe on a phone: Panel Assistant fires the cleared event and removes the record. If it
+      // cannot (its record is gone), the HA record is still removed directly, without an event.
+      if (post(owned.hold, null)) {
+        owned.hold.settle = window.setTimeout(function () {
+          owned.hold.settle = null;
+          if (generation === ownedGeneration && presentation === owned && records[owned.id]) nativeDismiss(owned, ownedGeneration);
+        }, 3000);
+        return;
+      }
+    }
+    nativeDismiss(owned, ownedGeneration);
+  }
+  function nativeDismiss(owned, ownedGeneration) {
     // The subscription removal, not this promise, owns disappearance. A stale completion
     // must not affect a newer arrival or a replacement HA document.
     Promise.resolve().then(function () {
@@ -242,7 +371,7 @@
   }
   function disconnected() { report(false); clearTransient(); records = Object.create(null); snapshotReceived = false; }
   function unmount() {
-    generation++; report(false); clearTransient();
+    generation++; report(false); clearTransient(); releaseAll();
     if (rootObserver) rootObserver.disconnect();
     rootObserver = null;
     if (connection) connection.removeEventListener('disconnected', disconnected);
@@ -271,9 +400,9 @@
       '.content{min-height:0;overflow:auto;overscroll-behavior:contain}#notification-image{display:block;max-width:100%;max-height:40vh;width:auto;height:auto;object-fit:contain;margin:0 auto 8px;border-radius:8px}h2{font:600 18px/1.25 Roboto,Arial,sans-serif;margin:0 0 6px;overflow-wrap:anywhere}' +
       'p{font:400 16px/1.4 Roboto,Arial,sans-serif;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}' +
       '[data-prominence="critical"] h2{font-size:28px}[data-prominence="critical"] p{font-size:22px;-webkit-line-clamp:8}' +
-      '.actions{display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}button{font:inherit;min-height:48px;min-width:48px;padding:8px 12px;border:1px solid var(--divider-color,#ddd);border-radius:8px;background:transparent;color:inherit;touch-action:manipulation;cursor:pointer}' +
+      '.actions{display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}#notification-buttons{display:contents}.notification-action{font-weight:600;max-width:100%;overflow-wrap:anywhere}button{font:inherit;min-height:48px;min-width:48px;padding:8px 12px;border:1px solid var(--divider-color,#ddd);border-radius:8px;background:transparent;color:inherit;touch-action:manipulation;cursor:pointer}' +
       'button:focus-visible{outline:3px solid var(--primary-color,#03a9f4);outline-offset:2px}button:disabled{opacity:.5;cursor:default}' +
-      '</style><section id="notification-arrival" hidden><div class="content"><img id="notification-image" alt="" hidden><h2 id="notification-title"></h2><p id="notification-message"></p></div><div class="actions"><button type="button" id="notification-view"></button><button type="button" id="notification-close"></button><button type="button" id="notification-dismiss"></button></div></section>';
+      '</style><section id="notification-arrival" hidden><div class="content"><img id="notification-image" alt="" hidden><h2 id="notification-title"></h2><p id="notification-message"></p></div><div class="actions"><span id="notification-buttons"></span><button type="button" id="notification-view"></button><button type="button" id="notification-close"></button><button type="button" id="notification-dismiss"></button></div></section>';
     shadow.getElementById('notification-view').textContent = label('view', 'View notifications');
     shadow.getElementById('notification-close').textContent = label('close', 'Close');
     shadow.getElementById('notification-dismiss').textContent = label('dismiss', 'Dismiss');

@@ -5,6 +5,7 @@ import io.panelassistant.android.panelassistant.PanelAssistantSession
 import io.panelassistant.android.panelassistant.PanelAssistantSessionEvent
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.panelassistant.PanelNotification
+import io.panelassistant.android.panelassistant.PanelNotificationCallback
 import io.panelassistant.android.panelassistant.PanelNotificationSink
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -69,6 +70,19 @@ class PanelNotificationTest {
         assertNull(processor.next(3))
         listOf<JSONObject.() -> Unit>(
             { getJSONObject("notification").put("actions", org.json.JSONArray()) },
+            { getJSONObject("notification").put("actions", actions(*Array(4) { "A$it" to "A" })) },
+            { getJSONObject("notification").put("actions", actions("A" to "A", "A" to "B")) },
+            { getJSONObject("notification").put("actions", actions("" to "A")) },
+            { getJSONObject("notification").put("actions", actions("A" to "é".repeat(49))) },
+            { getJSONObject("notification").put("actions", actions("A\n" to "A")) },
+            { getJSONObject("notification").put("actions", actions("URI" to "Open")) },
+            { getJSONObject("notification").put("actions", org.json.JSONArray().put(JSONObject().put("action", "URI").put("title", "U").put("uri", "https://e"))) },
+            { getJSONObject("notification").put("actions", org.json.JSONArray().put(JSONObject().put("action", "A").put("title", "U").put("uri", "/x"))) },
+            { getJSONObject("notification").put("actions", org.json.JSONArray().put(JSONObject().put("action", "A").put("title", "A").put("behavior", "textInput"))) },
+            { getJSONObject("notification").put("actions", org.json.JSONArray().put("A")) },
+            { getJSONObject("notification").put("timeout", 0) },
+            { getJSONObject("notification").put("timeout", 86_401) },
+            { getJSONObject("notification").put("timeout", "30") },
             { getJSONObject("notification").put("image", "https://example.org/image") },
             { getJSONObject("notification").put("image", "//example.org/image") },
             { getJSONObject("notification").put("image", "@example.org/image") },
@@ -114,6 +128,84 @@ class PanelNotificationTest {
         assertEquals("/api/camera_proxy/camera.porch?token=x", seen!!.image)
         assertEquals("/api/camera_proxy/camera.porch?token=x", seen!!.json().getString("image"))
         processor.close()
+    }
+
+    private fun actions(vararg pairs: Pair<String, String>) = org.json.JSONArray().apply {
+        pairs.forEach { (action, title) -> put(JSONObject().put("action", action).put("title", title)) }
+    }
+
+    @Test fun `Companion actions and timeout reach the renderer script unchanged`() = runTest {
+        var seen: PanelNotification? = null
+        val processor = PanelAssistantNotifications(backgroundScope, PanelNotificationSink { text, _, _ -> seen = text; null }, session, owner) { testScheduler.currentTime }
+        processor.onNotification(event {
+            getJSONObject("notification").put("timeout", 30).put("actions", actions("CLOSE" to "é".repeat(48)).put(
+                JSONObject().put("action", "URI").put("title", "Cameras").put("uri", "/lovelace/cameras")))
+        })
+        runCurrent()
+        assertEquals("applied", JSONObject(processor.next(2)!!).getString("outcome"))
+        assertEquals(listOf(PanelNotification.Action("CLOSE", "é".repeat(48)), PanelNotification.Action("URI", "Cameras", "/lovelace/cameras")), seen!!.actions)
+        val script = seen!!.json()
+        assertEquals(30, script.getInt("timeout"))
+        assertEquals("/lovelace/cameras", script.getJSONArray("actions").getJSONObject(1).getString("uri"))
+        assertFalse(script.getJSONArray("actions").getJSONObject(0).has("uri"))
+        processor.close()
+    }
+
+    @Test fun `a card tap travels as one notification_callback frame on this session until it closes`() = runTest {
+        var route: ((PanelNotificationCallback) -> Boolean)? = null
+        var unbound = 0
+        val sink = object : PanelNotificationSink {
+            override suspend fun deliver(notification: PanelNotification, credential: HaAuthOwner, admit: () -> Boolean): String? = null
+            override fun bindCallbacks(credential: HaAuthOwner, send: (PanelNotificationCallback) -> Boolean): () -> Unit {
+                assertEquals(owner, credential)
+                route = send
+                return { unbound++ }
+            }
+        }
+        val processor = PanelAssistantNotifications(backgroundScope, sink, session, owner) { testScheduler.currentTime }
+        assertTrue(route!!(PanelNotificationCallback("n1", "tap1", "CLOSE")))
+        assertTrue(route!!(PanelNotificationCallback("n1", "tap2", null)))
+        val tap = JSONObject(processor.next(7)!!)
+        assertEquals("panel_assistant/notification_callback", tap.getString("type"))
+        assertEquals(7, tap.getInt("id"))
+        assertEquals("session", tap.getString("session"))
+        assertEquals("n1", tap.getString("notification_id"))
+        assertEquals("tap1", tap.getString("tap"))
+        assertEquals("action", tap.getString("event"))
+        assertEquals("CLOSE", tap.getString("action"))
+        val cleared = JSONObject(processor.next(8)!!)
+        assertEquals("cleared", cleared.getString("event"))
+        assertFalse(cleared.has("action"))
+        assertNull(processor.next(9))
+        repeat(40) { route!!(PanelNotificationCallback("n1", "t$it", "CLOSE")) }
+        val queued = generateSequence { processor.next(10) }.count()
+        assertEquals("backlog is bounded", 16, queued)
+        processor.close()
+        assertEquals(1, unbound)
+        assertFalse(route!!(PanelNotificationCallback("n1", "late", "CLOSE")))
+        assertNull(processor.next(11))
+    }
+
+    @Test fun `the runtime routes taps only from the attached document signed in as the session account`() {
+        val taps = mutableListOf<PanelNotificationCallback>()
+        val unbind = PanelNotificationRuntime.bindCallbacks(owner) { taps += it; true }
+        val tap = PanelNotificationCallback("n1", "t", "CLOSE")
+        val attached = PanelNotificationRuntime.attach(owner) { _, _ -> null }
+        try {
+            assertFalse("no attachment, no route", PanelNotificationRuntime.callback(null, tap))
+            assertTrue(PanelNotificationRuntime.callback(attached, tap))
+            val other = PanelNotificationRuntime.attach(HaAuthOwner("http://ha.local:8123", "other", "client", "")) { _, _ -> null }
+            assertFalse("a replaced document is not heard", PanelNotificationRuntime.callback(attached, tap))
+            assertFalse("another account is not the session's", PanelNotificationRuntime.callback(other, tap))
+            PanelNotificationRuntime.detach(other)
+            val again = PanelNotificationRuntime.attach(owner) { _, _ -> null }
+            unbind()
+            assertFalse("no session, no route", PanelNotificationRuntime.callback(again, tap))
+            PanelNotificationRuntime.detach(again)
+            assertEquals(listOf(tap), taps)
+        } finally {
+            unbind(); PanelNotificationRuntime.detach(attached)
+        }
     }
 
     @Test fun `session closure cancels pending admission and retains no answers`() = runTest {

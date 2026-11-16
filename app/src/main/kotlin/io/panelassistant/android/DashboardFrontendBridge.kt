@@ -361,6 +361,13 @@ internal class DashboardFrontendBridge(
                     }
                 }
             }
+            is HaPaneldV2Protocol.Incoming.NotificationCallback -> {
+                // Only the document that owns the renderer, signed in as the session's account, is heard.
+                if (!config.notificationsEnabled) return
+                val forwarded = PanelNotificationRuntime.callback(notificationAttachment, incoming.callback)
+                // The card opens a same-HA path through the frontend's own navigation, as any link would.
+                if (forwarded) incoming.uri?.let { navigate(it, replace = false) }
+            }
             HaPaneldV2Protocol.Incoming.EntityFilterSubscriptionModified -> {
                 val lease = filterLease ?: return
                 if (config.dashboardEntityFilterEnabled) EntityFilterTelemetry.subscriptionModified(lease)
