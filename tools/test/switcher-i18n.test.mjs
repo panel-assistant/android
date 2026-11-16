@@ -51,7 +51,7 @@ async function loadSwitcher({ translate, peers: suppliedPeers } = {}) {
 
   const created = [];
   const document = {
-    body: { classList: classList() },
+    body: { classList: classList(), hasAttribute() { return false; } },   // a direct view, not embedded
     documentElement: { getAttribute() { return ''; }, style: { setProperty() {} } },
     getElementById(id) { return id === 'pswitch' ? host : null; },
     querySelector() { return null; },

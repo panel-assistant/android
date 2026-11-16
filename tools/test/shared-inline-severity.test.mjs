@@ -223,8 +223,10 @@ for (const [name, engine, launch, executable] of engines) {
       await tokenColor(page, '.entity-policy', 'borderTopColor', '--border');
       await tokenColor(page, '.reason-icon', 'color', '--dim');
       assert.deepEqual(await page.locator('.reason-icon').evaluateAll((nodes) => nodes.map((el) => el.getAttribute('aria-label'))), ['Dashboard configuration', 'Runtime hass.states access']);
-      assert.equal(await page.locator('.reason-icons').isVisible(), width <= 600);
-      assert.equal(await page.locator('.reason-text').isVisible(), width > 600);
+      // A phone-width table (at most 429 px) gives each entity a second line with the reason in words, and a wide
+      // one has room for the words; the icons only stand in for them in the 430-550 px band, which neither width reaches.
+      assert.equal(await page.locator('.reason-icons').isVisible(), false);
+      assert.equal(await page.locator('.reason-text').isVisible(), true);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
     });
   }
