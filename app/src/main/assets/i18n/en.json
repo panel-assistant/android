@@ -11264,6 +11264,18 @@
       "softMaxChars": 48,
       "hardMaxChars": 96
     },
+    "dashboard.notification.critical": {
+      "text": "Critical",
+      "sourceHash": "427dd2969bd140bec3c1bcc7983da982f4815938cd4510ad0b2bad48ac5b55f9",
+      "surface": "dashboard",
+      "context": "The word in the small label heading a notification card that the sender marked critical (Home Assistant's interruption level), beside a red dot.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 24,
+      "hardMaxChars": 48
+    },
     "dashboard.notification.dismiss": {
       "text": "Dismiss",
       "sourceHash": "48845bff334a50a59aaecf499f28a7a24c3b4b891b8b18a9f1169ad8e8a6b261",
@@ -11300,6 +11312,18 @@
       "softMaxChars": 48,
       "hardMaxChars": 96
     },
+    "dashboard.notification.notice": {
+      "text": "Notification",
+      "sourceHash": "7d31b83313991d4c969b95ff28385ff891514dbe7a93c93c5db8145ad031420f",
+      "surface": "dashboard",
+      "context": "The word in the small label heading an ordinary notification card on the panel's dashboard, beside a coloured dot.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 24,
+      "hardMaxChars": 48
+    },
     "dashboard.notification.reminder": {
       "text": "Notification",
       "sourceHash": "7d31b83313991d4c969b95ff28385ff891514dbe7a93c93c5db8145ad031420f",
@@ -11323,6 +11347,18 @@
       "frozen": [],
       "softMaxChars": 48,
       "hardMaxChars": 96
+    },
+    "dashboard.notification.time_sensitive": {
+      "text": "Time-sensitive",
+      "sourceHash": "a3676111e52d93cbc55922deaf89c799332c6997e6ae4312d5b4b75b86d97d79",
+      "surface": "dashboard",
+      "context": "The word in the small label heading a notification card that the sender marked time-sensitive (Home Assistant's interruption level), beside an amber dot.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 24,
+      "hardMaxChars": 48
     },
     "dashboard.notification.view": {
       "text": "View notifications",

@@ -102,8 +102,18 @@ for (const engine of Object.keys(engines)) {
     assert.ok(close.height >= 48 && close.y + close.height <= 480);
     await page.locator('#notification-close').click(); await hidden(page);
     assert.equal(await page.evaluate(() => window.serviceCalls.length), 0, 'Close never calls dismissal');
+    // A routine toast is the compact notice: one close, and its text opens the shared list.
+    await queue(page, 'added', record('toast'));
+    await show(page, 'toast', 'active');
+    assert.equal(await page.locator('#notification-arrival').getAttribute('data-form'), 'compact');
+    assert.equal(await page.locator('#notification-dismiss').isVisible(), false);
+    assert.equal(await page.locator('#notification-view').isVisible(), false);
+    const x = await page.locator('#notification-close').boundingBox();
+    assert.ok(x.width >= 48 && x.height >= 48, 'compact close is a full touch target');
+    await page.locator('#notification-close').click(); await hidden(page);
+    assert.equal(await page.evaluate(() => window.serviceCalls.length), 0, 'the compact close never dismisses');
     await queue(page, 'added', record('dismiss'));
-    await show(page, 'dismiss', 'active');
+    await show(page, 'dismiss', 'time-sensitive');
     await page.locator('#notification-dismiss').click(); await hidden(page);
     assert.deepEqual(await page.evaluate(() => window.serviceCalls), [{ domain: 'persistent_notification', service: 'dismiss', data: { notification_id: 'dismiss' } }]);
     await unchanged(page, control, before, 'all presentation states preserve original geometry');
@@ -140,7 +150,7 @@ for (const engine of Object.keys(engines)) {
     await page.waitForFunction(() => window.result === false);
     await queue(page, 'added', record('missing')); await hidden(page);
     await queue(page, 'added', record('failed'));
-    await show(page, 'failed', 'active');
+    await show(page, 'failed', 'time-sensitive');
     await page.evaluate(() => { window.failDismiss = true; });
     await page.locator('#notification-dismiss').click();
     await page.waitForFunction(() => {
