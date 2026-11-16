@@ -499,7 +499,7 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 .frow.frow-field .fctl{flex:1 1 0;min-width:min(12em,100%);max-width:40rem;margin-left:0}
 .frow.frow-field .fctl{flex-wrap:wrap}
 /* A menu is as wide as its longest choice and a text field has one set width; neither stretches to the card. */
-.frow.frow-field .fctl>select{flex:0 1 auto;min-width:0}.frow.frow-field .fctl>input{flex:0 1 20rem;min-width:0}
+.frow.frow-field .fctl>select{flex:0 1 auto;min-width:min(8rem,100%)}.frow.frow-field .fctl>input{flex:0 1 20rem;min-width:0}
 /* component:end */
 /* The package picker's inline 92% width excludes its padding and border; on a phone that runs past the edge. */
 #pkgdlg{box-sizing:border-box}
