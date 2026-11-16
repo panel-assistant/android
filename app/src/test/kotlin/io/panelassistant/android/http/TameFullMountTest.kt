@@ -273,6 +273,79 @@ class TameFullMountTest {
         }
     }
 
+    /**
+     * Panel Assistant asks for the hand back over its session first, and falls back to HTTP only when the
+     * session cannot carry it. In hardened mode the session's request passes the same check as the HTTP route:
+     * it waits for Approve on the panel, the panel's package ownership is not read until then, and once
+     * approved it reaches the same route.
+     */
+    @Test fun `in hardened mode Panel Assistant's session hand back waits for approval on the panel as HTTP does`() {
+        PaneldServerHttpFixture().use { fixture ->
+            var observations = 0
+            prepare(fixture) { observations++ }
+            assertTrue(fixture.config.setSecurityMode(Config.SecurityMode.HARDENED))
+            LocalApprovalBroker.instance.clear()
+            try {
+                testApplication {
+                    application { fixture.mount(this) }
+                    startApplication()
+                    val auth = HaApiSessionProvider { error("Hand back moves no blobs") }
+                    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+                    val requests = PanelAssistantManagementRequests(
+                        scope,
+                        PanelAssistantManagement.of(
+                            { error("no snapshot") }, { _, _ -> error("no settings") }, { fixture.door },
+                            serve = { op, args, onPending -> fixture.server.managementRequest(op, args, onPending, auth) },
+                        ),
+                        PanelAssistantSession(5, SESSION, listOf("management"), "1.0.0"),
+                        { System.nanoTime() / 1_000_000 },
+                    )
+                    var messageId = 2L
+                    // The waiting answer is a pending_approval for the same command, ahead of its final answer.
+                    suspend fun next(commandId: String, pending: Boolean): JSONObject {
+                        val until = System.nanoTime() + 15_000_000_000L
+                        while (System.nanoTime() < until) {
+                            while (true) {
+                                val sent = JSONObject(requests.next(messageId++) ?: break)
+                                if (sent.optString("command_id") == commandId &&
+                                    (sent.optString("outcome") == PanelAssistantTransportProtocol.OUTCOME_PENDING_APPROVAL) == pending
+                                ) return sent
+                            }
+                            delay(10)
+                        }
+                        throw AssertionError("no ${if (pending) "waiting" else "final"} answer to $commandId")
+                    }
+                    try {
+                        // As Panel Assistant's session_carrier sends it: the op, empty args and a deadline.
+                        val frame = JSONObject().put("id", 1).put("type", "event").put(
+                            "event",
+                            JSONObject().put("kind", "manage").put("command_id", "h1").put("session", SESSION)
+                                .put("op", "hand_back_home").put("args", JSONObject()).put("deadline_ms", 30_000),
+                        )
+                        requests.onRequest(PanelAssistantTransportProtocol.sessionEvent(frame, 1L) as PanelAssistantSessionEvent.Manage)
+
+                        val waiting = next("h1", pending = true)
+                        assertEquals("pending_approval", waiting.optString("outcome"))
+                        val pending = LocalApprovalBroker.instance.pending()
+                        assertEquals(listOf(io.panelassistant.android.security.SensitiveOperation.HOME_ROLE_HAND_BACK), pending.map { it.operation })
+                        assertEquals(0, observations, "Nothing about the panel's packages is read before approval")
+
+                        assertTrue(LocalApprovalBroker.instance.approve(pending.single().id))
+                        val handed = next("h1", pending = false)
+                        // Approved, it reaches the route, whose fixture refusal only the route itself writes.
+                        assertEquals("package-state-unknown", handed.optJSONObject("result")?.optString("error"))
+                        assertTrue(observations > 0)
+                    } finally {
+                        requests.close()
+                        scope.cancel()
+                    }
+                }
+            } finally {
+                LocalApprovalBroker.instance.clear()
+            }
+        }
+    }
+
     private fun prepare(fixture: PaneldServerHttpFixture, onObservation: () -> Unit = {}) {
         // Source-text reason: load the shipped locale data as runtime input, not a code-shape assertion.
         field(fixture.server, "catalogueLoader\$delegate", lazyOf(CatalogueLoader {
