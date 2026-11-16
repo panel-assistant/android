@@ -7,9 +7,12 @@ package io.panelassistant.android.util
  * several copy-pasted reflection blocks across the app.
  */
 object SystemProps {
-    fun get(key: String): String = runCatching {
+    fun get(key: String): String = read(key).orEmpty()
+
+    /** As [get], but null when the API itself could not be called, so a caller can tell that from unset. */
+    fun read(key: String): String? = runCatching {
         @Suppress("PrivateApi")
         val m = Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
-        (m.invoke(null, key) as? String).orEmpty()
-    }.getOrDefault("")
+        m.invoke(null, key) as? String
+    }.getOrNull()
 }
