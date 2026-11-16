@@ -330,11 +330,20 @@ body.revealed input.secret,input.secret:focus,input.secret.shown{color:var(--tex
 .entity-issues{border-left:4px solid var(--border-strong)}.entity-issues.has-blocking{border-left-color:var(--edge-crit)}.entity-issues-list:empty{display:none}.entity-issues-list{display:grid;gap:10px;margin:12px 0}.entity-issue{border:1px solid var(--divider);border-radius:8px;padding:10px 12px;background:var(--input-bg2);overflow-wrap:anywhere}.entity-issue.blocking{border-left:4px solid var(--edge-crit)}.entity-issue.advisory{border-left:4px solid var(--edge-info)}.entity-issue.allowed{border-left:4px solid var(--ok-dim)}.entity-issue-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:7px}.entity-issue-label,.entity-issue-locations>span{color:var(--accent);font-weight:600}.entity-issue code{white-space:normal;word-break:break-word}.entity-issue p{margin:7px 0 0}.entity-issue-recommendation{color:var(--text-soft)}.entity-issue-allow-note{margin:9px 0 0;color:var(--text-soft)}.entity-issue-search{margin-top:7px}.entity-issue-toggle{margin-top:10px}
 .entity-dynamic{margin:14px 0 12px;padding-top:12px;border-top:1px solid var(--divider)}.entity-dynamic[hidden]{display:none}.entity-dynamic h3{margin:0 0 6px;color:var(--accent2);font-size:.86rem;text-transform:uppercase;letter-spacing:.04em}.entity-dynamic-list{display:grid;gap:8px;margin-top:10px}.entity-dynamic-expression{border:1px solid var(--divider);border-radius:8px;padding:9px 11px;background:var(--input-bg2);overflow:hidden}.entity-dynamic-expression pre{margin:7px 0 0;padding:8px;border-radius:6px;background:var(--bg);overflow:auto;white-space:pre-wrap;word-break:break-word}.entity-dynamic-expression code{font-size:.82rem}
 @media(max-width:600px){.entity-issue{padding:9px}.entity-issue-locations code{display:block;margin-top:3px}}
-.tablewrap{overflow:hidden;max-width:100%}.entity-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:.85rem}.entity-table th,.entity-table td{padding:8px 10px;border-bottom:1px solid var(--card-border);text-align:left;vertical-align:middle;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.entity-table .col-select{width:34px;padding-left:6px;padding-right:4px}.entity-table .col-entity{width:auto}.entity-table .col-access{width:190px;text-align:center}.entity-table .col-rate{width:185px;text-align:center}.entity-table .col-reason{width:145px}.entity-table .col-last{width:95px}.entity-table .col-override{width:115px}.entity-table code{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.entity-table select{width:100%;max-width:105px}.metric-rank{font-family:inherit;font-variant-numeric:tabular-nums}.rank-low{color:var(--status-ok)}.rank-mid{color:var(--status-warn)}.rank-high{color:var(--status-bad)}.reason-icons{display:none}.reason-icon{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;margin-right:3px;border:1px solid var(--border);border-radius:50%;font-size:.76rem;color:var(--dim)}
-@media(max-width:1200px){.entity-table .col-last{display:none}.entity-table .col-entity{width:auto}}
-@media(max-width:950px){.entity-table .col-access{display:none}}
-@media(max-width:760px){.entity-table .col-rate{display:none}}
-@media(max-width:600px){.entity-table .col-reason{width:82px}.entity-table .reason-text{display:none}.entity-table .reason-icons{display:inline-flex}.entity-table .col-override{width:104px}.entity-table th,.entity-table td{padding-left:6px;padding-right:6px}}
+/* Entity table, bulk bar and pager: one shared component. The column rules ask the table's own box
+   (.tablewrap), never the viewport, so the same table keeps its entity column inside Panel Assistant's
+   page beside Home Assistant's sidebar. Each threshold is the old viewport flip measured on the panel's
+   own page: .wrap pads 20px a side from 858px and 8px below 834px, and the card adds 16px padding and a
+   1px border a side, so the table box is V - 74 (1200 -> 1126, 950 -> 876) or V - 50 (760 -> 710,
+   600 -> 550, 479 -> 429). A browser without container queries keeps the viewport rules below. */
+/* component:begin */
+.entity-bulk{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.entity-pager{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}
+.tablewrap{overflow:hidden;max-width:100%;container:entitytable/inline-size}.entity-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:.85rem}.entity-table th,.entity-table td{padding:8px 10px;border-bottom:1px solid var(--card-border);text-align:left;vertical-align:middle;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.entity-table .col-select{width:34px;padding-left:6px;padding-right:4px}.entity-table .col-entity{width:auto}.entity-table .col-access{width:190px;text-align:center}.entity-table .col-rate{width:185px;text-align:center}.entity-table .col-reason{width:145px}.entity-table .col-last{width:95px}.entity-table .col-override{width:115px}.entity-table code{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.entity-table select{width:100%;max-width:105px}.metric-rank{font-family:inherit;font-variant-numeric:tabular-nums}.rank-low{color:var(--status-ok)}.rank-mid{color:var(--status-warn)}.rank-high{color:var(--status-bad)}.reason-icons{display:none}.reason-icon{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;margin-right:3px;border:1px solid var(--border);border-radius:50%;font-size:.76rem;color:var(--dim)}
+@container entitytable (width <= 1126px){.entity-table .col-last{display:none}.entity-table .col-entity{width:auto}}
+@container entitytable (width <= 876px){.entity-table .col-access{display:none}}
+@container entitytable (width <= 710px){.entity-table .col-rate{display:none}}
+@container entitytable (width <= 550px){.entity-table .col-reason{width:82px}.entity-table .reason-text{display:none}.entity-table .reason-icons{display:inline-flex}.entity-table .col-override{width:104px}.entity-table th,.entity-table td{padding-left:6px;padding-right:6px}}
 .entity-table th button{appearance:none;border:0;background:transparent;color:inherit;font:inherit;font-weight:700;padding:0;cursor:pointer}.entity-table th button:hover,.entity-table th button.sorted{color:var(--accent2)}.entity-table th button.sorted::after{content:attr(data-dir);font-size:0}.entity-table th button[data-dir="asc"]::after{content:" \2191";font-size:inherit}.entity-table th button[data-dir="desc"]::after{content:" \2193";font-size:inherit}
 /* Sortable headers are buttons, which an ellipsis cannot shorten: the header row may grow instead, each
    button stays on one line, its period hint sits on its own line, and the metric columns are wide enough
@@ -345,9 +354,21 @@ body.revealed input.secret,input.secret:focus,input.secret.shown{color:var(--tex
 .entity-table .col-rate{width:215px}
 .entity-table .col-last{width:135px}
 .entity-table .col-override{width:140px}
-@media(max-width:600px){.entity-table .col-reason{width:72px}.entity-table .col-override{width:132px}
+@container entitytable (width <= 550px){.entity-table .col-reason{width:72px}.entity-table .col-override{width:132px}
   /* The entity id is the row's identity: wrap it rather than cut it to a few characters. */
   .entity-table td.col-entity,.entity-table td.col-entity code{white-space:normal;overflow-wrap:anywhere}}
+/* The entity table's sortable headers are single words that cannot wrap: smaller header type lets the
+   Override column fit its longest translation while the entity column keeps its own header whole. */
+@container entitytable (width <= 429px){.entity-table th{font-size:.72rem}.entity-table .col-override{width:124px}}
+/* component:end */
+@supports not (container-type:inline-size){
+@media(max-width:1200px){.entity-table .col-last{display:none}.entity-table .col-entity{width:auto}}
+@media(max-width:950px){.entity-table .col-access{display:none}}
+@media(max-width:760px){.entity-table .col-rate{display:none}}
+@media(max-width:600px){.entity-table .col-reason{width:82px}.entity-table .reason-text{display:none}.entity-table .reason-icons{display:inline-flex}.entity-table .col-override{width:104px}.entity-table th,.entity-table td{padding-left:6px;padding-right:6px}}
+@media(max-width:600px){.entity-table .col-reason{width:72px}.entity-table .col-override{width:132px}.entity-table td.col-entity,.entity-table td.col-entity code{white-space:normal;overflow-wrap:anywhere}}
+@media(max-width:479px){.entity-table th{font-size:.72rem}.entity-table .col-override{width:124px}}
+}
 /* Responsive tab bar -> header hamburger: when the tabs can't fit one line, switcher.js sets
    body.nav-collapsed; the #navburger (first item in .hdr, before the logo) then replaces the inline bar,
    and tapping it (body.nav-open) drops the tabs as a vertical menu in flow below the header. */
@@ -760,10 +781,7 @@ pre.wiz-preview:empty{display:none}
      rescan action uses the card's spare side padding, with the table headers' compact type size. */
   .entity-cards h2{text-transform:none;padding-left:12px;padding-right:12px}
   #entity-issues-rescan{font-size:.72rem;padding-left:2px;padding-right:2px;margin-left:-8px;margin-right:-8px;max-width:calc(100% + 16px)}
-  #noisyentities th{white-space:nowrap}.log-source{flex-wrap:wrap;min-width:0;max-width:100%}
-  /* The entity table's sortable headers are single words that cannot wrap: smaller header type lets the
-     Override column fit its longest translation while the entity column keeps its own header whole. */
-  .entity-table th{font-size:.72rem}.entity-table .col-override{width:124px}}
+  #noisyentities th{white-space:nowrap}.log-source{flex-wrap:wrap;min-width:0;max-width:100%}}
 /* component:begin */
 /* Collapsible card: <details class="card"><summary>Title</summary>…</details>. The summary is the card's
    title bar, drawn as .card h2 is, with a disclosure triangle before the title. Closed, the card is its
