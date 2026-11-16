@@ -70,6 +70,9 @@ internal object HaConnectionRoutes {
             .joinToString("") { "%02x".format(it) }
     }
 
+    /** Non-secret key of the account a learned record belongs to; facts stored beside it carry the same key. */
+    fun ownerKey(config: Config): String = fingerprint(config.haAuthSnapshot().stableOwner())
+
     private fun record(config: Config, owner: HaAuthOwner): JSONObject? = runCatching {
         JSONObject(config.haConnectionRecord()).takeIf {
             it.optString("owner") == fingerprint(owner) &&

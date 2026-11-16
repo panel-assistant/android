@@ -62,11 +62,6 @@ class HaDeviceLinkConfigTest {
         val config = Config(prefs.instance)
 
         assertEquals("the native renderer target is safe while its device id resolves", native, config.haLinkUrl)
-        assertFalse(config.haDeviceLinkIsFresh(
-            HaLink.resolutionTarget(native, entry),
-            nowMs = 2000L,
-            ttlMs = 10_000L,
-        ))
     }
 
     @Test fun openInHaUsesDeviceIdOnlyWhenItsNativeTargetOwnsIt() {
@@ -89,26 +84,5 @@ class HaDeviceLinkConfigTest {
             HaConnectionAdvertisement("a".repeat(32), "b".repeat(32), emptyList()), entry,
         ))
         assertEquals(device, config.haLinkUrl)
-        assertTrue(config.haDeviceLinkIsFresh(
-            HaLink.resolutionTarget("$native/", entry),
-            nowMs = 2000L,
-            ttlMs = 10_000L,
-        ))
-    }
-
-    @Test fun legacyDeviceLinkWithoutTargetOwnershipIsNeverFresh() {
-        val prefs = fakePreferences(
-            initial = mapOf(
-                "ha_device_url" to "https://old.example/config/devices/device/legacy-id",
-                "ha_link_at" to 1999L,
-            ),
-        )
-        val config = Config(prefs.instance)
-
-        assertFalse(config.haDeviceLinkIsFresh(
-            HaLink.resolutionTarget("https://old.example", "entry-id"),
-            nowMs = 2000L,
-            ttlMs = 10_000L,
-        ))
     }
 }

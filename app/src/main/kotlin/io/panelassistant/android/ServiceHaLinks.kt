@@ -147,8 +147,8 @@ internal class ServiceHaLinks(
                 if (bound) {
                     // Protocol section 20.8: the bound Panel Assistant's grant opens or closes the REST routes.
                     config.recordPanelAssistantGrant(accepted.capabilities)
-                    // The device link is keyed on the learned entry, so a first or changed entry resolves it now.
-                    runtime().observe()?.value?.core?.maybeResolveHaLink()
+                    // Its Home Assistant facts replace the stored set; their listeners (Area, site, device link) follow.
+                    io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.replace(config, route, accepted.haFacts)
                 }
                 bound
             },
@@ -204,8 +204,16 @@ internal class ServiceHaLinks(
         )
     }
 
+    /** "Open in Home Assistant" follows the device id Panel Assistant states, whether in a hello or a later push. */
+    private val followStatedDevice: (Set<String>) -> Unit = { sections ->
+        if (io.panelassistant.android.panelassistant.PanelAssistantHaFactsProtocol.DEVICE_ID in sections && !teardownBoundary.isStopping) {
+            runtime().observe()?.value?.core?.maybeResolveHaLink()
+        }
+    }
+
     /** Publish each holder before binding can announce its first state to a live renderer. */
     fun installRuntimeHolders() {
+        io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.addListener(followStatedDevice)
         HaNetworkPathRuntime.install(haNetworkPath)
         haExactEntityStream.bindNetworkPath(haNetworkPath)
         PathProbeRuntime.install(haPathProbe, haSocketClock)
@@ -245,6 +253,7 @@ internal class ServiceHaLinks(
 
     /** Close the transport and the stream, then clear this generation's runtime holders by identity. */
     fun close(closeOwner: (String, () -> Unit) -> Unit) {
+        io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.removeListener(followStatedDevice)
         if (::panelAssistantTransport.isInitialized) {
             closeOwner("Panel Assistant transport") { panelAssistantTransport.close() }
         }

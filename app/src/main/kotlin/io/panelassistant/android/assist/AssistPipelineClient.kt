@@ -3,6 +3,7 @@ package io.panelassistant.android.assist
 import io.panelassistant.android.Config
 import io.panelassistant.android.dashboard.EntityFilterProtocol
 import io.panelassistant.android.util.AddressFamilyPolicy
+import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
 import io.panelassistant.android.panelassistant.PanelAssistantVoice
 import io.panelassistant.android.sensors.DashboardHaApiSessionProvider
 import io.panelassistant.android.sensors.HaApiSession
@@ -84,18 +85,16 @@ internal class AssistPlaybackException(
     message: String,
 ) : RuntimeException(message)
 
-internal sealed interface AssistCatalogResult {
-    data class Catalog(val catalog: AssistPipelineCatalog) : AssistCatalogResult
-    data class Failed(val error: AssistError) : AssistCatalogResult
-}
 
 /**
- * Home Assistant's Assist pipelines as the panel reads them on its own: the catalogue for the Configure
- * page's pipeline picker, and text-to-speech for the panel's spoken instructions. Voice turns are not
- * run here; Panel Assistant runs them for the panel's satellite.
+ * Text-to-speech for the panel's spoken instructions, through one of Home Assistant's Assist pipelines. The
+ * pipeline list is Panel Assistant's statement ([catalog]); voice turns are not run here, Panel Assistant runs
+ * them for the panel's satellite.
  */
 internal class AssistPipelineClient(
     private val auth: HaApiSessionProvider,
+    /** The pipelines Panel Assistant last stated, null when it has not stated them for this account. */
+    private val catalog: () -> AssistPipelineCatalog?,
     private val transport: AssistTransport = KtorAssistTransport(),
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val handshakeTimeoutMs: Long = DEFAULT_HANDSHAKE_TIMEOUT_MS,
@@ -105,23 +104,9 @@ internal class AssistPipelineClient(
 ) {
     constructor(config: Config) : this(
         DashboardHaApiSessionProvider(config),
+        { PanelAssistantHaFactsStore.read(config)?.pipelines },
         KtorAssistTransport(socketFamilyPolicy = { AddressFamilyPolicy.fromConfig(config.addressFamily) }),
     )
-
-    suspend fun listPipelines(): AssistCatalogResult = withContext(dispatcher) {
-        when (val connection = connect()) {
-            is Connection.Failed -> AssistCatalogResult.Failed(connection.error)
-            is Connection.Open -> try {
-                withTimeout(handshakeTimeoutMs) { readCatalog(connection.socket) }
-            } catch (_: TimeoutCancellationException) {
-                AssistCatalogResult.Failed(AssistError(CODE_TIMEOUT, "Home Assistant did not list its pipelines"))
-            } finally {
-                // Uncancellable for the same reason the run's teardown is: a cancelled listing must
-                // still close its socket and the HTTP client behind it.
-                withContext(NonCancellable) { connection.socket.close() }
-            }
-        }
-    }
 
     private sealed interface Synthesis {
         data class Url(val url: String) : Synthesis
@@ -212,10 +197,9 @@ internal class AssistPipelineClient(
         if (locale.isEmpty()) {
             return AssistOutcome(error = AssistError(CODE_TTS_LANGUAGE_UNAVAILABLE, "No speech language was selected"))
         }
-        val catalog = when (val listed = listPipelines()) {
-            is AssistCatalogResult.Catalog -> listed.catalog
-            is AssistCatalogResult.Failed -> return AssistOutcome(error = listed.error)
-        }
+        val catalog = catalog() ?: return AssistOutcome(
+            error = AssistError(CODE_PIPELINES_UNSTATED, "Panel Assistant has not sent Home Assistant's pipelines"),
+        )
         val preferred = catalog.pipelines.firstOrNull { it.id == catalog.preferredId }
         val pipeline = preferred?.takeIf { it.ttsLanguage.matchesLanguage(locale) }
             ?: catalog.pipelines.firstOrNull { it.ttsLanguage.matchesLanguage(locale) }
@@ -235,27 +219,6 @@ internal class AssistPipelineClient(
         if (offered.isEmpty()) return false
         if (offered == requested) return true
         return offered.substringBefore('-') == requested.substringBefore('-')
-    }
-
-    private suspend fun readCatalog(socket: AssistSocket): AssistCatalogResult {
-        socket.sendText(AssistPipelineJson.listMessage(LIST_REQUEST_ID))
-        while (true) {
-            val raw = socket.receiveText()
-                ?: return AssistCatalogResult.Failed(AssistError(CODE_CLOSED, "Home Assistant closed the socket"))
-            val message = runCatching { AssistPipelineJson.parseMessage(raw) }.getOrNull() ?: continue
-            if (message !is AssistMessage.Result || message.id != LIST_REQUEST_ID) continue
-            val result = message.result
-            return if (!message.success || result == null) {
-                AssistCatalogResult.Failed(
-                    AssistError(
-                        message.code ?: CODE_LIST_FAILED,
-                        message.message ?: "Home Assistant refused to list its pipelines",
-                    ),
-                )
-            } else {
-                AssistCatalogResult.Catalog(AssistPipelineJson.parseCatalog(result))
-            }
-        }
     }
 
     private suspend fun connect(): Connection {
@@ -327,7 +290,6 @@ internal class AssistPipelineClient(
     }
 
     internal companion object {
-        const val LIST_REQUEST_ID = 1
         const val RUN_REQUEST_ID = 1
         const val DEFAULT_HANDSHAKE_TIMEOUT_MS = 10_000L
         const val DEFAULT_RUN_TIMEOUT_MS = 60_000L
@@ -338,7 +300,8 @@ internal class AssistPipelineClient(
         const val CODE_UNAVAILABLE = "unavailable"
         const val CODE_TIMEOUT = "timeout"
         const val CODE_CLOSED = "closed"
-        const val CODE_LIST_FAILED = "list_failed"
+        /** Panel Assistant has not stated the pipeline list for this account. */
+        const val CODE_PIPELINES_UNSTATED = "pipelines_unstated"
         const val CODE_INVALID_TEXT = "invalid_text"
         const val CODE_TTS_LANGUAGE_UNAVAILABLE = "tts_language_unavailable"
         const val CODE_PLAYBACK_FAILED = "playback_failed"

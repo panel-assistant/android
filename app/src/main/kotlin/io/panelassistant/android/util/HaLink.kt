@@ -1,12 +1,6 @@
 package io.panelassistant.android.util
 
-import io.panelassistant.android.sensors.HaPanelDeviceMatcher
 import android.util.Log
-import io.ktor.websocket.Frame
-import io.ktor.websocket.close
-import io.ktor.websocket.readText
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -14,47 +8,19 @@ import java.net.URLEncoder
 import java.io.InputStream
 
 /**
- * Best-effort resolution of this panel's Home Assistant **device-settings URL**, so the info page can offer
- * a one-click "Open in Home Assistant". HA's device-registry id is random (not derivable), so it must be read
- * from HA's API.
- *
- * It authenticates with the built-in renderer's existing HA access token. The device id comes from the
- * WebSocket command
- * `config/entity_registry/list_for_display` — the SAME command the frontend uses to render entities for
- * **every** user, so it works for **non-admin** accounts too (unlike the admin-only `/api/template`). We find
- * this panel's own entity by its stable panel-id prefix, with its historical friendly-name prefix as a
- * compatibility fallback, and take the entry's `di` (device id).
- *
- * Any failure (a rejected token, API unreachable, no matching entity) returns null and the link is hidden.
+ * Home Assistant links and the OAuth token exchange. "Open in Home Assistant" points at this panel's device page,
+ * whose random registry id Panel Assistant states ([io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore]).
  */
 object HaLink {
     private const val TAG = "HaLink"
     private const val FORM = "application/x-www-form-urlencoded"
-    internal const val MAX_WS_FRAME_BYTES = 16L * 1024L * 1024L
-    internal const val WS_RESOLUTION_DEADLINE_MS = 15_000L
     internal const val MAX_HTTP_RESPONSE_BYTES = 2L * 1024L * 1024L
     internal const val MAX_TOKEN_RESPONSE_BYTES = 64L * 1024L
     internal const val MAX_OAUTH_TOKEN_CHARS = 16 * 1024
     internal const val MAX_OAUTH_EXPIRES_IN_SEC = 365L * 24L * 60L * 60L
 
-    /** Resolve through the built-in renderer's already-authenticated HA connection. The returned link is
-     * deliberately based on [base], not an unrelated advertised internal/external URL: the same native
-     * endpoint which rendered the panel is the authoritative server and reverse-proxy base path. */
-    fun resolveWithAccessToken(
-        base: String,
-        token: String,
-        entryId: String,
-        preferIpv4: Boolean,
-        ipv4Only: Boolean,
-    ): String? {
-        if (base.isBlank() || token.isBlank()) return null
-        return runCatching {
-            val normalized = base.trim().trimEnd('/')
-            val devId = deviceIdViaWs(normalized, token, entryId, preferIpv4, ipv4Only)
-                ?: run { Log.i(TAG, "no single HA device for the Panel Assistant entry"); return null }
-            "$normalized/config/devices/device/$devId".also { Log.i(TAG, "native HA device link resolved") }
-        }.onFailure { Log.i(TAG, "native resolve failed: ${it.message}") }.getOrNull()
-    }
+    /** This panel's device page on [base], the route the panel reaches Home Assistant by. */
+    fun deviceUrl(base: String, deviceId: String): String = "${base.trim().trimEnd('/')}/config/devices/device/$deviceId"
 
     /** Cache owner for a resolution. It includes the Panel Assistant entry because the HA device can change
      * without the renderer endpoint changing (for example after the integration re-adds the panel). */
@@ -195,58 +161,6 @@ object HaLink {
         // `detail`, which is the platform's text — the classification cannot be recovered from it
         // without guessing, and guessing from a message is exactly what this avoids.
         Refresh.Transient(e.message, HaTransportFault.evidenceOf(e))
-    }
-
-    /**
-     * Read `config/device_registry/list` over the WebSocket API and return the id of the one device row
-     * Panel Assistant registered for [entryId] ([HaPanelDeviceMatcher.preferred]).
-     */
-    internal fun deviceIdViaWs(
-        base: String,
-        token: String,
-        entryId: String,
-        preferIpv4: Boolean,
-        ipv4Only: Boolean,
-        resolver: ((String) -> List<java.net.InetAddress>)? = null,
-    ): String? = runBlocking {
-        val wsUrl = base.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://") + "/api/websocket"
-        val client = HaWebSocketClients.client(preferIpv4 = preferIpv4, ipv4Only = ipv4Only, resolver = resolver)
-        try {
-            withTimeoutOrNull(WS_RESOLUTION_DEADLINE_MS) {
-                var devId: String? = null
-                val session = HaWebSocketClients.open(client, wsUrl, MAX_WS_FRAME_BYTES)
-                try {
-                    with(session) {
-                        (incoming.receive() as? Frame.Text)?.readText() // auth_required
-                        send(Frame.Text(JSONObject().put("type", "auth").put("access_token", token).toString()))
-                        if ((incoming.receive() as? Frame.Text)?.readText().orEmpty().contains("auth_ok")) {
-                            send(Frame.Text("""{"id":1,"type":"config/device_registry/list"}"""))
-                            // Read frames until the id:1 result (skip any interleaved events/pongs). The whole
-                            // connect/auth/query exchange has one deadline, so a silent endpoint cannot strand
-                            // the service's resolver thread indefinitely.
-                            run frames@{
-                                repeat(8) {
-                                    val msg = (incoming.receive() as? Frame.Text)?.readText() ?: return@repeat
-                                    if (msg.contains("\"id\":1")) { devId = deviceId(msg, entryId); return@frames }
-                                }
-                            }
-                        }
-                    }
-                } finally {
-                    session.close()
-                }
-                devId
-            }
-        } finally {
-            client.close()
-        }
-    }
-
-    private fun deviceId(response: String, entryId: String): String? {
-        val rows = JSONObject(response).optJSONArray("result") ?: return null
-        val devices = (0 until rows.length()).mapNotNull(rows::optJSONObject)
-        val match = HaPanelDeviceMatcher.preferred(devices, setOf(entryId)) as? HaPanelDeviceMatcher.Match.Found
-        return match?.device?.optString("id")?.takeIf(String::isNotBlank)
     }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")

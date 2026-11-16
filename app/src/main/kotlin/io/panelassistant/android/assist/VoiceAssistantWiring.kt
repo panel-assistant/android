@@ -12,6 +12,7 @@ import io.panelassistant.android.audio.MicrophoneSource
 import io.panelassistant.android.audio.MicrophoneSourceLifecycle
 import io.panelassistant.android.builtInRendererReady
 import io.panelassistant.android.media.AudioPlaybackCoordinator
+import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
 import io.panelassistant.android.panelassistant.PanelAssistantVoice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -22,24 +23,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 
-/** The Home Assistant pipeline catalogue, read through one short-lived authenticated socket per call. */
+/** The Home Assistant pipeline catalogue as Panel Assistant last stated it; the panel reads none itself. */
 internal class HaAssistPipelineDirectory(private val config: Config) : AssistPipelineDirectory {
     override suspend fun list(): AssistPipelineDirectory.Result {
         if (!config.builtInRendererReady()) {
             return AssistPipelineDirectory.Result.NotConfigured("Home Assistant is not configured")
         }
-        return when (val result = AssistPipelineClient(config).listPipelines()) {
-            is AssistCatalogResult.Catalog -> AssistPipelineDirectory.Result.Available(
-                pipelines = result.catalog.pipelines.map { AssistPipelineDirectory.Pipeline(it.id, it.name) },
-                preferred = result.catalog.preferredId.orEmpty(),
-            )
-            is AssistCatalogResult.Failed -> when (result.error.code) {
-                AssistPipelineClient.CODE_NOT_CONFIGURED,
-                AssistPipelineClient.CODE_CREDENTIALS_UNAVAILABLE,
-                -> AssistPipelineDirectory.Result.NotConfigured(result.error.message)
-                else -> AssistPipelineDirectory.Result.Unavailable(result.error.message)
-            }
-        }
+        val catalog = PanelAssistantHaFactsStore.read(config)?.pipelines
+            ?: return AssistPipelineDirectory.Result.Unavailable("Panel Assistant has not sent Home Assistant's pipelines")
+        return AssistPipelineDirectory.Result.Available(
+            pipelines = catalog.pipelines.map { AssistPipelineDirectory.Pipeline(it.id, it.name) },
+            preferred = catalog.preferredId.orEmpty(),
+        )
     }
 }
 

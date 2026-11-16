@@ -19,9 +19,9 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import io.panelassistant.android.HaConnectionAdvertisement
 import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.panelassistant.android.setHaConnection
-import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import kotlinx.coroutines.CoroutineScope
@@ -44,7 +44,7 @@ class HaAreaRoutesHttpTest {
                 assertEquals("nosniff", response.headers["X-Content-Type-Options"])
                 val expected = JSONObject(
                     "{\"areas\":[],\"device\":{\"found\":false,\"area_id\":\"\",\"area_name\":\"\"}," +
-                        "\"admin\":false,\"queried\":false,\"requested\":\"\",\"ha_username\":\"\"}",
+                        "\"admin\":false,\"queried\":false,\"requested\":\"\"}",
                 )
                 val actual = JSONObject(response.bodyAsText())
                 assertEquals(expected.toString(), actual.toString())
@@ -81,8 +81,35 @@ class HaAreaRoutesHttpTest {
         }
     }
 
-    @Test fun `Panel Assistant's request to read the area again adopts the area Home Assistant now reports`() = withArea { fixture ->
-        val deviceArea = AtomicReference("")
+    @Test fun `the Area Panel Assistant states is adopted without the panel reading Home Assistant`() = withArea { fixture ->
+        // Nothing listens here: any registry read the panel made would fail, and the Area would not move.
+        fixture.config.setHaConnection("http://127.0.0.1:9", "test-token")
+        bind(fixture, area("kitchen", admin = false))
+        fixture.haArea().startHaAreaConvergence()
+        // The hello stated the device's Area, so the panel follows it unprompted.
+        awaitArea(fixture, "Kitchen")
+
+        // Someone moves the panel's device in Home Assistant; Panel Assistant states the new Area.
+        val reply = runBlocking { fixture.server.managementRequest("ha_area.refresh", stated(area("hall", admin = false)), {}, noSession) }
+
+        assertEquals("applied", reply?.outcome)
+        awaitArea(fixture, "Hall")
+        assertEquals("Home Assistant's value is adopted, never recorded as a person's choice", false, fixture.config.haAreaUserOverride)
+    }
+
+    @Test fun `a refresh with no stated Area answers failed and changes nothing`() = withArea { fixture ->
+        fixture.config.setHaConnection("http://127.0.0.1:9", "test-token")
+        bind(fixture, area(null, admin = false))
+
+        // An older Panel Assistant asks without the value; there is nothing the panel reads it from now.
+        val reply = runBlocking { fixture.server.managementRequest("ha_area.refresh", JSONObject(), {}, noSession) }
+
+        assertEquals("failed", reply?.outcome)
+        assertEquals("", fixture.config.haArea)
+    }
+
+    @Test fun `the owner's Area is written back to the stated device, then kept when Panel Assistant states it`() = withArea { fixture ->
+        val commands = java.util.concurrent.CopyOnWriteArrayList<JSONObject>()
         val ha = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
             install(WebSockets)
             routing {
@@ -94,15 +121,9 @@ class HaAreaRoutesHttpTest {
                     send(Frame.Text("""{"type":"auth_ok"}"""))
                     for (frame in incoming) {
                         val command = JSONObject((frame as Frame.Text).readText())
+                        commands += command
                         val result: Any = when (command.getString("type")) {
-                            "auth/current_user" -> JSONObject().put("is_admin", false)
-                            "config/area_registry/list" -> JSONArray()
-                                .put(JSONObject().put("area_id", "kitchen").put("name", "Kitchen"))
-                            "config/device_registry/list" -> JSONArray().put(
-                                JSONObject().put("id", "panel-device")
-                                    .put("identifiers", JSONArray().put(JSONArray().put("panel_assistant").put("entry-test")))
-                                    .put("area_id", deviceArea.get()),
-                            )
+                            "config/device_registry/update" -> JSONObject().put("id", command.getString("device_id"))
                             else -> error("unexpected HA command: ${command.getString("type")}")
                         }
                         send(Frame.Text(JSONObject().put("id", command.getInt("id")).put("type", "result")
@@ -114,32 +135,63 @@ class HaAreaRoutesHttpTest {
         try {
             val port = runBlocking { ha.engine.resolvedConnectors() }.single().port
             fixture.config.setHaConnection("http://127.0.0.1:$port", "test-token")
-            assertTrue(HaConnectionRoutes.learn(
-                fixture.config, HaConnectionRoutes.current(fixture.config),
-                HaConnectionAdvertisement("c".repeat(32), "d".repeat(32), emptyList()), "entry-test",
-            ))
-            assertEquals("", fixture.config.haArea)
-            val noSession = HaApiSessionProvider { error("no Home Assistant session in this test") }
+            fixture.config.commitHaArea("Kitchen", userOverride = true)
+            bind(fixture, area(null, admin = true))
+            fixture.haArea().startHaAreaConvergence()
 
-            deviceArea.set("kitchen") // Someone moves the panel's device in Home Assistant; Panel Assistant asks.
-            val reply = runBlocking { fixture.server.managementRequest("ha_area.refresh", JSONObject(), {}, noSession) }
+            awaitCondition("the write-back reached Home Assistant") { commands.isNotEmpty() }
+            assertEquals(
+                "only the write goes to Home Assistant, on the device Panel Assistant named",
+                listOf("config/device_registry/update"), commands.map { it.getString("type") },
+            )
+            assertEquals("panel-device", commands.single().getString("device_id"))
+            assertEquals("kitchen", commands.single().getString("area_id"))
 
+            // Home Assistant reports the move, and Panel Assistant states it: the panel keeps its Area and the
+            // override no longer overrides anything.
+            val reply = runBlocking { fixture.server.managementRequest("ha_area.refresh", stated(area("kitchen", admin = true)), {}, noSession) }
             assertEquals("applied", reply?.outcome)
+            awaitCondition("the agreeing Area clears the override") { !fixture.config.haAreaUserOverride }
             assertEquals("Kitchen", fixture.config.haArea)
-            assertEquals("Home Assistant's value is adopted, never recorded as a person's choice", false, fixture.config.haAreaUserOverride)
+            assertEquals("no second write once Home Assistant agrees", 1, commands.size)
         } finally {
             ha.stop(100, 1_000)
         }
     }
 
-    @Test fun `a request to read the area again that cannot reach Home Assistant answers failed`() = withArea { fixture ->
-        fixture.config.setHaConnection("http://127.0.0.1:9", "test-token")
-        val noSession = HaApiSessionProvider { error("no Home Assistant session in this test") }
+    private val noSession = HaApiSessionProvider { error("no Home Assistant session in this test") }
 
-        val reply = runBlocking { fixture.server.managementRequest("ha_area.refresh", JSONObject(), {}, noSession) }
+    private fun area(id: String?, admin: Boolean) = JSONObject()
+        .put("id", id ?: JSONObject.NULL).put("name", JSONObject.NULL).put("admin", admin)
+        .put("areas", JSONArray()
+            .put(JSONObject().put("area_id", "kitchen").put("name", "Kitchen"))
+            .put(JSONObject().put("area_id", "hall").put("name", "Hall")))
 
-        assertEquals("failed", reply?.outcome)
-        assertEquals("", fixture.config.haArea)
+    private fun stated(area: JSONObject) = JSONObject().put("ha", JSONObject().put("area", area))
+
+    /** The accepted hello: the learned connection, and the facts it states. */
+    private fun bind(fixture: PaneldServerHttpFixture, area: JSONObject) {
+        val route = HaConnectionRoutes.current(fixture.config)
+        assertTrue(HaConnectionRoutes.learn(
+            fixture.config, route, HaConnectionAdvertisement("c".repeat(32), "d".repeat(32), emptyList()), "entry-test",
+        ))
+        assertTrue(PanelAssistantHaFactsStore.replace(
+            fixture.config, route, JSONObject().put("device_id", "panel-device").put("area", area),
+        ))
+    }
+
+    private fun PaneldServerHttpFixture.haArea(): HaAreaRuntime =
+        PaneldServer::class.java.getDeclaredField("haArea").apply { isAccessible = true }.get(server) as HaAreaRuntime
+
+    private fun awaitArea(fixture: PaneldServerHttpFixture, expected: String) =
+        awaitCondition("the panel adopts $expected") { fixture.config.haArea == expected }
+
+    private fun awaitCondition(what: String, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + 10_000_000_000L
+        while (!condition()) {
+            check(System.nanoTime() < deadline) { "timed out waiting: $what" }
+            Thread.sleep(10)
+        }
     }
 
     private fun withArea(block: (PaneldServerHttpFixture) -> Unit) {
@@ -162,8 +214,13 @@ class HaAreaRoutesHttpTest {
                 field("scope", scope)
                 val mutationLock = Any()
                 field("directConfigMutationLock", mutationLock)
-                field("haArea", HaAreaRuntime(fixture.config, scope, mutationLock) { false })
-                block(fixture)
+                val runtime = HaAreaRuntime(fixture.config, scope, mutationLock) { false }
+                field("haArea", runtime)
+                try {
+                    block(fixture)
+                } finally {
+                    runtime.stop()
+                }
             }
         } finally {
             scope.cancel()

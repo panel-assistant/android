@@ -46,10 +46,8 @@ import io.panelassistant.android.util.HelperClient
 import io.panelassistant.android.util.Json
 import io.panelassistant.android.util.MonotonicDeadline
 import io.panelassistant.android.util.RetirableMutationGate
-import io.panelassistant.android.util.interruptAndJoin
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import org.json.JSONObject
@@ -118,7 +116,6 @@ internal class PanelStateCore(
     /** Notified when a local pass observed the capability probes; [CapabilityObservation.grew] means new channels. */
     @Volatile var onCapabilitiesObserved: ((CapabilityObservation) -> Unit)? = null
     @Volatile private var nativeEventSink: ((channel: String, event: String) -> Unit)? = null
-    private val haLinkResolutionThread = AtomicReference<Thread?>()
     private var buttonSubscription: ButtonBus.Subscription? = null
 
     /** One immutable capability value per pass, with a short monotonic burst cache. */
@@ -477,51 +474,20 @@ internal class PanelStateCore(
     }
 
     /**
-     * Resolve this panel's HA device-settings URL. A configured built-in renderer is authoritative: use
-     * its exact endpoint and current access token, even when another transport's credentials belong to
-     * another HA instance. Without one there is nothing to resolve.
-     * Legacy cache entries have no [Config.haDeviceLinkTarget], so an upgrade immediately repairs them
-     * rather than trusting their old random registry id for another 6h.
+     * Point "Open in Home Assistant" at this panel's device page: the device id Panel Assistant states, on the
+     * route the panel reaches Home Assistant by. Nothing is read from Home Assistant; with no stated id the last
+     * link stays. A link from another endpoint or Panel Assistant entry is never shown ([Config.haLinkUrl]).
      */
     fun maybeResolveHaLink() {
-        lifecycle.runIfOpen(Unit) admission@{
-            if (haLinkResolutionThread.get() != null) return@admission
-            lateinit var worker: Thread
-            worker = Thread {
-                try {
-                    val nativeBase = config.haUrl.trim().trimEnd('/')
-                    if (nativeBase.isBlank()) return@Thread
-                    // The Panel Assistant entry names this panel's device; without one there is nothing to link.
-                    val entryId = HaConnectionRoutes.panelAssistantEntryId(config) ?: return@Thread
-                    val target = HaLink.resolutionTarget(nativeBase, entryId)
-                    if (config.haDeviceLinkIsFresh(target, System.currentTimeMillis(), HA_LINK_TTL_MS)) return@Thread
-                    val stillCurrent = {
-                        lifecycle.isOpen() && config.haUrl.trim().trimEnd('/') == nativeBase &&
-                            HaConnectionRoutes.panelAssistantEntryId(config) == entryId
-                    }
-                    val auth = HaCredentialManager.resolve(config, stillCurrent = stillCurrent)
-                    val token = auth.session?.accessToken ?: return@Thread
-                    val route = auth.route ?: return@Thread
-                    val familyPolicy = io.panelassistant.android.util.AddressFamilyPolicy.fromConfig(config.addressFamily)
-                    val link = HaLink.resolveWithAccessToken(
-                        route.url, token, entryId,
-                        preferIpv4 = familyPolicy.initialPreferIpv4,
-                        ipv4Only = familyPolicy.ipv4Only,
-                    ) ?: return@Thread
-                    lifecycle.runIfOpen(Unit) {
-                        if (stillCurrent() && HaConnectionRoutes.isCurrent(config, route)) config.setHaDeviceUrl(link, target)
-                    }
-                } finally {
-                    haLinkResolutionThread.compareAndSet(worker, null)
-                }
-            }.apply { isDaemon = true; name = "ha-device-link" }
-            if (!haLinkResolutionThread.compareAndSet(null, worker)) return@admission
-            try {
-                worker.start()
-            } catch (failure: Throwable) {
-                haLinkResolutionThread.compareAndSet(worker, null)
-                throw failure
-            }
+        lifecycle.runIfOpen(Unit) {
+            val nativeBase = config.haUrl.trim().trimEnd('/')
+            if (nativeBase.isBlank()) return@runIfOpen
+            val entryId = HaConnectionRoutes.panelAssistantEntryId(config) ?: return@runIfOpen
+            val deviceId = io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.read(config)?.deviceId
+                ?: return@runIfOpen
+            val target = HaLink.resolutionTarget(nativeBase, entryId)
+            val link = HaLink.deviceUrl(HaConnectionRoutes.current(config).url, deviceId)
+            if (config.haDeviceUrl != link || config.haDeviceLinkTarget != target) config.setHaDeviceUrl(link, target)
         }
     }
 
@@ -917,19 +883,17 @@ internal class PanelStateCore(
     /** Recent local-state sync events (newest first) for the info page + /diag. */
     fun recentSyncEvents(): List<String> = syncLog.recent(SystemClock.elapsedRealtime())
 
-    /** Close admission, then drain every observer and the link worker within [deadline]. */
+    /** Close admission, then drain every observer within [deadline]. */
     fun stop(deadline: MonotonicDeadline): Boolean {
         lifecycle.closeAdmission()
         converger.close()
-        haLinkResolutionThread.get()?.interrupt()
         val lifecycleDrained = lifecycle.awaitDrained(deadline)
         val stateDrained = converger.closeAndDrain(deadline)
-        val haLinkDrained = haLinkResolutionThread.get().interruptAndJoin(deadline)
         buttonSubscription?.close()
         buttonSubscription = null
-        val drained = lifecycleDrained && stateDrained && haLinkDrained
+        val drained = lifecycleDrained && stateDrained
         if (!drained) {
-            Log.w(TAG, "state core did not drain (lifecycle=$lifecycleDrained state=$stateDrained haLink=$haLinkDrained)")
+            Log.w(TAG, "state core did not drain (lifecycle=$lifecycleDrained state=$stateDrained)")
         }
         return drained
     }
@@ -945,7 +909,6 @@ internal class PanelStateCore(
          * session and create then remove its entity on every start.
          */
         private val PROVEN_ONLY_CHANNELS = setOf("illuminance")
-        private const val HA_LINK_TTL_MS = 6 * 3_600_000L // re-resolve the "Open in HA" link at most every 6h
         private const val SCREEN_DRIFT = 2   // reconcile threshold (0-255 scale) — ignore rounding jitter
         private const val SETTLE_BAND = 6    // "still moving" if the value shifted more than this since last tick
         // Diagnostic sensors (all default local-only).

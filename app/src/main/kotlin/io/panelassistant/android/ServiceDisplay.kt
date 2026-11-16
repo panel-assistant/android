@@ -23,7 +23,8 @@ import io.panelassistant.android.platform.AndroidScreenPower
 import io.panelassistant.android.sensors.HaAmbientLuxSubscriber
 import io.panelassistant.android.sensors.HaAmbientSourcePhase
 import io.panelassistant.android.sensors.HaPresenceSourceManager
-import io.panelassistant.android.sensors.HaSiteMetadataClient
+import io.panelassistant.android.panelassistant.PanelAssistantHaFactsProtocol
+import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
 import io.panelassistant.android.sensors.SensorReporter
 import io.panelassistant.android.util.DashboardTheme
 import io.panelassistant.android.util.MonotonicDeadline
@@ -161,7 +162,6 @@ internal class ServiceDisplay(
         private set
     lateinit var haAmbientLux: HaAmbientLuxSubscriber
         private set
-    private lateinit var haSiteMetadata: HaSiteMetadataClient
     private var brightnessObserver: ContentObserver? = null
     private var screenOffTimeoutObserver: ContentObserver? = null
     private var haCandidateIdentity = ""
@@ -176,7 +176,7 @@ internal class ServiceDisplay(
         private set
     private val screenExitRecoveryOwner = AtomicReference<CompletableFuture<Boolean>?>(null)
 
-    /** Brightness, the vendor screen route, the screen controller, adaptive brightness and the site client. */
+    /** Brightness, the vendor screen route, the screen controller, adaptive brightness and its site. */
     fun buildControllers() {
         brightness = BrightnessController(
             service,
@@ -200,7 +200,20 @@ internal class ServiceDisplay(
             service, brightness, config(), screen::actuateBrightnessIfOn,
             onAmbientThemeChanged = ::reconcileAmbientTheme,
         )
-        haSiteMetadata = HaSiteMetadataClient(config())
+        PanelAssistantHaFactsStore.addListener(followStatedSite)
+    }
+
+    /** Adaptive brightness takes Home Assistant's site from Panel Assistant whenever it states it. */
+    private val followStatedSite: (Set<String>) -> Unit = { sections ->
+        if (PanelAssistantHaFactsProtocol.SITE in sections && !teardownBoundary.isStopping) {
+            val generation = adaptiveSiteGeneration.get()
+            scope.launch {
+                val site = PanelAssistantHaFactsStore.read(config())?.site
+                if (site != null && config().autoBrightness && !teardownBoundary.isStopping &&
+                    adaptiveSiteGeneration.get() == generation
+                ) autoBright.updateSite(site.latitude, site.longitude, site.timeZone)
+            }
+        }
     }
 
     /** The Home Assistant ambient-light source and the screen's wake callbacks; after the Home Assistant links. */
@@ -344,8 +357,9 @@ internal class ServiceDisplay(
         if (::screen.isInitialized) screen.closeAdmission()
     }
 
-    /** Main thread, teardown: stop the adaptive site fetch and the brightness setting observer. */
+    /** Main thread, teardown: stop following the site and the brightness setting observer. */
     fun closeObservers() {
+        PanelAssistantHaFactsStore.removeListener(followStatedSite)
         adaptiveSiteGeneration.incrementAndGet()
         brightnessObserver?.let { observer ->
             runCatching { service.contentResolver.unregisterContentObserver(observer) }
@@ -475,7 +489,8 @@ internal class ServiceDisplay(
         val generation = adaptiveSiteGeneration.incrementAndGet()
         if (enabled) {
             scope.launch {
-                val site = haSiteMetadata.fetch().metadata
+                // Panel Assistant states the site; the last statement serves while it is unreachable.
+                val site = PanelAssistantHaFactsStore.read(config())?.site
                 if (site != null && !teardownBoundary.isStopping && adaptiveSiteGeneration.get() == generation) {
                     autoBright.updateSite(site.latitude, site.longitude, site.timeZone)
                 }

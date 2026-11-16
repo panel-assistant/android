@@ -27,15 +27,8 @@ internal sealed interface AssistMessage {
  * becomes [AssistEvent.Other] and leaves the run untouched.
  */
 internal object AssistPipelineJson {
-    const val LIST_TYPE = "assist_pipeline/pipeline/list"
     const val RUN_TYPE = "assist_pipeline/run"
     private const val STAGE_TTS = "tts"
-
-    /** Lists the pipelines the panel's non-admin token may run. */
-    fun listMessage(id: Int): String = JSONObject()
-        .put("id", id)
-        .put("type", LIST_TYPE)
-        .toString()
 
     /** A text-to-speech-only run: [pipelineId] speaks [text]. */
     fun runMessage(id: Int, pipelineId: String, text: String): String {
@@ -49,21 +42,6 @@ internal object AssistPipelineJson {
             .put("input", input)
         pipelineId.takeIf { it.isNotBlank() }?.let { message.put("pipeline", it) }
         return message.toString()
-    }
-
-    fun parseCatalog(result: JSONObject): AssistPipelineCatalog {
-        val array = result.optJSONArray("pipelines")
-        val pipelines = ArrayList<AssistPipeline>(array?.length() ?: 0)
-        for (index in 0 until (array?.length() ?: 0)) {
-            val entry = array?.optJSONObject(index) ?: continue
-            val id = entry.stringOrNull("id") ?: continue
-            pipelines += AssistPipeline(
-                id = id,
-                name = entry.stringOrNull("name") ?: id,
-                ttsLanguage = entry.stringOrNull("tts_language"),
-            )
-        }
-        return AssistPipelineCatalog(pipelines, result.stringOrNull("preferred_pipeline"))
     }
 
     fun parseMessage(raw: String): AssistMessage {

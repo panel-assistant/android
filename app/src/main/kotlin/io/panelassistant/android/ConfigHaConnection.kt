@@ -10,25 +10,17 @@ import io.panelassistant.android.util.HaLink
 // The Home Assistant connection: address, handover, credentials and their ownership snapshots, connection
 // routes, and the cached links and launch path owned by that connection.
 
-/** Cached HA device-settings URL. [haDeviceLinkTarget] records which configured HA endpoint and
- *  panel identity produced the random device-registry id so a renderer/server change cannot leave
+/** Cached HA device-settings URL, from the device id Panel Assistant states. [haDeviceLinkTarget] records which
+ *  configured HA endpoint and Panel Assistant entry it belongs to, so a renderer/server change cannot leave
  *  "Open in HA" pointing at a device which does not exist on the new server. */
 val Config.haDeviceUrl: String get() = prefs.getString("ha_device_url", "")!!
 val Config.haDeviceLinkTarget: String get() = prefs.getString("ha_link_target", "")!!
-/** When [haDeviceUrl] was last resolved — drives a periodic re-resolve so a link left stale by an HA
- *  device delete+recreate (the id changes without a panel_id change) self-heals. */
-val Config.haLinkResolvedAt: Long get() = prefs.getLong("ha_link_at", 0L)
 fun Config.setHaDeviceUrl(url: String, target: String) {
     prefs.edit()
         .putString("ha_device_url", url)
         .putString("ha_link_target", target)
-        .putLong("ha_link_at", System.currentTimeMillis())
         .apply()
 }
-
-/** A pre-ownership (legacy) cache is deliberately stale so the first upgraded start repairs it. */
-fun Config.haDeviceLinkIsFresh(target: String, nowMs: Long, ttlMs: Long): Boolean =
-    haDeviceUrl.isNotBlank() && haDeviceLinkTarget == target && nowMs - haLinkResolvedAt in 0 until ttlMs
 
 /** HA's frontend URL as the Companion knows it (its internal/external_url), resolved from the Companion
  *  DB + cached. The header "Open in HA" button falls back to this when [haDeviceUrl] (the panel's own
@@ -173,6 +165,13 @@ val Config.haClientId: String get() = stringPref("ha_client_id")
 internal val Config.haEffectiveUrl: String get() = HaConnectionRoutes.current(this).url
 
 internal fun Config.haConnectionRecord(): String = prefs.getString(HaConnectionRoutes.RECORD_KEY, "").orEmpty()
+/** The last Home Assistant facts Panel Assistant stated, with the account they belong to ([io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore]). */
+internal fun Config.panelAssistantHaFactsRecord(): String =
+    prefs.getString(io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.PREF, "").orEmpty()
+internal fun Config.commitPanelAssistantHaFacts(value: String): Boolean = synchronized(CONFIG_LOCK) {
+    if (panelAssistantHaFactsRecord() == value) return@synchronized true
+    durableCommit { putString(io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.PREF, value) }
+}
 internal fun Config.haRouteEpoch(): Long = prefs.getLong(HaConnectionRoutes.EPOCH_KEY, 0L)
 internal fun Config.commitHaConnectionRecord(expected: HaConnectionRoute, value: String, changedRoute: Boolean): Boolean =
     synchronized(CONFIG_LOCK) {
@@ -219,6 +218,8 @@ internal fun withoutUnpairedSignInProvenance(incoming: Map<String, String>): Map
 
 internal fun Config.forgetHaRoutes(editor: SharedPreferences.Editor) {
     editor.remove(HaConnectionRoutes.RECORD_KEY)
+    // Facts Panel Assistant stated belong to the account that learned them.
+    editor.remove(io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.PREF)
     // A new binding reopens the REST routes until its Panel Assistant grants both UI families (section 20.8).
     editor.remove(Config.UI_ROUTES_CLOSED_PREF)
     // A shared-settings revision belongs to the Home Assistant that sent it (section 25.1).

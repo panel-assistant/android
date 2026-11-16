@@ -41,6 +41,11 @@ internal data class PanelAssistantSession(
     /** Session-only source minimum priorities; absent unless `logs` was granted. */
     val logs: Map<String, Int>? = null,
     val logsStream: String? = null,
+    /**
+     * The Home Assistant facts Panel Assistant states for this panel (`ha`: device id, Area, site, pipelines),
+     * unvalidated; [PanelAssistantHaFactsStore] keeps only well-formed sections. Optional: older integrations omit it.
+     */
+    val haFacts: JSONObject? = null,
 ) {
     /** The session token is a bearer for this session's requests; keep it out of logs. */
     override fun toString(): String =
@@ -218,8 +223,13 @@ internal object PanelAssistantTransportProtocol {
     const val MANAGE_SETTINGS = "settings"
     /** Apply Panel Assistant's installation-wide shared settings (section 25.3). */
     const val MANAGE_SHARED_SETTINGS_APPLY = "shared_settings.apply"
-    /** Read the Area from Home Assistant again now; it carries no value, the panel keeps its own rule. */
+    /**
+     * Home Assistant moved this panel's device or changed its areas: `args.ha.area` carries the new Area facts,
+     * which the panel runs through its own Area rule. An older Panel Assistant sends it with no value.
+     */
     const val MANAGE_HA_AREA_REFRESH = "ha_area.refresh"
+    /** Other Home Assistant facts changed: `args.ha` carries only the changed sections ([PanelAssistantHaFactsStore]). */
+    const val MANAGE_HA_FACTS_UPDATE = "ha_facts.update"
     /**
      * Give HOME back before removal: the one command Panel Assistant may send through the dispatcher's table,
      * where `POST /api/v1/hand-back-home` registers it under this name.
@@ -502,7 +512,8 @@ internal object PanelAssistantTransportProtocol {
                 if (CAPABILITY_LOGS in capabilities) logsGrant(result.optJSONObject("logs")) else null,
                 if (CAPABILITY_LOGS in capabilities) result.optJSONObject("logs")?.let { logs ->
                     (logs.opt("stream") as? String)?.takeIf { logs.opt("reliable") == 1 && it.matches(Regex("[0-9a-f]{32}")) }
-                } else null),
+                } else null,
+                result.optJSONObject("ha")),
         )
     }
 

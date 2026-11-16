@@ -1,29 +1,16 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.sensors.HaPanelDeviceMatcher
 import io.panelassistant.android.config.normalizedHaAreaName
 import io.panelassistant.android.config.isLiteralNullAreaName
-import org.json.JSONObject
-
-internal fun haAreaCacheEntryUsable(
-    cachedFor: String,
-    requestedFor: String,
-    cachedAtMs: Long,
-    nowMs: Long,
-    ttlMs: Long,
-): Boolean {
-    val age = nowMs - cachedAtMs
-    return cachedFor == requestedFor && age >= 0L && age < ttlMs
-}
 
 /**
  * Pure decisions for the panel's Home Assistant Area — read, match, and the precedence rule.
  *
  * Home Assistant increasingly builds dynamic dashboards from areas, so a wall panel's device should sit
- * in the right one. The registry READS (`config/area_registry/list`, `config/device_registry/list`) are
- * available to any authenticated user, but the WRITES (`config/device_registry/update`, which is how an
- * area is assigned, and `config/area_registry/create`) are admin-only — so everything here is honest
- * about what the signed-in account can actually do.
+ * in the right one. Panel Assistant states the device, its Area and the area list; the panel reads no registry
+ * itself. The WRITES (`config/device_registry/update`, which is how an area is assigned, and
+ * `config/area_registry/create`) are admin-only — so everything here is honest about what the signed-in
+ * account can actually do.
  *
  * The precedence rule: **Home Assistant's value, when set, is
  * canonical.** The local `ha_area` setting records the panel's *requested* area — it seeds the device
@@ -80,58 +67,6 @@ object HaAreaProtocol {
             ha.isBlank() && local.isNotBlank() && admin -> ReconcileAction.WRITE_BACK
             else -> ReconcileAction.KEEP
         }
-    }
-
-    /**
-     * Whether an unprompted reconciliation is worth attempting.
-     *
-     * The precedence rule above was true only of readers, and every reader was a UI control: the browser's
-     * area picker and the wizard's dashboard step. So a panel nobody had opened that dropdown on never
-     * adopted anything — affected panels sat with a blank `ha_area` while their Home Assistant
-     * devices had real areas, every surface faithfully reporting "No area". The rule
-     * now needs an owner that runs without a person, which is what this gates: HA must be reachable and
-     * credentialled, since the registry read is an authenticated WebSocket call.
-     */
-    fun canQueryUnprompted(haUrl: String, credentialed: Boolean): Boolean =
-        haUrl.isNotBlank() && credentialed
-
-    /** Reduce `config/area_registry/list` to the fields the pickers need, in HA's own order. */
-    fun areas(areaResponse: JSONObject?): List<HaArea> {
-        val rows = areaResponse?.optJSONArray("result") ?: return emptyList()
-        val areas = mutableListOf<HaArea>()
-        for (index in 0 until rows.length()) {
-            val row = rows.optJSONObject(index) ?: continue
-            val id = row.optString("area_id").trim()
-            val name = row.optString("name").trim()
-            if (id.isBlank() || name.isBlank()) continue
-            areas += HaArea(id, name, row.optString("icon").trim())
-        }
-        return areas
-    }
-
-    /**
-     * Find this panel's own device row through [HaPanelDeviceMatcher.preferred], the same rule presence
-     * discovery uses, and join its `area_id` against the area list. Unlike the presence path this never
-     * throws: setup must be able to say "couldn't find the device" calmly.
-     */
-    fun panelDeviceArea(
-        deviceResponse: JSONObject?,
-        areas: List<HaArea>,
-        panelAssistantEntryIds: Set<String>,
-    ): PanelDeviceArea {
-        val rows = deviceResponse?.optJSONArray("result") ?: return PanelDeviceArea()
-        val devices = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
-        val device = (HaPanelDeviceMatcher.preferred(devices, panelAssistantEntryIds)
-            as? HaPanelDeviceMatcher.Match.Found)?.device ?: return PanelDeviceArea()
-        val areaId = device.optString("area_id").trim()
-        val areaName = areas.firstOrNull { it.areaId.equals(areaId, ignoreCase = true) }?.name
-            ?: areaId // an id with no registry row is still shown rather than hidden
-        return PanelDeviceArea(
-            found = true,
-            deviceId = device.optString("id").trim(),
-            areaId = areaId,
-            areaName = if (areaId.isBlank()) "" else normalizedHaAreaName(areaName),
-        )
     }
 
     /** Only a registry row actually named `null` is safe to clear; an unmatched id is not evidence. */

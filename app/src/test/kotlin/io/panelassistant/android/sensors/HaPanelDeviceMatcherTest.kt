@@ -77,18 +77,6 @@ class HaPanelDeviceMatcherTest {
         )
     }
 
-    @Test fun `the Area catalogue finds a panel registered only by Panel Assistant`() {
-        val devices = response(paDevice("pa-device", entry, area = "study"))
-        val areas = listOf(HaAreaProtocol.HaArea("study", "Study"))
-
-        val area = HaAreaProtocol.panelDeviceArea(devices, areas, setOf(entry))
-
-        assertTrue(area.found)
-        assertEquals("pa-device", area.deviceId)
-        assertEquals("Study", area.areaName)
-        assertFalse(HaAreaProtocol.panelDeviceArea(devices, areas, emptySet()).found)
-    }
-
     private fun found(devices: List<JSONObject>, entries: Set<String>): String {
         val match = HaPanelDeviceMatcher.preferred(devices, entries)
         assertTrue("expected exactly one device, got $match", match is HaPanelDeviceMatcher.Match.Found)

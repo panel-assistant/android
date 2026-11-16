@@ -7,13 +7,11 @@ import io.panelassistant.android.dashboard.HaAreaCatalog
 import io.panelassistant.android.dashboard.applyRequestedArea
 import io.panelassistant.android.dashboard.haAreaCatalog
 import io.panelassistant.android.dashboard.haAreaOwnerKey
-import io.panelassistant.android.haRefreshToken
-import io.panelassistant.android.haToken
-import io.panelassistant.android.haUrl
+import io.panelassistant.android.panelassistant.PanelAssistantHaFactsProtocol
+import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
 import io.panelassistant.android.util.Json
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -37,28 +35,26 @@ internal class HaAreaRuntime(
     private val directConfigMutationLock: Any,
     private val stopping: () -> Boolean,
 ) {
-    private val haAreaWarmLock = Any()
+    private val followLock = Any()
+    private var following: ((Set<String>) -> Unit)? = null
     private var haAreaJob: kotlinx.coroutines.Job? = null
-    @Volatile private var haAreaWarmJob: kotlinx.coroutines.Job? = null
     private var haAreaWriteJob: kotlinx.coroutines.Job? = null
 
     suspend fun areaJson(): String {
-        // Registry LISTS are readable by any authenticated HA user; `admin` tells the
-        // pickers whether editing is honest to offer (moving a device is admin-only).
+        // `admin` tells the pickers whether editing is honest to offer (moving a device is admin-only).
         val snapshot = captureHaAreaSnapshot()
-        val catalog = applyHaAreaPrecedence(snapshot, haAreaCatalogFor(snapshot))
+        val catalog = applyHaAreaPrecedence(snapshot, haAreaCatalog(config))
         return JSONObject(haAreaCatalogPresentationJson(catalog))
             .put("requested", config.haArea)
-            .put("ha_username", catalog.haUsername)
             .toString()
     }
 
     fun stop() {
-        haAreaJob?.cancel()
-        haAreaJob = null
-        synchronized(haAreaWarmLock) {
-            haAreaWarmJob?.cancel()
-            haAreaWarmJob = null
+        synchronized(followLock) {
+            following?.let(PanelAssistantHaFactsStore::removeListener)
+            following = null
+            haAreaJob?.cancel()
+            haAreaJob = null
         }
         haAreaWriteJob?.cancel()
         haAreaWriteJob = null
@@ -66,20 +62,17 @@ internal class HaAreaRuntime(
 
     fun onHaAreaCommitted() {
         haAreaWriteJob?.cancel()
-        invalidateHaAreaCatalogCache()
         val snapshot = captureHaAreaSnapshot()
         haAreaWriteJob = scope.launch {
-            runCatching {
-                val before = haAreaCatalogFor(snapshot, fresh = true)
-                applyHaAreaPrecedence(snapshot, before)
-            }.onFailure { Log.w(TAG, "ha-area: write-back after config save failed", it) }
+            runCatching { applyHaAreaPrecedence(snapshot, haAreaCatalog(config)) }
+                .onFailure { Log.w(TAG, "ha-area: write-back after config save failed", it) }
         }
     }
 
     /**
      * The single owner of the HA-canonical area rule: adopt what Home Assistant reports, or push a pending
-     * request when HA has none and this session may write. Called by the area endpoint and by the
-     * unprompted convergence loop below, so the rule has exactly one implementation.
+     * request when HA has none and this session may write. Called by the area endpoint and whenever Panel
+     * Assistant states the Area, so the rule has exactly one implementation.
      */
     private data class HaAreaSnapshot(
         val ownerKey: String,
@@ -96,72 +89,6 @@ internal class HaAreaRuntime(
         localArea = config.haArea,
         userOverride = config.haAreaUserOverride,
     )
-
-    /**
-     * A briefly-held copy of the area registry, this device's row and the account's admin flag.
-     *
-     * All three change infrequently, yet the picker asked Home Assistant for them on EVERY
-     * Configure paint: one authenticated WebSocket session per page load, and one per reload through an
-     * upgrade round, which is what made the control look like it was constantly refreshing. Only successful
-     * reads are held, so a failed query never becomes authoritative; the unprompted convergence pass
-     * deliberately bypasses this, because noticing an admin's change in Home Assistant is its whole job.
-     */
-    private data class HaAreaCatalogCacheEntry(
-        val key: String,
-        val cachedAtMs: Long,
-        val catalog: HaAreaCatalog,
-    )
-
-    @Volatile private var haAreaCatalogCache: HaAreaCatalogCacheEntry? = null
-
-    private fun haAreaCatalogKey(snapshot: HaAreaSnapshot): String =
-        "${snapshot.ownerKey}|${snapshot.deviceUid}|${snapshot.panelId}"
-
-    private fun cacheHaAreaCatalog(
-        snapshot: HaAreaSnapshot,
-        catalog: HaAreaCatalog,
-        nowMs: Long = System.nanoTime() / 1_000_000L,
-    ) {
-        synchronized(directConfigMutationLock) {
-            if (catalog.queried && catalog.ownerKey == snapshot.ownerKey && ownsHaAreaSnapshot(snapshot)) {
-                haAreaCatalogCache = HaAreaCatalogCacheEntry(haAreaCatalogKey(snapshot), nowMs, catalog)
-            }
-        }
-    }
-
-    private suspend fun haAreaCatalogFor(
-        snapshot: HaAreaSnapshot,
-        fresh: Boolean = false,
-    ): HaAreaCatalog {
-        val key = haAreaCatalogKey(snapshot)
-        val now = System.nanoTime() / 1_000_000L
-        if (!fresh) {
-            haAreaCatalogCache?.takeIf { entry ->
-                haAreaCacheEntryUsable(entry.key, key, entry.cachedAtMs, now, HA_AREA_CATALOG_TTL_MS)
-            }?.catalog?.let { return it }
-        }
-        val catalog = haAreaCatalog(config)
-        cacheHaAreaCatalog(snapshot, catalog, now)
-        return catalog
-    }
-
-    /** A local area change must never be answered from a catalog read before it. */
-    private fun invalidateHaAreaCatalogCache() {
-        haAreaCatalogCache = null
-    }
-
-    /** Populate the config-response seed without making config rendering wait on Home Assistant. */
-    private fun warmHaAreaCatalogInBackground() {
-        synchronized(haAreaWarmLock) {
-            if (stopping() || haAreaWarmJob?.isActive == true) return
-            haAreaWarmJob = scope.launch {
-                val credentialed = config.haToken.isNotBlank() || config.haRefreshToken.isNotBlank()
-                if (!HaAreaProtocol.canQueryUnprompted(config.haUrl, credentialed)) return@launch
-                runCatching { haAreaCatalogFor(captureHaAreaSnapshot(), fresh = true) }
-                    .onFailure { Log.w(TAG, "ha-area: catalog warm failed", it) }
-            }
-        }
-    }
 
     private fun ownsHaAreaSnapshot(snapshot: HaAreaSnapshot): Boolean =
         snapshot.ownerKey == haAreaOwnerKey(config) &&
@@ -181,12 +108,8 @@ internal class HaAreaRuntime(
             ownsHaAreaSnapshot(snapshot)
         ) {
             val cleared = applyRequestedArea(config, "", snapshot.ownerKey)
-            if (cleared && ownsHaAreaSnapshot(snapshot)) {
-                invalidateHaAreaCatalogCache()
-                val after = haAreaCatalog(config)
-                cacheHaAreaCatalog(snapshot, after)
-                return applyHaAreaPrecedence(snapshot, after, allowWriteBack = false)
-            }
+            // Panel Assistant states the cleared Area once Home Assistant reports it; nothing more to do here.
+            if (cleared) return catalog
         }
         when (HaAreaProtocol.reconcile(snapshot.localArea, catalog.device.areaName, catalog.admin, snapshot.userOverride)) {
             HaAreaProtocol.ReconcileAction.ADOPT_HA -> withContext(Dispatchers.IO) {
@@ -201,14 +124,9 @@ internal class HaAreaRuntime(
                     }
                 }
             }
+            // Panel Assistant states the moved Area once Home Assistant reports it, and the rule then keeps it.
             HaAreaProtocol.ReconcileAction.WRITE_BACK -> if (allowWriteBack && ownsHaAreaSnapshot(snapshot)) {
-                val moved = applyRequestedArea(config, snapshot.localArea, snapshot.ownerKey)
-                if (moved && ownsHaAreaSnapshot(snapshot)) {
-                    invalidateHaAreaCatalogCache()
-                    val after = haAreaCatalog(config)
-                    cacheHaAreaCatalog(snapshot, after)
-                    return applyHaAreaPrecedence(snapshot, after, allowWriteBack = false)
-                }
+                applyRequestedArea(config, snapshot.localArea, snapshot.ownerKey)
             }
             HaAreaProtocol.ReconcileAction.KEEP -> {
                 // An override HA has come to agree with (exactly) is no longer overriding anything.
@@ -231,68 +149,45 @@ internal class HaAreaRuntime(
     /**
      * Converge the panel's area WITHOUT waiting for a person.
      *
-     * "Home Assistant is canonical" was implemented only at read time, and every reader was a UI control —
-     * the Configure area picker and the wizard's dashboard step. A panel nobody had opened that dropdown on
-     * therefore never adopted anything: affected panels held a blank `ha_area` while their HA
-     * devices sat in real areas, so every surface honestly reported "No area". One unprompted
-     * pass after start, then a slow repeat, is enough: the area of a wall panel changes about never, and the
-     * read is one authenticated WebSocket round trip.
+     * "Home Assistant is canonical" was once implemented only at read time, and every reader was a UI control, so a
+     * panel nobody had opened the picker on never adopted anything. Panel Assistant states the Area in every hello
+     * and again whenever Home Assistant moves the device or changes its areas; each statement runs the rule once.
+     * Nothing is read from Home Assistant here.
      */
     fun startHaAreaConvergence() {
-        if (haAreaJob?.isActive == true) return
-        warmHaAreaCatalogInBackground()
-        haAreaJob = scope.launch {
-            delay(HA_AREA_FIRST_PASS_MS)
-            while (true) {
-                val credentialed = config.haToken.isNotBlank() || config.haRefreshToken.isNotBlank()
-                if (HaAreaProtocol.canQueryUnprompted(config.haUrl, credentialed)) {
-                    runCatching { refreshFromHomeAssistant() }
-                        .onFailure { Log.w(TAG, "ha-area: unprompted convergence failed", it) }
-                }
-                delay(HA_AREA_REPEAT_MS)
+        val listener: (Set<String>) -> Unit = { sections ->
+            if (PanelAssistantHaFactsProtocol.AREA in sections || PanelAssistantHaFactsProtocol.DEVICE_ID in sections) {
+                followStatedArea()
+            }
+        }
+        synchronized(followLock) {
+            if (following != null || stopping()) return
+            following = listener
+            PanelAssistantHaFactsStore.addListener(listener)
+        }
+        // The stored statement may predate a local change made while Panel Assistant was unreachable.
+        followStatedArea()
+    }
+
+    private fun followStatedArea() {
+        synchronized(followLock) {
+            if (following == null || stopping()) return
+            haAreaJob?.cancel()
+            haAreaJob = scope.launch {
+                runCatching { applyHaAreaPrecedence(captureHaAreaSnapshot(), haAreaCatalog(config)) }
+                    .onFailure { Log.w(TAG, "ha-area: following Panel Assistant's Area failed", it) }
             }
         }
     }
 
-    /**
-     * One fresh registry read through the precedence rule. Panel Assistant asks for it when Home Assistant
-     * moves this device, so the move does not wait for the slow pass. True only when Home Assistant answered.
-     */
-    suspend fun refreshFromHomeAssistant(): Boolean {
-        val snapshot = captureHaAreaSnapshot()
-        return applyHaAreaPrecedence(snapshot, haAreaCatalogFor(snapshot, fresh = true)).queried
-    }
-
-    /** Last successfully queried catalog for the current owner; never blocks a config response. */
+    /** The Area as Panel Assistant last stated it for the current owner; never blocks a config response. */
     fun haAreaCatalogJson(): String? {
-        val credentialed = config.haToken.isNotBlank() || config.haRefreshToken.isNotBlank()
-        if (!HaAreaProtocol.canQueryUnprompted(config.haUrl, credentialed)) return null
-        val snapshot = captureHaAreaSnapshot()
-        val entry = haAreaCatalogCache
-        val now = System.nanoTime() / 1_000_000L
-        if (entry == null || !haAreaCacheEntryUsable(
-                entry.key,
-                haAreaCatalogKey(snapshot),
-                entry.cachedAtMs,
-                now,
-                HA_AREA_CATALOG_TTL_MS,
-            ) ||
-            entry.catalog.ownerKey != snapshot.ownerKey || !entry.catalog.queried
-        ) {
-            warmHaAreaCatalogInBackground()
-            return null
-        }
-        return haAreaCatalogPresentationJson(entry.catalog)
+        val catalog = haAreaCatalog(config)
+        if (!catalog.queried) return null
+        return haAreaCatalogPresentationJson(catalog)
     }
 
     companion object {
         private const val TAG = "ha-paneld/http"
-        // Late enough that the first pass does not compete with boot (renderer, network runtime, profile activation),
-        // early enough that a panel is correct long before anybody opens a settings page.
-        // Long enough that a round of page reloads costs one Home Assistant read, short enough that an
-        // admin who moves the device in HA sees it here without waiting for the six-hourly pass.
-        private const val HA_AREA_CATALOG_TTL_MS = 10 * 60 * 1000L
-        private const val HA_AREA_FIRST_PASS_MS = 45_000L
-        private const val HA_AREA_REPEAT_MS = 6 * 60 * 60 * 1000L
     }
 }

@@ -215,6 +215,14 @@ class PanelAssistantTransportProtocolTest {
         }
     }
 
+    @Test fun `hello carries Panel Assistant's Home Assistant facts as an optional section`() {
+        assertNull("an older Panel Assistant states none", session(accepted()).haFacts)
+        val ha = JSONObject().put("device_id", "dev1")
+        assertEquals("dev1", session(accepted().apply { getJSONObject("result").put("ha", ha) }).haFacts?.getString("device_id"))
+        // Malformed is absent, never a reason to refuse the session.
+        assertNull(session(accepted().apply { getJSONObject("result").put("ha", "not an object") }).haFacts)
+    }
+
     @Test fun `a Panel Assistant that speaks only protocol 4 or older gets no session`() {
         // Panel Assistant 0.9.0 and older still serve the broker-era protocol; protocol 5 keeps them away.
         for (old in 1..4) {

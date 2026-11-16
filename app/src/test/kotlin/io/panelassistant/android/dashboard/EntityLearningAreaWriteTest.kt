@@ -3,6 +3,7 @@ package io.panelassistant.android.dashboard
 import android.content.SharedPreferences
 import io.panelassistant.android.Config
 import io.panelassistant.android.http.HaAreaProtocol
+import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
@@ -43,16 +44,6 @@ class EntityLearningAreaWriteTest {
                         val command = JSONObject((frame as Frame.Text).readText())
                         commands.add(command.getString("type"))
                         val result: Any = when (command.getString("type")) {
-                            "auth/current_user" -> JSONObject().put("is_admin", true)
-                            "config/auth/list" -> JSONArray()
-                            "config/area_registry/list" -> JSONArray()
-                                .put(JSONObject().put("area_id", "bad-area").put("name", "null"))
-                                .put(JSONObject().put("area_id", "study").put("name", "Study"))
-                            "config/device_registry/list" -> JSONArray().put(
-                                JSONObject().put("id", "panel-device")
-                                    .put("identifiers", JSONArray().put(JSONArray().put("panel_assistant").put("entry-test")))
-                                    .put("area_id", currentArea.get()),
-                            )
                             "config/device_registry/update" -> {
                                 updates.add(command)
                                 currentArea.set(if (command.isNull("area_id")) "" else command.getString("area_id"))
@@ -89,27 +80,31 @@ class EntityLearningAreaWriteTest {
                 }
             } as SharedPreferences
             val config = Config(prefs)
+            val route = io.panelassistant.android.HaConnectionRoutes.current(config)
             assertTrue(io.panelassistant.android.HaConnectionRoutes.learn(
-                config, io.panelassistant.android.HaConnectionRoutes.current(config),
+                config, route,
                 io.panelassistant.android.HaConnectionAdvertisement("c".repeat(32), "d".repeat(32), emptyList()), "entry-test",
             ))
+            fun stated(areaId: String) = JSONObject().put("area", JSONObject().put("id", areaId).put("name", JSONObject.NULL)
+                .put("admin", true).put("areas", JSONArray()
+                    .put(JSONObject().put("area_id", "bad-area").put("name", "null"))
+                    .put(JSONObject().put("area_id", "study").put("name", "Study"))))
+            assertTrue(PanelAssistantHaFactsStore.replace(config, route, stated("bad-area").put("device_id", "panel-device")))
             val stale = haAreaCatalog(config)
             assertTrue(stale.queried)
             assertTrue(HaAreaProtocol.hasLiteralNullAssignment(stale.device, stale.areas))
-            val readsBeforeRepair = commands.count { it == "config/device_registry/list" }
 
-            currentArea.set("study") // Another HA owner moves the device after the catalog read.
+            // Another HA owner moves the device after that statement; Panel Assistant states the move.
+            PanelAssistantHaFactsStore.merge(config, stated("study"))
             assertFalse(applyRequestedArea(config, "", stale.ownerKey))
-            assertEquals(readsBeforeRepair + 1, commands.count { it == "config/device_registry/list" })
-            assertEquals("study", currentArea.get())
             assertTrue(updates.isEmpty())
 
-            currentArea.set("bad-area")
+            PanelAssistantHaFactsStore.merge(config, stated("bad-area"))
             assertTrue(applyRequestedArea(config, "", stale.ownerKey))
-            assertEquals(readsBeforeRepair + 2, commands.count { it == "config/device_registry/list" })
             assertEquals("", currentArea.get())
             assertEquals(1, updates.size)
             assertTrue(updates.single().isNull("area_id"))
+            assertEquals("the panel writes, and reads no registry", listOf("config/device_registry/update"), commands.toList())
         } finally {
             server.stop(100, 1_000)
         }

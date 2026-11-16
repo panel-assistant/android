@@ -1,0 +1,214 @@
+package io.panelassistant.android.panelassistant
+
+import io.panelassistant.android.Config
+import io.panelassistant.android.HaConnectionRoute
+import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.assist.AssistPipeline
+import io.panelassistant.android.assist.AssistPipelineCatalog
+import io.panelassistant.android.commitPanelAssistantHaFacts
+import io.panelassistant.android.haAuthSnapshot
+import io.panelassistant.android.stableOwner
+import io.panelassistant.android.config.normalizedHaAreaName
+import io.panelassistant.android.http.HaAreaProtocol
+import io.panelassistant.android.panelAssistantHaFactsRecord
+import io.panelassistant.android.sensors.HaSiteMetadata
+import io.panelassistant.android.sensors.HaSiteMetadataProtocol
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.CopyOnWriteArraySet
+
+/** This panel's Area as Panel Assistant states it: its own, the registry's areas, and whether its account may move it. */
+internal data class PanelAssistantHaArea(
+    /** The device's Area id, null when it has none. */
+    val id: String?,
+    val name: String?,
+    /** The session's account may move a device (`config/device_registry/update` is admin-only). */
+    val admin: Boolean,
+    val areas: List<HaAreaProtocol.HaArea>,
+) {
+    /** The device row the Area rule works on; its name falls back to the id, as the registry read did. */
+    fun deviceArea(deviceId: String?): HaAreaProtocol.PanelDeviceArea {
+        val areaId = id.orEmpty()
+        val areaName = name?.takeIf(String::isNotBlank)
+            ?: areas.firstOrNull { it.areaId.equals(areaId, ignoreCase = true) }?.name
+            ?: areaId
+        return HaAreaProtocol.PanelDeviceArea(
+            found = deviceId != null,
+            deviceId = deviceId.orEmpty(),
+            areaId = areaId,
+            areaName = if (areaId.isBlank()) "" else normalizedHaAreaName(areaName),
+        )
+    }
+}
+
+/**
+ * The Home Assistant facts Panel Assistant tells this panel (protocol "Home Assistant facts from Panel Assistant"):
+ * its device id, Area, site and pipeline list. Each is null when Panel Assistant has not stated it.
+ */
+internal data class PanelAssistantHaFacts(
+    val deviceId: String? = null,
+    val area: PanelAssistantHaArea? = null,
+    val site: HaSiteMetadata? = null,
+    val pipelines: AssistPipelineCatalog? = null,
+)
+
+/** The `ha` object's wire form. Lenient: a malformed section is absent, never a protocol failure. */
+internal object PanelAssistantHaFactsProtocol {
+    const val DEVICE_ID = "device_id"
+    const val AREA = "area"
+    const val SITE = "site"
+    const val PIPELINES = "pipelines"
+    val SECTIONS = listOf(DEVICE_ID, AREA, SITE, PIPELINES)
+
+    private const val MAX_AREAS = 256
+    private const val MAX_PIPELINES = 64
+    private const val MAX_STRING = 255
+    private val ID = Regex("^[0-9A-Za-z_-]{1,64}$")
+
+    /** Each well-formed section of [ha], in its stored form; a malformed one is left out. */
+    fun sections(ha: JSONObject?): Map<String, Any> {
+        if (ha == null) return emptyMap()
+        val out = LinkedHashMap<String, Any>()
+        (ha.opt(DEVICE_ID) as? String)?.takeIf(ID::matches)?.let { out[DEVICE_ID] = it }
+        ha.optJSONObject(AREA)?.let(::area)?.let { out[AREA] = it }
+        ha.optJSONObject(SITE)?.let(::site)?.let { out[SITE] = it }
+        ha.optJSONObject(PIPELINES)?.let(::pipelines)?.let { out[PIPELINES] = it }
+        return out
+    }
+
+    /** Read the stored sections. Coordinates are rounded again, so nothing finer than 0.01° is ever used. */
+    fun facts(sections: JSONObject, nowMs: Long): PanelAssistantHaFacts {
+        val area = sections.optJSONObject(AREA)?.let(::area)
+        return PanelAssistantHaFacts(
+            deviceId = (sections.opt(DEVICE_ID) as? String)?.takeIf(ID::matches),
+            area = area?.let { stored ->
+                PanelAssistantHaArea(
+                    id = stored.opt("id") as? String,
+                    name = stored.opt("name") as? String,
+                    admin = stored.optBoolean("admin"),
+                    areas = stored.getJSONArray("areas").let { rows ->
+                        (0 until rows.length()).map { index ->
+                            val row = rows.getJSONObject(index)
+                            HaAreaProtocol.HaArea(row.getString("area_id"), row.getString("name"), row.optString("icon"))
+                        }
+                    },
+                )
+            },
+            site = sections.optJSONObject(SITE)?.let { HaSiteMetadataProtocol.parse(it, nowMs) },
+            pipelines = sections.optJSONObject(PIPELINES)?.let(::pipelines)?.let { stored ->
+                val rows = stored.getJSONArray("pipelines")
+                AssistPipelineCatalog(
+                    (0 until rows.length()).map { index ->
+                        val row = rows.getJSONObject(index)
+                        AssistPipeline(row.getString("id"), row.getString("name"), row.opt("tts_language") as? String)
+                    },
+                    stored.opt("preferred_pipeline") as? String,
+                )
+            },
+        )
+    }
+
+    private fun text(value: Any?): String? = (value as? String)?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_STRING }
+
+    private fun optionalText(json: JSONObject, key: String): Any? =
+        if (json.isNull(key)) JSONObject.NULL else text(json.opt(key))
+
+    private fun area(json: JSONObject): JSONObject? {
+        val admin = json.opt("admin") as? Boolean ?: return null
+        val rows = json.optJSONArray("areas") ?: return null
+        val id = optionalText(json, "id") ?: return null
+        val name = optionalText(json, "name") ?: return null
+        val areas = JSONArray()
+        for (index in 0 until minOf(rows.length(), MAX_AREAS)) {
+            val row = rows.optJSONObject(index) ?: continue
+            val areaId = text(row.opt("area_id")) ?: continue
+            val areaName = text(row.opt("name")) ?: continue
+            areas.put(JSONObject().put("area_id", areaId).put("name", areaName).put("icon", text(row.opt("icon")).orEmpty()))
+        }
+        return JSONObject().put("id", id).put("name", name).put("admin", admin).put("areas", areas)
+    }
+
+    private fun site(json: JSONObject): JSONObject? {
+        val site = HaSiteMetadataProtocol.parse(json, 0L) ?: return null
+        return JSONObject().put("latitude", site.latitude).put("longitude", site.longitude)
+            .put("elevation", site.elevationMeters ?: JSONObject.NULL).put("time_zone", site.timeZone)
+    }
+
+    private fun pipelines(json: JSONObject): JSONObject? {
+        val rows = json.optJSONArray("pipelines") ?: return null
+        val preferred = optionalText(json, "preferred_pipeline") ?: return null
+        val pipelines = JSONArray()
+        for (index in 0 until minOf(rows.length(), MAX_PIPELINES)) {
+            val row = rows.optJSONObject(index) ?: continue
+            val id = text(row.opt("id")) ?: continue
+            val language = optionalText(row, "tts_language") ?: JSONObject.NULL
+            pipelines.put(JSONObject().put("id", id).put("name", text(row.opt("name")) ?: id).put("tts_language", language))
+        }
+        return JSONObject().put("preferred_pipeline", preferred).put("pipelines", pipelines)
+    }
+}
+
+/**
+ * The last facts Panel Assistant stated, kept for the account its learned connection record belongs to, so they
+ * outlive a restart while Panel Assistant is unreachable and a credential change forgets them. Device-local:
+ * never exported or restored. Listeners hear which sections a hello or push stated.
+ */
+internal object PanelAssistantHaFactsStore {
+    /** `device_local_` and unregistered in Config: never exported, never restored. */
+    internal const val PREF = "device_local_pa_ha_facts"
+
+    private val listeners = CopyOnWriteArraySet<(Set<String>) -> Unit>()
+
+    fun addListener(listener: (Set<String>) -> Unit) { listeners += listener }
+
+    fun removeListener(listener: (Set<String>) -> Unit) { listeners -= listener }
+
+    fun read(config: Config, nowMs: Long = System.currentTimeMillis()): PanelAssistantHaFacts? = runCatching {
+        val stored = JSONObject(config.panelAssistantHaFactsRecord())
+        if (stored.optString("owner") != HaConnectionRoutes.ownerKey(config)) return null
+        PanelAssistantHaFactsProtocol.facts(stored.getJSONObject("ha"), nowMs)
+    }.getOrNull()
+
+    /**
+     * A bound hello states the whole set: a section it leaves out is forgotten. Listeners hear every section it
+     * stated, changed or not, so a rule that could not act before (a write-back while offline) runs again.
+     */
+    fun replace(config: Config, route: HaConnectionRoute, ha: JSONObject?): Boolean {
+        val sections = PanelAssistantHaFactsProtocol.sections(ha)
+        val committed = config.synchronizedTransaction {
+            // The account, not the route: a first binding moves the route's epoch as it learns it.
+            if (route.owner != config.haAuthSnapshot().stableOwner()) return@synchronizedTransaction false
+            config.commitPanelAssistantHaFacts(record(config, sections))
+        }
+        if (committed) notify(sections.keys)
+        return committed
+    }
+
+    /**
+     * A push states only the sections that changed; the others are kept. Only onto the set a hello stored for the
+     * current account, the one the pushing session belongs to. Returns the sections it stored.
+     */
+    fun merge(config: Config, ha: JSONObject?): Set<String> {
+        val update = PanelAssistantHaFactsProtocol.sections(ha)
+        if (update.isEmpty()) return emptySet()
+        val committed = config.synchronizedTransaction {
+            val owner = HaConnectionRoutes.ownerKey(config)
+            val previous = runCatching { JSONObject(config.panelAssistantHaFactsRecord()) }.getOrNull()
+                ?.takeIf { it.optString("owner") == owner }?.optJSONObject("ha")
+                ?: return@synchronizedTransaction false
+            val merged = PanelAssistantHaFactsProtocol.sections(previous).toMutableMap().apply { putAll(update) }
+            config.commitPanelAssistantHaFacts(record(config, merged))
+        }
+        if (!committed) return emptySet()
+        notify(update.keys)
+        return update.keys
+    }
+
+    private fun record(config: Config, sections: Map<String, Any>): String =
+        JSONObject().put("owner", HaConnectionRoutes.ownerKey(config)).put("ha", JSONObject(sections)).toString()
+
+    private fun notify(sections: Set<String>) {
+        if (sections.isEmpty()) return
+        listeners.forEach { listener -> runCatching { listener(sections) } }
+    }
+}
