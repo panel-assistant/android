@@ -303,7 +303,7 @@ internal class HaPresenceSourceManager(
 
     init {
         streamOwner.bindPresence(feedObserver)
-        streamOwner.bindRegistryChanges(::registryChanged)
+        streamOwner.bindRegistryChanges(isRelevant = ::registryEventRelevant, next = ::registryChanged)
     }
 
     private var registryRefreshJob: Job? = null
@@ -317,6 +317,21 @@ internal class HaPresenceSourceManager(
      */
     private var discoveryFailures = 0
     private var failureBackoff: Job? = null
+
+    private fun registryEventRelevant(event: JSONObject): Boolean {
+        val data = event.optJSONObject("data") ?: return false
+        return when (data.optString("action")) {
+            "create", "remove" -> true
+            "update" -> {
+                val changes = data.optJSONObject("changes") ?: return false
+                // Changes contain OLD values: even an entity outside our snapshot can move into the Area.
+                changes.has("area_id") || changes.has("device_id") || changes.has("disabled_by") ||
+                    (data.optString("entity_id").startsWith("binary_sensor.") &&
+                        (changes.has("device_class") || changes.has("original_device_class")))
+            }
+            else -> false
+        }
+    }
 
     private fun registryChanged() {
         synchronized(lock) {
