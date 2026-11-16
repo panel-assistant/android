@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "adb_recovery.h"
 #include "identity.h"
+#include "props.h"
 #include "version.h"
 #include <errno.h>
 #include <dirent.h>
@@ -39,12 +40,6 @@
 #endif
 #ifndef ADB_RECOVERY_SHELL
 #define ADB_RECOVERY_SHELL "/system/bin/sh"
-#endif
-#ifndef ADB_RECOVERY_SETPROP
-#define ADB_RECOVERY_SETPROP "/system/bin/setprop"
-#endif
-#ifndef ADB_RECOVERY_GETPROP
-#define ADB_RECOVERY_GETPROP "/system/bin/getprop"
 #endif
 #define OUTPUT_LIMIT 32768
 #define COMMAND_LIMIT 65536
@@ -231,17 +226,12 @@ static int capture(const char *path, char *const argv[], unsigned timeout, unsig
     if (executing_slot >= 0) atomic_store(&lease->groups[executing_slot], 0);
     return !*timed_out && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
+/* In process, never a getprop or setprop child: the lease reads and writes these every 30 s. */
 static int property(const char *name, char *out, size_t capacity) {
-    char *const argv[] = { (char *)ADB_RECOVERY_GETPROP, (char *)name, NULL };
-    size_t used; int timeout, truncated;
-    int rc = capture(ADB_RECOVERY_GETPROP, argv, 2000, (unsigned char *)out, capacity - 1, &used, &timeout, &truncated);
-    if (rc || timeout || truncated) return -1;
-    out[used] = 0; out[strcspn(out, "\r\n")] = 0; return 0;
+    return props_get(name, out, capacity);
 }
 static int set_property(const char *name, const char *value) {
-    char *const argv[] = { (char *)ADB_RECOVERY_SETPROP, (char *)name, (char *)value, NULL };
-    unsigned char ignored[128]; size_t used; int timeout, truncated;
-    return capture(ADB_RECOVERY_SETPROP, argv, 2000, ignored, sizeof ignored, &used, &timeout, &truncated) == 0 ? 0 : -1;
+    return props_set(name, value);
 }
 #define RECOVERY_FENCE "network-adb-recovery.fence"
 #define AUTHORITY_PUBLICATION ".remote-debug-security-authority.v1.publish"
