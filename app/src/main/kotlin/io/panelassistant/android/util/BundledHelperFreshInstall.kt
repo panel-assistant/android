@@ -273,6 +273,12 @@ internal fun bundledFreshHelperInstallCommand(
         done
         if [ "${dollar}self" = "OK GUARDSELF 1 ${dollar}candidate_bytes $expectedSha256 $stagedBuildId" ] &&
            [ "${dollar}("${dollar}live" --request GUARDCAPS 2>/dev/null)" = "$expectedCapabilities" ]; then
+          # init cannot exec the provisioner's rc (the nosuid /data mount refuses its su transition), so it
+          # retries that service every 5 s for the whole boot, one fork each time. The helper runs now: stop
+          # the service until the next boot. A failed stop only leaves those forks, so it fails nothing.
+          if ! absent "${dollar}root/system/etc/init/hapaneld-helper.rc"; then
+            "${dollar}root/system/bin/stop" hapaneld_helper >/dev/null 2>&1 || :
+          fi
           exit 0
         fi
         stop_live || true
