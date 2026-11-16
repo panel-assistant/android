@@ -124,6 +124,41 @@ for (const engine of Object.keys(engines)) {
     assert.deepEqual(await dismiss(), { text: 'Dismiss', shown: true }, 'no countdown without a timeout');
   });
 
+  test(`${engine}: a compact notice keeps its title to one line and opens the list from a tap or a key`, async (t) => {
+    const browser = await launch(engine); t.after(() => browser.close());
+    const p = await page(browser, { dark: false });
+    await p.evaluate(() => { window.opened = 0; document.querySelector('home-assistant').shadowRoot.querySelector('home-assistant-main').addEventListener('hass-show-notifications', () => { window.opened++; }); });
+    await p.evaluate(() => window.q({ type: 'added', notifications: { wash: { notification_id: 'wash', title: 'The washing machine in the utility room has finished its long cotton cycle', message: 'Unload it soon.' } } }));
+    assert.equal(await p.evaluate(() => window.__panelNotifications.show({ id: 'wash', prominence: 'active' })), true);
+    await p.clock.runFor(20);
+    const s = () => 'document.querySelector("home-assistant").shadowRoot.querySelector("panel-assistant-notification-surface").shadowRoot';
+    const title = await p.evaluate((q) => { const h = eval(q).getElementById('notification-title'); return { h: h.getBoundingClientRect().height, line: parseFloat(getComputedStyle(h).lineHeight) }; }, s());
+    assert.ok(title.h < title.line * 1.5, `one line of title, got ${title.h} at ${title.line}`);
+    const content = await p.evaluate((q) => { const c = eval(q).querySelector('.content'); return { role: c.getAttribute('role'), tab: c.tabIndex }; }, s());
+    assert.deepEqual(content, { role: 'button', tab: 0 }, 'reachable without touch');
+    await p.evaluate((q) => eval(q).querySelector('.content').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })), s());
+    assert.equal(await p.evaluate(() => window.opened), 1, 'Enter opens the list');
+    assert.equal((await look(p)).card.height, 0, 'and the notice goes');
+    await p.evaluate(() => window.q({ type: 'added', notifications: { dry: { notification_id: 'dry', title: 'Dryer done', message: 'Unload it soon.' } } }));
+    await p.evaluate(() => window.__panelNotifications.show({ id: 'dry', prominence: 'active' })); await p.clock.runFor(20);
+    await p.evaluate((q) => eval(q).querySelector('.content').click(), s());
+    assert.equal(await p.evaluate(() => window.opened), 2, 'a tap opens the list');
+  });
+
+  test(`${engine}: a held card follows a theme switch and a resized window`, async (t) => {
+    const browser = await launch(engine); t.after(() => browser.close());
+    const p = await page(browser, { dark: false });
+    await arrive(p, 'garage', { prominence: 'time-sensitive', actions: [{ action: 'C', title: 'Close it' }] });
+    assert.equal(hex((await look(p)).background), DARK_CARD.surface);
+    await p.evaluate(() => { document.querySelector('home-assistant').hass.themes.darkMode = true; });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(150); await p.clock.runFor(200);
+    assert.equal(hex((await look(p)).background), LIGHT_CARD.surface, 'inverted again after the switch');
+    const before = (await look(p)).buttons[0].box.height;
+    await p.setViewportSize({ width: 320, height: 320 }); await p.waitForTimeout(150); await p.clock.runFor(200);
+    assert.ok((await look(p)).buttons[0].box.height >= 48 && (await look(p)).card.right <= 320, 'laid out again for the new size');
+    assert.ok(before >= 48);
+  });
+
   for (const [width, height] of [[480, 480], [360, 640], [1024, 600]]) {
     test(`${engine} ${width}x${height}: long labels stack inside the card; an image is a tile beside the title`, async (t) => {
       const browser = await launch(engine); t.after(() => browser.close());
@@ -159,8 +194,20 @@ for (const engine of Object.keys(engines)) {
       assert.ok(v.image, 'the picture is shown');
       assert.ok(v.contentFits, 'title and message fit without scrolling');
       assert.ok(v.message.lines >= 1 && Math.abs(v.message.lines - Math.round(v.message.lines)) < 0.05, `whole lines of message, got ${v.message.lines}`);
-      if (height < 600) assert.ok(v.message.lines <= 2, `held to two lines on a small panel, got ${v.message.lines}`);
+      if (height < 600) assert.ok(!v.message.whole, 'the message gives way on a small panel');
       else assert.ok(v.message.whole, 'the whole message on a larger panel');
+    });
+
+    test(`${engine} ${width}x${height}: a long critical message with buttons side by side ends on a whole line`, async (t) => {
+      const browser = await launch(engine); t.after(() => browser.close());
+      const p = await page(browser, { dark: false, width, height });
+      const message = Array.from({ length: 12 }, (_, i) => `Sensor ${i + 1} under the sink reports water.`).join(' ');
+      await arrive(p, 'leak', { prominence: 'critical', actions: [{ action: 'OK', title: 'OK' }] }, message);
+      await p.evaluate(() => window.q({ type: 'changed', notifications: {} }));
+      const v = await look(p);
+      assert.equal(v.stacked, false, 'one short button stays side by side');
+      assert.ok(v.contentFits, 'title and message fit without scrolling');
+      assert.ok(v.message.lines >= 1 && Math.abs(v.message.lines - Math.round(v.message.lines)) < 0.05, `whole lines of message, got ${v.message.lines}`);
     });
   }
 }

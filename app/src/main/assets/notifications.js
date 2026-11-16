@@ -160,6 +160,10 @@
     }
     card.setAttribute('data-card', host);
     card.setAttribute('data-form', compact ? 'compact' : 'card');
+    var content = card.querySelector('.content');
+    // The compact notice's text opens the shared list, so it is a button for keyboard and switch access.
+    if (compact) { content.setAttribute('role', 'button'); content.tabIndex = 0; }
+    else { content.removeAttribute('role'); content.removeAttribute('tabindex'); }
     shadow.getElementById('notification-pill').textContent = prominence === 'critical' ? label('critical', 'Critical')
       : prominence === 'time-sensitive' ? label('time_sensitive', 'Time-sensitive') : label('reminder', 'Notification');
   }
@@ -176,15 +180,24 @@
     return 'rgba(' + ((v >> 16) & 255) + ',' + ((v >> 8) & 255) + ',' + (v & 255) + ',' + Math.round(alpha / 255 * 1000) / 1000 + ')';
   }
   // Notice.actions(): side by side while they fit. Labels that do not fit go two to a row, wrapping
-  // inside their buttons, so a small panel keeps room for the message; if the message still does not
-  // fit, it is held to two lines and ends in an ellipsis (the full text stays in Home Assistant's list).
+  // inside their buttons, so a small panel keeps room for the message. A message that still does not
+  // fit is held to the whole lines that do and ends in an ellipsis (the full text stays in Home
+  // Assistant's list), so no line is ever cut through the middle.
   function arrange() {
     var card = shadow.getElementById('notification-arrival'), row = shadow.getElementById('notification-actions');
-    var content = card.querySelector('.content');
-    row.classList.remove('stacked'); card.classList.remove('tight');
-    if (row.scrollWidth <= row.clientWidth + 1) return;
-    row.classList.add('stacked');
-    if (content.scrollHeight > content.clientHeight + 1) card.classList.add('tight');
+    var content = card.querySelector('.content'), message = shadow.getElementById('notification-message');
+    row.classList.remove('stacked'); message.style.removeProperty('-webkit-line-clamp');
+    if (row.scrollWidth > row.clientWidth + 1) row.classList.add('stacked');
+    var over = content.scrollHeight - content.clientHeight;
+    if (over <= 1 || card.getAttribute('data-form') === 'compact') return;
+    var line = parseFloat(window.getComputedStyle(message).lineHeight) || 1;
+    message.style.setProperty('-webkit-line-clamp', String(Math.max(1, Math.floor((message.clientHeight - over) / line))));
+  }
+  // A held card can stay up for hours: it follows a theme switch or a resized window.
+  var relayoutTimer = null;
+  function relayout() {
+    if (relayoutTimer !== null) return;
+    relayoutTimer = window.setTimeout(function () { relayoutTimer = null; if (attached() && presentation) render(); }, 100);
   }
   function paintActions(hold) {
     var row = shadow.getElementById('notification-buttons');
@@ -523,20 +536,21 @@
       '#notification-image{flex:none;width:' + S(130) + ';height:' + S(130) + ';object-fit:cover;border-radius:' + S(12) + '}' +
       'h2{font-weight:500;font-size:' + S(30) + ';line-height:1.2;margin:0;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}' +
       'p{font-weight:400;font-size:' + S(20) + ';line-height:1.4;color:var(--n-secondary);margin:0;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;flex-shrink:0}' +
-      '[data-prominence="critical"] p{-webkit-line-clamp:8}#notification-arrival.tight p{-webkit-line-clamp:2}' +
+      '[data-prominence="critical"] p{-webkit-line-clamp:8}' +
       '.actions{display:flex;flex-shrink:0;gap:' + S(12) + ';white-space:nowrap}#notification-buttons{display:contents}' +
       '.actions.stacked{display:grid;grid-template-columns:1fr 1fr;white-space:normal}.actions.stacked button{width:100%;padding:' + S(8) + ' ' + S(14) + '}' +
       'button{flex:none;font-family:inherit;font-weight:400;font-size:' + S(17) + ';line-height:1.2;min-height:max(48px,' + S(48) + ');min-width:48px;padding:0 ' + S(18) + ';border:1px solid var(--n-quiet);border-radius:' + S(14) + ';background:transparent;color:var(--n-text);touch-action:manipulation;cursor:pointer;overflow-wrap:anywhere}' +
       'button:active{background:var(--n-pressed)}button.primary{font-weight:500;padding:0 ' + S(22) + ';border-color:transparent;background:var(--n-accent);color:var(--n-surface)}' +
-      'button:focus-visible{outline:none;border-color:var(--n-accent);box-shadow:0 0 0 2px var(--n-accent)}' +
+      'button:focus-visible{outline:none;border-color:var(--n-accent);box-shadow:0 0 0 2px var(--n-accent)}button.primary:focus-visible{box-shadow:0 0 0 2px var(--n-surface),0 0 0 4px var(--n-text)}' +
       'button:disabled{background:var(--n-off);border-color:transparent;color:var(--n-muted);cursor:default}' +
       '.mark,.x{display:none}.count{margin-inline-start:' + S(8) + ';font-variant-numeric:tabular-nums;color:var(--n-secondary)}' +
       '#notification-arrival[data-form="compact"]{top:auto;bottom:' + S(16) + ';width:fit-content;flex-direction:row;align-items:center;gap:' + S(8) + ';padding:' + S(6) + ' 0 ' + S(6) + ' ' + S(10) + ';border-width:max(2px,' + S(2) + ');border-radius:' + S(12) + '}' +
       '[data-form="compact"] .pill,[data-form="compact"] #notification-image,[data-form="compact"] #notification-view,[data-form="compact"] #notification-dismiss,[data-form="compact"] #notification-buttons,[data-form="compact"] .lbl{display:none}' +
       '[data-form="compact"] .mark[src]{display:block;flex:none;width:' + S(43) + ';height:' + S(43) + '}' +
       '[data-form="compact"] .content{gap:' + S(1) + ';cursor:pointer}' +
-      '[data-form="compact"] h2{font-size:' + S(17) + ';-webkit-line-clamp:1;display:flex;align-items:center;gap:' + S(6) + '}' +
-      '[data-form="compact"] h2::before{content:"";flex:none;width:' + S(7) + ';height:' + S(7) + ';border-radius:50%;background:var(--n-dot)}' +
+      '[data-form="compact"] h2{font-size:' + S(17) + ';display:block;white-space:nowrap;text-overflow:ellipsis}' +
+      '[data-form="compact"] h2::before{content:"";display:inline-block;vertical-align:middle;margin-inline-end:' + S(6) + ';width:' + S(7) + ';height:' + S(7) + ';border-radius:50%;background:var(--n-dot)}' +
+      '[data-form="compact"] .content:focus-visible{outline:2px solid var(--n-accent);outline-offset:2px;border-radius:4px}' +
       '[data-form="compact"] p{font-size:' + S(13) + ';-webkit-line-clamp:1}' +
       '[data-form="compact"] .actions{gap:0}[data-form="compact"] #notification-close{width:max(48px,' + S(48) + ');padding:0;border:0;color:var(--n-secondary)}' +
       '[data-form="compact"] .x{display:block;margin:auto;width:' + S(18) + ';height:' + S(18) + '}' +
@@ -546,10 +560,14 @@
       '<button type="button" id="notification-close"><svg class="x" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><span class="lbl"></span></button>' +
       '<button type="button" id="notification-dismiss"><span class="lbl"></span><span class="count" id="notification-count" aria-hidden="true" hidden></span></button></div></section>';
     if (typeof window.__panelNotificationMark === 'string') shadow.querySelector('.mark').src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(window.__panelNotificationMark);
-    shadow.querySelector('.content').addEventListener('click', function () {
+    var openList = function () {
       if (shadow.getElementById('notification-arrival').getAttribute('data-form') !== 'compact') return;
       collapse();
       main.dispatchEvent(new CustomEvent('hass-show-notifications', {bubbles: true, composed: true}));
+    };
+    shadow.querySelector('.content').addEventListener('click', openList);
+    shadow.querySelector('.content').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openList(); }
     });
     shadow.getElementById('notification-view').textContent = label('view', 'View notifications');
     shadow.querySelector('#notification-close .lbl').textContent = label('close', 'Close');
@@ -596,12 +614,20 @@
     stopped = true; stopWaiting();
     if (bodyObserver) bodyObserver.disconnect();
     bodyObserver = null; unmount(); seen.clear();
+    window.removeEventListener('resize', relayout);
+    if (relayoutTimer !== null) window.clearTimeout(relayoutTimer);
+    relayoutTimer = null;
     document.removeEventListener('DOMContentLoaded', start);
     window.removeEventListener('resize', reportActions);
   }
   window.__panelNotifications = {show: show, teardown: teardown};
   function start() {
     if (stopped) return;
+    window.addEventListener('resize', relayout);
+    if (window.matchMedia) {
+      var scheme = window.matchMedia('(prefers-color-scheme: dark)');
+      if (scheme.addEventListener) scheme.addEventListener('change', relayout); else if (scheme.addListener) scheme.addListener(relayout);
+    }
     bodyObserver = new MutationObserver(function () { if (!attached() && !stopped) waitForMount(); });
     bodyObserver.observe(document.body, {childList: true});
     window.addEventListener('resize', reportActions);
