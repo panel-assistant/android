@@ -119,6 +119,7 @@ internal sealed interface HaExactSocketMessage {
      */
     data class Pong(val id: Int, val receivedAtMs: Long = -1L) : HaExactSocketMessage
     data object RegistryChanged : HaExactSocketMessage
+    data class RegistryEvent(val event: JSONObject) : HaExactSocketMessage
 
     data object Other : HaExactSocketMessage
 }
@@ -348,6 +349,7 @@ internal class HaExactEntityStreamOwner(
     @Volatile private var ambientObserver: HaExactEntityStreamObserver? = null
     @Volatile private var presenceObserver: HaPresenceFeedObserver? = null
     @Volatile private var registryChangeObserver: (() -> Unit)? = null
+    private var registryEventRelevant: (JSONObject) -> Boolean = { true }
     @Volatile private var networkPathObserver: HaNetworkPathObserver? = null
 
     /** The layer-3 echo probe, when one is bound. Nothing in the stream depends on it existing. */
@@ -394,13 +396,14 @@ internal class HaExactEntityStreamOwner(
         }
     }
 
-    fun bindRegistryChanges(next: () -> Unit) {
+    fun bindRegistryChanges(isRelevant: (JSONObject) -> Boolean = { true }, next: () -> Unit) {
         synchronized(lock) {
             check(!stopped) { "exact entity stream owner is closed" }
             check(registryChangeObserver == null || registryChangeObserver === next) {
                 "registry-change observer is already bound"
             }
             registryChangeObserver = next
+            registryEventRelevant = isRelevant
         }
     }
 
@@ -752,8 +755,8 @@ internal class HaExactEntityStreamOwner(
                 select<Unit> {
                     initial.onAwait { hydration = it }
                     messages.onReceive { message ->
-                        if (message == HaExactSocketMessage.RegistryChanged) {
-                            publishRegistryChanged(run)
+                        if (message == HaExactSocketMessage.RegistryChanged || message is HaExactSocketMessage.RegistryEvent) {
+                            publishRegistryChanged(run, (message as? HaExactSocketMessage.RegistryEvent)?.event)
                             return@onReceive
                         }
                         if (message is HaExactSocketMessage.State || message is HaExactSocketMessage.Missing) {
@@ -953,15 +956,17 @@ internal class HaExactEntityStreamOwner(
                 recordActivity = recordActivity,
             )
             HaExactSocketMessage.RegistryChanged -> publishRegistryChanged(run)
+            is HaExactSocketMessage.RegistryEvent -> publishRegistryChanged(run, message.event)
             else -> Unit
         }
     }
 
-    private fun publishRegistryChanged(run: Long) {
+    private fun publishRegistryChanged(run: Long, event: JSONObject? = null) {
         var drain = false
         synchronized(lock) {
             if (stopped || generation.get() != run || !request.watchRegistry) return
             val target = registryChangeObserver ?: return
+            if (event != null && !registryEventRelevant(event)) return
             callbackQueue.removeAll { it is PendingCallback.RegistryChanged && it.run == run && it.target === target }
             callbackQueue.addLast(PendingCallback.RegistryChanged(run, target))
             if (!drainingCallbacks) {
@@ -1371,7 +1376,7 @@ internal class KtorHaExactEntityStreamTransport(
                             registrySubscriptionIds,
                         )
                     ) {
-                        HaEventRoute.Registry -> HaExactSocketMessage.RegistryChanged
+                        HaEventRoute.Registry -> HaExactSocketMessage.RegistryEvent(json.optJSONObject("event") ?: JSONObject())
                         HaEventRoute.Entities -> {
                             pending.addAll(projection.applyAll(json.optJSONObject("event") ?: JSONObject()))
                             if (pending.isEmpty()) HaExactSocketMessage.Other else pending.removeFirst()

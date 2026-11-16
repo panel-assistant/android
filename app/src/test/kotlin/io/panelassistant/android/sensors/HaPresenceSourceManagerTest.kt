@@ -225,6 +225,75 @@ class HaPresenceSourceManagerTest {
         owner.close()
     }
 
+    @Test fun `unrelated registry updates make no Home Assistant discovery reads`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val connection = FakeExactConnection()
+        val discovery = FakePresenceTransport()
+        val (manager, owner) = manager(dispatcher, discovery, FakeExactTransport(connection), mutableListOf())
+        manager.configure(request())
+        runCurrent()
+        val historyReads = discovery.historyRequests.size
+        val ignored = listOf("supported_features", "capabilities", "options", "configuration_url", "sw_version", "name")
+            .map { "binary_sensor.motion" to it } + listOf(
+                "sensor.temperature" to "device_class", "sensor.temperature" to "original_device_class",
+            )
+        for ((entity, key) in ignored) {
+            connection.messages.send(registryEvent("update", entity, key))
+            runCurrent()
+            advanceTimeBy(2_001L)
+            runCurrent()
+            assertEquals(key, 1, discovery.registryCount)
+            assertEquals(key, historyReads, discovery.historyRequests.size)
+        }
+        // The same caller must still admit a relevant change after the ignored traffic.
+        connection.messages.send(registryEvent("update", "binary_sensor.new_to_area", "area_id"))
+        runCurrent()
+        advanceTimeBy(2_001L)
+        runCurrent()
+        assertEquals(2, discovery.registryCount)
+        assertTrue(discovery.historyRequests.size > historyReads)
+        manager.close()
+        owner.close()
+    }
+
+    @Test fun `selection changing registry events rediscover through the live caller`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val connection = FakeExactConnection()
+        val discovery = FakePresenceTransport()
+        val (manager, owner) = manager(dispatcher, discovery, FakeExactTransport(connection), mutableListOf())
+        manager.configure(request())
+        runCurrent()
+        val events = listOf(
+            registryEvent("create", "sensor.new"), registryEvent("remove", "sensor.gone"),
+            registryEvent("update", "sensor.outside_snapshot", "area_id"),
+            registryEvent("update", "sensor.outside_snapshot", "device_id"),
+            registryEvent("update", "sensor.outside_snapshot", "disabled_by"),
+            registryEvent("update", "binary_sensor.outside_snapshot", "device_class"),
+            registryEvent("update", "binary_sensor.outside_snapshot", "original_device_class"),
+            registryEvent("update", "", "area_id", "device_registry_updated"),
+            registryEvent("create", "", type = "area_registry_updated"),
+            registryEvent("remove", "", type = "device_registry_updated"),
+        )
+        events.forEachIndexed { index, event ->
+            connection.messages.send(event)
+            runCurrent()
+            advanceTimeBy(2_001L)
+            runCurrent()
+            assertEquals(event.event.toString(), index + 2, discovery.registryCount)
+        }
+        manager.close()
+        owner.close()
+    }
+
+    private fun registryEvent(
+        action: String, entity: String, key: String? = null, type: String = "entity_registry_updated",
+    ) = HaExactSocketMessage.RegistryEvent(JSONObject().put("event_type", type).put("data",
+        JSONObject().put("action", action).put("entity_id", entity).also {
+            // HA sends the old value, including null for a previously unassigned Area.
+            if (key != null) it.put("changes", JSONObject().put(key, JSONObject.NULL))
+        },
+    ))
+
     @Test fun `registry changes after failed discoveries wait out a doubling backoff`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val connection = FakeExactConnection()
@@ -1063,7 +1132,7 @@ class HaPresenceSourceManagerTest {
 
         /** One Home Assistant registry event on the live exact-entity socket, past its coalesce. */
         fun registryChanged() {
-            connections[exact.subscriptions.size - 1].messages.trySend(HaExactSocketMessage.RegistryChanged)
+            connections[exact.subscriptions.size - 1].messages.trySend(registryEvent("update", ENTITY, "area_id"))
             scope.runCurrent()
             scope.advanceTimeBy(2 * 60_000L)
             scope.runCurrent()
