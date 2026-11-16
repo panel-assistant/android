@@ -4,6 +4,7 @@ import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -79,7 +80,19 @@ class PanelAssistantHaFactsStoreTest {
 
         config.setHaRefreshToken("another-account")
 
+        assertEquals("a credential change forgets them", "", config.panelAssistantHaFactsRecord())
         assertNull(PanelAssistantHaFactsStore.read(config))
         assertEquals(emptySet<String>(), PanelAssistantHaFactsStore.merge(config, JSONObject().put("device_id", "dev2")))
+        assertFalse("a hello learned for the earlier account stores nothing", PanelAssistantHaFactsStore.replace(config, route, JSONObject().put("device_id", "dev3")))
+    }
+
+    @Test fun `facts stored for another account are never read`() {
+        val prefs = fakePreferences()
+        val config = Config(prefs.instance)
+        config.setHaConnection("https://ha.example", "token")
+        prefs.values[PanelAssistantHaFactsStore.PREF] = JSONObject().put("owner", "f".repeat(64))
+            .put("ha", JSONObject().put("device_id", "dev1")).toString()
+
+        assertNull(PanelAssistantHaFactsStore.read(config))
     }
 }
