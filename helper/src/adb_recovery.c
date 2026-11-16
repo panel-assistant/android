@@ -38,6 +38,9 @@
 #ifndef ADB_RECOVERY_LEASE_MS
 #define ADB_RECOVERY_LEASE_MS 300000
 #endif
+#ifndef ADB_RECOVERY_SETPROP
+#define ADB_RECOVERY_SETPROP "/system/bin/setprop"
+#endif
 #ifndef ADB_RECOVERY_SHELL
 #define ADB_RECOVERY_SHELL "/system/bin/sh"
 #endif
@@ -226,12 +229,15 @@ static int capture(const char *path, char *const argv[], unsigned timeout, unsig
     if (executing_slot >= 0) atomic_store(&lease->groups[executing_slot], 0);
     return !*timed_out && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
-/* In process, never a getprop or setprop child: the lease reads and writes these every 30 s. */
+/* Reads come from the property area in process: they cannot block, even with the actuator held. */
 static int property(const char *name, char *out, size_t capacity) {
     return props_get(name, out, capacity);
 }
+/* Writes stay a setprop child the 2 s capture can kill, so a stalled init never holds the actuator. */
 static int set_property(const char *name, const char *value) {
-    return props_set(name, value);
+    char *const argv[] = { (char *)ADB_RECOVERY_SETPROP, (char *)name, (char *)value, NULL };
+    unsigned char ignored[128]; size_t used; int timeout, truncated;
+    return capture(ADB_RECOVERY_SETPROP, argv, 2000, ignored, sizeof ignored, &used, &timeout, &truncated) == 0 ? 0 : -1;
 }
 #define RECOVERY_FENCE "network-adb-recovery.fence"
 #define AUTHORITY_PUBLICATION ".remote-debug-security-authority.v1.publish"
@@ -324,6 +330,13 @@ static int set_network(int on) {
         char state[32];
         if (!property("init.svc.adbd", state, sizeof state) && !strcmp(state, "running") &&
             tcp_listener(1) == 1) return 0;
+    } else {
+        /* Every BEAT closes again: when adbd is already stopped with its runtime port off and no
+         * listener, the writes would change nothing, so none is made. */
+        char state[32], port[32];
+        if (!property("init.svc.adbd", state, sizeof state) && !strcmp(state, "stopped") &&
+            !property("service.adb.tcp.port", port, sizeof port) && !strcmp(port, "-1") &&
+            tcp_listener(0) == 0) return 0;
     }
     if ((on && set_property("service.adb.listen_addrs", "")) ||
         set_property("service.adb.tcp.port", on ? "5555" : "-1") ||

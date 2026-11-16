@@ -14,21 +14,10 @@ int props_get(const char *name, char *out, size_t capacity) {
     memcpy(out, value, (size_t)length + 1);
     return 0;
 }
-
-int props_set(const char *name, const char *value) {
-    if (!name || !*name || !value) return -1;
-    return __system_property_set(name, value) == 0 ? 0 : -1;
-}
 #else
-/* Host builds have no property area or property service. Tests that need them provide their own. */
+/* Host builds have no property area. Tests that read properties provide their own. */
 int props_get(const char *name, char *out, size_t capacity) {
     (void)name; (void)out; (void)capacity;
-    errno = ENOSYS;
-    return -1;
-}
-
-int props_set(const char *name, const char *value) {
-    (void)name; (void)value;
     errno = ENOSYS;
     return -1;
 }
