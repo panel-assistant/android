@@ -104,11 +104,11 @@
   function showHeld() {
     if (!attached() || !ready) return;
     var next = null;
-    held.forEach(function (hold) { if (records[hold.id] && (!next || hold.order > next.order)) next = hold; });
+    held.forEach(function (hold) { if (records[hold.id] === hold.record && (!next || hold.order > next.order)) next = hold; });
     if (!next || (presentation && presentation.hold === next)) return;
     if (presentation && (presentation.hold ? presentation.hold.order > next.order : levels[presentation.prominence] > levels[next.prominence])) return;
     hide();
-    presentation = {id: next.id, prominence: next.prominence, dismissing: false, record: records[next.id], image: null, hold: next};
+    presentation = {id: next.id, prominence: next.prominence, dismissing: false, record: next.record, image: null, hold: next};
     paintActions(next);
     render();
     if (next.image) loadImage(presentation, next.image);
@@ -117,7 +117,8 @@
   function hold(intent) {
     if (held.has(intent.id)) return;
     while (held.size >= MAX_HELD) release(held.keys().next().value);
-    var owned = {id: intent.id, actions: intent.actions, image: intent.image, order: ++holdOrder, busy: false, timer: null, settle: null,
+    // The buttons belong to this exact HA record: any later revision under the same id releases them.
+    var owned = {id: intent.id, record: records[intent.id], actions: intent.actions, image: intent.image, order: ++holdOrder, busy: false, timer: null, settle: null,
       // A card with buttons needs a surface: quiet delivery still shows the plain card.
       prominence: levels[intent.prominence] < levels.active ? 'active' : intent.prominence};
     held.set(intent.id, owned);
@@ -275,7 +276,11 @@
       if (snapshotReceived) clearTransient();
       records = Object.create(null); snapshotReceived = true;
       Object.keys(event.notifications).forEach(function (id) { records[id] = event.notifications[id]; });
-      held.forEach(function (hold) { if (!records[hold.id]) release(hold.id); });
+      held.forEach(function (hold) {
+        var record = records[hold.id];
+        if (!record || record.message !== hold.record.message || record.title !== hold.record.title) release(hold.id);
+        else hold.record = record;
+      });
     } else if (event.type !== 'added' && event.type !== 'updated' && event.type !== 'removed') return;
     Object.keys(event.notifications).forEach(function (id) {
       if (event.type === 'removed') {
@@ -285,7 +290,11 @@
         if (presentation && presentation.id === id) collapse();
       } else {
         var record = event.notifications[id];
-        if (record && typeof record === 'object') records[id] = record;
+        if (record && typeof record === 'object') {
+          records[id] = record;
+          // A replacement is a new revision, shown or hidden: its old buttons must never act for it.
+          if (event.type !== 'current' && held.has(id) && held.get(id).record !== record) release(id);
+        }
       }
     });
     if (snapshotReceived) report(true);

@@ -151,15 +151,32 @@ for (const engine of Object.keys(engines)) {
     const p = await page(browser);
     await add(p, 'kept'); await show(p, { id: 'kept', actions: GARAGE });
     await add(p, 'gone'); await show(p, { id: 'gone', actions: GARAGE });
-    await p.evaluate(() => window.queueUpdate({ type: 'current', notifications: { kept: { notification_id: 'kept', title: 'kept', message: 'm' } } }));
+    await add(p, 'edited'); await show(p, { id: 'edited', actions: GARAGE });
+    // The same records, re-sent as new objects; one was edited while the socket was down.
+    await p.evaluate(() => window.queueUpdate({ type: 'current', notifications: {
+      kept: { notification_id: 'kept', title: 'kept', message: 'Garage door open' },
+      edited: { notification_id: 'edited', title: 'edited', message: 'Edited while disconnected' } } }));
     let state = await card(p);
-    assert.equal(state.title, 'kept'); assert.equal(state.actions.length, 2);
+    assert.equal(state.title, 'kept', 'unchanged content keeps its card; the edited one lost its buttons'); assert.equal(state.actions.length, 2);
     await add(p, 'gone');
     assert.equal((await card(p)).title, 'kept', 'a record that reappears is not a new arrival');
     await add(p, 'kept', 'Replaced under the same id');
     assert.equal((await card(p)).shown, false, 'old buttons never act for a revised record');
     await p.clock.runFor(60_000);
     assert.equal((await card(p)).shown, false);
+    assert.deepEqual(await taps(p), []);
+  });
+
+  test(`${engine}: a held card revised while hidden behind a newer one never comes back with its old buttons`, async (t) => {
+    const browser = await launch(engine); t.after(() => browser.close());
+    const p = await page(browser);
+    await add(p, 'a'); await show(p, { id: 'a', actions: [{ action: 'OPEN', title: 'Old action' }] });
+    await add(p, 'b'); await show(p, { id: 'b', actions: [{ action: 'B', title: 'B action' }] });
+    assert.equal((await card(p)).title, 'b');
+    await add(p, 'a', 'REPLACED text');
+    await remove(p, 'b');
+    const state = await card(p);
+    assert.equal(state.shown && state.actions.some((x) => x.title === 'Old action'), false, JSON.stringify(state));
     assert.deepEqual(await taps(p), []);
   });
 
