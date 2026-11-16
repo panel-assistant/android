@@ -180,6 +180,30 @@ for (const engine of Object.keys(engines)) {
     assert.deepEqual(await taps(p), []);
   });
 
+  test(`${engine}: a refused Dismiss still reaches HA when a higher arrival covers the card meanwhile`, async (t) => {
+    const browser = await launch(engine); t.after(() => browser.close());
+    const p = await page(browser);
+    await add(p, 'stale'); await show(p, { id: 'stale', actions: GARAGE });
+    await click(p, 'Dismiss');
+    await add(p, 'door'); await show(p, { id: 'door', prominence: 'critical' });
+    await p.clock.runFor(3_100);
+    assert.deepEqual(await p.evaluate(() => window.dismissed), ['stale']);
+  });
+
+  test(`${engine}: an equal plain arrival over a held card survives unrelated HA events; several URI buttons are admitted`, async (t) => {
+    const browser = await launch(engine); t.after(() => browser.close());
+    const p = await page(browser);
+    await add(p, 'garage'); await show(p, { id: 'garage', actions: GARAGE });
+    await add(p, 'door'); await show(p, { id: 'door', prominence: 'active' });
+    await add(p, 'unrelated');
+    assert.equal((await card(p)).title, 'door', 'plain arrival not cut short');
+    await p.clock.runFor(5_100);
+    assert.equal((await card(p)).title, 'garage', 'the held card returns when it collapses');
+    await add(p, 'links');
+    assert.equal(await show(p, { id: 'links', actions: [{ action: 'URI', title: 'Cameras', uri: '/lovelace/cameras' }, { action: 'URI', title: 'Map', uri: '/map' }] }), true);
+    assert.deepEqual((await card(p)).actions.map((a) => a.title), ['Cameras', 'Map']);
+  });
+
   test(`${engine}: without the app bridge, malformed or excess actions, the arrival is plain or refused; held cards are bounded`, async (t) => {
     const browser = await launch(engine);
     t.after(() => browser.close());

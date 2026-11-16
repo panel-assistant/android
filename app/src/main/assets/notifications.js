@@ -101,12 +101,15 @@
     });
   }
   // The newest held card whose HA record is still listed, unless something ranked higher is showing.
-  function showHeld() {
+  // A held card returns when nothing ranked higher is showing. Only its own arrival may displace a
+  // plain arrival of equal rank; an unrelated HA update never cuts one short.
+  function showHeld(arriving) {
     if (!attached() || !ready) return;
     var next = null;
     held.forEach(function (hold) { if (records[hold.id] === hold.record && (!next || hold.order > next.order)) next = hold; });
     if (!next || (presentation && presentation.hold === next)) return;
-    if (presentation && (presentation.hold ? presentation.hold.order > next.order : levels[presentation.prominence] > levels[next.prominence])) return;
+    if (presentation && (presentation.hold ? presentation.hold.order > next.order
+      : next !== arriving || levels[presentation.prominence] > levels[next.prominence])) return;
     hide();
     presentation = {id: next.id, prominence: next.prominence, dismissing: false, record: next.record, image: null, hold: next};
     paintActions(next);
@@ -126,7 +129,7 @@
       var remaining = intent.receivedAt + intent.timeout * 1000 - performance.now();
       owned.timer = window.setTimeout(function () { owned.timer = null; release(owned.id); }, Math.max(0, remaining));
     }
-    showHeld();
+    showHeld(owned);
   }
   function token() {
     var bytes = new Uint8Array(12);
@@ -344,7 +347,7 @@
     for (var i = 0; i < value.length; i++) {
       var item = value[i];
       if (!item || typeof item.action !== 'string' || !item.action || item.action.length > 128 ||
-          typeof item.title !== 'string' || !item.title || item.title.length > 96 || ids.has(item.action)) return false;
+          typeof item.title !== 'string' || !item.title || item.title.length > 96 || (item.action !== 'URI' && ids.has(item.action))) return false;
       if ((item.action === 'URI' || item.uri !== undefined) && !(item.action === 'URI' && sameHaPath(item.uri))) return false;
       ids.add(item.action);
       out.push(item.uri === undefined ? {action: item.action, title: item.title} : {action: item.action, title: item.title, uri: item.uri});
@@ -359,9 +362,14 @@
       // As a swipe on a phone: Panel Assistant fires the cleared event and removes the record. If it
       // cannot (its record is gone), the HA record is still removed directly, without an event.
       if (post(owned.hold, null)) {
-        owned.hold.settle = window.setTimeout(function () {
-          owned.hold.settle = null;
-          if (generation === ownedGeneration && presentation === owned && records[owned.id]) nativeDismiss(owned, ownedGeneration);
+        // Whatever is shown meanwhile, and whether or not the card has gone, the press stands.
+        var record = owned.record;
+        window.setTimeout(function () {
+          var now = records[owned.id];
+          if (stopped || generation !== ownedGeneration || !now || now.message !== record.message || now.title !== record.title) return;
+          Promise.resolve().then(function () {
+            return root.hass.callService('persistent_notification', 'dismiss', {notification_id: owned.id});
+          }).catch(function () {});
         }, 3000);
         return;
       }

@@ -61,7 +61,9 @@ internal data class PanelNotification(
                 } else null
                 Action(action, title, uri)
             }
-            return actions.takeIf { it.distinctBy(Action::action).size == it.size }
+            // Several URI buttons are allowed, as in the Companion app; any other id names one button.
+            val named = actions.filter { it.action != "URI" }
+            return actions.takeIf { named.distinctBy(Action::action).size == named.size }
         }
 
         fun parse(value: JSONObject?, commandId: String): PanelNotification? {

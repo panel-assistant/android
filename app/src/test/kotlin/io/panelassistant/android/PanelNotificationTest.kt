@@ -151,6 +151,20 @@ class PanelNotificationTest {
         processor.close()
     }
 
+    @Test fun `several URI buttons are admitted as in the Companion app`() = runTest {
+        var seen: PanelNotification? = null
+        val processor = PanelAssistantNotifications(backgroundScope, PanelNotificationSink { text, _, _ -> seen = text; null }, session, owner) { testScheduler.currentTime }
+        processor.onNotification(event {
+            getJSONObject("notification").put("actions", org.json.JSONArray()
+                .put(JSONObject().put("action", "URI").put("title", "Cameras").put("uri", "/lovelace/cameras"))
+                .put(JSONObject().put("action", "URI").put("title", "Map").put("uri", "/map")))
+        })
+        runCurrent()
+        assertEquals("applied", JSONObject(processor.next(2)!!).getString("outcome"))
+        assertEquals(listOf("/lovelace/cameras", "/map"), seen!!.actions.map { it.uri })
+        processor.close()
+    }
+
     @Test fun `a card tap travels as one notification_callback frame on this session until it closes`() = runTest {
         var route: ((PanelNotificationCallback) -> Boolean)? = null
         var unbound = 0
