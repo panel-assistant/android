@@ -51,7 +51,7 @@ class DirectAppCommandsTest {
     }
 
     @Test(timeout = 15_000)
-    fun exitedCatWithHeldPipeReturnsAndPreventsOverlapUntilDrainFinishes() {
+    fun exitedCommandWithHeldPipeReturnsAndPreventsOverlapUntilDrainFinishes() {
         val reading = CountDownLatch(1)
         val release = CountDownLatch(1)
         val held = ExitedProcess(input = object : InputStream() {
@@ -67,14 +67,14 @@ class DirectAppCommandsTest {
         }, readTimeoutMs = 1_000L)
         val executor = Executors.newSingleThreadExecutor()
         try {
-            val first = executor.submit<String?> { commands.tcpInventory("/proc/net/tcp") }
+            val first = executor.submit<String?> { commands.getprop("-Z", SERVICE_ADB_TCP_PORT_PROPERTY) }
             assertTrue(reading.await(5, TimeUnit.SECONDS))
             assertNull(first.get(3, TimeUnit.SECONDS))
             assertTrue(held.destroyed.await(1, TimeUnit.SECONDS))
-            assertNull(commands.tcpInventory("/proc/net/tcp6"))
+            assertNull(commands.getprop("-Z", PERSIST_ADB_TCP_PORT_PROPERTY))
             assertEquals(1, starts.get())
             release.countDown()
-            assertEquals("healthy", commands.tcpInventory("/proc/net/tcp6"))
+            assertEquals("healthy", commands.getprop("-Z", PERSIST_ADB_TCP_PORT_PROPERTY))
         } finally {
             release.countDown()
             executor.shutdownNow()
@@ -93,15 +93,12 @@ class DirectAppCommandsTest {
         assertEquals(listOf("/system/bin/getprop", "-Z", SERVICE_ADB_TCP_PORT_PROPERTY), argv.last())
         output += "x"
         assertNull(commands.getprop(SERVICE_ADB_TCP_PORT_PROPERTY))
-        output = "x".repeat(64 * 1024)
-        assertEquals(output, commands.tcpInventory("/proc/net/tcp"))
-        assertEquals(listOf("/system/bin/cat", "/proc/net/tcp"), argv.last())
-        output += "x"
-        assertNull(commands.tcpInventory("/proc/net/tcp"))
+        val table = "x".repeat(MAX_TCP_INVENTORY_BYTES)
+        assertEquals(table, readBoundedText(ByteArrayInputStream(table.toByteArray()), MAX_TCP_INVENTORY_BYTES))
+        assertNull(readBoundedText(ByteArrayInputStream((table + "x").toByteArray()), MAX_TCP_INVENTORY_BYTES))
         output = " Physical density: 160\n"
         exit = 1
         assertNull(commands.getprop(SERVICE_ADB_TCP_PORT_PROPERTY))
-        assertNull(commands.tcpInventory("/proc/net/tcp6"))
         assertEquals(output.trim(), commands.windowDensity(null))
         assertEquals(listOf("cmd", "window", "density"), argv.last())
         assertEquals(output.trim(), commands.windowDensity("reset"))
