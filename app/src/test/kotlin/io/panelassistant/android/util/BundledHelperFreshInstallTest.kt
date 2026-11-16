@@ -289,6 +289,48 @@ class BundledHelperFreshInstallTest {
             seclabel u:r:su:s0
     """.trimIndent() + "\n"
 
+    @Test fun `once the helper runs, init stops retrying the provisioner's registration it cannot exec`() {
+        // init forks for this rc every 5 s for the whole boot, and every exec of it is refused.
+        listOf(true, false).forEach { provisioned ->
+            withFreshFiles { fixture ->
+                if (provisioned) provisionedLayout(fixture.root, journals = false)
+                val calls = File(fixture.root, "stop-calls")
+                writeExecutable(
+                    File(fixture.root, "system/bin/stop").apply { parentFile!!.mkdirs() },
+                    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '${calls.absolutePath}'\n",
+                    755,
+                )
+                assertEquals("provisioned=$provisioned", 0, runTakeoverCommand(bundledFreshHelperInstallCommand(
+                    sha256(fixture.stage), stagedBuild, filesystemRoot = fixture.root.absolutePath, polls = 1,
+                )))
+                assertEquals(fixture.candidateBytes, fixture.live.readText())
+                if (provisioned) {
+                    assertTrue("init's retried service is stopped", calls.exists())
+                    assertEquals("hapaneld_helper\n", calls.readText())
+                } else {
+                    assertFalse("no rc, so no init service to stop", calls.exists())
+                }
+            }
+        }
+    }
+
+    @Test fun `a helper that cannot prove itself leaves init's service alone`() {
+        withFreshFiles { fixture ->
+            provisionedLayout(fixture.root, journals = false)
+            val calls = File(fixture.root, "stop-calls")
+            writeExecutable(
+                File(fixture.root, "system/bin/stop"),
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '${calls.absolutePath}'\n",
+                755,
+            )
+            val wrongBuild = "0".repeat(64)
+            assertEquals(1, runTakeoverCommand(bundledFreshHelperInstallCommand(
+                sha256(fixture.stage), wrongBuild, filesystemRoot = fixture.root.absolutePath, polls = 1,
+            )))
+            assertFalse(calls.exists())
+        }
+    }
+
     /** The deleted provisioner's leftovers as found on the panels; returns each file with its bytes. */
     private fun provisionedLayout(root: File, journals: Boolean = true): Map<File, String> {
         val registration = File(root, "system/etc/init/hapaneld-helper.rc").apply { parentFile!!.mkdirs() }
