@@ -161,7 +161,7 @@
     card.setAttribute('data-card', host);
     card.setAttribute('data-form', compact ? 'compact' : 'card');
     shadow.getElementById('notification-pill').textContent = prominence === 'critical' ? label('critical', 'Critical')
-      : prominence === 'time-sensitive' ? label('time_sensitive', 'Time-sensitive') : label('notice', 'Notification');
+      : prominence === 'time-sensitive' ? label('time_sensitive', 'Time-sensitive') : label('reminder', 'Notification');
   }
   function backdropDark() {
     var themes = root && root.hass && root.hass.themes;

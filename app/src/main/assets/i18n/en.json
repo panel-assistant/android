@@ -11312,18 +11312,6 @@
       "softMaxChars": 48,
       "hardMaxChars": 96
     },
-    "dashboard.notification.notice": {
-      "text": "Notification",
-      "sourceHash": "7d31b83313991d4c969b95ff28385ff891514dbe7a93c93c5db8145ad031420f",
-      "surface": "dashboard",
-      "context": "The word in the small label heading an ordinary notification card on the panel's dashboard, beside a coloured dot.",
-      "risk": "ordinary",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 24,
-      "hardMaxChars": 48
-    },
     "dashboard.notification.reminder": {
       "text": "Notification",
       "sourceHash": "7d31b83313991d4c969b95ff28385ff891514dbe7a93c93c5db8145ad031420f",

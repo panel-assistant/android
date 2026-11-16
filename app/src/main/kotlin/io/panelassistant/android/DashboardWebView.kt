@@ -150,7 +150,7 @@ internal fun createDashboardWebView(
             )
             val mark = resources.assets.open("icon.svg").bufferedReader().use { it.readText() }
             val labels = org.json.JSONObject().apply {
-                listOf("reminder", "close", "dismiss", "view", "notice", "time_sensitive", "critical").forEach {
+                listOf("reminder", "close", "dismiss", "view", "time_sensitive", "critical").forEach {
                     put(it, strings.get("dashboard.notification.$it"))
                 }
             }
