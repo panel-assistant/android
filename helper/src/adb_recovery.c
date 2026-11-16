@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "adb_recovery.h"
 #include "identity.h"
+#include "props.h"
 #include "version.h"
 #include <errno.h>
 #include <dirent.h>
@@ -37,14 +38,11 @@
 #ifndef ADB_RECOVERY_LEASE_MS
 #define ADB_RECOVERY_LEASE_MS 300000
 #endif
-#ifndef ADB_RECOVERY_SHELL
-#define ADB_RECOVERY_SHELL "/system/bin/sh"
-#endif
 #ifndef ADB_RECOVERY_SETPROP
 #define ADB_RECOVERY_SETPROP "/system/bin/setprop"
 #endif
-#ifndef ADB_RECOVERY_GETPROP
-#define ADB_RECOVERY_GETPROP "/system/bin/getprop"
+#ifndef ADB_RECOVERY_SHELL
+#define ADB_RECOVERY_SHELL "/system/bin/sh"
 #endif
 #define OUTPUT_LIMIT 32768
 #define COMMAND_LIMIT 65536
@@ -231,13 +229,12 @@ static int capture(const char *path, char *const argv[], unsigned timeout, unsig
     if (executing_slot >= 0) atomic_store(&lease->groups[executing_slot], 0);
     return !*timed_out && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
+/* Reads come from the property area in process: a memory read that waits on init only while init
+ * writes that same property, so it holds the actuator no longer than the old getprop child did. */
 static int property(const char *name, char *out, size_t capacity) {
-    char *const argv[] = { (char *)ADB_RECOVERY_GETPROP, (char *)name, NULL };
-    size_t used; int timeout, truncated;
-    int rc = capture(ADB_RECOVERY_GETPROP, argv, 2000, (unsigned char *)out, capacity - 1, &used, &timeout, &truncated);
-    if (rc || timeout || truncated) return -1;
-    out[used] = 0; out[strcspn(out, "\r\n")] = 0; return 0;
+    return props_get(name, out, capacity);
 }
+/* Writes stay a setprop child the 2 s capture can kill, so a stalled init never holds the actuator. */
 static int set_property(const char *name, const char *value) {
     char *const argv[] = { (char *)ADB_RECOVERY_SETPROP, (char *)name, (char *)value, NULL };
     unsigned char ignored[128]; size_t used; int timeout, truncated;
@@ -334,6 +331,13 @@ static int set_network(int on) {
         char state[32];
         if (!property("init.svc.adbd", state, sizeof state) && !strcmp(state, "running") &&
             tcp_listener(1) == 1) return 0;
+    } else {
+        /* Every BEAT closes again: when adbd is already stopped with its runtime port off and no
+         * listener, the writes would change nothing, so none is made. */
+        char state[32], port[32];
+        if (!property("init.svc.adbd", state, sizeof state) && !strcmp(state, "stopped") &&
+            !property("service.adb.tcp.port", port, sizeof port) && !strcmp(port, "-1") &&
+            tcp_listener(0) == 0) return 0;
     }
     if ((on && set_property("service.adb.listen_addrs", "")) ||
         set_property("service.adb.tcp.port", on ? "5555" : "-1") ||

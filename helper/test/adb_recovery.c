@@ -13,6 +13,7 @@
 #include <errno.h>
 #include <stdarg.h>
 #include <sys/file.h>
+#include <time.h>
 static const char *fixture_path(const char *name) {
     static char paths[4][512]; static unsigned next;
     char *path = paths[next++ % 4];
@@ -107,6 +108,46 @@ int __android_log_write(int priority, const char *tag, const char *text) {
     if (fd < 0 || length < 0 || (size_t)length >= sizeof line || write(fd, line, (size_t)length) != length) abort();
     close(fd); return 1;
 }
+/* init's side of properties: reads in process, as the helper reads the property area; writes from
+ * the setprop child the helper starts (main below), which the 2 s capture can kill. */
+static void fixture_put(const char *name, const char *value) {
+    FILE *f = fopen(fixture_path(name), "w"); if (!f) abort(); fputs(value, f); fclose(f);
+}
+int fixture_props_get(const char *name, char *out, size_t capacity) {
+    char text[1024] = ""; FILE *f = fopen(fixture_path(name), "r");
+    if (f) { if (!fgets(text, sizeof text, f)) text[0] = 0; fclose(f); }
+    text[strcspn(text, "\r\n")] = 0;
+    if (strlen(text) >= capacity) return -1;
+    memcpy(out, text, strlen(text) + 1);
+    return 0;
+}
+int fixture_props_set(const char *name, const char *value) {
+    FILE *log = fopen(fixture_path("props.writes"), "a");
+    if (!log || fprintf(log, "%s=%s\n", name, value) < 0 || fclose(log)) abort();
+    if (!strcmp(name, "ctl.stop")) {
+        fixture_put("init.svc.adbd", "stopped"); fixture_put("tcp", "");
+        DIR *members = opendir(getenv("HAPANELD_ADB_FIXTURE")); struct dirent *entry;
+        while (members && (entry = readdir(members))) {
+            long pid = 0; char extra, kind[16] = "";
+            if (sscanf(entry->d_name, "custody-%ld%c", &pid, &extra) != 1 || pid <= 1) continue;
+            FILE *f = fopen(fixture_path(entry->d_name), "r");
+            if (f) { if (!fgets(kind, sizeof kind, f)) kind[0] = 0; fclose(f); }
+            if (!strcmp(kind, "service")) (void)kill((pid_t)pid, SIGKILL);
+        }
+        if (members) closedir(members);
+    } else if (!strcmp(name, "ctl.restart")) {
+        int calls = open(fixture_path("restart.calls"), O_WRONLY | O_CREAT | O_APPEND, 0600);
+        if (calls < 0 || write(calls, "restart\n", 8) != 8) abort();
+        close(calls);
+        while (access(fixture_path("pause-restart"), F_OK) == 0) usleep(5000);
+        if (access(fixture_path("no_backup/network-adb-recovery.fence"), F_OK) ||
+            access(fixture_path("no_backup/.remote-debug-security-authority.v1.publish"), F_OK)) fixture_put("unfenced-reopen", "yes");
+        fixture_put("init.svc.adbd", "running");
+        fixture_put("tcp", access(fixture_path("loopback-only"), F_OK) == 0 ? "0: 0100007F:15B3 00000000:0000 0A\n" : "0: 00000000:15B3 00000000:0000 0A\n");
+    } else fixture_put(name, value);
+    return 0;
+}
+#define props_get fixture_props_get
 #define close fixture_close
 #define fstatfs fixture_fstatfs
 #define write fixture_write
@@ -203,6 +244,7 @@ static void prepare(void) {
     unlink(fixture_path("no_backup/network-adb-recovery.fence"));
     unlink(fixture_path("no_backup/.remote-debug-security-authority.v1.publish"));
     unlink(fixture_path("unfenced-reopen"));
+    unlink(fixture_path("getprop-child")); unlink(fixture_path("setprop-child")); unlink(fixture_path("props.writes"));
     put("init.svc.adbd","running");put("persist.adb.tcp.port","");put("service.adb.tcp.port","5555");
     put("tcp","0: 00000000:15B3 00000000:0000 0A\n");put("tcp6","");
     if (mkdir(ADB_RECOVERY_DIRECTORY,0700) && errno != EEXIST) abort();
@@ -240,6 +282,11 @@ static void arm(void) {
     CHECK(!request(command,response,sizeof response)&&!strcmp(response,"OK"),"lease arms before runtime close");
     CHECK(network_is("stopped"),"managed lease closes adbd");
     CHECK(!strcmp(get("persist.adb.tcp.port"),"5555"),"closure preserves positive reboot fallback");
+    CHECK(access(fixture_path("getprop-child"),F_OK)!=0,"the lease reads properties without a getprop child");
+    char writes[4096]=""; FILE *log=fopen(fixture_path("props.writes"),"r");
+    if(log){size_t n=fread(writes,1,sizeof writes-1,log);writes[n]=0;fclose(log);}
+    CHECK(strstr(writes,"persist.adb.tcp.port=5555\n")&&strstr(writes,"service.adb.tcp.port=-1\nctl.stop=adbd\n"),
+          "closure asks init for the boot fallback, the runtime port and the adbd stop, in that order");
 }
 /* Observe lease deadlines, with margins for property subprocesses and host scheduling. */
 static void wait_until(long long deadline) {
@@ -351,6 +398,32 @@ static void reopen_diagnostic_tests(void) {
     CHECK(!strcmp(get("tcp"), "0: 00000000:15B3 00000000:0000 0A\n"), "pending app-removal recovery proves network ADB after the lease deadline");
     usleep(150000);
     CHECK(reopen_log_count() == 0, "app-removal recovery crossing expiry retains its initiating nonlease cause");
+    stop();
+}
+/* The steady state: the app beats every 30 s while network ADB is already closed. A beat then
+ * starts no property child and writes nothing; a beat after something reopened adbd closes it again. */
+static void steady_beat_tests(void) {
+    char command[100], response[160];
+    start(); arm();
+    unlink(fixture_path("getprop-child")); unlink(fixture_path("setprop-child")); unlink(fixture_path("props.writes"));
+    snprintf(command, sizeof command, "BEAT %s\n", fixture_nonce);
+    CHECK(!request(command,response,sizeof response) && !strcmp(response,"OK"), "a beat on a closed network renews the lease");
+    CHECK(access(fixture_path("getprop-child"),F_OK)!=0 && access(fixture_path("setprop-child"),F_OK)!=0,
+          "a beat on an already closed network starts no property child");
+    CHECK(access(fixture_path("props.writes"),F_OK)!=0, "a beat on an already closed network writes no property");
+    CHECK(network_is("stopped"), "a closed network stays closed across beats");
+    /* Something else changed one part of the closed state: the next beat closes it all again. */
+    const char *const cases[3][4] = {
+        { "init.svc.adbd", "running", "", "a beat closes adbd that something else restarted" },
+        { "service.adb.tcp.port", "5555", "", "a beat resets a runtime port something else set" },
+        { "tcp", "0: 00000000:15B3 00000000:0000 0A\n", "", "a beat closes a listener something else opened" },
+    };
+    for (int i = 0; i < 3; i++) {
+        put(cases[i][0], cases[i][1]); unlink(fixture_path("props.writes"));
+        CHECK(!request(command,response,sizeof response) && !strcmp(response,"OK"), "a beat after an outside change renews the lease");
+        CHECK(access(fixture_path("props.writes"),F_OK)==0 && network_is("stopped") &&
+              !strcmp(get("service.adb.tcp.port"),"-1") && !*get("tcp"), cases[i][3]);
+    }
     stop();
 }
 static void heartbeat_tests(void) {
@@ -953,30 +1026,9 @@ int main(int argc,char **argv) {
         return adb_recovery_main();
     }
     int serve = argc == 2 && !strcmp(argv[1], "--serve");
-    if(argc==2 && !serve){fputs(get(argv[1]),stdout);put("getprop.calls","yes");return 0;}
-    if(argc==3){
-        if(!strcmp(argv[1],"ctl.stop")){
-            put("init.svc.adbd","stopped");put("tcp","");
-            DIR *members = opendir(getenv("HAPANELD_ADB_FIXTURE")); struct dirent *entry;
-            while (members && (entry = readdir(members))) {
-                long pid = 0; char extra;
-                if (sscanf(entry->d_name,"custody-%ld%c",&pid,&extra) == 1 && pid > 1 &&
-                    !strcmp(get(entry->d_name),"service")) (void)kill((pid_t)pid,SIGKILL);
-            }
-            if (members) closedir(members);
-        }
-        else if(!strcmp(argv[1],"ctl.restart")){
-            int calls = open(fixture_path("restart.calls"), O_WRONLY | O_CREAT | O_APPEND, 0600);
-            if (calls < 0 || write(calls, "restart\n", 8) != 8) abort();
-            close(calls);
-            while (access(fixture_path("pause-restart"), F_OK) == 0) usleep(5000);
-            if(access(fixture_path("no_backup/network-adb-recovery.fence"),F_OK) || access(fixture_path("no_backup/.remote-debug-security-authority.v1.publish"),F_OK)) put("unfenced-reopen","yes");
-            put("init.svc.adbd","running");
-            put("tcp",access(fixture_path("loopback-only"),F_OK)==0 ? "0: 0100007F:15B3 00000000:0000 0A\n" : "0: 00000000:15B3 00000000:0000 0A\n");
-        }
-        else put(argv[1],argv[2]);
-        return 0;
-    }
+    /* The helper once ran getprop and setprop as children of itself: mark any such child. */
+    if(argc==2 && !serve){put("getprop-child","yes");char value[1024];if(fixture_props_get(argv[1],value,sizeof value))return 1;fputs(value,stdout);return 0;}
+    if(argc==3){put("setprop-child","yes");return fixture_props_set(argv[1],argv[2]) ? 1 : 0;}
     prctl(PR_SET_CHILD_SUBREAPER,1);
     char directory[]="/tmp/adb-recovery-XXXXXX";if(!mkdtemp(directory)||setenv("HAPANELD_ADB_FIXTURE",directory,1))abort();
     if(setenv("ANDROID_ROOT","/poison-root",1)||setenv("ANDROID_DATA","/poison-data",1)||setenv("CLASSPATH","/poison-classpath",1))abort();
@@ -1010,7 +1062,7 @@ int main(int argc,char **argv) {
     }
     retry_refused_incumbent_test(); retry_same_build_owner_test(); retry_custody_lock_test();
     ipc_peer_test(); occupied_main_test(); main_worker_loss_test(); guardian_drain_exec_test(); successor_guardian_test();
-    custody_tests(); heartbeat_tests(); reopen_diagnostic_tests(); absent_data_test(); managed_absent_trigger_test();
+    custody_tests(); steady_beat_tests(); heartbeat_tests(); reopen_diagnostic_tests(); absent_data_test(); managed_absent_trigger_test();
     start();unauthorized_test();combined_frame_test();shell_tests();malformed_request_tests();worker_death_test();stop();start();arm();
     int slow=connect_owner();write_all(slow,"S",1);
     long long slow_deadline = now_ms() + 1200;

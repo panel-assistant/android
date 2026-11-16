@@ -292,14 +292,16 @@ else:
         flags = {'APP_DATA':app, 'APP_USER_DATA':user, 'ADB_RECOVERY_DIRECTORY':live,
                  'ADB_RECOVERY_GETPROP':prop, 'ADB_RECOVERY_SETPROP':prop,
                  'ADB_RECOVERY_TCP':p/'tcp', 'ADB_RECOVERY_TCP6':p/'tcp6',
-                 'ADB_RECOVERY_SOCKET':sock, 'ADB_RECOVERY_SHELL':'/bin/sh',
+                 'ADB_RECOVERY_SOCKET':sock, 'ADB_RECOVERY_SHELL':'/bin/sh', 'PROPS_FIXTURE_DIR':p,
                  'RECOVERY_REPLACEMENT_TEST_ROOT':p}
         sources = subprocess.check_output(['make','--no-print-directory','-s','print-core'],cwd=ROOT,text=True,
                                           env={k: v for k, v in os.environ.items() if k not in ('MAKEFLAGS', 'MFLAGS', 'MAKELEVEL')}).split()
+        # Properties are read and written in process; this run's directory stands in for init.
+        sources = ['test/props_fixture.c' if s == 'src/props.c' else s for s in sources]
         # Only these read the per-run defines below. When the Makefile has compiled every other
         # source once (RECOVERY_REPLACEMENT_OBJECTS), each run links those objects into its own
         # binaries: a fresh inode per run, so concurrent runs never match each other's processes.
-        per_run = ('src/adb_recovery.c', 'src/identity.c', 'src/version.c')
+        per_run = ('src/adb_recovery.c', 'src/identity.c', 'src/version.c', 'test/props_fixture.c')
         objects = os.environ.get('RECOVERY_REPLACEMENT_OBJECTS')
         if objects:
             assert ROOT == FIXTURE_ROOT, 'prebuilt objects come from the fixture tree only'
