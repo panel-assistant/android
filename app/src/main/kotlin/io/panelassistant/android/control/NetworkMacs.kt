@@ -10,17 +10,24 @@ import java.io.File
  * Read from sysfs on every status, because an interface can appear after start-up. Only Wi-Fi and
  * Ethernet interfaces count, and a randomised, placeholder (`02:00:00:00:00:00`) or multicast address
  * is left out: it names no hardware another integration could share. A panel whose Android denies the
- * read sends none.
+ * read sends none, and is not asked again in this process: SELinux policy does not change while the
+ * app runs, and each refused listing writes two audit records to the panel's system log (eight a
+ * minute on a Meta Portal).
  */
 internal class NetworkMacs(private val netRoot: File) {
-    fun read(): List<String> =
-        (netRoot.listFiles() ?: emptyArray())
+    @Volatile private var unlistable = false
+
+    fun read(): List<String> {
+        if (unlistable) return emptyList()
+        val interfaces = netRoot.listFiles() ?: run { unlistable = true; return emptyList() }
+        return interfaces
             .filter { iface -> PREFIXES.any { iface.name.startsWith(it) } }
             .mapNotNull { iface -> runCatching { File(iface, "address").readText() }.getOrNull() }
             .mapNotNull(::hardwareAddress)
             .distinct()
             .sorted()
             .take(MAX_ADDRESSES)
+    }
 
     companion object {
         private val PREFIXES = listOf("wlan", "eth", "en")
