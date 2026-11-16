@@ -931,9 +931,9 @@ details.disclosure.disclosure-spaced{margin:18px 0}
 /* Label and value rows in a card: the value is quiet and may carry the full identifier in its title. */
 .fact-rows>.frow{padding:6px 0}
 .fact-rows>.note{margin:8px 0 2px}
-/* A group of related buttons: equal columns, so a wrapped group stays regular; one per line on a phone. */
-.frow.frow-buttons .fctl{display:grid;align-items:stretch;grid-template-columns:repeat(auto-fill,minmax(min(12rem,100%),1fr));gap:8px;width:100%;max-width:none;margin-left:0}
-.frow.frow-buttons .fctl>.pbtn{white-space:normal;text-align:center}
+/* A group of related buttons: each as wide as its own label, wrapping from the left. */
+.frow.frow-buttons .fctl{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:8px;width:100%;max-width:none;margin-left:0}
+.frow.frow-buttons .fctl>.pbtn{flex:0 1 auto;white-space:normal;text-align:center}
 /* A line of facts: each fact stays whole and carries its separator in front; the separator of the first fact
    on any line falls in the clipped margin, so no line starts or ends with one. */
 .fact-line{display:block;overflow:hidden}
