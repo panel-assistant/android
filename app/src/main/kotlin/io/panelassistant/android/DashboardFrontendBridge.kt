@@ -62,6 +62,7 @@ internal class DashboardFrontendBridge(
         fun onConnectionStatus(event: ExternalBusProtocol.ConnectionEvent, generation: Long, session: ExternalBusController.Session)
         fun onThemeUpdate(generation: Long, session: ExternalBusController.Session)
         fun onAuthRejected(generation: Long)
+        fun onNotificationActions(bounds: Pair<Double, Double>?) {}
         fun openConfigScreen()
     }
 
@@ -361,6 +362,9 @@ internal class DashboardFrontendBridge(
                     }
                 }
             }
+            is HaPaneldV2Protocol.Incoming.NotificationActions -> {
+                if (config.notificationsEnabled && notificationAttachment != null) host.onNotificationActions(incoming.bounds)
+            }
             is HaPaneldV2Protocol.Incoming.NotificationCallback -> {
                 // Only the document that owns the renderer, signed in as the session's account, is heard.
                 if (!config.notificationsEnabled) return
@@ -397,6 +401,7 @@ internal class DashboardFrontendBridge(
     }
 
     private fun retireNotifications() {
+        host.onNotificationActions(null)
         notificationAdmission.revokeAll()
         PanelNotificationRuntime.detach(notificationAttachment)
         notificationAttachment = null

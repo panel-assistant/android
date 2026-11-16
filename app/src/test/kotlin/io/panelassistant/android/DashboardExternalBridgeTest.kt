@@ -489,6 +489,16 @@ class HaPaneldV2ProtocolTest {
         }
     }
 
+    @Test fun `notification action geometry accepts ordered viewport bounds or explicit release only`() {
+        fun parse(value: String) = HaPaneldV2Protocol.parse("""{"type":"notificationActions","payload":{"bounds":$value}}""")
+        assertEquals(HaPaneldV2Protocol.Incoming.NotificationActions(null), parse("null"))
+        assertEquals(HaPaneldV2Protocol.Incoming.NotificationActions(0.5 to 1.0), parse("""{"top":0.5,"bottom":1}"""))
+        for (value in listOf("""{"top":-0.01,"bottom":1}""", """{"top":0.8,"bottom":0.5}""", """{"top":0.5,"bottom":1.01}""",
+            """{"top":"0.5","bottom":1}""", "true", "{}", "[]"))
+            assertTrue(value, parse(value) is HaPaneldV2Protocol.Incoming.Malformed)
+        assertTrue(HaPaneldV2Protocol.parse("""{"type":"notificationActions","payload":{}}""") is HaPaneldV2Protocol.Incoming.Malformed)
+    }
+
     @Test fun `notification readiness requires typed supported renderer version`() {
         for (ready in listOf(true, false)) {
             assertEquals(HaPaneldV2Protocol.Incoming.NotificationRendererReady(ready),

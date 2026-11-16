@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="compact_notice" type="id" />
+    <item name="notification_action_top" type="id" />
+</resources>

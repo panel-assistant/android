@@ -24,6 +24,23 @@
       window.haPaneldV2.postMessage(JSON.stringify({type: 'notificationRendererReady', payload: {ready: value, version: 2}}));
     }
   }
+  // Native bottom notices leave the held card's action band clear. Report a viewport fraction:
+  // CSS pixels and the WebView's physical pixels need not have the same density.
+  var actionObserver = null, reportedActionBounds = null;
+  function reportActions() {
+    var row = shadow && shadow.querySelector('.actions');
+    var bounds = null;
+    if (attached() && presentation && presentation.hold && row && window.innerHeight > 0) {
+      var rect = row.getBoundingClientRect();
+      bounds = {top: Math.max(0, Math.min(1, rect.top / window.innerHeight)), bottom: Math.max(0, Math.min(1, rect.bottom / window.innerHeight))};
+    }
+    var serialized = JSON.stringify(bounds);
+    if (serialized === reportedActionBounds) return;
+    reportedActionBounds = serialized;
+    if (window.haPaneldV2 && typeof window.haPaneldV2.postMessage === 'function') {
+      window.haPaneldV2.postMessage(JSON.stringify({type: 'notificationActions', payload: {bounds: bounds}}));
+    }
+  }
   function dropImage(owner) {
     if (!owner || !owner.image) return;
     var image = owner.image;
@@ -42,6 +59,7 @@
     collapseTimer = null;
     dropImage(presentation);
     presentation = null;
+    reportActions();
     if (shadow) {
       var img = shadow.getElementById('notification-image');
       img.hidden = true; img.removeAttribute('src');
@@ -87,6 +105,7 @@
       button.disabled = presentation.dismissing || presentation.hold.busy;
     });
     card.hidden = false;
+    reportActions();
   }
   function paintActions(hold) {
     var row = shadow.getElementById('notification-buttons');
@@ -389,6 +408,8 @@
   function disconnected() { report(false); clearTransient(); records = Object.create(null); snapshotReceived = false; }
   function unmount() {
     generation++; report(false); clearTransient(); releaseAll();
+    if (actionObserver) actionObserver.disconnect();
+    actionObserver = null;
     if (rootObserver) rootObserver.disconnect();
     rootObserver = null;
     if (connection) connection.removeEventListener('disconnected', disconnected);
@@ -431,6 +452,9 @@
     });
     surface.addEventListener('keydown', function (event) { if (event.key === 'Escape') { event.preventDefault(); collapse(); } });
     root.shadowRoot.appendChild(surface);
+    actionObserver = new ResizeObserver(reportActions);
+    actionObserver.observe(shadow.getElementById('notification-arrival'));
+    actionObserver.observe(shadow.querySelector('.actions'));
     rootObserver = new MutationObserver(function () { if (!attached()) { unmount(); waitForMount(); } });
     rootObserver.observe(root.shadowRoot, {childList: true});
     connection.addEventListener('disconnected', disconnected);
@@ -462,12 +486,14 @@
     if (bodyObserver) bodyObserver.disconnect();
     bodyObserver = null; unmount(); seen.clear();
     document.removeEventListener('DOMContentLoaded', start);
+    window.removeEventListener('resize', reportActions);
   }
   window.__panelNotifications = {show: show, teardown: teardown};
   function start() {
     if (stopped) return;
     bodyObserver = new MutationObserver(function () { if (!attached() && !stopped) waitForMount(); });
     bodyObserver.observe(document.body, {childList: true});
+    window.addEventListener('resize', reportActions);
     waitForMount();
   }
   if (document.documentElement && document.body) start();

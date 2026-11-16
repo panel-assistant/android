@@ -16,6 +16,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -641,6 +642,49 @@ internal class CompactNotice(
         visibility = View.GONE
     }
 
+    init {
+        view.setTag(R.id.compact_notice, this)
+        view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            clearActions(view.rootView?.getTag(R.id.notification_action_top) as? IntRange)
+        }
+    }
+
+    private var restingBottomMargin: Int? = null
+    // The platform geometry read is kept together; plain-JVM owner tests replace only this framework leaf.
+    private val bottomBounds: () -> Pair<Int, Int>? = {
+        (view.parent as? View)?.let { parent ->
+            val position = IntArray(2)
+            parent.getLocationOnScreen(position)
+            position[1] + parent.height to view.height
+        }
+    }
+
+    private fun clearActions(band: IntRange?) {
+        val params = view.layoutParams as? FrameLayout.LayoutParams ?: return
+        if (params.gravity and Gravity.VERTICAL_GRAVITY_MASK != Gravity.BOTTOM) return
+        val (parentBottom, height) = bottomBounds() ?: return
+        val margin = restingBottomMargin ?: params.bottomMargin.also { restingBottomMargin = it }
+        val restingBottom = parentBottom - margin
+        val overlaps = band != null && restingBottom > band.first && restingBottom - height < band.last
+        val bottom = if (overlaps) maxOf(margin, parentBottom - band!!.first + margin) else margin
+        if (params.bottomMargin != bottom) {
+            params.bottomMargin = bottom
+            view.layoutParams = params
+        }
+    }
+
+    companion object {
+        /** Keep native notices above a held card's buttons, retaining each notice's own corner and gap. */
+        fun clearBottomActions(decor: View, band: IntRange?) {
+            decor.setTag(R.id.notification_action_top, band)
+            fun place(view: View) {
+                (view.getTag(R.id.compact_notice) as? CompactNotice)?.clearActions(band)
+                if (view is ViewGroup) for (index in 0 until view.childCount) place(view.getChildAt(index))
+            }
+            place(decor)
+        }
+    }
+
     /** Show [title] and [detail] (blank hides the detail). */
     fun show(title: CharSequence, detail: CharSequence = "") {
         this.title.text = title
@@ -654,6 +698,7 @@ internal class CompactNotice(
         mark.requestLayout()
         view.contentDescription = if (detail.isBlank()) title else "$title. $detail"
         view.visibility = View.VISIBLE
+        clearActions(view.rootView?.getTag(R.id.notification_action_top) as? IntRange)
     }
 
     fun hide() {

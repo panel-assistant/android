@@ -57,6 +57,34 @@ const click = (p, label) => p.evaluate((label) => {
 const taps = (p) => p.evaluate(() => window.bridged.filter((m) => m.type === 'notificationCallback').map((m) => m.payload));
 
 for (const engine of Object.keys(engines)) {
+  test(`${engine}: native notices receive the held action band's geometry and release it with the card`, async (t) => {
+    const browser = await launch(engine); t.after(() => browser.close());
+    const p = await page(browser);
+    const reported = () => p.evaluate(() => window.bridged.filter((m) => m.type === 'notificationActions').at(-1)?.payload.bounds);
+    const actionTop = () => p.evaluate(() => {
+      const s = document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot;
+      return s.querySelector('.actions').getBoundingClientRect().top / innerHeight;
+    });
+    await add(p, 'held', 'A message '.repeat(80));
+    await show(p, { id: 'held', actions: GARAGE });
+    await p.waitForFunction(() => window.bridged.some((m) => m.type === 'notificationActions' && m.payload.bounds !== null), null, { timeout: 2000 });
+    assert.ok(Math.abs((await reported()).top - await actionTop()) < 0.001);
+    assert.ok((await reported()).top < 0.95, 'the action band has a real clearance');
+    await p.setViewportSize({ width: 800, height: 480 });
+    await p.clock.runFor(200);
+    await p.waitForFunction(() => {
+      const s = document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot;
+      return Math.abs(window.bridged.filter((m) => m.type === 'notificationActions').at(-1).payload.bounds.top - s.querySelector('.actions').getBoundingClientRect().top / innerHeight) < 0.001;
+    });
+    await click(p, 'Close it');
+    assert.equal((await taps(p))[0].action, 'CLOSE_GARAGE');
+    await remove(p, 'held');
+    assert.equal(await reported(), null, 'native notices return to their normal bottom positions');
+    await add(p, 'again'); await show(p, { id: 'again', actions: GARAGE });
+    await p.evaluate(() => window.__panelNotifications.teardown());
+    assert.equal(await reported(), null, 'document teardown releases native placement');
+  });
+
   test(`${engine}: a card with actions is held past every arrival timer until a tap, and the tap reaches the bridge once`, async (t) => {
     const browser = await launch(engine); t.after(() => browser.close());
     const p = await page(browser);

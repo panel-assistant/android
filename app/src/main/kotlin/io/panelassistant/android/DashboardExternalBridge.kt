@@ -344,6 +344,7 @@ internal object HaPaneldV2Protocol {
 
     sealed interface Incoming {
         data class NotificationRendererReady(val ready: Boolean) : Incoming
+        data class NotificationActions(val bounds: Pair<Double, Double>?) : Incoming
         /** A tap on a held notification card; [uri] is a same-HA path the card opens. */
         data class NotificationCallback(val callback: PanelNotificationCallback, val uri: String?) : Incoming
         data object EntityFilterSubscriptionModified : Incoming
@@ -368,6 +369,20 @@ internal object HaPaneldV2Protocol {
                 val ready = payload?.opt("ready") as? Boolean
                 if (ready == null || payload.opt("version") != 2) Incoming.Malformed("invalid-notification-readiness")
                 else Incoming.NotificationRendererReady(ready)
+            }
+            "notificationActions" -> {
+                val payload = envelope.optJSONObject("payload")
+                val raw = payload?.opt("bounds")
+                val bounds = raw as? JSONObject
+                val top = bounds?.opt("top") as? Number
+                val bottom = bounds?.opt("bottom") as? Number
+                when {
+                    raw === JSONObject.NULL -> Incoming.NotificationActions(null)
+                    top != null && bottom != null && top.toDouble().isFinite() && bottom.toDouble().isFinite() &&
+                        top.toDouble() in 0.0..1.0 && bottom.toDouble() in top.toDouble()..1.0 ->
+                        Incoming.NotificationActions(top.toDouble() to bottom.toDouble())
+                    else -> Incoming.Malformed("invalid-notification-actions")
+                }
             }
             "notificationCallback" -> notificationCallback(envelope.optJSONObject("payload"))
                 ?: Incoming.Malformed("invalid-notification-callback")

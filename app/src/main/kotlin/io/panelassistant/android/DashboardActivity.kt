@@ -158,6 +158,14 @@ class DashboardActivity : AppCompatActivity() {
         override fun onThemeUpdate(generation: Long, session: ExternalBusController.Session) =
             captureDashboardTheme(generation, session)
         override fun onAuthRejected(generation: Long) = this@DashboardActivity.onAuthRejected(generation)
+        override fun onNotificationActions(bounds: Pair<Double, Double>?) {
+            val view = web
+            val position = IntArray(2)
+            view?.getLocationOnScreen(position)
+            val band = if (bounds != null && view != null)
+                (position[1] + (bounds.first * view.height).toInt())..(position[1] + (bounds.second * view.height).toInt()) else null
+            CompactNotice.clearBottomActions(window.decorView, band)
+        }
         override fun openConfigScreen() {
             startActivity(Intent(this@DashboardActivity, ConfigActivity::class.java).putExtra("path", "/configure"))
         }
