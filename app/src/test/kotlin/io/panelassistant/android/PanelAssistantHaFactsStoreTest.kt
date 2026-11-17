@@ -33,7 +33,7 @@ class PanelAssistantHaFactsStoreTest {
         PanelAssistantHaFactsStore.addListener(listener)
         try {
             assertTrue(PanelAssistantHaFactsStore.replace(config, route, JSONObject()
-                .put("device_id", "dev1").put("area", area("kitchen")).put("site", site).put("pipelines", pipelines)))
+                .put("device_id", "dev1").put("area", area("kitchen")).put("site", site).put("pipelines", pipelines), "s1"))
         } finally {
             PanelAssistantHaFactsStore.removeListener(listener)
         }
@@ -51,13 +51,13 @@ class PanelAssistantHaFactsStoreTest {
     @Test fun `a push changes only the sections it states, and only after a hello`() {
         val (config, route) = bound()
         assertEquals("nothing to merge onto before a hello", emptySet<String>(),
-            PanelAssistantHaFactsStore.merge(config, JSONObject().put("site", site)))
+            PanelAssistantHaFactsStore.merge(config, JSONObject().put("site", site), "s1") { true })
         assertNull(PanelAssistantHaFactsStore.read(config))
 
-        PanelAssistantHaFactsStore.replace(config, route, JSONObject().put("device_id", "dev1").put("area", area("kitchen")))
-        assertEquals(setOf("site"), PanelAssistantHaFactsStore.merge(config, JSONObject().put("site", site)))
+        PanelAssistantHaFactsStore.replace(config, route, JSONObject().put("device_id", "dev1").put("area", area("kitchen")), "s1")
+        assertEquals(setOf("site"), PanelAssistantHaFactsStore.merge(config, JSONObject().put("site", site), "s1") { true })
         // A malformed section is ignored and the stored one kept.
-        assertEquals(emptySet<String>(), PanelAssistantHaFactsStore.merge(config, JSONObject().put("area", JSONObject().put("id", "hall"))))
+        assertEquals(emptySet<String>(), PanelAssistantHaFactsStore.merge(config, JSONObject().put("area", JSONObject().put("id", "hall")), "s1") { true })
 
         val facts = PanelAssistantHaFactsStore.read(config)!!
         assertEquals("dev1", facts.deviceId)
@@ -67,23 +67,23 @@ class PanelAssistantHaFactsStoreTest {
 
     @Test fun `a later hello that leaves a section out forgets it`() {
         val (config, route) = bound()
-        PanelAssistantHaFactsStore.replace(config, route, JSONObject().put("device_id", "dev1").put("pipelines", pipelines))
+        PanelAssistantHaFactsStore.replace(config, route, JSONObject().put("device_id", "dev1").put("pipelines", pipelines), "s1")
 
-        PanelAssistantHaFactsStore.replace(config, route, JSONObject().put("device_id", "dev1"))
+        PanelAssistantHaFactsStore.replace(config, route, JSONObject().put("device_id", "dev1"), "s1")
 
         assertNull(PanelAssistantHaFactsStore.read(config)!!.pipelines)
     }
 
     @Test fun `another account never reads the facts stated for the last one`() {
         val (config, route) = bound()
-        PanelAssistantHaFactsStore.replace(config, route, JSONObject().put("device_id", "dev1").put("area", area("kitchen")))
+        PanelAssistantHaFactsStore.replace(config, route, JSONObject().put("device_id", "dev1").put("area", area("kitchen")), "s1")
 
         config.setHaRefreshToken("another-account")
 
         assertEquals("a credential change forgets them", "", config.panelAssistantHaFactsRecord())
         assertNull(PanelAssistantHaFactsStore.read(config))
-        assertEquals(emptySet<String>(), PanelAssistantHaFactsStore.merge(config, JSONObject().put("device_id", "dev2")))
-        assertFalse("a hello learned for the earlier account stores nothing", PanelAssistantHaFactsStore.replace(config, route, JSONObject().put("device_id", "dev3")))
+        assertEquals(emptySet<String>(), PanelAssistantHaFactsStore.merge(config, JSONObject().put("device_id", "dev2"), "s1") { true })
+        assertFalse("a hello learned for the earlier account stores nothing", PanelAssistantHaFactsStore.replace(config, route, JSONObject().put("device_id", "dev3"), "s1"))
     }
 
     @Test fun `facts stored for another account are never read`() {

@@ -16,12 +16,12 @@ internal class HaDeviceLinkFromPanelAssistantTest : PanelRuntimeRig() {
         HaConnectionRoutes.learn(rig.config, route, HaConnectionAdvertisement("a".repeat(32), "b".repeat(32), emptyList()), "entry")
         assertEquals("http://127.0.0.1:9/ha", rig.config.haLinkUrl)
 
-        PanelAssistantHaFactsStore.replace(rig.config, route, JSONObject().put("device_id", "dev1"))
+        PanelAssistantHaFactsStore.replace(rig.config, route, JSONObject().put("device_id", "dev1"), "s1")
         rig.core.maybeResolveHaLink()
         assertEquals("http://127.0.0.1:9/ha/config/devices/device/dev1", rig.config.haLinkUrl)
 
         // Panel Assistant re-registers the device; its statement replaces the link.
-        PanelAssistantHaFactsStore.merge(rig.config, JSONObject().put("device_id", "dev2"))
+        PanelAssistantHaFactsStore.merge(rig.config, JSONObject().put("device_id", "dev2"), "s1") { true }
         rig.core.maybeResolveHaLink()
         assertEquals("http://127.0.0.1:9/ha/config/devices/device/dev2", rig.config.haLinkUrl)
     }

@@ -162,6 +162,9 @@ internal object PanelAssistantHaFactsStore {
     /** The record this process last stored from a hello or push; a record from before the start is only a cache. */
     @Volatile private var statedRecord: String? = null
 
+    /** The session whose hello stored the current set; only a push on that session may change it. Never persisted. */
+    @Volatile private var statedSession: String? = null
+
     /**
      * Whether the stored facts were stated since the app started, so a write to Home Assistant may act on them.
      * Facts kept from before serve reads only: Home Assistant may have changed while the panel was off.
@@ -183,11 +186,12 @@ internal object PanelAssistantHaFactsStore {
      * A bound hello states the whole set: a section it leaves out is forgotten. Listeners hear every section it
      * stated, changed or not, so a rule that could not act before (a write-back while offline) runs again.
      */
-    fun replace(config: Config, route: HaConnectionRoute, ha: JSONObject?): Boolean {
+    fun replace(config: Config, route: HaConnectionRoute, ha: JSONObject?, session: String): Boolean {
         val sections = PanelAssistantHaFactsProtocol.sections(ha)
         val committed = config.synchronizedTransaction {
             // The account, not the route: a first binding moves the route's epoch as it learns it.
             if (route.owner != config.haAuthSnapshot().stableOwner()) return@synchronizedTransaction false
+            statedSession = session
             config.commitPanelAssistantHaFacts(record(config, sections))
         }
         if (committed) notify(sections.keys)
@@ -195,13 +199,15 @@ internal object PanelAssistantHaFactsStore {
     }
 
     /**
-     * A push states only the sections that changed; the others are kept. Only onto the set a hello stored for the
-     * current account, the one the pushing session belongs to. Returns the sections it stored.
+     * A push states only the sections that changed; the others are kept. Only onto the set the hello of [session]
+     * stored, and only while [admit] holds at the commit: a push from an ended or replaced session, however long it
+     * waited, changes nothing. Returns the sections it stored.
      */
-    fun merge(config: Config, ha: JSONObject?): Set<String> {
+    fun merge(config: Config, ha: JSONObject?, session: String, admit: () -> Boolean): Set<String> {
         val update = PanelAssistantHaFactsProtocol.sections(ha)
         if (update.isEmpty()) return emptySet()
         val committed = config.synchronizedTransaction {
+            if (statedSession != session || !admit()) return@synchronizedTransaction false
             val owner = HaConnectionRoutes.ownerKey(config)
             val previous = runCatching { JSONObject(config.panelAssistantHaFactsRecord()) }.getOrNull()
                 ?.takeIf { it.optString("owner") == owner }?.optJSONObject("ha")
@@ -218,12 +224,12 @@ internal object PanelAssistantHaFactsStore {
      * A push on the session: `ha_area.refresh` stores only its Area, `ha_facts.update` whatever it states. A refresh
      * from an older Panel Assistant carries no Area, and the panel has nothing to read it from.
      */
-    fun mergePush(config: Config, op: String, args: JSONObject): Set<String> {
+    fun mergePush(config: Config, op: String, args: JSONObject, session: String, admit: () -> Boolean): Set<String> {
         val stated = args.optJSONObject("ha") ?: return emptySet()
         val ha = if (op == PanelAssistantTransportProtocol.MANAGE_HA_AREA_REFRESH) {
             JSONObject().put(PanelAssistantHaFactsProtocol.AREA, stated.opt(PanelAssistantHaFactsProtocol.AREA) ?: JSONObject.NULL)
         } else stated
-        return merge(config, ha)
+        return merge(config, ha, session, admit)
     }
 
     private fun record(config: Config, sections: Map<String, Any>): String =

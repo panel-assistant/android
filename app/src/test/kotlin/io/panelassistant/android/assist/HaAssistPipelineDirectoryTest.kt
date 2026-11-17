@@ -29,7 +29,7 @@ class HaAssistPipelineDirectoryTest {
             .put("preferred_pipeline", "kitchen")
             .put("pipelines", JSONArray()
                 .put(JSONObject().put("id", "home").put("name", "Home").put("tts_language", "en-GB"))
-                .put(JSONObject().put("id", "kitchen").put("name", "Kitchen").put("tts_language", JSONObject.NULL)))))
+                .put(JSONObject().put("id", "kitchen").put("name", "Kitchen").put("tts_language", JSONObject.NULL)))), "s1")
 
         assertEquals(
             AssistPipelineDirectory.Result.Available(

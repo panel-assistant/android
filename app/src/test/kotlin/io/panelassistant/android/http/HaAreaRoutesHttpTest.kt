@@ -91,9 +91,9 @@ class HaAreaRoutesHttpTest {
         awaitArea(fixture, "Kitchen")
 
         // Someone moves the panel's device in Home Assistant; Panel Assistant states the new Area.
-        val reply = runBlocking { fixture.server.managementRequest("ha_area.refresh", stated(area("hall", admin = false)), {}, noSession) }
+        val reply = PanelAssistantHaFactsStore.mergePush(fixture.config, "ha_area.refresh", stated(area("hall", admin = false)), "s1") { true }
 
-        assertEquals("applied", reply?.outcome)
+        assertEquals(setOf("area"), reply)
         awaitArea(fixture, "Hall")
         assertEquals("Home Assistant's value is adopted, never recorded as a person's choice", false, fixture.config.haAreaUserOverride)
     }
@@ -103,9 +103,9 @@ class HaAreaRoutesHttpTest {
         bind(fixture, area(null, admin = false))
 
         // An older Panel Assistant asks without the value; there is nothing the panel reads it from now.
-        val reply = runBlocking { fixture.server.managementRequest("ha_area.refresh", JSONObject(), {}, noSession) }
+        val reply = PanelAssistantHaFactsStore.mergePush(fixture.config, "ha_area.refresh", JSONObject(), "s1") { true }
 
-        assertEquals("failed", reply?.outcome)
+        assertEquals(emptySet<String>(), reply)
         assertEquals("", fixture.config.haArea)
     }
 
@@ -150,8 +150,8 @@ class HaAreaRoutesHttpTest {
 
             // Home Assistant reports the move, and Panel Assistant states it: the panel keeps its Area and the
             // override no longer overrides anything.
-            val reply = runBlocking { fixture.server.managementRequest("ha_area.refresh", stated(area("kitchen", admin = true)), {}, noSession) }
-            assertEquals("applied", reply?.outcome)
+            val reply = PanelAssistantHaFactsStore.mergePush(fixture.config, "ha_area.refresh", stated(area("kitchen", admin = true)), "s1") { true }
+            assertEquals(setOf("area"), reply)
             awaitCondition("the agreeing Area clears the override") { !fixture.config.haAreaUserOverride }
             assertEquals("Kitchen", fixture.config.haArea)
             assertEquals("no second write once Home Assistant agrees", 1, commands.size)
@@ -187,8 +187,8 @@ class HaAreaRoutesHttpTest {
                 .put("owner", HaConnectionRoutes.ownerKey(fixture.config))
                 .put("ha", JSONObject().put("device_id", "panel-device").put("area", area(null, admin = true))).toString()))
             fixture.haArea().startHaAreaConvergence()
-            val reply = runBlocking { fixture.server.managementRequest("ha_area.refresh", JSONObject(), {}, noSession) }
-            assertEquals("failed", reply?.outcome)
+            val reply = PanelAssistantHaFactsStore.mergePush(fixture.config, "ha_area.refresh", JSONObject(), "s1") { true }
+            assertEquals(emptySet<String>(), reply)
 
             Thread.sleep(500)
             assertEquals("no write until Panel Assistant states the Area again", emptyList<String>(), commands.toList())
@@ -215,7 +215,7 @@ class HaAreaRoutesHttpTest {
             fixture.config, route, HaConnectionAdvertisement("c".repeat(32), "d".repeat(32), emptyList()), "entry-test",
         ))
         assertTrue(PanelAssistantHaFactsStore.replace(
-            fixture.config, route, JSONObject().put("device_id", "panel-device").put("area", area),
+            fixture.config, route, JSONObject().put("device_id", "panel-device").put("area", area), "s1",
         ))
     }
 

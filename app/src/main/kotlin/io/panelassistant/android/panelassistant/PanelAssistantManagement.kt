@@ -33,6 +33,12 @@ internal interface PanelAssistantManagement {
 
     suspend fun managedProfileRequest(op: String, args: JSONObject, admit: () -> Boolean): PanelAssistantManageReply? = null
 
+    /**
+     * Store the Home Assistant facts a push on session [session] states (`ha_area.refresh`, `ha_facts.update`);
+     * [admit] is asked inside the commit. Returns the sections stored, empty when refused.
+     */
+    fun storeHaFacts(op: String, args: JSONObject, session: String, admit: () -> Boolean): Set<String> = emptySet()
+
     /** The dispatcher a sidebar-relayed request enters, as a `/ui` frame does (protocol section 20.2); null while none runs. */
     fun door(): io.panelassistant.android.ManageDoor? = null
 
@@ -47,6 +53,7 @@ internal interface PanelAssistantManagement {
             blobs: PanelAssistantBlobs? = null,
             localAdb: PanelAssistantLocalAdb? = null,
             managedProfiles: suspend (String, JSONObject, () -> Boolean) -> PanelAssistantManageReply? = { _, _, _ -> null },
+            haFacts: (String, JSONObject, String, () -> Boolean) -> Set<String> = { _, _, _, _ -> emptySet() },
             serve: suspend (String, JSONObject, () -> Unit) -> PanelAssistantManageReply? = { _, _, _ -> null },
         ): PanelAssistantManagement = object : PanelAssistantManagement {
             override val localAdb = localAdb
@@ -57,6 +64,9 @@ internal interface PanelAssistantManagement {
             override suspend fun request(op: String, args: JSONObject, onPending: () -> Unit) = serve(op, args, onPending)
 
             override suspend fun managedProfileRequest(op: String, args: JSONObject, admit: () -> Boolean) = managedProfiles(op, args, admit)
+
+            override fun storeHaFacts(op: String, args: JSONObject, session: String, admit: () -> Boolean) =
+                haFacts(op, args, session, admit)
 
             override fun door() = door()
 
@@ -343,6 +353,15 @@ internal class PanelAssistantManagementRequests(
                         Answer(event.commandId, PanelAssistantTransportProtocol.OUTCOME_FAILED, code, null)
                     else -> refused(code)
                 }
+            }
+            // Facts belong to the session that states them: a push from an ended or replaced session stores nothing.
+            PanelAssistantTransportProtocol.MANAGE_HA_AREA_REFRESH, PanelAssistantTransportProtocol.MANAGE_HA_FACTS_UPDATE -> {
+                val admit = { !closed && monotonicMillis() - receivedAt <= deadline }
+                val stored = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    management.storeHaFacts(event.op, event.args ?: JSONObject(), session.token, admit)
+                }
+                if (stored.isNotEmpty()) Answer(event.commandId, PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, null)
+                else Answer(event.commandId, PanelAssistantTransportProtocol.OUTCOME_FAILED, PanelAssistantCommandProcessor.CODE_FAILED, null)
             }
             PanelAssistantTransportProtocol.MANAGE_SHARED_SETTINGS_APPLY -> {
                 val store = sharedSettings ?: return refused(PanelAssistantCommandProcessor.CODE_UNKNOWN_COMMAND)

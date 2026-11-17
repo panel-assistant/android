@@ -54,7 +54,7 @@ internal fun bindAcceptedHello(
     if (route == null || !HaConnectionRoutes.isCurrent(config, route)) return false
     if (accepted.connection?.let { HaConnectionRoutes.learn(config, route, it, accepted.entryId) } == false) return false
     config.recordPanelAssistantGrant(accepted.capabilities)
-    io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.replace(config, route, accepted.haFacts)
+    io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.replace(config, route, accepted.haFacts, accepted.token)
     return true
 }
 
@@ -140,6 +140,9 @@ internal class ServiceHaLinks(
                 { settings, admit -> server().applyManagedSettings(settings, admit) },
                 door = { server().manageDoor() },
                 managedProfiles = { op, args, admit -> server().managedProfileRequest(op, args, admit) },
+                haFacts = { op, args, session, admit ->
+                    io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.mergePush(config, op, args, session, admit)
+                },
                 localAdb = io.panelassistant.android.panelassistant.LocalAdbRuntime.create(context, scope, config),
                 blobs = io.panelassistant.android.panelassistant.PanelAssistantBlobs(haSessionAuthority),
             ) { op, args, onPending -> server().managementRequest(op, args, onPending, haSessionAuthority) },

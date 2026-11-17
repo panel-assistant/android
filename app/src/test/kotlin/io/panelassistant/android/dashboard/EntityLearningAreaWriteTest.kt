@@ -89,17 +89,17 @@ class EntityLearningAreaWriteTest {
                 .put("admin", true).put("areas", JSONArray()
                     .put(JSONObject().put("area_id", "bad-area").put("name", "null"))
                     .put(JSONObject().put("area_id", "study").put("name", "Study"))))
-            assertTrue(PanelAssistantHaFactsStore.replace(config, route, stated("bad-area").put("device_id", "panel-device")))
+            assertTrue(PanelAssistantHaFactsStore.replace(config, route, stated("bad-area").put("device_id", "panel-device"), "s1"))
             val stale = haAreaCatalog(config)
             assertTrue(stale.queried)
             assertTrue(HaAreaProtocol.hasLiteralNullAssignment(stale.device, stale.areas))
 
             // Another HA owner moves the device after that statement; Panel Assistant states the move.
-            PanelAssistantHaFactsStore.merge(config, stated("study"))
+            PanelAssistantHaFactsStore.merge(config, stated("study"), "s1") { true }
             assertFalse(applyRequestedArea(config, "", stale.ownerKey))
             assertTrue(updates.isEmpty())
 
-            PanelAssistantHaFactsStore.merge(config, stated("bad-area"))
+            PanelAssistantHaFactsStore.merge(config, stated("bad-area"), "s1") { true }
             assertTrue(applyRequestedArea(config, "", stale.ownerKey))
             assertEquals("", currentArea.get())
             assertEquals(1, updates.size)

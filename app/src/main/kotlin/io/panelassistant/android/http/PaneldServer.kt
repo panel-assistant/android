@@ -915,11 +915,6 @@ class PaneldServer internal constructor(
             val body = withContext(Dispatchers.IO) { statusJson(storageHealth(), homeProofRequested = args.optBoolean("home_proof")) }
             return PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, JSONObject(body))
         }
-        if (op == PanelAssistantTransportProtocol.MANAGE_HA_AREA_REFRESH || op == PanelAssistantTransportProtocol.MANAGE_HA_FACTS_UPDATE) {
-            val stored = withContext(Dispatchers.IO) { io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.mergePush(config, op, args) }
-            return if (stored.isNotEmpty()) PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, null)
-            else PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_FAILED, io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_FAILED, null)
-        }
         if (op == PanelAssistantTransportProtocol.MANAGE_BUNDLE) return uploadUiBundle(args, PanelAssistantBlobs(auth), bundleAssets, buildToken(), cacheDir)
         return ControlPlaneSessionOps.request(op, args, controlPlane(), PanelAssistantBlobs(auth)) { operation, payload, summary ->
             authorizeSessionRequest(config.hardenedSecurityEnabled, operation, payload, summary, LocalApprovalBroker.instance, onPending)
