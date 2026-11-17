@@ -889,6 +889,8 @@ class PaneldServer internal constructor(
         if (op == "webview.observe") return PanelAssistantManageReply(
             PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, withContext(Dispatchers.IO) { webViewUpdate.observe() },
         )
+        if (op == PanelAssistantTransportProtocol.MANAGE_RECOVERY_OBSERVE) return withContext(Dispatchers.IO) {
+            io.panelassistant.android.panelassistant.PanelAssistantRecoveryObservation.reply(appContext) }
         if (op == "webview.install") {
             val requestId = args.opt("request_id") as? String
             val hash = args.opt("artifact_sha256") as? String

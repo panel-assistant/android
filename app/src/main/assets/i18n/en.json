@@ -32257,6 +32257,57 @@
       "softMaxChars": 70,
       "hardMaxChars": 90
     },
+    "settings.dashboard_microphone.help": {
+      "text": "Lets the Home Assistant dashboard on this panel record from the microphone, so the Assist button and other cards that listen work as they do in a browser. Only Home Assistant's own pages are allowed, never another site a dashboard links to or embeds. The wake word pauses while a page records and resumes when it stops.\n\nHome Assistant offers its microphone only on a secure address (HTTPS). Turn this off to keep dashboard pages from recording.",
+      "sourceHash": "c41d0200efbcbae347630fa0da4870e9620fd82ffc779756a376c84ed71457c4",
+      "surface": "settings",
+      "context": "Configure > Dashboard > Dashboard microphone: supporting help for the dashboard_microphone setting. Markdown paragraphs.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.dashboard_microphone.label",
+        "settings.dashboard_microphone.summary"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "Home Assistant",
+        "Assist",
+        "HTTPS"
+      ],
+      "softMaxChars": 616,
+      "hardMaxChars": 821
+    },
+    "settings.dashboard_microphone.label": {
+      "text": "Dashboard microphone",
+      "sourceHash": "fc2c38002c555280d5dd9ffba1f1b4d3eeda568c9cb7911a1991d8b809b79cb9",
+      "surface": "settings",
+      "context": "Configure > Dashboard: label for the dashboard_microphone setting, which lets the Home Assistant dashboard shown on the panel record from its microphone.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.dashboard_microphone.summary",
+        "settings.dashboard_microphone.help"
+      ],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 32,
+      "hardMaxChars": 32
+    },
+    "settings.dashboard_microphone.summary": {
+      "text": "Let dashboard cards such as Assist use the microphone.",
+      "sourceHash": "cfc21b6ddbcfc5493a31a2ea36e005ea98ae8bc794c088e46769d6a7a0b375ee",
+      "surface": "settings",
+      "context": "Configure > Dashboard: one-line summary shown under the dashboard_microphone setting's label; the full help opens behind an info button. Plain text, one line. Assist is the name of Home Assistant's voice assistant and stays as written.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.dashboard_microphone.label",
+        "settings.dashboard_microphone.help"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "Assist"
+      ],
+      "softMaxChars": 70,
+      "hardMaxChars": 90
+    },
     "settings.dashboard_native_kiosk.help": {
       "text": "Built-in renderer only. After Home Assistant 2026.4.2+ connects, asks its native frontend to hide its navigation.\n\nOff by default; an unsupported or failed request leaves the dashboard unchanged. It does not lock Android or inject CSS into the dashboard.",
       "sourceHash": "c30fd02f9f696a1528f10845426c3d4aee33d4b517d3069912eb22f9dcafef55",

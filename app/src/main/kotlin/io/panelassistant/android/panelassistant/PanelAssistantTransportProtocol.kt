@@ -237,6 +237,12 @@ internal object PanelAssistantTransportProtocol {
      * where `POST /api/v1/hand-back-home` registers it under this name.
      */
     const val MANAGE_HAND_BACK_HOME = "hand_back_home"
+    /**
+     * The app's own boot id, uptime and HOME ([PanelAssistantRecoveryObservation]), so Panel Assistant's Shelly
+     * recovery watch and helper restart need no ADB while the panel is connected. An older app answers
+     * `unknown_command`.
+     */
+    const val MANAGE_RECOVERY_OBSERVE = "recovery.observe"
 
     const val OUTCOME_APPLIED = "applied"
     const val OUTCOME_SUPERSEDED = "superseded"

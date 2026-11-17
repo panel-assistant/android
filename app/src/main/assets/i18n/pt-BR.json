@@ -10453,6 +10453,21 @@
       "sourceHash": "505de923eb7e143bb6607cc1871c1616f853d12d28fc40a81d3198e0c6477af3",
       "state": "machine-cross-checked"
     },
+    "settings.dashboard_microphone.help": {
+      "text": "Lets the Home Assistant dashboard on this panel record from the microphone, so the Assist button and other cards that listen work as they do in a browser. Only Home Assistant's own pages are allowed, never another site a dashboard links to or embeds. The wake word pauses while a page records and resumes when it stops.\n\nHome Assistant offers its microphone only on a secure address (HTTPS). Turn this off to keep dashboard pages from recording.",
+      "sourceHash": "c41d0200efbcbae347630fa0da4870e9620fd82ffc779756a376c84ed71457c4",
+      "state": "english-fallback"
+    },
+    "settings.dashboard_microphone.label": {
+      "text": "Dashboard microphone",
+      "sourceHash": "fc2c38002c555280d5dd9ffba1f1b4d3eeda568c9cb7911a1991d8b809b79cb9",
+      "state": "english-fallback"
+    },
+    "settings.dashboard_microphone.summary": {
+      "text": "Let dashboard cards such as Assist use the microphone.",
+      "sourceHash": "cfc21b6ddbcfc5493a31a2ea36e005ea98ae8bc794c088e46769d6a7a0b375ee",
+      "state": "english-fallback"
+    },
     "settings.presence_mode.help": {
       "text": "Como o painel sabe que há alguém por perto. Tocar na tela sempre conta como presença.\n\n- **Automático** calibra o sensor de proximidade com base nos seus toques.\n- **Dispositivo do Home Assistant** usa dispositivos de presença na área do painel no Home Assistant. Sem um dispositivo utilizável, aplica o tempo de espera após o último toque.\n- **Modo manual** usa as leituras gravadas com o assistente de calibração.\n- **Híbrido** começa com as leituras do assistente e continua aprendendo com os toques.\n- **Desligado** não usa presença; o repouso automático apaga a tela após o tempo de espera desde o último toque.",
       "sourceHash": "29f58d54686b32bedf4ae556bb9c514cce2051c80216e2d801ee321db3bf8741",

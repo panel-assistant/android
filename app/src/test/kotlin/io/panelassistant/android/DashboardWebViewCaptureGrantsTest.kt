@@ -6,17 +6,16 @@ import io.panelassistant.android.audio.MicrophoneAdmission
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The dashboard page gets neither capture device by default, for two different reasons.
+ * Which capture a dashboard page is admitted to, before anything asks whether the microphone is free.
  *
  * The camera is refused outright: one owner holds it and the panel HALs cannot share it with a
- * second. The microphone is shared with ha-paneld's own features and recording is something the
- * panel's owner has to have asked for — and since provisioning grants `RECORD_AUDIO` to every
- * panel, "we hold the permission" says nothing about intent. These tests pin the consequence: audio
- * capture is refused unless an explicit admission says otherwise, and that admission is refused by
- * default.
+ * second. The microphone is admitted to Home Assistant's own pages when the owner's setting allows it
+ * and the Android permission is held; provisioning grants `RECORD_AUDIO` to every panel, so the
+ * permission alone is never the decision.
  */
 class DashboardWebViewCaptureGrantsTest {
 
@@ -33,14 +32,19 @@ class DashboardWebViewCaptureGrantsTest {
     private fun grants(
         requested: Array<String>,
         permissionHeld: (String) -> Boolean = allPermissionsHeld,
-        idle: Boolean = true,
+        fromHomeAssistant: Boolean = true,
         allowed: Boolean = true,
-    ) = webViewCaptureGrants(requested, permissionHeld, { idle }, { allowed })
+    ) = webViewCaptureGrants(requested, permissionHeld, fromHomeAssistant, { allowed })
 
-    // ---- the opt-in is the gate, and it is shut ---------------------------------------------------
+    // ---- the microphone ----------------------------------------------------------------------------
 
     @Test
-    fun audioCaptureIsRefusedWithoutAnExplicitOptIn() {
+    fun aHomeAssistantPageIsAdmittedToTheMicrophoneWhenTheOwnerAllowsIt() {
+        assertArrayEquals(audio, grants(audio))
+    }
+
+    @Test
+    fun theOwnersSettingTurnedOffRefusesThePage() {
         assertArrayEquals(
             "a granted Android permission is not a decision anybody made about this page",
             emptyArray<String>(),
@@ -49,44 +53,41 @@ class DashboardWebViewCaptureGrantsTest {
     }
 
     @Test
-    fun theShippedAdmissionRefusesWebViewCapture() {
-        MicrophoneAdmission.reset()
-        assertFalse(
-            "no feature owns a microphone opt-in yet, so the default must be a refusal",
-            MicrophoneAdmission.webViewCaptureAllowed(),
-        )
+    fun aPageFromAnotherSiteIsRefusedEvenWithTheSettingOn() {
         assertArrayEquals(
-            "the default admission denies audio capture even on an idle, fully permitted panel",
+            "a site the dashboard links to or embeds is not the curated dashboard",
             emptyArray<String>(),
-            webViewCaptureGrants(
-                audio,
-                allPermissionsHeld,
-                MicrophoneAdmission.isIdle,
-                MicrophoneAdmission.webViewCaptureAllowed,
-            ),
+            grants(audio, fromHomeAssistant = false),
         )
     }
 
     @Test
-    fun anOptInAloneIsNotEnoughWhileTheMicrophoneIsHeld() {
+    fun theMicrophoneNeedsTheAndroidPermission() {
         assertArrayEquals(
-            "a page must not take the microphone away from a lease, opt-in or not",
-            emptyArray<String>(),
-            grants(audio, idle = false),
-        )
-    }
-
-    @Test
-    fun anOptInAloneIsNotEnoughWithoutTheAndroidPermission() {
-        assertArrayEquals(
+            "an owner who took the permission away keeps the microphone off",
             emptyArray<String>(),
             grants(audio, permissionHeld = { it != Manifest.permission.RECORD_AUDIO }),
         )
     }
 
     @Test
-    fun audioCaptureIsGrantedOnlyWithOptInPermissionAndAnIdleMicrophone() {
-        assertArrayEquals(audio, grants(audio))
+    fun aPanelWhoseServiceNeverWiredTheSettingRefuses() {
+        MicrophoneAdmission.reset()
+        assertFalse(MicrophoneAdmission.webViewCaptureAllowed())
+        assertArrayEquals(
+            emptyArray<String>(),
+            webViewCaptureGrants(audio, allPermissionsHeld, true, MicrophoneAdmission.webViewCaptureAllowed),
+        )
+    }
+
+    @Test
+    fun aPermissionRequestOriginIsRecognisedAsHomeAssistant() {
+        // WebView reports the requesting frame's origin as scheme://host[:port]/.
+        assertTrue(dashboardNavigationAllowed("https://ha.example", "https://ha.example/"))
+        assertTrue(dashboardNavigationAllowed("http://ha.example:8123", "http://ha.example:8123/"))
+        assertFalse("another port is another site", dashboardNavigationAllowed("http://ha.example:8123", "http://ha.example:8124/"))
+        assertFalse("an embedded camera page is not Home Assistant", dashboardNavigationAllowed("https://ha.example", "https://camera.example/"))
+        assertFalse("an HTTPS dashboard never hands the microphone to cleartext", dashboardNavigationAllowed("https://ha.example", "http://ha.example/"))
     }
 
     // ---- the camera is refused for its own reason ------------------------------------------------
