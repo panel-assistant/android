@@ -86,6 +86,23 @@ class PanelAssistantHaFactsStoreTest {
         assertFalse("a hello learned for the earlier account stores nothing", PanelAssistantHaFactsStore.replace(config, route, JSONObject().put("device_id", "dev3"), "s1"))
     }
 
+    @Test fun `a hello whose set could not be stored never owns the facts`() {
+        val prefs = fakePreferences()
+        val config = Config(prefs.instance)
+        config.setHaConnection("https://ha.example", "token")
+        val route = HaConnectionRoutes.current(config)
+        assertTrue(HaConnectionRoutes.learn(config, route, HaConnectionAdvertisement("a".repeat(32), "b".repeat(32), emptyList()), "entry"))
+        assertTrue(PanelAssistantHaFactsStore.replace(config, route, JSONObject().put("area", area("kitchen")), "s1"))
+
+        prefs.commitsSucceed.set(false)
+        assertFalse(PanelAssistantHaFactsStore.replace(config, route, JSONObject().put("area", area("hall")), "s2"))
+        prefs.commitsSucceed.set(true)
+
+        assertEquals("the unstored hello's session owns nothing", emptySet<String>(),
+            PanelAssistantHaFactsStore.merge(config, JSONObject().put("device_id", "dev9"), "s2") { true })
+        assertEquals(setOf("device_id"), PanelAssistantHaFactsStore.merge(config, JSONObject().put("device_id", "dev9"), "s1") { true })
+    }
+
     @Test fun `facts stored for another account are never read`() {
         val prefs = fakePreferences()
         val config = Config(prefs.instance)

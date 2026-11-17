@@ -60,6 +60,12 @@ internal suspend fun applyRequestedArea(
         if (!catalog.queried || !catalog.admin || !device.found || device.deviceId.isBlank()) return@withContext false
         // Only facts Panel Assistant stated since the app started: a stored set may predate a change in Home Assistant.
         if (!PanelAssistantHaFactsStore.statedSinceStart(config)) return@withContext false
+        // Write-back only fills an Area Home Assistant does not have: one it states now wins, whatever an earlier
+        // read decided (the facts may have moved between the decision and this write).
+        if (requested.isNotBlank() && device.areaId.isNotBlank() &&
+            !io.panelassistant.android.http.HaAreaProtocol.hasLiteralNullAssignment(device, areas) &&
+            !device.areaName.equals(requested, ignoreCase = true)
+        ) return@withContext false
         if (requested.isBlank()) {
             if (device.areaId.isBlank()) return@withContext true
             if (!io.panelassistant.android.http.HaAreaProtocol.hasLiteralNullAssignment(device, areas)) return@withContext false

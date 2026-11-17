@@ -1,6 +1,7 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.dashboard.EntityLearningManager
+import io.panelassistant.android.dashboard.applyRequestedArea
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
@@ -31,6 +32,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import sun.misc.Unsafe
@@ -193,6 +195,34 @@ class HaAreaRoutesHttpTest {
             Thread.sleep(500)
             assertEquals("no write until Panel Assistant states the Area again", emptyList<String>(), commands.toList())
             assertEquals("Kitchen", fixture.config.haArea)
+        } finally {
+            ha.stop(100, 1_000)
+        }
+    }
+
+    @Test fun `a write-back decided before Panel Assistant stated an Area is not sent`() = withArea { fixture ->
+        val commands = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val ha = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
+            install(WebSockets)
+            routing {
+                routeGet("/api/panel_assistant/instance") { call.respondText("""{"instance_id":"${"c".repeat(32)}"}""") }
+                webSocket("/api/websocket") {
+                    send(Frame.Text("""{"type":"auth_required"}"""))
+                    incoming.receive()
+                    send(Frame.Text("""{"type":"auth_ok"}"""))
+                    for (frame in incoming) commands += JSONObject((frame as Frame.Text).readText()).getString("type")
+                }
+            }
+        }.start(wait = false)
+        try {
+            val port = runBlocking { ha.engine.resolvedConnectors() }.single().port
+            fixture.config.setHaConnection("http://127.0.0.1:$port", "test-token")
+            // Since the decision, the first hello stated that Home Assistant has the device in Hall.
+            bind(fixture, area("hall", admin = true))
+
+            assertFalse(runBlocking { applyRequestedArea(fixture.config, "Kitchen") })
+            Thread.sleep(200)
+            assertEquals("Home Assistant's Area wins; nothing is written", emptyList<String>(), commands.toList())
         } finally {
             ha.stop(100, 1_000)
         }

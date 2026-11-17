@@ -191,8 +191,11 @@ internal object PanelAssistantHaFactsStore {
         val committed = config.synchronizedTransaction {
             // The account, not the route: a first binding moves the route's epoch as it learns it.
             if (route.owner != config.haAuthSnapshot().stableOwner()) return@synchronizedTransaction false
-            statedSession = session
-            config.commitPanelAssistantHaFacts(record(config, sections))
+            val record = record(config, sections)
+            // Only a set that is actually stored belongs to this session and counts as stated since the start.
+            config.commitPanelAssistantHaFacts(record).also { stored ->
+                if (stored) { statedSession = session; statedRecord = record }
+            }
         }
         if (committed) notify(sections.keys)
         return committed
@@ -213,7 +216,8 @@ internal object PanelAssistantHaFactsStore {
                 ?.takeIf { it.optString("owner") == owner }?.optJSONObject("ha")
                 ?: return@synchronizedTransaction false
             val merged = PanelAssistantHaFactsProtocol.sections(previous).toMutableMap().apply { putAll(update) }
-            config.commitPanelAssistantHaFacts(record(config, merged))
+            val record = record(config, merged)
+            config.commitPanelAssistantHaFacts(record).also { stored -> if (stored) statedRecord = record }
         }
         if (!committed) return emptySet()
         notify(update.keys)
@@ -234,7 +238,6 @@ internal object PanelAssistantHaFactsStore {
 
     private fun record(config: Config, sections: Map<String, Any>): String =
         JSONObject().put("owner", HaConnectionRoutes.ownerKey(config)).put("ha", JSONObject(sections)).toString()
-            .also { statedRecord = it }
 
     private fun notify(sections: Set<String>) {
         if (sections.isEmpty()) return
