@@ -23,6 +23,12 @@ internal object PanelAssistantRecoveryObservation {
     private val UPTIME = Regex("[0-9]{1,12}\\.[0-9]{2}")
     private const val MAX_HOME_LENGTH = 255
 
+    /** The session's answer: applied with the observation, or failed when the boot id or uptime is unreadable. A read of
+     *  the app's own state needs no privilege, so no approval in any mode. */
+    fun reply(context: Context): PanelAssistantManageReply = read(context)
+        ?.let { PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, it) }
+        ?: PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_FAILED, PanelAssistantCommandProcessor.CODE_FAILED, null)
+
     fun read(context: Context): JSONObject? = observe(
         bootId = { File("/proc/sys/kernel/random/boot_id").readText() },
         uptime = {
