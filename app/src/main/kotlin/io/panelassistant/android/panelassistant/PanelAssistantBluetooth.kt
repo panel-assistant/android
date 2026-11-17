@@ -121,6 +121,12 @@ internal class PanelAssistantBluetooth(
         dropped = 0
     }
 
+    /** The scan stopped: adverts it collected are never sent, because `report_ble` follows a running scan. */
+    @Synchronized fun discard() {
+        window.clear()
+        windowEndsAt = null
+    }
+
     /** One advert from the scanner. Malformed values are counted as dropped, never sent. */
     @Synchronized fun record(address: String?, rssi: Int, scanRecord: ByteArray?, timestampNanos: Long) {
         if (!granted) return

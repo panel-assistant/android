@@ -92,6 +92,15 @@ class PanelAssistantBluetoothTest {
         assertEquals(7, batch.getInt("dropped"))
     }
 
+    @Test fun `adverts collected before the scan stopped are never sent`() {
+        val ble = sender()
+        ble.record("AA:BB:CC:DD:EE:01", -50, ad, nanos(nowMs))
+        ble.discard()
+        nowMs += 1_000
+        assertNull(ble.next(1, 0, "tok"))
+        assertNull(ble.deadline(0))
+    }
+
     @Test fun `age is never negative`() {
         val ble = sender()
         ble.record("AA:BB:CC:DD:EE:01", -50, ad, nanos(nowMs + 5_000))

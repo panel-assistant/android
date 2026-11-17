@@ -90,7 +90,6 @@ internal class PanelBluetoothProxy private constructor(
 
     private fun reconcile() {
         if (config.bluetoothProxy) {
-            resolveSource()
             if (!permissionsHeld() && canSu && !grantAttempted) grantPermissions()
         } else {
             startFailed = false
@@ -160,6 +159,7 @@ internal class PanelBluetoothProxy private constructor(
         val cb = callback ?: return
         callback = null
         runCatching { adapter()?.bluetoothLeScanner?.stopScan(cb) }
+        sender.discard()
         Log.i(TAG, "scan stopped")
     }
 
@@ -209,6 +209,9 @@ internal class PanelBluetoothProxy private constructor(
                 context.registerReceiver(receiver, filter)
             }
         }
+        // Resolve the source before the first hello can go out, whatever the switch says, so every session
+        // offers the same one; a hello sent before this finishes on first start omits it.
+        handler.post(::resolveSource)
         refresh()
     }
 
