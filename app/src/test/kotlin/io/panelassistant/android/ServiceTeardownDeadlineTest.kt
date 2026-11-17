@@ -6,7 +6,6 @@ import java.net.InetAddress
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 import javax.jmdns.JmDNS
 import javax.jmdns.ServiceEvent
 import javax.jmdns.ServiceListener
@@ -77,7 +76,6 @@ class ServiceTeardownDeadlineTest {
     private fun idleCore(): PanelStateCore = allocate(PanelStateCore::class.java).also { core ->
         setOn(core, "lifecycle", io.panelassistant.android.util.RetirableMutationGate())
         setOn(core, "converger", io.panelassistant.android.state.StateConverger())
-        setOn(core, "haLinkResolutionThread", AtomicReference<Thread?>())
     }
 
     /** A command dispatcher with nothing queued: its stop drains at once. */
