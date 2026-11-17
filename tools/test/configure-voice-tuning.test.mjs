@@ -50,7 +50,8 @@ async function panel() {
   // A write held unanswered until the test releases it, as `key=value`: the reply that lands after Cancel.
   const held = { write: null, waiting: false, release: null };
   // Tuning replies held unanswered after the panel has applied the action, in arrival order: the next `level`,
-  // `stop` or `wake_test` whose action is listed in holdNext waits until the test releases it.
+  // `stop` or `wake_test` whose action is listed in holdNext waits until the test releases it. A held `read`
+  // captures the diagnostics at request time, so it can arrive after a newer action has answered.
   const replies = { holdNext: [], waiting: [] };
   const route = () => {
     const rate = settings.voice_capture_rate === 'auto' ? 16000 : Number(settings.voice_capture_rate);
@@ -78,7 +79,15 @@ async function panel() {
     if (SCRIPTS.includes(path)) return send(await readFile(join(root, path.slice(1)), 'utf8'), 'application/javascript');
     if (path === '/info.css') return send(await readFile(join(root, 'info.css'), 'utf8'), 'text/css');
     if (path === '/api/v1/voice/microphone') return send(JSON.stringify({ presence: 'proven', check: 'not_run', detail: null, muted: false }));
-    if (path === '/api/v1/voice/diagnostics' && request.method === 'GET') return send(json());
+    if (path === '/api/v1/voice/diagnostics' && request.method === 'GET') {
+      const reply = json();
+      const hold = replies.holdNext.indexOf('read');
+      if (hold >= 0) {
+        replies.holdNext.splice(hold, 1);
+        await new Promise((release) => replies.waiting.push({ action: 'read', release }));
+      }
+      return send(reply);
+    }
     if (path === '/api/v1/voice/diagnostics' && request.method === 'POST') {
       if (request.headers['x-voice-ui'] !== '1') { voice.unmarked += 1; return send('{"error":"unmarked"}', 'application/json', 403); }
       const form = await body();
@@ -195,6 +204,23 @@ for (const engine of engines) {
     assert.deepEqual(h.voice.actions, ['level', 'wake_test', 'stop']);
     assert.equal(h.voice.unmarked, 0, 'every tuning request carries the UI marker');
     assert.equal(h.voice.session, null, 'stopping lets the microphone go');
+  });
+
+  test(`${engine.name}: Stop ends the wake test after an older diagnostics reply arrives`, async (t) => {
+    const { p, h } = await open(t);
+    await eventually('the diagnostics have loaded', async () => (await text(p, 'voice-last-heard')) === 'No command heard since voice was turned on.');
+    h.voice.last = { at: 1, heard: 'older command', outcome: 'done' };
+    h.replies.holdNext.push('read');
+    await eventually('the older diagnostics reply is held', async () => h.holding('read'));
+    await p.click('#voice-wake-test');
+    await eventually('the test is running', async () => (await text(p, 'voice-wake-test')) === 'Stop the test');
+    h.answer('read');
+    // Wait for the next poll's distinct score to prove the older snapshot has been consumed.
+    h.voice.test.peak = 0.81; h.voice.test.cutoff = 0.97; h.voice.test.fired = 1;
+    await eventually('fresh diagnostics show the running test', async () => (await text(p, 'voice-wake-test-text')).includes('Best score 0.81'));
+    await p.click('#voice-wake-test');
+    await eventually('Stop releases the microphone', async () => h.voice.session === null || JSON.stringify(sent(h)));
+    assert.deepEqual(sent(h), ['wake_test', 'stop']);
   });
 
   test(`${engine.name}: the wizard measures the room, suggests gain and sensitivity, and saves them`, async (t) => {
