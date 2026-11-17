@@ -65,8 +65,10 @@ object HaServerTrust {
 
     private val override = ThreadLocal<Snapshot?>()
 
+    /** A failed read is not cached: the next refused handshake reads again rather than refusing until restart. */
     internal fun snapshot(): Snapshot = override.get() ?: cached
-        ?: (runCatching { snapshotSource?.invoke() }.getOrNull() ?: Snapshot.EMPTY).also { cached = it }
+        ?: runCatching { snapshotSource?.invoke() }.getOrNull()?.also { cached = it }
+        ?: Snapshot.EMPTY
 
     /**
      * Run [block] with [snapshot] in force on this thread only: the setup handover probes an address and
