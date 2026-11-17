@@ -215,6 +215,18 @@ internal class PanelBluetoothProxy private constructor(
         refresh()
     }
 
+    /**
+     * Ends the proxy with the service that made it: stops the scan, unregisters the receiver and ends the
+     * thread, so a service restarted in the same process never leaves a second scan client running.
+     */
+    fun close() {
+        runCatching { context.unregisterReceiver(receiver) }
+        handler.post {
+            stop()
+            thread.quitSafely()
+        }
+    }
+
     companion object {
         private const val TAG = "ha-paneld/bluetooth"
         private const val PREFS = "bluetooth_proxy"

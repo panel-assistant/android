@@ -2114,6 +2114,8 @@ class PaneldService : Service() {
         controls.closeUsbDebuggingFeedback()
         notifications.releaseForeground()
         portalStartupOverlayDismissal?.close()
+        bluetoothProxy?.close()
+        bluetoothProxy = null
         if (guardDbRedirect) {
             stopForeground(true)
             super.onDestroy()
