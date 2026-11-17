@@ -341,7 +341,7 @@ class BundledProfileParityTest {
             assertEquals(
                 "${source.document.id} uses schema fields introduced in rc1",
                 when {
-                    source.document.logging.knownNoise.isNotEmpty() -> "1.0.0"
+                    source.document.logging.knownNoise.isNotEmpty() || source.document.hardware.relayCount != null -> "1.0.0"
                     source.document.platform.vendorMdns.isNotEmpty() -> "1.0.0-preview1"
                     source.document.display.geometry.isEmpty() -> "0.9.5-rc1"
                     else -> "0.9.8-rc2"
@@ -1067,6 +1067,7 @@ class BundledProfileParityTest {
             "meta-portal",
             "meta-portal-10-gen2",
             "nspanel-pro",
+            "nspanel-pro-gen2",
             "s9e",
             "shelly-wall-display-v2",
             "shelly-wall-display-xl",
@@ -1082,6 +1083,7 @@ class BundledProfileParityTest {
             "meta-portal.yaml" to "2817983e13d4e7d327149caecebf400276afdba02b330d46422bcb8b74ddd5de",
             "meta-portal-10-gen2.yaml" to "9c2f19ef4bb776e585c17a8bbab9245e5a3ce474aa7e2c3d70758474023da130",
             "nspanel-pro.yaml" to "8dda040dce8bfa9e748df1db0aa2bc5f9e61ee43916f66ddf4ef922963446765",
+            "nspanel-pro-gen2.yaml" to "1cadd523b3d3d164449a249d352c75f4e8c310ddfb30bf10757356a777a30cfd",
             "s9e.yaml" to "d3f82fdeb52e73bb891121d1589a31d2ff8b60ea35bbbd78b3799dd720cc6da2",
             "shelly-wall-display-v2.yaml" to "68520dc16295d169039c61f02df9aa38a39c28f47da6cefe7cb01b9d3caa117b",
             "shelly-wall-display-xl.yaml" to "1474a50218cfde7715f0f41ddd2d294bf3f362a655b3e28ab13ba41ccf61e984",
