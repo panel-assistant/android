@@ -889,6 +889,17 @@ class PaneldServer internal constructor(
         if (op == "webview.observe") return PanelAssistantManageReply(
             PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, withContext(Dispatchers.IO) { webViewUpdate.observe() },
         )
+        if (op == PanelAssistantTransportProtocol.MANAGE_RECOVERY_OBSERVE) {
+            // A read of the app's own boot, uptime and HOME: no privilege, so no approval in any mode.
+            val observed = withContext(Dispatchers.IO) {
+                io.panelassistant.android.panelassistant.PanelAssistantRecoveryObservation.read(appContext)
+            }
+            return if (observed != null) PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, observed)
+            else PanelAssistantManageReply(
+                PanelAssistantTransportProtocol.OUTCOME_FAILED,
+                io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_FAILED, null,
+            )
+        }
         if (op == "webview.install") {
             val requestId = args.opt("request_id") as? String
             val hash = args.opt("artifact_sha256") as? String

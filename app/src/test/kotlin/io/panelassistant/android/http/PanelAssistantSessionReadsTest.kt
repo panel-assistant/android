@@ -84,6 +84,14 @@ class PanelAssistantSessionReadsTest {
                     // The dashboard hydration read Panel Assistant asks an app without the typed install field. This
                     // fixture has no dashboard to render, so GET /api/v1/info fails here; the session's read reaches
                     // the same handler and fails alike, which shows the name is served, never unknown.
+                    // The app's own boot, uptime and HOME for Panel Assistant's watches: no HTTP route, no ADB.
+                    val observed = read("r5", PanelAssistantTransportProtocol.MANAGE_RECOVERY_OBSERVE)
+                    assertEquals("applied", observed.optString("outcome"), observed.toString())
+                    val facts = observed.getJSONObject("result")
+                    assertEquals(setOf("boot_id", "uptime", "home"), facts.keys().asSequence().toSet())
+                    assertEquals(java.io.File("/proc/sys/kernel/random/boot_id").readText().trim(), facts.getString("boot_id"))
+                    assertTrue(Regex("\\d+\\.\\d{2}").matches(facts.getString("uptime")), facts.toString())
+
                     val http = client.get("/api/v1/info")
                     val info = read("r4", "info")
                     assertEquals(io.ktor.http.HttpStatusCode.InternalServerError, http.status)
