@@ -235,6 +235,128 @@ class VoiceAssistantCoordinatorTest {
         assertTrue("nothing still listens through the old source", first.activeLeases.isEmpty())
     }
 
+    // ---- a dashboard page records: the wake word steps aside, and nothing re-arms underneath it -------
+    // Invariant: from yieldToPage() answering true until resumeAfterPage(), the coordinator holds no
+    // microphone lease, whatever else asks it to listen; and resumeAfterPage() arms from the settings then current.
+
+    private fun heldLeases() = mic.leases.filter { !it.closed }.map { it.purpose }
+
+    @Test
+    fun `a page yield releases the wake word's microphone`() {
+        val c = coordinator()
+        c.start()
+        assertEquals(listOf(MicPurpose.WAKE_WORD), heldLeases())
+        assertTrue(c.yieldToPage())
+        assertEquals("the page gets the hardware to itself", emptyList<MicPurpose>(), heldLeases())
+        assertFalse(c.listening)
+        assertEquals(VoiceState.IDLE, state.current())
+    }
+
+    @Test
+    fun `nothing re-arms the wake word while a page holds the microphone`() {
+        val c = coordinator()
+        c.start()
+        assertTrue(c.yieldToPage())
+        val triggers = mapOf<String, () -> Unit>(
+            "a settings change" to { c.start() },
+            "a foreground retry" to { c.retryStart() },
+            "a mute change" to { muted = true; c.microphoneMuteChanged(); muted = false; c.microphoneMuteChanged() },
+            "the dashboard coming forward" to { c.retryStart() },
+        )
+        for ((name, trigger) in triggers) {
+            trigger()
+            assertEquals("$name must not re-arm under the page", emptyList<MicPurpose>(), heldLeases())
+        }
+        assertTrue("press-to-talk is refused while the page records", c.trigger() is VoiceTestTrigger.Result.Refused)
+        assertEquals("the owner's level meter waits for the page", VoiceAssistantCoordinator.PAGE_REASON, c.diagnosticsAction("level", "tab-1"))
+        assertEquals(emptyList<MicPurpose>(), heldLeases())
+    }
+
+    @Test
+    fun `an announcement asking to listen plays but does not listen while a page records`() {
+        val c = coordinator()
+        c.start()
+        assertTrue(c.yieldToPage())
+        val done = CompletableDeferred<Boolean>()
+        c.announce(VoiceAnnouncement("question.mp3", null, listenAfter = true) { done.complete(it) })
+        assertFalse(runBlocking { withTimeout(2_000) { done.await() } })
+        awaitRunFinished(c)
+        assertEquals(listOf("question.mp3"), played)
+        assertTrue("no turn opens the microphone under the page", runners.isEmpty())
+        assertEquals(emptyList<MicPurpose>(), heldLeases())
+    }
+
+    @Test
+    fun `the wake word listens again when the page is done`() {
+        val c = coordinator()
+        c.start()
+        assertTrue(c.yieldToPage())
+        c.resumeAfterPage()
+        settleUntil { c.listening }
+        assertEquals(listOf(MicPurpose.WAKE_WORD), heldLeases())
+        assertTrue(c.listening)
+        c.resumeAfterPage()
+        settleUntil { heldLeases().size > 1 }
+        assertEquals("a second resume arms nothing more", listOf(MicPurpose.WAKE_WORD), heldLeases())
+    }
+
+    @Test
+    fun `the wake word waits for every page holding the microphone`() {
+        val c = coordinator()
+        c.start()
+        assertTrue(c.yieldToPage())
+        assertTrue("a replaced dashboard's page and the new one", c.yieldToPage())
+        c.resumeAfterPage()
+        settleUntil { c.listening }
+        assertEquals("one page still records", emptyList<MicPurpose>(), heldLeases())
+        c.resumeAfterPage()
+        settleUntil { c.listening }
+        assertEquals(listOf(MicPurpose.WAKE_WORD), heldLeases())
+    }
+
+    @Test
+    fun `settings changed while a page recorded apply when it is done`() {
+        val c = coordinator()
+        c.start()
+        assertTrue(c.yieldToPage())
+        settings = settings.copy(enabled = false)
+        c.start()
+        c.resumeAfterPage()
+        assertEquals("voice was turned off meanwhile, so nothing listens", emptyList<MicPurpose>(), heldLeases())
+        assertEquals(VoiceState.OFF, state.current())
+    }
+
+    @Test
+    fun `a page is refused while a voice turn holds the microphone, and the turn keeps it`() {
+        val c = coordinator()
+        c.start()
+        assertTrue(c.trigger() is VoiceTestTrigger.Result.Accepted)
+        awaitRunner(0)
+        val before = heldLeases()
+        assertFalse(c.yieldToPage())
+        assertEquals("the turn is not cut off", before, heldLeases())
+    }
+
+    @Test
+    fun `a page is refused while the owner's level meter runs`() {
+        val c = coordinator()
+        c.start()
+        assertNull(c.diagnosticsAction("level", "tab-1"))
+        assertFalse(c.yieldToPage())
+        assertEquals(listOf(MicPurpose.WAKE_WORD, MicPurpose.CALIBRATION), heldLeases())
+    }
+
+    @Test
+    fun `a page yield on a panel with voice off holds nothing and resumes nothing`() {
+        settings = settings.copy(enabled = false)
+        val c = coordinator()
+        c.start()
+        assertTrue(c.yieldToPage())
+        c.resumeAfterPage()
+        assertEquals(emptyList<MicPurpose>(), heldLeases())
+        assertEquals(VoiceState.OFF, state.current())
+    }
+
     @After
     fun tearDown() {
         scope.cancel()

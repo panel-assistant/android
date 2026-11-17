@@ -11,6 +11,7 @@ import io.panelassistant.android.audio.MicrophonePresence
 import io.panelassistant.android.audio.MicrophoneSelfCheck
 import io.panelassistant.android.audio.MicrophoneSource
 import io.panelassistant.android.audio.MicrophoneStatus
+import io.panelassistant.android.audio.PageMicrophoneYield
 import io.panelassistant.android.audio.PcmConsumer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -242,7 +243,7 @@ class VoiceAssistantCoordinator internal constructor(
     private val wakeTestMs: Long = DEFAULT_WAKE_TEST_MS,
     /** Wall-clock milliseconds, for when the last command ended. */
     private val clock: () -> Long = System::currentTimeMillis,
-) : AutoCloseable, VoiceDiagnosticsControl {
+) : AutoCloseable, VoiceDiagnosticsControl, PageMicrophoneYield {
 
     private val lock = Any()
     private var armed = false
@@ -271,6 +272,13 @@ class VoiceAssistantCoordinator internal constructor(
     // paused wake lease and open an unpaused one alongside the run's own, putting two consumers on one
     // capture; the run's teardown applies this instead.
     private var pendingReconfigure = false
+
+    // Dashboard pages recording (or about to): while any is, the listener stays disarmed and nothing here
+    // opens the microphone. Every arming path goes through armEngineLocked, which is where this is
+    // honoured, so a settings change, a retry or the source coming free cannot re-arm underneath a page.
+    // A count, not a flag: a replaced dashboard's page may still be finishing while the new one asks.
+    private var pageHolds = 0
+    private val pageHeld: Boolean get() = pageHolds > 0
 
     // The owner's diagnostics: one browser session at a time owns the level meter and the wake-word test.
     private var diagnosticsSession: String? = null
@@ -404,6 +412,7 @@ class VoiceAssistantCoordinator internal constructor(
         val status = microphoneStatus()
         if (!status.presence.offered) return VoiceTestTrigger.Result.Unavailable("this panel has no microphone")
         if (status.muted) return VoiceTestTrigger.Result.Unavailable(MUTED_REASON)
+        if (synchronized(lock) { pageHeld }) return VoiceTestTrigger.Result.Refused(PAGE_REASON)
         when (status.check) {
             MicrophoneCheck.RUNNING -> return VoiceTestTrigger.Result.Refused("the panel is still checking its microphone")
             MicrophoneCheck.SILENT -> return VoiceTestTrigger.Result.Unavailable(SILENT_REASON)
@@ -420,6 +429,43 @@ class VoiceAssistantCoordinator internal constructor(
             RunAdmission.FOREGROUND_REFUSED ->
                 VoiceTestTrigger.Result.Unavailable("the panel could not claim the microphone; bring the dashboard forward and try again")
             RunAdmission.NOT_ELIGIBLE -> VoiceTestTrigger.Result.Refused("the voice assistant is not listening")
+        }
+    }
+
+    /**
+     * A dashboard page wants the microphone: let go of it unless a turn, a microphone check or the owner's
+     * level meter is using it, which a page must not cut off. The wake word stays disarmed until
+     * [resumeAfterPage]; the hardware closes once its lease is the last one released.
+     */
+    override fun yieldToPage(): Boolean {
+        synchronized(lock) {
+            if (closed.get()) return true
+            if (runJob != null || checkJob != null || levelLease != null) return false
+            pageHolds += 1
+            if (wakeLease != null || engine != null) {
+                endWakeTestLocked()
+                disarmLocked()
+                log("voice: wake word paused for a dashboard page")
+            }
+            if (armed) state.set(VoiceState.IDLE)
+        }
+        return true
+    }
+
+    /**
+     * The page has stopped recording: once no page holds the microphone, arm again from the settings now
+     * current. Arming loads the wake-word model, so it runs on the coordinator's scope, never on the
+     * dashboard's main thread that calls this.
+     */
+    override fun resumeAfterPage() {
+        val rearm = synchronized(lock) {
+            if (pageHolds == 0) return
+            pageHolds -= 1
+            pageHolds == 0 && armed
+        }
+        if (rearm) {
+            log("voice: wake word resumed after a dashboard page")
+            scope.launch { if (!closed.get()) start() }
         }
     }
 
@@ -516,6 +562,11 @@ class VoiceAssistantCoordinator internal constructor(
             if (runJob != null) return RunAdmission.BUSY
             if (generation != null && (generation != engineGeneration || !armed)) return RunAdmission.NOT_ELIGIBLE
             if (listens && !current.enabled) return RunAdmission.NOT_ELIGIBLE
+            if (pageHeld) {
+                // A page is recording: an announcement still plays, but nothing here listens.
+                if (announcement == null) return RunAdmission.NOT_ELIGIBLE
+                listens = false
+            }
             if (listens && !claimForegroundLocked()) {
                 state.set(VoiceState.ERROR)
                 return RunAdmission.FOREGROUND_REFUSED
@@ -759,6 +810,7 @@ class VoiceAssistantCoordinator internal constructor(
             val status = microphoneStatus()
             if (status.muted) return MUTED_REASON
             if (!status.usable) return "the microphone is not ready"
+            if (pageHeld) return PAGE_REASON
             return when (action) {
                 VoiceDiagnosticsControl.ACTION_LEVEL -> startLevelLocked(sessionId)
                 VoiceDiagnosticsControl.ACTION_WAKE_TEST -> startWakeTestLocked(sessionId)
@@ -838,6 +890,11 @@ class VoiceAssistantCoordinator internal constructor(
     }
 
     private fun armEngineLocked(current: VoiceSettings) {
+        if (pageHeld) {
+            // The page's release calls start() again, which arms from the settings then current.
+            state.set(VoiceState.IDLE)
+            return
+        }
         val mic = obtainSource()
         if (mic != null && microphone() == MicrophonePresence.UNPROVEN &&
             !(checkedSource === mic && check == MicrophoneCheck.PASSED)
@@ -976,5 +1033,6 @@ class VoiceAssistantCoordinator internal constructor(
         const val SILENT_REASON = "the microphone recorded only silence when the panel checked it"
         const val NO_AUDIO_REASON = "the microphone delivered no audio when the panel checked it"
         const val MUTED_REASON = "the microphone is muted"
+        const val PAGE_REASON = "a dashboard page is using the microphone"
     }
 }

@@ -194,6 +194,12 @@ internal class ServiceVoiceAudio(
             voice = panelAssistantVoice,
             log = { Log.i(TAG, it) },
         )
+        // A dashboard page may record when the owner's setting allows it and the panel has a microphone;
+        // the wake word steps aside while it does.
+        io.panelassistant.android.audio.MicrophoneAdmission.yieldToPagesWith(voice)
+        io.panelassistant.android.audio.MicrophoneAdmission.allowWebViewCaptureWhen {
+            config().dashboardMicrophone && microphonePresence().offered
+        }
         voiceStateAuthority.setChangeListener {
             val state = voiceStateAuthority.current()
             io.panelassistant.android.assist.VoiceAttention.phase(state)
@@ -236,6 +242,8 @@ internal class ServiceVoiceAudio(
     fun closeVoice(closeOwnerResult: (String, () -> Boolean) -> Unit, deadline: MonotonicDeadline) {
         if (::voice.isInitialized) {
             voiceForegroundRetry = null
+            // No page is granted the microphone by a service that is going away.
+            io.panelassistant.android.audio.MicrophoneAdmission.reset()
             config().unregisterChangeListener(voicePrefsListener)
             closeOwnerResult("voice assistant") { voice.shutdown(deadline.remainingMs()) }
         }

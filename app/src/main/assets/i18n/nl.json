@@ -9468,6 +9468,21 @@
    "sourceHash": "c09a7ad02ecc153c31c694acf64312f9b69bc920fad09a62091730ac4f61d05c",
    "state": "machine-cross-checked"
   },
+  "settings.dashboard_microphone.help": {
+   "text": "Lets the Home Assistant dashboard on this panel record from the microphone, so the Assist button and other cards that listen work as they do in a browser. Only Home Assistant's own pages are allowed, never another site a dashboard links to or embeds. The wake word pauses while a page records and resumes when it stops.\n\nHome Assistant offers its microphone only on a secure address (HTTPS). Turn this off to keep dashboard pages from recording.",
+   "sourceHash": "c41d0200efbcbae347630fa0da4870e9620fd82ffc779756a376c84ed71457c4",
+   "state": "english-fallback"
+  },
+  "settings.dashboard_microphone.label": {
+   "text": "Dashboard microphone",
+   "sourceHash": "fc2c38002c555280d5dd9ffba1f1b4d3eeda568c9cb7911a1991d8b809b79cb9",
+   "state": "english-fallback"
+  },
+  "settings.dashboard_microphone.summary": {
+   "text": "Let dashboard cards such as Assist use the microphone.",
+   "sourceHash": "cfc21b6ddbcfc5493a31a2ea36e005ea98ae8bc794c088e46769d6a7a0b375ee",
+   "state": "english-fallback"
+  },
   "settings.dashboard_native_kiosk.help": {
    "text": "Alleen ingebouwde renderer. Nadat er verbinding is met Home Assistant 2026.4.2+, wordt de eigen frontend daarvan gevraagd de navigatie te verbergen.\n\nStandaard uitgeschakeld; bij een niet-ondersteund of mislukt verzoek blijft het dashboard ongewijzigd. Het vergrendelt Android niet en injecteert geen CSS in het dashboard.",
    "sourceHash": "c30fd02f9f696a1528f10845426c3d4aee33d4b517d3069912eb22f9dcafef55",
