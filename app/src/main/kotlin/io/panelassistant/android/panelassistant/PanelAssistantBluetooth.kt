@@ -22,7 +22,7 @@ internal data class PanelBleConditions(
     /** The live session's reply carried `bluetooth.version == 1`; false while no session is open. */
     val granted: Boolean,
     val permissionsHeld: Boolean,
-    /** System location; only consulted on API 30 and below, where BLE scans need it. */
+    /** System location; scans need it on every API level, since BLUETOOTH_SCAN keeps location meaning. */
     val locationOn: Boolean,
     val sdkInt: Int,
     val bluetoothOn: Boolean,
@@ -47,7 +47,7 @@ internal object PanelBleWire {
     fun status(c: PanelBleConditions): PanelBleStatus = when {
         !c.switchOn -> PanelBleStatus.OFF
         !c.permissionsHeld -> PanelBleStatus.PERMISSION_NEEDED
-        c.sdkInt <= 30 && !c.locationOn -> PanelBleStatus.LOCATION_OFF
+        !c.locationOn -> PanelBleStatus.LOCATION_OFF
         !c.bluetoothOn -> PanelBleStatus.BLUETOOTH_OFF
         !c.granted -> PanelBleStatus.NOT_GRANTED
         c.startFailed -> PanelBleStatus.FAILED
