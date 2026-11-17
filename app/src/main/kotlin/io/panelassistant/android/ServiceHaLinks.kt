@@ -41,6 +41,23 @@ import kotlinx.coroutines.CoroutineScope
  *
  * [runtime] and [server] are read when used, never captured: both are built after this owner.
  */
+/**
+ * An accepted hello binds this panel only while its route is still the current account's: it teaches the routes and
+ * the entry, and its grant opens or closes the REST routes (protocol section 20.8). Its Home Assistant facts replace
+ * the stored set, and their listeners (Area, site, device link) follow.
+ */
+internal fun bindAcceptedHello(
+    config: Config,
+    route: HaConnectionRoute?,
+    accepted: io.panelassistant.android.panelassistant.PanelAssistantSession,
+): Boolean {
+    if (route == null || !HaConnectionRoutes.isCurrent(config, route)) return false
+    if (accepted.connection?.let { HaConnectionRoutes.learn(config, route, it, accepted.entryId) } == false) return false
+    config.recordPanelAssistantGrant(accepted.capabilities)
+    io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.replace(config, route, accepted.haFacts)
+    return true
+}
+
 internal class ServiceHaLinks(
     private val context: Context,
     private val scope: CoroutineScope,
@@ -140,18 +157,7 @@ internal class ServiceHaLinks(
             notifications = PanelNotificationRuntime,
             sharedSettings = io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.of(config),
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },
-            onConnection = { session, accepted ->
-                val route = session.route
-                val bound = route != null && HaConnectionRoutes.isCurrent(config, route) &&
-                    (accepted.connection?.let { HaConnectionRoutes.learn(config, route, it, accepted.entryId) } ?: true)
-                if (bound) {
-                    // Protocol section 20.8: the bound Panel Assistant's grant opens or closes the REST routes.
-                    config.recordPanelAssistantGrant(accepted.capabilities)
-                    // Its Home Assistant facts replace the stored set; their listeners (Area, site, device link) follow.
-                    io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.replace(config, route, accepted.haFacts)
-                }
-                bound
-            },
+            onConnection = { session, accepted -> bindAcceptedHello(config, session.route, accepted) },
             checkPreferred = {
                 val route = HaConnectionRoutes.preferredCandidate(config)
                 if (route == null) false else {

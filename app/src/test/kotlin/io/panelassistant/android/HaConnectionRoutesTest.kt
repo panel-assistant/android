@@ -154,6 +154,24 @@ class HaConnectionRoutesTest {
         native.owner.close()
     }
 
+    @Test fun aFirstBindingHelloStoresTheHomeAssistantFactsItStates() = runTest {
+        val ha = server()
+        val (config, _) = config(ha.url)
+        val owner = HaConnectionRoutes.current(config).owner
+        // The first binding learns the connection, which moves the route's epoch as the facts are stored.
+        val native = native(config, Socket { result ->
+            result.put("entry_id", "entry")
+                .put("connection", JSONObject().put("instance_id", instance).put("user_id", user).put("urls", JSONArray()))
+                .put("ha", JSONObject().put("device_id", "dev1"))
+        })
+        native.owner.replaceDemand(PanelAssistantTransportDemand(owner, helloIdentity))
+        runCurrent()
+
+        assertTrue(HaConnectionRoutes.hasLearned(config))
+        assertEquals("dev1", io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.read(config)?.deviceId)
+        native.owner.close()
+    }
+
     @Test fun aRouteThatStopsAnsweringStillMovesTheRendererToItsPeer() = runTest {
         val configured = server()
         val peer = server()
@@ -419,18 +437,17 @@ class HaConnectionRoutesTest {
             jitter = { bound -> bound },
             log = {},
             observeForHello = { true },
-            onConnection = { session, accepted ->
-                val route = session.route
-                route != null && HaConnectionRoutes.isCurrent(config, route) &&
-                    (accepted.connection?.let { HaConnectionRoutes.learn(config, route, it, accepted.entryId) } ?: true)
-            },
+            onConnection = { session, accepted -> bindAcceptedHello(config, session.route, accepted) },
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },
         )
         return Native(owner, connects)
     }
 
     /** Panel Assistant's side of one native socket: accepts the hello and, unless told not to, answers pings. */
-    private class Socket(private val answerPings: Boolean = true) : PanelAssistantTransportConnection {
+    private class Socket(
+        private val answerPings: Boolean = true,
+        private val hello: (JSONObject) -> Unit = {},
+    ) : PanelAssistantTransportConnection {
         private val inbound = Channel<String>(Channel.UNLIMITED)
 
         override suspend fun send(text: String) {
@@ -440,7 +457,7 @@ class HaConnectionRoutesTest {
                 "panel_assistant/hello" -> inbound.trySend(JSONObject().put("id", id).put("type", "result")
                     .put("success", true).put("result", JSONObject().put("protocol", 5).put("session", "opaque")
                         .put("capabilities", JSONArray()).put("integration", JSONObject().put("version", "1.0.0"))
-                        .put("channels", JSONObject().put("accepted", 0).put("unknown", JSONArray()))).toString())
+                        .put("channels", JSONObject().put("accepted", 0).put("unknown", JSONArray())).also(hello)).toString())
                 "ping" -> if (answerPings) inbound.trySend(JSONObject().put("id", id).put("type", "pong").toString())
             }
         }

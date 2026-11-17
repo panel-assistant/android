@@ -21,6 +21,7 @@ import io.panelassistant.android.HaConnectionAdvertisement
 import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
 import io.panelassistant.android.sensors.HaApiSessionProvider
+import io.panelassistant.android.commitPanelAssistantHaFacts
 import io.panelassistant.android.setHaConnection
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -154,6 +155,44 @@ class HaAreaRoutesHttpTest {
             awaitCondition("the agreeing Area clears the override") { !fixture.config.haAreaUserOverride }
             assertEquals("Kitchen", fixture.config.haArea)
             assertEquals("no second write once Home Assistant agrees", 1, commands.size)
+        } finally {
+            ha.stop(100, 1_000)
+        }
+    }
+
+    @Test fun `facts kept from before the app started are never written back`() = withArea { fixture ->
+        val commands = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val ha = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
+            install(WebSockets)
+            routing {
+                routeGet("/api/panel_assistant/instance") { call.respondText("""{"instance_id":"${"c".repeat(32)}"}""") }
+                webSocket("/api/websocket") {
+                    send(Frame.Text("""{"type":"auth_required"}"""))
+                    incoming.receive()
+                    send(Frame.Text("""{"type":"auth_ok"}"""))
+                    for (frame in incoming) commands += JSONObject((frame as Frame.Text).readText()).getString("type")
+                }
+            }
+        }.start(wait = false)
+        try {
+            val port = runBlocking { ha.engine.resolvedConnectors() }.single().port
+            fixture.config.setHaConnection("http://127.0.0.1:$port", "test-token")
+            fixture.config.commitHaArea("Kitchen", userOverride = true)
+            val route = HaConnectionRoutes.current(fixture.config)
+            assertTrue(HaConnectionRoutes.learn(
+                fixture.config, route, HaConnectionAdvertisement("c".repeat(32), "d".repeat(32), emptyList()), "entry-test",
+            ))
+            // Stored by an earlier run of the app: Home Assistant had no Area for the device then.
+            assertTrue(fixture.config.commitPanelAssistantHaFacts(JSONObject()
+                .put("owner", HaConnectionRoutes.ownerKey(fixture.config))
+                .put("ha", JSONObject().put("device_id", "panel-device").put("area", area(null, admin = true))).toString()))
+            fixture.haArea().startHaAreaConvergence()
+            val reply = runBlocking { fixture.server.managementRequest("ha_area.refresh", JSONObject(), {}, noSession) }
+            assertEquals("failed", reply?.outcome)
+
+            Thread.sleep(500)
+            assertEquals("no write until Panel Assistant states the Area again", emptyList<String>(), commands.toList())
+            assertEquals("Kitchen", fixture.config.haArea)
         } finally {
             ha.stop(100, 1_000)
         }

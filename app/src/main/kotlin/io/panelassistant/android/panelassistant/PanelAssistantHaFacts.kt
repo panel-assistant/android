@@ -159,6 +159,16 @@ internal object PanelAssistantHaFactsStore {
 
     private val listeners = CopyOnWriteArraySet<(Set<String>) -> Unit>()
 
+    /** The record this process last stored from a hello or push; a record from before the start is only a cache. */
+    @Volatile private var statedRecord: String? = null
+
+    /**
+     * Whether the stored facts were stated since the app started, so a write to Home Assistant may act on them.
+     * Facts kept from before serve reads only: Home Assistant may have changed while the panel was off.
+     */
+    fun statedSinceStart(config: Config): Boolean =
+        statedRecord != null && statedRecord == config.panelAssistantHaFactsRecord()
+
     fun addListener(listener: (Set<String>) -> Unit) { listeners += listener }
 
     fun removeListener(listener: (Set<String>) -> Unit) { listeners -= listener }
@@ -218,6 +228,7 @@ internal object PanelAssistantHaFactsStore {
 
     private fun record(config: Config, sections: Map<String, Any>): String =
         JSONObject().put("owner", HaConnectionRoutes.ownerKey(config)).put("ha", JSONObject(sections)).toString()
+            .also { statedRecord = it }
 
     private fun notify(sections: Set<String>) {
         if (sections.isEmpty()) return

@@ -58,6 +58,8 @@ internal suspend fun applyRequestedArea(
         val device = catalog.device
         val areas = catalog.areas
         if (!catalog.queried || !catalog.admin || !device.found || device.deviceId.isBlank()) return@withContext false
+        // Only facts Panel Assistant stated since the app started: a stored set may predate a change in Home Assistant.
+        if (!PanelAssistantHaFactsStore.statedSinceStart(config)) return@withContext false
         if (requested.isBlank()) {
             if (device.areaId.isBlank()) return@withContext true
             if (!io.panelassistant.android.http.HaAreaProtocol.hasLiteralNullAssignment(device, areas)) return@withContext false
