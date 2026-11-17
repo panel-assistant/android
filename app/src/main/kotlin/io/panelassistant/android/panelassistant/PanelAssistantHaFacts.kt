@@ -204,6 +204,18 @@ internal object PanelAssistantHaFactsStore {
         return update.keys
     }
 
+    /**
+     * A push on the session: `ha_area.refresh` stores only its Area, `ha_facts.update` whatever it states. A refresh
+     * from an older Panel Assistant carries no Area, and the panel has nothing to read it from.
+     */
+    fun mergePush(config: Config, op: String, args: JSONObject): Set<String> {
+        val stated = args.optJSONObject("ha") ?: return emptySet()
+        val ha = if (op == PanelAssistantTransportProtocol.MANAGE_HA_AREA_REFRESH) {
+            JSONObject().put(PanelAssistantHaFactsProtocol.AREA, stated.opt(PanelAssistantHaFactsProtocol.AREA) ?: JSONObject.NULL)
+        } else stated
+        return merge(config, ha)
+    }
+
     private fun record(config: Config, sections: Map<String, Any>): String =
         JSONObject().put("owner", HaConnectionRoutes.ownerKey(config)).put("ha", JSONObject(sections)).toString()
 

@@ -65,8 +65,6 @@ import io.panelassistant.android.util.Json
 import io.panelassistant.android.util.GenerationSingleFlight
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.panelassistant.android.util.UpdateChecker
-import io.panelassistant.android.panelassistant.PanelAssistantHaFactsProtocol
-import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -918,14 +916,7 @@ class PaneldServer internal constructor(
             return PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, JSONObject(body))
         }
         if (op == PanelAssistantTransportProtocol.MANAGE_HA_AREA_REFRESH || op == PanelAssistantTransportProtocol.MANAGE_HA_FACTS_UPDATE) {
-            // Panel Assistant states the facts; the panel reads none itself. A refresh from an older Panel Assistant
-            // carries no Area, and there is nothing to read it from.
-            val ha = args.optJSONObject("ha")?.let { stated ->
-                if (op == PanelAssistantTransportProtocol.MANAGE_HA_AREA_REFRESH) {
-                    JSONObject().put(PanelAssistantHaFactsProtocol.AREA, stated.opt(PanelAssistantHaFactsProtocol.AREA) ?: JSONObject.NULL)
-                } else stated
-            }
-            val stored = withContext(Dispatchers.IO) { PanelAssistantHaFactsStore.merge(config, ha) }
+            val stored = withContext(Dispatchers.IO) { io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.mergePush(config, op, args) }
             return if (stored.isNotEmpty()) PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, null)
             else PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_FAILED, io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_FAILED, null)
         }
