@@ -107,6 +107,8 @@ internal class PanelCommandDispatcher(
     // The root helper's command line, for the button backlight.
     private val helperSend: (String) -> String? = HelperClient::send,
     private val onAutoSleepConfigChanged: (Boolean) -> Unit = {},
+    // The Bluetooth proxy follows its persisted switch; told after each committed change.
+    private val onBluetoothProxyChanged: () -> Unit = {},
     // The named operations the HTTP routes register (protocol section 20.3), served by [manage].
     manageTable: ManageTable = ManageTable(),
     manageFamilies: Map<String, ManageFamily> = ManageFamilies.DEFAULT,
@@ -481,6 +483,12 @@ internal class PanelCommandDispatcher(
         externalIntentCommitted.set("touch_sound")
         requireControlApplied("touch_sound", touchSound.apply(on)) { "touch sound transition failed" }
         core.reconcile("touch_sound")
+    }
+
+    override fun handleBluetoothProxy(on: Boolean) {
+        check(config.commitBluetoothProxy(on)) { "bluetooth proxy intent could not be persisted" }
+        onBluetoothProxyChanged()
+        core.reconcile("bluetooth_proxy")
     }
 
     override fun handleWatchdog(on: Boolean) {
@@ -1008,6 +1016,7 @@ internal class PanelCommandDispatcher(
             "buttons", "navbar", "wake_on_wave", "auto_sleep", "touch_sound", "watchdog", "kiosk_lock",
             "silence_boot_chime", "prevent_idle_dim", "zigbee_router", "auto_brightness",
             "camera_enabled", "dashboard_theme", "dashboard_idle_return", "screen_off_timeout",
+            "bluetooth_proxy",
         )
         /** Channels whose commands never conflate. */
         private val ACTION_CHANNELS = setOf("reload", "reboot", "android_settings", "launcher", "dashboard", "back", "recents")
@@ -1033,6 +1042,7 @@ internal enum class LiveSettingEffectOwner(val settingKey: String) {
     VOICE("voice_enabled"),
     NETWORK_ADB("network_adb"),
     ZIGBEE("zigbee_router"),
+    BLUETOOTH_PROXY("bluetooth_proxy"),
     AUTO_BRIGHTNESS_MINIMUM("auto_brightness_minimum_percent"),
     AUTO_BRIGHTNESS_MAXIMUM("auto_brightness_maximum_percent"),
     AUTO_BRIGHTNESS_RESPONSE("auto_brightness_response_percent"),
@@ -1077,6 +1087,7 @@ internal val externalLiveSettingOwners: Map<String, String> = linkedMapOf(
     "silence_boot_chime" to "silence_boot_chime",
     "prevent_idle_dim" to "prevent_idle_dim",
     "zigbee_router" to "zigbee_router",
+    "bluetooth_proxy" to "bluetooth_proxy",
     "auto_brightness" to "auto_brightness",
     "dashboard_theme" to "dashboard_theme",
     "dashboard_idle_return" to "dashboard_idle_return_min",
@@ -1120,6 +1131,7 @@ internal interface LiveSettingHandlers {
     fun handlePresenceMode(option: ChannelOption)
     fun handlePreventIdleDim(on: Boolean, approvalRequired: Boolean = true)
     fun handleWatchdog(on: Boolean)
+    fun handleBluetoothProxy(on: Boolean)
     fun handleKiosk(on: Boolean)
     fun handleSilenceBootChime(on: Boolean)
     fun handleAutoBright(on: Boolean)
@@ -1198,6 +1210,7 @@ internal fun dispatchLiveSetting(
         LiveSettingEffectOwner.VOICE -> handlers.handleVoiceEnabled(on())
         LiveSettingEffectOwner.NETWORK_ADB -> handlers.handleNetAdb(on())
         LiveSettingEffectOwner.ZIGBEE -> handlers.handleZigbee(on())
+        LiveSettingEffectOwner.BLUETOOTH_PROXY -> handlers.handleBluetoothProxy(on())
         LiveSettingEffectOwner.AUTO_BRIGHTNESS_MINIMUM -> handlers.handleAutoBrightnessMinimum(integer())
         LiveSettingEffectOwner.AUTO_BRIGHTNESS_MAXIMUM -> handlers.handleAutoBrightnessMaximum(integer())
         LiveSettingEffectOwner.AUTO_BRIGHTNESS_RESPONSE -> handlers.handleAutoBrightnessSensitivity(integer())

@@ -96,7 +96,7 @@ class PanelAssistantTransportProtocolTest {
         // Pinned as a literal: a digest derived from JSON serialisation could differ between the
         // device's org.json and the JVM's, and the integration records whatever the panel sends.
         assertEquals(
-            "91b13b197b92b36d9a35368819b9372203d8bb8b9e4bc4bfd1e5832be0c1a1b0",
+            "b556abce8dd69c0f257a7e3d47a8260ea1d78a019759050bd77baf8969c3a818",
             PanelAssistantTransportProtocol.CONTRACT_DIGEST,
         )
     }

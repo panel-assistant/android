@@ -558,6 +558,15 @@ object SettingsRegistry {
             },
         ),
         SettingSpec(
+            key = "bluetooth_proxy", type = SettingType.BOOL, group = "System",
+            tier = Tier.ADVANCED, summary = "Pass nearby Bluetooth adverts to Home Assistant.",
+            label = "Bluetooth proxy", default = "false", scope = Scope.DEVICE,
+            liveApply = true,
+            ha = haEntity("switch", "bluetooth_proxy") {
+                entityCategory("config")
+            },
+        ),
+        SettingSpec(
             key = "zigbee_router", type = SettingType.BOOL, group = "System",
             tier = Tier.ADVANCED, summary = "Use the on-board Zigbee radio as a router.",
             label = "Zigbee router", default = "false", scope = Scope.DEVICE,

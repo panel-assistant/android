@@ -572,6 +572,10 @@ class Config private constructor(
     // App watchdog: poll the dashboard app and self-heal it — relaunch if its process dies, and return
     // to it if it's been backgrounded too long. Opt-in (off by default): a stock panel never auto-acts.
     val watchdogEnabled: Boolean get() = boolPref("watchdog_enabled")
+
+    // Bluetooth proxy: scan BLE advertisements and send them to Panel Assistant. Owner opt-in, off by default.
+    val bluetoothProxy: Boolean get() = boolPref("bluetooth_proxy")
+    fun commitBluetoothProxy(on: Boolean): Boolean = commitRaw(specOf("bluetooth_proxy"), on.toString())
     fun commitWatchdogEnabled(on: Boolean): Boolean = commitRaw(specOf("watchdog_enabled"), on.toString())
 
     // Touch sound: an audible tap, owned as persisted intent rather than read back from the platform.

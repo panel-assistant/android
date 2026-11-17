@@ -70,6 +70,7 @@ internal class ServiceHaLinks(
     private val runtime: () -> ServiceRuntimeOwner<PaneldService.NetworkRuntime>,
     private val server: () -> PaneldServer,
     panelAssistantLogs: PanelAssistantLogs? = null,
+    panelAssistantBluetooth: io.panelassistant.android.panelassistant.PanelAssistantBluetooth? = null,
 ) {
     val haSocketClock: () -> Long = { android.os.SystemClock.elapsedRealtime() }
     val haSessionAuthority: DashboardHaApiSessionProvider
@@ -157,6 +158,7 @@ internal class ServiceHaLinks(
             voice = panelAssistantVoice,
             voiceStream = voiceStream,
             logs = panelAssistantLogs,
+            bluetooth = panelAssistantBluetooth,
             notifications = PanelNotificationRuntime,
             sharedSettings = io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.of(config),
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },

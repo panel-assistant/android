@@ -10193,6 +10193,16 @@
    "sourceHash": "bf85bf3bed1a0bda4d001d6d73a8b2196aec288be92fa7aba1cb27cbd9ccf105",
    "state": "machine-cross-checked"
   },
+  "settings.bluetooth_proxy.label": {
+   "text": "Bluetooth-проксі",
+   "sourceHash": "240d6a778dd30be63df0dd27f0cf4e6a796d3789fa9d4e1bfb2d0f4ae6145a54",
+   "state": "machine-draft"
+  },
+  "settings.bluetooth_proxy.summary": {
+   "text": "Передавати рекламні пакети Bluetooth поблизу до Home Assistant.",
+   "sourceHash": "c4b61d39684323920aaa2696c582c651797e96ceb7d666548cefba0bf8be1517",
+   "state": "machine-draft"
+  },
   "settings.zigbee_router.label": {
    "text": "Маршрутизатор Zigbee",
    "sourceHash": "76c68d99b8cb9505d0771ff7291ab23f70e4fcba5fa81daa256c4e50461286f5",

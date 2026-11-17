@@ -399,6 +399,8 @@ class PaneldService : Service() {
 
     // Controllers are fields so the network runtime can be rebuilt on a panel_id change.
     private lateinit var haLinks: ServiceHaLinks
+    /** The Bluetooth proxy; null on a panel without BLE hardware. */
+    private var bluetoothProxy: io.panelassistant.android.bluetooth.PanelBluetoothProxy? = null
     private val androidDeviceName by lazy { AndroidDeviceName.of(this) }
     internal var portalNameAccessibility: io.panelassistant.android.platform.AccessibilityActions =
         io.panelassistant.android.input.PanelAccessibilityService
@@ -727,10 +729,13 @@ class PaneldService : Service() {
 
         displayPower.buildControllers()
         voiceAudio.buildAnnouncements()
+        bluetoothProxy = io.panelassistant.android.bluetooth.PanelBluetoothProxy.create(this, config, profile.appCanSu)
+            ?.also { proxy -> proxy.bindStatusSink { runtime.observe()?.value?.core?.publishBluetoothProxyState() } }
         haLinks = ServiceHaLinks(
             this, scope, config, teardownBoundary, panelAssistantReporter, panelAssistantCommands,
             voiceAudio.panelAssistantVoice, voiceAudio.voiceStream, { runtime }, { server },
             panelAssistantLogs = io.panelassistant.android.panelassistant.PanelAssistantLogs(config, logCaptureApp, logCaptureSystem, java.io.File(noBackupFilesDir, "panel-log-spool")),
+            panelAssistantBluetooth = bluetoothProxy?.sender,
         )
         displayPower.bindHaAmbient()
         controls.buildLighting()
@@ -971,6 +976,7 @@ class PaneldService : Service() {
         learnedProximityEligibility = sensors::hasLearnedProximity,
         learnedProximityState = sensors::learnedProximityState,
         usbDebugging = controls.usbDebugging::observation,
+        bluetoothStatus = bluetoothProxy?.let { proxy -> proxy::status },
     ).also { core ->
         core.addStateSink(panelAssistantReporter.bindShape(core::nativeChannelShape))
         core.addEventSink(panelAssistantReporter::event)
@@ -1003,6 +1009,7 @@ class PaneldService : Service() {
             acceptCommittedAutoSleepSetting(liveSettingAuthority) { displayPower.refreshAutoSleepPresence() }
         },
         manageTable = manageTable,
+        onBluetoothProxyChanged = { bluetoothProxy?.refresh() },
     )
 
     private fun buildMdns(identity: NetworkRuntimeIdentity): MdnsAdvertiser = MdnsAdvertiser(

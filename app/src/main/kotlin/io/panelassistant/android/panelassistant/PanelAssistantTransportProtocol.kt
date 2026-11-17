@@ -46,6 +46,8 @@ internal data class PanelAssistantSession(
      * unvalidated; [PanelAssistantHaFactsStore] keeps only well-formed sections. Optional: older integrations omit it.
      */
     val haFacts: JSONObject? = null,
+    /** Panel Assistant accepted the hello's `bluetooth` offer at version 1, so `report_ble` may be sent. */
+    val bluetooth: Boolean = false,
 ) {
     /** The session token is a bearer for this session's requests; keep it out of logs. */
     override fun toString(): String =
@@ -296,7 +298,7 @@ internal object PanelAssistantTransportProtocol {
      * text, so a change to the handshake vocabulary changes the digest the integration records.
      */
     internal const val CANONICAL_CONTRACT: String =
-        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/ui_update","panel_assistant/report_log","panel_assistant/notification_callback"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_retired","unknown_state","logs","notifications_v2","notification_rich_v1"]}"""
+        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/ui_update","panel_assistant/report_log","panel_assistant/notification_callback","panel_assistant/report_ble"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_retired","unknown_state","logs","notifications_v2","notification_rich_v1"]}"""
 
     val CONTRACT_DIGEST: String = MessageDigest.getInstance("SHA-256")
         .digest(CANONICAL_CONTRACT.toByteArray(Charsets.UTF_8))
@@ -324,6 +326,8 @@ internal object PanelAssistantTransportProtocol {
         logs: JSONObject? = null,
         /** The shared-settings offer (section 25.1), sent only beside `management`. */
         sharedSettings: JSONObject? = null,
+        /** The Bluetooth proxy offer (a top-level object, not a capability), sent only on BLE hardware. */
+        bluetooth: JSONObject? = null,
     ): String = JSONObject()
         .put("id", id)
         .put("type", COMMAND_HELLO)
@@ -341,6 +345,7 @@ internal object PanelAssistantTransportProtocol {
         .apply { if (logs != null && CAPABILITY_LOGS in capabilities) put("logs", logs) }
         .apply { if (sharedSettings != null && CAPABILITY_MANAGEMENT in capabilities) put("shared_settings", sharedSettings) }
         .apply { if (CAPABILITY_MANAGEMENT in capabilities) put("managed_profiles", JSONObject().put("version", 1)) }
+        .apply { if (bluetooth != null) put("bluetooth", bluetooth) }
         .apply { if (addresses.isNotEmpty()) put("addresses", JSONArray(addresses)) }
         // An explicit statement that these channels cannot be served here, so the integration removes their
         // entities; a channel merely absent from both lists changes nothing. Omitted when empty.
@@ -513,7 +518,8 @@ internal object PanelAssistantTransportProtocol {
                 if (CAPABILITY_LOGS in capabilities) result.optJSONObject("logs")?.let { logs ->
                     (logs.opt("stream") as? String)?.takeIf { logs.opt("reliable") == 1 && it.matches(Regex("[0-9a-f]{32}")) }
                 } else null,
-                result.optJSONObject("ha")),
+                result.optJSONObject("ha"),
+                PanelBleWire.granted(result)),
         )
     }
 

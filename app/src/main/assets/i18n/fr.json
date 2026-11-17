@@ -12682,6 +12682,16 @@
       "text": "Fréquence d’échantillonnage à l’ouverture du microphone.",
       "sourceHash": "ddeaab442a03d6c16a7808ed57f5f1fdf5490efc0fec43acaa57fcdf2271c369",
       "state": "machine-cross-checked"
+    },
+    "settings.bluetooth_proxy.label": {
+      "text": "Proxy Bluetooth",
+      "sourceHash": "240d6a778dd30be63df0dd27f0cf4e6a796d3789fa9d4e1bfb2d0f4ae6145a54",
+      "state": "machine-draft"
+    },
+    "settings.bluetooth_proxy.summary": {
+      "text": "Transmettre les annonces Bluetooth proches à Home Assistant.",
+      "sourceHash": "c4b61d39684323920aaa2696c582c651797e96ceb7d666548cefba0bf8be1517",
+      "state": "machine-draft"
     }
   }
 }

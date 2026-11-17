@@ -31659,6 +31659,37 @@
       "softMaxChars": 70,
       "hardMaxChars": 90
     },
+    "settings.bluetooth_proxy.label": {
+      "text": "Bluetooth proxy",
+      "sourceHash": "240d6a778dd30be63df0dd27f0cf4e6a796d3789fa9d4e1bfb2d0f4ae6145a54",
+      "surface": "settings",
+      "context": "Configure > System: label for the bluetooth_proxy setting.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [
+        "Bluetooth"
+      ],
+      "softMaxChars": 32,
+      "hardMaxChars": 32
+    },
+    "settings.bluetooth_proxy.summary": {
+      "text": "Pass nearby Bluetooth adverts to Home Assistant.",
+      "sourceHash": "c4b61d39684323920aaa2696c582c651797e96ceb7d666548cefba0bf8be1517",
+      "surface": "settings",
+      "context": "Configure > System: one-line summary shown under the bluetooth_proxy setting's label; the full help opens behind an info button. Plain text, one line.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.bluetooth_proxy.label"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "Bluetooth",
+        "Home Assistant"
+      ],
+      "softMaxChars": 70,
+      "hardMaxChars": 90
+    },
     "settings.camera_enabled.help": {
       "text": "Off by default. Serves RTSP video with room audio where a microphone is available and permitted, and JPEG snapshots for Home Assistant. Capture starts only when a client requests media, and the panel shows a red light while the camera is open.",
       "sourceHash": "26cbf74a17b8917bdc37624458a557520a5289f5902c34ffba20f4c5fa408a0f",

@@ -206,6 +206,8 @@ internal class PanelAssistantTransportOwner(
     private val notifications: PanelNotificationSink? = null,
     /** Where the applied shared-settings revision is kept; null serves no `shared_settings.apply` and makes no offer. */
     private val sharedSettings: PanelAssistantSharedSettingsStore? = null,
+    /** The Bluetooth proxy sender; null on a panel without BLE hardware, which makes no offer. */
+    private val bluetooth: PanelAssistantBluetooth? = null,
 ) : AutoCloseable {
     private val lock = Any()
     private val generation = AtomicLong()
@@ -434,6 +436,7 @@ internal class PanelAssistantTransportOwner(
                                         throw PanelAssistantProtocolException("panel state owner changed during hello")
                                     }
                                     logs?.open(outcome.session.logs.orEmpty(), outcome.session.logsStream)
+                                    bluetooth?.open(outcome.session.bluetooth)
                                     reporting?.open(
                                         described,
                                         PanelAssistantTransportProtocol.CAPABILITY_UNKNOWN_STATE in outcome.session.capabilities,
@@ -445,6 +448,7 @@ internal class PanelAssistantTransportOwner(
                                 } finally {
                                     publish(run, PanelAssistantTransportStatus(PanelAssistantTransportPhase.WAITING, attempt))
                                     logs?.disconnect()
+                                    bluetooth?.disconnect()
                                     speaking?.close()
                                     streaming?.close()
                                     commanding?.close()
@@ -562,10 +566,11 @@ internal class PanelAssistantTransportOwner(
         }
         val logOffer = logs?.hello()
         val sharedSettingsOffer = sharedSettings?.let(PanelAssistantSharedSettings::offer)
+        val bluetoothOffer = bluetooth?.hello()
         var helloId = HELLO_ID
         fun hello() = PanelAssistantTransportProtocol.hello(
             helloId, identity, offered, described, unsupported, currentAddresses, voiceStreamClientId, logOffer,
-            sharedSettingsOffer,
+            sharedSettingsOffer, bluetoothOffer,
         )
         connection.send(hello())
         val deadline = monotonicMillis() + helloTimeoutMs
@@ -635,6 +640,7 @@ internal class PanelAssistantTransportOwner(
         } finally {
             // Retire capture authority before coroutineScope waits for a cancelled socket reader.
             logs?.disconnect()
+            bluetooth?.disconnect()
             notifying?.close()
             managing?.close()
             reader.cancel()
@@ -666,6 +672,9 @@ internal class PanelAssistantTransportOwner(
             val now = monotonicMillis()
             if (logs?.expire(now) == true) {
                 throw PanelAssistantProtocolException("log batch was not acknowledged")
+            }
+            if (bluetooth?.expire(now) == true) {
+                throw PanelAssistantProtocolException("Bluetooth batch was not acknowledged")
             }
             val notice = restart.get()
             if (notice != null && now >= notice.expiresAtMs) notice.acknowledged.complete(false)
@@ -724,13 +733,19 @@ internal class PanelAssistantTransportOwner(
                     continue
                 }
             }
+            val bleBatch = bluetooth?.next(nextMessageId, now, session.token)
+            if (bleBatch != null) {
+                connection.send(bleBatch.toString())
+                nextMessageId++
+                continue
+            }
             val logBatch = logs?.next(nextMessageId, now, session.token)
             if (logBatch != null) {
                 connection.send(logBatch.toString())
                 nextMessageId++
                 continue
             }
-            val due = listOfNotNull(awaiting ?: nextPingAt, reporting?.nextDeadline(now), commanding?.nextDeadline(now), logs?.deadline()).min()
+            val due = listOfNotNull(awaiting ?: nextPingAt, reporting?.nextDeadline(now), commanding?.nextDeadline(now), logs?.deadline(), bluetooth?.deadline(now)).min()
             val text = select<String?> {
                 frames.onReceive { it }
                 reporting?.wake?.onReceive { null }
@@ -741,6 +756,7 @@ internal class PanelAssistantTransportOwner(
                 speaking?.wake?.onReceive { null }
                 streaming?.wake?.onReceive { null }
                 logs?.wake?.onReceive { null }
+                bluetooth?.wake?.onReceive { null }
                 onTimeout((due - now).coerceAtLeast(0L)) { null }
             } ?: continue
             pongDeadline = null
@@ -781,6 +797,19 @@ internal class PanelAssistantTransportOwner(
                     }
                     else -> Unit
                 }
+                continue
+            }
+            if (frame.optString("type") == "result" && id != null && bluetooth?.result(
+                    id, frame.opt("success") == true, frame.optJSONObject("error")?.opt("code") as? String,
+                ) == true
+            ) {
+                val result = PanelAssistantTransportProtocol.reportResult(frame)
+                if (result is PanelAssistantReportResult.Failed &&
+                    result.code == PanelAssistantTransportProtocol.CODE_SESSION_UNKNOWN
+                ) {
+                    return PanelAssistantTransportProtocol.CODE_SESSION_UNKNOWN
+                }
+                if (result is PanelAssistantReportResult.Failed) log("native transport report_ble refused: ${result.code}")
                 continue
             }
             if (frame.optString("type") == "result" && id != null && logs?.result(id, frame.opt("success") == true, frame.optJSONObject("result")) == true) {

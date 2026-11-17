@@ -168,7 +168,7 @@
           "family": "relay",
           "force_update": false
         }],
-        "contract_digest": "91b13b197b92b36d9a35368819b9372203d8bb8b9e4bc4bfd1e5832be0c1a1b0",
+        "contract_digest": "b556abce8dd69c0f257a7e3d47a8260ea1d78a019759050bd77baf8969c3a818",
         "managed_profiles": {"version": 1},
         "id": 1,
         "type": "panel_assistant/hello",

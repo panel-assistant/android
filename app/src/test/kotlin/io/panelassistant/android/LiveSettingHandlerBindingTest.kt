@@ -21,6 +21,7 @@ class LiveSettingHandlerBindingTest {
         override fun handlePreventIdleDim(on: Boolean, approvalRequired: Boolean) =
             record("handlePreventIdleDim", on, approvalRequired)
         override fun handleWatchdog(on: Boolean) = record("handleWatchdog", on)
+        override fun handleBluetoothProxy(on: Boolean) = record("handleBluetoothProxy", on)
         override fun handleKiosk(on: Boolean) = record("handleKiosk", on)
         override fun handleSilenceBootChime(on: Boolean) = record("handleSilenceBootChime", on)
         override fun handleAutoBright(on: Boolean) = record("handleAutoBright", on)
@@ -78,6 +79,7 @@ class LiveSettingHandlerBindingTest {
             Case("voice_enabled", "true", expected = invocation("handleVoiceEnabled", true)),
             Case("network_adb", "true", expected = invocation("handleNetAdb", true)),
             Case("zigbee_router", "true", expected = invocation("handleZigbee", true)),
+            Case("bluetooth_proxy", "true", expected = invocation("handleBluetoothProxy", true)),
             Case(
                 "auto_brightness_minimum_percent",
                 "23",
@@ -180,6 +182,7 @@ class LiveSettingHandlerBindingTest {
             "silence_boot_chime" to "silence_boot_chime",
             "prevent_idle_dim" to "prevent_idle_dim",
             "zigbee_router" to "zigbee_router",
+            "bluetooth_proxy" to "bluetooth_proxy",
             "auto_brightness" to "auto_brightness",
             "dashboard_theme" to "dashboard_theme",
             "dashboard_idle_return" to "dashboard_idle_return_min",
