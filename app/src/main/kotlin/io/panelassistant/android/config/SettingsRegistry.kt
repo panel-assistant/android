@@ -773,6 +773,19 @@ object SettingsRegistry {
             help = "Internal token provenance retained for API/config import compatibility. Borrowed Companion tokens use the Android Companion client; Panel Assistant browser sign-ins use the panel HTTP origin. Not a user preference.",
         ),
         SettingSpec(
+            key = "ha_trusted_certificates", type = SettingType.STRING, group = "Dashboard",
+            renderer = RendererApply.READMIT,
+            tier = Tier.ADVANCED,
+            label = "Home Assistant certificate", default = "", scope = Scope.DEVICE, hidden = true,
+            maxChars = 16 * 1024,
+            help = "The certificate Home Assistant serves, delivered by Panel Assistant. The panel trusts it for the Home Assistant address only, and only when Android's own certificate store does not.",
+            validate = { raw ->
+                if (raw.isBlank()) Validation.Ok("")
+                else if (io.panelassistant.android.security.HaServerTrust.parsePem(raw).isNotEmpty()) Validation.Ok(raw.trim())
+                else Validation.Bad("ha_trusted_certificates: expected one or more PEM certificates")
+            },
+        ),
+        SettingSpec(
             key = "dashboard_entity_overrides", type = SettingType.STRING, group = "Dashboard",
             renderer = RendererApply.REBUILD,
             tier = Tier.ADVANCED,

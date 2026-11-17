@@ -2301,6 +2301,31 @@ class DashboardActivity : AppCompatActivity() {
                 // built-in renderer scale once the document finishes loading.
                 applyZoom()
             }
+            // PROTOTYPE fallback: reached only if the process TrustManagerFactory wrapper did not reach
+            // Chromium. Proceeds only for an untrusted-only error on the bound host whose served leaf is,
+            // or is issued by, the certificate Panel Assistant delivered; everything else is cancelled.
+            override fun onReceivedSslError(view: WebView, handler: android.webkit.SslErrorHandler, error: android.net.http.SslError) {
+                val trust = io.panelassistant.android.security.HaServerTrust
+                val leaf: java.security.cert.X509Certificate? = runCatching {
+                    if (android.os.Build.VERSION.SDK_INT >= 29) error.certificate.x509Certificate
+                    else android.net.http.SslCertificate.saveState(error.certificate)
+                        .getByteArray("x509-certificate")
+                        ?.let {
+                            java.security.cert.CertificateFactory.getInstance("X.509")
+                                .generateCertificate(it.inputStream()) as java.security.cert.X509Certificate
+                        }
+                }.getOrNull()
+                val host = trust.hostOf(error.url)
+                val onlyUntrusted = error.primaryError == android.net.http.SslError.SSL_UNTRUSTED &&
+                    (0 until android.net.http.SslError.SSL_MAX_ERROR).none {
+                        it != android.net.http.SslError.SSL_UNTRUSTED && error.hasError(it)
+                    }
+                val accept = leaf != null && onlyUntrusted &&
+                    trust.accepts(arrayOf(leaf), host, trust.snapshot())
+                Log.w(TAG, "webview ssl error primary=${error.primaryError} host=$host leaf=${leaf != null} -> ${if (accept) "proceed (delivered certificate)" else "cancel"}")
+                if (accept) handler.proceed() else handler.cancel()
+            }
+
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (!rendererCurrent(generation, view) || !request.isForMainFrame) return
                 swipe?.isRefreshing = false

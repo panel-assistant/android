@@ -39,6 +39,29 @@ class HaPaneldApp : Application() {
         // This is earlier than ContentProvider creation. Merely finding a valid or corrupt marker
         // closes ordinary DB/service admission until onCreate reconciles the root journal.
         GuardDbProcessAdmission.prime(base)
+        // Before anything builds an SSLContext or TrustManagerFactory (the WebView included). The
+        // snapshot is read lazily at the first refused handshake, never here: no database at attach.
+        io.panelassistant.android.security.HaServerTrust.install()
+        io.panelassistant.android.security.HaServerTrust.setSource(::haTrustSnapshot)
+    }
+
+    /** Strong reference: SharedPreferences holds its listeners weakly. */
+    private var haTrustListener: android.content.SharedPreferences.OnSharedPreferenceChangeListener? = null
+
+    private fun haTrustSnapshot(): io.panelassistant.android.security.HaServerTrust.Snapshot {
+        val config = Config(this)
+        if (haTrustListener == null) {
+            haTrustListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                if (key == "ha_url" || key == "ha_trusted_certificates") {
+                    io.panelassistant.android.security.HaServerTrust.invalidate()
+                }
+            }.also(config::registerChangeListener)
+        }
+        val trust = io.panelassistant.android.security.HaServerTrust
+        return io.panelassistant.android.security.HaServerTrust.Snapshot(
+            trust.hostOf(config.stringPref("ha_url")),
+            trust.parsePem(config.stringPref("ha_trusted_certificates")),
+        )
     }
 
     override fun onCreate() {

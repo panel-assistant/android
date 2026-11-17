@@ -31,7 +31,13 @@ internal class DirectConfigOnboarding(private val config: Config) {
      */
     suspend fun augmentPostWithVerifiedHandover(posted: Parameters): HandoverConfigPost =
         rewritePostForHandover(posted, config.haUrl) { offered ->
-            withContext(Dispatchers.IO) { verifyHandedOverHaUrl(offered) }
+            // A certificate delivered in the same POST is not stored yet; the probe sees it anyway.
+            val trust = io.panelassistant.android.security.HaServerTrust
+            val delivered = trust.parsePem(posted["ha_trusted_certificates"])
+            withContext(Dispatchers.IO) {
+                if (delivered.isEmpty()) verifyHandedOverHaUrl(offered)
+                else trust.withSnapshot(io.panelassistant.android.security.HaServerTrust.Snapshot(trust.hostOf(offered), delivered)) { verifyHandedOverHaUrl(offered) }
+            }
                 .also { Log.i(TAG, "config: handed-over Home Assistant URL verification ${it.name.lowercase()}") }
         }
 
