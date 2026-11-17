@@ -246,22 +246,22 @@ internal fun shouldEnableWebViewDebugging(networkAdbEnabled: Boolean, hardenedSe
  * HALs on these panels cannot share with the session. Declaring CAMERA for the service must never
  * arm that branch by accident.
  *
- * Microphone capture needs three things, and the Android permission is the least of them. It needs
- * an explicit opt-in, because provisioning grants `RECORD_AUDIO` to every panel and a granted
- * permission is therefore not a decision anybody made about this page. It needs an idle shared
- * source, because the panel has one microphone and one capture client, so handing the page a
- * recorder while ha-paneld holds a lease takes the microphone from one of them silently. And it
- * needs the permission itself. A resource this build does not understand is never granted.
+ * Microphone capture needs three things here. The owner's setting, because provisioning grants
+ * `RECORD_AUDIO` to every panel and a granted permission is therefore not a decision anybody made about
+ * this page. A Home Assistant page: the dashboard is curated, and a site it links to or embeds is not.
+ * And the permission itself, which an owner who wants the microphone off can take away. Whether the
+ * microphone is free is decided afterwards, by [DashboardPageMicrophone], because the wake word steps
+ * aside for an admitted page. A resource this build does not understand is never granted.
  */
 internal fun webViewCaptureGrants(
     requested: Array<String>,
     permissionHeld: (String) -> Boolean,
-    microphoneIdle: () -> Boolean,
+    fromHomeAssistant: Boolean,
     webViewCaptureAllowed: () -> Boolean,
 ): Array<String> = requested.filter { resource ->
     when (resource) {
         PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
-            webViewCaptureAllowed() && permissionHeld(Manifest.permission.RECORD_AUDIO) && microphoneIdle()
+            fromHomeAssistant && webViewCaptureAllowed() && permissionHeld(Manifest.permission.RECORD_AUDIO)
         else -> false
     }
 }.toTypedArray()

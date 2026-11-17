@@ -803,6 +803,13 @@ object SettingsRegistry {
             label = "Auto-subscribe runtime accesses", default = "true", scope = Scope.PORTABLE, hidden = true,
             help = "Missing entities read through hass.states may be added automatically. Evidence remains visible when disabled.",
         ),
+        SettingSpec(
+            key = "dashboard_microphone", type = SettingType.BOOL, group = "Dashboard",
+            tier = Tier.ADVANCED, summary = "Let dashboard cards such as Assist use the microphone.",
+            label = "Dashboard microphone", default = "true", scope = Scope.DEVICE,
+            help = "Lets the Home Assistant dashboard on this panel record from the microphone, so the Assist button and other cards that listen work as they do in a browser. Only Home Assistant's own pages are allowed, never another site a dashboard links to or embeds. The wake word pauses while a page records and resumes when it stops.\n\nHome Assistant offers its microphone only on a secure address (HTTPS). Turn this off to keep dashboard pages from recording.",
+            availableWhen = { it.microphone.offered },
+        ),
         // Last in the group on purpose where display sizing exists: the display-density control is the
         // preferred way to size a dashboard, so this app-level zoom sits below the connection settings
         // users should actually set. Without root or the helper there is no density control, and zoom is

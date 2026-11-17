@@ -139,6 +139,10 @@ class DashboardActivity : AppCompatActivity() {
 
     // --- long-run reliability state (all touched on the main thread only) ---
     private val main = Handler(Looper.getMainLooper())
+    // Created at the first page request, never to end one: a dashboard that never asked holds nothing.
+    private var pageMicrophoneOwner: DashboardPageMicrophone? = null
+    private fun pageMicrophone(): DashboardPageMicrophone = pageMicrophoneOwner
+        ?: DashboardPageMicrophone(main, getSystemService(android.media.AudioManager::class.java)).also { pageMicrophoneOwner = it }
     // Camera trial: the permission dialog may only be raised from an observably resumed activity, and
     // AndroidX reports RESUMED only after onResume returns; this gate holds a signal that lands too
     // early or while paused and delivers it at the lifecycle's own ON_RESUME.
@@ -539,6 +543,7 @@ class DashboardActivity : AppCompatActivity() {
      *  frozen for every future WebView in this forever process (a never-blank violation). An activity a
      *  later one has replaced leaves them alone: that one owns them now, and may have frozen its own page. */
     private fun teardownWeb() {
+        pageMicrophoneOwner?.end()
         rendererRoute = null
         signInShownForUrl = null // the sign-in WebView is going away; a later call must rebuild it
         pacer.wakeMediaRecovery.invalidate()
@@ -2195,6 +2200,7 @@ class DashboardActivity : AppCompatActivity() {
                 (view.parent as? android.view.ViewGroup)?.removeView(view)
                 view.destroy()
                 if (owned) {
+                    pageMicrophoneOwner?.end()
                     rendererGate.invalidate()
                     bridge.invalidateForCrash()
                     detachLifecycleBar()
@@ -2330,11 +2336,11 @@ class DashboardActivity : AppCompatActivity() {
      * Without a WebChromeClient, three dashboard interactions fail SILENTLY: JS `confirm()` (the frontend
      * uses it for destructive actions — the UI hangs on an unanswered result), fullscreen video, and
      * getUserMedia permission requests. This provides the minimum: native dialogs for confirm/alert,
-     * fullscreen show/hide, and a permission handler that grants only resources whose Android permission
-     * we actually hold — mic is out of scope (the manifest declares no RECORD_AUDIO today, so this stays
-     * denied) and the camera is refused outright, because the camera trial's session owner is the only
-     * thing allowed to open the device and a page's `getUserMedia()` is not one of its subscribers —
-     * else denies explicitly so the card shows its own error instead of hanging.
+     * fullscreen show/hide, and a permission handler that grants the microphone to Home Assistant's own
+     * pages when the owner's setting allows it (the wake word steps aside while the page records), and
+     * refuses the camera outright, because the camera trial's session owner is the only thing allowed to
+     * open the device and a page's `getUserMedia()` is not one of its subscribers. Anything else is
+     * denied explicitly so the card shows its own error instead of hanging.
      */
     private fun dashboardChromeClient(generation: Long) = object : WebChromeClient() {
         override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {
@@ -2378,15 +2384,23 @@ class DashboardActivity : AppCompatActivity() {
 
         override fun onPermissionRequest(request: PermissionRequest) {
             if (!rendererCurrent(generation)) { request.deny(); return }
-            val granted = webViewCaptureGrants(
+            val config = activityConfig
+            val admitted = webViewCaptureGrants(
                 requested = request.resources,
                 permissionHeld = { permission ->
                     ContextCompat.checkSelfPermission(this@DashboardActivity, permission) == PackageManager.PERMISSION_GRANTED
                 },
-                microphoneIdle = MicrophoneAdmission.isIdle,
+                fromHomeAssistant = dashboardNavigationAllowed(
+                    config.haEffectiveUrl, request.origin.toString(),
+                    allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config),
+                ),
                 webViewCaptureAllowed = MicrophoneAdmission.webViewCaptureAllowed,
             )
-            if (granted.isNotEmpty()) request.grant(granted) else request.deny()
+            if (admitted.isEmpty()) request.deny() else pageMicrophone().request(request, admitted)
+        }
+
+        override fun onPermissionRequestCanceled(request: PermissionRequest) {
+            pageMicrophoneOwner?.cancel(request)
         }
     }
 

@@ -10403,6 +10403,21 @@
       "sourceHash": "505de923eb7e143bb6607cc1871c1616f853d12d28fc40a81d3198e0c6477af3",
       "state": "machine-cross-checked"
     },
+    "settings.dashboard_microphone.help": {
+      "text": "Lets the Home Assistant dashboard on this panel record from the microphone, so the Assist button and other cards that listen work as they do in a browser. Only Home Assistant's own pages are allowed, never another site a dashboard links to or embeds. The wake word pauses while a page records and resumes when it stops.\n\nHome Assistant offers its microphone only on a secure address (HTTPS). Turn this off to keep dashboard pages from recording.",
+      "sourceHash": "c41d0200efbcbae347630fa0da4870e9620fd82ffc779756a376c84ed71457c4",
+      "state": "english-fallback"
+    },
+    "settings.dashboard_microphone.label": {
+      "text": "Dashboard microphone",
+      "sourceHash": "fc2c38002c555280d5dd9ffba1f1b4d3eeda568c9cb7911a1991d8b809b79cb9",
+      "state": "english-fallback"
+    },
+    "settings.dashboard_microphone.summary": {
+      "text": "Let dashboard cards such as Assist use the microphone.",
+      "sourceHash": "cfc21b6ddbcfc5493a31a2ea36e005ea98ae8bc794c088e46769d6a7a0b375ee",
+      "state": "english-fallback"
+    },
     "settings.presence_mode.help": {
       "text": "面板如何判断附近是否有人。触摸屏幕始终视为有人在场。\n\n- **自动**根据你的触摸校准接近传感器。\n- **Home Assistant 设备**使用面板所在 Home Assistant 区域的存在设备。没有可用设备时，使用触摸后的延迟时间。\n- **手动**使用你通过校准向导记录的读数。\n- **混合**以向导读数为起点，并继续根据触摸学习。\n- **关闭**不使用存在检测；自动休眠会在触摸延迟时间结束后关闭屏幕。",
       "sourceHash": "29f58d54686b32bedf4ae556bb9c514cce2051c80216e2d801ee321db3bf8741",

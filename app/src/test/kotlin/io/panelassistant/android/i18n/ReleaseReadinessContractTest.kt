@@ -19,10 +19,18 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
             // The notification card's severity words have explicit English fallback records pending their
             // translation pass; that pass removes this line.
             key in PENDING_NOTIFICATION_SEVERITY_WORDS ||
+            // The Dashboard microphone setting ships English fallbacks pending its translation pass,
+            // which removes this line.
+            key in PENDING_DASHBOARD_MICROPHONE_KEYS ||
             EarlyAccessReviewHold.holds(locale, key, translated)
 }
 
 private val PENDING_NOTIFICATION_SEVERITY_WORDS = setOf("dashboard.notification.critical", "dashboard.notification.time_sensitive")
+internal val PENDING_DASHBOARD_MICROPHONE_KEYS = setOf(
+    "settings.dashboard_microphone.label",
+    "settings.dashboard_microphone.summary",
+    "settings.dashboard_microphone.help",
+)
 
 class ReleaseReadinessContractTest {
     // Source-text reason: loads the shipped i18n catalogues as input data.
