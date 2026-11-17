@@ -65,9 +65,18 @@ internal object PanelBleWire {
     /** Whether a hello result grants v1. Anything else, including an older Panel Assistant's silence, is no grant. */
     fun granted(result: JSONObject?): Boolean = result?.optJSONObject("bluetooth")?.opt("version") == VERSION
 
-    fun trimTrailingZeros(bytes: ByteArray): ByteArray {
-        var end = bytes.size
-        while (end > 0 && bytes[end - 1] == 0.toByte()) end--
+    /**
+     * The complete AD structures of a scan record. Android pads the record with zeros, so it ends at the first
+     * zero length byte; a structure's own data may end in zero and is kept whole. A structure that overruns the
+     * record is dropped with everything after it.
+     */
+    fun adStructures(bytes: ByteArray): ByteArray {
+        var end = 0
+        while (end < bytes.size) {
+            val length = bytes[end].toInt() and 0xFF
+            if (length == 0 || end + 1 + length > bytes.size) break
+            end += 1 + length
+        }
         return if (end == bytes.size) bytes else bytes.copyOf(end)
     }
 
@@ -131,7 +140,7 @@ internal class PanelAssistantBluetooth(
     @Synchronized fun record(address: String?, rssi: Int, scanRecord: ByteArray?, timestampNanos: Long) {
         if (!granted) return
         val mac = PanelBleWire.address(address)
-        val raw = scanRecord?.let(PanelBleWire::trimTrailingZeros)
+        val raw = scanRecord?.let(PanelBleWire::adStructures)
         if (mac == null || raw == null || raw.isEmpty() || raw.size > PanelBleWire.MAX_RAW_BYTES || rssi !in -127..20) {
             drop(1)
             return

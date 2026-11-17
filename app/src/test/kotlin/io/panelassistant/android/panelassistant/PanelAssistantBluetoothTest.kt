@@ -134,9 +134,16 @@ class PanelAssistantBluetoothTest {
         assertEquals(500L + 1_000L, ble.deadline(500L))
     }
 
-    @Test fun `trailing zero bytes are trimmed and inner zeros kept`() {
-        assertEquals(listOf<Byte>(2, 0, 1), PanelBleWire.trimTrailingZeros(byteArrayOf(2, 0, 1, 0, 0)).toList())
-        assertEquals(0, PanelBleWire.trimTrailingZeros(ByteArray(4)).size)
+    @Test fun `raw keeps whole AD structures and drops the zero padding`() {
+        assertEquals(listOf<Byte>(2, 0, 1), PanelBleWire.adStructures(byteArrayOf(2, 0, 1, 0, 0)).toList())
+        assertEquals(0, PanelBleWire.adStructures(ByteArray(4)).size)
+        // A last structure whose data ends in zero (manufacturer data FF 4C 00 then 00) stays whole.
+        assertEquals(listOf<Byte>(2, 1, 6, 4, -1, 0x4C, 0, 0),
+            PanelBleWire.adStructures(byteArrayOf(2, 1, 6, 4, -1, 0x4C, 0, 0, 0, 0)).toList())
+        // An unpadded record that ends in a zero data byte is returned as it is.
+        assertEquals(listOf<Byte>(2, 0x0A, 0), PanelBleWire.adStructures(byteArrayOf(2, 0x0A, 0)).toList())
+        // A structure overrunning the record is dropped.
+        assertEquals(listOf<Byte>(2, 1, 6), PanelBleWire.adStructures(byteArrayOf(2, 1, 6, 9, -1, 1)).toList())
     }
 
     @Test fun `the hello offer carries only a real source`() {
