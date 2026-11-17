@@ -169,6 +169,12 @@ class HaConnectionRoutesTest {
 
         assertTrue(HaConnectionRoutes.hasLearned(config))
         assertEquals("dev1", io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.read(config)?.deviceId)
+        // The facts now belong to that session: its own push lands, another session's does not.
+        fun push(session: String) = io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.mergePush(
+            config, "ha_facts.update", JSONObject().put("ha", JSONObject().put("device_id", "dev2")), session,
+        ) { true }
+        assertEquals(emptySet<String>(), push("another"))
+        assertEquals(setOf("device_id"), push("opaque"))
         native.owner.close()
     }
 
