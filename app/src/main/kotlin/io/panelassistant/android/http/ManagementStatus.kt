@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.device.VendorSoftwareMonitor
 import io.panelassistant.android.PanelTokens
 import io.panelassistant.android.Config
 import io.panelassistant.android.i18n.Strings as AppStrings
@@ -176,6 +177,8 @@ internal fun managementStatusJson(
                 HardwareSerial.shared.read(management.privilege.directSuReady),
                 config.androidId,
                 NetworkMacs.shared.read(),
+                Build.FINGERPRINT,
+                VendorSoftwareMonitor.latest(),
             )
         }," +
         "\"zigbee_gateway\":$zigbee,\"storage_health\":${storage.statusJson()}," +

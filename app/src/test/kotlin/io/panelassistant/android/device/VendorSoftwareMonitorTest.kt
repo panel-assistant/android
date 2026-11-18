@@ -1,0 +1,178 @@
+package io.panelassistant.android.device
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Drives the monitor the way the service does: a stored record, a read, and the checks it runs. */
+class VendorSoftwareMonitorTest {
+    private class MemoryStore(var raw: String? = null) : VendorSoftwareStore {
+        var saves = 0
+        override fun load(): String? = raw
+        override fun save(encoded: String) {
+            saves++
+            raw = encoded
+        }
+    }
+
+    private val x2iFingerprint = "Shelly/Jenna/Jenna:11/RD2A.211001.002/vJenna.9a5979d:user/release-keys"
+    private fun stargate(code: Long, name: String) =
+        VendorApp("cloud.shelly.stargate", VendorApp.ROLE_DEVICE_OWNER, name, code, 1_761_268_074_000)
+    private val x2i284 = VendorIdentity(x2iFingerprint, stargate(261019446, "2.8.4-f71b1f4f8"))
+    private val x2i285 = VendorIdentity(x2iFingerprint, stargate(261100000, "2.8.5-test"))
+    private val hall = VendorIdentity("tuya/tpa10/tpa10:11/RD2A.211001.002/2.6.8-beta.33:userdebug/release-keys", null)
+    private val hallNext = hall.copy(fingerprint = "tuya/tpa10/tpa10:11/RD2A.211001.002/2.6.9:userdebug/release-keys")
+
+    private class Harness(store: MemoryStore, var current: VendorIdentity?, var now: Long = 1_000) {
+        val logs = mutableListOf<String>()
+        var checkRuns = 0
+        var checkResult: () -> Map<String, String> = { mapOf("home" to "ok", "admin" to "ok", "profile" to "x") }
+        val monitor = VendorSoftwareMonitor(
+            store = store,
+            read = { current },
+            checks = { checkRuns++; checkResult() },
+            now = { now },
+            log = { logs += it },
+        )
+    }
+
+    @Test fun firstReadRecordsABaselineWithNoTransitionAndNoChecks() {
+        val store = MemoryStore()
+        val h = Harness(store, x2i284)
+        val state = h.monitor.observe()!!
+        assertEquals(x2i284, state.baseline)
+        assertTrue(state.transitions.isEmpty())
+        assertEquals(0, h.checkRuns)
+        assertEquals(1, h.logs.count { it.startsWith("vendor baseline recorded") })
+        assertTrue(h.logs.none { it.contains("changed") })
+    }
+
+    @Test fun anIdenticalReadWritesAndLogsNothing() {
+        val store = MemoryStore()
+        val h = Harness(store, x2i284)
+        h.monitor.observe()
+        val saves = store.saves
+        val logs = h.logs.size
+        h.now = 2_000
+        h.monitor.observe()
+        assertEquals(saves, store.saves)
+        assertEquals(logs, h.logs.size)
+        assertEquals(0, h.checkRuns)
+    }
+
+    @Test fun aVendorAppUpdateWithTheSameFingerprintIsOneTransitionThenChecks() {
+        val store = MemoryStore()
+        val h = Harness(store, x2i284)
+        h.monitor.observe()
+        h.current = x2i285
+        h.now = 5_000
+        val state = h.monitor.observe()!!
+        assertEquals(x2i285, state.baseline)
+        val t = state.transitions.single()
+        assertEquals(x2i284, t.from)
+        assertEquals(x2i285, t.to)
+        assertEquals(mapOf("home" to "ok", "admin" to "ok", "profile" to "x"), t.checks)
+        assertEquals(1, h.checkRuns)
+        val changed = h.logs.single { it.startsWith("vendor software changed") }
+        assertTrue(changed, changed.contains("261019446") && changed.contains("261100000"))
+        assertTrue(changed, !changed.contains("fingerprint"))
+        // Survives a restart of the process: a new monitor over the same store sees no new change.
+        val again = Harness(store, x2i285)
+        again.monitor.observe()
+        assertEquals(0, again.checkRuns)
+        assertTrue(again.logs.isEmpty())
+        assertEquals(1, VendorSoftwareLedger.decode(store.raw)!!.transitions.size)
+    }
+
+    @Test fun aSystemUpdateOnAPanelWithNoVendorAppIsATransition() {
+        val store = MemoryStore()
+        val h = Harness(store, hall)
+        h.monitor.observe()
+        h.current = hallNext
+        val t = h.monitor.observe()!!.transitions.single()
+        assertTrue(t.describe(), t.describe().startsWith("fingerprint "))
+        assertEquals(1, h.checkRuns)
+    }
+
+    @Test fun onlyTheVersionNameOrUpdateTimeChangingIsNotAChange() {
+        val store = MemoryStore()
+        val h = Harness(store, x2i284)
+        h.monitor.observe()
+        h.current = x2i284.copy(app = x2i284.app!!.copy(versionName = "renamed", updatedAtMs = 9))
+        assertTrue(h.monitor.observe()!!.transitions.isEmpty())
+    }
+
+    @Test fun theVendorAppDisappearingOrAppearingIsAChange() {
+        val store = MemoryStore()
+        val h = Harness(store, x2i284)
+        h.monitor.observe()
+        h.current = x2i284.copy(app = null)
+        assertNull(h.monitor.observe()!!.transitions.last().to.app)
+        h.current = x2i284
+        assertNotNull(h.monitor.observe()!!.transitions.last().to.app)
+        assertEquals(2, h.checkRuns)
+    }
+
+    @Test fun checksInterruptedAfterTheTransitionRunOnceAtTheNextObserveWithoutASecondTransition() {
+        val store = MemoryStore()
+        val h = Harness(store, x2i284)
+        h.monitor.observe()
+        h.current = x2i285
+        h.checkResult = { throw IllegalStateException("process killed") }
+        // The crash is modelled by a store that holds the transition but not its results.
+        val committed = VendorSoftwareLedger.observe(VendorSoftwareLedger.decode(store.raw), x2i285, 7_000)
+            as VendorSoftwareLedger.Outcome.Changed
+        store.raw = VendorSoftwareLedger.encode(committed.state)
+        val restarted = Harness(store, x2i285)
+        val state = restarted.monitor.observe()!!
+        assertEquals(1, state.transitions.size)
+        assertEquals(1, restarted.checkRuns)
+        assertNotNull(state.transitions.single().checks)
+        assertTrue(restarted.logs.none { it.startsWith("vendor software changed") })
+        // And never again.
+        Harness(store, x2i285).also { it.monitor.observe(); assertEquals(0, it.checkRuns) }
+    }
+
+    @Test fun aFailingCheckIsRecordedAsFailedAndStillClosesTheTransition() {
+        val store = MemoryStore()
+        val h = Harness(store, x2i284)
+        h.monitor.observe()
+        h.current = x2i285
+        h.checkResult = { throw IllegalStateException("boom") }
+        val t = h.monitor.observe()!!.transitions.single()
+        assertEquals("failed: IllegalStateException", t.checks!!["checks"])
+        h.checkResult = { mapOf("home" to "ok") }
+        h.monitor.observe()
+        // A recorded failure is a result: the next observe does not rerun the checks.
+        assertEquals(1, h.checkRuns)
+    }
+
+    @Test fun anUnreadableIdentityChangesNothing() {
+        val store = MemoryStore()
+        val h = Harness(store, null)
+        assertNull(h.monitor.observe())
+        assertNull(store.raw)
+    }
+
+    @Test fun onlyTheLatestTransitionsAreKept() {
+        val store = MemoryStore()
+        val h = Harness(store, x2i284)
+        h.monitor.observe()
+        repeat(VendorSoftwareLedger.MAX_TRANSITIONS + 3) { i ->
+            h.current = VendorIdentity(x2iFingerprint, stargate(261019447L + i, "v$i"))
+            h.monitor.observe()
+        }
+        val state = VendorSoftwareLedger.decode(store.raw)!!
+        assertEquals(VendorSoftwareLedger.MAX_TRANSITIONS, state.transitions.size)
+        assertEquals(state.baseline, state.transitions.last().to)
+    }
+
+    @Test fun anUnreadableStoredRecordStartsAFreshBaseline() {
+        val store = MemoryStore("{not json")
+        val h = Harness(store, x2i284)
+        assertTrue(h.monitor.observe()!!.transitions.isEmpty())
+        assertEquals(0, h.checkRuns)
+    }
+}

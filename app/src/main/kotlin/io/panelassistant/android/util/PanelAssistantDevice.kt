@@ -1,5 +1,7 @@
 package io.panelassistant.android.util
 
+import io.panelassistant.android.device.VendorSoftwareLedger
+import io.panelassistant.android.device.VendorSoftwareState
 import org.json.JSONObject
 
 /**
@@ -84,9 +86,25 @@ object PanelAssistantDevice {
         hardwareSerial: String?,
         androidId: String?,
         networkMacs: List<String> = emptyList(),
+        buildFingerprint: String? = null,
+        vendorSoftware: VendorSoftwareState? = null,
     ): String {
         val entries = buildList {
             field(firmware)?.let { add("\"firmware\":${JSONObject.quote(it)}") }
+            field(buildFingerprint)?.let { add("\"build_fingerprint\":${JSONObject.quote(it)}") }
+            // What the vendor software is now and its last change, so a regression after a vendor update
+            // can be traced to it. Released integrations keep only the fields they list here.
+            vendorSoftware?.let { state ->
+                add("\"vendor_software\":${state.baseline.app?.let { VendorSoftwareLedger.appJson(it) } ?: "null"}")
+                state.transitions.lastOrNull()?.let { t ->
+                    val change = JSONObject()
+                        .put("at", t.atMs)
+                        .put("from", VendorSoftwareLedger.identityJson(t.from))
+                        .put("to", VendorSoftwareLedger.identityJson(t.to))
+                        .put("checks", t.checks?.let { JSONObject(it as Map<*, *>) } ?: JSONObject.NULL)
+                    add("\"vendor_change\":$change")
+                }
+            }
             field(androidRelease)?.let { add("\"android_release\":${JSONObject.quote(it)}") }
             (field(hardwareSerial) ?: field(androidId))?.let { add("\"serial_number\":${JSONObject.quote(it)}") }
             if (networkMacs.isNotEmpty()) {

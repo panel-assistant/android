@@ -73,7 +73,10 @@ class PanelAssistantDeviceStatusContractTest {
         val properties = openApi.getJSONObject("components").getJSONObject("schemas")
             .getJSONObject("PanelAssistantHardware").getJSONObject("properties")
         assertEquals(
-            setOf("firmware", "android_release", "serial_number", "network_macs"),
+            setOf(
+                "firmware", "android_release", "serial_number", "network_macs",
+                "build_fingerprint", "vendor_software", "vendor_change",
+            ),
             properties.keys().asSequence().toSet(),
         )
     }

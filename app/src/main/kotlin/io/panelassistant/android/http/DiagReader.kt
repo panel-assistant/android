@@ -402,6 +402,7 @@ object DiagReader {
         vendorService?.let { appendLine(it) }
         // On a Shelly the vendor app's version is the firmware version; Build.DISPLAY does not change.
         profile.vendorHomePackages.firstOrNull()?.let { appendLine(vendorAppLine(pkgVer(ctx, it))) }
+        io.panelassistant.android.device.VendorSoftwareMonitor.latest()?.let { vendorSoftwareLines(it).forEach(::appendLine) }
         appendLine("[capabilities] " + capabilityRows.joinToString(" | ") { "${it.name(english)}=${it.status}" })
         val updates = UpdateChecker.current(ctx)   // revalidated: no stale entry for an uninstalled Companion
         if (updates.isNotEmpty()) {
@@ -430,6 +431,14 @@ object DiagReader {
 
     /** Version only: a custom profile's package id stays out of the report. */
     internal fun vendorAppLine(version: String): String = "[vendor-app] version=$version"
+
+    /** The vendor software baseline and its recorded changes, newest last; see VendorSoftwareMonitor. */
+    internal fun vendorSoftwareLines(state: io.panelassistant.android.device.VendorSoftwareState): List<String> =
+        listOf("[vendor-baseline] ${state.baseline.describe()} since=${java.time.Instant.ofEpochMilli(state.sinceMs)}") +
+            state.transitions.map { t ->
+                "[vendor-transition] ${java.time.Instant.ofEpochMilli(t.atMs)} ${t.describe()} checks=" +
+                    (t.checks?.entries?.joinToString(",") { (k, v) -> "$k=$v" } ?: "pending")
+            }
     /** The last Companion servers read's `sqlite3` failure, if it failed. */
     internal fun companionDbLine(observation: io.panelassistant.android.control.CompanionDb.ServerObservation?): String? =
         observation?.failure?.let { "[companion-db] read failed: $it" }

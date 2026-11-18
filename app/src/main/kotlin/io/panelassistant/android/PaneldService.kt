@@ -497,7 +497,43 @@ class PaneldService : Service() {
     private val receivers = ServiceReceivers(
         this, teardownBoundary, voiceAudio.microphoneMute,
         { controls.vendorServiceStarter }, { displayPower.screen }, { core }, { webViewRebindRestart },
+        onPackageChanged = { pkg -> if (pkg != packageName) observeVendorSoftware() },
     )
+    // The vendor software baseline: read at start (a system update reboots) and on package changes.
+    private val vendorSoftware by lazy {
+        io.panelassistant.android.device.VendorSoftwareMonitor(
+            store = io.panelassistant.android.device.AndroidVendorSoftwareStore(this),
+            read = {
+                io.panelassistant.android.device.VendorSoftwareMonitor.readIdentity(this, profile.vendorHomePackages)
+            },
+            checks = ::vendorChangeChecks,
+        )
+    }
+
+    private fun observeVendorSoftware() {
+        if (teardownBoundary.isStopping) return
+        scope.launch(Dispatchers.IO) { runCatching { vendorSoftware.observe() } }
+    }
+
+    /**
+     * The existing self-checks a vendor change is followed by, as read-only observations: whether the
+     * panel still answers HOME (the same proof the installer reads), whether its device admin is still
+     * active, and which profile it resolved.
+     */
+    private fun vendorChangeChecks(): Map<String, String> = buildMap {
+        put("home", runCatching {
+            val proof = controls.system.homeUiProof(
+                config.dashboardPackage, KioskAdminUi.isVisible(),
+                requireOwnedHome = config.requiresOwnedHomeProof(setupForegroundRequested = false),
+            )
+            if (proof.state == "ready") "ok" else "${proof.state}: ${proof.reason}"
+        }.getOrElse { "failed: ${it.javaClass.simpleName}" })
+        put("admin", runCatching {
+            if (io.panelassistant.android.platform.AndroidScreenPower(this@PaneldService).isDeviceAdminActive()) "ok" else "inactive"
+        }.getOrElse { "failed: ${it.javaClass.simpleName}" })
+        put("profile", runCatching { profile.id }.getOrElse { "failed: ${it.javaClass.simpleName}" })
+    }
+
     private val restartAfterInternalBoundary = AtomicBoolean(false)
     private var upgradeShutdownClaim: UpgradeShutdownClaim? = null
     private val startupRecoveryPrefs by lazy {
@@ -1814,6 +1850,7 @@ class PaneldService : Service() {
             receivers.startScreenOnReconciliation()
             controls.startVendorService()
             receivers.startWebViewRebindWatch()
+            observeVendorSoftware()
             sensors.start(
                 onLux = { lux ->
                     submitIlluminanceIfExposed(

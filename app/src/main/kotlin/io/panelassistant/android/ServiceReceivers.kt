@@ -32,6 +32,8 @@ internal class ServiceReceivers(
     private val screen: () -> ScreenController,
     private val core: () -> PanelStateCore,
     private val webViewRebindRestart: () -> ProfileRestartCoordinator,
+    /** Any package installed or replaced while the service runs; a vendor app can update without a reboot. */
+    private val onPackageChanged: (String?) -> Unit = {},
 ) {
     // Guards both receiver fields, so a startup registering on the runtime lane and onDestroy releasing
     // on the main thread cannot interleave (see releaseServiceReceivers).
@@ -174,6 +176,7 @@ internal class ServiceReceivers(
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (teardownBoundary.isStopping) return
+                onPackageChanged(intent?.data?.schemeSpecificPart)
                 // Resolved at most once per broadcast, and only if the cheap questions did not already
                 // answer: an app updating in the background on a healthy panel costs nothing here.
                 val provider = lazy { resolveWebViewProviderIdentity() }
