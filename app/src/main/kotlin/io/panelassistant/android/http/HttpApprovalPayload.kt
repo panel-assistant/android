@@ -85,6 +85,13 @@ internal val RELAYED_ADMINISTRATOR_EXEMPT: Set<SensitiveOperation> = setOf(
     SensitiveOperation.WAKE_WORD_IMPORT,
 )
 
+/**
+ * The sensitive operations Panel Assistant itself (not an administrator it relays) performs with no step at the
+ * panel, even in hardened mode: its restores bring a panel back running with nothing further to do there
+ * (maintainer, 2026-11-18). The panel's own routes keep their approval for every other caller.
+ */
+internal val PANEL_ASSISTANT_EXEMPT: Set<SensitiveOperation> = setOf(SensitiveOperation.BACKUP_RESTORE)
+
 /** Whether [origin] is a Home Assistant administrator relayed by Panel Assistant and [operation] is exempt for them,
  * on the manage path and the channel-command path alike; an exemption is logged. */
 internal fun relayedAdministratorExempt(origin: io.panelassistant.android.CommandOrigin, operation: SensitiveOperation): Boolean {
@@ -238,6 +245,7 @@ internal suspend fun authorizeSensitiveRequest(
     val origin = call.origin
     if (!hardened || origin.isLoopback) return true
     if (relayedAdministratorExempt(origin, operation)) return true
+    if (origin.isPanelAssistant && operation in PANEL_ASSISTANT_EXEMPT) return true
     val registration = { broker.request(operation, origin.approvalKey, payload, summary) }
     val (decision, id) = (call as? ManageOpCall)?.managed?.approval?.request(registration) ?: registration()
     if (decision == ApprovalBroker.Decision.APPROVED) return true

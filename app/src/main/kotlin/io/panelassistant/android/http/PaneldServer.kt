@@ -417,6 +417,7 @@ class PaneldServer internal constructor(
     ).copy(
         wakeWords = { wakeWords.takeIf { liveCapabilities(managementObservations.snapStaleOk().caps).microphone.offered } },
         wakeWordsChanged = onWakeWordsChanged,
+        restore = ::handleRestore,
     )
     private val guardDbStaging = guardDbAppStaging(appContext)
 
