@@ -2,6 +2,7 @@ package io.panelassistant.android.security
 
 import android.util.Log
 import java.io.ByteArrayInputStream
+import java.lang.reflect.InvocationTargetException
 import java.net.Socket
 import java.net.URI
 import java.security.KeyStore
@@ -16,6 +17,7 @@ import java.security.cert.X509Certificate
 import java.util.Date
 import javax.net.ssl.ManagerFactoryParameters
 import javax.net.ssl.SSLEngine
+import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.TrustManagerFactorySpi
@@ -36,13 +38,17 @@ import javax.net.ssl.X509TrustManager
  *    self-signed server whose single certificate is both leaf and anchor);
  *  * hostname verification is untouched: callers still run it against the same certificate.
  *
- * PROTOTYPE (2026-11-17): installed as the process's first TrustManagerFactory provider, so the
- * dashboard WebView (Chromium verifies through the app's TrustManagerFactory, `cr_X509Util`) and
- * every HttpsURLConnection/OkHttp client take one rule without per-client wiring.
+ * [install] puts it in front as the process's first TrustManagerFactory provider, so the dashboard
+ * WebView (Chromium verifies through the app's TrustManagerFactory, `cr_X509Util`) and every
+ * HttpsURLConnection and OkHttp client take this one rule without per-client wiring. Who may change
+ * the delivered certificates is decided in one place, [io.panelassistant.android.http.HaTrustedCertificatesAdmission].
  */
 object HaServerTrust {
     private const val TAG = "ha-paneld/tls"
-    private const val PROVIDER_NAME = "PanelAssistantHaTrust"
+    internal const val PROVIDER_NAME = "PanelAssistantHaTrust"
+
+    /** The setting that holds the delivered certificates (PEM, certificates only). */
+    const val SETTING_KEY = "ha_trusted_certificates"
 
     /** The bound host and its delivered certificates; empty when nothing was delivered. */
     data class Snapshot(val host: String?, val anchors: List<X509Certificate>) {
@@ -51,24 +57,33 @@ object HaServerTrust {
 
     @Volatile private var snapshotSource: (() -> Snapshot)? = null
     @Volatile private var cached: Snapshot? = null
-    @Volatile var lastDecision: String = "none"
-        private set
 
     /** Where the current snapshot comes from; read lazily, never at install (no database at attach time). */
     fun setSource(source: () -> Snapshot) {
         snapshotSource = source
-        cached = null
+        invalidate()
     }
 
+    /** Bumped by [invalidate], so a read that raced a change is never cached over it. */
+    private val generation = java.util.concurrent.atomic.AtomicLong()
+
     /** Call when `ha_url` or the delivered certificates change. */
-    fun invalidate() { cached = null }
+    fun invalidate() {
+        generation.incrementAndGet()
+        cached = null
+    }
 
     private val override = ThreadLocal<Snapshot?>()
 
     /** A failed read is not cached: the next refused handshake reads again rather than refusing until restart. */
-    internal fun snapshot(): Snapshot = override.get() ?: cached
-        ?: runCatching { snapshotSource?.invoke() }.getOrNull()?.also { cached = it }
-        ?: Snapshot.EMPTY
+    internal fun snapshot(): Snapshot {
+        override.get()?.let { return it }
+        cached?.let { return it }
+        val before = generation.get()
+        val read = runCatching { snapshotSource?.invoke() }.getOrNull() ?: return Snapshot.EMPTY
+        if (generation.get() == before) cached = read
+        return read
+    }
 
     /**
      * Run [block] with [snapshot] in force on this thread only: the setup handover probes an address and
@@ -81,7 +96,10 @@ object HaServerTrust {
         try { return block() } finally { override.set(previous) }
     }
 
-    fun hostOf(haUrl: String?): String? = runCatching { URI(haUrl!!.trim()).host?.lowercase()?.trimEnd('.') }.getOrNull()
+    /** The host of `ha_url` as a TLS peer reports it: lower case, no trailing dot, an IPv6 literal without brackets. */
+    fun hostOf(haUrl: String?): String? = runCatching {
+        URI(haUrl!!.trim()).host?.lowercase()?.trimEnd('.')?.removePrefix("[")?.removeSuffix("]")
+    }.getOrNull()
 
     /** PEM text → certificates. Anything that is not a certificate is ignored; an empty result means none. */
     fun parsePem(text: String?): List<X509Certificate> {
@@ -93,6 +111,12 @@ object HaServerTrust {
                 factory.generateCertificate(ByteArrayInputStream(block.value.toByteArray())) as X509Certificate
             }.getOrNull()
         }.toList()
+    }
+
+    /** Certificates → PEM text, one block each, in order: the stored form of the setting. */
+    fun toPem(certificates: List<X509Certificate>): String = certificates.joinToString("\n") { certificate ->
+        val body = java.util.Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(certificate.encoded)
+        "-----BEGIN CERTIFICATE-----\n$body\n-----END CERTIFICATE-----"
     }
 
     /**
@@ -122,6 +146,13 @@ object HaServerTrust {
     }
 
     /**
+     * The WebView's certificate-error fallback: proceed only when the error is that the chain is untrusted and
+     * nothing else ([onlyUntrusted]), and the served [leaf] passes [accepts] for the host of the page's [url].
+     */
+    fun allowsWebViewError(leaf: X509Certificate?, url: String?, onlyUntrusted: Boolean): Boolean =
+        leaf != null && onlyUntrusted && accepts(arrayOf(leaf), hostOf(url), snapshot())
+
+    /**
      * Wraps the platform trust manager. Exposes the three-argument `checkServerTrusted(chain, authType,
      * host)` that android.net.http.X509TrustManagerExtensions (used by Chromium and OkHttp) looks up by
      * reflection, so the peer host reaches the rule on those paths too.
@@ -138,12 +169,10 @@ object HaServerTrust {
         private fun fallback(chain: Array<out X509Certificate>, host: String?, refused: CertificateException) {
             val snap = snapshot()
             if (accepts(chain, host, snap)) {
-                lastDecision = "delivered:${host}"
                 Log.i(TAG, "accepted $host on the certificate Panel Assistant delivered (platform: ${refused.javaClass.simpleName})")
                 return
             }
             if (snap.anchors.isNotEmpty() && host == snap.host) {
-                lastDecision = "refused:${host}"
                 Log.w(TAG, "refused $host: its certificate is not the one Panel Assistant delivered")
             }
             throw refused
@@ -167,7 +196,7 @@ object HaServerTrust {
                 if (platformExtended != null) platformExtended.checkServerTrusted(chain, authType, socket)
                 else platform.checkServerTrusted(chain, authType)
             } catch (e: CertificateException) {
-                fallback(chain, (socket as? javax.net.ssl.SSLSocket)?.handshakeSession?.peerHost, e)
+                fallback(chain, (socket as? SSLSocket)?.handshakeSession?.peerHost, e)
             }
         }
 
@@ -189,7 +218,7 @@ object HaServerTrust {
                 } else {
                     platform.checkServerTrusted(chain, authType); chain.toList()
                 }
-            } catch (e: java.lang.reflect.InvocationTargetException) {
+            } catch (e: InvocationTargetException) {
                 val cause = e.targetException
                 if (cause is CertificateException) {
                     fallback(chain, host, cause)

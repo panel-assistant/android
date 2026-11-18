@@ -5,10 +5,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.os.Build
 import io.panelassistant.android.storage.ProcessStartWallClock
 import androidx.appcompat.app.AppCompatDelegate
 import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
+import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.util.GuardDbProcessAdmission
 import io.panelassistant.android.util.GuardDbSentinelLoad
 
@@ -41,26 +43,26 @@ class HaPaneldApp : Application() {
         GuardDbProcessAdmission.prime(base)
         // Before anything builds an SSLContext or TrustManagerFactory (the WebView included). The
         // snapshot is read lazily at the first refused handshake, never here: no database at attach.
-        io.panelassistant.android.security.HaServerTrust.install()
-        io.panelassistant.android.security.HaServerTrust.setSource(::haTrustSnapshot)
+        HaServerTrust.install()
+        HaServerTrust.setSource(::haTrustSnapshot)
     }
 
     /** Strong reference: SharedPreferences holds its listeners weakly. */
-    private var haTrustListener: android.content.SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private var haTrustListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
-    private fun haTrustSnapshot(): io.panelassistant.android.security.HaServerTrust.Snapshot {
+    /** The bound Home Assistant host and the certificates Panel Assistant delivered for it. */
+    private fun haTrustSnapshot(): HaServerTrust.Snapshot {
         val config = Config(this)
-        if (haTrustListener == null) {
-            haTrustListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-                if (key == "ha_url" || key == "ha_trusted_certificates") {
-                    io.panelassistant.android.security.HaServerTrust.invalidate()
-                }
-            }.also(config::registerChangeListener)
+        synchronized(this) {
+            if (haTrustListener == null) {
+                haTrustListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                    if (key == "ha_url" || key == HaServerTrust.SETTING_KEY) HaServerTrust.invalidate()
+                }.also(config::registerChangeListener)
+            }
         }
-        val trust = io.panelassistant.android.security.HaServerTrust
-        return io.panelassistant.android.security.HaServerTrust.Snapshot(
-            trust.hostOf(config.stringPref("ha_url")),
-            trust.parsePem(config.stringPref("ha_trusted_certificates")),
+        return HaServerTrust.Snapshot(
+            HaServerTrust.hostOf(config.stringPref("ha_url")),
+            HaServerTrust.parsePem(config.stringPref(HaServerTrust.SETTING_KEY)),
         )
     }
 
