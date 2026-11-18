@@ -58,6 +58,34 @@ class DashboardNativeAssistTest {
         assertTrue(DashboardAssist.start() is VoiceTestTrigger.Result.Unavailable)
     }
 
+    @Test fun thePanelTakesTheButtonOnlyWhereATurnCanRun() {
+        val present = io.panelassistant.android.audio.MicrophonePresence.UNPROVEN
+        fun status(check: io.panelassistant.android.audio.MicrophoneCheck, presence: io.panelassistant.android.audio.MicrophonePresence = present, muted: Boolean = false) =
+            io.panelassistant.android.audio.MicrophoneStatus(presence, check, muted = muted)
+        val table = io.panelassistant.android.audio.MicrophoneCheck.entries.associateWith { check ->
+            DashboardAssist.takesButton(true, status(check))
+        }
+        assertEquals("a microphone found dead keeps Home Assistant's own dialog", mapOf(
+            io.panelassistant.android.audio.MicrophoneCheck.SILENT to false,
+            io.panelassistant.android.audio.MicrophoneCheck.NO_AUDIO to false,
+        ), table.filterValues { !it })
+        assertFalse("voice off", DashboardAssist.takesButton(false, status(io.panelassistant.android.audio.MicrophoneCheck.PASSED)))
+        assertFalse("no microphone", DashboardAssist.takesButton(true, status(io.panelassistant.android.audio.MicrophoneCheck.NOT_RUN, io.panelassistant.android.audio.MicrophonePresence.ABSENT)))
+        assertTrue("muted is a press that says so, not a lost button", DashboardAssist.takesButton(true, status(io.panelassistant.android.audio.MicrophoneCheck.PASSED, muted = true)))
+    }
+
+    @Test fun onlyAPressThatStartedOrJoinedATurnShowsNothingMore() {
+        assertTrue(DashboardAssist.alreadyVisible(VoiceTestTrigger.Result.Accepted))
+        assertTrue("the running turn's overlay is on screen",
+            DashboardAssist.alreadyVisible(VoiceTestTrigger.Result.Refused(io.panelassistant.android.assist.VoiceAssistantCoordinator.BUSY_REASON)))
+        listOf(
+            VoiceTestTrigger.Result.Refused(io.panelassistant.android.assist.VoiceAssistantCoordinator.MUTED_REASON),
+            VoiceTestTrigger.Result.Refused(io.panelassistant.android.assist.VoiceAssistantCoordinator.PAGE_REASON),
+            VoiceTestTrigger.Result.Refused("the voice assistant is not listening"),
+            VoiceTestTrigger.Result.Unavailable("the voice assistant is not running"),
+        ).forEach { assertFalse("$it says so", DashboardAssist.alreadyVisible(it)) }
+    }
+
     // ---- the frontend bus -------------------------------------------------------------------------
 
     private class ScriptRecordingWebView : WebView(ContextWrapper(null)) {
@@ -115,6 +143,12 @@ class DashboardNativeAssistTest {
         assertEquals("a replaced renderer or document presses nothing", 1, b.pressed.size)
     }
 
+    @Test fun aPageNotToldThePanelTakesTheButtonCannotPressIt() {
+        val b = Bridge(takesAssist = false)
+        b.deliver("""{"type":"assist/show","payload":{"start_listening":true}}""")
+        assertEquals(emptyList<ExternalBusProtocol.Incoming.AssistShow>(), b.pressed)
+    }
+
     // ---- the renderer ------------------------------------------------------------------------------
 
     private var rig: DashboardRendererRig? = null
@@ -169,7 +203,7 @@ class DashboardNativeAssistTest {
     @Test fun anUnchangedAnswerKeepsThePage() {
         val (r, page) = connected(built = true, filtering = false)
         DashboardAssist.serveWith({ true }) { VoiceTestTrigger.Result.Accepted }
-        r.reconcile()
+        r.relaunch(null) // nothing to rebuild, so nothing to fail building
         assertEquals(emptyList<String>(), page.calls.filter { it == "destroy" || it == "reload" || it.startsWith("loadUrl ") })
     }
 }

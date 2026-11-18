@@ -39,6 +39,7 @@ class RendererRebuildCauseTest {
         val found = causes(wanted.copy(nativeAssist = false), wanted.copy(nativeAssist = true))
         assertEquals(listOf(RendererRebuildCause.NATIVE_ASSIST), found)
         assertTrue(found.none { it.readmit || it.resolveHome })
+        assertTrue("the voice service starting is nobody's consent to retry a refused sign-in", found.none { it.consent })
         assertEquals("nothing built yet: the next page asks afresh",
             emptyList<RendererRebuildCause>(), causes(wanted.copy(nativeAssist = null), wanted.copy(nativeAssist = true)))
     }

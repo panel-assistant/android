@@ -36,6 +36,21 @@ internal object DashboardAssist {
         changed()
     }
 
+    /**
+     * Whether the panel takes the button: its voice assistant is on, it has a microphone, and the panel's
+     * own check of that microphone has not found it dead. A check still to run or running counts as usable;
+     * a verdict that it is not rebuilds the page through [changed].
+     */
+    fun takesButton(voiceEnabled: Boolean, microphone: io.panelassistant.android.audio.MicrophoneStatus): Boolean =
+        voiceEnabled && microphone.presence.offered &&
+            microphone.check != io.panelassistant.android.audio.MicrophoneCheck.SILENT &&
+            microphone.check != io.panelassistant.android.audio.MicrophoneCheck.NO_AUDIO
+
+    /** A press that found a turn already running: its overlay is already on screen, so nothing more is shown. */
+    fun alreadyVisible(result: VoiceTestTrigger.Result): Boolean =
+        result is VoiceTestTrigger.Result.Accepted ||
+            result == VoiceTestTrigger.Result.Refused(VoiceAssistantCoordinator.BUSY_REASON)
+
     /** Whether a page built now should hand its Assist button to the panel. */
     fun offered(): Boolean = runCatching { available() }.getOrDefault(false)
 

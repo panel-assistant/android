@@ -513,7 +513,8 @@ internal class DashboardFrontendBridge(
             ExternalBusProtocol.Incoming.FrontendLoaded ->
                 dispatch(externalBus.onFrontendLoaded(session))
             ExternalBusProtocol.Incoming.ThemeUpdate -> host.onThemeUpdate(generation, session)
-            is ExternalBusProtocol.Incoming.AssistShow -> host.showAssist(incoming)
+            // Only a page told the panel takes the button may hand it a press.
+            is ExternalBusProtocol.Incoming.AssistShow -> if (host.nativeAssist()) host.showAssist(incoming)
             is ExternalBusProtocol.Incoming.Result ->
                 handleBusCompletion(session, externalBus.onResult(session, incoming))
             is ExternalBusProtocol.Incoming.Malformed ->

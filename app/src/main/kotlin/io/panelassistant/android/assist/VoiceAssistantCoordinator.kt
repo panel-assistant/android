@@ -421,7 +421,7 @@ class VoiceAssistantCoordinator internal constructor(
         }
         return when (beginRun(activation = null, current)) {
             RunAdmission.STARTED -> VoiceTestTrigger.Result.Accepted
-            RunAdmission.BUSY -> VoiceTestTrigger.Result.Refused("a voice run is already in progress")
+            RunAdmission.BUSY -> VoiceTestTrigger.Result.Refused(BUSY_REASON)
             // The platform refused the microphone foreground service, which on recent Android happens
             // whenever the panel asks from the background. Saying "busy" would send the operator
             // looking for a run that does not exist. It says to try again rather than promising a
@@ -1033,6 +1033,7 @@ class VoiceAssistantCoordinator internal constructor(
         const val SILENT_REASON = "the microphone recorded only silence when the panel checked it"
         const val NO_AUDIO_REASON = "the microphone delivered no audio when the panel checked it"
         const val MUTED_REASON = "the microphone is muted"
+        const val BUSY_REASON = "a voice run is already in progress"
         const val PAGE_REASON = "a dashboard page is using the microphone"
     }
 }

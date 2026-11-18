@@ -182,7 +182,11 @@ internal class ServiceVoiceAudio(
             scope = scope,
             audio = audio,
             microphone = { microphonePresence() },
-            onMicrophoneStatus = { panelAssistantVoice.configurationChanged() },
+            onMicrophoneStatus = {
+                panelAssistantVoice.configurationChanged()
+                // The check's verdict decides whether the dashboard's Assist button comes to the panel.
+                io.panelassistant.android.assist.DashboardAssist.changed()
+            },
             muted = { microphoneMute.mute.muted },
             source = { sharedMicrophone.get() },
             foregroundMicrophone = ::setMicrophoneForegroundActive,
@@ -203,7 +207,7 @@ internal class ServiceVoiceAudio(
         }
         // The dashboard's own Assist button starts a turn here wherever the panel can listen at all.
         io.panelassistant.android.assist.DashboardAssist.serveWith(
-            whenOffered = { config().voiceEnabled && microphonePresence().offered },
+            whenOffered = { io.panelassistant.android.assist.DashboardAssist.takesButton(config().voiceEnabled, voice.microphoneStatus()) },
             start = { voice.trigger() },
         )
         voiceStateAuthority.setChangeListener {

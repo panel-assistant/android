@@ -32375,7 +32375,7 @@
       "text": "Let dashboard cards that listen, like intercoms, use the microphone.",
       "sourceHash": "f000821fac9d004fc313edd5f41738ab7b0da74ad32a107b0abfeb3b0ac7fea5",
       "surface": "settings",
-      "context": "Configure > Dashboard: one-line summary shown under the dashboard_microphone setting's label; the full help opens behind an info button. Plain text, one line. Assist is the name of Home Assistant's voice assistant and stays as written.",
+      "context": "Configure > Dashboard: one-line summary shown under the dashboard_microphone setting's label; the full help opens behind an info button. Plain text, one line.",
       "risk": "ordinary",
       "siblings": [
         "settings.dashboard_microphone.label",

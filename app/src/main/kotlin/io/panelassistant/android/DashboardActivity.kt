@@ -881,7 +881,7 @@ class DashboardActivity : AppCompatActivity() {
         activityScope.launch {
             val result = withContext(Dispatchers.IO) { io.panelassistant.android.assist.DashboardAssist.start() }
             Log.i(TAG, "dashboard Assist button (pipeline=${request.pipelineId ?: "default"}, listen=${request.startListening}): $result")
-            if (result !is io.panelassistant.android.assist.VoiceTestTrigger.Result.Accepted && !destroyed) {
+            if (!io.panelassistant.android.assist.DashboardAssist.alreadyVisible(result) && !destroyed) {
                 android.widget.Toast.makeText(this@DashboardActivity, R.string.dashboard_assist_unavailable, android.widget.Toast.LENGTH_LONG).show()
             }
         }

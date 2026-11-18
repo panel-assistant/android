@@ -103,8 +103,11 @@ internal enum class RendererRebuildCause(
     /** The person changed the configured policy, rather than Ambient changing its effective scheme. */
     THEME_POLICY(readmit = false, resolveHome = false, consent = true),
 
-    /** Whether the panel hosts the dashboard's Assist button changed; the frontend asks only when it loads. */
-    NATIVE_ASSIST(readmit = false, resolveHome = false, consent = true),
+    /**
+     * Whether the panel hosts the dashboard's Assist button changed; the frontend asks only when it loads.
+     * Not consent: the voice service starting or stopping changes it too, and nobody changed the credential.
+     */
+    NATIVE_ASSIST(readmit = false, resolveHome = false, consent = false),
 }
 
 /**
