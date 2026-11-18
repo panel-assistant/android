@@ -118,6 +118,7 @@
           "version_code": 801,
           "version": "0.9.8-rc2"
         },
+        "features": ["ha_trusted_certificates_v1"],
         "protocol": {
           "min": 5,
           "max": 5
@@ -231,7 +232,7 @@
       }
     }
   ],
-  "sourceRevision": "76b07c7bbfd83d689408c52170e2482d814aa117",
+  "sourceRevision": "63a3a795bd1c9b79fcc59f7ed27fa735e597d21c",
   "channelDescriptors": [
     {
       "entity_category": null,

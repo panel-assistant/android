@@ -157,7 +157,7 @@ internal fun managementStatusJson(
     return "{\"warnings\":[${warns.joinToString(",") { jsonStr(it) }}]," +
         "\"warning_severities\":[${severities.joinToString(",") { jsonStr(it.wire) }}]," + presentationOverlay +
         "\"capabilities\":[$caps],${installCapabilityStatusJson(management.privilege, management.confirmedSelfUpdate)}," +
-        // The hello's `features`, readable here too before any session exists (the install handover reads status).
+        // The hello's `features`, readable here too before any session exists.
         "\"features\":[${PanelAssistantTransportProtocol.FEATURES.joinToString(",") { jsonStr(it) }}]," +
         "\"root_lost_since_boot\":${runCatching(rootLostSinceBoot).getOrDefault(false)}," +
         "\"screen_lock_secure\":${runCatching(screenLockSecure).getOrNull() ?: "null"}," +
