@@ -23,6 +23,7 @@ import io.panelassistant.android.Config
 import io.panelassistant.android.control.Su
 import io.panelassistant.android.panelassistant.PanelAssistantBluetooth
 import io.panelassistant.android.panelassistant.PanelBleConditions
+import io.panelassistant.android.panelassistant.PanelBleResultGate
 import io.panelassistant.android.panelassistant.PanelBleStartGuard
 import io.panelassistant.android.panelassistant.PanelBleStatus
 import io.panelassistant.android.panelassistant.PanelBleWire
@@ -48,6 +49,11 @@ internal class PanelBluetoothProxy private constructor(
     private var startFailed = false
     private var grantAttempted = false
     @Volatile private var lastStatus: PanelBleStatus? = null
+    private val results = PanelBleResultGate<ScanResult>(
+        post = { work: () -> Unit -> handler.post(work) },
+        current = { callback },
+        record = { r -> sender.record(r.device?.address, r.rssi, r.scanRecord?.bytes, r.timestampNanos) },
+    )
 
     val sender = PanelAssistantBluetooth(
         elapsedNanos = SystemClock::elapsedRealtimeNanos,
@@ -117,8 +123,8 @@ internal class PanelBluetoothProxy private constructor(
         }
         val scanner = adapter()?.bluetoothLeScanner ?: run { fail("no LE scanner"); return }
         val cb = object : ScanCallback() {
-            override fun onScanResult(callbackType: Int, result: ScanResult) = deliver(result)
-            override fun onBatchScanResults(results: MutableList<ScanResult>) = results.forEach(::deliver)
+            override fun onScanResult(callbackType: Int, result: ScanResult) = results.offer(this, result)
+            override fun onBatchScanResults(batch: MutableList<ScanResult>) = batch.forEach { results.offer(this, it) }
             override fun onScanFailed(errorCode: Int) {
                 handler.post {
                     if (callback === this) {
@@ -167,10 +173,6 @@ internal class PanelBluetoothProxy private constructor(
         Log.w(TAG, detail)
         startFailed = true
         publish()
-    }
-
-    private fun deliver(result: ScanResult) {
-        sender.record(result.device?.address, result.rssi, result.scanRecord?.bytes, result.timestampNanos)
     }
 
     /** The panel's real Bluetooth address, read once through the existing root route and kept. */

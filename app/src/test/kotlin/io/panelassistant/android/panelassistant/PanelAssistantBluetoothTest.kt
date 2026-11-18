@@ -198,4 +198,27 @@ class PanelAssistantBluetoothTest {
         assertNull(guard.admit(31_000L))
         assertEquals(31_001L, guard.admit(31_000L))
     }
+
+    @Test fun `results from a stopped or replaced scan are not recorded`() {
+        val queue = ArrayDeque<() -> Unit>()
+        var current: Any? = null
+        val recorded = mutableListOf<String>()
+        val gate = PanelBleResultGate<String>({ queue.addLast(it) }, { current }, { recorded += it })
+        val first = Any()
+        val second = Any()
+
+        current = first
+        gate.offer(first, "live")
+        gate.offer(first, "after stop")
+        queue.removeFirst()()
+        current = null // stopped while a result was still queued
+        queue.removeFirst()()
+
+        current = second // replaced: the old scan's late result is not the new scan's
+        gate.offer(first, "late from first")
+        gate.offer(second, "from second")
+        while (queue.isNotEmpty()) queue.removeFirst()()
+
+        assertEquals(listOf("live", "from second"), recorded)
+    }
 }
