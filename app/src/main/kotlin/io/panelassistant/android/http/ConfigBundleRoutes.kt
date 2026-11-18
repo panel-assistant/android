@@ -160,6 +160,12 @@ internal class ConfigBundleRoutes(
         unavailable.forEach { accepted.remove(it) }
         skipped += unavailable
         warn += unavailable.map { "$it: unavailable on this panel" }
+        HaTrustedCertificatesAdmission.refusal(call.origin, accepted, HaTrustedCertificatesAdmission.Current.of(config))?.let {
+            accepted.remove(HaTrustedCertificatesAdmission.KEY)
+            skipped += HaTrustedCertificatesAdmission.KEY
+            // An error, not a warning: the import reports `partial`, since it did not write everything it was given.
+            errors += "${HaTrustedCertificatesAdmission.KEY}: $it"
+        }
         if (dryRun) {
             val current = values.currentValues()
             call.respondText(
@@ -260,9 +266,14 @@ internal class ConfigBundleRoutes(
         }
         preserveUnconfiguredZigbeeOwnership(accepted, config.zigbeeRouterConfigured)
         if (rejectHardenedNetworkAdb(call, accepted["network_adb"])) return
-        val skipped = unavailableRestoreSettings(accepted, capabilities())
+        val skipped = unavailableRestoreSettings(accepted, capabilities()).toMutableList()
         skipped.forEach { accepted.remove(it) }
-        val warnings = skipped.map { "$it: unavailable on this panel" }
+        val warnings = skipped.map { "$it: unavailable on this panel" }.toMutableList()
+        HaTrustedCertificatesAdmission.refusal(call.origin, accepted, HaTrustedCertificatesAdmission.Current.of(config))?.let {
+            accepted.remove(HaTrustedCertificatesAdmission.KEY)
+            skipped += HaTrustedCertificatesAdmission.KEY
+            warnings += "${HaTrustedCertificatesAdmission.KEY}: $it"
+        }
         val revisionDigest = sha256Hex(bundle.serialize().toByteArray(Charsets.UTF_8))
         if (!authorizeSensitive(
                 call,

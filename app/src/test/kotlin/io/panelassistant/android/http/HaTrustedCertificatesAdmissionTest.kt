@@ -1,0 +1,146 @@
+package io.panelassistant.android.http
+
+import io.ktor.client.request.accept
+import io.ktor.client.request.forms.submitForm
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.Parameters
+import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.plugins.mutableOriginConnectionPoint
+import io.ktor.server.routing.route
+import io.ktor.server.testing.testApplication
+import io.panelassistant.android.Config
+import io.panelassistant.android.config.Capabilities
+import io.panelassistant.android.haRefreshToken
+import io.panelassistant.android.haToken
+import io.panelassistant.android.haUrl
+import io.panelassistant.android.panelassistant.PanelAssistantManagedSettings
+import io.panelassistant.android.security.HaServerTrust
+import io.panelassistant.android.setHaConnection
+import io.panelassistant.android.setHaRefreshToken
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * Who may change `ha_trusted_certificates`, through the production Configure POST and the session's `settings`
+ * command. Invariant: a LAN peer never changes the certificate while the panel keeps credentials for the same
+ * Home Assistant. Each refusal case below passes only while that guard is in place, and each admitted case only
+ * while its exemption is.
+ */
+class HaTrustedCertificatesAdmissionTest {
+    private val key = HaServerTrust.SETTING_KEY
+    private fun pem(name: String) = javaClass.getResource("/ha-server-trust/$name.pem")!!.readText()
+    private fun stored(name: String) = HaServerTrust.toPem(HaServerTrust.parsePem(pem(name)))
+
+    // A LAN source: the HTTP server refuses any peer outside the local network before a route runs.
+    private val lanPeer = "192.168.50.20"
+    private val boundUrl = "https://ha.example:8123"
+
+    /** A panel bound to [boundUrl] with a sign-in, trusting selfA. */
+    private fun Config.bound() {
+        assertTrue(setHaConnection(boundUrl, "access-token"))
+        setHaRefreshToken("refresh-token")
+        assertTrue(applyBatch { setRaw(requireNotNull(io.panelassistant.android.config.SettingsRegistry.spec(key)), stored("selfA")) })
+    }
+
+    private fun Config.certificates() = stringPref(key)
+
+    private fun post(peer: String, form: Map<String, String>, check: suspend (Config, HttpResponse) -> Unit, setUp: Config.() -> Unit = {}) =
+        withRouteConfig { config, _, server, _ ->
+            config.setUp()
+            testApplication {
+                application {
+                    intercept(ApplicationCallPipeline.Setup) {
+                        context.mutableOriginConnectionPoint.remoteAddress = peer
+                    }
+                    paneldRoot({ emptySet() }, { false }, { "/setup" }) {
+                        route("/api/v1") { with(server) { installDirectConfigPostRoute { Capabilities() } } }
+                    }
+                }
+                val response = client.submitForm("/api/v1/config", Parameters.build {
+                    form.forEach { (name, value) -> append(name, value) }
+                }) { accept(ContentType.Application.Json) }
+                check(config, response)
+            }
+        }
+
+    @Test fun `a LAN peer cannot change the certificate of a signed-in panel`() =
+        post(lanPeer, mapOf(key to pem("selfB")), { config, response ->
+            assertEquals(HttpStatusCode.Forbidden, response.status)
+            assertEquals(HaTrustedCertificatesAdmission.REFUSAL_CODE, JSONObject(response.bodyAsText()).getString("error"))
+            assertEquals(stored("selfA"), config.certificates())
+            assertEquals("access-token", config.haToken)
+        }) { bound() }
+
+    @Test fun `restating the same address does not admit a LAN certificate, because the sign-in survives it`() =
+        post(lanPeer, mapOf("ha_url" to boundUrl, key to pem("selfB")), { config, response ->
+            assertEquals(HttpStatusCode.Forbidden, response.status)
+            assertEquals(stored("selfA"), config.certificates())
+            assertEquals("access-token", config.haToken)
+        }) { bound() }
+
+    @Test fun `a LAN peer cannot plant a certificate on a fresh panel without its address`() =
+        post(lanPeer, mapOf(key to pem("selfB")), { config, response ->
+            assertEquals(HttpStatusCode.Forbidden, response.status)
+            assertEquals("", config.certificates())
+        })
+
+    @Test fun `a LAN save that moves the panel to another Home Assistant may carry its certificate`() =
+        post(lanPeer, mapOf("ha_url" to "https://other.example:8123", key to pem("selfB")), { config, response ->
+            // This fixture has no renderer to restart, so the save reports that effect as failed after committing.
+            assertTrue(JSONObject(response.bodyAsText()).getString("status").startsWith("saved"), response.bodyAsText())
+            assertEquals(stored("selfB"), config.certificates())
+            assertEquals("https://other.example:8123", config.haUrl)
+            assertEquals("", config.haToken, "the origin change clears the sign-in the certificate could expose")
+            assertEquals("", config.haRefreshToken)
+        }) { bound() }
+
+    @Test fun `the panel itself may change the certificate, which is the ADB recovery route`() =
+        post("127.0.0.1", mapOf(key to pem("selfB")), { config, response ->
+            assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+            assertEquals(stored("selfB"), config.certificates())
+            assertEquals("access-token", config.haToken)
+        }) { bound() }
+
+    @Test fun `a LAN save restating the stored certificate changes nothing and is admitted`() =
+        post(lanPeer, mapOf(key to pem("selfA"), "friendly_name" to "Renamed"), { config, response ->
+            assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+            assertEquals(stored("selfA"), config.certificates())
+            assertEquals("Renamed", config.friendlyName)
+        }) { bound() }
+
+    @Test fun `the install handover of a fresh panel stores the certificate it carries`() =
+        // A closed local port: the probe fails at once without leaving this machine, and the handover still records it.
+        post(lanPeer, mapOf("ha_setup_handover" to "true", "ha_url_handover" to "https://127.0.0.1:9", key to pem("selfB")), { config, response ->
+            assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+            assertEquals(stored("selfB"), config.certificates())
+            assertNull(response.headers["X-ha-paneld-Ignored"])
+        })
+
+    @Test fun `a handover to a configured panel succeeds but names the certificate it ignored`() =
+        post(lanPeer, mapOf("ha_setup_handover" to "true", "ha_url_handover" to "https://other.example:8123", key to pem("selfB")), { config, response ->
+            assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+            assertEquals(stored("selfA"), config.certificates())
+            assertEquals("access-token", config.haToken)
+            assertEquals("$key=${HaTrustedCertificatesAdmission.REFUSAL_CODE}", response.headers["X-ha-paneld-Ignored"])
+            val body = JSONObject(response.bodyAsText())
+            assertEquals(key, body.getJSONArray("ignored").getString(0))
+            assertEquals(HaTrustedCertificatesAdmission.REFUSAL_CODE, body.getJSONObject("ignored_reasons").getString(key))
+        }) { bound() }
+
+    @Test fun `Panel Assistant may change the certificate over the session settings command`() =
+        withFullReadServer { config, fixture ->
+            config.bound()
+            assertTrue(key in PanelAssistantManagedSettings.KEYS)
+            val code = runBlocking { fixture.server.applyManagedSettings(mapOf(key to pem("selfB")), { true }) }
+            assertNull(code)
+            assertEquals(stored("selfB"), config.certificates())
+            assertEquals("access-token", config.haToken)
+        }
+}

@@ -87,7 +87,32 @@ internal class DirectConfigPost(
         // admission decision below reads the posted parameters, and a handover that verified is an
         // ordinary `ha_url` write from here on.
         val handoverPost = onboarding.augmentPostWithVerifiedHandover(normalizedPost)
-        val p = handoverPost.parameters
+        var p = handoverPost.parameters
+        // Judged on the rewritten parameters: on a configured panel a handover is dropped but anything posted with
+        // it is still carried, so only what this save would actually write decides.
+        val ignored = ArrayList<String>()
+        HaTrustedCertificatesAdmission.refusal(
+            call.origin, p.names().associateWith { p[it].orEmpty() }, HaTrustedCertificatesAdmission.Current.of(config),
+        )?.let { refusal ->
+            if (normalizedPost["ha_url_handover"].isNullOrBlank()) {
+                call.respondText(
+                    """{"ok":false,"error":${Json.str(HaTrustedCertificatesAdmission.REFUSAL_CODE)},"message":${Json.str(refusal)}}""",
+                    ContentType.Application.Json,
+                    HttpStatusCode.Forbidden,
+                )
+                return
+            }
+            // A handover to a panel that already has an address is itself dropped (DirectConfigOnboarding), and the
+            // certificate riding it goes with it; the save still succeeds and names what it ignored.
+            Log.w(TAG, "config: ignored ${HaTrustedCertificatesAdmission.KEY} in a handover to a configured panel")
+            val kept = p
+            p = io.ktor.http.Parameters.build {
+                for (name in kept.names()) {
+                    if (name != HaTrustedCertificatesAdmission.KEY) kept.getAll(name).orEmpty().forEach { append(name, it) }
+                }
+            }
+            ignored += HaTrustedCertificatesAdmission.KEY
+        }
         val postedValues = p.names().associateWith { p[it].orEmpty() }
         SettingsRegistry.automaticBrightnessBoundsError(
             postedValues, config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,
@@ -542,7 +567,7 @@ internal class DirectConfigPost(
             return
         }
         if (mutationPlan.isNoOp) {
-            respondConfigMutation(call, "no-op", emptyList(), emptyList(), emptyList(), null)
+            respondConfigMutation(call, "no-op", emptyList(), emptyList(), emptyList(), null, ignored = ignored)
             return
         }
         // Ordinary preferences are named only after committed read-back matches the normalized request.
@@ -588,6 +613,7 @@ internal class DirectConfigPost(
                 liveRejected,
                 failureMessage,
                 HttpStatusCode.InternalServerError,
+                ignored,
             )
             return
         }
@@ -618,6 +644,7 @@ internal class DirectConfigPost(
             emptyList(),
             pendingMessage ?: handoverMessage ?: portMessage,
             if (livePending.isEmpty()) HttpStatusCode.OK else HttpStatusCode.Accepted,
+            ignored,
         )
         } finally {
             InstallProgress.finishConfigMutation(configMutationTicket)
@@ -646,18 +673,27 @@ internal class DirectConfigPost(
         rejected: List<String>,
         message: String?,
         httpStatus: HttpStatusCode = HttpStatusCode.OK,
+        /** Posted keys this save did not write, each refused by [HaTrustedCertificatesAdmission]. */
+        ignored: List<String> = emptyList(),
     ) {
         val resolvedMessage = message ?: when (status) {
             "no-op" -> "No settings changed."
             else -> "Settings saved."
+        }
+        // A form post (Panel Assistant's handover) gets HTML, so the header carries the same note there.
+        if (ignored.isNotEmpty()) {
+            call.response.headers.append(
+                IGNORED_HEADER, ignored.joinToString(",") { "$it=${HaTrustedCertificatesAdmission.REFUSAL_CODE}" },
+            )
         }
         val jsonResponse = configMutationWantsJson(
             call.request.headers["Accept"],
             call.request.headers["Content-Type"],
         )
         if (jsonResponse) {
+            val body = configJson(status, applied, pending, rejected, resolvedMessage)
             call.respondText(
-                configJson(status, applied, pending, rejected, resolvedMessage),
+                if (ignored.isEmpty()) body else "{" + ignoredJson(ignored) + "," + body.removePrefix("{"),
                 ContentType.Application.Json,
                 httpStatus,
             )
@@ -672,5 +708,13 @@ internal class DirectConfigPost(
 
     private companion object {
         const val TAG = "ha-paneld/http"
+
+        /** Names each posted key a save ignored, as `key=code`. */
+        const val IGNORED_HEADER = "X-ha-paneld-Ignored"
+
+        /** `"ignored":[keys],"ignored_reasons":{key:code}`: machine-readable, so Panel Assistant and logs see it. */
+        fun ignoredJson(keys: List<String>): String =
+            "\"ignored\":[${keys.joinToString(",") { Json.str(it) }}]," +
+                "\"ignored_reasons\":{${keys.joinToString(",") { "${Json.str(it)}:${Json.str(HaTrustedCertificatesAdmission.REFUSAL_CODE)}" }}}"
     }
 }

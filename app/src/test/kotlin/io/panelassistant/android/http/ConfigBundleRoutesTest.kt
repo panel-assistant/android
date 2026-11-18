@@ -12,6 +12,7 @@ import io.ktor.server.testing.testApplication
 import io.ktor.server.application.Application
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.panelassistant.android.HaAuthSnapshot
 import io.panelassistant.android.HaCredentialManager
 import io.panelassistant.android.LoopbackHa
@@ -20,6 +21,7 @@ import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.setHaClientId
 import io.panelassistant.android.setHaConnection
+import io.panelassistant.android.haToken
 import io.panelassistant.android.setHaRefreshToken
 import io.panelassistant.android.setHaTokenExpiry
 import io.panelassistant.android.config.Capabilities
@@ -231,6 +233,37 @@ class ConfigBundleRoutesTest {
                 assertEquals(response.bodyAsText(), HttpStatusCode.OK, response.status)
             }
             check(config)
+        }
+    }
+
+    /** An import from a LAN peer is a LAN write: it may not change the trusted certificate of a signed-in panel. */
+    @Test fun `a LAN import skips a changed trusted certificate while the panel itself may import it`() {
+        val key = io.panelassistant.android.security.HaServerTrust.SETTING_KEY
+        fun pem(name: String) = javaClass.getResource("/ha-server-trust/$name.pem")!!.readText()
+        for ((peer, admitted) in listOf("192.168.50.20" to false, "127.0.0.1" to true)) PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            assertTrue(config.setHaConnection("https://ha.example:8123", "access-token"))
+            testApplication {
+                application {
+                    intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
+                        context.mutableOriginConnectionPoint.remoteAddress = peer
+                    }
+                    mountConfigBundleRoutes(fixture)
+                }
+                val imported = client.post("/api/v1/config/import") {
+                    header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    setBody(ConfigBundle.fromValues(mapOf(key to pem("selfB"), "dark_mode" to "false")).serialize())
+                }
+                assertEquals(imported.bodyAsText(), HttpStatusCode.OK, imported.status)
+                val body = JSONObject(imported.bodyAsText())
+                assertEquals(peer, if (admitted) "applied" else "partial", body.getString("status"))
+                val skipped = body.getJSONArray("skipped").let { array -> (0 until array.length()).map(array::getString) }
+                assertEquals(peer, !admitted, key in skipped)
+            }
+            assertFalse("the rest of the import is still written", config.darkMode)
+            val stored = config.stringPref(key)
+            assertEquals(peer, admitted, stored.isNotBlank())
+            assertEquals("access-token", config.haToken)
         }
     }
 

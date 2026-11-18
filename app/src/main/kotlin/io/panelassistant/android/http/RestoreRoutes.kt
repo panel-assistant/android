@@ -214,6 +214,16 @@ internal class RestoreRoutes(
                 SettingsRegistry.automaticBrightnessBoundsError(
                     plan.values, config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,
                 )?.let { plan.copy(errors = plan.errors + it) } ?: plan
+            }.let { plan ->
+                HaTrustedCertificatesAdmission.refusal(
+                    call.origin, plan.values, HaTrustedCertificatesAdmission.Current.of(config),
+                )?.let { refusal ->
+                    plan.copy(
+                        values = plan.values - HaTrustedCertificatesAdmission.KEY,
+                        warnings = plan.warnings + "${HaTrustedCertificatesAdmission.KEY}: $refusal",
+                        skipped = plan.skipped + HaTrustedCertificatesAdmission.KEY,
+                    )
+                } ?: plan
             }
             if (configPlan.errors.isNotEmpty()) {
                 return call.respondText(
