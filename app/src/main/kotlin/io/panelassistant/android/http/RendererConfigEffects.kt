@@ -61,6 +61,8 @@ internal data class RendererConfigEffects(
                 // lever at all today, which is half of what this setting exists to fix).
                 themePolicyChanged = changed("dashboard_theme"),
                 notificationsChanged = changed("notifications_enabled"),
+                // A newly delivered Home Assistant certificate is what a renderer stuck on a TLS error waits for.
+                trustChanged = changed(io.panelassistant.android.security.HaServerTrust.SETTING_KEY),
             )
         }
 
@@ -78,11 +80,13 @@ internal data class RendererConfigEffects(
             // in a live WebView, so a change must reach a fresh page load rather than a foregrounding.
             themePolicyChanged: Boolean = false,
             notificationsChanged: Boolean = false,
+            trustChanged: Boolean = false,
         ): RendererConfigEffects {
             // A reload on top of the renderer's own rebuild for a credential, home or theme change would load
             // the rebuilt page a second time; those are foregrounded and the renderer reconciles them.
             val reload = !dashboardChanged && (zoomChanged || darkMode != null)
-            val relaunchForOther = credentialChanged || themePolicyChanged || fullscreenChanged || nativeKioskChanged || notificationsChanged
+            val relaunchForOther = credentialChanged || trustChanged || themePolicyChanged || fullscreenChanged ||
+                nativeKioskChanged || notificationsChanged
             val relaunch = !dashboardChanged && !reload && (relaunchForOther || homeChanged)
             return RendererConfigEffects(dashboardChanged, reload, relaunch, darkMode, relaunchForHomeOnly = relaunch && !relaunchForOther)
         }

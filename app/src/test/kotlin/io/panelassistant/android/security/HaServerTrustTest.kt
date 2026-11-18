@@ -63,6 +63,26 @@ class HaServerTrustTest {
         assertEquals(listOf(cert("selfA"), cert("ca")), HaServerTrust.parsePem(stored))
     }
 
+    @Test fun `the setting keeps its bound after re-encoding, so a stored value always validates again`() {
+        val spec = requireNotNull(io.panelassistant.android.config.SettingsRegistry.spec(HaServerTrust.SETTING_KEY))
+        fun validate(raw: String) = io.panelassistant.android.config.SettingValue.validate(spec, raw)
+        // One unwrapped base64 line per certificate, nothing between blocks: shorter as posted than stored.
+        fun compact(name: String) = HaServerTrust.toPem(listOf(cert(name))).lines().let { lines ->
+            lines.first() + "\n" + lines.drop(1).dropLast(1).joinToString("") + "\n" + lines.last()
+        }
+        val compactA = compact("selfA")
+        val accepted = validate(compactA) as io.panelassistant.android.config.Validation.Ok
+        assertEquals(HaServerTrust.toPem(listOf(cert("selfA"))), accepted.normalized)
+        // Two certificate sizes make the totals dense enough to land between the posted and stored lengths.
+        val compactCa = compact("ca")
+        val compactLeaf = compact("leaf1")
+        val (a, b) = (0..40).flatMap { a -> (0..40).map { b -> a to b } }.first { (a, b) ->
+            (compactCa.repeat(a) + compactLeaf.repeat(b)).length <= spec.maxChars &&
+                HaServerTrust.toPem(List(a) { cert("ca") } + List(b) { cert("leaf1") }).length > spec.maxChars
+        }
+        assertTrue(validate(compactCa.repeat(a) + compactLeaf.repeat(b)) is io.panelassistant.android.config.Validation.Bad)
+    }
+
     @Test fun `the WebView fallback proceeds only for an untrusted-only error on the bound host`() {
         HaServerTrust.setSource { snapshot("selfA") }
         try {

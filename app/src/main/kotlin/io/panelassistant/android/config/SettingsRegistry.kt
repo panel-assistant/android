@@ -779,12 +779,17 @@ object SettingsRegistry {
             label = "Home Assistant certificate", default = "", scope = Scope.DEVICE, hidden = true,
             maxChars = 16 * 1024,
             help = "The certificate Home Assistant serves, delivered by Panel Assistant. The panel trusts it for the Home Assistant address only, and only when Android's own certificate store does not.",
-            // Stored re-encoded from the parsed certificates, so nothing but certificates (never a key) is kept.
+            // Stored re-encoded from the parsed certificates, so nothing but certificates (never a key) is kept,
+            // and held to the same bound after re-encoding so a stored value always validates again.
             validate = { raw ->
                 val certificates = io.panelassistant.android.security.HaServerTrust.parsePem(raw)
-                if (raw.isBlank()) Validation.Ok("")
-                else if (certificates.isNotEmpty()) Validation.Ok(io.panelassistant.android.security.HaServerTrust.toPem(certificates))
-                else Validation.Bad("ha_trusted_certificates: expected one or more PEM certificates")
+                val stored = io.panelassistant.android.security.HaServerTrust.toPem(certificates)
+                when {
+                    raw.isBlank() -> Validation.Ok("")
+                    certificates.isEmpty() -> Validation.Bad("ha_trusted_certificates: expected one or more PEM certificates")
+                    stored.length > 16 * 1024 -> Validation.Bad("ha_trusted_certificates: must be at most ${16 * 1024} characters")
+                    else -> Validation.Ok(stored)
+                }
             },
         ),
         SettingSpec(
