@@ -24,34 +24,19 @@ internal object DashboardAssist {
         fun start(): VoiceTestTrigger.Result
     }
 
-    /**
-     * The assistant a panel turn runs, as Panel Assistant resolves it: the first active wake word's pipeline,
-     * or Home Assistant's preferred one ([pipeline] null) where that names none or one that is gone.
-     * [preferred] is Home Assistant's preferred pipeline id, null where Panel Assistant has not said.
-     */
-    data class Turn(val pipeline: String?, val preferred: String?, val known: Boolean = true)
-
     /** The frontend's name for the assistant its page last used, which the panel does not share. */
     const val LAST_USED = "last_used"
 
-    /** The frontend's name for Home Assistant's preferred assistant. */
-    const val PREFERRED = "preferred"
-
-    /** A press named an assistant other than the one a panel turn runs. */
+    /** A press named an assistant, which the panel cannot promise its turn runs. */
     const val OTHER_ASSISTANT_REASON = "the page asked for an assistant this panel's voice assistant does not run"
 
     @Volatile private var available: () -> Boolean = { false }
-    @Volatile private var turn: () -> Turn = { Turn(null, null) }
     @Volatile private var starter: Starter? = null
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
 
-    /**
-     * The voice service hosts the button: [offered] answers [whenOffered], [turnRuns] says which assistant a
-     * turn runs, and a press for that assistant starts [start].
-     */
-    fun serveWith(whenOffered: () -> Boolean, turnRuns: () -> Turn, start: Starter) {
+    /** The voice service hosts the button: [offered] answers [whenOffered], a press starts [start]. */
+    fun serveWith(whenOffered: () -> Boolean, start: Starter) {
         available = whenOffered
-        turn = turnRuns
         starter = start
         changed()
     }
@@ -59,38 +44,17 @@ internal object DashboardAssist {
     /** The voice service is going away: pages built from now keep Home Assistant's own dialog. */
     fun reset() {
         available = { false }
-        turn = { Turn(null, null) }
         starter = null
         changed()
     }
 
     /**
-     * Mirrors Panel Assistant's choice of pipeline for a turn that no wake word started (`assist_satellite.py`,
-     * the run's pipeline): the first active wake word's pipeline where the catalogue still lists it, else the
-     * preferred one. Without a catalogue the turn is not [Turn.known]: a named pipeline may be gone, so no
-     * press that names one can be matched to it.
+     * Whether a press asking for [requested] runs on the panel. The page's last-used choice is its own memory,
+     * so the panel's assistant answers it. Any assistant the page names ("preferred" or a pipeline) is declined:
+     * the turn tells Panel Assistant only its wake word, which picks the pipeline from settings and a catalogue
+     * the panel sees late, so the panel cannot promise the named assistant answers, and must not run another.
      */
-    fun turnOf(active: List<String>, pipelines: Map<String, String>, catalog: AssistPipelineCatalog?): Turn {
-        val named = active.firstOrNull()?.let { pipelines[it] }.orEmpty()
-        val preferred = catalog?.preferredId?.takeIf { it.isNotBlank() }
-        val present = named.isNotBlank() && named != preferred && (catalog == null || catalog.pipelines.any { it.id == named })
-        return Turn(named.takeIf { present }, preferred, known = catalog != null)
-    }
-
-    /**
-     * Whether a press asking for [requested] gets the assistant [turn] runs. The page's last-used choice is
-     * its own memory, so the panel's assistant answers it; "preferred" and a named pipeline must be the one
-     * the turn runs, and a press the panel cannot match is declined rather than run on another assistant.
-     * Without a catalogue only "preferred" can match, and only where no wake word names a pipeline at all.
-     */
-    fun runs(requested: String?, turn: Turn): Boolean {
-        val asked = when (requested) {
-            null, "", LAST_USED -> return true
-            PREFERRED -> null
-            else -> if (!turn.known) return false else requested
-        }.let { if (it != null && it == turn.preferred) null else it }
-        return asked == turn.pipeline
-    }
+    fun runs(requested: String?): Boolean = requested.isNullOrEmpty() || requested == LAST_USED
 
     /**
      * Whether the panel takes the button: its voice assistant is on, it has a microphone, and the panel's
@@ -117,7 +81,7 @@ internal object DashboardAssist {
     fun press(pipelineId: String?): VoiceTestTrigger.Result {
         val start = starter ?: return VoiceTestTrigger.Result.Unavailable("the voice assistant is not running")
         return runCatching {
-            if (!runs(pipelineId, turn())) VoiceTestTrigger.Result.Refused(OTHER_ASSISTANT_REASON) else start.start()
+            if (!runs(pipelineId)) VoiceTestTrigger.Result.Refused(OTHER_ASSISTANT_REASON) else start.start()
         }.getOrElse { error -> VoiceTestTrigger.Result.Unavailable(error.javaClass.simpleName) }
     }
 
