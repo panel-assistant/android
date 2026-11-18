@@ -64,6 +64,15 @@ object StateBackupPolicy {
 
     val KNOWN_NAMESPACES: Set<String> get() = DISPOSITIONS.keys
 
+    /**
+     * Device-local state the panel rewrites on its own, every few minutes: the learned sleep model and
+     * the rolling Wi-Fi outage counts. Every archive carries it and a restore to the same panel brings it
+     * back, but its changing is not a reason for a new backup, so the backup fingerprint leaves it out.
+     * Measured on a running panel (2026-11-18): auto-sleep-learning rows were rewritten minutes apart, which
+     * made the fingerprint, and so Panel Assistant's change backups, move with no owner change at all.
+     */
+    val SELF_UPDATING: Set<String> = setOf("auto-sleep-learning", "wifi-stability")
+
     fun disposition(namespace: String): Disposition? = DISPOSITIONS[namespace]
 
     /**

@@ -100,6 +100,19 @@ class BackupFingerprintStatusTest {
         assertNotEquals(before, fingerprint())
     }
 
+    @Test fun stateThePanelRewritesOnItsOwnIsNoReasonForANewBackup() = withStatus { _, fingerprint ->
+        rows = rows + row("auto-sleep-learning", "partition", "a", 1) + row("wifi-stability", "outages_v1", "1", 1)
+        val before = fingerprint()
+        rows = rows.map {
+            when (it.namespace) {
+                "auto-sleep-learning" -> it.copy(valueText = "b")
+                "wifi-stability" -> it.copy(valueText = "2")
+                else -> it
+            }
+        }
+        assertEquals(before, fingerprint())
+    }
+
     @Test fun anImportedWakeWordCountsAndAnUnchangedReadDoesNotReadTheModelsAgain() = withStatus { _, fingerprint ->
         val before = fingerprint()
         wakeWords.import("hey_pickle", MANIFEST.toByteArray(), byteArrayOf(1, 2, 3))

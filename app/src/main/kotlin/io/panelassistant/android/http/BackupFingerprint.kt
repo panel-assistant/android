@@ -61,6 +61,7 @@ internal object BackupFingerprint {
             .sorted().forEach { records += "calibration" to it }
         capture.stateRows
             .filter { StateBackupPolicy.disposition(it.namespace) == StateBackupPolicy.Disposition.DEVICE_LOCAL }
+            .filterNot { it.namespace in StateBackupPolicy.SELF_UPDATING }
             .sortedWith(compareBy({ it.namespace }, { it.key }))
             .forEach { row ->
                 records += "state" to fields(row.namespace, row.key, row.type) + (row.valueText?.let { fields(it) } ?: "-")
