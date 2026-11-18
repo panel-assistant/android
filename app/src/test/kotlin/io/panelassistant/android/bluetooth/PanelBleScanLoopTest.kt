@@ -20,6 +20,7 @@ class PanelBleScanLoopTest {
         val recorded = mutableListOf<String>()
         var startError: String? = null
         var closedOnWorker = false
+        var discards = 0
         var clock = 0L
 
         val loop = PanelBleScanLoop<String>(
@@ -47,7 +48,7 @@ class PanelBleScanLoopTest {
             switchOn = { switchOn },
             prepare = {},
             record = { recorded += it },
-            discard = {},
+            discard = { discards++ },
             publish = {},
             log = {},
             onClosed = { closedOnWorker = true },
@@ -187,6 +188,8 @@ class PanelBleScanLoopTest {
         rig.loop.refresh(); rig.drain()
         rig.loop.failed(rig.scanning(), "scan failed with code 2"); rig.drain()
         assertTrue(rig.running.isEmpty())
+        assertEquals("the failed scan's buffered adverts are dropped", 1, rig.discards)
+        assertTrue("the failed scan's restart is cancelled", rig.delayed.isEmpty())
         assertEquals(PanelBleStatus.FAILED, rig.loop.status())
         rig.loop.refresh(); rig.drain()
         assertTrue(rig.running.isEmpty())

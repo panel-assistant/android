@@ -67,8 +67,8 @@ internal class PanelBleScanLoop<T>(
 
     fun failed(scan: PanelBleScan, detail: String) = post(Runnable {
         if (current === scan) {
-            current = null
-            radio.stop(scan)
+            // Released as a normal stop is: its buffered adverts and its restart go with it.
+            stop()
             fail(detail)
         }
     })
