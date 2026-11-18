@@ -203,4 +203,5 @@
     <string name="degraded_profile_startup">Degradado · falha ao iniciar o perfil</string>
     <string name="degraded_startup">Degradado · falha na inicialização</string>
     <string name="approval_op_local_adb">Executar manutenção do painel</string>
+    <string name="dashboard_assist_unavailable">The voice assistant can\'t listen right now</string>
 </resources>

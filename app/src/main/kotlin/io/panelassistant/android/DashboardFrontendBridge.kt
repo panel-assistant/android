@@ -64,6 +64,10 @@ internal class DashboardFrontendBridge(
         fun onAuthRejected(generation: Long)
         fun onNotificationActions(bounds: Pair<Double, Double>?) {}
         fun openConfigScreen()
+        /** Whether the page being answered was built to hand its Assist button to the panel. */
+        fun nativeAssist(): Boolean = false
+        /** The dashboard's Assist button was pressed on a page that hands it to the panel. */
+        fun showAssist(request: ExternalBusProtocol.Incoming.AssistShow) {}
     }
 
     // One bounded owner for typed app→frontend commands and their per-document result correlation.
@@ -500,7 +504,7 @@ internal class DashboardFrontendBridge(
         when (incoming) {
             is ExternalBusProtocol.Incoming.ConfigGet ->
                 host.currentWeb()?.evaluateJavascript(
-                    ExternalBusProtocol.configResult(incoming.id, appVersion()),
+                    ExternalBusProtocol.configResult(incoming.id, appVersion(), host.nativeAssist()),
                     null,
                 )
             ExternalBusProtocol.Incoming.ConfigScreenShow -> runCatching { host.openConfigScreen() }
@@ -509,6 +513,7 @@ internal class DashboardFrontendBridge(
             ExternalBusProtocol.Incoming.FrontendLoaded ->
                 dispatch(externalBus.onFrontendLoaded(session))
             ExternalBusProtocol.Incoming.ThemeUpdate -> host.onThemeUpdate(generation, session)
+            is ExternalBusProtocol.Incoming.AssistShow -> host.showAssist(incoming)
             is ExternalBusProtocol.Incoming.Result ->
                 handleBusCompletion(session, externalBus.onResult(session, incoming))
             is ExternalBusProtocol.Incoming.Malformed ->

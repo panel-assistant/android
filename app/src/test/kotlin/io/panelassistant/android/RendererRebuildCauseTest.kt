@@ -35,6 +35,14 @@ class RendererRebuildCauseTest {
         assertEquals(emptyList<RendererRebuildCause>(), causes(wanted.copy(notifications = null), wanted.copy(notifications = true)))
     }
 
+    @Test fun whetherThePanelTakesTheAssistButtonRebuildsWithoutReadmitting() {
+        val found = causes(wanted.copy(nativeAssist = false), wanted.copy(nativeAssist = true))
+        assertEquals(listOf(RendererRebuildCause.NATIVE_ASSIST), found)
+        assertTrue(found.none { it.readmit || it.resolveHome })
+        assertEquals("nothing built yet: the next page asks afresh",
+            emptyList<RendererRebuildCause>(), causes(wanted.copy(nativeAssist = null), wanted.copy(nativeAssist = true)))
+    }
+
     /**
      * Before the first dashboard WebView, nothing has baked a theme or a filter yet: the build to come bakes
      * the configured ones. Comparing against a placeholder announced a theme restart on a cold start.

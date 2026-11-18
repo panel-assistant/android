@@ -131,6 +131,9 @@ class DashboardActivity : AppCompatActivity() {
     private var dashboardThemeSignature = DashboardTheme.DEFAULT
     private var dashboardThemePolicy: String? = null
     private var dashboardNotificationsEnabled: Boolean? = null
+    // Whether the live page was told the panel hosts its Assist button: the frontend asks once per load.
+    private var dashboardNativeAssist: Boolean? = null
+    private var dashboardAssistChanges: AutoCloseable? = null
     // The credential the renderer last built or re-admitted a dashboard with. Kept across a teardown: a
     // refused login belongs to it, and changing it is the consent that lets the renderer ask again.
     private var builtAuthOwner: HaAuthOwner? = null
@@ -173,6 +176,8 @@ class DashboardActivity : AppCompatActivity() {
         override fun openConfigScreen() {
             startActivity(Intent(this@DashboardActivity, ConfigActivity::class.java).putExtra("path", "/configure"))
         }
+        override fun nativeAssist() = dashboardNativeAssist == true
+        override fun showAssist(request: ExternalBusProtocol.Incoming.AssistShow) = startDashboardAssist(request)
     })
     private var newIntentJob: Job? = null
     // A setting changed while a reconcile was under way: reconcile once more when it ends, rather than
@@ -456,6 +461,11 @@ class DashboardActivity : AppCompatActivity() {
         }
         activityConfig = config
         activityConfig.registerChangeListener(rendererPowerListener)
+        // Whether the panel can take the Assist button is decided by the voice service; a page built on the
+        // old answer is rebuilt, since the frontend asks only when it loads.
+        dashboardAssistChanges = io.panelassistant.android.assist.DashboardAssist.onChange {
+            runOnUiThread { if (!destroyed) reconcileConfiguration() }
+        }
         publishPendingSettings()
         // A resume during the suspended preparation returned early: catch up foreground (else ~300 s of dashboard_background) and the voice overlays.
         BuiltinDashboard.setActivityForeground(activityOwner, dashboardIsTopResumed)
@@ -523,6 +533,7 @@ class DashboardActivity : AppCompatActivity() {
         activityScope.cancel()
         statusScreens.stopSignInAddressWatch()
         if (::activityConfig.isInitialized) activityConfig.unregisterChangeListener(rendererPowerListener)
+        dashboardAssistChanges?.close()
         io.panelassistant.android.camera.CameraPermissionPrompt.setListener(null)
         pacer.wakeMediaRecovery.close()
         rendererGate.close()
@@ -734,6 +745,7 @@ class DashboardActivity : AppCompatActivity() {
                 theme = dashboardThemeSignature.takeIf { dashboardBuilt },
                 themePolicy = dashboardThemePolicy.takeIf { dashboardBuilt },
                 notifications = dashboardNotificationsEnabled.takeIf { dashboardBuilt },
+                nativeAssist = dashboardNativeAssist.takeIf { dashboardBuilt },
             ),
             wanted = RendererConfiguration(
                 admittedUrl = normalizedUrl,
@@ -743,6 +755,7 @@ class DashboardActivity : AppCompatActivity() {
                 theme = config.dashboardThemeEffective,
                 themePolicy = config.dashboardTheme,
                 notifications = config.notificationsEnabled,
+                nativeAssist = io.panelassistant.android.assist.DashboardAssist.offered(),
             ),
         )
         routeChangePending = false
@@ -856,6 +869,22 @@ class DashboardActivity : AppCompatActivity() {
         )
         provisionalHomeDashboardEpoch = dashboardNavigationEpoch
         resolveHomeDashboardAndLoad(config)
+    }
+
+    /**
+     * The dashboard's Assist button on a page that hands it to the panel: start one voice turn, as press-to-talk
+     * does, off the main thread since it claims the microphone. The turn's own overlay shows what follows; a press
+     * that cannot start one says so, so the button never does nothing. The page's pipeline choice is not carried:
+     * the panel's voice assistant runs its own.
+     */
+    private fun startDashboardAssist(request: ExternalBusProtocol.Incoming.AssistShow) {
+        activityScope.launch {
+            val result = withContext(Dispatchers.IO) { io.panelassistant.android.assist.DashboardAssist.start() }
+            Log.i(TAG, "dashboard Assist button (pipeline=${request.pipelineId ?: "default"}, listen=${request.startListening}): $result")
+            if (result !is io.panelassistant.android.assist.VoiceTestTrigger.Result.Accepted && !destroyed) {
+                android.widget.Toast.makeText(this@DashboardActivity, R.string.dashboard_assist_unavailable, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     /** Rebuild the renderer once for every cause [handleNewIntent] found, resetting what they need. */
@@ -2184,6 +2213,7 @@ class DashboardActivity : AppCompatActivity() {
         dashboardThemeSignature = it
         dashboardThemePolicy = config.dashboardTheme
         dashboardNotificationsEnabled = config.notificationsEnabled
+        dashboardNativeAssist = io.panelassistant.android.assist.DashboardAssist.offered()
     }, entityGate, bridge).apply {
         webChromeClient = dashboardChromeClient(generation)
         webViewClient = object : WebViewClient() {

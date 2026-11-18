@@ -9454,8 +9454,8 @@
    "state": "machine-cross-checked"
   },
   "settings.dashboard_microphone.help": {
-   "text": "Lets the Home Assistant dashboard on this panel record from the microphone, so the Assist button and other cards that listen work as they do in a browser. Only Home Assistant's own pages are allowed, never another site a dashboard links to or embeds. The wake word pauses while a page records and resumes when it stops.\n\nHome Assistant offers its microphone only on a secure address (HTTPS). Turn this off to keep dashboard pages from recording.",
-   "sourceHash": "c41d0200efbcbae347630fa0da4870e9620fd82ffc779756a376c84ed71457c4",
+   "text": "Lets the Home Assistant dashboard on this panel record from the microphone, so cards that listen, such as intercoms, work as they do in a browser. Only Home Assistant's own pages are allowed, never another site a dashboard links to or embeds. The wake word pauses while a page records and resumes when it stops.\n\nWhile the panel's voice assistant is on, the dashboard's Assist button uses it instead, on any address. Dashboard pages can record only on a secure address (HTTPS). Turn this off to keep dashboard pages from recording.",
+   "sourceHash": "9c2ce4c1e3fb7bcd602bb48d8b17a1f0ad0ddd033a37b8d1f9fe6d75e61b7708",
    "state": "english-fallback"
   },
   "settings.dashboard_microphone.label": {
@@ -9464,8 +9464,8 @@
    "state": "english-fallback"
   },
   "settings.dashboard_microphone.summary": {
-   "text": "Let dashboard cards such as Assist use the microphone.",
-   "sourceHash": "cfc21b6ddbcfc5493a31a2ea36e005ea98ae8bc794c088e46769d6a7a0b375ee",
+   "text": "Let dashboard cards that listen, like intercoms, use the microphone.",
+   "sourceHash": "f000821fac9d004fc313edd5f41738ab7b0da74ad32a107b0abfeb3b0ac7fea5",
    "state": "english-fallback"
   },
   "settings.dashboard_native_kiosk.help": {

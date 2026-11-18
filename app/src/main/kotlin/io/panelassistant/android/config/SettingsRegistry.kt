@@ -814,9 +814,9 @@ object SettingsRegistry {
         ),
         SettingSpec(
             key = "dashboard_microphone", type = SettingType.BOOL, group = "Dashboard",
-            tier = Tier.ADVANCED, summary = "Let dashboard cards such as Assist use the microphone.",
+            tier = Tier.ADVANCED, summary = "Let dashboard cards that listen, like intercoms, use the microphone.",
             label = "Dashboard microphone", default = "true", scope = Scope.DEVICE,
-            help = "Lets the Home Assistant dashboard on this panel record from the microphone, so the Assist button and other cards that listen work as they do in a browser. Only Home Assistant's own pages are allowed, never another site a dashboard links to or embeds. The wake word pauses while a page records and resumes when it stops.\n\nHome Assistant offers its microphone only on a secure address (HTTPS). Turn this off to keep dashboard pages from recording.",
+            help = "Lets the Home Assistant dashboard on this panel record from the microphone, so cards that listen, such as intercoms, work as they do in a browser. Only Home Assistant's own pages are allowed, never another site a dashboard links to or embeds. The wake word pauses while a page records and resumes when it stops.\n\nWhile the panel's voice assistant is on, the dashboard's Assist button uses it instead, on any address. Dashboard pages can record only on a secure address (HTTPS). Turn this off to keep dashboard pages from recording.",
             availableWhen = { it.microphone.offered },
         ),
         // Last in the group on purpose where display sizing exists: the display-density control is the

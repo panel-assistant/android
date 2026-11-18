@@ -64,6 +64,7 @@ internal class ServiceVoiceAudio(
             kotlinx.coroutines.delay(VOICE_SETTINGS_COALESCE_MS)
             voice.start()
             panelAssistantVoice.configurationChanged()
+            io.panelassistant.android.assist.DashboardAssist.changed()
         }
     }
     /**
@@ -200,6 +201,11 @@ internal class ServiceVoiceAudio(
         io.panelassistant.android.audio.MicrophoneAdmission.allowWebViewCaptureWhen {
             config().dashboardMicrophone && microphonePresence().offered
         }
+        // The dashboard's own Assist button starts a turn here wherever the panel can listen at all.
+        io.panelassistant.android.assist.DashboardAssist.serveWith(
+            whenOffered = { config().voiceEnabled && microphonePresence().offered },
+            start = { voice.trigger() },
+        )
         voiceStateAuthority.setChangeListener {
             val state = voiceStateAuthority.current()
             io.panelassistant.android.assist.VoiceAttention.phase(state)
@@ -244,6 +250,7 @@ internal class ServiceVoiceAudio(
             voiceForegroundRetry = null
             // No page is granted the microphone by a service that is going away.
             io.panelassistant.android.audio.MicrophoneAdmission.reset()
+            io.panelassistant.android.assist.DashboardAssist.reset()
             config().unregisterChangeListener(voicePrefsListener)
             closeOwnerResult("voice assistant") { voice.shutdown(deadline.remainingMs()) }
         }

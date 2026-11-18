@@ -15,6 +15,7 @@ internal object ExternalBusProtocol {
     const val MAX_MESSAGE_CHARS = 16 * 1024
     private const val MAX_ERROR_CODE_CHARS = 128
     private const val MAX_ERROR_MESSAGE_CHARS = 512
+    private const val MAX_PIPELINE_ID_CHARS = 128
 
     internal sealed interface Incoming {
         data class ConfigGet(val id: Int) : Incoming
@@ -22,6 +23,8 @@ internal object ExternalBusProtocol {
         data class ConnectionStatus(val event: ConnectionEvent) : Incoming
         data object FrontendLoaded : Incoming
         data object ThemeUpdate : Incoming
+        /** The dashboard's Assist button, handed to the app because it answered `hasAssist`. */
+        data class AssistShow(val pipelineId: String?, val startListening: Boolean) : Incoming
         data class Result(
             val id: Int,
             val success: Boolean,
@@ -59,6 +62,13 @@ internal object ExternalBusProtocol {
             }
             "frontend/loaded" -> Incoming.FrontendLoaded
             "theme-update" -> Incoming.ThemeUpdate
+            "assist/show" -> {
+                val payload = message.optJSONObject("payload")
+                Incoming.AssistShow(
+                    pipelineId = boundedText(payload?.opt("pipeline_id") as? String, MAX_PIPELINE_ID_CHARS),
+                    startListening = payload?.opt("start_listening") as? Boolean ?: true,
+                )
+            }
             "result" -> {
                 val id = strictId(message) ?: return Incoming.Malformed("invalid-id")
                 val success = message.opt("success") as? Boolean
@@ -75,14 +85,15 @@ internal object ExternalBusProtocol {
         }
     }
 
-    fun configResult(id: Int, appVersion: String): String {
+    /** [hasAssist]: the panel's voice assistant takes the dashboard's Assist button (`assist/show`). */
+    fun configResult(id: Int, appVersion: String, hasAssist: Boolean = false): String {
         val result = JSONObject()
             .put("hasSettingsScreen", true)
             .put("canWriteTag", false)
             .put("hasExoPlayer", false)
             .put("canCommissionMatter", false)
             .put("canImportThreadCredentials", false)
-            .put("hasAssist", false)
+            .put("hasAssist", hasAssist)
             .put("hasBarCodeScanner", 0)
             .put("canSetupImprov", false)
             .put("downloadFileSupported", false)
