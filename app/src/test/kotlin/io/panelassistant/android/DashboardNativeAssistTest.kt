@@ -108,20 +108,23 @@ class DashboardNativeAssistTest {
         assertEquals("a pipeline gone from the catalogue is the preferred one", DashboardAssist.Turn(null, "p-preferred"), turn("alexa"))
         assertEquals("the preferred one named by id", DashboardAssist.Turn(null, "p-preferred"), turn("hey_mycroft"))
         assertEquals("no wake word armed", DashboardAssist.Turn(null, "p-preferred"), turn())
-        assertEquals("no catalogue: the name stands", DashboardAssist.Turn("p-gone", null), turn("alexa", known = null))
-        assertEquals(DashboardAssist.Turn(null, null), turn("okay_nabu", known = null))
+        assertEquals("no catalogue: the name is unverified", DashboardAssist.Turn("p-gone", null, known = false), turn("alexa", known = null))
+        assertEquals(DashboardAssist.Turn(null, null, known = false), turn("okay_nabu", known = null))
     }
 
     @Test fun onlyThePipelineATurnRunsAnswersAPressThatNamesOne() {
         val kitchen = DashboardAssist.Turn("p-kitchen", "p-preferred")
         val preferred = DashboardAssist.Turn(null, "p-preferred")
-        val unknown = DashboardAssist.Turn(null, null)
+        val unknown = DashboardAssist.Turn(null, null, known = false)
+        // A wake word names a pipeline that may since have been deleted: Panel Assistant would run the preferred one.
+        val unverified = DashboardAssist.Turn("p-gone", null, known = false)
         val table = listOf(
             Triple(null, kitchen, true), Triple("", kitchen, true), Triple("last_used", kitchen, true),
             Triple("p-kitchen", kitchen, true), Triple("preferred", kitchen, false), Triple("p-preferred", kitchen, false),
             Triple("preferred", preferred, true), Triple("p-preferred", preferred, true), Triple("p-kitchen", preferred, false),
             Triple("last_used", unknown, true), Triple("preferred", unknown, true),
             Triple("p-preferred", unknown, false), Triple("p-kitchen", unknown, false),
+            Triple("last_used", unverified, true), Triple("p-gone", unverified, false), Triple("preferred", unverified, false),
         )
         table.forEach { (asked, turn, runs) -> assertEquals("$asked on $turn", runs, DashboardAssist.runs(asked, turn)) }
     }

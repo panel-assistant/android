@@ -213,7 +213,9 @@ internal class ServiceVoiceAudio(
                 io.panelassistant.android.assist.DashboardAssist.turnOf(
                     heard?.active.orEmpty(),
                     heard?.pipelines.orEmpty(),
-                    io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.read(config())?.pipelines,
+                    // Facts kept from before this start may name pipelines since deleted: only stated ones match.
+                    io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.takeIf { it.statedSinceStart(config()) }
+                        ?.read(config())?.pipelines,
                 )
             },
             start = { voice.trigger() },

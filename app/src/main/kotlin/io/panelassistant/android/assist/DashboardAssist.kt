@@ -29,7 +29,7 @@ internal object DashboardAssist {
      * or Home Assistant's preferred one ([pipeline] null) where that names none or one that is gone.
      * [preferred] is Home Assistant's preferred pipeline id, null where Panel Assistant has not said.
      */
-    data class Turn(val pipeline: String?, val preferred: String?)
+    data class Turn(val pipeline: String?, val preferred: String?, val known: Boolean = true)
 
     /** The frontend's name for the assistant its page last used, which the panel does not share. */
     const val LAST_USED = "last_used"
@@ -67,26 +67,28 @@ internal object DashboardAssist {
     /**
      * Mirrors Panel Assistant's choice of pipeline for a turn that no wake word started (`assist_satellite.py`,
      * the run's pipeline): the first active wake word's pipeline where the catalogue still lists it, else the
-     * preferred one. Without a catalogue a named pipeline is taken as present, as the panel cannot tell.
+     * preferred one. Without a catalogue the turn is not [Turn.known]: a named pipeline may be gone, so no
+     * press that names one can be matched to it.
      */
     fun turnOf(active: List<String>, pipelines: Map<String, String>, catalog: AssistPipelineCatalog?): Turn {
         val named = active.firstOrNull()?.let { pipelines[it] }.orEmpty()
         val preferred = catalog?.preferredId?.takeIf { it.isNotBlank() }
         val present = named.isNotBlank() && named != preferred && (catalog == null || catalog.pipelines.any { it.id == named })
-        return Turn(named.takeIf { present }, preferred)
+        return Turn(named.takeIf { present }, preferred, known = catalog != null)
     }
 
     /**
      * Whether a press asking for [requested] gets the assistant [turn] runs. The page's last-used choice is
      * its own memory, so the panel's assistant answers it; "preferred" and a named pipeline must be the one
      * the turn runs, and a press the panel cannot match is declined rather than run on another assistant.
+     * Without a catalogue only "preferred" can match, and only where no wake word names a pipeline at all.
      */
     fun runs(requested: String?, turn: Turn): Boolean {
         val asked = when (requested) {
             null, "", LAST_USED -> return true
-            PREFERRED, turn.preferred -> null
-            else -> requested
-        }
+            PREFERRED -> null
+            else -> if (!turn.known) return false else requested
+        }.let { if (it != null && it == turn.preferred) null else it }
         return asked == turn.pipeline
     }
 
