@@ -267,6 +267,74 @@ class ConfigBundleRoutesTest {
         }
     }
 
+    @Test fun `a LAN import of only a refused certificate, or a strict one carrying it, writes nothing`() {
+        val key = io.panelassistant.android.security.HaServerTrust.SETTING_KEY
+        val selfB = javaClass.getResource("/ha-server-trust/selfB.pem")!!.readText()
+        for (query in listOf("", "?strict=1")) PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            assertTrue(config.setHaConnection("https://ha.example:8123", "access-token"))
+            val values = if (query.isEmpty()) mapOf(key to selfB) else mapOf(key to selfB, "dark_mode" to "false")
+            testApplication {
+                application {
+                    intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
+                        context.mutableOriginConnectionPoint.remoteAddress = "192.168.50.20"
+                    }
+                    mountConfigBundleRoutes(fixture)
+                }
+                val imported = client.post("/api/v1/config/import$query") {
+                    header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    setBody(ConfigBundle.fromValues(values).serialize())
+                }
+                assertEquals(imported.bodyAsText(), HttpStatusCode.UnprocessableEntity, imported.status)
+                assertEquals("rejected", JSONObject(imported.bodyAsText()).getString("status"))
+            }
+            assertEquals(query, "", config.stringPref(key))
+            assertTrue("strict import wrote nothing", config.darkMode)
+        }
+    }
+
+    /** A stored revision restored from the LAN is a LAN write too; from the panel itself it restores in full. */
+    @Test fun `a LAN revision restore skips a changed trusted certificate while the panel itself restores it`() {
+        val key = io.panelassistant.android.security.HaServerTrust.SETTING_KEY
+        fun stored(name: String) = io.panelassistant.android.security.HaServerTrust.toPem(
+            io.panelassistant.android.security.HaServerTrust.parsePem(javaClass.getResource("/ha-server-trust/$name.pem")!!.readText()),
+        )
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            assertTrue(config.setHaConnection("https://ha.example:8123", "access-token"))
+            var peer = "127.0.0.1"
+            testApplication {
+                application {
+                    intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
+                        context.mutableOriginConnectionPoint.remoteAddress = peer
+                    }
+                    mountConfigBundleRoutes(fixture)
+                }
+                suspend fun import(name: String) = client.post("/api/v1/config/import") {
+                    header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    setBody(ConfigBundle.fromValues(mapOf(key to stored(name))).serialize())
+                }.also { assertEquals(it.bodyAsText(), HttpStatusCode.OK, it.status) }
+                import("selfA")
+                import("selfB")
+                assertEquals(stored("selfB"), config.stringPref(key))
+                // The newest revision is the state before selfB arrived.
+                val revision = JSONArray(client.get("/api/v1/config/revisions").bodyAsText()).getJSONObject(0).getLong("id")
+
+                peer = "192.168.50.20"
+                val lan = client.post("/api/v1/config/revisions/$revision/restore")
+                assertEquals(lan.bodyAsText(), HttpStatusCode.OK, lan.status)
+                assertEquals("partial", JSONObject(lan.bodyAsText()).getString("status"))
+                assertEquals(stored("selfB"), config.stringPref(key))
+
+                peer = "127.0.0.1"
+                val local = client.post("/api/v1/config/revisions/$revision/restore")
+                assertEquals(local.bodyAsText(), HttpStatusCode.OK, local.status)
+                assertEquals(stored("selfA"), config.stringPref(key))
+            }
+            assertEquals("access-token", config.haToken)
+        }
+    }
+
     /** The production route owner over the fixture's real Config, with sensitive admission granted. */
     private fun Application.mountConfigBundleRoutes(fixture: PaneldServerHttpFixture) {
         val config = fixture.config

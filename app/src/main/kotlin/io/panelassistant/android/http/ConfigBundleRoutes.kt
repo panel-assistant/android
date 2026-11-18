@@ -143,6 +143,13 @@ internal class ConfigBundleRoutes(
             skipped.add("zigbee_router")
             warn.add("legacy zigbee_router=false skipped to preserve untouched vendor gateway ownership")
         }
+        // An error, not a warning: `?strict=1` refuses the whole import, an import of nothing else is rejected,
+        // and any other reports `partial`, since it did not write everything it was given.
+        HaTrustedCertificatesAdmission.refusal(call.origin, accepted, HaTrustedCertificatesAdmission.Current.of(config))?.let {
+            accepted.remove(HaTrustedCertificatesAdmission.KEY)
+            skipped += HaTrustedCertificatesAdmission.KEY
+            errors += "${HaTrustedCertificatesAdmission.KEY}: $it"
+        }
         val strict = call.request.queryParameters["strict"] == "1"
         if ((strict && errors.isNotEmpty()) || (accepted.isEmpty() && errors.isNotEmpty())) {
             call.respondText(importJson("rejected", emptyList(), skipped, warn, errors), ContentType.Application.Json, HttpStatusCode.UnprocessableEntity)
@@ -160,12 +167,6 @@ internal class ConfigBundleRoutes(
         unavailable.forEach { accepted.remove(it) }
         skipped += unavailable
         warn += unavailable.map { "$it: unavailable on this panel" }
-        HaTrustedCertificatesAdmission.refusal(call.origin, accepted, HaTrustedCertificatesAdmission.Current.of(config))?.let {
-            accepted.remove(HaTrustedCertificatesAdmission.KEY)
-            skipped += HaTrustedCertificatesAdmission.KEY
-            // An error, not a warning: the import reports `partial`, since it did not write everything it was given.
-            errors += "${HaTrustedCertificatesAdmission.KEY}: $it"
-        }
         if (dryRun) {
             val current = values.currentValues()
             call.respondText(

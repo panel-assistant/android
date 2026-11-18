@@ -1,6 +1,8 @@
 package io.panelassistant.android.http
 
+import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.panelassistant.android.Config
+import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.kioskSetting
 import io.panelassistant.android.requestKioskSetting
 import io.panelassistant.android.util.InstallProgress
@@ -247,6 +249,30 @@ internal class ConfigImportCapabilitiesTest : io.panelassistant.android.testsupp
             assertFalse(config.kioskLock, "The existing rollback OFF wins after the worker drains")
             assertEquals(false, persistence.initialize()["kiosk_lock"])
             assertEquals(1, actuations, "The queued rollback OFF replaces the older kiosk work")
+        }
+    }
+
+    /** A backup restored from the LAN is a LAN write: it may not change the certificate of a signed-in panel. */
+    @Test fun aLanBackupRestoreSkipsAChangedTrustedCertificate() {
+        val key = io.panelassistant.android.security.HaServerTrust.SETTING_KEY
+        val pem = org.json.JSONObject.quote(javaClass.getResource("/ha-server-trust/selfB.pem")!!.readText())
+        for ((peer, admitted) in listOf("192.168.50.20" to false, "127.0.0.1" to true)) withRealConfigFixture { config, fixture ->
+            assertTrue(config.setHaConnection("https://ha.example:8123", "access-token"))
+            testApplication {
+                application {
+                    intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
+                        context.mutableOriginConnectionPoint.remoteAddress = peer
+                    }
+                    fixture.mount(this)
+                }
+                val response = client.post("/api/v1/restore?dry_run=1") {
+                    setBody(backup("\"friendly_name\":\"Restored\",\"$key\":$pem"))
+                }
+                assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+                val body = JSONObject(response.bodyAsText())
+                assertEquals(!admitted, key in strings(body, "config_skipped"), peer)
+                assertEquals(if (admitted) 2 else 1, body.getInt("config_keys"), peer)
+            }
         }
     }
 
