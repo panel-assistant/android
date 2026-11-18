@@ -1,4 +1,4 @@
-package io.panelassistant.android.device
+package io.panelassistant.android.platform
 
 import android.app.admin.DeviceAdminReceiver
 import android.app.admin.DevicePolicyManager

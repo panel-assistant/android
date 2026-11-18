@@ -501,10 +501,10 @@ class PaneldService : Service() {
     )
     // The vendor software baseline: read at start (a system update reboots) and on package changes.
     private val vendorSoftware by lazy {
-        io.panelassistant.android.device.VendorSoftwareMonitor(
-            store = io.panelassistant.android.device.AndroidVendorSoftwareStore(this),
+        io.panelassistant.android.platform.VendorSoftwareMonitor(
+            store = io.panelassistant.android.platform.AndroidVendorSoftwareStore(this),
             read = {
-                io.panelassistant.android.device.VendorSoftwareMonitor.readIdentity(this, profile.vendorHomePackages)
+                io.panelassistant.android.platform.VendorSoftwareMonitor.readIdentity(this, profile.vendorHomePackages)
             },
             checks = ::vendorChangeChecks,
         )

@@ -1,4 +1,4 @@
-package io.panelassistant.android.device
+package io.panelassistant.android.platform
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull

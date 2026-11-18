@@ -1,7 +1,7 @@
 package io.panelassistant.android.util
 
-import io.panelassistant.android.device.VendorSoftwareLedger
-import io.panelassistant.android.device.VendorSoftwareState
+import io.panelassistant.android.platform.VendorSoftwareLedger
+import io.panelassistant.android.platform.VendorSoftwareState
 import org.json.JSONObject
 
 /**

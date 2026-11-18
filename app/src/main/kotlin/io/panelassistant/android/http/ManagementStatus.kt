@@ -1,6 +1,6 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.device.VendorSoftwareMonitor
+import io.panelassistant.android.platform.VendorSoftwareMonitor
 import io.panelassistant.android.PanelTokens
 import io.panelassistant.android.Config
 import io.panelassistant.android.i18n.Strings as AppStrings

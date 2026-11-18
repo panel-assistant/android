@@ -402,7 +402,7 @@ object DiagReader {
         vendorService?.let { appendLine(it) }
         // On a Shelly the vendor app's version is the firmware version; Build.DISPLAY does not change.
         profile.vendorHomePackages.firstOrNull()?.let { appendLine(vendorAppLine(pkgVer(ctx, it))) }
-        io.panelassistant.android.device.VendorSoftwareMonitor.latest()?.let { vendorSoftwareLines(it).forEach(::appendLine) }
+        io.panelassistant.android.platform.VendorSoftwareMonitor.latest()?.let { vendorSoftwareLines(it).forEach(::appendLine) }
         appendLine("[capabilities] " + capabilityRows.joinToString(" | ") { "${it.name(english)}=${it.status}" })
         val updates = UpdateChecker.current(ctx)   // revalidated: no stale entry for an uninstalled Companion
         if (updates.isNotEmpty()) {
@@ -433,7 +433,7 @@ object DiagReader {
     internal fun vendorAppLine(version: String): String = "[vendor-app] version=$version"
 
     /** The vendor software baseline and its recorded changes, newest last; see VendorSoftwareMonitor. */
-    internal fun vendorSoftwareLines(state: io.panelassistant.android.device.VendorSoftwareState): List<String> =
+    internal fun vendorSoftwareLines(state: io.panelassistant.android.platform.VendorSoftwareState): List<String> =
         listOf("[vendor-baseline] ${state.baseline.describe()} since=${java.time.Instant.ofEpochMilli(state.sinceMs)}") +
             state.transitions.map { t ->
                 "[vendor-transition] ${java.time.Instant.ofEpochMilli(t.atMs)} ${t.describe()} checks=" +
