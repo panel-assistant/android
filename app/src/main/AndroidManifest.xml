@@ -56,6 +56,8 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- Android 12+ refuses a fine-location request whose app does not also declare coarse. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- On 10+ fine location alone is "while in use": a scan started while the dashboard is not on top
          (screen asleep, or the 30-minute restart) would get no results without background location. -->
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
