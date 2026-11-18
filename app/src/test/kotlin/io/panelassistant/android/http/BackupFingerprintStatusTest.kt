@@ -65,8 +65,8 @@ class BackupFingerprintStatusTest {
     }
 
     @Test fun aSettingChangeChangesTheFingerprintAndWritingTheSameValueAgainDoesNot() = withStatus { fixture, fingerprint ->
-        val first = fingerprint()!!
-        assertTrue(first, Regex("^[0-9a-f]{64}$").matches(first))
+        val first = fingerprint()
+        assertTrue("$first", first != null && Regex("^[0-9a-f]{64}$").matches(first))
         assertEquals("an unchanged panel reads the same fingerprint", first, fingerprint())
 
         fixture.values["friendly_name"] = "Kitchen"
@@ -79,7 +79,8 @@ class BackupFingerprintStatusTest {
     @Test fun aRotatedAccessTokenOrItsExpiryDoesNotChangeTheFingerprint() = withStatus { fixture, fingerprint ->
         fixture.values["ha_token"] = "first-token"
         fixture.values["ha_token_expiry"] = 1_000L
-        val before = fingerprint()!!
+        val before = fingerprint()
+        assertTrue("a fingerprint is reported", before != null)
         fixture.values["ha_token"] = "rotated-token"
         assertEquals(before, fingerprint())
         fixture.values["ha_token_expiry"] = 2_000L

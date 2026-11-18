@@ -83,8 +83,8 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
         val reply = restore(fixture, backup("friendly_name" to "After"), dryRun = "1")
         assertEquals(reply.toString(), "applied", reply.outcome)
         val result = reply.result as JSONObject
-        assertTrue(result.toString(), result.getBoolean("dry_run"))
-        assertEquals(1, result.getInt("config_keys"))
+        assertTrue(result.toString(), result.optBoolean("dry_run"))
+        assertEquals(1, result.optInt("config_keys"))
         assertEquals("Before", config.friendlyName)
         assertFalse(InstallProgress.running)
         assertEquals("the fetched archive was deleted", staged, stagedRestoreFiles())
@@ -95,7 +95,7 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
         val staged = stagedRestoreFiles()
         val reply = restore(fixture, backup("friendly_name" to "After"), dryRun = "0")
         assertEquals(reply.toString(), "applied", reply.outcome)
-        assertEquals("started", (reply.result as JSONObject).getString("status"))
+        assertEquals("started", (reply.result as? JSONObject)?.optString("status"))
         assertTrue(awaitCondition { !InstallProgress.running })
         assertEquals("After", config.friendlyName)
         assertEquals("the fetched archive was deleted", staged, stagedRestoreFiles())
@@ -135,8 +135,10 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
         LocalApprovalBroker.instance.clear()
         assertTrue(awaitCondition { !InstallProgress.running })
 
-        val reply = restore(fixture, backup("friendly_name" to "After"), dryRun = "0")
-        assertEquals(reply.toString(), "applied", reply.outcome)
+        // A request that waited for approval would end here in a pending-approval exception.
+        val answered = runCatching { restore(fixture, backup("friendly_name" to "After"), dryRun = "0") }
+        assertEquals(null, answered.exceptionOrNull()?.toString())
+        assertEquals(answered.toString(), "applied", answered.getOrNull()?.outcome)
         assertTrue("nothing waits on the panel", LocalApprovalBroker.instance.pending().isEmpty())
         assertTrue(awaitCondition { !InstallProgress.running })
         assertEquals("After", config.friendlyName)
@@ -178,7 +180,7 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
         assertEquals(reply.toString(), "applied", reply.outcome)
         assertTrue(awaitCondition { !InstallProgress.running })
         val result = JSONObject(InstallProgress.json()).getJSONObject("result")
-        assertTrue(result.toString(), result.getString("status") in setOf("succeeded", "partial"))
+        assertTrue(result.toString(), result.optString("status") in setOf("succeeded", "partial"))
     }
 
     private fun signIn(config: Config, access: String, refresh: String, expiry: Long, client: String) {
