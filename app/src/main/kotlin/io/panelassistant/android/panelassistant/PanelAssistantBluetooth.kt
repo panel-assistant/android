@@ -219,19 +219,6 @@ internal class PanelAssistantBluetooth(
 }
 
 /**
- * Admits a scan result only while the scan that produced it is still the current one. Android may deliver
- * results for a scan already stopped or replaced, so each result is judged on the worker thread, where the
- * scan is started and stopped, and is recorded only if its callback is still [current].
- */
-internal class PanelBleResultGate<T>(
-    private val post: (() -> Unit) -> Unit,
-    private val current: () -> Any?,
-    private val record: (T) -> Unit,
-) {
-    fun offer(scan: Any, result: T) = post { if (current() === scan) record(result) }
-}
-
-/**
  * Android blocks a sixth scan start by one app within 30 s without telling it. This guard admits at most
  * [maxStarts] starts in any [windowMs] and says when the next is allowed, so a start is deferred, never lost.
  */

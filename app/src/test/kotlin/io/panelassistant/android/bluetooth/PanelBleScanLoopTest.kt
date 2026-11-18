@@ -1,0 +1,184 @@
+package io.panelassistant.android.bluetooth
+
+import io.panelassistant.android.panelassistant.PanelBleStatus
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The scan lifecycle driven through its worker queue, one trigger at a time, so every interleaving the
+ * Android handler allows can be written down. Invariant under test: no scan runs once the loop is closed or
+ * no longer wanted, and only the current scan records results.
+ */
+class PanelBleScanLoopTest {
+    private class Rig(var switchOn: Boolean = true, var granted: Boolean = true) {
+        val queue = ArrayDeque<Runnable>()
+        val delayed = mutableListOf<Pair<Runnable, Long>>()
+        val running = mutableSetOf<PanelBleScan>()
+        val started = mutableListOf<PanelBleScan>()
+        val recorded = mutableListOf<String>()
+        var startError: String? = null
+        var closedOnWorker = false
+        var clock = 0L
+
+        val loop = PanelBleScanLoop<String>(
+            post = { queue.addLast(it) },
+            postDelayed = { work, delay -> delayed += work to clock + delay },
+            cancel = { work -> delayed.removeAll { it.first === work } },
+            now = { clock },
+            radio = object : PanelBleRadio {
+                override fun start(scan: PanelBleScan): String? {
+                    startError?.let { return it }
+                    running += scan
+                    started += scan
+                    return null
+                }
+                override fun stop(scan: PanelBleScan) { running -= scan }
+            },
+            status = { failed ->
+                when {
+                    !switchOn -> PanelBleStatus.OFF
+                    !granted -> PanelBleStatus.NOT_GRANTED
+                    failed -> PanelBleStatus.FAILED
+                    else -> PanelBleStatus.SCANNING
+                }
+            },
+            switchOn = { switchOn },
+            prepare = {},
+            record = { recorded += it },
+            discard = {},
+            publish = {},
+            log = {},
+            onClosed = { closedOnWorker = true },
+        )
+
+        fun drain() { while (queue.isNotEmpty()) queue.removeFirst().run() }
+
+        /** Advance the clock and run what fell due, as the handler would. */
+        fun advance(ms: Long) {
+            clock += ms
+            val due = delayed.filter { it.second <= clock }
+            delayed.removeAll(due)
+            due.forEach { queue.addLast(it.first) }
+            drain()
+        }
+
+        fun scanning(): PanelBleScan = running.single()
+    }
+
+    @Test fun `a refresh with the switch on and a grant starts one scan`() {
+        val rig = Rig()
+        rig.loop.refresh(); rig.loop.refresh(); rig.drain()
+        assertEquals(1, rig.started.size)
+        assertEquals(1, rig.running.size)
+    }
+
+    @Test fun `a grant queued behind close never starts a scan`() {
+        val rig = Rig()
+        rig.loop.refresh(); rig.drain()
+        rig.loop.close()
+        rig.loop.grantChanged(true) // already queued when the close work runs
+        rig.loop.refresh()
+        rig.drain()
+        assertTrue(rig.running.isEmpty())
+        assertEquals(1, rig.started.size)
+        assertTrue(rig.closedOnWorker)
+    }
+
+    @Test fun `close before the first scan starts nothing`() {
+        val rig = Rig()
+        rig.loop.refresh()
+        rig.loop.close()
+        rig.drain()
+        assertTrue(rig.started.isEmpty())
+    }
+
+    @Test fun `the downgrade restart after close starts nothing`() {
+        val rig = Rig()
+        rig.loop.refresh(); rig.drain()
+        rig.loop.close() // the thread would quit; the fake keeps the delayed restart to prove the guard
+        rig.drain()
+        rig.advance(31 * 60_000L)
+        assertTrue(rig.running.isEmpty())
+        assertEquals(1, rig.started.size)
+    }
+
+    @Test fun `results from a stopped, replaced or closed scan are not recorded`() {
+        val rig = Rig()
+        rig.loop.refresh(); rig.drain()
+        val first = rig.scanning()
+        rig.loop.result(first, "live")
+        rig.drain()
+
+        rig.switchOn = false
+        rig.loop.refresh()
+        rig.loop.result(first, "queued behind the stop")
+        rig.drain()
+        assertTrue(rig.running.isEmpty())
+
+        rig.switchOn = true
+        rig.loop.refresh(); rig.drain()
+        val second = rig.scanning()
+        rig.loop.result(first, "late from first")
+        rig.loop.result(second, "from second")
+        rig.drain()
+        rig.loop.result(second, "queued before close")
+        rig.loop.close()
+        rig.loop.result(second, "after close")
+        rig.drain()
+
+        assertEquals(listOf("live", "from second"), rig.recorded)
+    }
+
+    @Test fun `a failure from an old scan does not fail the current one`() {
+        val rig = Rig()
+        rig.loop.refresh(); rig.drain()
+        val first = rig.scanning()
+        rig.advance(30 * 60_000L) // the downgrade restart replaces the scan
+        val second = rig.scanning()
+        assertFalse(first === second)
+        rig.loop.failed(first, "late failure"); rig.drain()
+        assertEquals(PanelBleStatus.SCANNING, rig.loop.status())
+        rig.loop.failed(second, "real failure"); rig.drain()
+        assertEquals(PanelBleStatus.FAILED, rig.loop.status())
+    }
+
+    @Test fun `a failed start reports failed until a new grant retries it`() {
+        val rig = Rig()
+        rig.startError = "no LE scanner"
+        rig.loop.refresh(); rig.drain()
+        assertEquals(PanelBleStatus.FAILED, rig.loop.status())
+        rig.loop.refresh(); rig.drain()
+        assertTrue(rig.started.isEmpty())
+        rig.startError = null
+        rig.loop.grantChanged(true); rig.drain()
+        assertEquals(1, rig.running.size)
+    }
+
+    @Test fun `losing the grant stops the scan and regaining it starts a new one`() {
+        val rig = Rig()
+        rig.loop.refresh(); rig.drain()
+        rig.granted = false
+        rig.loop.grantChanged(false); rig.drain()
+        assertTrue(rig.running.isEmpty())
+        rig.granted = true
+        rig.loop.grantChanged(true); rig.drain()
+        assertEquals(2, rig.started.size)
+        assertEquals(1, rig.running.size)
+    }
+
+    @Test fun `the start-rate guard defers a fifth start within 30 seconds`() {
+        val rig = Rig()
+        repeat(5) {
+            rig.loop.refresh(); rig.drain()
+            rig.switchOn = false; rig.loop.refresh(); rig.drain()
+            rig.switchOn = true
+        }
+        assertEquals(4, rig.started.size)
+        rig.loop.refresh(); rig.drain()
+        assertEquals(4, rig.started.size)
+        rig.advance(30_000L)
+        assertEquals(5, rig.started.size)
+    }
+}
