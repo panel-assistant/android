@@ -2,31 +2,33 @@ package io.panelassistant.android.util
 
 import io.ktor.client.plugins.websocket.webSocketSession
 import io.ktor.websocket.close
+import io.panelassistant.android.security.HaServerTrust
 import java.io.File
 import java.net.InetAddress
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.Security
+import java.security.cert.X509Certificate
 import java.util.Base64
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.SSLServerSocket
-import javax.net.ssl.TrustManagerFactory
-import javax.net.ssl.X509TrustManager
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
+import org.junit.AfterClass
 import org.junit.BeforeClass
 import org.junit.Test
 
 /**
- * TLS identity contract of the shared HA WebSocket factory. The factory never dials literal
- * addresses in production — the URL keeps the configured hostname — so certificate hostname
- * verification must be live platform behavior, and [HaWebSocketClients.TlsTrust] must supply trust
- * material only, never bypass verification. The mismatch test is the pin that keeps a future
- * "accept anything" override from landing silently.
+ * TLS identity contract of the shared HA WebSocket factory, through the trust the app really installs. The
+ * factory never dials literal addresses in production (the URL keeps the configured hostname), so certificate
+ * hostname verification must be live platform behavior, and [HaServerTrust], installed as the process's trust
+ * manager provider, may add trust only for the bound Home Assistant's delivered certificate, never bypass
+ * verification. The mismatch test is the pin that keeps a future "accept anything" override from landing
+ * silently: the delivered certificate is trusted there, and the connection still fails on its name.
  *
  * The server key is a throwaway self-signed certificate for `localhost` generated per test run by
  * the JDK's own keytool; nothing here is a secret.
@@ -55,6 +57,14 @@ class HaWebSocketClientsTlsTest {
                 "-storetype", "PKCS12", "-storepass", STORE_PASS,
             ).redirectErrorStream(true).start()
             keytoolAvailable = process.waitFor() == 0 && keyStoreFile.length() > 0
+            HaServerTrust.install()
+        }
+
+        @JvmStatic
+        @AfterClass
+        fun removeTrustProvider() {
+            HaServerTrust.setSource { HaServerTrust.Snapshot.EMPTY }
+            Security.removeProvider(HaServerTrust.PROVIDER_NAME)
         }
     }
 
@@ -67,12 +77,11 @@ class HaWebSocketClientsTlsTest {
             kmf.init(keyStore, STORE_PASS.toCharArray())
             init(kmf.keyManagers, null, null)
         }
-        val clientTrust: HaWebSocketClients.TlsTrust = run {
-            val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
-            tmf.init(keyStore)
-            val trustManager = tmf.trustManagers.filterIsInstance<X509TrustManager>().first()
-            val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trustManager), null) }
-            HaWebSocketClients.TlsTrust(context.socketFactory, trustManager)
+        val certificate = keyStore.getCertificate("test") as X509Certificate
+
+        /** What Panel Assistant would have delivered for a Home Assistant bound at [haUrl]. */
+        fun deliveredFor(haUrl: String) = HaServerTrust.setSource {
+            HaServerTrust.Snapshot(HaServerTrust.hostOf(haUrl), listOf(certificate))
         }
     }
 
@@ -117,28 +126,23 @@ class HaWebSocketClientsTlsTest {
         return server
     }
 
-    @Test fun aHostnameMismatchIsRejectedBeforeTheUpgrade() {
-        assumeTrue("keytool unavailable in this environment", keytoolAvailable)
-        val material = TlsMaterial()
+    private fun assertIdentityFailure(expected: Throwable) {
+        val chain = generateSequence(expected) { it.cause }.toList()
+        assertTrue(
+            "failure is TLS identity, was: $chain",
+            chain.any { it is SSLPeerUnverifiedException } ||
+                chain.any { it.message.orEmpty().contains("verif", ignoreCase = true) } ||
+                chain.any { it.message.orEmpty().contains("Hostname", ignoreCase = true) },
+        )
+    }
+
+    private fun connect(material: TlsMaterial, url: (Int) -> String): Result<Unit> {
         val server = startTlsResponder(material)
-        // The certificate names only `localhost`; dialing the same listener as `127.0.0.1` must
-        // fail hostname verification even though the chain itself is fully trusted.
-        val client = HaWebSocketClients.client(tls = material.clientTrust)
-        try {
-            runBlocking {
-                try {
-                    withTimeout(15_000) {
-                        client.webSocketSession("wss://127.0.0.1:${server.localPort}/api/websocket")
-                    }
-                    fail("hostname verification accepted a certificate for a different name")
-                } catch (expected: Exception) {
-                    val chain = generateSequence<Throwable>(expected) { it.cause }.toList()
-                    assertTrue(
-                        "failure is TLS identity, was: $chain",
-                        chain.any { it is SSLPeerUnverifiedException } ||
-                            chain.any { it.message.orEmpty().contains("verif", ignoreCase = true) } ||
-                            chain.any { it.message.orEmpty().contains("Hostname", ignoreCase = true) },
-                    )
+        val client = HaWebSocketClients.client(resolver = { listOf(InetAddress.getByName("127.0.0.1")) })
+        return try {
+            runCatching {
+                runBlocking {
+                    withTimeout(15_000) { client.webSocketSession(url(server.localPort)) }.close()
                 }
             }
         } finally {
@@ -147,24 +151,31 @@ class HaWebSocketClientsTlsTest {
         }
     }
 
-    @Test fun aMatchingHostnameCompletesTheTlsUpgrade() {
+    @Test fun aHostnameMismatchIsRejectedBeforeTheUpgrade() {
         assumeTrue("keytool unavailable in this environment", keytoolAvailable)
         val material = TlsMaterial()
-        val server = startTlsResponder(material)
-        val client = HaWebSocketClients.client(
-            tls = material.clientTrust,
-            resolver = { listOf(InetAddress.getByName("127.0.0.1")) },
-        )
-        try {
-            runBlocking {
-                val session = withTimeout(15_000) {
-                    client.webSocketSession("wss://localhost:${server.localPort}/api/websocket")
-                }
-                session.close()
-            }
-        } finally {
-            client.close()
-            server.close()
-        }
+        // The certificate names only `localhost`. Delivered for a Home Assistant bound at `127.0.0.1`, the chain is
+        // trusted for that host, and dialing it must still fail hostname verification.
+        material.deliveredFor("https://127.0.0.1:8123")
+        val result = connect(material) { port -> "wss://127.0.0.1:$port/api/websocket" }
+        assertTrue("hostname verification accepted a certificate for a different name", result.isFailure)
+        assertIdentityFailure(result.exceptionOrNull()!!)
+    }
+
+    @Test fun theDeliveredCertificateCompletesTheTlsUpgradeForTheBoundHost() {
+        assumeTrue("keytool unavailable in this environment", keytoolAvailable)
+        val material = TlsMaterial()
+        material.deliveredFor("https://localhost:8123")
+        connect(material) { port -> "wss://localhost:$port/api/websocket" }.getOrThrow()
+    }
+
+    @Test fun withoutTheDeliveredCertificateTheUpgradeIsRefused() {
+        assumeTrue("keytool unavailable in this environment", keytoolAvailable)
+        val material = TlsMaterial()
+        HaServerTrust.setSource { HaServerTrust.Snapshot.EMPTY }
+        assertTrue(connect(material) { port -> "wss://localhost:$port/api/websocket" }.isFailure)
+        // Delivered, but for another Home Assistant: never trusted here.
+        material.deliveredFor("https://ha.example:8123")
+        assertTrue(connect(material) { port -> "wss://localhost:$port/api/websocket" }.isFailure)
     }
 }
