@@ -64,6 +64,15 @@ class ManagementStatusProximityTest {
         }
     }
 
+    /** The hello's `features` are readable from status too, before any session exists. */
+    @Test fun statusNamesTheTrustedCertificateFeature() {
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.useManagementStatus {}
+            val features = status(fixture) { null }.getJSONArray("features")
+            assertEquals(listOf("ha_trusted_certificates_v1"), (0 until features.length()).map(features::getString))
+        }
+    }
+
     /** Proximity is optional: with Wake on wave off, an uncalibrated sensor never asks Panel Assistant for setup. */
     @Test fun aPanelThatDoesNotWakeOnAWaveSendsNoProximitySetupState() {
         PaneldServerHttpFixture().use { fixture ->

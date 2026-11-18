@@ -291,6 +291,23 @@ internal object PanelAssistantTransportProtocol {
         )
 
     /**
+     * The panel accepts the certificate its Home Assistant serves (`ha_trusted_certificates`) over the session's
+     * `settings` command, so Panel Assistant delivers it there instead of trying the panel's own address first.
+     */
+    const val FEATURE_HA_TRUSTED_CERTIFICATES = "ha_trusted_certificates_v1"
+
+    /**
+     * What this build supports that needs no grant, sent beside `management` as the hello's top-level `features`
+     * list. Not in [CAPABILITIES]: every released Panel Assistant refuses a hello listing more than
+     * [MAX_CAPABILITIES], and drops an unknown top-level hello field, so a feature here reaches a Panel Assistant
+     * that reads it and costs nothing on one that does not.
+     */
+    val FEATURES: List<String> = listOf(FEATURE_HA_TRUSTED_CERTIFICATES)
+
+    /** The same bound a capability list has. */
+    const val MAX_FEATURES = 16
+
+    /**
      * The handshake contract this build implements, in canonical form. The specification's shared
      * contract file does not exist yet; until it does, the digest the panel sends covers exactly this
      * text, so a change to the handshake vocabulary changes the digest the integration records.
@@ -324,6 +341,8 @@ internal object PanelAssistantTransportProtocol {
         logs: JSONObject? = null,
         /** The shared-settings offer (section 25.1), sent only beside `management`. */
         sharedSettings: JSONObject? = null,
+        /** Sent only beside `management`; codes, bounded like [capabilities]. */
+        features: List<String> = FEATURES,
     ): String = JSONObject()
         .put("id", id)
         .put("type", COMMAND_HELLO)
@@ -341,6 +360,10 @@ internal object PanelAssistantTransportProtocol {
         .apply { if (logs != null && CAPABILITY_LOGS in capabilities) put("logs", logs) }
         .apply { if (sharedSettings != null && CAPABILITY_MANAGEMENT in capabilities) put("shared_settings", sharedSettings) }
         .apply { if (CAPABILITY_MANAGEMENT in capabilities) put("managed_profiles", JSONObject().put("version", 1)) }
+        .apply {
+            val offered = features.filter(CODE::matches).distinct().take(MAX_FEATURES)
+            if (CAPABILITY_MANAGEMENT in capabilities && offered.isNotEmpty()) put("features", JSONArray(offered))
+        }
         .apply { if (addresses.isNotEmpty()) put("addresses", JSONArray(addresses)) }
         // An explicit statement that these channels cannot be served here, so the integration removes their
         // entities; a channel merely absent from both lists changes nothing. Omitted when empty.

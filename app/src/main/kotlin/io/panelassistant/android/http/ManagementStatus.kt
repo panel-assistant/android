@@ -1,6 +1,7 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.PanelTokens
+import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.Config
 import io.panelassistant.android.i18n.Strings as AppStrings
 import io.panelassistant.android.PanelStatus
@@ -156,6 +157,8 @@ internal fun managementStatusJson(
     return "{\"warnings\":[${warns.joinToString(",") { jsonStr(it) }}]," +
         "\"warning_severities\":[${severities.joinToString(",") { jsonStr(it.wire) }}]," + presentationOverlay +
         "\"capabilities\":[$caps],${installCapabilityStatusJson(management.privilege, management.confirmedSelfUpdate)}," +
+        // The hello's `features`, readable here too before any session exists (the install handover reads status).
+        "\"features\":[${PanelAssistantTransportProtocol.FEATURES.joinToString(",") { jsonStr(it) }}]," +
         "\"root_lost_since_boot\":${runCatching(rootLostSinceBoot).getOrDefault(false)}," +
         "\"screen_lock_secure\":${runCatching(screenLockSecure).getOrNull() ?: "null"}," +
         storageProof +

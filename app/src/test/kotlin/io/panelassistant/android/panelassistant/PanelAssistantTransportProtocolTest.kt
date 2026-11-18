@@ -17,6 +17,23 @@ class PanelAssistantTransportProtocolTest {
         assertTrue(PanelAssistantTransportProtocol.CAPABILITIES.size <= 16)
     }
 
+    @Test fun `the trusted-certificate feature rides the hello beside management, outside the capability list`() {
+        fun features(hello: String) = JSONObject(hello).optJSONArray("features")?.let { (0 until it.length()).map(it::getString) }
+        val managed = PanelAssistantTransportProtocol.hello(1L, IDENTITY, PanelAssistantTransportProtocol.CAPABILITIES)
+        assertEquals(listOf("ha_trusted_certificates_v1"), features(managed))
+        assertFalse(JSONObject(managed).getJSONArray("capabilities").toString().contains("ha_trusted_certificates"))
+        // Delivery uses the session's `settings` command, so a session without management is offered nothing.
+        val unmanaged = PanelAssistantTransportProtocol.CAPABILITIES - PanelAssistantTransportProtocol.CAPABILITY_MANAGEMENT
+        assertNull(features(PanelAssistantTransportProtocol.hello(1L, IDENTITY, unmanaged)))
+        // The list keeps the bound and the code shape a capability list has.
+        val crowded = PanelAssistantTransportProtocol.hello(
+            1L, IDENTITY, PanelAssistantTransportProtocol.CAPABILITIES,
+            features = (1..40).map { "feature_$it" } + listOf("Not A Code", "feature_1"),
+        )
+        assertEquals((1..16).map { "feature_$it" }, features(crowded))
+        assertTrue(PanelAssistantTransportProtocol.FEATURES.size <= PanelAssistantTransportProtocol.MAX_FEATURES)
+    }
+
     @Test fun `entity count estimate is optional and malformed advisory data never rejects hello`() {
         fun session(value: Any?) = (PanelAssistantTransportProtocol.helloOutcome(
             accepted().apply { if (value != null) getJSONObject("result").put("expected_entity_count", value) }, 1L,
