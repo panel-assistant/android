@@ -181,4 +181,17 @@ class PanelBleScanLoopTest {
         rig.advance(30_000L)
         assertEquals(5, rig.started.size)
     }
+
+    @Test fun `a scan that fails while running is released and a Bluetooth change retries it`() {
+        val rig = Rig()
+        rig.loop.refresh(); rig.drain()
+        rig.loop.failed(rig.scanning(), "scan failed with code 2"); rig.drain()
+        assertTrue(rig.running.isEmpty())
+        assertEquals(PanelBleStatus.FAILED, rig.loop.status())
+        rig.loop.refresh(); rig.drain()
+        assertTrue(rig.running.isEmpty())
+        rig.loop.retry(); rig.drain()
+        assertEquals(1, rig.running.size)
+        assertEquals(PanelBleStatus.SCANNING, rig.loop.status())
+    }
 }

@@ -57,11 +57,18 @@ internal class PanelBleScanLoop<T>(
         reconcile()
     })
 
+    /** Bluetooth or location changed: clear a failed start and try again. */
+    fun retry() = post(Runnable {
+        startFailed = false
+        reconcile()
+    })
+
     fun result(scan: PanelBleScan, result: T) = post(Runnable { if (!closed && current === scan) record(result) })
 
     fun failed(scan: PanelBleScan, detail: String) = post(Runnable {
         if (current === scan) {
             current = null
+            radio.stop(scan)
             fail(detail)
         }
     })

@@ -23,6 +23,7 @@ import io.panelassistant.android.Config
 import io.panelassistant.android.control.Su
 import io.panelassistant.android.panelassistant.PanelAssistantBluetooth
 import io.panelassistant.android.panelassistant.PanelBleConditions
+import io.panelassistant.android.panelassistant.PanelBleStartGuard
 import io.panelassistant.android.panelassistant.PanelBleStatus
 import io.panelassistant.android.panelassistant.PanelBleWire
 
@@ -46,7 +47,14 @@ internal class PanelBluetoothProxy private constructor(
     val sender = PanelAssistantBluetooth(
         elapsedNanos = SystemClock::elapsedRealtimeNanos,
         source = { prefs.getString(KEY_SOURCE, null) },
-        onGrant = { granted -> loop.grantChanged(granted) },
+        onGrant = { granted ->
+            // A new session is a fresh chance for a root grant or source read that failed before.
+            if (granted) handler.post {
+                grantAttempted = false
+                resolveSource()
+            }
+            loop.grantChanged(granted)
+        },
     )
 
     /** Android's scanner, with one [ScanCallback] per [PanelBleScan] so late callbacks name their scan. */
@@ -59,10 +67,10 @@ internal class PanelBluetoothProxy private constructor(
                 override fun onScanResult(callbackType: Int, result: ScanResult) = loop.result(scan, result)
                 override fun onBatchScanResults(batch: MutableList<ScanResult>) =
                     batch.forEach { loop.result(scan, it) }
-                override fun onScanFailed(errorCode: Int) = loop.failed(scan, "scan start failed with code $errorCode")
+                override fun onScanFailed(errorCode: Int) = loop.failed(scan, "scan failed with code $errorCode")
             }
-            // A non-empty filter list keeps the scan running with the screen off on API 27+; one empty
-            // filter matches every advert.
+            // A non-empty filter list keeps the scan running with the screen off: AOSP's ScanManager checks
+            // only that the list is non-empty (8.1, 11 and 14 read). One empty filter matches every advert.
             val filters = listOf(ScanFilter.Builder().build())
             val settings = ScanSettings.Builder().setScanMode(SCAN_MODE).setReportDelay(0L).build()
             try {
@@ -94,6 +102,7 @@ internal class PanelBluetoothProxy private constructor(
         publish = { runCatching { onStatusChanged() } },
         log = { message -> Log.i(TAG, message) },
         onClosed = { thread.quitSafely() },
+        guard = startGuard,
     )
 
     fun bindStatusSink(sink: () -> Unit) { onStatusChanged = sink }
@@ -109,8 +118,14 @@ internal class PanelBluetoothProxy private constructor(
     private fun held(permission: String) =
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
-    private fun permissionsHeld(): Boolean = held(Manifest.permission.ACCESS_FINE_LOCATION) &&
-        (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || held(Manifest.permission.BLUETOOTH_SCAN))
+    private fun permissionsHeld(): Boolean = scanPermissions().all(::held)
+
+    /** Fine location; background location on 10+ so scans started off-screen get results; scan on 12+. */
+    private fun scanPermissions(): List<String> = buildList {
+        add(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) add(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(Manifest.permission.BLUETOOTH_SCAN)
+    }
 
     private fun locationOn(): Boolean = runCatching {
         val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
@@ -135,21 +150,18 @@ internal class PanelBluetoothProxy private constructor(
         PanelBleWire.address(read)?.let { prefs.edit().putString(KEY_SOURCE, it).apply() }
     }
 
-    /** Grant location (and BLUETOOTH_SCAN on 31+) through the existing root route, once per process. */
+    /** Grant the scan permissions through the existing root route, once per session. */
     private fun grantPermissions() {
         grantAttempted = true
-        val permissions = buildList {
-            add(Manifest.permission.ACCESS_FINE_LOCATION)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(Manifest.permission.BLUETOOTH_SCAN)
-        }
-        permissions.filterNot(::held).forEach { permission ->
+        scanPermissions().filterNot(::held).forEach { permission ->
             runCatching { Su.run("pm grant ${context.packageName} $permission") }
         }
         Log.i(TAG, "location permission ${if (permissionsHeld()) "granted through root" else "still missing"}")
     }
 
     private val receiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = refresh()
+        // Bluetooth or location coming back is a fresh chance for a scan that failed.
+        override fun onReceive(context: Context, intent: Intent) = loop.retry()
     }
 
     private fun register() {
@@ -190,6 +202,9 @@ internal class PanelBluetoothProxy private constructor(
          * Common proxies scan at a similar or lower duty. Provisional until measured on hardware.
          */
         const val SCAN_MODE = ScanSettings.SCAN_MODE_BALANCED
+
+        /** Android's start limit counts per app, so one guard serves every proxy the process makes. */
+        private val startGuard = PanelBleStartGuard()
 
         /** The proxy for a panel with BLE hardware, else null: no channel, no hello offer. */
         fun create(context: Context, config: Config, canSu: Boolean): PanelBluetoothProxy? {
