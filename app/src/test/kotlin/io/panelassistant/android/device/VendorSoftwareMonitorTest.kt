@@ -22,8 +22,8 @@ class VendorSoftwareMonitorTest {
         VendorApp("cloud.shelly.stargate", VendorApp.ROLE_DEVICE_OWNER, name, code, 1_761_268_074_000)
     private val x2i284 = VendorIdentity(x2iFingerprint, stargate(261019446, "2.8.4-f71b1f4f8"))
     private val x2i285 = VendorIdentity(x2iFingerprint, stargate(261100000, "2.8.5-test"))
-    private val hall = VendorIdentity("tuya/tpa10/tpa10:11/RD2A.211001.002/2.6.8-beta.33:userdebug/release-keys", null)
-    private val hallNext = hall.copy(fingerprint = "tuya/tpa10/tpa10:11/RD2A.211001.002/2.6.9:userdebug/release-keys")
+    private val tpa10 = VendorIdentity("tuya/tpa10/tpa10:11/RD2A.211001.002/2.6.8-beta.33:userdebug/release-keys", null)
+    private val tpa10Next = tpa10.copy(fingerprint = "tuya/tpa10/tpa10:11/RD2A.211001.002/2.6.9:userdebug/release-keys")
 
     private class Harness(store: MemoryStore, var current: VendorIdentity?, var now: Long = 1_000) {
         val logs = mutableListOf<String>()
@@ -88,9 +88,9 @@ class VendorSoftwareMonitorTest {
 
     @Test fun aSystemUpdateOnAPanelWithNoVendorAppIsATransition() {
         val store = MemoryStore()
-        val h = Harness(store, hall)
+        val h = Harness(store, tpa10)
         h.monitor.observe()
-        h.current = hallNext
+        h.current = tpa10Next
         val t = h.monitor.observe()!!.transitions.single()
         assertTrue(t.describe(), t.describe().startsWith("fingerprint "))
         assertEquals(1, h.checkRuns)

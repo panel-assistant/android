@@ -1,7 +1,9 @@
 package io.panelassistant.android.device
 
+import android.app.admin.DeviceAdminReceiver
 import android.app.admin.DevicePolicyManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
@@ -90,28 +92,51 @@ class VendorSoftwareMonitor(
         }
 
         /**
-         * Reads the identity with ordinary app permissions: the fingerprint, the device owner among the
-         * active admins (`isDeviceOwnerApp` answers for the calling user without a privilege), else the
-         * first installed vendor launcher the profile names. The app itself is never the vendor app.
+         * Reads the identity with ordinary app permissions: the fingerprint, then the vendor app chosen by
+         * [chooseVendorApp] from the packages that declare a device-admin receiver, the active admins and
+         * the profile's vendor launchers. `isDeviceOwnerApp` answers for the calling user without a
+         * privilege. The device owner need not be an active admin: on the X2i Stargate owns the device
+         * from `device_owner_2.xml` yet is not in the enabled admins (read 2026-11-18).
          */
         fun readIdentity(context: Context, vendorHomePackages: Collection<String>): VendorIdentity {
-            val own = context.packageName
             val pm = context.packageManager
             val dpm = context.getSystemService(DevicePolicyManager::class.java)
-            val owner = runCatching {
-                dpm?.activeAdmins.orEmpty().map { it.packageName }.distinct()
-                    .firstOrNull { it != own && dpm?.isDeviceOwnerApp(it) == true }
-            }.getOrNull()
-            val candidate = owner?.let { it to VendorApp.ROLE_DEVICE_OWNER }
-                ?: vendorHomePackages.asSequence().filter { it != own }.firstOrNull { installed(pm, it) }
-                    ?.let { it to VendorApp.ROLE_VENDOR_HOME }
-            val app = candidate?.let { (pkg, role) ->
+            val adminPackages = runCatching {
+                dpm?.activeAdmins.orEmpty().map { it.packageName } +
+                    pm.queryBroadcastReceivers(Intent(DeviceAdminReceiver.ACTION_DEVICE_ADMIN_ENABLED), 0)
+                        .mapNotNull { it.activityInfo?.packageName }
+            }.getOrDefault(emptyList())
+            val chosen = chooseVendorApp(
+                ownPackage = context.packageName,
+                adminPackages = adminPackages,
+                vendorHomePackages = vendorHomePackages,
+                isDeviceOwner = { pkg -> runCatching { dpm?.isDeviceOwnerApp(pkg) == true }.getOrDefault(false) },
+                installed = { pkg -> installed(pm, pkg) },
+            )
+            val app = chosen?.let { (pkg, role) ->
                 runCatching {
                     val info = pm.getPackageInfo(pkg, 0)
                     VendorApp(pkg, role, info.versionName, PackageInfoCompat.getLongVersionCode(info), info.lastUpdateTime)
                 }.getOrNull()
             }
             return VendorIdentity(Build.FINGERPRINT, app)
+        }
+
+        /**
+         * The device owner among every candidate (admin-capable packages first, then the profile's vendor
+         * launchers), else the first installed vendor launcher, else none. The app itself never counts.
+         */
+        internal fun chooseVendorApp(
+            ownPackage: String,
+            adminPackages: Collection<String>,
+            vendorHomePackages: Collection<String>,
+            isDeviceOwner: (String) -> Boolean,
+            installed: (String) -> Boolean,
+        ): Pair<String, String>? {
+            val candidates = (adminPackages + vendorHomePackages).distinct().filter { it != ownPackage }
+            candidates.firstOrNull(isDeviceOwner)?.let { return it to VendorApp.ROLE_DEVICE_OWNER }
+            return vendorHomePackages.asSequence().filter { it != ownPackage }.firstOrNull(installed)
+                ?.let { it to VendorApp.ROLE_VENDOR_HOME }
         }
 
         private fun installed(pm: PackageManager, pkg: String): Boolean =
