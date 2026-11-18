@@ -134,6 +134,44 @@ class HaTrustedCertificatesAdmissionTest {
             assertEquals(HaTrustedCertificatesAdmission.REFUSAL_CODE, body.getJSONObject("ignored_reasons").getString(key))
         }) { bound() }
 
+    @Test fun `a save that moves the panel to another Home Assistant without a certificate clears the old one`() {
+        for (peer in listOf(lanPeer, "127.0.0.1")) post(peer, mapOf("ha_url" to "https://other.example:8123"), { config, response ->
+            assertTrue(JSONObject(response.bodyAsText()).getString("status").startsWith("saved"), response.bodyAsText())
+            assertEquals("https://other.example:8123", config.haUrl)
+            assertEquals("", config.certificates(), "a certificate delivered for one Home Assistant never applies to another")
+        }) { bound() }
+    }
+
+    @Test fun `a save that keeps the address keeps the certificate`() =
+        post(lanPeer, mapOf("ha_url" to "$boundUrl/", "friendly_name" to "Renamed"), { config, response ->
+            assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+            assertEquals(stored("selfA"), config.certificates())
+        }) { bound() }
+
+    /**
+     * A Configure save a Home Assistant administrator's sidebar relays over the session reaches the same route with no
+     * peer address. (Panel Assistant itself writes through the session `settings` command, tested below.)
+     */
+    @Test fun `a relayed Configure save over the session may change the certificate`() {
+        val origin = io.panelassistant.android.CommandOrigin.user("0123456789abcdef0123456789abcdef").withConnection("relay-1")
+        withFullReadServer { config, fixture ->
+            config.bound()
+            testApplication {
+                // Mounting registers the routes the session relays to, `settings` being the Configure POST.
+                application { fixture.mount(this) }
+                startApplication()
+                val answer = java.util.concurrent.LinkedBlockingQueue<io.panelassistant.android.ManageReply>()
+                fixture.door.manage(
+                    java.util.UUID.randomUUID().toString(), "settings", JSONObject().put(key, pem("selfB")), origin,
+                ) { answer.put(it) }
+                val reply = answer.poll(20, java.util.concurrent.TimeUnit.SECONDS)
+                assertEquals("applied", reply?.outcome, "${reply?.code} ${reply?.result}")
+            }
+            assertEquals(stored("selfB"), config.certificates())
+            assertEquals("access-token", config.haToken)
+        }
+    }
+
     @Test fun `Panel Assistant may change the certificate over the session settings command`() =
         withFullReadServer { config, fixture ->
             config.bound()

@@ -335,6 +335,30 @@ class ConfigBundleRoutesTest {
         }
     }
 
+    @Test fun `an import that moves the panel to another Home Assistant clears the old certificate`() {
+        val key = io.panelassistant.android.security.HaServerTrust.SETTING_KEY
+        val selfA = javaClass.getResource("/ha-server-trust/selfA.pem")!!.readText()
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            assertTrue(config.setHaConnection("https://ha.example:8123", "access-token"))
+            config.setRaw(requireNotNull(SettingsRegistry.spec(key)), selfA)
+            testApplication {
+                application {
+                    intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
+                        context.mutableOriginConnectionPoint.remoteAddress = "192.168.50.20"
+                    }
+                    mountConfigBundleRoutes(fixture)
+                }
+                val imported = client.post("/api/v1/config/import") {
+                    header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    setBody(ConfigBundle.fromValues(mapOf("ha_url" to "https://other.example:8123")).serialize())
+                }
+                assertEquals(imported.bodyAsText(), HttpStatusCode.OK, imported.status)
+            }
+            assertEquals("", config.stringPref(key))
+        }
+    }
+
     /** The production route owner over the fixture's real Config, with sensitive admission granted. */
     private fun Application.mountConfigBundleRoutes(fixture: PaneldServerHttpFixture) {
         val config = fixture.config

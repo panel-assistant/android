@@ -113,6 +113,16 @@ internal class DirectConfigPost(
             }
             ignored += HaTrustedCertificatesAdmission.KEY
         }
+        if (HaTrustedCertificatesAdmission.clearsOnOriginChange(
+                p.names().associateWith { p[it].orEmpty() }, HaTrustedCertificatesAdmission.Current.of(config),
+            )
+        ) {
+            val moving = p
+            p = io.ktor.http.Parameters.build {
+                appendAll(moving)
+                append(HaTrustedCertificatesAdmission.KEY, "")
+            }
+        }
         val postedValues = p.names().associateWith { p[it].orEmpty() }
         SettingsRegistry.automaticBrightnessBoundsError(
             postedValues, config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,

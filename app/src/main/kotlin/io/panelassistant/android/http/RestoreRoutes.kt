@@ -224,6 +224,10 @@ internal class RestoreRoutes(
                         skipped = plan.skipped + HaTrustedCertificatesAdmission.KEY,
                     )
                 } ?: plan
+            }.let { plan ->
+                plan.copy(values = HaTrustedCertificatesAdmission.withOriginChange(
+                    plan.values, HaTrustedCertificatesAdmission.Current.of(config),
+                ))
             }
             if (configPlan.errors.isNotEmpty()) {
                 return call.respondText(

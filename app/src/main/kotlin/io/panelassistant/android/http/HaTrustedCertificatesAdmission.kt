@@ -26,7 +26,8 @@ import io.panelassistant.android.security.HaServerTrust
  * value already stored changes nothing and is always admitted, so an export imported back round-trips.
  *
  * This is the one place the rule lives: the Configure POST, configuration import, revision restore and backup
- * restore all ask [refusal]. To reverse the LAN restriction, return null from [refusal] for a peer.
+ * restore all ask [refusal], then [clearsOnOriginChange]. To reverse the LAN restriction, return null from
+ * [refusal] for a peer.
  */
 internal object HaTrustedCertificatesAdmission {
     const val KEY: String = HaServerTrust.SETTING_KEY
@@ -64,9 +65,15 @@ internal object HaTrustedCertificatesAdmission {
         return REFUSAL_MESSAGE
     }
 
-    /** [incoming] without the certificate when [refusal] refuses it, with the warning a bulk write reports. */
-    fun filter(origin: CommandOrigin, incoming: Map<String, String>, current: Current): Pair<Map<String, String>, String?> {
-        val refused = refusal(origin, incoming, current) ?: return incoming to null
-        return (incoming - KEY) to "$KEY: $refused"
-    }
+    /**
+     * The certificates belong to one Home Assistant: a write that moves `ha_url` to another origin and carries no
+     * certificate of its own clears them, so a certificate delivered for one Home Assistant never applies to another
+     * host. The same test that clears the sign-in ([haOriginChanges]).
+     */
+    fun clearsOnOriginChange(incoming: Map<String, String>, current: Current): Boolean =
+        KEY !in incoming && current.certificates.isNotBlank() && haOriginChanges(current.haUrl, incoming["ha_url"])
+
+    /** [incoming] as it should be written: the certificate cleared by [clearsOnOriginChange] when that applies. */
+    fun withOriginChange(incoming: Map<String, String>, current: Current): Map<String, String> =
+        if (clearsOnOriginChange(incoming, current)) incoming + (KEY to "") else incoming
 }

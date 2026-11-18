@@ -150,6 +150,9 @@ internal class ConfigBundleRoutes(
             skipped += HaTrustedCertificatesAdmission.KEY
             errors += "${HaTrustedCertificatesAdmission.KEY}: $it"
         }
+        if (HaTrustedCertificatesAdmission.clearsOnOriginChange(accepted, HaTrustedCertificatesAdmission.Current.of(config))) {
+            accepted[HaTrustedCertificatesAdmission.KEY] = ""
+        }
         val strict = call.request.queryParameters["strict"] == "1"
         if ((strict && errors.isNotEmpty()) || (accepted.isEmpty() && errors.isNotEmpty())) {
             call.respondText(importJson("rejected", emptyList(), skipped, warn, errors), ContentType.Application.Json, HttpStatusCode.UnprocessableEntity)
@@ -274,6 +277,9 @@ internal class ConfigBundleRoutes(
             accepted.remove(HaTrustedCertificatesAdmission.KEY)
             skipped += HaTrustedCertificatesAdmission.KEY
             warnings += "${HaTrustedCertificatesAdmission.KEY}: $it"
+        }
+        if (HaTrustedCertificatesAdmission.clearsOnOriginChange(accepted, HaTrustedCertificatesAdmission.Current.of(config))) {
+            accepted[HaTrustedCertificatesAdmission.KEY] = ""
         }
         val revisionDigest = sha256Hex(bundle.serialize().toByteArray(Charsets.UTF_8))
         if (!authorizeSensitive(
