@@ -13,8 +13,9 @@ import java.security.MessageDigest
  * It is computed from a [PanelBackupBuilder.Capture], the same reads the archive is written from, and leaves out
  * what changes without changing what a restore brings back: the manifest's `created` time, row timestamps
  * (`updated_ms`, `ignored_at`, a calibration's `updated_at`), `TRANSIENT` and manifest-owned `app_state`
- * namespaces (the settings projection owns the raw `config` rows), and every secret setting, so a rotated
- * access token or its expiry alone never makes a new backup.
+ * namespaces (the settings projection owns the raw `config` rows), live controller readings (the projection is
+ * taken over persisted values, [PanelBackupBuilder.Capture.persistedSettings]), and every secret setting, so a
+ * rotated access token or its expiry alone never makes a new backup.
  *
  * Canonical form: records `(name, value)` in the order [records] lists them, each written as
  * `<UTF-8 byte length of name>:<name><UTF-8 byte length of value>:<value>`; a value made of several fields
@@ -37,7 +38,7 @@ internal object BackupFingerprint {
         check(capture.calibrationFailure == null) { "the proximity calibration could not be read" }
         val records = ArrayList<Pair<String, String>>(capture.settings.size + 64)
         records += "fingerprint" to "1"
-        capture.settings.filterKeys { it !in secretKeys }.toSortedMap().forEach { (key, value) -> records += "setting/$key" to value }
+        capture.persistedSettings.filterKeys { it !in secretKeys }.toSortedMap().forEach { (key, value) -> records += "setting/$key" to value }
         capture.exposures.toSortedMap().forEach { (key, value) -> records += "exposure/$key" to value }
         capture.ownerProfile?.let { (id, revision) -> records += "owner_profile" to fields(id, revision) }
         with(capture.entity) {
@@ -86,14 +87,16 @@ internal object BackupFingerprint {
     private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
 
     /**
-     * The last fingerprint, kept while its inputs are unchanged, so a status read every 30 s does not read the
-     * imported wake-word models (up to 12 MiB) or hash the entity texts (up to 13 MB each) again.
+     * The last fingerprint, kept while its inputs are unchanged, so a status read does not read the imported
+     * wake-word models (up to 12 MiB) or hash the entity texts (up to 13 MB each) again.
      *
-     * Its key is the content itself rather than a write counter: everything but the models is already in
-     * memory or one bounded read, and comparing it costs nothing next to hashing it, while a counter would have
-     * to be bumped by every writer, including the database's own foreign-key cascades that delete ignored
-     * findings without passing their setter. The models are files that change only through
-     * [WakeWordCatalog.import], which advances [WakeWordCatalog.importGeneration].
+     * A read still captures everything else: the in-memory settings projection, entity state and profile
+     * catalog, and three small database reads (`app_state`, ignored findings, calibrations), then compares
+     * them with the last key. Its key is that content rather than a write counter because a counter would
+     * have to be advanced by every writer, including the database's own foreign-key cascades that delete
+     * ignored findings without passing their setter, and one writer missed would report a stale value. The
+     * models are files that change only through [WakeWordCatalog.import], which advances
+     * [WakeWordCatalog.importGeneration], so they alone are keyed by a marker.
      */
     class Memo(private val wakeWordGeneration: () -> Long = WakeWordCatalog::importGeneration) {
         private var key: Pair<List<Pair<String, String>>, Long>? = null

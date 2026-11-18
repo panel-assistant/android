@@ -245,6 +245,8 @@ class ControlPlaneSessionTest {
             },
             exportState = { rows },
             cacheDir = cacheDir,
+            // The archive carries the live reading; the fingerprint, like the status's, the persisted setting.
+            configLiveValues = { mapOf("network_adb" to "true") },
         ) { spec, live ->
             effectiveSettingValue(fixture.config, spec, live)
         }
@@ -273,6 +275,7 @@ class ControlPlaneSessionTest {
         builder(cache).build(CompanionBackupRequest.EXCLUDED, "").use { staged ->
             assertEquals(entries(staged.file.readBytes()), entries(bytes))
         }
+        assertEquals("true", JSONObject(entries(bytes).getValue(PanelBackup.MANIFEST_ENTRY)).getJSONObject("config").getString("network_adb"))
         assertEquals(builder(cache).fingerprint(BackupFingerprint.Memo()), reply.body!!.getString("fingerprint"))
         InstallProgress.start("probe")!!.also { InstallProgress.finish(it, "released") }
     }

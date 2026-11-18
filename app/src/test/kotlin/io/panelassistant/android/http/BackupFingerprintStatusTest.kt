@@ -49,6 +49,8 @@ class BackupFingerprintStatusTest {
                 override fun restore(rows: List<io.panelassistant.android.dashboard.EntityCatalogStore.ProximityModelRow>) = 0
             },
                 exportState = { check(stateReadable) { "database unreadable" }; rows },
+                // Live controller readings can reach root (the CPU governor); a passive status read never does.
+                configLiveValues = { error("a status read must not read live controller values") },
             ) { spec, live -> effectiveSettingValue(fixture.config, spec, live) }
             val memo = BackupFingerprint.Memo()
             val status: () -> String? = { builder.fingerprint(memo) }

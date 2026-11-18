@@ -104,6 +104,12 @@ internal class PanelBackupBuilder(
     internal class Capture(
         /** The manifest's settings projection, secret settings included (the archive carries them). */
         val settings: Map<String, String>,
+        /**
+         * The same projection over the persisted values alone, without the live controller readings
+         * ([configLiveValues]: the CPU governor read back from the kernel, possibly over su). The fingerprint
+         * uses this, so a status read never reaches root and a governor the vendor moved is not a change.
+         */
+        val persistedSettings: Map<String, String>,
         val exposures: Map<String, String>,
         /** The owner profile's id and revision, or null when none is applied. */
         val ownerProfile: Pair<String, String>?,
@@ -120,15 +126,19 @@ internal class PanelBackupBuilder(
         val calibrationFailure: Throwable?,
     )
 
-    /** Read every source but the imported wake words ([importedWakeWords]), which are files and large. */
-    internal fun capture(): Capture {
-        val live = configLiveValues()
-        val settings = projectConfigSnapshot(
+    /**
+     * Read every source but the imported wake words ([importedWakeWords]), which are files and large.
+     * [withLiveValues] false skips the live controller readings, which only the archive needs.
+     */
+    internal fun capture(withLiveValues: Boolean = true): Capture {
+        fun project(live: Map<String, String>) = projectConfigSnapshot(
             specs = SettingsRegistry.settable(),
             zigbeeRouterConfigured = config.zigbeeRouterConfigured,
             excludedKeys = ENTITY_STATE_CONFIG_KEYS,
             effectiveValue = { effectiveValue(it, live) },
         )
+        val persistedSettings = project(emptyMap())
+        val settings = if (withLiveValues) project(configLiveValues()) else persistedSettings
         val profileJson = profileAdmin?.exportBackup()?.toJson()?.toString()
         // A database that will not read must not cost the owner the rest of the backup, which still
         // carries the validated config projection — but it must not be silent either. The failure is
@@ -157,6 +167,7 @@ internal class PanelBackupBuilder(
             .onFailure { Log.w(TAG, "backup could not read the proximity calibration", it) }
         return Capture(
             settings = settings,
+            persistedSettings = persistedSettings,
             exposures = persistedExposureValues(config),
             ownerProfile = config.profile?.let { it.id to it.revision },
             entity = config.dashboardEntityBackupState(),
@@ -270,7 +281,7 @@ internal class PanelBackupBuilder(
      * read failed). [memo] spares the imported wake-word models and the hash when nothing else changed.
      */
     internal fun fingerprint(memo: BackupFingerprint.Memo): String? = runCatching {
-        val capture = capture()
+        val capture = capture(withLiveValues = false)
         memo.fingerprint(capture) { importedWakeWords().first }
     }.onFailure { Log.w(TAG, "backup fingerprint unavailable", it) }.getOrNull()
 
