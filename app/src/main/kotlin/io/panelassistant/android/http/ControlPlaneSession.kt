@@ -15,8 +15,8 @@ import java.io.File
 /**
  * The update and backup routes Panel Assistant asks for over its session (protocol section 20.3, Epic E
  * slice 5), named by the REST path they mirror. Each runs the same code its HTTP route runs; only the
- * bytes move differently, through Panel Assistant's blob view ([PanelAssistantBlobs]), and approval comes
- * from [authorize], which answers null to go ahead or the refusal code.
+ * bytes move differently, through Panel Assistant's blob view ([PanelAssistantBlobs]), and approval, where an
+ * operation needs one, comes from [authorize], which answers null to go ahead or the refusal code.
  */
 internal object ControlPlaneSessionOps {
     const val BACKUP = "backup"
@@ -41,7 +41,7 @@ internal object ControlPlaneSessionOps {
             is ApkCommit.Ready -> authorize(SensitiveOperation.APK_INSTALL, "$op\u0000${commit.token}", commit.summary)
                 ?.let(::refused) ?: reply(startApkCommit(routes, commit))
         }
-        BACKUP -> backup(args, routes, blobs, authorize)
+        BACKUP -> backup(args, routes, blobs)
         WAKE_WORD_IMPORT -> reply(importWakeWord(routes, args, blobs))
         else -> null
     }
@@ -111,11 +111,17 @@ internal object ControlPlaneSessionOps {
         }.answer
     }
 
+    /**
+     * Panel Assistant's backup. It asks for no approval at the panel: Panel Assistant's backups and restores run
+     * with no step there (maintainer, 2026-11-18), while the panel's own HTTP backup route keeps its approval.
+     * The plaintext, Companion-free archive Panel Assistant asks for is written straight into the upload from
+     * memory, with no staging file and no free-space reservation; any other request is staged as the HTTP
+     * route's is.
+     */
     private suspend fun backup(
         args: JSONObject,
         routes: ControlPlaneRouteDependencies,
         blobs: PanelAssistantBlobs,
-        authorize: suspend (SensitiveOperation, String, String) -> String?,
     ): PanelAssistantManageReply {
         val token = PanelAssistantBlobs.validToken(args.opt("blob_token"))
             ?: return reply(ControlPlaneAnswer(HttpStatusCode.BadRequest, """{"ok":false,"error":"invalid-request"}"""))
@@ -129,15 +135,24 @@ internal object ControlPlaneSessionOps {
             is BackupRequest.Refused -> return reply(parsed.answer)
             is BackupRequest.Accepted -> parsed
         }
-        // The approval covers exactly what the archive contains and where it goes, as the HTTP route's does.
-        authorize(SensitiveOperation.BACKUP_EXPORT, "$BACKUP\u0000${parameters.canonicalDigest()}\u0000$token", BACKUP_APPROVAL_SUMMARY)
-            ?.let { return refused(it) }
         var uploaded: PanelAssistantBlobs.Reference? = null
-        buildAndDeliverBackup(routes, request) { built, release ->
-            try {
-                uploaded = blobs.upload(token, built.file, BACKUP_TYPE)
-            } finally {
-                release()
+        var fingerprint: String? = null
+        if (request.passphrase.isEmpty() && request.companion == CompanionBackupRequest.EXCLUDED) {
+            deliverBackupInLane(routes.streamableBackup, { it.stateUnavailable }) { backup, release ->
+                try {
+                    fingerprint = backup.fingerprint
+                    uploaded = blobs.uploadStreaming(token, BACKUP_TYPE, MAX_RESTORE_BYTES, backup.writeTo)
+                } finally {
+                    release()
+                }
+            }
+        } else {
+            buildAndDeliverBackup(routes, request) { built, release ->
+                try {
+                    uploaded = blobs.upload(token, built.file, BACKUP_TYPE)
+                } finally {
+                    release()
+                }
             }
         }?.let { return reply(it) }
         val reference = uploaded
@@ -145,7 +160,7 @@ internal object ControlPlaneSessionOps {
         return PanelAssistantManageReply(
             PanelAssistantTransportProtocol.OUTCOME_APPLIED,
             null,
-            JSONObject().put("blob", reference.json()),
+            JSONObject().put("blob", reference.json()).apply { fingerprint?.let { put("fingerprint", it) } },
         )
     }
 

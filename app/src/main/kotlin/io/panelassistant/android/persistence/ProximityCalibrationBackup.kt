@@ -44,7 +44,7 @@ internal object ProximityCalibrationBackup {
 
     /** The manifest member (comma-prefixed), or empty when nothing is calibrated. */
     fun manifestFragment(rows: List<EntityCatalogStore.ProximityModelRow>): String {
-        val carried = rows.filter { it.ready }.take(MAX_ROWS)
+        val carried = carried(rows)
         if (carried.isEmpty()) return ""
         return ",\"$SECTION_KEY\":[" + carried.joinToString(",") { row ->
             "{\"fingerprint\":${Json.str(row.fingerprint)},\"algorithm_version\":${row.algorithmVersion}," +
@@ -52,6 +52,9 @@ internal object ProximityCalibrationBackup {
                 "\"updated_at\":${row.updatedAt}}"
         } + "]"
     }
+
+    /** The calibrations a backup carries: ready ones only, at most [MAX_ROWS]. */
+    fun carried(rows: List<EntityCatalogStore.ProximityModelRow>) = rows.filter { it.ready }.take(MAX_ROWS)
 
     /**
      * The rows a restore may write: none unless [samePanel], the proof every device-local value needs, and

@@ -72,6 +72,10 @@ internal data class ControlPlaneRouteDependencies(
     val installComponent: (String, String, String) -> Boolean,
     val installedComponentVersion: (String) -> String?,
     val buildBackup: suspend (request: CompanionBackupRequest, passphrase: String) -> PanelBackup.Artifact,
+    /** Panel Assistant's own backup (plaintext, no Companion), held in memory to be streamed into its upload. */
+    val streamableBackup: suspend () -> PanelBackupBuilder.Streamable = {
+        throw CompanionBackupUnavailable("A streamed backup is not available")
+    },
     val backupFileStem: () -> String,
     val apkUpload: ApkUploadRouteDependencies,
     val authorize: suspend (OpCall, SensitiveOperation, String, String) -> Boolean = { _, _, _, _ -> true },
@@ -939,6 +943,17 @@ internal suspend fun buildAndDeliverBackup(
     dependencies: ControlPlaneRouteDependencies,
     request: BackupRequest.Accepted,
     deliver: suspend (PanelBackup.Artifact, release: () -> Unit) -> Unit,
+): ControlPlaneAnswer? = deliverBackupInLane(
+    build = { dependencies.buildBackup(request.companion, request.passphrase) },
+    stateUnavailable = { it.stateUnavailable },
+    deliver = deliver,
+)
+
+/** [buildAndDeliverBackup] for any backup [build] produces: the same lane, progress and refusals. */
+internal suspend fun <T : java.io.Closeable> deliverBackupInLane(
+    build: suspend () -> T,
+    stateUnavailable: (T) -> Boolean,
+    deliver: suspend (T, release: () -> Unit) -> Unit,
 ): ControlPlaneAnswer? {
     val delivery = BackupDeliveryGate.acquire()
         ?: return ControlPlaneAnswer(HttpStatusCode.Conflict, """{"ok":false,"error":"busy"}""")
@@ -956,7 +971,7 @@ internal suspend fun buildAndDeliverBackup(
     var progressPresentation: InstallPresentation? = InstallPresentation("backup-cancelled")
     var progressFinished = false
     var deliveryHandedOff = false
-    var artifact: PanelBackup.Artifact? = null
+    var artifact: T? = null
     val deliveryCleaned = AtomicBoolean(false)
     fun cleanDelivery() {
         if (deliveryCleaned.compareAndSet(false, true)) {
@@ -965,14 +980,15 @@ internal suspend fun buildAndDeliverBackup(
         }
     }
     try {
-        val built = dependencies.buildBackup(request.companion, request.passphrase)
+        val built = build()
         artifact = built
         // The archive records its own incompleteness, but the owner is standing here now: a bundle whose
         // panel state could not be read must not report the same "backup ready" as a whole one, or the
         // silence simply moves from the manifest to the progress line.
-        progressResult = if (built.stateUnavailable) "backup ready without panel state" else "backup ready"
+        val incomplete = stateUnavailable(built)
+        progressResult = if (incomplete) "backup ready without panel state" else "backup ready"
         progressPresentation = InstallPresentation(
-            if (built.stateUnavailable) "backup-ready-state-unavailable" else "backup-ready",
+            if (incomplete) "backup-ready-state-unavailable" else "backup-ready",
         )
         InstallProgress.finish(progress, progressResult, presentation = progressPresentation)
         progressFinished = true

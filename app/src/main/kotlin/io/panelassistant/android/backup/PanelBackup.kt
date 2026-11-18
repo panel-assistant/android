@@ -148,19 +148,38 @@ object PanelBackup {
         manifest: String,
         sources: List<ArchiveSource>,
         maxManifestBytes: Long = Long.MAX_VALUE,
+    ) = writeArchiveEntries(output, manifest, sources.map { source ->
+        source.entry to { zip: OutputStream -> source.file.inputStream().use { it.copyTo(zip) } }
+    }, maxManifestBytes)
+
+    /** [writeArchive] from entries already in memory, in the same container and order. */
+    fun writeArchiveBytes(
+        output: OutputStream,
+        manifest: String,
+        entries: List<Pair<String, ByteArray>>,
+        maxManifestBytes: Long = Long.MAX_VALUE,
+    ) = writeArchiveEntries(output, manifest, entries.map { (entry, bytes) ->
+        entry to { zip: OutputStream -> zip.write(bytes) }
+    }, maxManifestBytes)
+
+    private fun writeArchiveEntries(
+        output: OutputStream,
+        manifest: String,
+        entries: List<Pair<String, (OutputStream) -> Unit>>,
+        maxManifestBytes: Long,
     ) {
-        require(sources.size < MAX_ARCHIVE_ENTRIES)
-        require(sources.map { it.entry }.toSet().size == sources.size)
-        require(sources.all { validArchiveEntry(it.entry) && it.entry != MANIFEST_ENTRY })
+        require(entries.size < MAX_ARCHIVE_ENTRIES)
+        require(entries.map { it.first }.toSet().size == entries.size)
+        require(entries.all { validArchiveEntry(it.first) && it.first != MANIFEST_ENTRY })
         val manifestBytes = manifest.toByteArray(Charsets.UTF_8)
         if (manifestBytes.size.toLong() > maxManifestBytes) throw ByteLimitExceeded(maxManifestBytes)
         ZipOutputStream(output.buffered()).use { zip ->
             zip.putNextEntry(ZipEntry(MANIFEST_ENTRY))
             zip.write(manifestBytes)
             zip.closeEntry()
-            for (source in sources) {
-                zip.putNextEntry(ZipEntry(source.entry))
-                source.file.inputStream().use { it.copyTo(zip) }
+            for ((entry, write) in entries) {
+                zip.putNextEntry(ZipEntry(entry))
+                write(zip)
                 zip.closeEntry()
             }
         }

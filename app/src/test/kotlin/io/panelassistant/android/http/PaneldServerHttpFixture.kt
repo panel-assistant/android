@@ -249,11 +249,12 @@ internal class PaneldServerHttpFixture(
         exportState: (() -> List<io.panelassistant.android.persistence.ConfigVault.StateRow>)? = null,
         captureCompanion: () -> CapturedCompanion = { error("Companion explicitly excluded") },
         profileAdmin: io.panelassistant.android.device.profile.ProfileAdmin? = null,
+        cacheDir: File = directory,
         effectiveValue: (io.panelassistant.android.config.SettingSpec, Map<String, String>) -> String = { spec, _ -> spec.default },
     ) = PanelBackupBuilder(
         appContext = context,
         config = config,
-        cacheDir = directory,
+        cacheDir = cacheDir,
         configLiveValues = { emptyMap() },
         effectiveValue = effectiveValue,
         profileAdmin = profileAdmin,
