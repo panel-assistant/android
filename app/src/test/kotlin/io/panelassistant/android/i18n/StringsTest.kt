@@ -169,7 +169,9 @@ class StringsTest {
         val source = SourceCatalogue.parse(File("src/main/assets/i18n/en.json").readText())
         // Keys awaiting their translation pass are treated as reviewed here, so this proves the promotion
         // rule rather than the current translation backlog.
-        val promotedJson = PENDING_DASHBOARD_MICROPHONE_KEYS.fold(File("src/main/assets/i18n/de.json").readText()) { json, key ->
+        val pendingSettingsKeys = PENDING_DASHBOARD_MICROPHONE_KEYS +
+            KEEP_ADB_OFF_PENDING_TRANSLATION.filter { it.startsWith("settings.") }
+        val promotedJson = pendingSettingsKeys.fold(File("src/main/assets/i18n/de.json").readText()) { json, key ->
             Regex("(\"" + Regex.escape(key) + "\": \\{[^}]*\"state\": )\"english-fallback\"")
                 .replace(json) { it.groupValues[1] + "\"machine-cross-checked\"" }
         }

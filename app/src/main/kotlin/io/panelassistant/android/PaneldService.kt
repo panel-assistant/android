@@ -858,6 +858,7 @@ class PaneldService : Service() {
                     displayPower.refreshAutoSleepPresence()
                 }
             },
+            pressNetworkAdbOn = { origin -> pressNetworkAdbOn(runtime.current().commands, origin) },
             onProximityCalibration = { action, id -> proximityWizard?.remote(action, id) == true },
             pendingLiveSettings = liveSettingAuthority::pendingSnapshot,
             stalledLiveSettings = liveSettingAuthority::pendingStalledSnapshot,
@@ -1396,6 +1397,7 @@ class PaneldService : Service() {
             capabilities = capabilitiesSnapshot(privilege, controllers),
             capabilityRows = diagnostic.rows,
             wifiChronic = wifiOutageChronic(wifi),
+            networkAdbExternal = !controllers.networkAdbPersisted && controllers.networkAdbActive == true,
         )
     }
 
@@ -1449,7 +1451,7 @@ class PaneldService : Service() {
             "Network ADB" to networkAdbDiagnostic(
                 controllers.networkAdbPersisted, controllers.networkAdbActive,
                 io.panelassistant.android.control.ManagedNetworkAdb.managed,
-                io.panelassistant.android.control.ManagedNetworkAdb.ownerSwitchWaitMs(),
+                config.hardenedSecurityEnabled,
             ),
             "USB debugging" to io.panelassistant.android.control.usbDebuggingDiagnostic(controls.usbDebugging.statusText()),
             "Audio playback" to voiceAudio.audio.snapshot().statusText(),
