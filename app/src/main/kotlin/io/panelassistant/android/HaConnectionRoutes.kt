@@ -1,6 +1,8 @@
 package io.panelassistant.android
 
 import io.panelassistant.android.util.BoundedStreams
+import io.panelassistant.android.util.HaTransportEvidence
+import io.panelassistant.android.util.HaTransportFault
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
@@ -50,6 +52,16 @@ internal object HaConnectionRoutes {
     private var successes = 0
     private var failureOwner: HaAuthOwner? = null
     private val failures = LinkedHashMap<String, Long>()
+
+    /**
+     * Why the last [resolve] on this thread found no route: the first candidate's own failure, so a refused
+     * certificate reaches the panel's screen as a certificate problem rather than as an unclassified one.
+     */
+    private val unresolved = ThreadLocal<HaTransportEvidence?>()
+    private val proofFailure = ThreadLocal<HaTransportEvidence?>()
+
+    /** Read straight after a [resolve] that returned null, on the same thread. */
+    fun unresolvedEvidence(): HaTransportEvidence = unresolved.get() ?: HaTransportEvidence.UNKNOWN
 
     internal fun normalize(raw: String): String? = runCatching {
         if (raw.length > 2048 || raw != raw.trim()) return null
@@ -134,6 +146,7 @@ internal object HaConnectionRoutes {
 
     /** A bound endpoint proves its own instance before either an access or refresh token leaves. */
     fun resolve(config: Config): HaConnectionRoute? {
+        unresolved.set(null)
         val route = current(config)
         val stored = record(config, route.owner) ?: return route
         val known = HaConnectionAdvertisement.parse(stored.optJSONObject("connection")) ?: return null
@@ -146,7 +159,11 @@ internal object HaConnectionRoutes {
         }
         // Network work never holds either the configuration lock or the route bookkeeping lock.
         for (url in candidates) {
-            if (!proves(url, known.instanceId)) continue
+            proofFailure.set(null)
+            if (!proves(url, known.instanceId)) {
+                if (unresolved.get() == null) unresolved.set(proofFailure.get())
+                continue
+            }
             if (!isCurrent(config, route)) return null
             if (url == route.url) return route
             android.util.Log.i(TAG, "Home Assistant route moves from ${route.url} to $url")
@@ -238,19 +255,26 @@ internal object HaConnectionRoutes {
         val request = okhttp3.Request.Builder().url("$base/api/panel_assistant/instance")
             .header("Cache-Control", "no-cache").build()
         client.newCall(request).execute().use { response ->
-            if (response.code != 200) return refused(base, "HTTP ${response.code}")
+            if (response.code != 200) {
+                proofFailure.set(HaTransportFault.evidenceOfHttpStatus(response.code))
+                return refused(base, "HTTP ${response.code}")
+            }
             response.body.byteStream().use {
                 JSONObject(String(BoundedStreams.readBytes(it, 4096), Charsets.UTF_8)).opt("instance_id") == instance
             } || refused(base, "another instance")
         }
     } catch (failure: java.net.UnknownHostException) {
+        proofFailure.set(HaTransportFault.evidenceOf(failure))
         refused(base, failure.javaClass.simpleName)
     } catch (failure: java.net.ConnectException) {
+        proofFailure.set(HaTransportFault.evidenceOf(failure))
         refused(base, "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}")
     } catch (failure: java.io.IOException) {
+        proofFailure.set(HaTransportFault.evidenceOf(failure))
         refused(base, "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}")
         null
     } catch (failure: Exception) {
+        proofFailure.set(HaTransportFault.evidenceOf(failure))
         refused(base, failure.javaClass.simpleName)
     }
 }

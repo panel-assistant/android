@@ -301,6 +301,41 @@ class HaConnectionRoutesTest {
         native.owner.close()
     }
 
+    /** A refused certificate on the only route reaches the screen as a certificate problem, not an unclassified one. */
+    @Test fun anUntrustedCertificateOnTheOnlyRouteIsReportedAsTlsTrust() {
+        val store = java.io.File.createTempFile("routes-tls", ".p12").apply { delete(); deleteOnExit() }
+        val pass = "throwaway-test-store"
+        val keytool = java.io.File(System.getProperty("java.home"), "bin/keytool")
+        org.junit.Assume.assumeTrue("JDK keytool is needed", keytool.canExecute())
+        val made = ProcessBuilder(
+            keytool.absolutePath, "-genkeypair", "-alias", "test", "-keyalg", "EC", "-groupname", "secp256r1",
+            "-dname", "CN=ha.example", "-ext", "SAN=IP:127.0.0.1", "-validity", "2",
+            "-keystore", store.absolutePath, "-storetype", "PKCS12", "-storepass", pass, "-keypass", pass,
+        ).redirectErrorStream(true).start().waitFor() == 0
+        org.junit.Assume.assumeTrue("keytool made a store", made && store.length() > 0)
+        val keys = java.security.KeyStore.getInstance("PKCS12").apply { store.inputStream().use { load(it, pass.toCharArray()) } }
+        val context = javax.net.ssl.SSLContext.getInstance("TLS").apply {
+            init(javax.net.ssl.KeyManagerFactory.getInstance(javax.net.ssl.KeyManagerFactory.getDefaultAlgorithm())
+                .apply { init(keys, pass.toCharArray()) }.keyManagers, null, null)
+        }
+        val https = com.sun.net.httpserver.HttpsServer.create(InetSocketAddress("127.0.0.1", 0), 4).apply {
+            httpsConfigurator = com.sun.net.httpserver.HttpsConfigurator(context)
+            createContext("/") { exchange ->
+                val bytes = """{"instance_id":"$instance"}""".toByteArray()
+                exchange.sendResponseHeaders(200, bytes.size.toLong())
+                exchange.responseBody.use { it.write(bytes) }
+            }
+            start()
+        }
+        try {
+            val (config, _) = config("https://127.0.0.1:${https.address.port}")
+            assertTrue(learn(config))
+            val result = HaCredentialManager.resolve(config)
+            assertNull(result.session)
+            assertEquals(io.panelassistant.android.util.HaTransportFault.TLS_TRUST, result.transientEvidence.fault)
+        } finally { https.stop(0) }
+    }
+
     @Test fun explicitServerReplacementAndReturnCannotResurrectLearnedAuthority() {
         val configured = server()
         val alternate = server()

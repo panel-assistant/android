@@ -1,7 +1,6 @@
 package io.panelassistant.android
 
 import io.panelassistant.android.util.HaLink
-import io.panelassistant.android.util.HaTransportEvidence
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -50,8 +49,9 @@ internal object HaCredentialManager {
         val route = HaConnectionRoutes.resolve(config) ?: return DashboardAuth.Result(
             null,
             transientDetail = "Home Assistant connection unavailable",
-            // No route proved itself: a transport failure, whatever the credential's state.
-            transientEvidence = HaTransportEvidence.UNKNOWN,
+            // No route proved itself: a transport failure, whatever the credential's state, named by the first
+            // route's own failure (a refused certificate stays a certificate problem on the panel's screen).
+            transientEvidence = HaConnectionRoutes.unresolvedEvidence(),
         )
         if (route.owner != owner || !stillCurrent()) return NOT_ATTEMPTED
         if (snapshot.url.isNotBlank() && snapshot.refreshToken.isNotBlank() && isRefused(owner)) {
