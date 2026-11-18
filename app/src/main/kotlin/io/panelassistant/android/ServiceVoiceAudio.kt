@@ -208,6 +208,14 @@ internal class ServiceVoiceAudio(
         // The dashboard's own Assist button starts a turn here wherever the panel can listen at all.
         io.panelassistant.android.assist.DashboardAssist.serveWith(
             whenOffered = { io.panelassistant.android.assist.DashboardAssist.takesButton(config().voiceEnabled, voice.microphoneStatus()) },
+            turnRuns = {
+                val heard = voiceConfiguration()
+                io.panelassistant.android.assist.DashboardAssist.turnOf(
+                    heard?.active.orEmpty(),
+                    heard?.pipelines.orEmpty(),
+                    io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.read(config())?.pipelines,
+                )
+            },
             start = { voice.trigger() },
         )
         voiceStateAuthority.setChangeListener {

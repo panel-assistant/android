@@ -872,17 +872,18 @@ class DashboardActivity : AppCompatActivity() {
     }
 
     /**
-     * The dashboard's Assist button on a page that hands it to the panel: start one voice turn, as press-to-talk
-     * does, off the main thread since it claims the microphone. The turn's own overlay shows what follows; a press
-     * that cannot start one says so, so the button never does nothing. The page's pipeline choice is not carried:
-     * the panel's voice assistant runs its own.
+     * The dashboard's Assist button on a page that hands it to the panel: one voice turn on the assistant the
+     * press asked for, listening straight away as press-to-talk does, off the main thread since it claims the
+     * microphone. The turn's own overlay shows what follows; a press that cannot start one says why, so the
+     * button never does nothing.
      */
     private fun startDashboardAssist(request: ExternalBusProtocol.Incoming.AssistShow) {
         activityScope.launch {
-            val result = withContext(Dispatchers.IO) { io.panelassistant.android.assist.DashboardAssist.start() }
+            val result = withContext(Dispatchers.IO) { io.panelassistant.android.assist.DashboardAssist.press(request.pipelineId) }
             Log.i(TAG, "dashboard Assist button (pipeline=${request.pipelineId ?: "default"}, listen=${request.startListening}): $result")
-            if (!io.panelassistant.android.assist.DashboardAssist.alreadyVisible(result) && !destroyed) {
-                android.widget.Toast.makeText(this@DashboardActivity, R.string.dashboard_assist_unavailable, android.widget.Toast.LENGTH_LONG).show()
+            val notice = io.panelassistant.android.assist.DashboardAssist.notice(result)
+            if (notice != null && !destroyed) {
+                android.widget.Toast.makeText(this@DashboardActivity, notice, android.widget.Toast.LENGTH_LONG).show()
             }
         }
     }

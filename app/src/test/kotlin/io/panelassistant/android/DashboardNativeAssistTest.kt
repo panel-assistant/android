@@ -29,33 +29,101 @@ class DashboardNativeAssistTest {
 
     @Test fun nothingIsOfferedOrStartedUntilTheVoiceServiceServesIt() {
         assertFalse(DashboardAssist.offered())
-        assertTrue(DashboardAssist.start() is VoiceTestTrigger.Result.Unavailable)
+        assertTrue(DashboardAssist.press(null) is VoiceTestTrigger.Result.Unavailable)
     }
+
+    private val panelsOwn = { DashboardAssist.Turn(pipeline = null, preferred = "p-preferred") }
 
     @Test fun theServiceDecidesWhatIsOfferedAndEveryPressReachesIt() {
         var offered = true
         var presses = 0
         var changes = 0
         val listening = DashboardAssist.onChange { changes++ }
-        DashboardAssist.serveWith({ offered }) { presses++; VoiceTestTrigger.Result.Refused("busy") }
+        DashboardAssist.serveWith({ offered }, panelsOwn) { presses++; VoiceTestTrigger.Result.Refused("busy") }
         assertTrue(DashboardAssist.offered())
-        assertEquals(VoiceTestTrigger.Result.Refused("busy"), DashboardAssist.start())
+        assertEquals(VoiceTestTrigger.Result.Refused("busy"), DashboardAssist.press(DashboardAssist.LAST_USED))
         assertEquals(1, presses)
         offered = false
         assertFalse(DashboardAssist.offered())
         DashboardAssist.reset()
         assertFalse(DashboardAssist.offered())
-        assertTrue("withdrawn: a press starts nothing", DashboardAssist.start() is VoiceTestTrigger.Result.Unavailable)
+        assertTrue("withdrawn: a press starts nothing", DashboardAssist.press(null) is VoiceTestTrigger.Result.Unavailable)
         assertEquals("serving and withdrawing both tell the dashboard", 2, changes)
         listening.close()
         DashboardAssist.changed()
         assertEquals(2, changes)
     }
 
-    @Test fun aFailingPredicateOrStarterNeverEscapes() {
-        DashboardAssist.serveWith({ error("settings unreadable") }) { error("microphone gone") }
+    @Test fun aFailingPredicateResolverOrStarterNeverEscapes() {
+        DashboardAssist.serveWith({ error("settings unreadable") }, panelsOwn) { error("microphone gone") }
         assertFalse(DashboardAssist.offered())
-        assertTrue(DashboardAssist.start() is VoiceTestTrigger.Result.Unavailable)
+        assertTrue(DashboardAssist.press(null) is VoiceTestTrigger.Result.Unavailable)
+        DashboardAssist.serveWith({ true }, { error("facts unreadable") }) { VoiceTestTrigger.Result.Accepted }
+        assertTrue(DashboardAssist.press("p-kitchen") is VoiceTestTrigger.Result.Unavailable)
+    }
+
+    /**
+     * Every way Home Assistant's frontend (46204a195554) presses Assist, as the page sends it, against a panel
+     * whose turn runs the preferred assistant. Each listens, a card's default that asks not to included: a panel is
+     * not typed on. The quick bar's typed prompt is already dropped by the frontend.
+     */
+    @Test fun everyFrontendPressListensOnThePanelsOwnAssistantOrSaysWhyNot() {
+        val callers = linkedMapOf(
+            "toolbar button" to """{"pipeline_id":"last_used","start_listening":true}""",
+            "keyboard shortcut a" to """{"pipeline_id":"last_used","start_listening":true}""",
+            "to-do list menu" to """{"pipeline_id":"last_used","start_listening":true}""",
+            "card Assist action, defaults" to """{"pipeline_id":"last_used","start_listening":false}""",
+            "card Assist action, preferred" to """{"pipeline_id":"preferred","start_listening":false}""",
+            "card Assist action, the preferred pipeline by id" to """{"pipeline_id":"p-preferred","start_listening":false}""",
+            "card Assist action, another pipeline" to """{"pipeline_id":"p-kitchen","start_listening":true}""",
+            "voice assistant settings, try another" to """{"pipeline_id":"p-kitchen","start_listening":true}""",
+            "quick bar prompt" to """{"pipeline_id":"last_used","start_listening":false}""",
+            "no payload" to null,
+        )
+        var listened = 0
+        DashboardAssist.serveWith({ true }, panelsOwn) { listened++; VoiceTestTrigger.Result.Accepted }
+        val outcome = callers.mapValues { (_, payload) ->
+            val raw = """{"type":"assist/show"${payload?.let { ",\"payload\":$it" } ?: ""}}"""
+            val show = ExternalBusProtocol.parse(raw) as ExternalBusProtocol.Incoming.AssistShow
+            DashboardAssist.press(show.pipelineId)
+        }
+        val declined = VoiceTestTrigger.Result.Refused(DashboardAssist.OTHER_ASSISTANT_REASON)
+        assertEquals(
+            callers.keys.associateWith { if (it.contains("another")) declined else VoiceTestTrigger.Result.Accepted },
+            outcome,
+        )
+        assertEquals("a declined press never touches the microphone", callers.size - 2, listened)
+    }
+
+    @Test fun aPressFindsTheAssistantPanelAssistantRunsForATurn() {
+        val catalog = io.panelassistant.android.assist.AssistPipelineCatalog(
+            listOf("p-preferred", "p-kitchen", "p-office").map { io.panelassistant.android.assist.AssistPipeline(it, it) },
+            preferredId = "p-preferred",
+        )
+        val pipelines = mapOf("hey_jarvis" to "p-kitchen", "okay_nabu" to "", "alexa" to "p-gone", "hey_mycroft" to "p-preferred")
+        fun turn(vararg active: String, known: io.panelassistant.android.assist.AssistPipelineCatalog? = catalog) =
+            DashboardAssist.turnOf(active.toList(), pipelines, known)
+        assertEquals("the first active wake word's", DashboardAssist.Turn("p-kitchen", "p-preferred"), turn("hey_jarvis", "okay_nabu"))
+        assertEquals("a blank pipeline is the preferred one", DashboardAssist.Turn(null, "p-preferred"), turn("okay_nabu", "hey_jarvis"))
+        assertEquals("a pipeline gone from the catalogue is the preferred one", DashboardAssist.Turn(null, "p-preferred"), turn("alexa"))
+        assertEquals("the preferred one named by id", DashboardAssist.Turn(null, "p-preferred"), turn("hey_mycroft"))
+        assertEquals("no wake word armed", DashboardAssist.Turn(null, "p-preferred"), turn())
+        assertEquals("no catalogue: the name stands", DashboardAssist.Turn("p-gone", null), turn("alexa", known = null))
+        assertEquals(DashboardAssist.Turn(null, null), turn("okay_nabu", known = null))
+    }
+
+    @Test fun onlyThePipelineATurnRunsAnswersAPressThatNamesOne() {
+        val kitchen = DashboardAssist.Turn("p-kitchen", "p-preferred")
+        val preferred = DashboardAssist.Turn(null, "p-preferred")
+        val unknown = DashboardAssist.Turn(null, null)
+        val table = listOf(
+            Triple(null, kitchen, true), Triple("", kitchen, true), Triple("last_used", kitchen, true),
+            Triple("p-kitchen", kitchen, true), Triple("preferred", kitchen, false), Triple("p-preferred", kitchen, false),
+            Triple("preferred", preferred, true), Triple("p-preferred", preferred, true), Triple("p-kitchen", preferred, false),
+            Triple("last_used", unknown, true), Triple("preferred", unknown, true),
+            Triple("p-preferred", unknown, false), Triple("p-kitchen", unknown, false),
+        )
+        table.forEach { (asked, turn, runs) -> assertEquals("$asked on $turn", runs, DashboardAssist.runs(asked, turn)) }
     }
 
     @Test fun thePanelTakesTheButtonOnlyWhereATurnCanRun() {
@@ -75,15 +143,17 @@ class DashboardNativeAssistTest {
     }
 
     @Test fun onlyAPressThatStartedOrJoinedATurnShowsNothingMore() {
-        assertTrue(DashboardAssist.alreadyVisible(VoiceTestTrigger.Result.Accepted))
-        assertTrue("the running turn's overlay is on screen",
-            DashboardAssist.alreadyVisible(VoiceTestTrigger.Result.Refused(io.panelassistant.android.assist.VoiceAssistantCoordinator.BUSY_REASON)))
+        assertEquals(null, DashboardAssist.notice(VoiceTestTrigger.Result.Accepted))
+        assertEquals("the running turn's overlay is on screen", null,
+            DashboardAssist.notice(VoiceTestTrigger.Result.Refused(io.panelassistant.android.assist.VoiceAssistantCoordinator.BUSY_REASON)))
+        assertEquals(R.string.dashboard_assist_other_assistant,
+            DashboardAssist.notice(VoiceTestTrigger.Result.Refused(DashboardAssist.OTHER_ASSISTANT_REASON)))
         listOf(
             VoiceTestTrigger.Result.Refused(io.panelassistant.android.assist.VoiceAssistantCoordinator.MUTED_REASON),
             VoiceTestTrigger.Result.Refused(io.panelassistant.android.assist.VoiceAssistantCoordinator.PAGE_REASON),
             VoiceTestTrigger.Result.Refused("the voice assistant is not listening"),
             VoiceTestTrigger.Result.Unavailable("the voice assistant is not running"),
-        ).forEach { assertFalse("$it says so", DashboardAssist.alreadyVisible(it)) }
+        ).forEach { assertEquals("$it says so", R.string.dashboard_assist_unavailable, DashboardAssist.notice(it)) }
     }
 
     // ---- the frontend bus -------------------------------------------------------------------------
@@ -185,7 +255,7 @@ class DashboardNativeAssistTest {
     @Test fun thePanelTakingTheButtonReplacesAPageBuiltWithout() {
         for (filtering in listOf(false, true)) {
             val (r, page) = connected(built = false, filtering = filtering)
-            DashboardAssist.serveWith({ true }) { VoiceTestTrigger.Result.Accepted }
+            DashboardAssist.serveWith({ true }, panelsOwn) { VoiceTestTrigger.Result.Accepted }
             r.reconcile()
             assertEquals("filtering=$filtering: ${page.calls}", 1, page.calls.count { it == "destroy" })
             r.close(); rig = null
@@ -202,7 +272,7 @@ class DashboardNativeAssistTest {
 
     @Test fun anUnchangedAnswerKeepsThePage() {
         val (r, page) = connected(built = true, filtering = false)
-        DashboardAssist.serveWith({ true }) { VoiceTestTrigger.Result.Accepted }
+        DashboardAssist.serveWith({ true }, panelsOwn) { VoiceTestTrigger.Result.Accepted }
         r.relaunch(null) // nothing to rebuild, so nothing to fail building
         assertEquals(emptyList<String>(), page.calls.filter { it == "destroy" || it == "reload" || it.startsWith("loadUrl ") })
     }

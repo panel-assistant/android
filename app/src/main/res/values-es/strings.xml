@@ -214,4 +214,5 @@
     <string name="degraded_startup">Degradado · falló el inicio</string>
     <string name="approval_op_local_adb">Ejecutar mantenimiento del panel</string>
     <string name="dashboard_assist_unavailable">The voice assistant can\'t listen right now</string>
+    <string name="dashboard_assist_other_assistant">This button asks for an assistant the panel\'s voice assistant doesn\'t use</string>
 </resources>
