@@ -70,6 +70,7 @@ class ServedEntityBackupCaptureTest {
 
     private fun withBuilder(block: (PaneldServerHttpFixture, PanelBackupBuilder) -> Unit) {
         PaneldServerHttpFixture().use { fixture ->
+            fixture.values["friendly_name"] = "Served stream backup test"
             fixture.values["ha_url"] = ORIGIN
             fixture.values["home_dashboard"] = "/office-panel"
             fixture.values["dashboard_entity_learning"] = true
