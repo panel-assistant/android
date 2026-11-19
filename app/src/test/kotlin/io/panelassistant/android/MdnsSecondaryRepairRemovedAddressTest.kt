@@ -28,7 +28,9 @@ class MdnsSecondaryRepairRemovedAddressTest {
             runtimeFriendlyName = "Removed Secondary Test Panel",
             acquireMulticastLock = { {} },
             discoveryId = { "removed-secondary-test-did" },
-            refreshIntervalMs = 100,
+            // The supervision cadence these timings were written for: a 100 ms sleep plus the 3 s peer
+            // listing the loop used to run before its probe.
+            refreshIntervalMs = 3_100,
         )
         val gate = MdnsAdvertiser::class.java.getDeclaredField("ownerGate").apply {
             isAccessible = true

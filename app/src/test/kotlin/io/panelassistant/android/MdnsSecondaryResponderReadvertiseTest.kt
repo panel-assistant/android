@@ -29,7 +29,9 @@ class MdnsSecondaryResponderReadvertiseTest {
             runtimeHttpPort = 8888,
             acquireMulticastLock = { {} },
             discoveryId = { "dual-responder-test-did" },
-            refreshIntervalMs = 100,
+            // The supervision cadence these timings were written for: a 100 ms sleep plus the 3 s peer
+            // listing the loop used to run before its probe.
+            refreshIntervalMs = 3_100,
         )
         try {
             advertiser.start(LOOPBACK, SECONDARY_LOOPBACK)

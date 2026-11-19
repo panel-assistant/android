@@ -37,7 +37,9 @@ class MdnsResponderTransientSendTest {
             runtimeHttpPort = 8888,
             acquireMulticastLock = { {} },
             discoveryId = { "transient-send-did" },
-            refreshIntervalMs = 100,
+            // The supervision cadence these timings were written for: a 100 ms sleep plus the 3 s peer
+            // listing the loop used to run before its probe.
+            refreshIntervalMs = 3_100,
             createDns = { address, name ->
                 object : MdnsSendRetryDns(address, name) {
                     override fun sendPacket(outgoing: DNSOutgoing) {
