@@ -120,14 +120,20 @@ jobs:
       # every leg passed ten minutes; two at once peaked at 15.8 GiB.
       max-parallel: 2
       matrix:
+        # Legs start in this order. The APKs build beside the first shard, so the second shard starts after
+        # them and takes the debug and unit-test classes the first shard compiled from the shared build cache
+        # rather than compiling them a second time beside it. Run in the old order (both shards together,
+        # then the APKs), the matrix took 12 minutes privately: the shards compiled the same test classes
+        # side by side, and the APKs waited for both. `checks` marks the one leg that runs the
+        # once-per-workflow checks before its Gradle task; the first shard has the most time to spare.
         include:
-          - {name: unit tests 1/2, tasks: ":app:testDebugUnitTest -Phapaneld.testShard=1/2", apks: "no", fixtures: true}
-          - {name: unit tests 2/2, tasks: ":app:testDebugUnitTest -Phapaneld.testShard=2/2", apks: "no"}
+          - {name: unit tests 1/2, tasks: ":app:testDebugUnitTest -Phapaneld.testShard=1/2", apks: "no", fixtures: true, checks: true}
           - name: assemble APKs
             tasks: >-
               :app:assembleDebug :app:assembleDebugAndroidTest
               :app:assembleRelease -x lintVitalRelease
             apks: both
+          - {name: unit tests 2/2, tasks: ":app:testDebugUnitTest -Phapaneld.testShard=2/2", apks: "no"}
     steps: &android-steps
       # The Gradle step runs as root and hands the tree back in an EXIT trap, but a cancelled run (a newer
       # push supersedes it) is killed before the trap runs. On a reused workspace the root-owned build
@@ -141,6 +147,7 @@ jobs:
           persist-credentials: false
 
       - name: Enforce GitHub Actions policy
+        if: matrix.checks
         shell: bash
         run: |
           failed=0
@@ -175,6 +182,7 @@ jobs:
       # is checkable. `node --check` catches JS syntax errors (e.g. an apostrophe in a single-quoted
       # string) that the Kotlin build would otherwise pass straight through. Fails fast, before Gradle.
       - name: Validate front-end assets
+        if: matrix.checks
         run: |
           find app/src/main/assets -type f -name '*.js' -print0 | xargs -0 -n1 node --check
           find app/src/main/assets -type f -name '*.json' -print0 | xargs -0 -n1 node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))'
@@ -185,7 +193,10 @@ jobs:
           node tools/pickles/sync.mjs --check
           python3 tools/tests/brand_sync_test.py
 
+      # This Node runs the two checks below and the unit tests' Node contract scripts (app/src/test/js);
+      # the APK builds never call it.
       - name: Set up Node.js for the embedded profile editor
+        if: matrix.checks || matrix.apks == 'no'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22.23.2'
@@ -193,6 +204,7 @@ jobs:
           cache-dependency-path: tools/profile-editor/package-lock.json
 
       - name: Verify the embedded profile editor and runtime inventory
+        if: matrix.checks
         working-directory: tools/profile-editor
         run: |
           npm ci --ignore-scripts --audit=false --fund=false
@@ -201,6 +213,7 @@ jobs:
           npm run sbom
 
       - name: Test the log-shipping receiver
+        if: matrix.checks
         run: node --test tools/logship-receiver/receiver.test.mjs
 
       - name: Set up JDK 17
@@ -414,7 +427,9 @@ jobs:
           - {name: debug unit tests 1/2, tasks: ":app:testDebugUnitTest -Phapaneld.testShard=1/2", apks: "no", fixtures: true}
           - {name: debug unit tests 2/2, tasks: ":app:testDebugUnitTest -Phapaneld.testShard=2/2", apks: "no"}
           - {name: assemble debug, tasks: ":app:assembleDebug :app:assembleDebugAndroidTest", apks: debug}
-          - {name: assemble release, tasks: ":app:assembleRelease -x lintVitalRelease", apks: release}
+          # The once-per-workflow checks before Gradle run in one leg (`checks`), the release build, which
+          # finishes before the unit-test shards.
+          - {name: assemble release, tasks: ":app:assembleRelease -x lintVitalRelease", apks: release, checks: true}
     steps: *android-steps
 
   # Renders the JVM-produced pages and responses in Chromium and WebKit: every tools/test file that reads
