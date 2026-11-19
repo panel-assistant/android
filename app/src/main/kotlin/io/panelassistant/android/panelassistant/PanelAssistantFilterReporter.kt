@@ -10,7 +10,10 @@ import org.json.JSONObject
  * A caller may create a load only after it has observed the corresponding fresh Core config load.
  * [next] borrows an id from that sender; it owns neither a socket nor an id allocator.
  */
-internal class PanelAssistantFilterReporter(private val limits: Limits = Limits()) {
+internal class PanelAssistantFilterReporter(
+    private val limits: Limits = Limits(),
+    private val utcDay: () -> Long = { Math.floorDiv(System.currentTimeMillis(), 86_400_000L) },
+) {
     data class Limits(
         val maxTrackedIds: Int = 8_192,
         val maxTrackedBytes: Int = 2_097_152,
@@ -67,6 +70,7 @@ internal class PanelAssistantFilterReporter(private val limits: Limits = Limits(
     private var trackedBytes = 0
     private var lost = 0L
     private var lastId = 0L
+    private var acknowledgedDay: Long? = null
 
     private data class Key(val id: String, val missing: Boolean)
     private class Scope(val dashboard: String, val view: String, var applied: Applied) {
@@ -100,6 +104,7 @@ internal class PanelAssistantFilterReporter(private val limits: Limits = Limits(
         this.session = session
         lastId = 0L
         lastOrdinary = null
+        acknowledgedDay = utcDay()
     }
 
     fun close() = synchronized(lock) { closeLocked() }
@@ -114,6 +119,7 @@ internal class PanelAssistantFilterReporter(private val limits: Limits = Limits(
         outstanding = null
         trackedIds = 0
         trackedBytes = 0
+        acknowledgedDay = null
     }
 
     /** A genuinely fresh observed load starts suppression anew, even for an identical source. */
@@ -179,6 +185,13 @@ internal class PanelAssistantFilterReporter(private val limits: Limits = Limits(
             lost = add(lost, add(activity, dropped))
             return false
         }
+        // Clear suppression before retaining the first read of a later UTC day. A clock rollback
+        // cannot repeatedly refresh membership, and an old batch keeps its original ACK epoch.
+        val day = utcDay()
+        if (day > acknowledgedDay!!) {
+            resetDayLocked()
+            acknowledgedDay = day
+        }
         if (activity > MAX_SAFE - scope.activity || dropped > MAX_SAFE - scope.dropped) {
             lost = add(lost, dropped)
             closeLocked()
@@ -208,6 +221,11 @@ internal class PanelAssistantFilterReporter(private val limits: Limits = Limits(
 
     /** The old batch may finish, but its ACK cannot suppress the new day's evidence. */
     fun resetDay() = synchronized(lock) {
+        resetDayLocked()
+        wake.trySend(Unit)
+    }
+
+    private fun resetDayLocked() {
         for (scope in loads.values) {
             scope.epoch++
             val iterator = scope.entries.iterator()
@@ -220,7 +238,6 @@ internal class PanelAssistantFilterReporter(private val limits: Limits = Limits(
             }
             scope.urgent.clear() // A reset/retry never manufactures a new waiting miss.
         }
-        wake.trySend(Unit)
     }
 
     /**
