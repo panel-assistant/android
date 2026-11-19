@@ -80,6 +80,10 @@ internal data class DashboardEntityBackupState(
     val overrides: String,
     val overrideOwner: String,
     val initialActivationPending: Boolean,
+    val servedAuthority: String = "",
+    val servedInstance: String = "",
+    val servedOrigin: String = "",
+    val servedWantedIds: String = "",
 )
 
 /** One-time migration input for the adaptive proximity learner. */
@@ -875,6 +879,10 @@ class Config private constructor(
             overrides = string("dashboard_entity_overrides"),
             overrideOwner = string("dashboard_entity_override_instance"),
             initialActivationPending = all[DASHBOARD_ENTITY_INITIAL_ACTIVATION_PENDING_KEY] as? Boolean ?: false,
+            servedAuthority = string(SERVED_FILTER_AUTHORITY_KEY),
+            servedInstance = string(SERVED_FILTER_INSTANCE_KEY),
+            servedOrigin = string(SERVED_FILTER_ORIGIN_KEY),
+            servedWantedIds = string(SERVED_FILTER_WANTED_IDS_KEY),
         )
     }
 
@@ -883,6 +891,7 @@ class Config private constructor(
         editor: SharedPreferences.Editor,
         state: DashboardEntityBackupState,
     ) {
+        (editor as? DurableStagingEditor)?.completeEntityRestore = true
         editor.putString("dashboard_entity_instance", state.instanceKey)
             .putString("dashboard_entity_instance_origin", state.instanceOrigin)
             .putString("dashboard_entity_instance_uuid", state.instanceUuid)
@@ -895,11 +904,16 @@ class Config private constructor(
             .putString("dashboard_entity_overrides", state.overrides)
             .putString("dashboard_entity_override_instance", state.overrideOwner)
             .putBoolean(DASHBOARD_ENTITY_INITIAL_ACTIVATION_PENDING_KEY, state.initialActivationPending)
+            .putString(SERVED_FILTER_AUTHORITY_KEY, state.servedAuthority)
+            .putString(SERVED_FILTER_INSTANCE_KEY, state.servedInstance)
+            .putString(SERVED_FILTER_ORIGIN_KEY, state.servedOrigin)
+            .putString(SERVED_FILTER_WANTED_IDS_KEY, state.servedWantedIds)
     }
 
     /** Restore the exact owner-scoped preference state if the transactional SQLite evidence reset
      * fails. Identity fields are intentionally excluded: reset never owns or mutates the target. */
-    internal fun restoreDashboardEntityEvidencePreferences(state: DashboardEntityBackupState): Boolean =
+    internal fun restoreDashboardEntityEvidencePreferences(state: DashboardEntityBackupState): Boolean = synchronized(CONFIG_LOCK) {
+        if (dashboardEntityServerManaged) return false
         applyBatch { edit {
             putString("dashboard_entity_filter_ids", state.filterIds)
             putBoolean("dashboard_entity_filter_enabled", state.filterEnabled)
@@ -910,6 +924,7 @@ class Config private constructor(
             putString("dashboard_entity_override_instance", state.overrideOwner)
             putBoolean(DASHBOARD_ENTITY_INITIAL_ACTIVATION_PENDING_KEY, state.initialActivationPending)
         } }
+    }
 
     // The HA brightness level ha-paneld last wrote through a profile's setting-route backlight curve, with
     // the setting value it produced ("level:setting"). The setting alone cannot say which of the levels the
@@ -1400,7 +1415,10 @@ class Config private constructor(
     /** Stage one already-normalized registry value through the same batch-aware writer as bespoke
      * Config setters. Direct HTTP uses this as its catalogue-wide persistence floor; specialized
      * setters still add their secondary-key and post-commit semantics in the same transaction. */
-    internal fun setRaw(spec: SettingSpec, normalized: String) {
+    internal fun setRaw(spec: SettingSpec, normalized: String) = synchronized(CONFIG_LOCK) {
+        check(!dashboardEntityServerManaged || spec.key !in LOCAL_ENTITY_FILTER_WRITE_KEYS) {
+            "entity filtering is managed in Panel Assistant"
+        }
         val value = (SettingValue.validate(spec, normalized) as? Validation.Ok)?.normalized
             ?: throw IllegalArgumentException("${spec.key}: invalid normalized value")
         edit { stage(this, spec, value) }
@@ -1409,6 +1427,7 @@ class Config private constructor(
     /** Synchronously persist one validated registry value before a low-frequency live actuator is
      * acknowledged. Transient inputs and publish-only sensors have no durable configuration value. */
     internal fun commitRaw(spec: SettingSpec, normalized: String): Boolean = synchronized(CONFIG_LOCK) {
+        if (dashboardEntityServerManaged && spec.key in LOCAL_ENTITY_FILTER_WRITE_KEYS) return false
         if (spec.transient || spec.readOnly) return false
         val value = (SettingValue.validate(spec, normalized) as? Validation.Ok)?.normalized ?: return false
         val autoSleepChanged = spec.key == "auto_sleep" && boolPref("auto_sleep") != value.toBoolean()
@@ -1435,8 +1454,7 @@ class Config private constructor(
 
     /** A new editor for staging a batch of registry writes. SQLite-backed commits publish only once
      * the complete candidate is durable, matching [applyBatch] and one-value live-setting commits. */
-    fun editor(): SharedPreferences.Editor =
-        if (prefs is DurableVisibilityPreferences) DurableStagingEditor() else prefs.edit()
+    fun editor(): SharedPreferences.Editor = DurableStagingEditor()
 
     /** Commit a caller-staged transaction under the same lock as grouped credential mutation and OAuth
      * refresh ownership checks. */
@@ -1449,18 +1467,37 @@ class Config private constructor(
 
     private inner class DurableStagingEditor : SharedPreferences.Editor {
         private val operations = mutableListOf<(SharedPreferences.Editor) -> Unit>()
+        private val keys = mutableSetOf<String>()
+        private var clearsAll = false
+        private var stagedHaUrl: String? = null
+        var completeEntityRestore = false
 
-        override fun putString(key: String, value: String?) = add { it.putString(key, value) }
+        override fun putString(key: String, value: String?): SharedPreferences.Editor {
+            if (key == "ha_url") stagedHaUrl = value.orEmpty()
+            return add(key) { it.putString(key, value) }
+        }
         override fun putStringSet(key: String, values: Set<String>?) =
-            add { it.putStringSet(key, values?.toSet()) }
-        override fun putInt(key: String, value: Int) = add { it.putInt(key, value) }
-        override fun putLong(key: String, value: Long) = add { it.putLong(key, value) }
-        override fun putFloat(key: String, value: Float) = add { it.putFloat(key, value) }
-        override fun putBoolean(key: String, value: Boolean) = add { it.putBoolean(key, value) }
-        override fun remove(key: String) = add { it.remove(key) }
-        override fun clear() = add { it.clear() }
+            add(key) { it.putStringSet(key, values?.toSet()) }
+        override fun putInt(key: String, value: Int) = add(key) { it.putInt(key, value) }
+        override fun putLong(key: String, value: Long) = add(key) { it.putLong(key, value) }
+        override fun putFloat(key: String, value: Float) = add(key) { it.putFloat(key, value) }
+        override fun putBoolean(key: String, value: Boolean) = add(key) { it.putBoolean(key, value) }
+        override fun remove(key: String): SharedPreferences.Editor {
+            if (key == "ha_url") stagedHaUrl = ""
+            return add(key) { it.remove(key) }
+        }
+        override fun clear(): SharedPreferences.Editor = apply {
+            clearsAll = true
+            operations += { it.clear() }
+        }
 
         override fun commit(): Boolean = synchronized(CONFIG_LOCK) {
+            val nextUrl = stagedHaUrl
+            val nextOrigin = nextUrl?.let(::canonicalHaOrigin)
+            val releasesInstance = !clearsAll && nextUrl != null &&
+                (nextUrl.isBlank() || nextOrigin != null && nextOrigin != canonicalHaOrigin(haUrl))
+            if (!completeEntityRestore && !releasesInstance && dashboardEntityServerManaged &&
+                (clearsAll || keys.any { it in LOCAL_ENTITY_FILTER_WRITE_KEYS })) return false
             durableCommit { operations.forEach { operation -> operation(this) } }
         }
 
@@ -1468,7 +1505,8 @@ class Config private constructor(
             commit()
         }
 
-        private fun add(operation: (SharedPreferences.Editor) -> Unit): SharedPreferences.Editor = apply {
+        private fun add(key: String, operation: (SharedPreferences.Editor) -> Unit): SharedPreferences.Editor = apply {
+            keys += key
             operations += operation
         }
     }

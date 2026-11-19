@@ -75,8 +75,8 @@ internal fun dashboardEntityTargetKey(instanceKey: String, dashboardPath: String
  * is the only management surface and reports count/hash rather than echoing the ids.
  */
 val Config.dashboardEntityFilterEnabled: Boolean
-    get() = !dashboardEntityDefaultResolverMigrationRequired &&
-        !dashboardEntityDefaultResolverRebootstrapPending &&
+    get() = (dashboardEntityServerManaged || (!dashboardEntityDefaultResolverMigrationRequired &&
+        !dashboardEntityDefaultResolverRebootstrapPending)) &&
         entityStateOwnedByCurrent("dashboard_entity_filter_instance") &&
         prefs.getBoolean("dashboard_entity_filter_enabled", false)
 val Config.dashboardEntityFilterIds: List<String>
@@ -120,6 +120,9 @@ private fun Config.entityStateOwnedByInstance(ownerPreference: String): Boolean 
 }
 
 private fun Config.entityStateOwnedByCurrent(ownerPreference: String): Boolean {
+    if (dashboardEntityServerManaged && ownerPreference in setOf(
+            "dashboard_entity_filter_instance", "dashboard_entity_applied_instance",
+        )) return true
     val current = dashboardEntityTargetKey
     val owner = prefs.getString(ownerPreference, "").orEmpty()
     // Entirely blank selection/owner is the pre-instance-identity compatibility state. Once a URL or
@@ -156,6 +159,7 @@ fun Config.prepareDashboardEntityInstance(
         selectedKey == currentKey && currentOrigin == canonicalOrigin
     }.orEmpty()
     val selectedTarget = dashboardEntityTargetKey(selectedKey, normalizedPath)
+    val retainServedFilter = dashboardEntityServerManaged && selectedKey == currentKey && currentOrigin == canonicalOrigin
     val committed = applyBatch {
         edit {
             putString("dashboard_entity_instance_origin", canonicalOrigin)
@@ -174,9 +178,13 @@ fun Config.prepareDashboardEntityInstance(
             // extracts from the whole document, so a view and its dashboard yield the same set. The
             // list behind the owner is already correct. A DIFFERENT root is not migrated — that is a
             // genuine dashboard change, and failing closed so it re-learns is the intended behaviour.
+            if (prefs.getString(SERVED_FILTER_INSTANCE_KEY, "").orEmpty().let { it.isNotBlank() && it != selectedKey }) {
+                clearServedEntityFilter(this)
+            }
             for (preference in listOf("dashboard_entity_filter_instance", "dashboard_entity_applied_instance")) {
                 val owner = prefs.getString(preference, "").orEmpty()
                 val reRoot = when {
+                    retainServedFilter -> true
                     owner.isBlank() -> firstBinding
                     dashboardEntityInstanceOf(owner) != selectedKey -> false
                     else -> dashboardEntityScopePath(dashboardEntityPathOf(owner)) == normalizedPath
@@ -209,18 +217,22 @@ fun Config.adoptDashboardEntityInstance(
     if (current != legacyKey && current != stableKey) return false
     val legacyTarget = dashboardEntityTargetKey(legacyKey, normalizedPath)
     val stableTarget = dashboardEntityTargetKey(stableKey, normalizedPath)
+    val adoptServedFilter = dashboardEntityServerManaged && current == legacyKey
     return applyBatch {
         edit {
             putString("dashboard_entity_instance", stableKey)
             putString("dashboard_entity_instance_origin", canonicalOrigin)
             putString("dashboard_entity_instance_uuid", uuid)
             putString("dashboard_entity_dashboard_path", normalizedPath)
+            if (prefs.getString(SERVED_FILTER_INSTANCE_KEY, "") == legacyKey) {
+                putString(SERVED_FILTER_INSTANCE_KEY, stableKey)
+            }
             val filterOwner = prefs.getString("dashboard_entity_filter_instance", "").orEmpty()
-            if (filterOwner.isBlank() || filterOwner == legacyKey || filterOwner == legacyTarget) {
+            if (adoptServedFilter || filterOwner.isBlank() || filterOwner == legacyKey || filterOwner == legacyTarget) {
                 putString("dashboard_entity_filter_instance", stableTarget)
             }
             val appliedOwner = prefs.getString("dashboard_entity_applied_instance", "").orEmpty()
-            if (appliedOwner.isBlank() || appliedOwner == legacyKey || appliedOwner == legacyTarget) {
+            if (adoptServedFilter || appliedOwner.isBlank() || appliedOwner == legacyKey || appliedOwner == legacyTarget) {
                 putString("dashboard_entity_applied_instance", stableTarget)
             }
             // The filter and applied owners above are DERIVED state, scoped to the dashboard root, so
@@ -246,7 +258,9 @@ fun Config.adoptDashboardEntityInstance(
 /** Productized learner request. Distinct from runtime filter-active so first sync can fail open. */
 val Config.dashboardEntityLearningEnabled: Boolean
     get() = boolPref("dashboard_entity_learning")
-fun Config.setDashboardEntityLearningEnabled(enabled: Boolean) { edit { putBoolean("dashboard_entity_learning", enabled) } }
+fun Config.setDashboardEntityLearningEnabled(enabled: Boolean) = synchronized(CONFIG_LOCK) {
+    if (!dashboardEntityServerManaged) edit { putBoolean("dashboard_entity_learning", enabled) }
+}
 
 /** Which evidence sources may automatically change the live subscription. Evidence is still
  * collected when either switch is off so the Entities tab can present it for manual pinning. */
@@ -298,6 +312,7 @@ fun Config.markDashboardEntityScopeNamespaceMigrated(): Boolean =
 private val Config.dashboardEntityDefaultResolverMigrationRequired: Boolean
     get() {
         val target = dashboardEntityTargetKey
+        if (dashboardEntityServerManaged) return false
         if (target.isBlank() || !dashboardEntityLearningEnabled ||
             normalizeDashboardEntityPath(homeDashboard) != "/") return false
         // Narrowed, not removed. What this invalidates is an allow-list that may have been derived
@@ -331,7 +346,8 @@ internal fun Config.clearDashboardEntityDefaultResolverRebootstrapPending(): Boo
 /** Change automatic-learning mode without exposing a half-disabled stream. A fresh enable clears
  * the activation latch and reactivates any current-owner preserved allow-list for safe observation;
  * disabling turns interception off but keeps that list for a later re-enable. */
-fun Config.commitDashboardEntityLearningMode(enabled: Boolean, clearApplied: Boolean): Boolean {
+fun Config.commitDashboardEntityLearningMode(enabled: Boolean, clearApplied: Boolean): Boolean = synchronized(CONFIG_LOCK) {
+    if (dashboardEntityServerManaged) return false
     val restorePreservedFilter = enabled && dashboardEntityFilterIds.isNotEmpty()
     val firstOptIn = enabled && !dashboardEntityLearningEnabled && rawDashboardEntityFilterIds.isEmpty() &&
         prefs.getString("dashboard_entity_applied_instance", "").isNullOrBlank()
@@ -372,7 +388,8 @@ val Config.dashboardEntityOverrides: Map<String, String>
         when (marker) { '+' -> id to "pinned"; '-' -> id to "forced_exclude"; else -> null }
     }.toMap()
 
-fun Config.setDashboardEntityOverrides(values: Map<String, String>): Boolean {
+fun Config.setDashboardEntityOverrides(values: Map<String, String>): Boolean = synchronized(CONFIG_LOCK) {
+    if (dashboardEntityServerManaged) return false
     val encoded = values.toSortedMap().mapNotNull { (id, value) ->
         when (value) { "pinned" -> "+$id"; "forced_exclude" -> "-$id"; else -> null }
     }.joinToString("\n")
@@ -383,7 +400,8 @@ fun Config.setDashboardEntityOverrides(values: Map<String, String>): Boolean {
 }
 
 /** Persist the complete experimental filter atomically so enabled cannot reference a partial list. */
-fun Config.setDashboardEntityFilter(enabled: Boolean, entityIds: Collection<String>): Boolean {
+fun Config.setDashboardEntityFilter(enabled: Boolean, entityIds: Collection<String>): Boolean = synchronized(CONFIG_LOCK) {
+    if (dashboardEntityServerManaged) return false
     val normalized = entityIds.asSequence().map(String::trim).filter(String::isNotEmpty)
         .distinct().sorted().joinToString("\n")
     return applyBatch {
@@ -400,7 +418,8 @@ fun Config.commitDashboardEntitySubscription(
     enabled: Boolean,
     entityIds: Collection<String>,
     applied: Boolean,
-): Boolean {
+): Boolean = synchronized(CONFIG_LOCK) {
+    if (dashboardEntityServerManaged) return false
     val normalized = entityIds.asSequence().map(String::trim).filter(String::isNotEmpty)
         .distinct().sorted().joinToString("\n")
     return applyBatch { edit {
@@ -417,7 +436,8 @@ fun Config.commitDashboardEntitySubscription(
 
 /** Reset rebuildable learning preferences in one commit. The default preserves the known-good live
  * allow-list; an explicit clean-slate reset also clears it without disabling automatic learning. */
-fun Config.commitDashboardEntityEvidenceReset(clearFilter: Boolean): Boolean {
+fun Config.commitDashboardEntityEvidenceReset(clearFilter: Boolean): Boolean = synchronized(CONFIG_LOCK) {
+    if (dashboardEntityServerManaged) return false
     val target = dashboardEntityTargetKey
     if (target.isBlank()) return false
     return applyBatch { edit {
@@ -441,7 +461,8 @@ fun Config.commitDashboardEntityPromotionPolicy(
     runtimeRefs: Boolean,
     activeEntityIds: Collection<String>?,
     applied: Boolean,
-): Boolean {
+): Boolean = synchronized(CONFIG_LOCK) {
+    if (dashboardEntityServerManaged) return false
     val normalized = activeEntityIds?.asSequence()?.map(String::trim)?.filter(String::isNotEmpty)
         ?.distinct()?.sorted()?.joinToString("\n")
     return applyBatch { edit {
@@ -459,7 +480,8 @@ fun Config.commitDashboardEntityPromotionPolicy(
 
 /** Atomically leave automatic learning and install a manually managed filter for the selected target.
  *  An enabled manual filter must contain at least one id; a target must have been durably prepared. */
-fun Config.commitDashboardManualEntityFilter(enabled: Boolean, entityIds: Collection<String>): Boolean {
+fun Config.commitDashboardManualEntityFilter(enabled: Boolean, entityIds: Collection<String>): Boolean = synchronized(CONFIG_LOCK) {
+    if (dashboardEntityServerManaged) return false
     val normalized = entityIds.asSequence().map(String::trim).filter(String::isNotEmpty)
         .distinct().sorted().joinToString("\n")
     val target = dashboardEntityTargetKey
@@ -486,6 +508,7 @@ internal fun Config.stageDashboardEntityHaUrlChange(editor: SharedPreferences.Ed
     val current = canonicalHaOrigin(haUrl) ?: haUrl.trim().trimEnd('/')
     val next = canonicalHaOrigin(nextUrl) ?: nextUrl.trim().trimEnd('/')
     if (current == next) return
+    clearServedEntityFilter(editor)
     editor.remove("dashboard_entity_instance")
         .remove("dashboard_entity_instance_uuid")
         .putString("dashboard_entity_instance_origin", next)

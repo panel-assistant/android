@@ -17,6 +17,22 @@ import org.json.JSONObject
  * same computation the call sites did inline).
  */
 internal object InjectionScript {
+    /** Explicit panel identity for an injected observer; never infer this from the user agent. */
+    const val PANEL_WEBVIEW_MARKER = "__panelAssistantWebView"
+
+    /** Prepared document-start fragment. The observer integration must opt in to installing it. */
+    fun panelWebViewMarkerJs(): String = """
+        (()=>{
+          $TOP_FRAME_GUARD
+          try{
+            if(window.$PANEL_WEBVIEW_MARKER===true)return;
+            Object.defineProperty(window,'$PANEL_WEBVIEW_MARKER',{
+              value:true,writable:false,configurable:false,enumerable:false
+            });
+          }catch(e){}
+        })();
+    """.trimIndent()
+
     /** Replace only HA's competing connection/startup toasts while the native outage card is visible. */
     fun lifecycleNoticeJs(visible: Boolean): String = """
         (function(){

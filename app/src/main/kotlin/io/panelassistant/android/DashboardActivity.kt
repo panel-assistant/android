@@ -51,7 +51,14 @@ import io.panelassistant.android.platform.AndroidSystemEnv
 import io.panelassistant.android.dashboard.InjectionScript
 import io.panelassistant.android.dashboard.EntityLearningProtocol
 import io.panelassistant.android.dashboard.EntityLearningRuntime
+import io.panelassistant.android.dashboard.EntityFilterAppliedAuthority
+import io.panelassistant.android.dashboard.EntityFilterTelemetry
+import io.panelassistant.android.dashboard.RendererEntityHold
+import io.panelassistant.android.dashboard.EntityObserverDocumentBridge
 import io.panelassistant.android.dashboard.HomeDashboardLaunchCache
+import io.panelassistant.android.panelassistant.PanelAssistantFilterObserverFactory
+import io.panelassistant.android.panelassistant.PanelAssistantFilterObserverRuntime
+import io.panelassistant.android.panelassistant.PanelAssistantEntityFilterPrototype
 import io.panelassistant.android.util.DashboardTheme
 import io.panelassistant.android.util.HaTransportEvidence
 import io.panelassistant.android.util.localIpv4
@@ -77,7 +84,22 @@ import kotlinx.coroutines.withContext
  * paint the dashboard and stay alive: a killed renderer process is rebuilt in place rather than
  * crashing the app (the page-level half of the never-blank guarantee).
  */
-class DashboardActivity : AppCompatActivity() {
+class DashboardActivity private constructor(
+    private val observerAppliedAuthority: ((EntityFilterTelemetry.Lease) -> EntityFilterAppliedAuthority?)?,
+    private val captureObserverNativeFactory: (() -> PanelAssistantFilterObserverFactory?)?,
+    private val captureObserverDependencies: (() -> PanelAssistantFilterObserverRuntime.CapturedDependencies?)?,
+) : AppCompatActivity() {
+    /** The internal prototype build can select the same prospective service publication. */
+    constructor() : this(null, null, PanelAssistantEntityFilterPrototype.captureDependencies())
+
+    internal constructor(
+        observerAppliedAuthority: ((EntityFilterTelemetry.Lease) -> EntityFilterAppliedAuthority?)?,
+        captureObserverNativeFactory: (() -> PanelAssistantFilterObserverFactory?)?,
+    ) : this(observerAppliedAuthority, captureObserverNativeFactory, null)
+
+    internal constructor(
+        captureObserverDependencies: () -> PanelAssistantFilterObserverRuntime.CapturedDependencies?,
+    ) : this(null, null, captureObserverDependencies)
 
     private val maintenanceFence = GuardDbActivityMaintenanceFence()
     private lateinit var activityConfig: Config
@@ -157,6 +179,8 @@ class DashboardActivity : AppCompatActivity() {
         override fun currentWeb() = web
         override fun frontendConnected() = this@DashboardActivity.frontendConnected
         override fun entityFilterLease() = entityGate.entityFilterLease
+        override fun prepareObserverDocument(view: WebView, lease: EntityFilterTelemetry.Lease?) =
+            entityGate.prepareObserverDocument(view, lease)
         override fun onConnectionStatus(
             event: ExternalBusProtocol.ConnectionEvent,
             generation: Long,
@@ -178,8 +202,28 @@ class DashboardActivity : AppCompatActivity() {
         }
         override fun nativeAssist() = dashboardNativeAssist == true
         override fun showAssist(request: ExternalBusProtocol.Incoming.AssistShow) = startDashboardAssist(request)
-    })
+    }, observerFactory = createObserverFactory())
+
+    private fun createObserverFactory(): ((EntityFilterTelemetry.Lease?) -> EntityObserverDocumentBridge?)? {
+        // Gate initialization follows the bridge. Resolve it only for this prospective document.
+        val captureDependencies = captureObserverDependencies
+        if (captureDependencies != null) {
+            return { lease ->
+                val dependencies = captureDependencies()
+                if (dependencies == null) null else EntityObserverDocumentBridge.create(entityGate, lease, dependencies)
+            }
+        }
+        if (observerAppliedAuthority == null) return null
+        val captureNative = captureObserverNativeFactory ?: return null
+        return { lease ->
+            val nativeFactory = captureNative()
+            if (nativeFactory == null) null else EntityObserverDocumentBridge.create(entityGate, lease, nativeFactory)
+        }
+    }
     private var newIntentJob: Job? = null
+    private var rendererCreateJob: Job? = null
+    private var rendererCreateSequence = 0L
+    private var rendererCreateHomePath: String? = null
     // A setting changed while a reconcile was under way: reconcile once more when it ends, rather than
     // replacing it and dropping the navigate or reload its relaunch carried.
     private var reconcileAgain = false
@@ -320,14 +364,16 @@ class DashboardActivity : AppCompatActivity() {
             if (authLatched) renderAuthLatchPage() else if (interstitialShown) reissueReconnecting()
         }
     }, screenAwake = { pacer.screenAwake }, postWaiting = post)
-    private val entityGate = DashboardEntityGate(this, main, activityScope, statusScreens, object : DashboardEntityGate.Host {
+    private val entityGate = createEntityGate()
+
+    private fun createEntityGate() = DashboardEntityGate(this, main, activityScope, statusScreens, object : DashboardEntityGate.Host {
         override val activityOwner get() = this@DashboardActivity.activityOwner
         override val destroyed get() = this@DashboardActivity.destroyed
         override val screenAwake get() = pacer.screenAwake
         override fun buildAndLoad(config: Config) = this@DashboardActivity.buildAndLoad(config)
         override fun teardownWeb() = this@DashboardActivity.teardownWeb()
         override fun reconcile() = this@DashboardActivity.reconcileConfiguration()
-    })
+    }, appliedAuthority = observerAppliedAuthority)
 
     /** Endpoint the on-panel Home Assistant sign-in is currently showing, so a relaunch does not restart it. */
     private var signInShownForUrl: String? = null
@@ -549,12 +595,16 @@ class DashboardActivity : AppCompatActivity() {
     }
 
     /** Fully release the WebView so a long-lived process doesn't leak it: stop background loading,
-     *  detach the JS bridge, destroy. `resumeTimers()` is process-global and pauseTimers() may have been
+     *  retire native bridge authority, destroy. `resumeTimers()` is process-global and pauseTimers() may have been
      *  called on a screen-off — without this, an activity destroyed while dark would leave JS timers
      *  frozen for every future WebView in this forever process (a never-blank violation). An activity a
      *  later one has replaced leaves them alone: that one owns them now, and may have frozen its own page. */
     private fun teardownWeb() {
         pageMicrophoneOwner?.end()
+        ++rendererCreateSequence
+        rendererCreateJob?.cancel()
+        rendererCreateJob = null
+        rendererCreateHomePath = null
         rendererRoute = null
         signInShownForUrl = null // the sign-in WebView is going away; a later call must rebuild it
         pacer.wakeMediaRecovery.invalidate()
@@ -568,7 +618,7 @@ class DashboardActivity : AppCompatActivity() {
         customViewCallback = null
         web?.let { w ->
             if (!BuiltinDashboard.ownedByAnother(activityOwner)) runCatching { w.resumeTimers() }
-            bridge.removeListeners(w)
+            bridge.retireView(w)
             runCatching { w.loadUrl("about:blank") }
             (w.parent as? ViewGroup)?.removeView(w)
             runCatching { w.destroy() }
@@ -584,7 +634,7 @@ class DashboardActivity : AppCompatActivity() {
             rendererGate.owns(generation) && (view == null || web === view)
 
     private fun rotateBusDocument(view: WebView, config: Config, generation: Long): Boolean = try {
-        bridge.beginDocument(view, config, generation)
+        bridge.openDocumentForNavigation(view, config, generation)
         true
     } catch (error: ExternalV2BridgeUnavailable) {
         Log.e(TAG, "secure V2 listener attachment failed", error)
@@ -790,7 +840,11 @@ class DashboardActivity : AppCompatActivity() {
             )
             publishPendingSettings()
         }
-        if (intent == null) return
+        if (intent == null) {
+            // Continue only an existing create admission; pending removals do not request a rebuild.
+            rendererCreateHomePath?.takeIf { web == null }?.let { buildCompatibleAndLoad(config, it) }
+            return
+        }
         val nav = BuiltinDashboard.consumeNavPath()
         val reload = BuiltinDashboard.consumeReloadRequest()
         val reloadReason = BuiltinDashboard.consumeReloadReason()
@@ -798,6 +852,12 @@ class DashboardActivity : AppCompatActivity() {
         val w = web
         val healthy = w != null && phase == RendererPhase.CONNECTED
         if (healthy && !reload) bridge.updateKioskPreference(config.dashboardNativeKiosk)
+        if (nav == null && !reload && w == null && rendererCreateHomePath != null) {
+            // A plain foreground intent superseded preparation. Explicit reload/navigation instead
+            // keeps the normal announcement and retry-consent path below.
+            buildCompatibleAndLoad(config, rendererCreateHomePath!!)
+            return
+        }
         if (nav == null && !reload && healthy) return   // foreground-only: page is fine, nothing to do
         if (nav != null && !reload && healthy) {
             // Navigate on a healthy page: an instant bus re-navigate (same as idle-return), not a full
@@ -2090,14 +2150,59 @@ class DashboardActivity : AppCompatActivity() {
         pacer.loadStarted()
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
     private fun buildCompatibleAndLoad(config: Config, homePath: String) {
+        val createSequence = ++rendererCreateSequence
+        rendererCreateJob?.cancel()
+        rendererCreateJob = null
+        rendererCreateHomePath = null
         if (destroyed || !BuiltinDashboard.ownsActivity(activityOwner)) return
         if (compatibilityReadyUrl != config.haEffectiveUrl.trim().trimEnd('/')) return
         if (entityGate.holdsRenderer(config)) {
             entityGate.showWaitingForEntityBootstrap()
             return
         }
+        // Keep the ordinary non-served and released-hold routes synchronous. Large served lists are
+        // inspected and freshly prepared off main only after this independent create admission.
+        if (!config.dashboardEntityServerManaged || RendererEntityHold.released != null) {
+            createCompatibleAndLoad(config, homePath)
+            return
+        }
+        // Every actual create converges here, including cache/cold/crash routes that bypass rebuildFor.
+        // Capture without consuming navigation; only the final admitted load may take that request.
+        val filterEpoch = entityGate.filterPreparationEpoch
+        val generation = rendererGeneration
+        val compatibility = compatibilityOwner(config)
+        val homeOwner = homeDashboardOwner(config)
+        val target = config.dashboardEntityTargetKey
+        val navigate = BuiltinDashboard.navPath
+        val instance = config.dashboardEntityInstanceKey
+        val origin = config.dashboardEntityInstanceOrigin
+        fun current() = !destroyed && BuiltinDashboard.ownsActivity(activityOwner) &&
+            createSequence == rendererCreateSequence && generation == rendererGeneration &&
+            filterEpoch == entityGate.filterPreparationEpoch &&
+            compatibilityReadyUrl == compatibility.normalizedUrl &&
+            compatibility == compatibilityOwner(activityConfig) && homeOwner == homeDashboardOwner(activityConfig) &&
+            resolvedHomeDashboard(activityConfig) == homePath && BuiltinDashboard.navPath == navigate &&
+            target == activityConfig.dashboardEntityTargetKey &&
+            instance == activityConfig.dashboardEntityInstanceKey && origin == activityConfig.dashboardEntityInstanceOrigin &&
+            RendererEntityHold.released == null && !entityGate.holdsRenderer(activityConfig)
+        rendererCreateHomePath = homePath
+        rendererCreateJob = activityScope.launch {
+            val prepared = entityGate.prepareEntityFilterForCreate(config, instance, origin, ::current) ?: return@launch
+            if (!current()) return@launch
+            entityGate.configureEntityFilter(config, prepared)
+            if (entityGate.holdsRenderer(config)) {
+                entityGate.showWaitingForEntityBootstrap()
+                return@launch
+            }
+            if (!current()) return@launch
+            rendererCreateHomePath = null
+            createCompatibleAndLoad(config, homePath)
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createCompatibleAndLoad(config: Config, homePath: String) {
         // Admission succeeded: a surviving blocked-screen timer firing under the live dashboard would
         // tear it down to re-probe, so it dies here, and the back-off starts fresh next time.
         statusScreens.cancelAdmissionAutoRetry()
@@ -2224,16 +2329,23 @@ class DashboardActivity : AppCompatActivity() {
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                 Log.w(TAG, "renderer process gone (crash=${detail.didCrash()})")
                 val owned = rendererCurrent(generation, view)
-                // An OOM-killed renderer can leave a corrupted Chromium code-cache behind, which can
-                // crash the REBUILT renderer too — clear it (best-effort; the view is defunct and may
-                // throw) so the crash budget isn't burned on a persistent on-disk cause.
-                runCatching { view.clearCache(true) }
-                (view.parent as? android.view.ViewGroup)?.removeView(view)
-                view.destroy()
+                try {
+                    // Retiring registrations still calls the provider, so do it before destroy.
+                    if (owned) {
+                        rendererGate.invalidate()
+                        bridge.invalidateForCrash()
+                    }
+                } finally {
+                    // Clear a potentially corrupted Chromium cache before rebuilding (best-effort).
+                    runCatching { view.clearCache(true) }
+                    try {
+                        (view.parent as? android.view.ViewGroup)?.removeView(view)
+                    } finally {
+                        view.destroy()
+                    }
+                }
                 if (owned) {
                     pageMicrophoneOwner?.end()
-                    rendererGate.invalidate()
-                    bridge.invalidateForCrash()
                     detachLifecycleBar()
                     web = null
                     shownPage.forget()

@@ -691,11 +691,11 @@ class EntityCatalogStore internal constructor(
     ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else "{}" }
 
     /** Committed source and complete STATIC membership from one bounded database result row. */
-    internal fun evidenceJson(instance: String, path: String): String {
+    internal fun evidenceJson(instance: String, path: String, includeCustody: Boolean = false): String {
         val db = evidenceDatabase?.takeIf { it.isOpen }
             ?: return EntityCatalogEvidence.unavailable("database_unopened")
-        return db.rawQuery(EntityCatalogEvidence.SQL, EntityCatalogEvidence.selectionArgs(instance, path))
-            .use { cursor -> EntityCatalogEvidence.consume(cursor, instance, path) }
+        return db.rawQuery(EntityCatalogEvidence.sql(includeCustody), EntityCatalogEvidence.selectionArgs(instance, path, includeCustody))
+            .use { cursor -> EntityCatalogEvidence.consume(cursor, instance, path, includeCustody) }
     }
 
     fun entitiesJson(

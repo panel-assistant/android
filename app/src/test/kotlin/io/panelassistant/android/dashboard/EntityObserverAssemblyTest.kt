@@ -1,0 +1,174 @@
+package io.panelassistant.android.dashboard
+
+import io.panelassistant.android.testsupport.Node
+import java.io.File
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** Executes the packaged load module and generated app collector through the opt-in assembly. */
+class EntityObserverAssemblyTest {
+    private fun script(): String {
+        // Source-text reason: execute the real packaged loader through its production assembly builder.
+        val loadSource = File("src/main/assets/entity-observer-load.mjs").readText()
+        return EntityObserverAssembly.script("https://ha.example", setOf("https://ha.example"), loadSource, featureCostsEnabled = false)
+    }
+
+    private fun node(body: String) {
+        Node.assumeAvailable()
+        val (code, output) = Node.run(stdin = """
+            const assert=require('node:assert/strict'),vm=require('node:vm');
+            function fixture(){
+              const events=[],callbacks=[],projections=[],legacy=[],retired=[],intervals=new Map(),intervalHistory=[],listeners=new Map();
+              let interval=0,nativeClosed=0,config={title:'C'};
+              const value={state:'on'},states={'light.one':value,'light.two':{state:'off'}},getterError=Error('original getter');
+              Object.defineProperty(states,'sensor.throw',{enumerable:true,get(){throw getterError}});
+              const connection={sendMessagePromise(message){events.push('core');assert.equal(message.type,'lovelace/config');return Promise.resolve(config)}};
+              const root={hass:{states,connection}};
+              const host={location:{href:'https://ha.example/test/main',pathname:'/test/main'},
+                document:{querySelector(){return root}},URL,TextEncoder,performance:{now(){return 0}},
+                setInterval(fn,ms){const id=++interval;intervals.set(id,{fn,ms});intervalHistory.push({id,fn,ms});return id},
+                clearInterval(id){intervals.delete(id)},setTimeout,clearTimeout,queueMicrotask,
+                addEventListener(name,fn){listeners.set(name,fn)},removeEventListener(name,fn){if(listeners.get(name)===fn)listeners.delete(name)},
+                haPaneldV2:{postMessage(raw){legacy.push(raw)}},console};
+              function Socket(){};Socket.prototype.send=function(){};Socket.prototype.addEventListener=function(){};
+              Object.assign(Socket,{CONNECTING:0,OPEN:1,CLOSING:2,CLOSED:3});host.WebSocket=Socket;
+              host.window=host;host.top=host;host.__panelAssistantWebView=true;
+              const native={
+                async begin(input){events.push('begin');return {...input,handle:input.request,nonce:'native-'+input.request,life:'accepted-life',context:'lease'}},
+                async capture(input){events.push('capture');assert.equal(input.source.hash,'c'.repeat(64));return {handle:input.handle,accepted:true}},
+                async callback(input){callbacks.push(input);return {handle:input.handle,accepted:true}},
+                async sourceError(input){retired.push(input);return {handle:input.handle,accepted:true}},
+                close(){nativeClosed++}
+              };
+              host.__panelAssistantEntityObserverNative=native;
+              class Panel{
+                constructor(){this.hass=root.hass;this.urlPath='test';this.isConnected=true;this.lovelace={editMode:false}}
+                async _fetchConfig(force=false){const raw=await this.hass.connection.sendMessagePromise({type:'lovelace/config',url_path:this.urlPath,force});this._setLovelaceConfig(true,raw);return raw}
+                _setLovelaceConfig(_fresh,raw){events.push('publish');this.lovelace.rawConfig=raw}
+              }
+              const originalFetch=Panel.prototype._fetchConfig,originalPublish=Panel.prototype._setLovelaceConfig;
+              const codec=raw=>{events.push('codec');assert.equal(raw,config);return {version:'pa-lovelace-source-v1',hash:'c'.repeat(64)}};
+              const options={panelPrototype:Panel.prototype,codec,viewForLoad:()=> 'main',onProjection:value=>projections.push(value)};
+              return {host,native,root,states,value,getterError,Panel,panel:new Panel(),options,events,callbacks,projections,legacy,retired,
+                intervals,intervalHistory,listeners,originalFetch,originalPublish,config,context:vm.createContext(host),
+                flush(){intervalHistory.find(({ms})=>ms===2000).fn()},get nativeClosed(){return nativeClosed}};
+            }
+            const watchdog=setTimeout(()=>{console.error('assembly caller did not settle');process.exit(1)},5000);
+            (async()=>{
+              $body
+            })().then(()=>clearTimeout(watchdog),error=>{clearTimeout(watchdog);console.error(error);process.exitCode=1});
+        """.trimIndent())
+        assertEquals(output, 0, code)
+    }
+
+    @Test fun explicitStartRunsActualCollectorWithFreshSourceOwnershipAndUnchangedPageReads() {
+        val assembly = JSONObject.quote(script())
+        node("""
+            const f=fixture();vm.runInContext($assembly,f.context);
+            assert.equal(f.intervals.size,0);assert.deepEqual(f.events,[]);
+            assert.equal(f.Panel.prototype._fetchConfig,f.originalFetch);
+            const port=f.host.__panelAssistantStartEntityObserver(f.options);
+            assert.ok(port&&port.active);assert.ok(f.intervals.size>=2);
+            assert.equal(Object.hasOwn(f.host,'__panelAssistantNativeObserverPort'),false,'temporary port must be removed after setup');
+            assert.equal(await f.panel._fetchConfig(),f.config);
+            assert.deepEqual(f.events,['begin','core','codec','capture','publish']);
+            assert.equal(f.root.hass.states['light.one'],f.value);assert.equal(f.root.hass.states['light.one'],f.value);
+            assert.equal('sensor.absent' in f.root.hass.states,false);
+            assert.throws(()=>f.root.hass.states['sensor.throw'],error=>error===f.getterError,'original getter error identity survives');
+            f.flush();await port.settled();
+            assert.equal(f.callbacks.length,1);assert.equal(f.projections.length,1);
+            const callback=f.callbacks[0],raw=callback.raw,message=JSON.parse(raw),projection=f.projections[0];
+            assert.equal(callback.handle,'entity-load-1');assert.equal(message.type,'entityLearningAccesses');
+            assert.deepEqual(message.payload.accessed,{'light.one':2,'sensor.throw':1});assert.deepEqual(message.payload.missing,['sensor.absent']);
+            assert.ok(f.legacy.includes(raw),'the existing typed legacy callback remains unchanged');
+            assert.equal(projection.raw,raw);assert.equal(projection.owners.length,1);
+            assert.equal(projection.owners[0].owner.source.hash,'c'.repeat(64));
+            assert.equal(projection.owners[0].owner.dashboard,'test');assert.equal(projection.owners[0].owner.view,'main');
+            assert.equal(projection.audit_eligible,false);assert.equal(projection.complete,false);
+            f.listeners.get('pagehide')({});
+        """.trimIndent())
+    }
+
+    @Test fun preexistingLegacyCollectorOrTemporaryPortRefusesBeforeTouchingDependencies() {
+        val assembly = JSONObject.quote(script())
+        node("""
+            for(const key of ['__haPaneldEntityLearning','__panelAssistantNativeObserverPort']){
+              const f=fixture(),sentinel=key==='__haPaneldEntityLearning'?false:{};f.host[key]=sentinel;
+              vm.runInContext($assembly,f.context);
+              const options=new Proxy({}, {get(){throw Error('occupied observer must refuse before reading dependencies')}});
+              const start=f.host.__panelAssistantStartEntityObserver;
+              assert.equal(typeof start==='function'?start(options):null,null);
+              assert.equal(f.Panel.prototype._fetchConfig,f.originalFetch);assert.equal(f.Panel.prototype._setLovelaceConfig,f.originalPublish);
+              assert.equal(f.intervals.size,0);assert.deepEqual(f.events,[]);assert.equal(f.host[key],sentinel);
+              assert.equal(f.host.__panelAssistantEntityObserverNative,f.native);
+            }
+        """.trimIndent())
+    }
+
+    @Test fun missingDependenciesAndFaultyCodecCannotBreakTheOriginalConfigLoad() {
+        val assembly = JSONObject.quote(script())
+        node("""
+            for(const change of [()=>({}),options=>({...options,panelPrototype:{}}),options=>({...options,codec:null}),options=>({...options,viewForLoad:null})]){
+              const f=fixture();vm.runInContext($assembly,f.context);
+              assert.equal(f.host.__panelAssistantStartEntityObserver(change(f.options)),null);
+              assert.equal(f.Panel.prototype._fetchConfig,f.originalFetch);assert.equal(f.Panel.prototype._setLovelaceConfig,f.originalPublish);
+              assert.equal(f.intervals.size,0);assert.deepEqual(f.events,[]);
+              assert.equal(await f.panel._fetchConfig(),f.config);assert.deepEqual(f.events,['core','publish']);
+            }
+            const f=fixture();vm.runInContext($assembly,f.context);
+            const port=f.host.__panelAssistantStartEntityObserver({...f.options,codec(){throw Error('deliberately broken codec')}});
+            assert.ok(port&&port.active);
+            assert.equal(await f.panel._fetchConfig(),f.config,'observer failure releases the unchanged Core response');
+            assert.equal(port.active,false);assert.equal(f.panel.lovelace.rawConfig,f.config);
+            assert.equal(f.callbacks.length,0);assert.equal(f.Panel.prototype._fetchConfig,f.originalFetch);
+        """.trimIndent())
+    }
+
+    @Test fun repeatedStartAndPagehideKeepTheirCapturedLoadWithoutClosingTheNativePort() {
+        val assembly = JSONObject.quote(script())
+        node("""
+            const unopened=fixture();vm.runInContext($assembly,unopened.context);
+            const retainedStart=unopened.host.__panelAssistantStartEntityObserver;
+            unopened.listeners.get('pagehide')({});
+            assert.equal(unopened.host.__panelAssistantStartEntityObserver,undefined);
+            assert.equal(unopened.host.__panelAssistantEntityObserverNative,unopened.native);
+            assert.equal(retainedStart(unopened.options),null,'a saved starter cannot revive a document that ended before setup');
+            assert.equal(unopened.Panel.prototype._fetchConfig,unopened.originalFetch);
+            assert.equal(unopened.Panel.prototype._setLovelaceConfig,unopened.originalPublish);
+            assert.equal(unopened.intervals.size,0);assert.deepEqual(unopened.events,[]);assert.equal(unopened.nativeClosed,0);
+            const f=fixture();vm.runInContext($assembly,f.context);
+            const start=f.host.__panelAssistantStartEntityObserver,port=start(f.options);
+            assert.ok(port&&port.active);const installed=f.Panel.prototype._fetchConfig,timers=f.intervals.size;
+            assert.equal(start(f.options),null);assert.equal(port.active,true);
+            assert.equal(f.Panel.prototype._fetchConfig,installed);assert.equal(f.intervals.size,timers);
+            await f.panel._fetchConfig();const retained=f.root.hass.states;
+            retained['light.one'];f.listeners.get('pagehide')({});await port.settled();await Promise.resolve();
+            assert.equal(port.active,false);assert.equal(f.Panel.prototype._fetchConfig,f.originalFetch);
+            assert.equal(retained['light.two'],f.states['light.two']);
+            f.flush();await port.settled();
+            assert.equal(f.callbacks.length,0,'retired reads never acquire a later/current load');
+            assert.equal(f.nativeClosed,0,'native bootstrap owns native channel disposal');
+            assert.equal(start(f.options),null);
+        """.trimIndent())
+    }
+
+    @Test fun unmarkedSubframeMissingOrReplacedNativeDocumentsRemainInert() {
+        val assembly = JSONObject.quote(script())
+        node("""
+            for(const condition of ['unmarked','subframe','missing-native','replaced-native']){
+              const f=fixture();
+              if(condition==='unmarked')delete f.host.__panelAssistantWebView;
+              if(condition==='subframe')f.host.top={};
+              if(condition==='missing-native')delete f.host.__panelAssistantEntityObserverNative;
+              vm.runInContext($assembly,f.context);
+              if(condition==='replaced-native')f.host.__panelAssistantEntityObserverNative={...f.native};
+              const start=f.host.__panelAssistantStartEntityObserver;
+              assert.equal(typeof start==='function'?start(f.options):null,null);
+              assert.equal(f.Panel.prototype._fetchConfig,f.originalFetch);assert.equal(f.Panel.prototype._setLovelaceConfig,f.originalPublish);
+              assert.equal(f.intervals.size,0);assert.deepEqual(f.events,[]);
+              assert.equal(Object.hasOwn(f.host,'__panelAssistantNativeObserverPort'),false);
+            }
+        """.trimIndent())
+    }
+}

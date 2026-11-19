@@ -1,0 +1,182 @@
+package io.panelassistant.android
+
+import android.content.SharedPreferences
+import io.panelassistant.android.Config.Companion.CONFIG_LOCK
+import io.panelassistant.android.dashboard.EntityFilterProtocol
+import java.util.Collections
+
+internal const val SERVED_FILTER_AUTHORITY_KEY = "dashboard_entity_filter_authority"
+internal const val SERVED_FILTER_INSTANCE_KEY = "dashboard_entity_server_instance"
+internal const val SERVED_FILTER_ORIGIN_KEY = "dashboard_entity_server_origin"
+internal const val SERVED_FILTER_WANTED_IDS_KEY = "dashboard_entity_server_wanted_ids"
+
+internal enum class ServedEntityFilterStatus {
+    APPLIED,
+    NOT_COMMANDABLE,
+    INVALID_VALUE,
+    EXPIRED,
+    STALE_INSTANCE,
+    PERSIST_FAILED,
+}
+
+internal data class ServedEntityFilterResult(
+    val status: ServedEntityFilterStatus,
+    val changed: Boolean = false,
+    val streamChanged: Boolean = false,
+    val pending: Boolean = false,
+)
+
+/** Accepted server intent and the subscription currently selected for the renderer are distinct. */
+internal data class ServedEntityFilterState(
+    val instanceKey: String,
+    val wantedIds: List<String>,
+    val embodiedIds: List<String>,
+) {
+    val wantedHash: String get() = EntityFilterProtocol.hash(wantedIds)
+    val embodiedHash: String get() = EntityFilterProtocol.hash(embodiedIds)
+    val pending: Boolean get() = wantedIds != embodiedIds
+}
+
+/** Called inside the same Config transaction as a local mutation or a server-state read. */
+internal val Config.dashboardEntityServerManaged: Boolean
+    get() = prefs.getString(SERVED_FILTER_AUTHORITY_KEY, "") == "server" &&
+        dashboardEntityInstanceKey.isNotBlank() &&
+        prefs.getString(SERVED_FILTER_INSTANCE_KEY, "") == dashboardEntityInstanceKey &&
+        prefs.getString(SERVED_FILTER_ORIGIN_KEY, "") == dashboardEntityInstanceOrigin &&
+        dashboardEntityInstanceOrigin == canonicalHaOrigin(haUrl)
+
+internal fun Config.servedEntityFilterState(): ServedEntityFilterState? = synchronized(CONFIG_LOCK) {
+    if (!dashboardEntityServerManaged) return null
+    val wanted = runCatching {
+        EntityFilterProtocol.normalize(prefs.getString(SERVED_FILTER_WANTED_IDS_KEY, "").orEmpty().lineSequence().asIterable())
+    }.getOrNull() ?: return null
+    ServedEntityFilterState(
+        dashboardEntityInstanceKey,
+        Collections.unmodifiableList(wanted),
+        Collections.unmodifiableList(rawDashboardEntityFilterIds),
+    )
+}
+
+/** Unregistered storage operation. Its caller owns session admission and renderer reconciliation. */
+internal fun Config.commitServedEntityFilter(
+    expectedInstance: String,
+    entityIds: Collection<String>,
+    expectedHash: String,
+    defer: Boolean = false,
+    expectedOrigin: String? = null,
+    admit: () -> Boolean = { true },
+): ServedEntityFilterResult = synchronized(CONFIG_LOCK) {
+    if (!admit()) return ServedEntityFilterResult(ServedEntityFilterStatus.EXPIRED)
+    val wanted = runCatching { EntityFilterProtocol.normalize(entityIds) }.getOrNull()
+        ?: return ServedEntityFilterResult(ServedEntityFilterStatus.INVALID_VALUE)
+    if (EntityFilterProtocol.hash(wanted) != expectedHash) {
+        return ServedEntityFilterResult(ServedEntityFilterStatus.INVALID_VALUE)
+    }
+    if (!currentServedInstance(expectedInstance, expectedOrigin)) {
+        return ServedEntityFilterResult(ServedEntityFilterStatus.STALE_INSTANCE)
+    }
+    if (!dashboardEntityFilterEnabled || !dashboardEntityLearningEnabled) {
+        return ServedEntityFilterResult(ServedEntityFilterStatus.NOT_COMMANDABLE)
+    }
+    val current = dashboardEntityFilterIds
+    val old = servedEntityFilterState()
+    if (old?.wantedIds == wanted) {
+        return ServedEntityFilterResult(ServedEntityFilterStatus.APPLIED, pending = old.pending)
+    }
+    val currentSet = current.toHashSet()
+    val additions = wanted.any { it !in currentSet }
+    val pending = wanted != current && (defer || !additions)
+    val embodied = if (pending) current else wanted
+    if (!admit()) return ServedEntityFilterResult(ServedEntityFilterStatus.EXPIRED)
+    val changed = applyBatch { edit {
+        putString(SERVED_FILTER_AUTHORITY_KEY, "server")
+        putString(SERVED_FILTER_INSTANCE_KEY, expectedInstance)
+        putString(SERVED_FILTER_ORIGIN_KEY, dashboardEntityInstanceOrigin)
+        putString(SERVED_FILTER_WANTED_IDS_KEY, wanted.joinToString("\n"))
+        stageServedFilterSubscription(this, embodied)
+    } }
+    if (!changed) return ServedEntityFilterResult(ServedEntityFilterStatus.PERSIST_FAILED)
+    ServedEntityFilterResult(
+        ServedEntityFilterStatus.APPLIED,
+        changed = true,
+        streamChanged = current != embodied,
+        pending = pending,
+    )
+}
+
+/** Settle an already accepted pending set at the caller's next eligible renderer admission. */
+internal fun Config.commitPendingServedEntityFilter(
+    expectedInstance: String,
+    expectedHash: String,
+    expectedOrigin: String,
+    admit: () -> Boolean,
+): ServedEntityFilterResult = synchronized(CONFIG_LOCK) {
+    if (!admit()) return ServedEntityFilterResult(ServedEntityFilterStatus.EXPIRED)
+    if (!currentServedInstance(expectedInstance, expectedOrigin)) {
+        return ServedEntityFilterResult(ServedEntityFilterStatus.STALE_INSTANCE)
+    }
+    if (!dashboardEntityFilterEnabled || !dashboardEntityLearningEnabled) {
+        return ServedEntityFilterResult(ServedEntityFilterStatus.NOT_COMMANDABLE)
+    }
+    val state = servedEntityFilterState()
+        ?: return ServedEntityFilterResult(ServedEntityFilterStatus.NOT_COMMANDABLE)
+    if (state.wantedHash != expectedHash) {
+        return ServedEntityFilterResult(ServedEntityFilterStatus.EXPIRED)
+    }
+    if (!state.pending) return ServedEntityFilterResult(ServedEntityFilterStatus.APPLIED)
+    if (!admit()) return ServedEntityFilterResult(ServedEntityFilterStatus.EXPIRED)
+    if (!applyBatch { edit { stageServedFilterSubscription(this, state.wantedIds) } }) {
+        return ServedEntityFilterResult(ServedEntityFilterStatus.PERSIST_FAILED, pending = true)
+    }
+    ServedEntityFilterResult(ServedEntityFilterStatus.APPLIED, changed = true, streamChanged = true)
+}
+
+/** Release uses the last accepted set as the local analyzer's baseline, including deferred removals. */
+internal fun Config.releaseServedEntityFilter(
+    expectedInstance: String,
+    expectedOrigin: String? = null,
+    admit: () -> Boolean = { true },
+): ServedEntityFilterResult = synchronized(CONFIG_LOCK) {
+    if (!admit()) return ServedEntityFilterResult(ServedEntityFilterStatus.EXPIRED)
+    if (!currentServedInstance(expectedInstance, expectedOrigin)) {
+        return ServedEntityFilterResult(ServedEntityFilterStatus.STALE_INSTANCE)
+    }
+    if (!dashboardEntityServerManaged) return ServedEntityFilterResult(ServedEntityFilterStatus.APPLIED)
+    val state = servedEntityFilterState()
+        ?: return ServedEntityFilterResult(ServedEntityFilterStatus.INVALID_VALUE)
+    if (!admit()) return ServedEntityFilterResult(ServedEntityFilterStatus.EXPIRED)
+    if (!applyBatch { edit {
+        stageServedFilterSubscription(this, state.wantedIds)
+        clearServedEntityFilter(this)
+    } }) return ServedEntityFilterResult(ServedEntityFilterStatus.PERSIST_FAILED, pending = state.pending)
+    ServedEntityFilterResult(ServedEntityFilterStatus.APPLIED, changed = true, streamChanged = state.pending)
+}
+
+private fun Config.currentServedInstance(expected: String, expectedOrigin: String? = null): Boolean =
+    expected.isNotBlank() && expected == dashboardEntityInstanceKey &&
+        (expectedOrigin == null || expectedOrigin == dashboardEntityInstanceOrigin) &&
+        canonicalHaOrigin(haUrl) == dashboardEntityInstanceOrigin
+
+private fun Config.stageServedFilterSubscription(editor: SharedPreferences.Editor, ids: List<String>) {
+    editor.putString("dashboard_entity_filter_ids", ids.joinToString("\n"))
+        .putBoolean("dashboard_entity_filter_enabled", true)
+        .putString("dashboard_entity_filter_instance", dashboardEntityTargetKey)
+        .putBoolean("dashboard_entity_learning_applied", true)
+        .putString("dashboard_entity_applied_instance", dashboardEntityTargetKey)
+        .remove(Config.DASHBOARD_ENTITY_INITIAL_ACTIVATION_PENDING_KEY)
+}
+
+internal fun clearServedEntityFilter(editor: SharedPreferences.Editor) {
+    editor.remove(SERVED_FILTER_AUTHORITY_KEY)
+        .remove(SERVED_FILTER_INSTANCE_KEY)
+        .remove(SERVED_FILTER_ORIGIN_KEY)
+        .remove(SERVED_FILTER_WANTED_IDS_KEY)
+}
+
+internal val LOCAL_ENTITY_FILTER_WRITE_KEYS = setOf(
+    "dashboard_entity_filter_ids", "dashboard_entity_filter_enabled", "dashboard_entity_filter_instance",
+    "dashboard_entity_learning", "dashboard_entity_learning_applied", "dashboard_entity_applied_instance",
+    "dashboard_entity_overrides", "dashboard_entity_override_instance", "dashboard_entity_auto_static",
+    "dashboard_entity_auto_runtime", Config.DASHBOARD_ENTITY_INITIAL_ACTIVATION_PENDING_KEY,
+    SERVED_FILTER_AUTHORITY_KEY, SERVED_FILTER_INSTANCE_KEY, SERVED_FILTER_ORIGIN_KEY, SERVED_FILTER_WANTED_IDS_KEY,
+)

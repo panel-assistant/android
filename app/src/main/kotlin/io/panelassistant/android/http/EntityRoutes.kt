@@ -44,10 +44,13 @@ internal class EntityRoutes(
                 )
             }
             get("/dashboard/entities/evidence") {
-                if (!call.request.queryParameters.isEmpty()) {
+                val query = call.request.queryParameters
+                val custody = query.getAll("custody")
+                if (query.names().any { it != "custody" } ||
+                    (custody != null && (custody.size != 1 || custody.single() !in listOf("true", "false")))) {
                     return@get call.respondText("query arguments are not accepted\n", status = HttpStatusCode.BadRequest)
                 }
-                val response = withContext(Dispatchers.IO) { entityLearning.evidenceJson() }
+                val response = withContext(Dispatchers.IO) { entityLearning.evidenceJson(custody?.single() == "true") }
                 call.respondText(response, ContentType.Application.Json)
             }
             get("/dashboard/entities/sync") { call.respondText(entityLearning.statusJson(), ContentType.Application.Json) }

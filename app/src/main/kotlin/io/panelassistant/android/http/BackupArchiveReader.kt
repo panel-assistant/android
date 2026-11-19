@@ -76,11 +76,17 @@ internal class BackupArchiveReader(
         )
         val filterIds = readArchiveText(archive, filterRef, allowedEntries, "entity-filter-restore-")
         val overrides = readArchiveText(archive, overridesRef, allowedEntries, "entity-overrides-restore-")
-        return planEntityBackup(
-            org.json.JSONObject(metadata.toString())
-                .put("filter_ids", filterIds)
-                .put("overrides", overrides),
-        )
+        val decoded = org.json.JSONObject(metadata.toString())
+            .put("filter_ids", filterIds)
+            .put("overrides", overrides)
+        if (metadata.has("served_wanted_ids_entry")) {
+            val wantedRef = archiveTextRef(
+                metadata, "served_wanted_ids_entry", "served_wanted_ids_size",
+                ENTITY_SERVED_WANTED_BACKUP_ENTRY, MAX_ENTITY_BACKUP_TEXT_BYTES, allowEmpty = true,
+            )
+            decoded.put("served_wanted_ids", readArchiveText(archive, wantedRef, allowedEntries, "entity-served-restore-"))
+        }
+        return planEntityBackup(decoded)
     }
 
     /** Convert untrusted JSON to a completely validated and decoded plan before any config commit or app stop. */

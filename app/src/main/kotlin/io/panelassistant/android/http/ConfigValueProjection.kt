@@ -146,6 +146,13 @@ internal class ConfigValueProjection(
         put("$ENTITY_REVISION_PREFIX.applied_owner", state.appliedOwner)
         put("$ENTITY_REVISION_PREFIX.overrides", state.overrides)
         put("$ENTITY_REVISION_PREFIX.override_owner", state.overrideOwner)
+        if (state.servedAuthority.isNotEmpty() || state.servedInstance.isNotEmpty() ||
+            state.servedOrigin.isNotEmpty() || state.servedWantedIds.isNotEmpty()) {
+            put("$ENTITY_REVISION_PREFIX.served_authority", state.servedAuthority)
+            put("$ENTITY_REVISION_PREFIX.served_instance", state.servedInstance)
+            put("$ENTITY_REVISION_PREFIX.served_origin", state.servedOrigin)
+            put("$ENTITY_REVISION_PREFIX.served_wanted_ids", state.servedWantedIds)
+        }
     }
 
     fun concurrencyHash(values: Map<String, String> = currentValues()): String =

@@ -207,6 +207,9 @@ internal class PanelBackupBuilder(
     private fun textEntries(capture: Capture, wakeWordText: String?): List<Triple<String, String, Long>> = buildList {
         add(Triple(ENTITY_FILTER_BACKUP_ENTRY, capture.entity.filterIds, MAX_ENTITY_BACKUP_TEXT_BYTES))
         add(Triple(ENTITY_OVERRIDES_BACKUP_ENTRY, capture.entity.overrides, MAX_ENTITY_BACKUP_TEXT_BYTES))
+        if (capture.entity.servedAuthority.isNotEmpty()) {
+            add(Triple(ENTITY_SERVED_WANTED_BACKUP_ENTRY, capture.entity.servedWantedIds, MAX_ENTITY_BACKUP_TEXT_BYTES))
+        }
         capture.profileJson?.let { add(Triple(PROFILE_BACKUP_ENTRY, it, MAX_PROFILE_BACKUP_ENTRY_BYTES)) }
         capture.stateRows.takeIf { it.isNotEmpty() }?.let { rows ->
             add(Triple(STATE_BACKUP_ENTRY, ConfigVault.encode(ConfigVault.Export(rows, emptyMap())), MAX_STATE_BACKUP_BYTES))
@@ -319,6 +322,7 @@ internal class PanelBackupBuilder(
                 capture.entity,
                 entrySizes.getValue(ENTITY_FILTER_BACKUP_ENTRY),
                 entrySizes.getValue(ENTITY_OVERRIDES_BACKUP_ENTRY),
+                entrySizes[ENTITY_SERVED_WANTED_BACKUP_ENTRY],
             ),
         )
         entrySizes[PROFILE_BACKUP_ENTRY]?.let { profileBytes ->
@@ -352,6 +356,7 @@ private const val TAG = "ha-paneld/http"
 private val STAGING_PREFIXES = mapOf(
     ENTITY_FILTER_BACKUP_ENTRY to "entity-filter-backup-",
     ENTITY_OVERRIDES_BACKUP_ENTRY to "entity-overrides-backup-",
+    ENTITY_SERVED_WANTED_BACKUP_ENTRY to "entity-served-backup-",
     PROFILE_BACKUP_ENTRY to "profile-backup-",
     STATE_BACKUP_ENTRY to "app-state-backup-",
 )
