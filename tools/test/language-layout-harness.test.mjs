@@ -191,8 +191,8 @@ test('every CI browser job runs the Playwright image of the pinned playwright-co
   const { readFile } = await import('node:fs/promises');
   const { devDependencies, dependencies } = JSON.parse(await readFile(new URL('./package.json', import.meta.url), 'utf8'));
   const version = { ...dependencies, ...devDependencies }['playwright-core'];
-  // ui-layout.yml: the suite and layout jobs; ci.yml: the fixture browser tests.
-  for (const [file, count] of [['ui-layout.yml', 2], ['ci.yml', 1]]) {
+  // ui-layout.yml: the one job of suite shards and layout groups; ci.yml: the fixture browser tests.
+  for (const [file, count] of [['ui-layout.yml', 1], ['ci.yml', 1]]) {
     const workflow = await readFile(new URL(`../../.github/workflows/${file}`, import.meta.url), 'utf8');
     const images = [...workflow.matchAll(/\n\s+image: (\S+)/g)].map((match) => match[1]);
     assert.equal(images.length, count, `${file} names the image in each browser job`);
