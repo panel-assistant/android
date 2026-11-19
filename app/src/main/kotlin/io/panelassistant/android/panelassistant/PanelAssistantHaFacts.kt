@@ -7,6 +7,7 @@ import io.panelassistant.android.assist.AssistPipeline
 import io.panelassistant.android.assist.AssistPipelineCatalog
 import io.panelassistant.android.commitPanelAssistantHaFacts
 import io.panelassistant.android.haAuthSnapshot
+import io.panelassistant.android.isIpv4Literal
 import io.panelassistant.android.stableOwner
 import io.panelassistant.android.config.normalizedHaAreaName
 import io.panelassistant.android.http.HaAreaProtocol
@@ -42,14 +43,29 @@ internal data class PanelAssistantHaArea(
 }
 
 /**
+ * One panel of the roster Panel Assistant states: every panel with a session. This panel's own row is [self] and has
+ * no [name], because the panel names itself; another panel always has one.
+ */
+internal data class PanelAssistantPanel(
+    val id: String,
+    val name: String?,
+    /** IP literals, the address Panel Assistant reaches the panel at first. */
+    val addresses: List<String>,
+    val port: Int?,
+    val self: Boolean,
+)
+
+/**
  * The Home Assistant facts Panel Assistant tells this panel (protocol "Home Assistant facts from Panel Assistant"):
- * its device id, Area, site and pipeline list. Each is null when Panel Assistant has not stated it.
+ * its device id, Area, site, pipeline list and the roster of panels. Each is null when Panel Assistant has not
+ * stated it.
  */
 internal data class PanelAssistantHaFacts(
     val deviceId: String? = null,
     val area: PanelAssistantHaArea? = null,
     val site: HaSiteMetadata? = null,
     val pipelines: AssistPipelineCatalog? = null,
+    val panels: List<PanelAssistantPanel>? = null,
 )
 
 /** The `ha` object's wire form. Lenient: a malformed section is absent, never a protocol failure. */
@@ -58,10 +74,14 @@ internal object PanelAssistantHaFactsProtocol {
     const val AREA = "area"
     const val SITE = "site"
     const val PIPELINES = "pipelines"
-    val SECTIONS = listOf(DEVICE_ID, AREA, SITE, PIPELINES)
+    const val PANELS = "panels"
+    val SECTIONS = listOf(DEVICE_ID, AREA, SITE, PIPELINES, PANELS)
 
     private const val MAX_AREAS = 256
     private const val MAX_PIPELINES = 64
+    private const val MAX_PANELS = 64
+    private const val MAX_PANEL_ADDRESSES = 16
+    private const val MAX_ADDRESS = 45
     private const val MAX_STRING = 255
     private val ID = Regex("^[0-9A-Za-z_-]{1,64}$")
 
@@ -73,6 +93,7 @@ internal object PanelAssistantHaFactsProtocol {
         ha.optJSONObject(AREA)?.let(::area)?.let { out[AREA] = it }
         ha.optJSONObject(SITE)?.let(::site)?.let { out[SITE] = it }
         ha.optJSONObject(PIPELINES)?.let(::pipelines)?.let { out[PIPELINES] = it }
+        ha.optJSONArray(PANELS)?.let(::panels)?.let { out[PANELS] = it }
         return out
     }
 
@@ -105,6 +126,19 @@ internal object PanelAssistantHaFactsProtocol {
                     stored.opt("preferred_pipeline") as? String,
                 )
             },
+            panels = sections.optJSONArray(PANELS)?.let(::panels)?.let { rows ->
+                (0 until rows.length()).map { index ->
+                    val row = rows.getJSONObject(index)
+                    val addresses = row.getJSONArray("addresses")
+                    PanelAssistantPanel(
+                        id = row.getString("id"),
+                        name = row.opt("name") as? String,
+                        addresses = (0 until addresses.length()).map(addresses::getString),
+                        port = (row.opt("port") as? Int),
+                        self = row.getBoolean("self"),
+                    )
+                }
+            },
         )
     }
 
@@ -127,6 +161,32 @@ internal object PanelAssistantHaFactsProtocol {
         }
         return JSONObject().put("id", id).put("name", name).put("admin", admin).put("areas", areas)
     }
+
+    /** Well-formed rows only: another panel needs a name; an address is an IP literal, never a host name. */
+    private fun panels(rows: JSONArray): JSONArray {
+        val out = JSONArray()
+        for (index in 0 until minOf(rows.length(), MAX_PANELS)) {
+            val row = rows.optJSONObject(index) ?: continue
+            val id = (row.opt("id") as? String)?.takeIf(ID::matches) ?: continue
+            val self = row.opt("self") as? Boolean ?: continue
+            val name = text(row.opt("name"))
+            if (!self && name == null) continue
+            val port = (row.opt("port") as? Int)?.takeIf { it in 1..65535 }
+            val stated = row.optJSONArray("addresses") ?: continue
+            val addresses = JSONArray()
+            for (at in 0 until minOf(stated.length(), MAX_PANEL_ADDRESSES)) {
+                (stated.opt(at) as? String)?.takeIf { it.length <= MAX_ADDRESS && ipLiteral(it) }?.let(addresses::put)
+            }
+            out.put(
+                JSONObject().put("id", id).put("addresses", addresses).put("self", self)
+                    .apply { name?.let { put("name", it) }; port?.let { put("port", it) } },
+            )
+        }
+        return out
+    }
+
+    private fun ipLiteral(value: String): Boolean =
+        isIpv4Literal(value) || (':' in value && value.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' || it == ':' || it == '.' })
 
     private fun site(json: JSONObject): JSONObject? {
         val site = HaSiteMetadataProtocol.parse(json, 0L) ?: return null

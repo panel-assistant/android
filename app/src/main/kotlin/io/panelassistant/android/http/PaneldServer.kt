@@ -154,10 +154,10 @@ class PaneldServer internal constructor(
     // Reassert Repeater mode through the service-owned serialized Zigbee actuator. Admitted only when
     // the persisted router switch is explicitly ON; false means the runtime lane is unavailable.
     private val onZigbeeJoinRetry: () -> Boolean = { false },
-    // LAN ha-paneld peers discovered over mDNS — powers the header panel switcher. Injected by the service
-    // (captures the live MdnsAdvertiser field). Blocking browse; called only through [peersCache] off-thread.
+    // The panels Panel Assistant states — powers the header panel switcher. Injected by the service; reads the
+    // stored roster, called on Ktor IO threads.
     private val peers: () -> List<io.panelassistant.android.Peer> = { emptyList() },
-    // mDNS can fail independently of HTTP, leaving the panel absent from peer switchers.
+    // mDNS can fail independently of HTTP, leaving the panel absent from Panel Assistant's discovery.
     // Legacy text and typed metadata come from one observation so a liveness transition cannot pair
     // one warning with another warning's presentation envelope.
     private val mdnsWarningProjection: () -> Pair<String?, InstallPresentation?> = { null to null },

@@ -20,7 +20,7 @@ the check that a translation has not broken a page.
 - **Pages** (`language-layout/pages/`): Dashboard `/`, Configure, Setup, Profiles, Entities, Install, Logs and
   the API explorer. Each module mirrors the Kotlin page builder in `PaneldServer.kt` (shell, nav, body) and
   answers the page's `api/v1/*` requests with neutral fixture data that puts it in its richest translated
-  state. The mDNS switcher is part of the direct-view shell of every page.
+  state. The panel switcher is part of the direct-view shell of every page.
 - **Views**: the panel's own screen at 480×480, 520×480 and 480×800; the Panel Assistant sidebar, with the
   page embedded (`data-embedded`) in an iframe beside Home Assistant's chrome, on desktop (1440×900, 256 px
   menu, 56 px toolbar), phone (390×844, full width) and tablet (820×1180, 56 px rail); and direct `:8888` on
