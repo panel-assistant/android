@@ -34,7 +34,8 @@ internal interface PanelAssistantManagement {
     suspend fun managedProfileRequest(op: String, args: JSONObject, admit: () -> Boolean): PanelAssistantManageReply? = null
 
     /**
-     * Store the Home Assistant facts a push on session [session] states (`ha_area.refresh`, `ha_facts.update`);
+     * Store the Home Assistant facts a push on session [session] states (`ha_area.refresh`, `ha_facts.update`,
+     * `presence.update`);
      * [admit] is asked inside the commit. Returns the sections stored, empty when refused.
      */
     fun storeHaFacts(op: String, args: JSONObject, session: String, admit: () -> Boolean): Set<String> = emptySet()
@@ -355,7 +356,8 @@ internal class PanelAssistantManagementRequests(
                 }
             }
             // Facts belong to the session that states them: a push from an ended or replaced session stores nothing.
-            PanelAssistantTransportProtocol.MANAGE_HA_AREA_REFRESH, PanelAssistantTransportProtocol.MANAGE_HA_FACTS_UPDATE -> {
+            PanelAssistantTransportProtocol.MANAGE_HA_AREA_REFRESH, PanelAssistantTransportProtocol.MANAGE_HA_FACTS_UPDATE,
+            PanelAssistantTransportProtocol.MANAGE_PRESENCE_UPDATE -> {
                 val admit = { !closed && monotonicMillis() - receivedAt <= deadline }
                 val stored = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     management.storeHaFacts(event.op, event.args ?: JSONObject(), session.token, admit)

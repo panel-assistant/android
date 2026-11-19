@@ -1,6 +1,8 @@
 package io.panelassistant.android.sensors
 
 import io.panelassistant.android.HaAuthSnapshot
+import io.panelassistant.android.panelassistant.PanelAssistantHaReads
+import io.panelassistant.android.panelassistant.PanelAssistantReadException
 import io.panelassistant.android.stableOwner
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -29,7 +31,7 @@ class HaAmbientLuxSubscriberTest {
 
         assertTrue(result is HaAmbientSourceValidation.Ready)
         assertEquals(1, transport.stateCount)
-        assertEquals(0, transport.statesCount)
+        assertEquals(0, transport.reads.count)
         assertEquals(0, transport.subscribeCount)
         assertTrue(samples.isEmpty())
         assertEquals(HaAmbientSourcePhase.DISABLED, subscriber.latestStatus().phase)
@@ -79,84 +81,65 @@ class HaAmbientLuxSubscriberTest {
         subscriber.close()
     }
 
-    @Test fun `history bootstrap retries authentication once and retains the stable owner`() = runTest {
+    @Test fun `the seed is one Panel Assistant read of the sensor, kept for the signed-in account`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val transport = FakeTransport(FakeConnection()).apply { rejectHistoryCall = 3 }
-        val forces = mutableListOf<Boolean>()
-        val auth = HaApiSessionProvider { force ->
-            forces += force
-            HaApiSession("https://ha.example", "token-${forces.size}", owner = OWNER)
+        val transport = FakeTransport(FakeConnection())
+        val minute = 29_700_000L
+        transport.reads.luxHistory = { entityId ->
+            JSONObject().put("entity_id", entityId).put("start", (minute - 10) * 60_000L).put("end", (minute + 10) * 60_000L)
+                .put("minutes", JSONArray()
+                    .put(JSONArray(listOf(minute, 600_000.0, 60_000, 5.0, 15.0, 12.0, 3, 120_000.0)))
+                    .put(JSONArray(listOf(minute + 2, 45_000.0, 30_000, 1.5, 1.5, 1.5, 1, 27_000.0))))
         }
-        val subscriber = HaAmbientLuxSubscriber(
-            scope = this,
-            auth = auth,
-            transport = transport,
-            streamOwner = owner(dispatcher, auth, transport),
-            onSample = {},
-            onStatus = {},
-            onCandidates = {},
-            workerDispatcher = dispatcher,
-            epochMillis = { java.time.Instant.parse("2026-07-19T10:02:30Z").toEpochMilli() },
-        )
+        val subscriber = subscriber(dispatcher, transport, mutableListOf(), mutableListOf())
 
         val seed = subscriber.loadHistory(ENTITY)
 
-        assertEquals(listOf(false, true), forces)
-        assertEquals(17, transport.historyCount)
-        val chunkMs = 12L * 60L * 60L * 1_000L
-        val end = java.time.Instant.parse("2026-07-19T10:02:00Z").toEpochMilli()
-        val start = end - 7L * 24L * 60L * 60L * 1_000L
-        val expectedRanges = (0 until 14).map { index ->
-            start + index * chunkMs to start + (index + 1) * chunkMs
-        }
-        assertEquals(expectedRanges, transport.historyRanges.takeLast(14))
+        assertEquals(listOf(PanelAssistantHaReads.LUX_HISTORY), transport.reads.kinds)
+        assertEquals(ENTITY, transport.reads.args.single().getString("entity_id"))
         assertEquals(OWNER, seed.authOwner)
+        assertEquals("https://ha.example", seed.baseUrl)
         assertEquals(ENTITY, seed.entityId)
-        assertEquals(7L * 24L * 60L, seed.minutes.size.toLong())
+        assertEquals(
+            listOf(
+                HaAmbientHistoryMinute(minute, 600_000.0, 60_000L, 5.0, 15.0, 12.0, 3L, 120_000.0, 60_000L),
+                // A minute with no reading in Panel Assistant's rows stays absent, as an unavailable gap did.
+                HaAmbientHistoryMinute(minute + 2, 45_000.0, 30_000L, 1.5, 1.5, 1.5, 1L, 27_000.0, 30_000L),
+            ),
+            seed.minutes,
+        )
         subscriber.close()
     }
 
-    @Test fun `history chunks are contiguous and preserve an unavailable boundary gap`() = runTest {
+    @Test fun `seed rows that are malformed or outside the answer's window are left out`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val transport = FakeTransport(FakeConnection())
-        val now = java.time.Instant.parse("2026-07-19T10:02:30Z").toEpochMilli()
-        val end = now / 60_000L * 60_000L
-        val start = end - 7L * 24L * 60L * 60L * 1_000L
-        val chunkMs = 12L * 60L * 60L * 1_000L
-        val unavailableMinute = (start + chunkMs) / 60_000L
-        transport.historyResponse = { entityId, chunkStart, _ ->
-            val series = JSONArray()
-            if (chunkStart == start + chunkMs) {
-                series.put(historyState(entityId, "unavailable", chunkStart))
-                series.put(historyState(entityId, "20", chunkStart + 60_000L))
-            } else {
-                series.put(historyState(entityId, "10", chunkStart))
-            }
-            JSONArray().put(series)
+        val minute = 29_700_000L
+        transport.reads.luxHistory = { entityId ->
+            JSONObject().put("entity_id", entityId).put("start", minute * 60_000L).put("end", (minute + 5) * 60_000L)
+                .put("minutes", JSONArray()
+                    .put(JSONArray(listOf(minute - 1, 1.0, 1_000, 1.0, 1.0, 1.0, 1, 1.0)))
+                    .put(JSONArray(listOf(minute, 1.0, 1_000, 1.0, 1.0, 1.0, 1, 1.0)))
+                    .put(JSONArray(listOf(minute + 1, "x", 1_000, 1.0, 1.0, 1.0, 1, 1.0)))
+                    .put(JSONArray(listOf(minute + 2, -1.0, 1_000, 1.0, 1.0, 1.0, 1, 1.0)))
+                    .put(JSONArray(listOf(minute + 3, 1.0, 0, 1.0, 1.0, 1.0, 1, 1.0)))
+                    .put(JSONArray(listOf(minute + 5, 1.0, 1_000, 1.0, 1.0, 1.0, 1, 1.0))))
         }
-        val subscriber = HaAmbientLuxSubscriber(
-            scope = this,
-            auth = HaApiSessionProvider { HaApiSession("https://ha.example", "token", owner = OWNER) },
-            transport = transport,
-            streamOwner = owner(
-                dispatcher,
-                HaApiSessionProvider { HaApiSession("https://ha.example", "token", owner = OWNER) },
-                transport,
-            ),
-            onSample = {},
-            onStatus = {},
-            onCandidates = {},
-            workerDispatcher = dispatcher,
-            epochMillis = { now },
-        )
+        val subscriber = subscriber(dispatcher, transport, mutableListOf(), mutableListOf())
 
-        val seed = subscriber.loadHistory(ENTITY)
+        assertEquals(listOf(minute), subscriber.loadHistory(ENTITY).minutes.map { it.minute })
+        subscriber.close()
+    }
 
-        assertEquals(14, transport.historyCount)
-        assertEquals(7L * 24L * 60L - 1L, seed.minutes.size.toLong())
-        assertEquals(seed.minutes.size, seed.minutes.map { it.minute }.distinct().size)
-        assertTrue(seed.minutes.zipWithNext().all { (left, right) -> left.minute < right.minute })
-        assertTrue(seed.minutes.none { it.minute == unavailableMinute })
+    @Test fun `a refused seed read reaches the caller and no seed is made`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val transport = FakeTransport(FakeConnection())
+        transport.reads.failure = PanelAssistantHaReads.CODE_HISTORY_TRANSPORT
+        val subscriber = subscriber(dispatcher, transport, mutableListOf(), mutableListOf())
+
+        val error = runCatching { subscriber.loadHistory(ENTITY) }.exceptionOrNull()
+
+        assertEquals(PanelAssistantHaReads.CODE_HISTORY_TRANSPORT, (error as PanelAssistantReadException).code)
         subscriber.close()
     }
 
@@ -190,6 +173,7 @@ class HaAmbientLuxSubscriberTest {
         val transport = FakeTransport(FakeConnection())
         var now = 1_000_000L
         val subscriber = HaAmbientLuxSubscriber(
+            reads = transport.reads,
             scope = this,
             auth = HaApiSessionProvider { HaApiSession("https://ha.example", "token") },
             transport = transport,
@@ -205,16 +189,16 @@ class HaAmbientLuxSubscriberTest {
             epochMillis = { now },
         )
 
-        assertEquals(0, transport.statesCount)
+        assertEquals(0, transport.reads.count)
         repeat(20) { launch { subscriber.freshCandidates() } }
         runCurrent()
-        assertEquals(1, transport.statesCount)
+        assertEquals(listOf(PanelAssistantHaReads.LUX_SOURCES), transport.reads.kinds)
         now += 4_999L // just inside the 5 s fresh window
         subscriber.freshCandidates()
-        assertEquals(1, transport.statesCount)
+        assertEquals(1, transport.reads.count)
         now += 1
         subscriber.freshCandidates()
-        assertEquals(2, transport.statesCount)
+        assertEquals(2, transport.reads.count)
         subscriber.close()
     }
 
@@ -239,6 +223,7 @@ class HaAmbientLuxSubscriberTest {
             onSample = {},
             workerDispatcher = dispatcher,
             epochMillis = { now },
+            reads = transport.reads,
         )
         val api = io.panelassistant.android.http.ServiceAutoBrightnessHttpApi(
             config = { error("unused") },
@@ -442,6 +427,7 @@ class HaAmbientLuxSubscriberTest {
             onStatus = statuses::add,
             onCandidates = {},
             workerDispatcher = dispatcher,
+            reads = transport.reads,
         )
     }
 
@@ -482,14 +468,11 @@ class HaAmbientLuxSubscriberTest {
         private val connections = ArrayDeque(connections.toList())
         var rejectSubscriptions = 0
         var subscribeCount = 0
-        var statesCount = 0
         var stateCount = 0
         var rejectStates = 0
-        var rejectHistoryCall = -1
-        var historyCount = 0
-        val historyRanges = mutableListOf<Pair<Long, Long>>()
-        var historyResponse: ((String, Long, Long) -> JSONArray)? = null
-        /** When set, both the full states read and the exact read answer with this one entity. */
+        /** Panel Assistant's reads; its light-sensor list follows [liveState] as Home Assistant's state machine would. */
+        val reads = FakeReads { liveState }
+        /** When set, both Panel Assistant's light-sensor list and the exact read answer with this one entity. */
         var liveState: JSONObject? = null
         var stateResult: CompletableDeferred<JSONObject?> =
             CompletableDeferred(state("1", "2026-07-17T09:00:00Z"))
@@ -506,23 +489,35 @@ class HaAmbientLuxSubscriberTest {
             liveState?.let { return it }
             return stateResult.await()
         }
-        override suspend fun states(baseUrl: String, accessToken: String): JSONArray =
-            JSONArray().also { statesCount++; liveState?.let(it::put) }
         override suspend fun config(baseUrl: String, accessToken: String): JSONObject = JSONObject()
-        override suspend fun history(
-            baseUrl: String,
-            accessToken: String,
-            entityId: String,
-            startEpochMs: Long,
-            endEpochMs: Long,
-        ): JSONArray {
-            historyCount++
-            if (historyCount == rejectHistoryCall) throw HaAuthenticationException("rejected")
-            historyRanges += startEpochMs to endEpochMs
-            historyResponse?.let { return it(entityId, startEpochMs, endEpochMs) }
-            return JSONArray().put(JSONArray().put(
-                historyState(entityId, "10", startEpochMs),
-            ))
+    }
+
+    /** `panel_assistant/ha_read` as Panel Assistant answers it (protocol section 28.5). */
+    private class FakeReads(private val live: () -> JSONObject?) : PanelAssistantHaReads {
+        val kinds = mutableListOf<String>()
+        val args = mutableListOf<JSONObject>()
+        val count: Int get() = kinds.size
+        var failure: String? = null
+        var luxHistory: (String) -> JSONObject = { entityId ->
+            JSONObject().put("entity_id", entityId).put("start", 0L).put("end", Long.MAX_VALUE).put("minutes", JSONArray())
+        }
+
+        override suspend fun read(kind: String, args: JSONObject, timeoutMs: Long): JSONObject {
+            kinds += kind
+            this.args += args
+            failure?.let { throw PanelAssistantReadException(it) }
+            return when (kind) {
+                PanelAssistantHaReads.LUX_HISTORY -> luxHistory(args.getString("entity_id"))
+                PanelAssistantHaReads.LUX_SOURCES -> JSONObject().put("sources", JSONArray().apply {
+                    live()?.let { state ->
+                        val lux = state.getString("state").toDoubleOrNull()
+                        put(JSONObject().put("entity_id", state.getString("entity_id")).put("name", "Room")
+                            .put("unit", "lx").put("lux", lux ?: JSONObject.NULL).put("available", lux != null)
+                            .put("last_updated", 0L))
+                    }
+                })
+                else -> throw PanelAssistantReadException("invalid_value")
+            }
         }
     }
 
@@ -530,10 +525,6 @@ class HaAmbientLuxSubscriberTest {
         const val ENTITY = "sensor.room_illuminance"
         val OWNER_SNAPSHOT = HaAuthSnapshot("https://ha.example", "access-1", "refresh-1", 1234, "client-1")
         val OWNER = OWNER_SNAPSHOT.stableOwner()
-        fun historyState(entityId: String, value: String, atEpochMs: Long) = JSONObject()
-            .put("entity_id", entityId)
-            .put("state", value)
-            .put("last_changed", java.time.Instant.ofEpochMilli(atEpochMs).toString())
         fun state(
             value: String,
             updated: String,

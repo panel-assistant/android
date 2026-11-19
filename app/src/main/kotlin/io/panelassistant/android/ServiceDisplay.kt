@@ -227,6 +227,7 @@ internal class ServiceDisplay(
             onStatus = { status ->
                 autoBright.setHaSourceAvailable(status.phase == HaAmbientSourcePhase.LIVE)
             },
+            reads = haLinks().panelAssistantRequests,
         )
         screen.onWakeCompleted = {
             scope.launch(Dispatchers.Default) { autoBright.reapplyLatest() }
@@ -308,10 +309,11 @@ internal class ServiceDisplay(
             },
             sourceManagerFactory = { offerAggregate ->
                 HaPresenceSourceManager(
-                    scope = scope,
                     config = config(),
                     streamOwner = haLinks().haExactEntityStream,
                     offerAggregate = offerAggregate,
+                    reads = haLinks().panelAssistantRequests,
+                    onRequestChanged = { haLinks().panelAssistantRequests.restate() },
                 ).also { presenceSourceManager = it }
             },
         )

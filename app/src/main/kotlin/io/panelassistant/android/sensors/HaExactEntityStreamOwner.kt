@@ -118,8 +118,6 @@ internal sealed interface HaExactSocketMessage {
      * and the owner falls back to its own clock at the moment of matching.
      */
     data class Pong(val id: Int, val receivedAtMs: Long = -1L) : HaExactSocketMessage
-    data object RegistryChanged : HaExactSocketMessage
-    data class RegistryEvent(val event: JSONObject) : HaExactSocketMessage
 
     data object Other : HaExactSocketMessage
 }
@@ -136,43 +134,18 @@ internal sealed interface HaExactSocketMessage {
  */
 internal data class HaSubscriptionIds(
     val entityBatchIds: List<Int>,
-    val registryIds: Set<Int>,
     val pingIdOffset: Int,
 ) {
-    val allSubscriptionIds: Set<Int> get() = entityBatchIds.toSet() + registryIds
+    val allSubscriptionIds: Set<Int> get() = entityBatchIds.toSet()
 }
 
-internal fun haSubscriptionIds(
-    entityBatchCount: Int,
-    watchRegistry: Boolean,
-    registryEventCount: Int,
-): HaSubscriptionIds {
-    require(entityBatchCount >= 0 && registryEventCount >= 0)
+internal fun haSubscriptionIds(entityBatchCount: Int): HaSubscriptionIds {
+    require(entityBatchCount >= 0)
     val entityIds = (0 until entityBatchCount).map { HA_FIRST_SUBSCRIPTION_ID + it }
-    val registryIds = if (!watchRegistry) emptySet() else
-        (0 until registryEventCount).map { entityBatchCount + it + 1 }.toSet()
-    return HaSubscriptionIds(
-        entityBatchIds = entityIds,
-        registryIds = registryIds,
-        pingIdOffset = entityBatchCount + registryIds.size,
-    )
+    return HaSubscriptionIds(entityBatchIds = entityIds, pingIdOffset = entityBatchCount)
 }
 
 private const val HA_FIRST_SUBSCRIPTION_ID = 1
-
-/** Where an inbound `event` frame belongs, decided from its subscription id alone. */
-internal sealed interface HaEventRoute {
-    data object Registry : HaEventRoute
-    data object Entities : HaEventRoute
-}
-
-internal fun haEventRoute(
-    id: Int,
-    registryIds: Set<Int>,
-): HaEventRoute = when {
-    id in registryIds -> HaEventRoute.Registry
-    else -> HaEventRoute.Entities
-}
 
 /** What a failed `result` frame means for the shared stream. */
 internal sealed interface HaResultOutcome {
@@ -181,7 +154,7 @@ internal sealed interface HaResultOutcome {
     data class Fatal(val message: String) : HaResultOutcome
 }
 
-/** Classify an entity or registry subscription result. */
+/** Classify an entity subscription result. */
 internal fun haResultOutcome(
     json: JSONObject,
     maxErrorChars: Int,
@@ -204,12 +177,6 @@ internal interface HaExactEntityConnection {
 
 internal interface HaExactEntityStreamTransport {
     suspend fun subscribe(baseUrl: String, accessToken: String, entityIds: Set<String>): HaExactEntityConnection
-    suspend fun subscribe(
-        baseUrl: String,
-        accessToken: String,
-        entityIds: Set<String>,
-        watchRegistry: Boolean,
-    ): HaExactEntityConnection = subscribe(baseUrl, accessToken, entityIds)
     suspend fun state(baseUrl: String, accessToken: String, entityId: String): JSONObject?
 }
 
@@ -293,7 +260,6 @@ internal class HaExactEntityStreamOwner(
     private data class Request(
         val ambient: String?,
         val presence: Set<String>,
-        val watchRegistry: Boolean = false,
         val haLink: HaAuthOwner? = null,
         val routeEpoch: Long = 0L,
     ) {
@@ -301,7 +267,7 @@ internal class HaExactEntityStreamOwner(
             ambient?.let(::add)
             addAll(presence)
         }
-        val active: Boolean get() = union.isNotEmpty() || watchRegistry
+        val active: Boolean get() = union.isNotEmpty()
     }
 
     private sealed interface PendingCallback {
@@ -333,11 +299,6 @@ internal class HaExactEntityStreamOwner(
             val snapshot: HaPresenceFeedSnapshot,
         ) : PendingCallback
 
-        data class RegistryChanged(
-            val run: Long,
-            val target: () -> Unit,
-        ) : PendingCallback
-
     }
 
     private val generation = AtomicLong()
@@ -348,8 +309,6 @@ internal class HaExactEntityStreamOwner(
     @Volatile private var stopped = false
     @Volatile private var ambientObserver: HaExactEntityStreamObserver? = null
     @Volatile private var presenceObserver: HaPresenceFeedObserver? = null
-    @Volatile private var registryChangeObserver: (() -> Unit)? = null
-    private var registryEventRelevant: (JSONObject) -> Boolean = { true }
     @Volatile private var networkPathObserver: HaNetworkPathObserver? = null
 
     /** The layer-3 echo probe, when one is bound. Nothing in the stream depends on it existing. */
@@ -394,21 +353,6 @@ internal class HaExactEntityStreamOwner(
         synchronized(lock) {
             if (presenceObserver === expected) presenceObserver = null
         }
-    }
-
-    fun bindRegistryChanges(isRelevant: (JSONObject) -> Boolean = { true }, next: () -> Unit) {
-        synchronized(lock) {
-            check(!stopped) { "exact entity stream owner is closed" }
-            check(registryChangeObserver == null || registryChangeObserver === next) {
-                "registry-change observer is already bound"
-            }
-            registryChangeObserver = next
-            registryEventRelevant = isRelevant
-        }
-    }
-
-    fun unbindRegistryChanges() {
-        synchronized(lock) { registryChangeObserver = null }
     }
 
     /**
@@ -470,23 +414,10 @@ internal class HaExactEntityStreamOwner(
         replaceRequest { it.copy(presence = normalized) }
     }
 
-    /** Keeps the shared HA socket alive for registry events even when no entity source is selected. */
-    fun replacePresenceRegistryWatch(enabled: Boolean) {
-        replaceRequest { it.copy(watchRegistry = enabled) }
-    }
-
-    fun replacePresenceDemand(nextEntityIds: Set<String>, watchRegistry: Boolean) {
-        val normalized = nextEntityIds.mapTo(sortedSetOf()) {
-            it.trim().lowercase(Locale.ROOT).also(::validateEntityId)
-        }
-        val same = synchronized(lock) {
-            !stopped && request.presence == normalized && request.watchRegistry == watchRegistry
-        }
-        if (same) {
-            replacePresenceSources(normalized)
-            return
-        }
-        replaceRequest { it.copy(presence = normalized, watchRegistry = watchRegistry) }
+    /** The presence manager's demand; a no-op once the owner is closed. */
+    fun replacePresenceDemand(nextEntityIds: Set<String>) {
+        if (synchronized(lock) { stopped }) return
+        replacePresenceSources(nextEntityIds)
     }
 
     private fun replaceRequest(transform: (Request) -> Request) {
@@ -554,7 +485,6 @@ internal class HaExactEntityStreamOwner(
             }
             ambientObserver = null
             presenceObserver = null
-            registryChangeObserver = null
             if (!drainingCallbacks && callbackQueue.isNotEmpty()) {
                 drainingCallbacks = true
                 drain = true
@@ -600,7 +530,6 @@ internal class HaExactEntityStreamOwner(
         var authRefreshAttempted = false
         var protocolFailures = 0
         var acceptedOwner: HaAuthOwner? = null
-        var registryConnectedOnce = false
         try {
         while (scope.isActive && current(run, expected)) {
             var connection: HaExactEntityConnection? = null
@@ -622,14 +551,9 @@ internal class HaExactEntityStreamOwner(
                             session.baseUrl,
                             checkNotNull(session.accessToken),
                             expected.union,
-                            expected.watchRegistry,
                         )
                     }
                 }
-                // A registry-only connection can be the first usable credential after discovery
-                // failed. Revalidate through the same ingress as a later reconnect.
-                if (expected.watchRegistry && (registryConnectedOnce || expected.presence.isEmpty())) publishRegistryChanged(run)
-                registryConnectedOnce = expected.watchRegistry
                 publishTransportStatus(run, expected, HaExactEntityStreamPhase.SYNCHRONIZING, attempt = attempt)
                 runConnected(run, expected, session, connection) {
                     attempt = 0
@@ -755,10 +679,6 @@ internal class HaExactEntityStreamOwner(
                 select<Unit> {
                     initial.onAwait { hydration = it }
                     messages.onReceive { message ->
-                        if (message == HaExactSocketMessage.RegistryChanged || message is HaExactSocketMessage.RegistryEvent) {
-                            publishRegistryChanged(run, (message as? HaExactSocketMessage.RegistryEvent)?.event)
-                            return@onReceive
-                        }
                         if (message is HaExactSocketMessage.State || message is HaExactSocketMessage.Missing) {
                             val entityId = when (message) {
                                 is HaExactSocketMessage.State -> message.entityId
@@ -955,26 +875,8 @@ internal class HaExactEntityStreamOwner(
                 publishPresence = publishPresence,
                 recordActivity = recordActivity,
             )
-            HaExactSocketMessage.RegistryChanged -> publishRegistryChanged(run)
-            is HaExactSocketMessage.RegistryEvent -> publishRegistryChanged(run, message.event)
             else -> Unit
         }
-    }
-
-    private fun publishRegistryChanged(run: Long, event: JSONObject? = null) {
-        var drain = false
-        synchronized(lock) {
-            if (stopped || generation.get() != run || !request.watchRegistry) return
-            val target = registryChangeObserver ?: return
-            if (event != null && !registryEventRelevant(event)) return
-            callbackQueue.removeAll { it is PendingCallback.RegistryChanged && it.run == run && it.target === target }
-            callbackQueue.addLast(PendingCallback.RegistryChanged(run, target))
-            if (!drainingCallbacks) {
-                drainingCallbacks = true
-                drain = true
-            }
-        }
-        if (drain) drainCallbacks()
     }
 
     private suspend fun resolveSession(force: Boolean): HaApiSession = withContext(workerDispatcher) {
@@ -1195,9 +1097,6 @@ internal class HaExactEntityStreamOwner(
                             is PendingCallback.Presence -> candidate.takeIf {
                                 !stopped && generation.get() == it.run && presenceObserver === it.target
                             }
-                            is PendingCallback.RegistryChanged -> candidate.takeIf {
-                                !stopped && generation.get() == it.run && registryChangeObserver === it.target
-                            }
                         }
                     }
                     if (accepted == null) drainingCallbacks = false
@@ -1209,7 +1108,6 @@ internal class HaExactEntityStreamOwner(
                     is PendingCallback.AmbientStatus -> safeCallback { next.target.onStatus(next.status) }
                     is PendingCallback.AmbientUpdate -> safeCallback { next.target.onUpdate(next.update) }
                     is PendingCallback.Presence -> safeCallback { next.target.onSnapshot(next.snapshot) }
-                    is PendingCallback.RegistryChanged -> safeCallback(next.target)
                 }
             }
         } catch (error: Error) {
@@ -1292,15 +1190,8 @@ internal class KtorHaExactEntityStreamTransport(
         baseUrl: String,
         accessToken: String,
         entityIds: Set<String>,
-    ): HaExactEntityConnection = subscribe(baseUrl, accessToken, entityIds, watchRegistry = false)
-
-    override suspend fun subscribe(
-        baseUrl: String,
-        accessToken: String,
-        entityIds: Set<String>,
-        watchRegistry: Boolean,
     ): HaExactEntityConnection = withContext(Dispatchers.IO) {
-        require(entityIds.isNotEmpty() || watchRegistry)
+        require(entityIds.isNotEmpty())
         val policy = socketFamilyPolicy()
         val client = HaWebSocketClients.client(
             preferIpv4 = policy.initialPreferIpv4,
@@ -1315,7 +1206,7 @@ internal class KtorHaExactEntityStreamTransport(
             socket = active
             authenticate(active, accessToken)
             val batches = presenceSubscriptionBatches(entityIds)
-            val ids = haSubscriptionIds(batches.size, watchRegistry, REGISTRY_EVENTS.size)
+            val ids = haSubscriptionIds(batches.size)
             batches.forEachIndexed { index, batch ->
                 active.send(Frame.Text(JSONObject()
                     .put("id", ids.entityBatchIds[index])
@@ -1323,19 +1214,10 @@ internal class KtorHaExactEntityStreamTransport(
                     .put("entity_ids", JSONArray(batch.sorted()))
                     .toString()))
             }
-            REGISTRY_EVENTS.forEachIndexed { index, eventType ->
-                val id = ids.registryIds.elementAtOrNull(index) ?: return@forEachIndexed
-                active.send(Frame.Text(JSONObject()
-                    .put("id", id)
-                    .put("type", "subscribe_events")
-                    .put("event_type", eventType)
-                    .toString()))
-            }
             KtorExactEntityConnection(
                 client,
                 active,
                 HaCompressedEntityProjection(entityIds),
-                ids.registryIds,
                 ids.pingIdOffset,
                 monotonicMillis,
             )
@@ -1357,7 +1239,6 @@ internal class KtorHaExactEntityStreamTransport(
         private val client: HttpClient,
         private val socket: DefaultClientWebSocketSession,
         private val projection: HaCompressedEntityProjection,
-        private val registrySubscriptionIds: Set<Int>,
         private val pingIdOffset: Int,
         private val monotonicMillis: () -> Long,
     ) : HaExactEntityConnection {
@@ -1370,17 +1251,9 @@ internal class KtorHaExactEntityStreamTransport(
                 if (frame !is Frame.Text) continue
                 val json = JSONObject(frame.readText())
                 return when (json.optString("type")) {
-                    "event" -> when (
-                        haEventRoute(
-                            json.optInt("id"),
-                            registrySubscriptionIds,
-                        )
-                    ) {
-                        HaEventRoute.Registry -> HaExactSocketMessage.RegistryEvent(json.optJSONObject("event") ?: JSONObject())
-                        HaEventRoute.Entities -> {
-                            pending.addAll(projection.applyAll(json.optJSONObject("event") ?: JSONObject()))
-                            if (pending.isEmpty()) HaExactSocketMessage.Other else pending.removeFirst()
-                        }
+                    "event" -> {
+                        pending.addAll(projection.applyAll(json.optJSONObject("event") ?: JSONObject()))
+                        if (pending.isEmpty()) HaExactSocketMessage.Other else pending.removeFirst()
                     }
                     "result" -> when (
                         val outcome = haResultOutcome(json, MAX_ERROR_CHARS)
@@ -1414,11 +1287,6 @@ internal class KtorHaExactEntityStreamTransport(
     }
 
     private companion object {
-        val REGISTRY_EVENTS = listOf(
-            "device_registry_updated",
-            "entity_registry_updated",
-            "area_registry_updated",
-        )
         const val MAX_ERROR_CHARS = 240
         const val CONNECT_TIMEOUT_MS = 15_000L
         const val MAX_WS_FRAME_BYTES = 2L * 1024L * 1024L

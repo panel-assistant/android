@@ -1220,7 +1220,7 @@ class AutoSleepControllerTest {
     @Test fun disabledConfigurationOwnsNoPeriodicRefresh() = runTest {
         val h = virtualHarness(enabled = false)
         h.start()
-        advanceTimeBy(2 * DAY) // past the 24 h rediscovery interval an enabled controller schedules
+        advanceTimeBy(2 * DAY)
         h.settle()
         assertEquals(1, h.requests.size)
         assertFalse(h.requests.single().enabled)
@@ -1228,56 +1228,18 @@ class AutoSleepControllerTest {
         h.closeWithVirtualTime(::runCurrent)
     }
 
-    @Test fun enabledControllerRediscoveryRunsExactlyOncePerDayAndReschedules() = runTest {
+    @Test fun anEnabledControllerNeverRediscoversOnATimer() = runTest {
+        // Panel Assistant works the sources out and pushes every change; the panel has no daily rediscovery.
         val dispatcher = StandardTestDispatcher(testScheduler)
         val h = Harness(this, dispatcher)
         assertTrue(h.controller.start())
         runCurrent()
 
-        advanceTimeBy(DAY - 1L)
-        runCurrent()
-        assertEquals(0L, h.managerRefreshes.get())
-
-        advanceTimeBy(1L)
-        runCurrent()
-        assertEquals(1L, h.managerRefreshes.get())
-        runCurrent()
-        assertEquals("the first deadline must not duplicate refresh", 1L, h.managerRefreshes.get())
-
-        advanceTimeBy(DAY)
-        runCurrent()
-        assertEquals("a completed refresh must schedule exactly one successor", 2L, h.managerRefreshes.get())
-        h.closeWithVirtualTime(::runCurrent)
-    }
-
-    @Test fun disablingCancelsPendingDailyRediscovery() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val h = Harness(this, dispatcher)
-        assertTrue(h.controller.start())
-        runCurrent()
-
-        advanceTimeBy(DAY / 2L)
-        h.setEnabled(false)
-        runCurrent()
-        advanceTimeBy(DAY * 2L)
+        advanceTimeBy(DAY * 3L)
         runCurrent()
 
         assertEquals(0L, h.managerRefreshes.get())
-        assertFalse(h.requests.last().enabled)
         h.closeWithVirtualTime(::runCurrent)
-    }
-
-    @Test fun closeCancelsPendingDailyRediscovery() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val h = Harness(this, dispatcher)
-        assertTrue(h.controller.start())
-        runCurrent()
-
-        h.closeWithVirtualTime(::runCurrent)
-        advanceTimeBy(DAY * 2L)
-        runCurrent()
-
-        assertEquals(0L, h.managerRefreshes.get())
     }
 
     @Test fun disablingWakesTheExactAutomaticOffEpoch() = Harness().use { h ->

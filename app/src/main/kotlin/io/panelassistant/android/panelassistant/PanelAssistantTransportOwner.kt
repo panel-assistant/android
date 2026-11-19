@@ -208,6 +208,8 @@ internal class PanelAssistantTransportOwner(
     private val sharedSettings: PanelAssistantSharedSettingsStore? = null,
     /** The Bluetooth proxy sender; null on a panel without BLE hardware, which makes no offer. */
     private val bluetooth: PanelAssistantBluetooth? = null,
+    /** The panel's presence offer, its restatement and its Home Assistant reads; null makes no offer and no read. */
+    private val requests: PanelAssistantSessionRequests? = null,
 ) : AutoCloseable {
     private val lock = Any()
     private val generation = AtomicLong()
@@ -390,10 +392,13 @@ internal class PanelAssistantTransportOwner(
                         }
                         val offer = reporter?.offer()
                         val described = offer?.descriptors.orEmpty()
-                        val (outcome, helloId) = handshake(opened, demand.identity, offered, described, offer?.unsupported.orEmpty(), streamClientId)
+                        val presenceOffer = requests?.helloOffer()
+                        val (outcome, helloId) = handshake(opened, demand.identity, offered, described, offer?.unsupported.orEmpty(), streamClientId, presenceOffer)
                         when (outcome) {
                             is PanelAssistantHelloOutcome.Accepted -> {
-                                if (generation.get() != run || !onConnection(session, outcome.session)) {
+                                if (generation.get() != run ||
+                                    !onConnection(session, outcome.session.copy(presenceOffer = presenceOffer))
+                                ) {
                                     throw PanelAssistantProtocolException("Home Assistant connection owner changed")
                                 }
                                 outcome.session.lifecycle?.let { notice -> lifecycleCurrent(run) { onLifecycleNotice(notice) } }
@@ -436,6 +441,7 @@ internal class PanelAssistantTransportOwner(
                                         throw PanelAssistantProtocolException("panel state owner changed during hello")
                                     }
                                     logs?.open(outcome.session.logs.orEmpty(), outcome.session.logsStream)
+                                    requests?.open(outcome.session.token, presenceOffer)
                                     bluetooth?.open(outcome.session.bluetooth)
                                     reporting?.open(
                                         described,
@@ -449,6 +455,7 @@ internal class PanelAssistantTransportOwner(
                                     publish(run, PanelAssistantTransportStatus(PanelAssistantTransportPhase.WAITING, attempt))
                                     logs?.disconnect()
                                     bluetooth?.disconnect()
+                                    requests?.close()
                                     speaking?.close()
                                     streaming?.close()
                                     commanding?.close()
@@ -556,6 +563,7 @@ internal class PanelAssistantTransportOwner(
         described: List<PanelAssistantChannelDescriptor>,
         unsupported: List<String>,
         voiceStreamClientId: String?,
+        presenceOffer: JSONObject? = null,
     ): Pair<PanelAssistantHelloOutcome, Long> {
         val currentAddresses = try {
             addresses()
@@ -570,7 +578,7 @@ internal class PanelAssistantTransportOwner(
         var helloId = HELLO_ID
         fun hello() = PanelAssistantTransportProtocol.hello(
             helloId, identity, offered, described, unsupported, currentAddresses, voiceStreamClientId, logOffer,
-            sharedSettingsOffer, bluetoothOffer,
+            sharedSettingsOffer, bluetoothOffer, presenceOffer,
         )
         connection.send(hello())
         val deadline = monotonicMillis() + helloTimeoutMs
@@ -717,6 +725,12 @@ internal class PanelAssistantTransportOwner(
                 answering += nextMessageId++
                 continue
             }
+            val requested = requests?.next(nextMessageId, session.token)
+            if (requested != null) {
+                connection.send(requested)
+                nextMessageId++
+                continue
+            }
             val spoken = speaking?.next(nextMessageId) ?: streaming?.next(nextMessageId)
             if (spoken != null) {
                 connection.send(spoken)
@@ -757,6 +771,7 @@ internal class PanelAssistantTransportOwner(
                 streaming?.wake?.onReceive { null }
                 logs?.wake?.onReceive { null }
                 bluetooth?.wake?.onReceive { null }
+                requests?.wake?.onReceive { null }
                 onTimeout((due - now).coerceAtLeast(0L)) { null }
             } ?: continue
             pongDeadline = null
@@ -786,6 +801,13 @@ internal class PanelAssistantTransportOwner(
                     answer.complete(frame.optString("type") == "result" && frame.opt("success") == true)
                     continue
                 }
+            }
+            // The panel's own requests are answered here, before any result can reach the state reporter.
+            if (id != null && requests?.result(id, frame) == true) {
+                if (frame.optJSONObject("error")?.opt("code") == PanelAssistantTransportProtocol.CODE_SESSION_UNKNOWN) {
+                    return PanelAssistantTransportProtocol.CODE_SESSION_UNKNOWN
+                }
+                continue
             }
             if (id != null && answering.remove(id)) {
                 when (val result = PanelAssistantTransportProtocol.reportResult(frame)) {

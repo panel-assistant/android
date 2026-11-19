@@ -2,7 +2,9 @@ package io.panelassistant.android.sensors
 
 import android.util.Log
 import io.panelassistant.android.HaAuthOwner
+import io.panelassistant.android.control.AMBIENT_MINUTE_MS
 import io.panelassistant.android.dashboard.EntityFilterProtocol
+import io.panelassistant.android.panelassistant.PanelAssistantHaReads
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +36,64 @@ data class HaAmbientLuxCandidate(
     val available: Boolean,
     val lastUpdatedEpochMs: Long?,
 )
+
+internal data class HaAmbientHistoryMinute(
+    val minute: Long,
+    val luxIntegral: Double,
+    val coverageMs: Long,
+    val minLux: Double,
+    val maxLux: Double,
+    val lastLux: Double,
+    val sampleCount: Long,
+    val baselineLogIntegral: Double,
+    val baselineCoverageMs: Long,
+)
+
+internal data class HaAmbientHistorySeed(
+    val entityId: String,
+    val baseUrl: String,
+    val authOwner: HaAuthOwner,
+    val minutes: List<HaAmbientHistoryMinute>,
+)
+
+/**
+ * Panel Assistant's `lux_history` answer (protocol section 28.5) as minute rows: each
+ * `[minute, lux_integral, coverage_ms, min, max, last, samples, log_integral]`, its coverage also the baseline's.
+ * A malformed row, or one outside the answer's window, is left out.
+ */
+internal fun luxHistoryMinutes(answer: JSONObject, entityId: String): List<HaAmbientHistoryMinute> {
+    if (answer.optString("entity_id") != entityId) throw HaProtocolException("Panel Assistant returned history for a different entity")
+    val start = answer.optLong("start", Long.MIN_VALUE)
+    val end = answer.optLong("end", Long.MAX_VALUE)
+    val rows = answer.optJSONArray("minutes") ?: throw HaProtocolException("Panel Assistant returned invalid history")
+    if (rows.length() > MAX_HISTORY_MINUTES) throw HaProtocolException("Home Assistant history covers too many minutes")
+    val out = ArrayList<HaAmbientHistoryMinute>(rows.length())
+    for (index in 0 until rows.length()) {
+        val row = rows.optJSONArray(index) ?: continue
+        if (row.length() < 8) continue
+        val numbers = (0 until 8).map { (row.opt(it) as? Number)?.toDouble()?.takeIf(Double::isFinite) }
+        if (numbers.any { it == null }) continue
+        val minute = numbers[0]!!.toLong()
+        if (minute * AMBIENT_MINUTE_MS < start / AMBIENT_MINUTE_MS * AMBIENT_MINUTE_MS || minute * AMBIENT_MINUTE_MS >= end) continue
+        val coverage = numbers[2]!!.toLong().coerceIn(0L, AMBIENT_MINUTE_MS)
+        val values = listOf(numbers[1]!!, numbers[3]!!, numbers[4]!!, numbers[5]!!, numbers[7]!!)
+        if (coverage <= 0L || values.any { it < 0.0 } || numbers[6]!! < 1.0) continue
+        out += HaAmbientHistoryMinute(
+            minute = minute,
+            luxIntegral = numbers[1]!!,
+            coverageMs = coverage,
+            minLux = numbers[3]!!,
+            maxLux = numbers[4]!!,
+            lastLux = numbers[5]!!,
+            sampleCount = numbers[6]!!.toLong(),
+            baselineLogIntegral = numbers[7]!!,
+            baselineCoverageMs = coverage,
+        )
+    }
+    return out.distinctBy(HaAmbientHistoryMinute::minute).sortedBy(HaAmbientHistoryMinute::minute)
+}
+
+private const val MAX_HISTORY_MINUTES = 7 * 24 * 60
 
 data class HaAmbientCandidateProjection(
     val items: List<HaAmbientLuxCandidate> = emptyList(),
@@ -83,6 +143,8 @@ class HaAmbientLuxSubscriber internal constructor(
     private val onCandidates: (HaAmbientCandidateProjection) -> Unit = {},
     private val workerDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val epochMillis: () -> Long = System::currentTimeMillis,
+    /** Panel Assistant's reads of Home Assistant: the light-sensor list and a sensor's seven days. */
+    private val reads: PanelAssistantHaReads = PanelAssistantHaReads.UNAVAILABLE,
 ) : AutoCloseable {
     private val candidateGeneration = AtomicLong()
     private val lock = Any()
@@ -122,8 +184,8 @@ class HaAmbientLuxSubscriber internal constructor(
 
     /**
      * A candidate projection no older than [CANDIDATE_FRESH_MS], so the list matches what a save would
-     * validate. Joins an in-flight read or starts one; a burst of requests costs one states read. The
-     * read is bounded by the transport's connect and read timeouts.
+     * validate. Joins an in-flight read or starts one; a burst of requests costs one Panel Assistant read,
+     * bounded by its timeout.
      */
     suspend fun freshCandidates(): HaAmbientCandidateProjection {
         val job = synchronized(lock) {
@@ -212,55 +274,21 @@ class HaAmbientLuxSubscriber internal constructor(
         }
     }
 
-    /** One bounded bootstrap read; callers run this independently of the live subscription. */
+    /**
+     * One bounded bootstrap read of the sensor's seven days from Panel Assistant, independent of the live
+     * subscription. The signed-in session supplies the address and account the seed is admitted for.
+     */
     internal suspend fun loadHistory(entityId: String): HaAmbientHistorySeed {
         validateEntityId(entityId)
-        val endEpochMs = epochMillis() / HISTORY_MINUTE_MS * HISTORY_MINUTE_MS
-        val startEpochMs = endEpochMs - HISTORY_WINDOW_MS
-        val (minutes, baseUrl, ownerOrNull) = authRetryOnce { session ->
-            Triple(
-                loadHistoryChunks(session, entityId, startEpochMs, endEpochMs),
-                session.baseUrl.trim().trimEnd('/'),
-                session.owner,
-            )
-        }
-        val owner = ownerOrNull ?: throw HaProtocolException("Home Assistant credentials changed during history retrieval")
+        val session = resolveSession(force = false)
+        val owner = session.owner ?: throw HaProtocolException("Home Assistant credentials changed during history retrieval")
+        val answer = reads.read(PanelAssistantHaReads.LUX_HISTORY, JSONObject().put("entity_id", entityId), HISTORY_READ_TIMEOUT_MS)
         return HaAmbientHistorySeed(
             entityId = entityId,
-            baseUrl = baseUrl,
+            baseUrl = session.baseUrl.trim().trimEnd('/'),
             authOwner = owner,
-            minutes = minutes,
+            minutes = withContext(workerDispatcher) { luxHistoryMinutes(answer, entityId) },
         )
-    }
-
-    /**
-     * Home Assistant can return several megabytes for a frequently changing illuminance sensor.
-     * Keep every response independently bounded while retaining the exact seven-day window.
-     */
-    private suspend fun loadHistoryChunks(
-        session: HaApiSession,
-        entityId: String,
-        startEpochMs: Long,
-        endEpochMs: Long,
-    ): List<HaAmbientHistoryMinute> = withContext(workerDispatcher) {
-        val result = ArrayList<HaAmbientHistoryMinute>((endEpochMs - startEpochMs).div(HISTORY_MINUTE_MS).toInt())
-        var chunkStart = startEpochMs
-        while (chunkStart < endEpochMs) {
-            val chunkEnd = minOf(endEpochMs, chunkStart + HISTORY_CHUNK_MS)
-            val response = transport.history(
-                session.baseUrl,
-                checkNotNull(session.accessToken),
-                entityId,
-                chunkStart,
-                chunkEnd,
-            )
-            result += HaAmbientHistoryProtocol.parse(response, entityId, chunkStart, chunkEnd)
-            if (result.size > HISTORY_MAX_MINUTES) {
-                throw HaProtocolException("Home Assistant history covers too many minutes")
-            }
-            chunkStart = chunkEnd
-        }
-        result
     }
 
     override fun close() {
@@ -287,10 +315,22 @@ class HaAmbientLuxSubscriber internal constructor(
     }
 
     private suspend fun discoverCandidates(): List<HaAmbientLuxCandidate> {
-        val states = authRetryOnce { session ->
-            transport.states(session.baseUrl, checkNotNull(session.accessToken))
-        }
-        return HaAmbientLuxProtocol.candidates(states)
+        val rows = reads.read(PanelAssistantHaReads.LUX_SOURCES, JSONObject(), CANDIDATE_READ_TIMEOUT_MS)
+            .optJSONArray("sources") ?: JSONArray()
+        return (0 until minOf(rows.length(), MAX_CANDIDATE_ROWS)).mapNotNull { index ->
+            val row = rows.optJSONObject(index) ?: return@mapNotNull null
+            val entityId = (row.opt("entity_id") as? String)?.takeIf { it.startsWith("sensor.") && isValidEntityId(it) }
+                ?: return@mapNotNull null
+            val lux = (row.opt("lux") as? Number)?.toDouble()?.takeIf { it.isFinite() && it >= 0.0 }
+            HaAmbientLuxCandidate(
+                entityId = entityId,
+                friendlyName = row.optString("name").trim().take(MAX_FRIENDLY_NAME_CHARS).ifBlank { entityId },
+                unit = row.optString("unit").trim().ifBlank { "lx" }.take(MAX_UNIT_CHARS),
+                currentLux = lux,
+                available = row.opt("available") == true && lux != null,
+                lastUpdatedEpochMs = (row.opt("last_updated") as? Number)?.toLong(),
+            )
+        }.distinctBy(HaAmbientLuxCandidate::entityId)
     }
 
     /**
@@ -421,41 +461,17 @@ class HaAmbientLuxSubscriber internal constructor(
         const val MAX_DETAIL_CHARS = 240
         /** Collapses a burst of picker requests (debounced keystrokes) into one Home Assistant read. */
         const val CANDIDATE_FRESH_MS = 5_000L
-        const val HISTORY_MINUTE_MS = 60_000L
-        const val HISTORY_WINDOW_MS = 7L * 24L * 60L * HISTORY_MINUTE_MS
-        const val HISTORY_CHUNK_MS = 12L * 60L * HISTORY_MINUTE_MS
-        const val HISTORY_MAX_MINUTES = (HISTORY_WINDOW_MS / HISTORY_MINUTE_MS).toInt()
+        const val CANDIDATE_READ_TIMEOUT_MS = 20_000L
+        /** Long enough for the session to come up when the seed is asked for at service start. */
+        const val HISTORY_READ_TIMEOUT_MS = 120_000L
+        const val MAX_CANDIDATE_ROWS = 100_000
+        const val MAX_FRIENDLY_NAME_CHARS = 256
+        const val MAX_UNIT_CHARS = 32
     }
 }
 
 internal object HaAmbientLuxProtocol {
     private val LUX_UNITS = setOf("lx", "lux")
-
-    fun candidates(states: JSONArray): List<HaAmbientLuxCandidate> {
-        val projected = ArrayList<HaAmbientLuxCandidate>()
-        val limit = states.length().coerceAtMost(MAX_CANDIDATE_ROWS)
-        for (index in 0 until limit) {
-            val state = states.optJSONObject(index) ?: continue
-            val entityId = state.optString("entity_id")
-            if (!entityId.startsWith("sensor.") || !isValidEntityId(entityId)) continue
-            val attributes = state.optJSONObject("attributes") ?: JSONObject()
-            val unit = attributes.optString("unit_of_measurement").trim()
-            if (!isIlluminance(state)) continue
-            val lux = finiteNonNegative(state.optString("state"))
-            projected += HaAmbientLuxCandidate(
-                entityId = entityId,
-                friendlyName = attributes.optString("friendly_name").trim().take(MAX_FRIENDLY_NAME_CHARS)
-                    .ifBlank { entityId },
-                unit = unit.ifBlank { "lx" }.take(MAX_UNIT_CHARS),
-                currentLux = lux,
-                available = lux != null,
-                lastUpdatedEpochMs = timestamp(state),
-            )
-        }
-        return projected.distinctBy(HaAmbientLuxCandidate::entityId)
-            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, HaAmbientLuxCandidate::friendlyName)
-                .thenBy(HaAmbientLuxCandidate::entityId))
-    }
 
     fun sample(state: JSONObject, expectedEntityId: String): Pair<Double, Long>? {
         if (state.optString("entity_id") != expectedEntityId) return null
@@ -483,9 +499,6 @@ internal object HaAmbientLuxProtocol {
     private fun finiteNonNegative(raw: String): Double? =
         raw.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 && it <= MAX_LUX }
 
-    private const val MAX_CANDIDATE_ROWS = 100_000
-    private const val MAX_FRIENDLY_NAME_CHARS = 256
-    private const val MAX_UNIT_CHARS = 32
     private const val MAX_LUX = 10_000_000.0
 }
 

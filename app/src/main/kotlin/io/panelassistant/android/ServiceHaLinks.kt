@@ -55,6 +55,9 @@ internal fun bindAcceptedHello(
     if (accepted.connection?.let { HaConnectionRoutes.learn(config, route, it, accepted.entryId) } == false) return false
     config.recordPanelAssistantGrant(accepted.capabilities)
     io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.replace(config, route, accepted.haFacts, accepted.token)
+    io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.hello(
+        config, accepted.token, accepted.presenceOffer, accepted.presence, accepted.presenceReplied,
+    )
     return true
 }
 
@@ -85,6 +88,14 @@ internal class ServiceHaLinks(
         private set
     lateinit var haNetworkPath: HaNetworkPathMonitor
         private set
+
+    /** The presence offer and its restatement, and every Home Assistant read made over the Panel Assistant session. */
+    val panelAssistantRequests = io.panelassistant.android.panelassistant.PanelAssistantSessionRequests(
+        offer = { io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.offer(config) },
+        onRestated = { token, offered, code ->
+            io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.restated(config, token, offered, code)
+        },
+    )
 
     init {
         haSessionAuthority = DashboardHaApiSessionProvider(config)
@@ -142,7 +153,13 @@ internal class ServiceHaLinks(
                 door = { server().manageDoor() },
                 managedProfiles = { op, args, admit -> server().managedProfileRequest(op, args, admit) },
                 haFacts = { op, args, session, admit ->
-                    io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.mergePush(config, op, args, session, admit)
+                    if (op == io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol.MANAGE_PRESENCE_UPDATE) {
+                        if (io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.push(config, args, session, admit)) {
+                            setOf(op)
+                        } else emptySet()
+                    } else {
+                        io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.mergePush(config, op, args, session, admit)
+                    }
                 },
                 localAdb = io.panelassistant.android.panelassistant.LocalAdbRuntime.create(context, scope, config),
                 blobs = io.panelassistant.android.panelassistant.PanelAssistantBlobs(haSessionAuthority),
@@ -159,6 +176,7 @@ internal class ServiceHaLinks(
             voiceStream = voiceStream,
             logs = panelAssistantLogs,
             bluetooth = panelAssistantBluetooth,
+            requests = panelAssistantRequests,
             notifications = PanelNotificationRuntime,
             sharedSettings = io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.of(config),
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },

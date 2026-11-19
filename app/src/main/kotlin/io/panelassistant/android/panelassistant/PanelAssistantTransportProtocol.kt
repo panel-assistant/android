@@ -48,6 +48,12 @@ internal data class PanelAssistantSession(
     val haFacts: JSONObject? = null,
     /** Panel Assistant accepted the hello's `bluetooth` offer at version 1, so `report_ble` may be sent. */
     val bluetooth: Boolean = false,
+    /** The hello result's `presence` (protocol section 28.1), unvalidated; null when absent or not an object. */
+    val presence: JSONObject? = null,
+    /** The hello result carried a `presence` field; a Panel Assistant that serves none (1.0.x) omits it. */
+    val presenceReplied: Boolean = false,
+    /** The `presence` offer the hello carried, set by the transport owner; null when it made none. */
+    val presenceOffer: JSONObject? = null,
 ) {
     /** The session token is a bearer for this session's requests; keep it out of logs. */
     override fun toString(): String =
@@ -165,6 +171,10 @@ internal object PanelAssistantTransportProtocol {
     const val COMMAND_REPORT_EVENT = "panel_assistant/report_event"
     /** A tap on a held notification card; Panel Assistant fires the Companion event from its own record. */
     const val COMMAND_NOTIFICATION_CALLBACK = "panel_assistant/notification_callback"
+    /** The panel restates its presence request on its own session (protocol section 28.4). */
+    const val COMMAND_PRESENCE = "panel_assistant/presence"
+    /** An on-demand read of Home Assistant on the panel's own session (protocol section 28.5). */
+    const val COMMAND_HA_READ = "panel_assistant/ha_read"
 
     const val CAPABILITY_STATE = "state"
     const val CAPABILITY_LOGS = "logs"
@@ -232,6 +242,8 @@ internal object PanelAssistantTransportProtocol {
     const val MANAGE_HA_AREA_REFRESH = "ha_area.refresh"
     /** Other Home Assistant facts changed: `args.ha` carries only the changed sections ([PanelAssistantHaFactsStore]). */
     const val MANAGE_HA_FACTS_UPDATE = "ha_facts.update"
+    /** Panel Assistant's presence result for this panel changed: `args.presence` (protocol section 28.3). */
+    const val MANAGE_PRESENCE_UPDATE = "presence.update"
     /**
      * Give HOME back before removal: the one command Panel Assistant may send through the dispatcher's table,
      * where `POST /api/v1/hand-back-home` registers it under this name.
@@ -334,6 +346,8 @@ internal object PanelAssistantTransportProtocol {
         sharedSettings: JSONObject? = null,
         /** The Bluetooth proxy offer (a top-level object, not a capability), sent only on BLE hardware. */
         bluetooth: JSONObject? = null,
+        /** The presence offer (section 28.1, a top-level object), sent while Auto sleep uses Home Assistant presence. */
+        presence: JSONObject? = null,
     ): String = JSONObject()
         .put("id", id)
         .put("type", COMMAND_HELLO)
@@ -352,6 +366,7 @@ internal object PanelAssistantTransportProtocol {
         .apply { if (sharedSettings != null && CAPABILITY_MANAGEMENT in capabilities) put("shared_settings", sharedSettings) }
         .apply { if (CAPABILITY_MANAGEMENT in capabilities) put("managed_profiles", JSONObject().put("version", 1)) }
         .apply { if (bluetooth != null) put("bluetooth", bluetooth) }
+        .apply { if (presence != null) put("presence", presence) }
         .apply { if (addresses.isNotEmpty()) put("addresses", JSONArray(addresses)) }
         // An explicit statement that these channels cannot be served here, so the integration removes their
         // entities; a channel merely absent from both lists changes nothing. Omitted when empty.
@@ -525,7 +540,9 @@ internal object PanelAssistantTransportProtocol {
                     (logs.opt("stream") as? String)?.takeIf { logs.opt("reliable") == 1 && it.matches(Regex("[0-9a-f]{32}")) }
                 } else null,
                 result.optJSONObject("ha"),
-                PanelBleWire.granted(result)),
+                PanelBleWire.granted(result),
+                result.optJSONObject("presence"),
+                result.has("presence")),
         )
     }
 

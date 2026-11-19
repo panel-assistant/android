@@ -172,6 +172,13 @@ internal fun Config.commitPanelAssistantHaFacts(value: String): Boolean = synchr
     if (panelAssistantHaFactsRecord() == value) return@synchronized true
     durableCommit { putString(io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.PREF, value) }
 }
+/** The last presence result Panel Assistant stated, with its request and account ([io.panelassistant.android.panelassistant.PanelAssistantPresenceStore]). */
+internal fun Config.panelAssistantPresenceRecord(): String =
+    prefs.getString(io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.PREF, "").orEmpty()
+internal fun Config.commitPanelAssistantPresence(value: String): Boolean = synchronized(CONFIG_LOCK) {
+    if (panelAssistantPresenceRecord() == value) return@synchronized true
+    durableCommit { putString(io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.PREF, value) }
+}
 internal fun Config.haRouteEpoch(): Long = prefs.getLong(HaConnectionRoutes.EPOCH_KEY, 0L)
 internal fun Config.commitHaConnectionRecord(expected: HaConnectionRoute, value: String, changedRoute: Boolean): Boolean =
     synchronized(CONFIG_LOCK) {
@@ -249,6 +256,7 @@ internal fun Config.forgetHaRoutes(editor: SharedPreferences.Editor) {
     editor.remove(HaConnectionRoutes.RECORD_KEY)
     // Facts Panel Assistant stated belong to the account that learned them.
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.PREF)
+    editor.remove(io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.PREF)
     // A new binding reopens the REST routes until its Panel Assistant grants both UI families (section 20.8).
     editor.remove(Config.UI_ROUTES_CLOSED_PREF)
     // A shared-settings revision belongs to the Home Assistant that sent it (section 25.1).

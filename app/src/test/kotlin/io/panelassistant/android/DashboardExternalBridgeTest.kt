@@ -278,7 +278,6 @@ class DashboardV2CompatibilityProbeTest {
     private class ConfigTransport(private val call: ConfigCall) : HaAmbientTransport {
         override suspend fun config(baseUrl: String, accessToken: String): JSONObject = call.run()
         override suspend fun state(baseUrl: String, accessToken: String, entityId: String): JSONObject? = null
-        override suspend fun states(baseUrl: String, accessToken: String): JSONArray = JSONArray()
     }
 
     private companion object { const val URL = "https://ha.example" }
