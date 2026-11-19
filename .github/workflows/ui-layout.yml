@@ -92,6 +92,7 @@ jobs:
           # Tests that read app/build/test-fixtures need the JVM unit tests' output, so ci.yml runs them;
           # suite-shard.mjs leaves them out and deals the rest into shards by measured time.
           list="$(node suite-shard.mjs ${{ matrix.shard }} 3)"
+          test -n "$list"
           mapfile -t tests <<<"$list"
           # node --test otherwise runs one file per reported CPU, and most files start their own Chromium: a
           # container reports every host core, so 15 browsers shared two CPUs on the private runner.
