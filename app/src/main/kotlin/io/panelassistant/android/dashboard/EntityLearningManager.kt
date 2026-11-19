@@ -4,6 +4,11 @@ import android.content.Context
 import android.os.CancellationSignal
 import android.util.Log
 import io.panelassistant.android.Config
+import io.panelassistant.android.ServedEntityFilterResult
+import io.panelassistant.android.ServedEntityFilterStatus
+import io.panelassistant.android.commitServedEntityFilter
+import io.panelassistant.android.releaseServedEntityFilter
+import io.panelassistant.android.dashboardEntityServerManaged
 import io.panelassistant.android.adoptDashboardEntityInstance
 import io.panelassistant.android.clearDashboardEntityDefaultResolverRebootstrapPending
 import io.panelassistant.android.commitDashboardEntityEvidenceReset
@@ -141,6 +146,7 @@ class EntityLearningManager(
     private var periodicJob: Job? = null
 
     fun start() {
+        if (config.dashboardEntityServerManaged) return
         if (!shouldInitializeEntityLearningOnStart(config.dashboardEntityLearningEnabled)) return
         ensureInitialized()
     }
@@ -222,13 +228,13 @@ class EntityLearningManager(
     }
 
     private fun ensurePeriodicSyncLocked() {
-        if (!config.dashboardEntityLearningEnabled || periodicJob?.isActive == true) return
+        if (config.dashboardEntityServerManaged || !config.dashboardEntityLearningEnabled || periodicJob?.isActive == true) return
         periodicJob = scope.launch {
             while (true) {
                 delay(HOURLY_CHECK_MS)
-                if (!config.dashboardEntityLearningEnabled || BuiltinDashboard.screenAwakeNow) continue
+                if (config.dashboardEntityServerManaged || !config.dashboardEntityLearningEnabled || BuiltinDashboard.screenAwakeNow) continue
                 val s = store.snapshot(instance(), dashboardPath())
-                if (!isActive || !config.dashboardEntityLearningEnabled) continue
+                if (!isActive || config.dashboardEntityServerManaged || !config.dashboardEntityLearningEnabled) continue
                 when (periodicMaintenanceAction(
                     sinceLastSyncMs = System.currentTimeMillis() - s.lastSyncAt,
                     dailyMs = DAILY_SYNC_MS,
@@ -272,6 +278,12 @@ class EntityLearningManager(
     /** Rebind owner-scoped state before a renderer is relaunched for a new HA URL/dashboard. */
     fun onTargetConfigurationChanged() {
         synchronized(this) {
+            if (config.dashboardEntityServerManaged) {
+                invalidateEffects()
+                cancelPeriodicSyncLocked()
+                prepareCurrentTarget()
+                return
+            }
             if (!initialized && !config.dashboardEntityLearningEnabled) return
             ensureInitialized()
             invalidateEffects(cancelSync = true)
@@ -290,6 +302,46 @@ class EntityLearningManager(
         }
     }
 
+    /** Store an accepted set after the caller admits its native session. No transport registers this entry. */
+    @Synchronized internal fun applyServedFilter(
+        expectedInstance: String,
+        entityIds: Collection<String>,
+        expectedHash: String,
+        defer: Boolean = false,
+        expectedOrigin: String? = null,
+        admit: () -> Boolean = { true },
+    ): ServedEntityFilterResult {
+        if (!admit()) return ServedEntityFilterResult(ServedEntityFilterStatus.EXPIRED)
+        if (closed) return ServedEntityFilterResult(ServedEntityFilterStatus.NOT_COMMANDABLE)
+        val result = config.commitServedEntityFilter(expectedInstance, entityIds, expectedHash, defer, expectedOrigin, admit)
+        if (result.status == ServedEntityFilterStatus.APPLIED && result.changed) {
+            // A failed write must leave the old scan, promotion and generation fully intact.
+            invalidateEffects()
+            cancelPeriodicSyncLocked()
+            if (result.streamChanged) onFilterChanged()
+        }
+        return result
+    }
+
+    /** Release retains the accepted set as the resumed analyzer's durable baseline. */
+    @Synchronized internal fun releaseServedFilter(
+        expectedInstance: String,
+        expectedOrigin: String? = null,
+        admit: () -> Boolean = { true },
+    ): ServedEntityFilterResult {
+        if (!admit()) return ServedEntityFilterResult(ServedEntityFilterStatus.EXPIRED)
+        if (closed) return ServedEntityFilterResult(ServedEntityFilterStatus.NOT_COMMANDABLE)
+        val result = config.releaseServedEntityFilter(expectedInstance, expectedOrigin, admit)
+        if (result.status == ServedEntityFilterStatus.APPLIED && result.changed) {
+            invalidateEffects()
+            ensureInitialized()
+            ensurePeriodicSyncLocked()
+            syncNow("served-release")
+            if (result.streamChanged) onFilterChanged()
+        }
+        return result
+    }
+
     fun blockingIssueCount(): Int = bootstrapBlockingIssues
 
     /** Safe native-screen summary. Never return the stored exception text: it can contain target
@@ -302,6 +354,7 @@ class EntityLearningManager(
     }.getOrNull()
 
     fun setEnabled(enabled: Boolean): Boolean = withEntityLearningMutationLock(this) {
+        if (config.dashboardEntityServerManaged) return false
         val wasEnabled = config.dashboardEntityLearningEnabled
         // A new opt-in clears a stale activation latch. Synchronization may bootstrap an empty
         // installation narrowly, but it never silently replaces a stored manual list. Disable mode
@@ -366,6 +419,7 @@ class EntityLearningManager(
 
     /** Explicitly promote the policy-selected evidence set, primarily for existing manual filters. */
     @Synchronized fun activate(confirm: Boolean): String {
+        requireLocalFilterAuthority()
         ensureInitialized()
         require(config.dashboardEntityLearningEnabled) { "automatic learning is not enabled" }
         require(canActivateLearnedEntitySet(config.dashboardEntityDefaultResolverRebootstrapPending)) {
@@ -393,6 +447,7 @@ class EntityLearningManager(
     }
 
     fun syncNow(reason: String = "manual"): Boolean = synchronized(this) {
+        if (config.dashboardEntityServerManaged) return@synchronized false
         ensureInitialized()
         if (syncJob?.isActive == true) {
             // A rerun latch, never a silent drop. The enable-time bootstrap once no-opped here against a
@@ -467,6 +522,7 @@ class EntityLearningManager(
      * hold screen names the sign-in rather than the decision.
      */
     fun probeDashboardChange(reason: String): Boolean = synchronized(this) {
+        if (config.dashboardEntityServerManaged) return@synchronized false
         ensureInitialized()
         if (syncJob?.isActive == true || probeJob?.isActive == true) return@synchronized false
         val requestGeneration = effectGeneration.get()
@@ -585,6 +641,7 @@ class EntityLearningManager(
     }
 
     private suspend fun synchronize() = withContext(Dispatchers.IO) {
+        requireLocalFilterAuthority()
         val syncCost = FeatureCosts.registry.span(FeatureCostOperation.ENTITY_SYNC)
         var syncWork = 0L
         try {
@@ -922,6 +979,7 @@ class EntityLearningManager(
 
     private fun queuePromotion(snapshot: EntityLearningPromotionSnapshot) {
         synchronized(this) {
+            if (config.dashboardEntityServerManaged) return
             if (!snapshot.isEligible(effectGeneration.get(), currentEffectState(), bootstrapBlockingIssues)) return
             // Trailing-edge coalescing: a newer snapshot SUPERSEDES a pending one and restarts the wait,
             // so promotions batch until the telemetry quiets down. The old leading-edge admit (drop
@@ -992,6 +1050,7 @@ class EntityLearningManager(
     }
 
     private fun applyOverrides(ids: List<String>, override: String, force: Boolean) = synchronized(this) {
+        requireLocalFilterAuthority()
         ensureInitialized()
         require(override in setOf("auto", "pinned", "forced_exclude")) { "invalid override" }
         require(override != "forced_exclude" || force) { "force confirmation required" }
@@ -1023,6 +1082,7 @@ class EntityLearningManager(
     /** Tester recovery/reset: discard derived dashboard evidence, never credentials or the HA catalog. */
     fun resetEvidence(confirm: Boolean, clearFilter: Boolean = false): String =
         withEntityLearningMutationLock(this) {
+            requireLocalFilterAuthority()
             if (!confirm) return JSONObject().put("ok", false).put("confirmation_required", true).toString()
             ensureInitialized()
             check(syncJob?.isActive != true) { "synchronization is running" }
@@ -1064,6 +1124,7 @@ class EntityLearningManager(
 
     /** Change which evidence sources may promote entities. Collection and review continue regardless. */
     @Synchronized fun setPromotionPolicy(staticRefs: Boolean, runtimeRefs: Boolean): String {
+        requireLocalFilterAuthority()
         ensureInitialized()
         val applied = config.dashboardEntityLearningApplied
         val active = desiredIds(
@@ -1206,6 +1267,7 @@ class EntityLearningManager(
     fun vacuumDatabase(): VacuumOutcome = store.vacuumDatabase()
 
     @Synchronized fun setIssueIgnored(fingerprint: String, ignored: Boolean): String {
+        requireLocalFilterAuthority()
         ensureInitialized()
         val targetInstance = instance()
         val targetPath = dashboardPath()
@@ -1220,6 +1282,7 @@ class EntityLearningManager(
     }
 
     @Synchronized fun ignoreAllBlockingIssues(): Boolean {
+        requireLocalFilterAuthority()
         ensureInitialized()
         val targetInstance = instance()
         val targetPath = dashboardPath()
@@ -1243,11 +1306,11 @@ class EntityLearningManager(
         JSONArray(expressions.take(MAX_DYNAMIC_EXPRESSIONS).map(EntityLearningProtocol.DynamicExpression::toJson)).toString()
 
     /** Read only existing committed evidence; obtaining a receipt must never initialize or sync. */
-    internal fun evidenceJson(): String {
+    internal fun evidenceJson(includeCustody: Boolean = false): String {
         val generation = effectGeneration.get()
         val state = currentEffectState()
         val receipt = try {
-            store.evidenceJson(state.instanceKey, state.dashboardPath)
+            store.evidenceJson(state.instanceKey, state.dashboardPath, includeCustody)
         } catch (_: Exception) {
             return EntityCatalogEvidence.unavailable("read_failed")
         }
@@ -1513,6 +1576,10 @@ class EntityLearningManager(
             configuredPath = homeDashboard.trim(),
         )
 
+    private fun requireLocalFilterAuthority() {
+        check(!config.dashboardEntityServerManaged) { "entity filtering is managed in Panel Assistant" }
+    }
+
     private fun currentEffectState(): EntityLearningEffectState = EntityLearningEffectState(
         origin = runCatching { EntityFilterProtocol.origin(config.haUrl) }.getOrDefault(""),
         routeEpoch = HaConnectionRoutes.current(config).epoch,
@@ -1520,7 +1587,7 @@ class EntityLearningManager(
         targetKey = config.dashboardEntityTargetKey,
         dashboardPath = dashboardPath(),
         credentialFingerprint = credentialFingerprint(config),
-        learningEnabled = config.dashboardEntityLearningEnabled,
+        learningEnabled = config.dashboardEntityLearningEnabled && !config.dashboardEntityServerManaged,
         applied = config.dashboardEntityLearningApplied,
         filterEnabled = config.dashboardEntityFilterEnabled,
         filterIds = config.dashboardEntityFilterIds,

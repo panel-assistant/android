@@ -38,7 +38,8 @@ class EntityEvidenceRoutesTest {
         PaneldServerHttpFixture().use { fixture ->
             testApplication {
                 application { fixture.mount(this) }
-                for (argument in listOf("instance=other", "path=other", "dashboard=other", "offset=0", "limit=1", "token=old")) {
+                for (argument in listOf("instance=other", "path=other", "dashboard=other", "offset=0", "limit=1", "token=old",
+                    "custody=1", "custody=", "custody=True", "custody=true&custody=false", "custody=true&path=other")) {
                     val response = client.get("/api/v1/dashboard/entities/evidence?$argument")
                     assertEquals(argument, HttpStatusCode.BadRequest, response.status)
                     assertEquals("query arguments are not accepted\n", response.bodyAsText())

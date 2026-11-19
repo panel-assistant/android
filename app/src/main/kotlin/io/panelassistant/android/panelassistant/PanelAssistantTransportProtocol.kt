@@ -125,6 +125,8 @@ internal sealed interface PanelAssistantSessionEvent {
         val args: JSONObject? = null,
         /** Present when Panel Assistant relays this request from the sidebar; absent for its own. */
         val origin: PanelAssistantRelayOrigin? = null,
+        /** Typed entity-filter operations distinguish missing arguments from a malformed supplied value. */
+        val argsMalformed: Boolean = false,
     ) : PanelAssistantSessionEvent
 
     data class Notification(
@@ -181,8 +183,8 @@ internal object PanelAssistantTransportProtocol {
     const val CAPABILITY_NOTIFICATIONS = "notifications_v2"
     /**
      * A same-HA `image`, Companion-style `actions` and `timeout` may ride an arrival, and taps answer as
-     * notification_callback. One capability, not two: released integrations refuse a hello offering more
-     * than [MAX_CAPABILITIES] (16), and this build offers exactly that many.
+     * notification_callback. Released integrations accept the ordinary sixteen-capability offer.
+     * The optional entity-filter prototype adds one capability on its qualified integration.
      */
     const val CAPABILITY_NOTIFICATION_RICH = "notification_rich_v1"
     const val CAPABILITY_COMMANDS = "commands"
@@ -330,7 +332,7 @@ internal object PanelAssistantTransportProtocol {
     private val ENTRY_ID = Regex("^[0-9A-Za-z_-]{1,64}$")
     private val KEY_43 = Regex("^[A-Za-z0-9_-]{43}$")
     private const val MAX_SESSION_TOKEN_CHARS = 64
-    private const val MAX_CAPABILITIES = 16
+    private const val MAX_CAPABILITIES = 17
 
     fun hello(
         id: Long,
@@ -666,6 +668,8 @@ internal object PanelAssistantTransportProtocol {
             deadlineMs = deadline(event),
             args = if (op == "webview.install") webViewInstallArgs(event) else event.optJSONObject("args"),
             origin = relayOrigin(event),
+            argsMalformed = (op == "entity_filter.apply" || op == "entity_filter.release") &&
+                event.has("args") && event.opt("args") !is JSONObject,
         )
     }
 

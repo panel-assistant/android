@@ -1,0 +1,268 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {installEntityObserverLoad} from '../../app/src/main/assets/entity-observer-load.mjs';
+
+const source = hash => ({version: 'pa-lovelace-source-v1', hash: hash.repeat(64)});
+const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return {promise, resolve, reject}; };
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const raw = (accessed, missing = []) => JSON.stringify({type: 'entityLearningAccesses', payload: {accessed, missing}});
+function fixture(overrides = {}) {
+  const events = [], callbacks = [], projections = [], retired = [], owners = [];
+  let config = {title: 'C'}, request = 0, stopped = 0;
+  const connection = {sendMessagePromise(message) { events.push('core'); request++; return Promise.resolve(config); }};
+  const root = {hass: {connection, states: {}}};
+  const host = {location: {pathname: '/test/view'}, document: {querySelector: () => root}, TextEncoder};
+  class Panel {
+    constructor() { this.hass = root.hass; this.urlPath = 'test'; this.isConnected = true; this.lovelace = {editMode: false}; }
+    async _fetchConfig(force = false) {
+      const result = await (this.llConfProm ?? this.hass.connection.sendMessagePromise({type: 'lovelace/config', url_path: this.urlPath, force}));
+      this._setLovelaceConfig(true, result);
+      return result;
+    }
+    _setLovelaceConfig(_fresh, value) { events.push('strategy'); this.lovelace.rawConfig = value; overrides.publish?.(this, value); }
+  }
+  const originalFetch = Panel.prototype._fetchConfig, originalPublish = Panel.prototype._setLovelaceConfig;
+  const native = {
+    async begin(input) { events.push('begin'); return {...input, handle: input.request, nonce: `nonce-${input.request}`, life: 1, context: 'lease'}; },
+    async capture(input) { events.push('capture'); return {accepted: true, handle: input.handle}; },
+    async callback(input) { callbacks.push(input); return {accepted: true}; },
+    async sourceError(input) { retired.push(input); return {accepted: true}; },
+    ...overrides.native,
+  };
+  const port = installEntityObserverLoad({host, panelPrototype: Panel.prototype, native,
+    async codec(value) { events.push('codec'); assert.equal(value, config); return source(value.title === 'C' ? 'c' : 'd'); },
+    viewForLoad: () => 'view', onProjection: value => projections.push(value), ...overrides.options});
+  port.bind((top, hass) => { events.push('arm'); assert.equal(top, root); owners.push(port.owner(top, hass)); }, () => { stopped++; });
+  const panel = new Panel();
+  return {port, panel, host, root, connection, native, owners, events, callbacks, projections, retired,
+    originalFetch, originalPublish, get requestCount() { return request; }, get stoppedCount() { return stopped; },
+    get config() { return config; }, set config(value) { config = value; }};
+}
+
+test('fresh original Core request is gated, captured before strategy and reported unchanged', async () => {
+  const f = fixture();
+  assert.equal(await f.panel._fetchConfig(), f.config);
+  assert.deepEqual(f.events, ['arm', 'begin', 'core', 'codec', 'capture', 'strategy']);
+  f.port.read(f.owners[0], 'light.one', true); f.port.read(f.owners[0], 'light.one', true);
+  f.port.read(f.owners[0], 'sensor.absent', false); f.port.read(f.owners[0], 'sensor.absent', false);
+  const message = raw({'light.one': 2}, ['sensor.absent']);
+  f.port.flush(message); await f.port.settled();
+  assert.deepEqual(f.callbacks, [{handle: 'entity-load-1', raw: message}]);
+  const projection = f.projections[0];
+  assert.equal(projection.raw, message); assert.equal(projection.utf8Bytes, Buffer.byteLength(message));
+  assert.equal(projection.owners[0].owner.source.hash, 'c'.repeat(64));
+  assert.equal(projection.owners[0].owner.dashboard, 'test'); assert.equal(projection.owners[0].owner.view, 'view');
+  assert.equal(projection.owners[0].owner.complete, false); assert.equal(projection.owners[0].owner.audit_eligible, false);
+  assert.equal(Object.isFrozen(projection.owners[0].accessed), true);
+  f.port.stop();
+  assert.equal(Object.getPrototypeOf(f.panel)._fetchConfig, f.originalFetch);
+  assert.equal(Object.getPrototypeOf(f.panel)._setLovelaceConfig, f.originalPublish);
+  assert.equal(f.stoppedCount, 1);
+});
+
+test('a diagnostic native load forwards raw reads without a server context lease', async () => {
+  const captures = [];
+  const f = fixture({native: {
+    async begin(input) { return {...input, handle: input.request, nonce: 'local-attempt', life: 1}; },
+    async capture(input) { captures.push(input); return {accepted: true, handle: input.handle}; },
+  }});
+  assert.equal(await f.panel._fetchConfig(), f.config);
+  assert.equal(f.port.active, true);
+  assert.deepEqual(captures, [{handle: 'entity-load-1', source: source('c')}]);
+  f.port.read(f.owners[0], 'light.one', true);
+  const message = raw({'light.one': 1});
+  f.port.flush(message); await f.port.settled();
+  assert.deepEqual(f.callbacks, [{handle: 'entity-load-1', raw: message}]);
+  const owner = f.projections[0].owners[0].owner;
+  assert.equal(owner.audit_eligible, false); assert.equal(owner.complete, false);
+  assert.equal(Object.hasOwn(owner, 'context'), false);
+  assert.equal(Object.hasOwn(owner, 'loaded_source'), false);
+  f.port.stop();
+});
+
+test('a malformed supplied context cannot qualify a diagnostic load', async () => {
+  for (const context of [null, '', 42, 'x'.repeat(4097)]) {
+    const f = fixture({native: {async begin(input) {
+      return {...input, handle: input.request, nonce: 'local-attempt', life: 1, context};
+    }}});
+    assert.equal(await f.panel._fetchConfig(), f.config);
+    assert.equal(f.port.active, false);
+    f.port.read(f.owners[0], 'light.one', true);
+    f.port.flush(raw({'light.one': 1})); await f.port.settled();
+    assert.equal(f.callbacks.length, 0);
+  }
+});
+
+test('reads before captured source binding never receive a later source owner', async () => {
+  let f;
+  f = fixture({native: {async begin(input) {
+    f.port.read(f.owners[0], 'light.early', true);
+    return {...input, handle: input.request, nonce: 'nonce', life: 1, context: 'lease'};
+  }}});
+  await f.panel._fetchConfig();
+  f.port.read(f.owners[0], 'light.late', true);
+  f.port.flush(raw({'light.early': 1, 'light.late': 1})); await f.port.settled();
+  assert.equal(f.callbacks.length, 0); assert.equal(f.port.active, false);
+  assert.deepEqual(f.projections[0].owners.map(row => row.owner?.source.hash ?? null), [null, 'c'.repeat(64)]);
+});
+
+test('read-time A ownership is preserved across a B arm and mixed callback is refused', async () => {
+  const f = fixture();
+  await f.panel._fetchConfig();
+  const old = f.owners[0];
+  f.port.read(old, 'light.a', true);
+  f.config = {title: 'D'}; await f.panel._fetchConfig(true);
+  f.port.read(f.owners[1], 'light.b', true);
+  f.port.flush(raw({'light.a': 1, 'light.b': 1})); await f.port.settled();
+  const owners = f.projections[0].owners.map(row => row.owner);
+  assert.deepEqual(owners.map(owner => owner.handle), ['entity-load-1', 'entity-load-2']);
+  assert.deepEqual(owners.map(owner => owner.source.hash), ['c'.repeat(64), 'd'.repeat(64)]);
+  assert.equal(f.callbacks.length, 0); assert.equal(f.port.active, false);
+});
+
+test('a retained old proxy cannot be relabelled as the new load', async () => {
+  const f = fixture();
+  await f.panel._fetchConfig(); const old = f.owners[0];
+  f.config = {title: 'D'}; await f.panel._fetchConfig();
+  f.port.read(old, 'light.old', true);
+  f.port.flush(raw({'light.old': 1})); await f.port.settled();
+  assert.equal(f.projections[0].owners[0].owner.handle, 'entity-load-1');
+  assert.equal(f.projections[0].owners[0].lifetime_clean, false);
+  assert.equal(f.callbacks.length, 0); assert.equal(f.port.active, false);
+});
+
+test('a preexisting preload cannot acquire a begin token or qualify a read', async () => {
+  const f = fixture(); f.panel.llConfProm = Promise.resolve(f.config);
+  assert.equal(await f.panel._fetchConfig(), f.config);
+  assert.equal(f.requestCount, 0); assert.equal(f.events.includes('begin'), false);
+  f.port.read(f.owners[0], 'light.preload', true); f.port.flush(raw({'light.preload': 1}));
+  assert.equal(f.projections[0].owners[0].owner, null); assert.equal(f.callbacks.length, 0);
+});
+
+test('observer timeout releases exactly one original Core request and retires late ownership', async () => {
+  const gate = deferred();
+  const f = fixture({native: {begin: () => gate.promise}, options: {observerTimeoutMs: 15}});
+  assert.equal(await f.panel._fetchConfig(), f.config);
+  assert.equal(f.requestCount, 1); assert.equal(f.port.active, false); assert.equal(f.stoppedCount, 1);
+  gate.resolve({request: 'entity-load-1', handle: 'late-handle', nonce: 'nonce', life: 1, context: 'lease'});
+  await tick();
+  assert.deepEqual(f.retired, [{handle: 'late-handle', error: 'late_begin'}]);
+});
+
+test('capture exceptions leave the exact original result usable and stop only observation', async () => {
+  const f = fixture({options: {codec() { throw Error('broken codec'); }}});
+  assert.equal(await f.panel._fetchConfig(), f.config);
+  assert.equal(f.panel.lovelace.rawConfig, f.config); assert.equal(f.requestCount, 1);
+  assert.equal(f.port.active, false); assert.equal(f.stoppedCount, 1);
+  await tick(); assert.equal(f.retired[0].handle, 'entity-load-1');
+});
+
+test('projection mismatch and collector loss cannot forward evidence', async () => {
+  for (const loss of [false, true]) {
+    const f = fixture(); await f.panel._fetchConfig();
+    f.port.read(f.owners[0], 'light.one', true);
+    if (loss) f.port.drop(1, 'collector_cap'); else f.port.flush(raw({'light.one': 2}));
+    await f.port.settled(); assert.equal(f.callbacks.length, 0); assert.equal(f.port.active, false);
+  }
+});
+
+test('overlapping loads remain usable without fabricating a second eligible owner', async () => {
+  const gate = deferred();
+  const f = fixture({native: {begin: () => gate.promise}});
+  const first = f.panel._fetchConfig();
+  const second = f.panel._fetchConfig(true);
+  gate.resolve({request: 'entity-load-1', handle: 'A', nonce: 'nonce', life: 1, context: 'lease'});
+  assert.equal(await first, f.config); assert.equal(await second, f.config);
+  assert.equal(f.requestCount, 2); assert.equal(f.port.active, false);
+  assert.equal(f.callbacks.length, 0);
+});
+
+test('synchronous strategy reads carry the already captured actual source owner', async () => {
+  let f;
+  f = fixture({publish() { f.port.read(f.owners[0], 'light.strategy', true); }});
+  assert.equal(await f.panel._fetchConfig(), f.config);
+  f.port.flush(raw({'light.strategy': 1})); await f.port.settled();
+  assert.equal(f.callbacks[0].handle, 'entity-load-1');
+  assert.equal(f.projections[0].owners[0].owner.source.hash, 'c'.repeat(64));
+});
+
+test('original Core and strategy exceptions retain their exact identity and stop observation', async () => {
+  for (const phase of ['core', 'strategy']) {
+    const failure = Error(`${phase} failure`);
+    const f = fixture({publish: phase === 'strategy' ? () => { throw failure; } : undefined});
+    if (phase === 'core') f.connection.sendMessagePromise = () => Promise.reject(failure);
+    await assert.rejects(f.panel._fetchConfig(), error => error === failure);
+    assert.equal(f.port.active, false); assert.equal(f.stoppedCount, 1);
+    assert.equal(Object.getPrototypeOf(f.panel)._fetchConfig, f.originalFetch);
+  }
+});
+
+test('connection changes during captured-source acknowledgement cannot bind that render', async () => {
+  const gate = deferred();
+  const f = fixture({native: {capture: () => gate.promise}});
+  const loading = f.panel._fetchConfig(); await tick();
+  f.root.hass.connection = {sendMessagePromise: () => Promise.resolve(f.config)};
+  gate.resolve({accepted: true, handle: 'entity-load-1'});
+  assert.equal(await loading, f.config);
+  assert.equal(f.port.active, false); assert.equal(f.callbacks.length, 0);
+});
+
+test('late callback acknowledgement cannot transfer activity to a successor source', async () => {
+  const result = deferred();
+  const f = fixture({native: {callback(input) { f.callbacks.push(input); return result.promise; }}});
+  await f.panel._fetchConfig();
+  f.port.read(f.owners[0], 'light.a', true); f.port.flush(raw({'light.a': 1})); await tick();
+  f.config = {title: 'D'}; await f.panel._fetchConfig();
+  result.resolve({accepted: true}); await f.port.settled();
+  assert.equal(f.callbacks.length, 1); assert.equal(f.callbacks[0].handle, 'entity-load-1');
+  assert.equal(f.port.active, false);
+});
+
+test('codec snapshot contract preserves read-time source while hashing asynchronously', async () => {
+  const gate = deferred();
+  const f = fixture({options: {codec(value) {
+    const identity = source(value.title === 'C' ? 'c' : 'd');
+    return gate.promise.then(() => identity);
+  }}});
+  const loading = f.panel._fetchConfig(); await tick();
+  f.config.title = 'D'; gate.resolve();
+  assert.equal(await loading, f.config);
+  f.port.read(f.owners[0], 'light.one', true); f.port.flush(raw({'light.one': 1})); await f.port.settled();
+  assert.equal(f.projections[0].owners[0].owner.source.hash, 'c'.repeat(64));
+});
+
+test('an inactive installer stops a subsequently bound collector immediately', () => {
+  const proto = {};
+  Object.defineProperty(proto, '_fetchConfig', {value() {}, configurable: false, writable: false});
+  Object.defineProperty(proto, '_setLovelaceConfig', {value() {}, configurable: true, writable: true});
+  const native = Object.fromEntries(['begin', 'capture', 'callback', 'sourceError'].map(name => [name, () => {}]));
+  const port = installEntityObserverLoad({host: {TextEncoder}, panelPrototype: proto, native, codec() {}, viewForLoad: () => ''});
+  assert.equal(port.active, false);
+  let stopped = 0; port.bind(() => {}, () => { stopped++; });
+  assert.equal(stopped, 1);
+});
+
+test('an exception retiring a failed source is contained outside the Home Assistant caller', async () => {
+  const f = fixture({native: {sourceError() { throw Error('retirement failure'); }}, options: {codec() { throw Error('codec failure'); }}});
+  assert.equal(await f.panel._fetchConfig(), f.config); await tick();
+  assert.equal(f.port.active, false); assert.equal(f.stoppedCount, 1);
+});
+
+test('replacing the root hass object or root element refuses the old immutable read owner', async () => {
+  for (const replacement of ['hass', 'root']) {
+    const f = fixture(); await f.panel._fetchConfig();
+    const capturedHass = f.panel.hass, owner = f.owners[0];
+    const successor = {hass: {connection: {sendMessagePromise: () => Promise.resolve(f.config)}, states: {}}};
+    if (replacement === 'hass') f.root.hass = successor.hass;
+    else f.host.document.querySelector = () => successor;
+    // The panel can temporarily retain an older hass reference during root reconciliation.
+    assert.equal(f.panel.hass, capturedHass); assert.equal(f.panel.hass.connection, f.connection);
+    f.port.read(owner, 'light.old_root', true);
+    f.port.flush(raw({'light.old_root': 1})); await f.port.settled();
+    assert.equal(f.callbacks.length, 0); assert.equal(f.port.active, false); assert.equal(f.stoppedCount, 1);
+    const projection = f.projections[0].owners[0];
+    assert.equal(projection.owner.handle, 'entity-load-1');
+    assert.equal(projection.owner.source.hash, 'c'.repeat(64));
+    assert.equal(projection.lifetime_clean, false);
+  }
+});
