@@ -20,9 +20,10 @@ export const THEMES = ['light', 'dark'];
 export const BROWSERS = ['chromium', 'webkit'];
 
 // Panel sizes are the escape hatch on the panel's own screen: only cut-off text (a) and unreachable
-// controls (c) block there. The four supported views block on every error; the enlarged-text phone view
-// blocks on (a) to (c) and reports (d). The sidebar views put the page in an iframe beside Home
-// Assistant's own chrome, exactly as Panel Assistant proxies it.
+// controls (c) block there. The four supported views block on every error. The geometry views (the
+// narrowest laptop, and a phone with enlarged text) block on (a) to (c) and report (d): there a wrap or
+// a taller card is the narrower card or the larger text working. The sidebar views put the page in an
+// iframe beside Home Assistant's own chrome, exactly as Panel Assistant proxies it.
 export const VIEWS = [
   { name: 'panel-square', tier: 'panel', width: 480, height: 480 },
   { name: 'panel-wide', tier: 'panel', width: 520, height: 480 },
@@ -31,9 +32,10 @@ export const VIEWS = [
   { name: 'sidebar-phone', tier: 'supported', width: 390, height: 844, host: { toolbar: 56, sidebar: 0 } },
   { name: 'sidebar-tablet', tier: 'supported', width: 820, height: 1180, host: { toolbar: 56, sidebar: 56 } },
   { name: 'direct-desktop', tier: 'supported', width: 1440, height: 900 },
-  // A phone with the browser's text size raised (root font 20 px, about Android's "Large" font scale): text
-  // cut off, overflow, overlap and unreachable controls block; a wrap or a taller card is only reported.
-  { name: 'phone-large', tier: 'enlarged', width: 390, height: 844, font: 20 },
+  // The narrowest laptop: its 400px masonry cards leave a control column of under 200px.
+  { name: 'direct-laptop', tier: 'geometry', width: 1280, height: 800 },
+  // A phone with the browser's text size raised (root font 20 px, about Android's "Large" font scale).
+  { name: 'phone-large', tier: 'geometry', width: 390, height: 844, font: 20 },
 ];
 
 /** A browser context at the view's size, with its enlarged text applied from the first style resolution. */
@@ -395,8 +397,8 @@ export function verdict(result, english, view, locale, scale = 1) {
   const englishKeys = (list) => new Set((english?.[list] || []).map((item) => item.key));
   const isEnglish = locale === 'en';
   const panel = view.tier === 'panel';
-  // Enlarged text: a wrap or a taller card is the text size working, not a defect.
-  const cosmetic = panel || view.tier === 'enlarged';
+  // Geometry views: a wrap or a taller card is the narrower card or the larger text working.
+  const cosmetic = panel || view.tier === 'geometry';
   const add = (family, item, blocking) => (blocking ? errors : reports).push(`(${family}) ${item.key}${item.text ? ` “${item.text}”` : ''}${item.by && item.by !== 'self' ? ` [by ${item.by}]` : ''}${item.lines ? ` [${item.lines} lines]` : ''}${item.amount ? ` [${item.amount}px]` : ''}${item.culprits ? ` [${item.culprits.join(' | ')}]` : ''}`);
 
   const cutInEnglish = englishKeys('cut');

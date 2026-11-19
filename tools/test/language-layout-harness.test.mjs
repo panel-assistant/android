@@ -155,7 +155,7 @@ for (const browserName of BROWSERS) {
         const { errors, reports } = verdict(broken, english, view, 'de', scales.de);
         const found = (list, family, key) => list.some((line) => line.includes(`(${family}`) && (!key || line.includes(key)));
         const blocking = view.tier !== 'panel';
-        // Wraps and card growth block only in the supported views; panel sizes and enlarged text report them.
+        // Wraps and card growth block only in the supported views; panel sizes and geometry views report them.
         const cosmetic = view.tier !== 'supported';
         assert.ok(found(errors, 'a cut off', 'mutant-cut'), `${view.name}: cut-off text must fail\n${errors.join('\n')}`);
         assert.ok(found(errors, 'c unreachable', 'mutant-offscreen'), `${view.name}: an off-screen control must fail`);

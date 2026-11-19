@@ -24,13 +24,14 @@ the check that a translation has not broken a page.
 - **Views**: the panel's own screen at 480×480, 520×480 and 480×800; the Panel Assistant sidebar, with the
   page embedded (`data-embedded`) in an iframe beside Home Assistant's chrome, on desktop (1440×900, 256 px
   menu, 56 px toolbar), phone (390×844, full width) and tablet (820×1180, 56 px rail); direct `:8888` on
-  desktop (1440×900); and direct `:8888` on a phone with the browser's text size raised (`phone-large`,
+  desktop (1440×900) and on the narrowest laptop (1280×800); and direct `:8888` on a phone with the browser's text size raised (`phone-large`,
   390×844 with a 20 px root font, about Android's "Large" font scale, applied before any page script runs).
 - **Errors**: (a) text cut off or hidden; (b) horizontal overflow, content escaping its card, overlapping
   controls and labels; (c) a control off-screen or clipped out of reach; (d) a control or label (button, tab,
   toggle, card title, field label, column header) wrapping onto a second line, or a card growing too much.
-  On the panel sizes only (a) and (c) block; (b) and (d) are reported. With enlarged text (a) to (c) block
-  and (d) is reported: a label that wraps or a card that grows is the larger text working.
+  On the panel sizes only (a) and (c) block; (b) and (d) are reported. In the two geometry views (the
+  1280 laptop and the enlarged-text phone) (a) to (c) block and (d) is reported: a label that wraps or a
+  card that grows is the narrower card or the larger text working.
 - **English is the baseline** at the same page, view, theme and browser: truncation or wrapping English shows
   too is reported, not blocking (English cosmetics stay report-only). Overflow, overlap and unreachable
   controls are absolute.
