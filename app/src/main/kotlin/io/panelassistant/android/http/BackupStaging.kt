@@ -7,8 +7,9 @@ import java.io.File
 /** Conservative disk peak while source entries, archive plaintext and optional ciphertext overlap. */
 internal fun backupStagingRequirement(includeCompanion: Boolean, encrypted: Boolean): Long {
     val sources = MAX_BACKUP_MANIFEST_BYTES +
-        2L * MAX_ENTITY_BACKUP_TEXT_BYTES +
+        3L * MAX_ENTITY_BACKUP_TEXT_BYTES +
         MAX_PROFILE_BACKUP_ENTRY_BYTES +
+        MAX_STATE_BACKUP_BYTES +
         io.panelassistant.android.backup.WakeWordBackup.MAX_ENTRY_BYTES +
         if (includeCompanion) MAX_COMPANION_BACKUP_BYTES else 0L
     val archives = MAX_RESTORE_BYTES * if (encrypted) 2L else 1L
