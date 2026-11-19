@@ -61,6 +61,17 @@ internal fun bindAcceptedHello(
     return true
 }
 
+/**
+ * A push of what Panel Assistant states on session [session]: a presence result (`presence.update`) goes to the
+ * presence store, Home Assistant facts to the facts store. Returns what was stored, empty when refused.
+ */
+internal fun storeStatedPush(config: Config, op: String, args: org.json.JSONObject, session: String, admit: () -> Boolean): Set<String> =
+    if (op == io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol.MANAGE_PRESENCE_UPDATE) {
+        if (io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.push(config, args, session, admit)) setOf(op) else emptySet()
+    } else {
+        io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.mergePush(config, op, args, session, admit)
+    }
+
 internal class ServiceHaLinks(
     private val context: Context,
     private val scope: CoroutineScope,
@@ -152,15 +163,7 @@ internal class ServiceHaLinks(
                 { settings, admit -> server().applyManagedSettings(settings, admit) },
                 door = { server().manageDoor() },
                 managedProfiles = { op, args, admit -> server().managedProfileRequest(op, args, admit) },
-                haFacts = { op, args, session, admit ->
-                    if (op == io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol.MANAGE_PRESENCE_UPDATE) {
-                        if (io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.push(config, args, session, admit)) {
-                            setOf(op)
-                        } else emptySet()
-                    } else {
-                        io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.mergePush(config, op, args, session, admit)
-                    }
-                },
+                haFacts = { op, args, session, admit -> storeStatedPush(config, op, args, session, admit) },
                 localAdb = io.panelassistant.android.panelassistant.LocalAdbRuntime.create(context, scope, config),
                 blobs = io.panelassistant.android.panelassistant.PanelAssistantBlobs(haSessionAuthority),
             ) { op, args, onPending -> server().managementRequest(op, args, onPending, haSessionAuthority) },

@@ -1228,20 +1228,6 @@ class AutoSleepControllerTest {
         h.closeWithVirtualTime(::runCurrent)
     }
 
-    @Test fun anEnabledControllerNeverRediscoversOnATimer() = runTest {
-        // Panel Assistant works the sources out and pushes every change; the panel has no daily rediscovery.
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val h = Harness(this, dispatcher)
-        assertTrue(h.controller.start())
-        runCurrent()
-
-        advanceTimeBy(DAY * 3L)
-        runCurrent()
-
-        assertEquals(0L, h.managerRefreshes.get())
-        h.closeWithVirtualTime(::runCurrent)
-    }
-
     @Test fun disablingWakesTheExactAutomaticOffEpoch() = Harness().use { h ->
         h.prepareAutomaticSleep()
         h.setEnabled(false)

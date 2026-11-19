@@ -502,7 +502,7 @@ class HaAmbientLuxSubscriberTest {
             JSONObject().put("entity_id", entityId).put("start", 0L).put("end", Long.MAX_VALUE).put("minutes", JSONArray())
         }
 
-        override suspend fun read(kind: String, args: JSONObject, timeoutMs: Long): JSONObject {
+        override suspend fun read(kind: String, args: JSONObject, timeoutMs: Long, waitForSession: Boolean): JSONObject {
             kinds += kind
             this.args += args
             failure?.let { throw PanelAssistantReadException(it) }

@@ -12,6 +12,8 @@ import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.setPresenceHaSources
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.selects.onTimeout
@@ -55,6 +57,18 @@ class PanelAssistantPresenceTest {
         assertEquals("pulse", held.result.sources.single().behaviour)
         assertTrue(held.result.sources.single().available)
         assertEquals(DIGEST, PanelAssistantPresenceStore.offer(config)!!.getString("held"))
+    }
+
+    @Test fun `a result kept from before a restart serves Auto sleep before any hello`() {
+        // An Area no other test states, so only the persisted record can answer.
+        val prefs = fakePreferences(mapOf("auto_sleep" to true, PresenceMode.KEY to "home_assistant", "ha_area" to "Restart room"))
+        val config = bind(Config(prefs.instance))
+        prefs.values[PanelAssistantPresenceStore.PREF] = JSONObject()
+            .put("owner", HaConnectionRoutes.ownerKey(config))
+            .put("request", JSONObject().put("area", "Restart room").put("sources", JSONArray()))
+            .put("result", RESULT).put("unsupported", false).toString()
+
+        assertEquals(DIGEST, (PanelAssistantPresenceStore.stated(config) as PanelAssistantPresenceStated.Held).result.digest)
     }
 
     @Test fun `a reply naming the held digest, or still working it out, keeps the result for the same request`() {
@@ -169,8 +183,8 @@ class PanelAssistantPresenceTest {
         var bound: PanelAssistantSession? = null
         val owner = owner(connection, requests) { _, session -> bound = session; true }
 
-        // Asked before any session exists: it is sent once the hello is accepted.
-        val read = async { requests.read(PanelAssistantHaReads.LUX_SOURCES, JSONObject(), 60_000L) }
+        // Asked before any session exists, as the light seed is at service start: it is sent once the hello is accepted.
+        val read = async { requests.read(PanelAssistantHaReads.LUX_SOURCES, JSONObject(), 60_000L, waitForSession = true) }
         runCurrent()
         owner.replaceDemand(DEMAND)
         runCurrent()
@@ -190,7 +204,12 @@ class PanelAssistantPresenceTest {
 
     @Test fun `a refused read carries Panel Assistant's code, and one with no session times out`() = runTest {
         val requests = PanelAssistantSessionRequests(offer = { null })
-        val lone = async { runCatching { requests.read(PanelAssistantHaReads.LUX_HISTORY, JSONObject(), 1_000L) }.exceptionOrNull() }
+        assertEquals("an interactive read does not wait for a session", PanelAssistantHaReads.CODE_NO_SESSION,
+            (runCatching { requests.read(PanelAssistantHaReads.LUX_SOURCES, JSONObject(), 1_000L) }.exceptionOrNull()
+                as PanelAssistantReadException).code)
+        val lone = async {
+            runCatching { requests.read(PanelAssistantHaReads.LUX_HISTORY, JSONObject(), 1_000L, waitForSession = true) }.exceptionOrNull()
+        }
         advanceTimeBy(1_001L)
         runCurrent()
         assertEquals(PanelAssistantHaReads.CODE_TIMEOUT, (lone.await() as PanelAssistantReadException).code)
@@ -241,6 +260,50 @@ class PanelAssistantPresenceTest {
         runCurrent()
         assertTrue(connection.sent.map(::JSONObject).last { it.getString("type") == "panel_assistant/presence" }.isNull("presence"))
         owner.close()
+    }
+
+    // -- through the callers ------------------------------------------------------------------------------------
+
+    @Test fun `a presence update push is applied through the management session and the service's dispatch`() {
+        val config = presenceConfig()
+        PanelAssistantPresenceStore.hello(config, "session-a", PanelAssistantPresenceStore.offer(config), JSONObject().put("version", 1), replied = true)
+        val requests = PanelAssistantManagementRequests(
+            CoroutineScope(Dispatchers.Unconfined),
+            PanelAssistantManagement.of({ error("snapshot") }, { _, _ -> null }, haFacts = { op, args, session, admit ->
+                io.panelassistant.android.storeStatedPush(config, op, args, session, admit)
+            }),
+            PanelAssistantSession(5, "session-a", listOf("management"), "1"), { 0L },
+        )
+
+        requests.onRequest(PanelAssistantSessionEvent.Manage(
+            "push-1", "session-a", PanelAssistantTransportProtocol.MANAGE_PRESENCE_UPDATE, null, 10_000,
+            JSONObject().put("presence", RESULT),
+        ))
+
+        assertEquals("applied", JSONObject(awaitAnswer(requests)).getString("outcome"))
+        assertEquals(DIGEST, (PanelAssistantPresenceStore.stated(config) as PanelAssistantPresenceStated.Held).result.digest)
+        requests.close()
+    }
+
+    @Test fun `an accepted hello binds its presence reply against the offer it carried`() {
+        val config = presenceConfig()
+        val route = HaConnectionRoutes.current(config)
+        val offer = PanelAssistantPresenceStore.offer(config)
+
+        assertTrue(io.panelassistant.android.bindAcceptedHello(config, route, PanelAssistantSession(
+            5, "session-h", emptyList(), "1.1.0", presence = RESULT, presenceReplied = true, presenceOffer = offer,
+        )))
+
+        assertEquals(DIGEST, (PanelAssistantPresenceStore.stated(config) as PanelAssistantPresenceStated.Held).result.digest)
+    }
+
+    private fun awaitAnswer(requests: PanelAssistantManagementRequests): String {
+        val deadline = System.nanoTime() + 10_000_000_000L
+        while (true) {
+            requests.next(1L)?.let { return it }
+            check(System.nanoTime() < deadline) { "no answer" }
+            Thread.sleep(5)
+        }
     }
 
     // -- helpers -----------------------------------------------------------------------------------------------

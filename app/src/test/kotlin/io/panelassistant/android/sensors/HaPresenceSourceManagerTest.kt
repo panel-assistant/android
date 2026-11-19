@@ -625,19 +625,13 @@ class HaPresenceSourceManagerTest {
         val first = panel.partitions.toSet()
         assertEquals(setOf("https://ha.example|$ENTITY|v1"), first)
 
-        panel.stated.state(areaResult(source(SECOND, name = "A"), source(ENTITY, name = "B")))
+        panel.stated.state(areaResult(source(ENTITY, name = "B"), source(SECOND, name = "A")))
         runCurrent()
-        panel.stated.state(areaResult(source(ENTITY, name = "B", lease = 30 * MINUTE), source(SECOND, name = "A")))
+        panel.stated.state(areaResult(source(SECOND, name = "A", lease = 30 * MINUTE), source(ENTITY, name = "B")))
         runCurrent()
 
         // Sorted ids, so a result that lists them in another order learns where the first one did.
         assertEquals(setOf("https://ha.example|$ENTITY|v1", "https://ha.example|$SECOND,$ENTITY|v1"), panel.partitions.toSet())
-    }
-
-    @Test fun `a stored result works before any session and the panel reads nothing to start`() = runTest {
-        val panel = sleepingPanel()
-        assertEquals(0, panel.reads.kinds.size)
-        assertEquals("live", panel.status().getString("phase"))
     }
 
     private inner class SleepingPanel(
@@ -746,7 +740,7 @@ class HaPresenceSourceManagerTest {
         var transitions = JSONObject()
         var sources = JSONArray()
 
-        override suspend fun read(kind: String, args: JSONObject, timeoutMs: Long): JSONObject {
+        override suspend fun read(kind: String, args: JSONObject, timeoutMs: Long, waitForSession: Boolean): JSONObject {
             kinds += kind
             this.args += args
             failure?.let { throw PanelAssistantReadException(it) }

@@ -269,9 +269,12 @@ internal object PanelAssistantPresenceStore {
 internal class PanelAssistantReadException(val code: String) : RuntimeException(code)
 
 /** On-demand reads of Home Assistant over the panel's own Panel Assistant session (protocol section 28.5). */
-internal fun interface PanelAssistantHaReads {
-    /** The answer to `panel_assistant/ha_read` of [kind] with [args]; throws [PanelAssistantReadException]. */
-    suspend fun read(kind: String, args: JSONObject, timeoutMs: Long): JSONObject
+internal interface PanelAssistantHaReads {
+    /**
+     * The answer to `panel_assistant/ha_read` of [kind] with [args]; throws [PanelAssistantReadException]. With no
+     * session open it fails at once, unless [waitForSession] lets it wait for the next one within [timeoutMs].
+     */
+    suspend fun read(kind: String, args: JSONObject, timeoutMs: Long, waitForSession: Boolean = false): JSONObject
 
     companion object {
         const val PRESENCE_SOURCES = "presence_sources"
@@ -284,14 +287,17 @@ internal fun interface PanelAssistantHaReads {
         const val CODE_HISTORY_TRANSPORT = "history_transport"
         const val CODE_HISTORY_LIMIT = "history_limit"
 
-        val UNAVAILABLE = PanelAssistantHaReads { _, _, _ -> throw PanelAssistantReadException(CODE_NO_SESSION) }
+        val UNAVAILABLE: PanelAssistantHaReads = object : PanelAssistantHaReads {
+            override suspend fun read(kind: String, args: JSONObject, timeoutMs: Long, waitForSession: Boolean): JSONObject =
+                throw PanelAssistantReadException(CODE_NO_SESSION)
+        }
     }
 }
 
 /**
  * The panel's own requests on its Panel Assistant session: `panel_assistant/presence` restating its presence
- * request, and `panel_assistant/ha_read`. A read made while no session is open waits for the next one, within its
- * timeout; one sent on a session that ends fails. The transport owner is the only sender: it takes each frame
+ * request, and `panel_assistant/ha_read`. A read made while no session is open fails at once, or, when it asks to,
+ * waits for the next one within its timeout; one sent on a session that ends fails. The transport owner is the only sender: it takes each frame
  * with [next] and hands every result frame to [result].
  */
 internal class PanelAssistantSessionRequests(
@@ -383,9 +389,12 @@ internal class PanelAssistantSessionRequests(
         return true
     }
 
-    override suspend fun read(kind: String, args: JSONObject, timeoutMs: Long): JSONObject {
+    override suspend fun read(kind: String, args: JSONObject, timeoutMs: Long, waitForSession: Boolean): JSONObject {
         val pending = Pending.Read(kind, args, CompletableDeferred())
-        synchronized(lock) { queue.addLast(pending) }
+        synchronized(lock) {
+            if (token == null && !waitForSession) throw PanelAssistantReadException(PanelAssistantHaReads.CODE_NO_SESSION)
+            queue.addLast(pending)
+        }
         wake.trySend(Unit)
         try {
             return withTimeout(timeoutMs) { pending.answer.await() }

@@ -5,6 +5,7 @@ import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.control.AMBIENT_MINUTE_MS
 import io.panelassistant.android.dashboard.EntityFilterProtocol
 import io.panelassistant.android.panelassistant.PanelAssistantHaReads
+import io.panelassistant.android.panelassistant.PanelAssistantReadException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -202,7 +203,9 @@ class HaAmbientLuxSubscriber internal constructor(
                             HaAmbientCandidateProjection(
                                 items = candidates.items,
                                 refreshedAtEpochMs = epochMillis(),
-                                error = safeDetail(error, "Home Assistant candidate discovery failed"),
+                                // A refused read's code is not prose for the page.
+                                error = if (error is PanelAssistantReadException) CANDIDATE_FAILURE
+                                else safeDetail(error, CANDIDATE_FAILURE),
                             )
                         },
                     )
@@ -282,7 +285,10 @@ class HaAmbientLuxSubscriber internal constructor(
         validateEntityId(entityId)
         val session = resolveSession(force = false)
         val owner = session.owner ?: throw HaProtocolException("Home Assistant credentials changed during history retrieval")
-        val answer = reads.read(PanelAssistantHaReads.LUX_HISTORY, JSONObject().put("entity_id", entityId), HISTORY_READ_TIMEOUT_MS)
+        // Asked at service start too, so it waits for the session to come up.
+        val answer = reads.read(
+            PanelAssistantHaReads.LUX_HISTORY, JSONObject().put("entity_id", entityId), HISTORY_READ_TIMEOUT_MS, waitForSession = true,
+        )
         return HaAmbientHistorySeed(
             entityId = entityId,
             baseUrl = session.baseUrl.trim().trimEnd('/'),
@@ -462,6 +468,7 @@ class HaAmbientLuxSubscriber internal constructor(
         /** Collapses a burst of picker requests (debounced keystrokes) into one Home Assistant read. */
         const val CANDIDATE_FRESH_MS = 5_000L
         const val CANDIDATE_READ_TIMEOUT_MS = 20_000L
+        const val CANDIDATE_FAILURE = "Home Assistant candidate discovery failed"
         /** Long enough for the session to come up when the seed is asked for at service start. */
         const val HISTORY_READ_TIMEOUT_MS = 120_000L
         const val MAX_CANDIDATE_ROWS = 100_000
