@@ -207,6 +207,8 @@ internal class PanelAssistantTransportOwner(
     private val onConnection: (io.panelassistant.android.sensors.HaApiSession, PanelAssistantSession) -> Boolean = { _, _ -> true },
     private val checkPreferred: suspend () -> Boolean = { false },
     private val onTransportFailure: (io.panelassistant.android.HaConnectionRoute) -> Unit = {},
+    /** The current session's Home Assistant refused the hello `entry_removed`: its Panel Assistant removed this panel. */
+    private val onEntryRemoved: (io.panelassistant.android.sensors.HaApiSession) -> Unit = {},
     private val logs: PanelAssistantLogs? = null,
     private val notifications: PanelNotificationSink? = null,
     /** Where the applied shared-settings revision is kept; null serves no `shared_settings.apply` and makes no offer. */
@@ -534,6 +536,9 @@ internal class PanelAssistantTransportOwner(
                                 lifecycleCurrent(run, onLifecycleAuthenticated)
                                 // A panel awaiting its owner's confirmation is managed by Panel Assistant, not missing it.
                                 if (outcome.code in ENROLLMENT_REFUSALS) onConnected()
+                                if (outcome.code == PanelAssistantTransportProtocol.CODE_ENTRY_REMOVED && generation.get() == run) {
+                                    onEntryRemoved(session)
+                                }
                                 refusalRetry(outcome.code, monotonicMillis() < warmUntil)
                             }
                         }

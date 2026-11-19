@@ -77,6 +77,16 @@ internal fun storeStatedPush(config: Config, op: String, args: org.json.JSONObje
         io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.mergePush(config, op, args, session, admit)
     }
 
+/**
+ * The current route's Panel Assistant refused the hello `entry_removed`: it removed this panel, so its
+ * `rest_api_optional` grant no longer holds and the REST API serves again, which the next Home Assistant's Add
+ * panel needs (its setup read and handover come from an address that is not the old session's).
+ */
+internal fun releaseRemovedEntry(config: Config, route: HaConnectionRoute?): Boolean {
+    if (route == null || !HaConnectionRoutes.isCurrent(config, route)) return false
+    return config.forgetRestApiSession()
+}
+
 internal class ServiceHaLinks(
     private val context: Context,
     private val scope: CoroutineScope,
@@ -205,6 +215,7 @@ internal class ServiceHaLinks(
             sharedSettings = io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.of(config),
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },
             onConnection = { session, accepted -> bindAcceptedHello(config, session.route, accepted) },
+            onEntryRemoved = { session -> releaseRemovedEntry(config, session.route) },
             checkPreferred = {
                 val route = HaConnectionRoutes.preferredCandidate(config)
                 if (route == null) false else {

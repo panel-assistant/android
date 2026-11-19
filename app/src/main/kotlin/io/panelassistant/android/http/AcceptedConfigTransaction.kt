@@ -121,8 +121,7 @@ internal class AcceptedConfigTransaction(
         /** Checked once every lock is held, immediately before the commit: false makes the whole call [ApplyAcceptedResult.Stale]. */
         admit: () -> Boolean = { true },
     ): ApplyAcceptedResult = withContext(Dispatchers.IO) {
-        // Owner-only settings (rest_api) are never written by an import, restore, rollback or Panel Assistant.
-        val accepted = withoutUnpairedSignInProvenance(requested) - SettingsRegistry.ownerOnlyKeys
+        val accepted = withoutUnpairedSignInProvenance(requested)
         if (existingOperationTicket != null && !InstallProgress.owns(existingOperationTicket)) {
             return@withContext ApplyAcceptedResult.CompatibilityRefused(
                 "the owning panel operation is no longer active",

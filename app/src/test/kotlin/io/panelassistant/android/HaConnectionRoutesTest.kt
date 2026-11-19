@@ -197,6 +197,14 @@ class HaConnectionRoutesTest {
         assertTrue(bindAcceptedHello(config, HaConnectionRoutes.current(config), granted))
         assertTrue(config.restApiOptionalGranted)
         assertEquals("192.0.2.6", config.haSessionPeer)
+
+        // Panel Assistant removed the panel: its next hello is refused entry_removed, and the grant goes with it.
+        val removed = native(config, Socket(refuse = io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol.CODE_ENTRY_REMOVED))
+        removed.owner.replaceDemand(PanelAssistantTransportDemand(owner, helloIdentity))
+        runCurrent()
+        assertFalse(config.restApiOptionalGranted)
+        assertEquals("", config.haSessionPeer)
+        removed.owner.close()
     }
 
     @Test fun aRouteThatStopsAnsweringStillMovesTheRendererToItsPeer() = runTest {
@@ -465,6 +473,7 @@ class HaConnectionRoutesTest {
             log = {},
             observeForHello = { true },
             onConnection = { session, accepted -> bindAcceptedHello(config, session.route, accepted) },
+            onEntryRemoved = { session -> releaseRemovedEntry(config, session.route) },
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },
         )
         return Native(owner, connects)
@@ -474,6 +483,7 @@ class HaConnectionRoutesTest {
     private class Socket(
         private val answerPings: Boolean = true,
         override val connectedPeer: java.net.InetAddress? = null,
+        private val refuse: String? = null,
         private val hello: (JSONObject) -> Unit = {},
     ) : PanelAssistantTransportConnection {
         private val inbound = Channel<String>(Channel.UNLIMITED)
@@ -482,7 +492,9 @@ class HaConnectionRoutesTest {
             val frame = JSONObject(text)
             val id = frame.getLong("id")
             when (frame.getString("type")) {
-                "panel_assistant/hello" -> inbound.trySend(JSONObject().put("id", id).put("type", "result")
+                "panel_assistant/hello" -> if (refuse != null) inbound.trySend(JSONObject().put("id", id).put("type", "result")
+                    .put("success", false).put("error", JSONObject().put("code", refuse).put("message", "refused")).toString())
+                else inbound.trySend(JSONObject().put("id", id).put("type", "result")
                     .put("success", true).put("result", JSONObject().put("protocol", 5).put("session", "opaque")
                         .put("capabilities", JSONArray()).put("integration", JSONObject().put("version", "1.0.0"))
                         .put("channels", JSONObject().put("accepted", 0).put("unknown", JSONArray())).also(hello)).toString())

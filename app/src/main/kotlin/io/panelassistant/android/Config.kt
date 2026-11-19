@@ -771,16 +771,26 @@ class Config private constructor(
 
     /**
      * Record what an accepted hello says about the REST API: its `rest_api_optional` grant and the address its
-     * socket connected to. Every accepted hello rewrites both, so a hello without the grant reopens the API and
-     * an unknown peer leaves no stale exemption behind.
+     * socket connected to. Every accepted hello rewrites the grant, so a hello without it reopens the API. A hello
+     * whose socket address is unknown keeps the last one: only [forgetRestApiSession] and forgetting the Home
+     * Assistant binding remove it.
      */
     fun recordRestApiSession(capabilities: Collection<String>, peer: java.net.InetAddress?): Boolean {
         val granted = io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL in capabilities
-        val address = peer?.hostAddress?.substringBefore('%').orEmpty()
+        val address = peer?.hostAddress?.substringBefore('%') ?: haSessionPeer
         if (granted == restApiOptionalGranted && address == haSessionPeer) return true
         return durableCommit {
             putBoolean(REST_API_OPTIONAL_GRANTED_PREF, granted)
             if (address.isEmpty()) remove(HA_SESSION_PEER_PREF) else putString(HA_SESSION_PEER_PREF, address)
+        }
+    }
+
+    /** Panel Assistant removed this panel (`entry_removed`): the API opens again until a new binding grants it. */
+    fun forgetRestApiSession(): Boolean {
+        if (!prefs.contains(REST_API_OPTIONAL_GRANTED_PREF) && !prefs.contains(HA_SESSION_PEER_PREF)) return true
+        return durableCommit {
+            remove(REST_API_OPTIONAL_GRANTED_PREF)
+            remove(HA_SESSION_PEER_PREF)
         }
     }
 

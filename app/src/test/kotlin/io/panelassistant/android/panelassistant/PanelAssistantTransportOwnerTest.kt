@@ -1774,6 +1774,17 @@ class PanelAssistantTransportOwnerTest {
         harness.owner.close()
     }
 
+    @Test fun onlyAnEntryRemovedRefusalReportsThePanelRemoved() = runTest {
+        for ((code, expected) in listOf("entry_removed" to 1, "unknown_panel" to 0, "panel_user_mismatch" to 0, "protocol_unsupported" to 0)) {
+            var removed = 0
+            val harness = harness(repeating = { FakeConnection(Ha.refusing(code)) }, onEntryRemoved = { removed++ })
+            harness.owner.replaceDemand(DEMAND)
+            runCurrent()
+            assertEquals(code, expected, removed)
+            harness.owner.close()
+        }
+    }
+
     @Test fun anEntryRemovedRefusalRetriesSlowlyUntilThePanelIsAddedAgain() = runTest {
         val harness = harness(repeating = { FakeConnection(Ha.refusing("entry_removed")) })
         harness.owner.replaceDemand(DEMAND)
@@ -1917,6 +1928,7 @@ class PanelAssistantTransportOwnerTest {
         checkPreferred: suspend () -> Boolean = { false },
         onTransportFailure: (io.panelassistant.android.HaConnectionRoute) -> Unit = {},
         logs: PanelAssistantLogs? = null,
+        onEntryRemoved: (HaApiSession) -> Unit = {},
     ): Harness {
         val connector = FakeConnector(this, script.toMutableList(), repeating, repeatingFailure)
         val forces = mutableListOf<Boolean>()
@@ -1941,6 +1953,7 @@ class PanelAssistantTransportOwnerTest {
             onConnection = onConnection,
             checkPreferred = checkPreferred,
             onTransportFailure = onTransportFailure,
+            onEntryRemoved = onEntryRemoved,
             onConnected = onConnected,
             onLifecycleNotice = onLifecycleNotice,
             onLifecycleAuthenticated = onLifecycleAuthenticated,

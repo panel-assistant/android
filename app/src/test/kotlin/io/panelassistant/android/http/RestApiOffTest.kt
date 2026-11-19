@@ -112,12 +112,28 @@ class RestApiOffTest {
             assertApi(read("/api/v1/config"), "the owner turned the REST API on")
         }
 
-    @Test fun `a grant without a known session address leaves no exemption`() = served { config, _, peer ->
+    @Test fun `a hello with no reported address keeps the last session address`() = served { config, _, peer ->
         grant(config)
         grant(config, peer = null)
-        assertEquals("", config.haSessionPeer)
+        assertEquals(session, config.haSessionPeer)
         peer(session)
-        assertOff(read("/api/v1/config"), "the old session address")
+        assertApi(read("/api/v1/config"), "the last session address")
+        peer(lan)
+        assertOff(read("/api/v1/config"), "a LAN peer")
+    }
+
+    @Test fun `a panel Panel Assistant removed serves another Home Assistant's Add panel`() = served { config, _, peer ->
+        assertTrue(config.setHaConnection("http://ha.test:8123", "access"))
+        grant(config)
+        peer(lan)
+        assertOff(read("/api/v1/setup"), "granted and off")
+        // The current route's Panel Assistant refused the hello entry_removed.
+        assertTrue(io.panelassistant.android.releaseRemovedEntry(config, io.panelassistant.android.HaConnectionRoutes.current(config)))
+        assertFalse(config.restApiOptionalGranted)
+        assertServed(read("/api/v1/setup"), "the next Home Assistant's setup read")
+        val handover = post(mapOf("friendly_name" to "Added again"))
+        assertEquals(HttpStatusCode.OK, handover.status, handover.bodyAsText())
+        assertEquals("Added again", config.friendlyName)
     }
 
     @Test fun `a hello without the grant reopens the API and forgetting the binding clears it`() = served { config, _, peer ->
