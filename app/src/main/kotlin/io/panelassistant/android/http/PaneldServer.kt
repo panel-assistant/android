@@ -417,7 +417,7 @@ class PaneldServer internal constructor(
     ).copy(
         wakeWords = { wakeWords.takeIf { liveCapabilities(managementObservations.snapStaleOk().caps).microphone.offered } },
         wakeWordsChanged = onWakeWordsChanged,
-        restore = ::handleRestore,
+        restore = { call, fetched -> handleRestore(call, fetched) },
     )
     private val guardDbStaging = guardDbAppStaging(appContext)
 
@@ -1098,7 +1098,7 @@ class PaneldServer internal constructor(
     private fun issueCustody() = dashboardIssueCustody
         ?: io.panelassistant.android.persistence.CatalogDashboardIssueCustody(appContext)
 
-    private suspend fun handleRestore(call: OpCall) {
+    private suspend fun handleRestore(call: OpCall, fetched: FetchedRestoreBody? = null) {
         val executor = AcceptedConfigTransaction.restoreExecutor(
             appContext = appContext,
             config = config,
@@ -1126,7 +1126,7 @@ class PaneldServer internal constructor(
             scope = scope,
             executor = executor,
             wakeWords = wakeWords,
-        ).handle(call)
+        ).handle(call, fetched)
     }
 
 

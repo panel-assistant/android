@@ -33,6 +33,14 @@ import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 
+/**
+ * A restore body the route fetches itself, of exactly [size] bytes: [fetch] writes it into the route's staging file
+ * once the restore holds admission and the size fits the storage left, and answers null when it arrived intact, else
+ * the refusal. Panel Assistant's session restore fetches its archive this way, so a restore that is refused as busy
+ * or for storage never downloads anything.
+ */
+internal class FetchedRestoreBody(val size: Long, val fetch: suspend (File) -> ControlPlaneAnswer?)
+
 internal class RestoreRoutes(
     private val cacheDir: File,
     private val config: Config,
@@ -50,7 +58,7 @@ internal class RestoreRoutes(
 
     /** Restore endpoint: decrypt + validate; ?dry_run=1 reports contents without writing. A real restore is
      *  DESTRUCTIVE (config rewrite + Companion force-stop/rewrite), run off-thread with InstallProgress. */
-    suspend fun handle(call: OpCall) {
+    suspend fun handle(call: OpCall, fetched: FetchedRestoreBody? = null) {
         // Over HTTP the passphrase rides a header so it never lands in a query log; a managed request carries
         // it as `args.passphrase` and the archive as its `args.blob` (protocol section 20.5).
         val pw = call.args?.optString("passphrase")?.takeIf(String::isNotEmpty)
@@ -78,7 +86,7 @@ internal class RestoreRoutes(
         try {
             val receivedFile = File.createTempFile("panel-restore-", ".upload", cacheDir).also(restoreFiles::add)
             val stagingLimit = restoreBodyStagingLimit(cacheDir.usableSpace)
-            val declaredBytes = call.request.headers["Content-Length"]?.toLongOrNull()
+            val declaredBytes = fetched?.size ?: call.request.headers["Content-Length"]?.toLongOrNull()
             if (stagingLimit <= 0L || (declaredBytes != null && declaredBytes > stagingLimit)) {
                 return call.respondText(
                     """{"ok":false,"error":"insufficient-storage"}""",
@@ -86,7 +94,11 @@ internal class RestoreRoutes(
                     HttpStatusCode.InsufficientStorage,
                 )
             }
-            try {
+            // A body the caller fetches itself arrives only now, once this restore holds admission and its size
+            // fits the storage left.
+            if (fetched != null) fetched.fetch(receivedFile)?.let { refusal ->
+                return call.respondText(refusal.body, ContentType.Application.Json, refusal.status)
+            } else try {
                 withContext(Dispatchers.IO) {
                     call.receiveStream().use { input ->
                         receivedFile.outputStream().use { output ->

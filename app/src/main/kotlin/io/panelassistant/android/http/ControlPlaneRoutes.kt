@@ -77,8 +77,8 @@ internal data class ControlPlaneRouteDependencies(
         throw CompanionBackupUnavailable("A streamed backup is not available")
     },
     val backupFileStem: () -> String,
-    /** The HTTP restore route's handler, for Panel Assistant's session `restore`. */
-    val restore: suspend (OpCall) -> Unit = { error("restore is not available here") },
+    /** The HTTP restore route's handler, for Panel Assistant's session `restore`, which fetches its own body. */
+    val restore: suspend (OpCall, FetchedRestoreBody) -> Unit = { _, _ -> error("restore is not available here") },
     val apkUpload: ApkUploadRouteDependencies,
     val authorize: suspend (OpCall, SensitiveOperation, String, String) -> Boolean = { _, _, _, _ -> true },
     /** The wake-word catalogue Panel Assistant installs a shared model into; null without a microphone. */

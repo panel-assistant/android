@@ -34,11 +34,18 @@ import java.security.MessageDigest
  */
 internal class SessionRestoreTest : PanelRuntimeRig() {
     private lateinit var homeAssistant: HttpServer
-    private val served = mutableMapOf<String, ByteArray>()
+    private val served = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+    private val fetches = java.util.concurrent.atomic.AtomicInteger()
+    /** Holds every blob download until it opens, to keep a restore in its fetch. */
+    @Volatile private var fetchGate: java.util.concurrent.CountDownLatch? = null
+    private val fetchStarted = java.util.concurrent.CountDownLatch(1)
 
     @Before fun startHomeAssistant() {
         homeAssistant = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext(PanelAssistantBlobs.PATH) { exchange ->
+                fetches.incrementAndGet()
+                fetchStarted.countDown()
+                fetchGate?.await(20, java.util.concurrent.TimeUnit.SECONDS)
                 val bytes = served.remove(exchange.requestURI.path.removePrefix(PanelAssistantBlobs.PATH))
                 if (bytes == null) exchange.sendResponseHeaders(404, -1)
                 else {
@@ -47,6 +54,7 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
                 }
                 exchange.close()
             }
+            executor = java.util.concurrent.Executors.newCachedThreadPool()
             start()
         }
     }
@@ -74,12 +82,12 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
         }!!
     }
 
-    private fun stagedRestoreFiles() =
-        File(System.getProperty("java.io.tmpdir")).listFiles { file -> file.name.startsWith("panel-restore-") }.orEmpty().toSet()
+    /** What a restore staged in the panel's cache and left behind. */
+    private fun stagedRestoreFiles(fixture: PaneldServerHttpFixture) =
+        fixture.directory.listFiles { file -> file.name.startsWith("panel-restore-") }.orEmpty().map { it.name }
 
     @Test fun aDryRunReportsWhatWouldChangeAndWritesNothing() = withFullReadServer { config, fixture ->
         config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Before")
-        val staged = stagedRestoreFiles()
         val reply = restore(fixture, backup("friendly_name" to "After"), dryRun = "1")
         assertEquals(reply.toString(), "applied", reply.outcome)
         val result = reply.result as JSONObject
@@ -87,29 +95,27 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
         assertEquals(1, result.optInt("config_keys"))
         assertEquals("Before", config.friendlyName)
         assertFalse(InstallProgress.running)
-        assertEquals("the fetched archive was deleted", staged, stagedRestoreFiles())
+        assertEquals("the fetched archive was deleted", emptyList<String>(), stagedRestoreFiles(fixture))
     }
 
     @Test fun anApplyRestoresAChangedSetting() = withFullReadServer { config, fixture ->
         config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Before")
-        val staged = stagedRestoreFiles()
         val reply = restore(fixture, backup("friendly_name" to "After"), dryRun = "0")
         assertEquals(reply.toString(), "applied", reply.outcome)
         assertEquals("started", (reply.result as? JSONObject)?.optString("status"))
         assertTrue(awaitCondition { !InstallProgress.running })
         assertEquals("After", config.friendlyName)
-        assertEquals("the fetched archive was deleted", staged, stagedRestoreFiles())
+        assertEquals("the fetched archive was deleted", emptyList<String>(), stagedRestoreFiles(fixture))
     }
 
     @Test fun anArchiveThatDoesNotMatchItsDigestIsRefusedAndWritesNothing() = withFullReadServer { config, fixture ->
         config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Before")
-        val staged = stagedRestoreFiles()
         val backup = backup("friendly_name" to "After")
         val reply = restore(fixture, backup, dryRun = "0", served = backup("friendly_name" to "Other"))
         assertEquals(listOf("refused", "invalid_value", "blob-mismatch"), listOf(reply.outcome, reply.code, (reply.result as JSONObject).optString("error")))
         assertFalse(InstallProgress.running)
         assertEquals("Before", config.friendlyName)
-        assertEquals("the fetched archive was deleted", staged, stagedRestoreFiles())
+        assertEquals("the fetched archive was deleted", emptyList<String>(), stagedRestoreFiles(fixture))
     }
 
     @Test fun aRefusalCarriesTheRoutesOwnError() = withFullReadServer { _, fixture ->
@@ -144,6 +150,42 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
         assertEquals("After", config.friendlyName)
     }
 
+    @Test fun aRestoreWhileAnotherOperationHoldsAdmissionAnswersBusyAndFetchesNothing() = withFullReadServer { config, fixture ->
+        config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Before")
+        val held = requireNotNull(InstallProgress.start("another restore"))
+        try {
+            val reply = restore(fixture, backup("friendly_name" to "After"), dryRun = "0")
+            assertEquals(reply.toString(), "refused", reply.outcome)
+            assertEquals("busy", (reply.result as? JSONObject)?.optString("status"))
+            assertEquals("the blob was never fetched", 0, fetches.get())
+            assertEquals(emptyList<String>(), stagedRestoreFiles(fixture))
+        } finally {
+            InstallProgress.finish(held, "released")
+        }
+        assertEquals("Before", config.friendlyName)
+    }
+
+    @Test fun twoConcurrentRestoresNeverBothDownload() = withFullReadServer { _, fixture ->
+        fetchGate = java.util.concurrent.CountDownLatch(1)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val first = pool.submit<PanelAssistantManageReply> { restore(fixture, backup("friendly_name" to "First"), dryRun = "1") }
+            assertTrue("the first restore is fetching", fetchStarted.await(20, java.util.concurrent.TimeUnit.SECONDS))
+            val second = runCatching {
+                pool.submit<PanelAssistantManageReply> { restore(fixture, backup("friendly_name" to "Second"), dryRun = "1") }
+                    .get(20, java.util.concurrent.TimeUnit.SECONDS)
+            }.getOrNull()
+            assertEquals("the second restore answers while the first is fetching", "refused", second?.outcome)
+            assertEquals("busy", (second?.result as? JSONObject)?.optString("status"))
+            fetchGate?.countDown()
+            assertEquals("applied", first.get(20, java.util.concurrent.TimeUnit.SECONDS).outcome)
+            assertEquals("only the admitted restore downloaded", 1, fetches.get())
+        } finally {
+            fetchGate?.countDown()
+            pool.shutdownNow()
+        }
+    }
+
     // ---- the sign-in a restore keeps (maintainer, 2026-11-18) ----
 
     @Test fun anExpiredArchivedSignInKeepsThePanelsCurrentOneWhole() = withFullReadServer { config, fixture ->
@@ -175,6 +217,40 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
         )
     }
 
+    @Test fun aLongLivedArchivedTokenIsAppliedWholeAndSignsIn() = withFullReadServer { config, fixture ->
+        signIn(config, "current-access", "current-refresh", expiry = now() + 1_800, client = "current-client")
+        applyRestore(fixture, staticSignIn("archived-static"))
+        val after = config.haAuthSnapshot()
+        assertEquals(listOf("archived-static", "", 0L, ""), listOf(after.accessToken, after.refreshToken, after.tokenExpiry, after.clientId))
+        assertTrue("the built-in sign-in can use it", signsIn(after))
+    }
+
+    @Test fun aLongLivedCurrentTokenIsKeptWholeWhenTheArchivedOneExpired() = withFullReadServer { config, fixture ->
+        signIn(config, "current-static", "", expiry = 0, client = "")
+        val before = config.haAuthSnapshot()
+        applyRestore(fixture, archivedSignIn(expiry = now() - 60))
+        assertEquals(before, config.haAuthSnapshot())
+        assertTrue(signsIn(config.haAuthSnapshot()))
+    }
+
+    @Test fun aRestoreToAnotherHomeAssistantTakesTheArchivedSignInWhateverItsExpiry() {
+        for ((name, archived) in listOf(
+            "expired" to archivedSignIn(expiry = now() - 60),
+            "long-lived" to staticSignIn("archived-static"),
+        )) withFullReadServer { config, fixture ->
+            config.setRaw(requireNotNull(SettingsRegistry.spec("ha_url")), "http://ha-a.example:8123")
+            signIn(config, "current-access", "current-refresh", expiry = now() + 1_800, client = "current-client")
+            applyRestore(fixture, archived + ("ha_url" to "http://ha-b.example:8123"))
+            val after = config.haAuthSnapshot()
+            assertEquals(name, "http://ha-b.example:8123", after.url)
+            assertEquals(
+                name,
+                listOf(archived["ha_token"], archived["ha_refresh_token"], archived["ha_token_expiry"]?.toLong(), archived["ha_client_id"]),
+                listOf(after.accessToken, after.refreshToken, after.tokenExpiry, after.clientId),
+            )
+        }
+    }
+
     private fun applyRestore(fixture: PaneldServerHttpFixture, values: Map<String, String>) {
         val reply = restore(fixture, backup(*values.toList().toTypedArray()), dryRun = "0")
         assertEquals(reply.toString(), "applied", reply.outcome)
@@ -191,6 +267,18 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
 
     private companion object {
         fun now() = System.currentTimeMillis() / 1000
+
+        fun staticSignIn(token: String) = mapOf(
+            "ha_token" to token,
+            "ha_refresh_token" to "",
+            "ha_token_expiry" to "0",
+            "ha_client_id" to "",
+        )
+
+        /** Whether the built-in renderer's sign-in resolves a session from [auth] without refreshing. */
+        fun signsIn(auth: io.panelassistant.android.HaAuthSnapshot): Boolean = io.panelassistant.android.DashboardAuth.resolve(
+            "http://ha.example:8123", auth.accessToken, auth.refreshToken, auth.tokenExpiry, now(), false,
+        ) { _, _ -> error("no refresh expected") }.session != null
 
         fun archivedSignIn(expiry: Long) = mapOf(
             "ha_token" to "archived-access",

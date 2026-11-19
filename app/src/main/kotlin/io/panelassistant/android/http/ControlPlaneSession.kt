@@ -168,9 +168,9 @@ internal object ControlPlaneSessionOps {
 
     /**
      * Restore the archive the blob names, which must match its size and SHA-256, through the HTTP restore route's
-     * own code: the route reads the fetched file as its body, and `dry_run` "1" previews while "0" applies. The
-     * route's answer is the result (a preview's summary, or `{"status":"started"}`), and a refusal carries its
-     * `error`. It asks for no approval at the panel ([PANEL_ASSISTANT_EXEMPT]); the HTTP route keeps its own.
+     * own code, which fetches it as its body once admitted ([FetchedRestoreBody]); `dry_run` "1" previews while "0"
+     * applies. The route's answer is the result (a preview's summary, or `{"status":"started"}`), and a refusal,
+     * busy included, carries its `error` or `status`. It asks for no approval at the panel ([PANEL_ASSISTANT_EXEMPT]); the HTTP route keeps its own.
      */
     private suspend fun restore(
         args: JSONObject,
@@ -182,39 +182,31 @@ internal object ControlPlaneSessionOps {
         if (reference == null || (dryRun != "0" && dryRun != "1")) {
             return reply(ControlPlaneAnswer(HttpStatusCode.BadRequest, """{"ok":false,"error":"invalid-request"}"""))
         }
-        val archive = withContext(Dispatchers.IO) { File.createTempFile("panel-restore-", ".blob") }
-        try {
-            when (blobs.download(reference, archive)) {
-                PanelAssistantBlobs.Fetched.WRITTEN -> Unit
+        // The managed door the stub's socket already uses for this route, with `args` as its query. The route fetches
+        // the archive itself, after it holds the restore admission and has checked the storage left.
+        val call = ManageOpCall(
+            io.panelassistant.android.ManageRequest(
+                RESTORE,
+                JSONObject().put("dry_run", dryRun),
+                io.panelassistant.android.CommandOrigin.panelAssistant(),
+                null,
+            ),
+            io.ktor.http.HttpMethod.Post,
+            "/api/v1/restore",
+        )
+        routes.restore(call, FetchedRestoreBody(reference.size) { file ->
+            when (blobs.download(reference, file)) {
+                PanelAssistantBlobs.Fetched.WRITTEN -> null
                 PanelAssistantBlobs.Fetched.MISMATCH ->
-                    return reply(ControlPlaneAnswer(HttpStatusCode.UnprocessableEntity, """{"ok":false,"error":"blob-mismatch"}"""))
+                    ControlPlaneAnswer(HttpStatusCode.UnprocessableEntity, """{"ok":false,"error":"blob-mismatch"}""")
                 PanelAssistantBlobs.Fetched.UNAVAILABLE ->
-                    return reply(ControlPlaneAnswer(HttpStatusCode.BadGateway, """{"ok":false,"error":"blob-unavailable"}"""))
+                    ControlPlaneAnswer(HttpStatusCode.BadGateway, """{"ok":false,"error":"blob-unavailable"}""")
             }
-            // The managed door the stub's socket already uses for this route: `args` are its query, and the blob
-            // it names is the fetched file.
-            val call = ManageOpCall(
-                io.panelassistant.android.ManageRequest(
-                    RESTORE,
-                    JSONObject().put("dry_run", dryRun).put("blob", reference.json()),
-                    io.panelassistant.android.CommandOrigin.panelAssistant(),
-                    object : io.panelassistant.android.ManageBlobs {
-                        override suspend fun put(bytes: ByteArray, type: String): JSONObject =
-                            throw java.io.IOException("a restore answers no blob")
-                        override suspend fun take(ref: JSONObject): java.io.InputStream = archive.inputStream()
-                    },
-                ),
-                io.ktor.http.HttpMethod.Post,
-                "/api/v1/restore",
-            )
-            routes.restore(call)
-            val answered = call.reply()
-            val body = answered.result as? JSONObject
-                ?: return PanelAssistantManageReply(answered.outcome, answered.code, null)
-            return reply(ControlPlaneAnswer(HttpStatusCode.fromValue(answered.status), body.toString()))
-        } finally {
-            archive.delete()
-        }
+        })
+        val answered = call.reply()
+        val body = answered.result as? JSONObject
+            ?: return PanelAssistantManageReply(answered.outcome, answered.code, null)
+        return reply(ControlPlaneAnswer(HttpStatusCode.fromValue(answered.status), body.toString()))
     }
 
     /** A route's answer as a session answer: its body is the result either way, and a refusal carries a code. */
