@@ -54,6 +54,8 @@ internal data class PanelAssistantSession(
     val presenceReplied: Boolean = false,
     /** The `presence` offer the hello carried, set by the transport owner; null when it made none. */
     val presenceOffer: JSONObject? = null,
+    /** The address the session's socket connected to (not part of the reply); null when the connector cannot tell. */
+    val connectedPeer: java.net.InetAddress? = null,
 ) {
     /** The session token is a bearer for this session's requests; keep it out of logs. */
     override fun toString(): String =
@@ -227,6 +229,14 @@ internal object PanelAssistantTransportProtocol {
     const val CAPABILITY_REST_RETIRED = "rest_retired"
 
     /**
+     * Panel Assistant needs no REST call to this panel once it manages it, so the owner's `rest_api` setting
+     * decides whether a LAN peer may use the HTTP API ([io.panelassistant.android.Config.restApiOptionalGranted]).
+     * Offered in place of [CAPABILITY_REST_RETIRED], which no Panel Assistant ever granted: released integrations
+     * refuse more than 16 offers.
+     */
+    const val CAPABILITY_REST_API_OPTIONAL = "rest_api_optional"
+
+    /**
      * The integration accepts observation state `unknown` with a `reason` (section 7). Without the grant the panel
      * sends a sensor with no reading as unavailable, since an older integration refuses the whole `report_state`.
      */
@@ -305,7 +315,7 @@ internal object PanelAssistantTransportProtocol {
             CAPABILITY_LOCAL_ADB_COMMANDS,
             CAPABILITY_UI_SUBSCRIBE,
             CAPABILITY_UI_BUNDLE,
-            CAPABILITY_REST_RETIRED,
+            CAPABILITY_REST_API_OPTIONAL,
             CAPABILITY_UNKNOWN_STATE,
             CAPABILITY_LOGS,
             CAPABILITY_NOTIFICATIONS,
@@ -318,7 +328,7 @@ internal object PanelAssistantTransportProtocol {
      * text, so a change to the handshake vocabulary changes the digest the integration records.
      */
     internal const val CANONICAL_CONTRACT: String =
-        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/ui_update","panel_assistant/report_log","panel_assistant/notification_callback","panel_assistant/report_ble"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_retired","unknown_state","logs","notifications_v2","notification_rich_v1"]}"""
+        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/ui_update","panel_assistant/report_log","panel_assistant/notification_callback","panel_assistant/report_ble"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_api_optional","unknown_state","logs","notifications_v2","notification_rich_v1"]}"""
 
     val CONTRACT_DIGEST: String = MessageDigest.getInstance("SHA-256")
         .digest(CANONICAL_CONTRACT.toByteArray(Charsets.UTF_8))

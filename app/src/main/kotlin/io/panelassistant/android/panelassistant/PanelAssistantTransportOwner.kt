@@ -48,6 +48,9 @@ internal interface PanelAssistantTransportConnection {
 
     /** One binary frame: a voice turn's handler byte and its PCM. Safe beside [send] from another coroutine. */
     suspend fun sendBinary(bytes: ByteArray): Unit = throw UnsupportedOperationException("binary frames")
+
+    /** The address this socket connected to, or null when it is not known; recorded when the hello is accepted. */
+    val connectedPeer: java.net.InetAddress? get() = null
 }
 
 /** The panel's synchronised voice player, which Panel Assistant streams to over Sendspin inside the session. */
@@ -421,7 +424,7 @@ internal class PanelAssistantTransportOwner(
                                 PanelAssistantTransportProtocol.CAPABILITY_MANAGEMENT,
                                 PanelAssistantTransportProtocol.CAPABILITY_UI_SUBSCRIBE,
                                 PanelAssistantTransportProtocol.CAPABILITY_UI_BUNDLE,
-                                PanelAssistantTransportProtocol.CAPABILITY_REST_RETIRED,
+                                PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL,
                                 -> management != null
                                 else -> commands != null
                             }
@@ -434,7 +437,7 @@ internal class PanelAssistantTransportOwner(
                         when (outcome) {
                             is PanelAssistantHelloOutcome.Accepted -> {
                                 if (generation.get() != run ||
-                                    !onConnection(session, outcome.session.copy(presenceOffer = presenceOffer))
+                                    !onConnection(session, outcome.session.copy(presenceOffer = presenceOffer, connectedPeer = opened.connectedPeer))
                                 ) {
                                     throw PanelAssistantProtocolException("Home Assistant connection owner changed")
                                 }

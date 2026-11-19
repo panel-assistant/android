@@ -105,6 +105,7 @@ internal class DirectConfigPost(
             return
         }
         if (rejectHardenedNetworkAdb(call, p["network_adb"])) return
+        if (rejectOwnerOnlySettings(call, postedValues)) return
         val requestedAutoSleepSource = p[PresenceMode.KEY] ?: config.presenceMode.wire
         val requestedAutoSleep = p["auto_sleep"]?.let(SettingValue::parseBool) ?: config.autoSleep
         val enablingAutoSleep = autoSleepRequiresHaAdmission(
@@ -631,6 +632,28 @@ internal class DirectConfigPost(
         } finally {
             InstallProgress.finishConfigMutation(configMutationTicket)
         }
+    }
+
+    /**
+     * The owner's REST API switch changes only from the settings page: on the panel (loopback), over the `/ui`
+     * socket or through the sidebar relay. A LAN HTTP client and Panel Assistant cannot change it, so the API's
+     * own callers cannot turn it on. A posted value equal to the stored one is no change and passes, since the
+     * settings form posts every key.
+     */
+    private suspend fun rejectOwnerOnlySettings(call: OpCall, posted: Map<String, String>): Boolean {
+        if (!call.origin.isPanelAssistant && (call.http == null || call.origin.isLoopback)) return false
+        val changed = SettingsRegistry.ownerOnlyKeys.filter { key ->
+            val value = posted[key] ?: return@filter false
+            val spec = SettingsRegistry.spec(key) ?: return@filter false
+            (SettingValue.validate(spec, value) as? Validation.Ok)?.normalized != directMutationValues()[key]
+        }
+        if (changed.isEmpty()) return false
+        call.respondText(
+            """{"ok":false,"error":"owner-only-setting","rejected":["${changed.joinToString("\",\"")}"],"message":"The REST API setting changes only in the panel's settings page, on the panel or from Home Assistant's sidebar."}""",
+            ContentType.Application.Json,
+            HttpStatusCode.Forbidden,
+        )
+        return true
     }
 
     private fun recordLiveApplyOutcome(

@@ -338,6 +338,17 @@ class PanelAssistantTransportOwnerTest {
         } finally { harness.owner.close() }
     }
 
+    @Test fun `the accepted session carries the address its socket connected to into the binding`() = runTest {
+        val connection = FakeConnection(Ha.accepting()).apply { peer = java.net.InetAddress.getByName("192.0.2.5") }
+        val bound = mutableListOf<java.net.InetAddress?>()
+        val harness = harness(connection, onConnection = { _, accepted -> bound += accepted.connectedPeer; true })
+        try {
+            harness.owner.replaceDemand(DEMAND)
+            runCurrent()
+            assertEquals(listOf<java.net.InetAddress?>(java.net.InetAddress.getByName("192.0.2.5")), bound)
+        } finally { harness.owner.close() }
+    }
+
     @Test fun `preferred route only retires a working session after check succeeds at ping cadence`() = runTest {
         val connection = FakeConnection(Ha.accepting())
         var preferredReady = false
@@ -1479,7 +1490,7 @@ class PanelAssistantTransportOwnerTest {
     @Test fun theSidebarCapabilitiesAreOfferedExactlyWhenManagementIsWired() = runTest {
         for ((management, expected) in listOf(
             null to emptyList(),
-            FakeManagement() to listOf("management", "ui_subscribe", "ui_bundle", "rest_retired"),
+            FakeManagement() to listOf("management", "ui_subscribe", "ui_bundle", "rest_api_optional"),
         )) {
             val connection = FakeConnection(Ha.accepting())
             val harness = harness(connection, management = management)
@@ -1969,6 +1980,8 @@ class PanelAssistantTransportOwnerTest {
         val sent = mutableListOf<String>()
         var closed = false
         var closeStarted = false
+        var peer: java.net.InetAddress? = null
+        override val connectedPeer: java.net.InetAddress? get() = peer
         var holdClose: CompletableDeferred<Unit>? = null
 
         /** When set, a read cancelled mid-wait returns only once this completes, as a slow socket might. */

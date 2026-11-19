@@ -461,6 +461,8 @@ class PaneldServer internal constructor(
                 setupNeedsUser = { setupState.setupNeedsUser() },
                 setupRedirectLocation = ::setupRedirectLocation,
                 uiRoutesClosed = { config.uiRoutesClosed },
+                restApiOff = { config.restApiOptionalGranted && !config.restApi },
+                haSessionPeer = { config.haSessionPeer },
                 goneCounts = goneCounts,
             ) {
                 serveOperations(manageTable)

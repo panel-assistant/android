@@ -134,7 +134,7 @@
           "local_adb_commands_v1",
           "ui_subscribe",
           "ui_bundle",
-          "rest_retired",
+          "rest_api_optional",
           "unknown_state",
           "logs",
           "notifications_v2",
@@ -168,7 +168,7 @@
           "family": "relay",
           "force_update": false
         }],
-        "contract_digest": "b556abce8dd69c0f257a7e3d47a8260ea1d78a019759050bd77baf8969c3a818",
+        "contract_digest": "e11ba6239edc5637d7a523bdf17a56cb2d2c9b87c9029a67d332a5ce3068521d",
         "managed_profiles": {"version": 1},
         "id": 1,
         "type": "panel_assistant/hello",

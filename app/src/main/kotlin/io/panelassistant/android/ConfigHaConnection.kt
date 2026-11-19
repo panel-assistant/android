@@ -259,6 +259,9 @@ internal fun Config.forgetHaRoutes(editor: SharedPreferences.Editor) {
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.PREF)
     // A new binding reopens the REST routes until its Panel Assistant grants both UI families (section 20.8).
     editor.remove(Config.UI_ROUTES_CLOSED_PREF)
+    // Likewise the REST API serves setup calls again until the new binding's Panel Assistant grants rest_api_optional.
+    editor.remove(Config.REST_API_OPTIONAL_GRANTED_PREF)
+    editor.remove(Config.HA_SESSION_PEER_PREF)
     // A shared-settings revision belongs to the Home Assistant that sent it (section 25.1).
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.ID_PREF)
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.REVISION_PREF)

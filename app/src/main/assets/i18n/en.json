@@ -33949,6 +33949,60 @@
       "softMaxChars": 70,
       "hardMaxChars": 90
     },
+    "settings.rest_api.help": {
+      "text": "**What it is:** the panel's HTTP API, which your own scripts and tools can call on port 8888. Panel Assistant does not need it: it manages the panel over its own connection to Home Assistant.\n\n**When it is off:** it stays available while Panel Assistant sets the panel up, and switches off once Panel Assistant 1.1 or later manages the panel.\n\n**Turning it on:** anyone on your network can then call it, with no password.",
+      "sourceHash": "60b612de0b7098198d8a6241f1e55172069eafa328d42ed5886079b0ec6ffb00",
+      "surface": "settings",
+      "context": "Configure > System > REST API: supporting help for the rest_api setting; three short paragraphs with bold lead-ins (what it is, when it is off, turning it on). Keep the Markdown bold markers.",
+      "risk": "consequential",
+      "siblings": [
+        "settings.rest_api.label"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "Panel Assistant",
+        "Home Assistant",
+        "HTTP",
+        "API"
+      ],
+      "softMaxChars": 571,
+      "hardMaxChars": 761
+    },
+    "settings.rest_api.label": {
+      "text": "REST API",
+      "sourceHash": "41a52587276c392bfdf0c5086b78662e089895fe2bf22e3d413af8e75f98bc3d",
+      "surface": "settings",
+      "context": "Configure > System: label for the rest_api setting, the owner's switch for the panel's HTTP API on the local network.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.rest_api.help"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "REST API"
+      ],
+      "softMaxChars": 32,
+      "hardMaxChars": 32
+    },
+    "settings.rest_api.summary": {
+      "text": "The panel's HTTP API for your own scripts. Panel Assistant does not need it.",
+      "sourceHash": "ba06a9e1c26c2b602898682603ee714db1a9d0bc87e7a84e3bbf2aac290cb451",
+      "surface": "settings",
+      "context": "Configure > System: one-line summary shown under the rest_api setting's label; the full help opens behind an info button. Plain text, one line.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.rest_api.label",
+        "settings.rest_api.help"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "HTTP",
+        "API",
+        "Panel Assistant"
+      ],
+      "softMaxChars": 94,
+      "hardMaxChars": 125
+    },
     "settings.room_humidity.label": {
       "text": "Room humidity",
       "sourceHash": "b5b23b83711c932f7584f48ce893840e7febe392151c3bdd1e23d2271ee983c5",

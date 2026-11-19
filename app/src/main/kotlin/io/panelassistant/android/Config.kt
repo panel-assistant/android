@@ -753,6 +753,37 @@ class Config private constructor(
         return durableCommit { putBoolean(UI_ROUTES_CLOSED_PREF, closed) }
     }
 
+    /**
+     * Whether the bound Panel Assistant granted `rest_api_optional`: it needs no REST call to this panel, so the
+     * owner's [restApi] setting decides whether a LAN peer may use the HTTP API. Rewritten by every accepted hello
+     * and removed when the Home Assistant binding is forgotten, so setup calls are served until a new grant.
+     */
+    val restApiOptionalGranted: Boolean get() = prefs.getBoolean(REST_API_OPTIONAL_GRANTED_PREF, false)
+
+    /** The owner's REST API switch (setting `rest_api`); it matters only while [restApiOptionalGranted]. */
+    val restApi: Boolean get() = boolPref("rest_api")
+
+    /**
+     * The address the accepted Panel Assistant session's socket connected to, as an IP literal; the HTTP API stays
+     * served to it while the owner keeps the REST API off. Blank when unknown.
+     */
+    val haSessionPeer: String get() = prefs.getString(HA_SESSION_PEER_PREF, null).orEmpty()
+
+    /**
+     * Record what an accepted hello says about the REST API: its `rest_api_optional` grant and the address its
+     * socket connected to. Every accepted hello rewrites both, so a hello without the grant reopens the API and
+     * an unknown peer leaves no stale exemption behind.
+     */
+    fun recordRestApiSession(capabilities: Collection<String>, peer: java.net.InetAddress?): Boolean {
+        val granted = io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL in capabilities
+        val address = peer?.hostAddress?.substringBefore('%').orEmpty()
+        if (granted == restApiOptionalGranted && address == haSessionPeer) return true
+        return durableCommit {
+            putBoolean(REST_API_OPTIONAL_GRANTED_PREF, granted)
+            if (address.isEmpty()) remove(HA_SESSION_PEER_PREF) else putString(HA_SESSION_PEER_PREF, address)
+        }
+    }
+
     // Per-panel intended "home" dashboard path (e.g. "/lovelace/0"). When set, a reload keeps the hard
     // restart but re-navigates HERE once the frontend is back up, instead of leaving the Companion on its
     // user-default view. Empty = keep current behaviour (cold-start to the Companion default).
@@ -1748,6 +1779,8 @@ class Config private constructor(
         internal const val TAG = "ha-paneld/config"
         internal const val PANEL_ASSISTANT_CONNECTION_SEEN_PREF = "migration_notice_connection_seen"
         internal const val UI_ROUTES_CLOSED_PREF = "ui_routes_closed"
+        internal const val REST_API_OPTIONAL_GRANTED_PREF = "rest_api_optional_granted"
+        internal const val HA_SESSION_PEER_PREF = "ha_session_peer"
         /** Every Config wrapper addresses one process-wide SQLite namespace, so transaction ownership
          * must be process-wide as well. */
         internal val CONFIG_LOCK = Any()

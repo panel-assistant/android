@@ -24,6 +24,10 @@ internal fun Application.paneldRoot(
     setupRedirectLocation: (ApplicationCall) -> String,
     /** Whether only the stub serves (protocol section 20.8); see [StubEndpoints]. */
     uiRoutesClosed: () -> Boolean = { false },
+    /** Panel Assistant granted `rest_api_optional` and the owner's `rest_api` is off; see [RestApiGate]. */
+    restApiOff: () -> Boolean = { false },
+    /** The address the accepted Panel Assistant session connected to, blank when unknown. */
+    haSessionPeer: () -> String = { "" },
     goneCounts: GoneCounts = GoneCounts(),
     routes: Route.() -> Unit,
 ) {
@@ -67,6 +71,10 @@ internal fun Application.paneldRoot(
         if (gone) {
             goneCounts.count(call.request.httpMethod, StubEndpoints.normalize(call.request.path()))
             call.respondText(StubEndpoints.GONE_BODY, ContentType.Application.Json, HttpStatusCode.Gone)
+            return@intercept finish()
+        }
+        if (RestApiGate.refuses(call.request.httpMethod, call.request.path(), call.request.origin.remoteAddress, restApiOff, haSessionPeer)) {
+            call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
             return@intercept finish()
         }
     }

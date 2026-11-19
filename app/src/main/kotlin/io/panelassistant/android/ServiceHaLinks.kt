@@ -58,6 +58,7 @@ internal fun bindAcceptedHello(
     if (route == null || !HaConnectionRoutes.isCurrent(config, route)) return false
     if (accepted.connection?.let { HaConnectionRoutes.learn(config, route, it, accepted.entryId) } == false) return false
     config.recordPanelAssistantGrant(accepted.capabilities)
+    config.recordRestApiSession(accepted.capabilities, accepted.connectedPeer)
     io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.replace(config, route, accepted.haFacts, accepted.token)
     io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.hello(
         config, accepted.token, accepted.presenceOffer, accepted.presence, accepted.presenceReplied,
