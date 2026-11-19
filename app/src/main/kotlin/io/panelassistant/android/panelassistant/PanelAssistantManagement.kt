@@ -197,9 +197,14 @@ internal class PanelAssistantManagementRequests(
         } else {
             0L
         }
+        // A presence result belongs to the request current when it arrived, in frame order with restatements.
+        val stamped = if (event.op == PanelAssistantTransportProtocol.MANAGE_PRESENCE_UPDATE) {
+            event.copy(args = JSONObject((event.args ?: JSONObject()).toString())
+                .put(PanelAssistantPresenceStore.STAMP, PanelAssistantPresenceStore.requestStamp()))
+        } else event
         scope.launch {
             val answer = try {
-                run(event, receivedAt, ticket)
+                run(stamped, receivedAt, ticket)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

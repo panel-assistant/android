@@ -104,14 +104,14 @@ class PanelAssistantPresenceTest {
         PanelAssistantPresenceStore.addListener(listener)
         try {
             val push = JSONObject().put("presence", RESULT)
-            assertFalse(PanelAssistantPresenceStore.push(config, push, "s0") { true })
-            assertFalse(PanelAssistantPresenceStore.push(config, push, "s1") { false })
+            assertFalse(push(config, push, "s0") { true })
+            assertFalse(push(config, push, "s1") { false })
             // A chosen-mode result does not answer an Area request.
-            assertFalse(PanelAssistantPresenceStore.push(config, JSONObject().put("presence", CHOSEN), "s1") { true })
+            assertFalse(push(config, JSONObject().put("presence", CHOSEN), "s1") { true })
             assertEquals(PanelAssistantPresenceStated.Pending, PanelAssistantPresenceStore.stated(config))
             assertEquals(0, heard)
 
-            assertTrue(PanelAssistantPresenceStore.push(config, push, "s1") { true })
+            assertTrue(push(config, push, "s1") { true })
             assertTrue(PanelAssistantPresenceStore.stated(config) is PanelAssistantPresenceStated.Held)
             assertEquals(1, heard)
         } finally {
@@ -126,9 +126,9 @@ class PanelAssistantPresenceTest {
         val restated = PanelAssistantPresenceStore.offer(config)
         val push = JSONObject().put("presence", CHOSEN)
 
-        assertFalse("the session still asks for its Area", PanelAssistantPresenceStore.push(config, push, "s1") { true })
+        assertFalse("the session still asks for its Area", push(config, push, "s1") { true })
         PanelAssistantPresenceStore.restated(config, "s1", restated, null)
-        assertTrue(PanelAssistantPresenceStore.push(config, push, "s1") { true })
+        assertTrue(push(config, push, "s1") { true })
         assertTrue((PanelAssistantPresenceStore.stated(config) as PanelAssistantPresenceStated.Held).result.chosen)
 
         // A Panel Assistant that does not know the command serves no presence for that request.
@@ -306,6 +306,108 @@ class PanelAssistantPresenceTest {
         }
     }
 
+    @Test fun `a push sent for the request the panel has since restated is not stored for the new one`() {
+        val config = presenceConfig()
+        val offerHall = PanelAssistantPresenceStore.offer(config)
+        PanelAssistantPresenceStore.hello(config, "session-r", offerHall, JSONObject().put("version", 1), replied = true)
+        val held = HeldDispatcher()
+        val requests = PanelAssistantManagementRequests(
+            CoroutineScope(held),
+            PanelAssistantManagement.of({ error("snapshot") }, { _, _ -> null }, haFacts = { op, args, session, admit ->
+                io.panelassistant.android.storeStatedPush(config, op, args, session, admit)
+            }),
+            PanelAssistantSession(5, "session-r", listOf("management"), "1"), { 0L },
+        )
+        val sessionRequests = PanelAssistantSessionRequests(
+            offer = { PanelAssistantPresenceStore.offer(config) },
+            onRestated = { token, offered, code -> PanelAssistantPresenceStore.restated(config, token, offered, code) },
+        )
+        sessionRequests.open("session-r", offerHall)
+
+        // The Hall result arrives on the session, then the owner moves the override and Kitchen is acknowledged
+        // before the push's store work runs. Both are Area results, so the mode alone cannot tell them apart.
+        requests.onRequest(PanelAssistantSessionEvent.Manage(
+            "for-hall", "session-r", PanelAssistantTransportProtocol.MANAGE_PRESENCE_UPDATE, null, 10_000,
+            JSONObject().put("presence", RESULT),
+        ))
+        config.haArea = "Kitchen"
+        sessionRequests.restate()
+        val frame = JSONObject(checkNotNull(sessionRequests.next(7L, "session-r")))
+        assertEquals("Kitchen", frame.getJSONObject("presence").getString("area"))
+        assertTrue(sessionRequests.result(7L, JSONObject().put("id", 7).put("type", "result").put("success", true).put("result", JSONObject())))
+        held.runAll()
+
+        assertEquals("failed", JSONObject(awaitAnswer(requests, held)).getString("outcome"))
+        assertEquals("the Hall result is not Kitchen's", PanelAssistantPresenceStated.Pending, PanelAssistantPresenceStore.stated(config))
+
+        // Kitchen's own result, arriving after the acknowledgement, lands.
+        requests.onRequest(PanelAssistantSessionEvent.Manage(
+            "for-kitchen", "session-r", PanelAssistantTransportProtocol.MANAGE_PRESENCE_UPDATE, null, 10_000,
+            JSONObject().put("presence", RESULT),
+        ))
+        held.runAll()
+        assertEquals("applied", JSONObject(awaitAnswer(requests, held)).getString("outcome"))
+        assertTrue(PanelAssistantPresenceStore.stated(config) is PanelAssistantPresenceStated.Held)
+        requests.close()
+    }
+
+    @Test fun `a refused restatement is stated again on the next change`() = runTest {
+        var offer: JSONObject? = JSONObject().put("area", "Hall").put("sources", JSONArray()).put("version", 1).put("held", JSONObject.NULL)
+        val requests = PanelAssistantSessionRequests(offer = { offer })
+        val connection = FakeConnection(refusePresence = "invalid_value")
+        val owner = owner(connection, requests)
+        owner.replaceDemand(DEMAND)
+        runCurrent()
+
+        offer = JSONObject(offer.toString()).put("area", "Kitchen")
+        requests.restate()
+        runCurrent()
+        requests.restate()
+        runCurrent()
+
+        val restated = connection.sent.map(::JSONObject).filter { it.getString("type") == "panel_assistant/presence" }
+        assertEquals("Panel Assistant never held Kitchen, so it is stated again", 2, restated.size)
+        owner.close()
+    }
+
+    @Test fun `a read cancelled before its session is never sent`() = runTest {
+        val requests = PanelAssistantSessionRequests(offer = { null })
+        val superseded = async { requests.read(PanelAssistantHaReads.LUX_HISTORY, JSONObject(), 60_000L, waitForSession = true) }
+        runCurrent()
+        superseded.cancel()
+        runCurrent()
+        val connection = FakeConnection()
+        val owner = owner(connection, requests)
+        owner.replaceDemand(DEMAND)
+        runCurrent()
+
+        assertTrue(connection.sent.none { JSONObject(it).getString("type") == "panel_assistant/ha_read" })
+        owner.close()
+    }
+
+    /** Holds every dispatched worker until the test lets it run. */
+    private class HeldDispatcher : kotlinx.coroutines.CoroutineDispatcher() {
+        private val held = ArrayDeque<Runnable>()
+        override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) { synchronized(held) { held.addLast(block) } }
+        fun runAll() { while (true) (synchronized(held) { held.removeFirstOrNull() } ?: return).run() }
+    }
+
+    private fun awaitAnswer(requests: PanelAssistantManagementRequests, held: HeldDispatcher): String {
+        val deadline = System.nanoTime() + 10_000_000_000L
+        while (true) {
+            held.runAll()
+            requests.next(1L)?.let { return it }
+            check(System.nanoTime() < deadline) { "no answer" }
+            Thread.sleep(5)
+        }
+    }
+
+    /** A push as it reaches the store: stamped with the request current when it arrived. */
+    private fun push(config: Config, args: JSONObject, token: String, admit: () -> Boolean): Boolean =
+        PanelAssistantPresenceStore.push(
+            config, JSONObject(args.toString()).put(PanelAssistantPresenceStore.STAMP, PanelAssistantPresenceStore.requestStamp()), token, admit,
+        )
+
     // -- helpers -----------------------------------------------------------------------------------------------
 
     private fun bind(config: Config): Config {
@@ -340,6 +442,7 @@ class PanelAssistantPresenceTest {
     private class FakeConnection(
         private val answers: Map<String, JSONObject> = emptyMap(),
         private val refuse: String? = null,
+        private val refusePresence: String? = null,
     ) : PanelAssistantTransportConnection {
         val inbound = Channel<String>(Channel.UNLIMITED)
         val sent = mutableListOf<String>()
@@ -359,7 +462,10 @@ class PanelAssistantPresenceTest {
                     JSONObject().put("id", id).put("type", "result").put("success", false)
                         .put("error", JSONObject().put("code", refuse).put("message", "x")).toString(),
                 ) else ok(answers[frame.getString("kind")] ?: JSONObject())
-                "panel_assistant/presence" -> ok(JSONObject())
+                "panel_assistant/presence" -> if (refusePresence != null) inbound.trySend(
+                    JSONObject().put("id", id).put("type", "result").put("success", false)
+                        .put("error", JSONObject().put("code", refusePresence).put("message", "x")).toString(),
+                ) else ok(JSONObject())
                 "ping" -> inbound.trySend(JSONObject().put("id", id).put("type", "pong").toString())
             }
         }

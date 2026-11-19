@@ -1073,6 +1073,7 @@ internal class AutoSleepController private constructor(
         HaPresencePhase.NO_AREA,
         HaPresencePhase.NO_CREDIBLE_SOURCES,
         HaPresencePhase.NO_INCLUDED_SOURCES,
+        HaPresencePhase.UNAVAILABLE,
         HaPresencePhase.AUTH_FAILED,
         -> next.detail.take(64).ifBlank { next.phase.name.lowercase(Locale.ROOT) }
         else -> ""
@@ -1097,6 +1098,7 @@ internal class AutoSleepController private constructor(
             HaPresencePhase.NO_AREA,
             HaPresencePhase.NO_CREDIBLE_SOURCES,
             HaPresencePhase.NO_INCLUDED_SOURCES,
+            HaPresencePhase.UNAVAILABLE,
         )
         const val HOUR_MS = 60L * 60_000L
         const val HISTORY_WARMUP_MS = HOUR_MS

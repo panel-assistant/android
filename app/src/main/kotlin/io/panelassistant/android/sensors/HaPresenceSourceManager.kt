@@ -43,6 +43,8 @@ internal enum class HaPresencePhase {
     NO_AREA,
     NO_CREDIBLE_SOURCES,
     NO_INCLUDED_SOURCES,
+    /** Panel Assistant serves no presence result (1.0.x): the touch delay, and the page's generic unavailable text. */
+    UNAVAILABLE,
     AUTH_FAILED,
     DISCOVERY_FAILED,
     RECONNECTING,
@@ -243,7 +245,7 @@ internal fun resolvePresence(
         PanelAssistantPresenceStated.Pending -> return HaPresenceOutcome.Waiting
         // A Panel Assistant that serves no presence result leaves the panel on the touch delay, as no Area does.
         PanelAssistantPresenceStated.Unsupported ->
-            return HaPresenceOutcome.Absent(HaPresencePhase.NO_CREDIBLE_SOURCES, PRESENCE_UNSUPPORTED)
+            return HaPresenceOutcome.Absent(HaPresencePhase.UNAVAILABLE, PRESENCE_UNSUPPORTED)
         is PanelAssistantPresenceStated.Held -> stated.result
     }
     val scope = exclusions.scope
@@ -252,12 +254,13 @@ internal fun resolvePresence(
         val byId = result.sources.associateBy(PanelAssistantPresenceSource::entityId)
         val present = chosen.filterTo(linkedSetOf()) { it in byId }
         val missing = chosen.filterTo(linkedSetOf()) { it !in byId }
+        // A failed read sends no sources at all; it is Panel Assistant failing, not the choice.
+        result.failure?.let { return HaPresenceOutcome.Absent(HaPresencePhase.DISCOVERY_FAILED, it, panelAreaName) }
         if (present.isEmpty()) {
             return HaPresenceOutcome.Absent(
                 HaPresencePhase.NO_CREDIBLE_SOURCES, "chosen_sources_missing", panelAreaName, chosen = true, missing = missing,
             )
         }
-        result.failure?.let { return HaPresenceOutcome.Absent(HaPresencePhase.DISCOVERY_FAILED, it, panelAreaName) }
         return HaPresenceOutcome.Selected(HaPresenceResolution(
             selectedEntityIds = present,
             discoveredEntityIds = present,
@@ -275,8 +278,8 @@ internal fun resolvePresence(
     }
     val areaId = result.areaId ?: return HaPresenceOutcome.Absent(HaPresencePhase.NO_AREA, "no_area")
     val areaName = result.areaName.orEmpty().ifEmpty { areaId }
-    if (result.sources.isEmpty()) return HaPresenceOutcome.Absent(HaPresencePhase.NO_CREDIBLE_SOURCES, "no_device_source", areaName)
     result.failure?.let { return HaPresenceOutcome.Absent(HaPresencePhase.DISCOVERY_FAILED, it, areaName) }
+    if (result.sources.isEmpty()) return HaPresenceOutcome.Absent(HaPresencePhase.NO_CREDIBLE_SOURCES, "no_device_source", areaName)
     val credible = result.sources.filter {
         it.available && it.behaviour != PanelAssistantPresenceResult.BEHAVIOUR_INSUFFICIENT
     }

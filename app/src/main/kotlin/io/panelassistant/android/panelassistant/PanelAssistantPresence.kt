@@ -154,6 +154,18 @@ internal object PanelAssistantPresenceStore {
     /** The request that session last stated and Panel Assistant acknowledged. */
     @Volatile private var sessionRequest: Request? = null
 
+    /** Moves with every change of [sessionRequest]; a push carries the value current when it arrived. */
+    @Volatile private var requestEpoch = 0L
+
+    /** The `args` key a push's arrival stamp travels under; panel-local, never on the wire. */
+    const val STAMP = "_panel_request_epoch"
+
+    /**
+     * Taken when a push arrives on the session, in frame order with the acknowledgements: a push Panel Assistant
+     * sent for a request the panel has since restated carries an older stamp and is not stored for the new one.
+     */
+    fun requestStamp(): Long = requestEpoch
+
     fun addListener(listener: () -> Unit) { listeners += listener }
 
     fun removeListener(listener: () -> Unit) { listeners -= listener }
@@ -191,6 +203,7 @@ internal object PanelAssistantPresenceStore {
         synchronized(lock) {
             statedSession = token
             sessionRequest = request
+            requestEpoch++
         }
         request ?: return
         val result = PanelAssistantPresenceResult.parse(reply)
@@ -218,6 +231,7 @@ internal object PanelAssistantPresenceStore {
             if (token != statedSession) return
             if (code == null) {
                 sessionRequest = request
+                requestEpoch++
                 false
             } else if (code == PanelAssistantTransportProtocol.CODE_UNKNOWN_COMMAND && request != null) {
                 commit(config, request, null, unsupported = true)
@@ -228,14 +242,17 @@ internal object PanelAssistantPresenceStore {
 
     /**
      * A `presence.update` push on session [token]: stored only for the session whose hello was stored, for the
-     * request it last stated, while [admit] holds, and only when the result's mode answers that request.
+     * request it last stated when the push arrived ([requestStamp]), while [admit] holds, and only when the
+     * result's mode answers that request.
      */
     fun push(config: Config, args: JSONObject, token: String, admit: () -> Boolean): Boolean {
         val json = args.optJSONObject("presence") ?: return false
         val result = PanelAssistantPresenceResult.parse(json) ?: return false
         val stored = synchronized(lock) {
             val request = sessionRequest
-            if (token != statedSession || request == null || !admit()) return@synchronized false
+            if (token != statedSession || request == null || args.optLong(STAMP, -1L) != requestEpoch || !admit()) {
+                return@synchronized false
+            }
             if (result.chosen != request.sources.isNotEmpty()) return@synchronized false
             commit(config, request, json, unsupported = false)
             true
@@ -313,8 +330,10 @@ internal class PanelAssistantSessionRequests(
 
     private val lock = Any()
     private var token: String? = null
-    /** The request (without `held`) last stated on this session, as text. */
+    /** The request (without `held`) Panel Assistant holds for this session, as text: the hello's, or the last acknowledged. */
     private var stated: String? = null
+    /** A restatement sent or queued and not yet answered. */
+    private var restating: String? = null
     private val queue = ArrayDeque<Pending>()
     private val inflight = HashMap<Long, Pending>()
 
@@ -326,6 +345,7 @@ internal class PanelAssistantSessionRequests(
         synchronized(lock) {
             token = session
             stated = requestKey(offered)
+            restating = null
         }
         restate()
         wake.trySend(Unit)
@@ -336,6 +356,7 @@ internal class PanelAssistantSessionRequests(
         val failed = synchronized(lock) {
             token = null
             stated = null
+            restating = null
             queue.removeAll { it is Pending.Restate }
             inflight.values.toList().also { inflight.clear() }
         }
@@ -348,8 +369,8 @@ internal class PanelAssistantSessionRequests(
         val key = requestKey(next)
         synchronized(lock) {
             val current = token ?: return
-            if (key == stated) return
-            stated = key
+            if (key == (restating ?: stated)) return
+            restating = key
             queue.removeAll { it is Pending.Restate }
             queue.addLast(Pending.Restate(current, next))
         }
@@ -384,7 +405,17 @@ internal class PanelAssistantSessionRequests(
             } else {
                 pending.answer.completeExceptionally(PanelAssistantReadException(code))
             }
-            is Pending.Restate -> runCatching { onRestated(pending.token, pending.offer, code) }
+            is Pending.Restate -> {
+                // Held only once acknowledged; a refusal leaves it unstated, so the next change states it again.
+                synchronized(lock) {
+                    val key = requestKey(pending.offer)
+                    if (token == pending.token) {
+                        if (code == null) stated = key
+                        if (restating == key) restating = null
+                    }
+                }
+                runCatching { onRestated(pending.token, pending.offer, code) }
+            }
         }
         return true
     }

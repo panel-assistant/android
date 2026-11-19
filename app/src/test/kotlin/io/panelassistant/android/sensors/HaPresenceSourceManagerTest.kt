@@ -101,22 +101,29 @@ class HaPresenceSourceManagerTest {
             HaPresenceOutcome.Absent(HaPresencePhase.NO_CREDIBLE_SOURCES, "insufficient_history", "Room"),
             outcome(areaResult(source(ENTITY, behaviour = "insufficient"), source(SECOND, available = false))),
         )
+        // A failed read arrives as Panel Assistant sends it: the Area, no sources, and the failure.
         assertEquals(
             HaPresenceOutcome.Absent(HaPresencePhase.DISCOVERY_FAILED, "history_transport", "Room"),
-            outcome(areaResult(source(ENTITY, behaviour = "insufficient"), failure = "history_transport")),
+            outcome(areaResult(failure = "history_transport")),
         )
         assertEquals(
             HaPresenceOutcome.Absent(HaPresencePhase.DISCOVERY_FAILED, "history_limit", "Room"),
-            outcome(areaResult(source(ENTITY, behaviour = "insufficient"), failure = "history_limit")),
+            outcome(areaResult(failure = "history_limit")),
         )
         val allExcluded = outcome(areaResult(source(ENTITY)), excluded = setOf(ENTITY)) as HaPresenceOutcome.Selected
         assertTrue(allExcluded.resolution.selectedEntityIds.isEmpty())
         assertEquals(setOf(ENTITY), allExcluded.resolution.discoveredEntityIds)
         assertEquals(HaPresenceOutcome.Waiting, outcome(PanelAssistantPresenceStated.Pending))
         assertEquals(
-            HaPresenceOutcome.Absent(HaPresencePhase.NO_CREDIBLE_SOURCES, PRESENCE_UNSUPPORTED),
+            HaPresenceOutcome.Absent(HaPresencePhase.UNAVAILABLE, PRESENCE_UNSUPPORTED),
             outcome(PanelAssistantPresenceStated.Unsupported),
         )
+    }
+
+    @Test fun `a failed read of chosen sources is a discovery failure, not missing sensors`() {
+        // Panel Assistant's failure payload for a chosen key: no sources, no missing ids, the failure code.
+        val outcome = resolvePresence(chosenResult(failure = "history_transport"), listOf(ENTITY), FakeExclusions(), 1L, "Room")
+        assertEquals(HaPresenceOutcome.Absent(HaPresencePhase.DISCOVERY_FAILED, "history_transport", "Room"), outcome)
     }
 
     @Test fun `phases reach the controller as aggregates, and nothing streams without a selection`() = runTest {
@@ -143,7 +150,7 @@ class HaPresenceSourceManagerTest {
 
         stated.state(PanelAssistantPresenceStated.Unsupported)
         runCurrent()
-        assertEquals(HaPresencePhase.NO_CREDIBLE_SOURCES, aggregates.last().phase)
+        assertEquals(HaPresencePhase.UNAVAILABLE, aggregates.last().phase)
         assertEquals(PRESENCE_UNSUPPORTED, aggregates.last().detail)
         assertTrue(exact.subscriptions.isEmpty())
         manager.close()
@@ -580,15 +587,16 @@ class HaPresenceSourceManagerTest {
         owner.close()
     }
 
-    @Test fun `a result that changes nothing leaves an automatically slept screen dark`() = runTest {
+    @Test fun `a Panel Assistant that serves no presence leaves the touch delay and the generic unavailable page text`() = runTest {
         val panel = sleepingPanel()
 
-        panel.stated.state(areaResult(source(ENTITY, lease = 12 * MINUTE)))
+        panel.stated.state(PanelAssistantPresenceStated.Unsupported)
         runCurrent()
 
-        assertTrue(panel.screen.isIntendedOff())
-        assertEquals(listOf(false), panel.screenChanges)
-        assertEquals("live", panel.status().getString("phase"))
+        val status = panel.status()
+        // configure-auto-sleep.js shows "Auto-sleep activity history is unavailable." for a phase it does not name.
+        assertEquals("unavailable", status.getString("phase"))
+        assertEquals("no_presence_device", status.getString("reason"))
     }
 
     @Test fun `a result that changes the selection wakes the slept screen`() = runTest {
@@ -605,7 +613,7 @@ class HaPresenceSourceManagerTest {
     @Test fun `a history transport failure is held for the gap grace, then wakes and names that wake`() = runTest {
         val panel = sleepingPanel()
 
-        panel.stated.state(areaResult(source(ENTITY, behaviour = "insufficient"), failure = "history_transport"))
+        panel.stated.state(areaResult(failure = "history_transport"))
         runCurrent()
         // Home Assistant unreachable is a gap in the same Area's feed: held, then released past the grace.
         assertTrue(panel.screen.isIntendedOff())
@@ -873,8 +881,8 @@ class HaPresenceSourceManagerTest {
         ) = stated(JSONObject().put("area", area ?: JSONObject.NULL).put("mode", "area")
             .put("sources", JSONArray(sources.toList())).put("missing", JSONArray()).put("failure", failure ?: JSONObject.NULL))
 
-        fun chosenResult(vararg sources: JSONObject, missing: List<String> = emptyList()) =
+        fun chosenResult(vararg sources: JSONObject, missing: List<String> = emptyList(), failure: String? = null) =
             stated(JSONObject().put("area", JSONObject.NULL).put("mode", "chosen")
-                .put("sources", JSONArray(sources.toList())).put("missing", JSONArray(missing)).put("failure", JSONObject.NULL))
+                .put("sources", JSONArray(sources.toList())).put("missing", JSONArray(missing)).put("failure", failure ?: JSONObject.NULL))
     }
 }

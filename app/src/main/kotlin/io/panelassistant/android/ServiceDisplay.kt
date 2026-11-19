@@ -166,6 +166,8 @@ internal class ServiceDisplay(
     private var screenOffTimeoutObserver: ContentObserver? = null
     private var haCandidateIdentity = ""
     private val adaptiveSiteGeneration = java.util.concurrent.atomic.AtomicLong()
+    /** The site and light-seed read of the latest adaptive reconfigure; a newer one cancels it. */
+    @Volatile private var adaptiveSeedJob: kotlinx.coroutines.Job? = null
     // One observer task at a time, in delivery order, on the service scope's IO pool: no thread of its own.
     private val brightnessObserverLane = Dispatchers.IO.limitedParallelism(1)
     lateinit var screen: ScreenController
@@ -489,8 +491,11 @@ internal class ServiceDisplay(
             setSource = haAmbientLux::setSource,
         )
         val generation = adaptiveSiteGeneration.incrementAndGet()
+        // A superseded seed read is cancelled rather than left queued for the session.
+        adaptiveSeedJob?.cancel()
+        adaptiveSeedJob = null
         if (enabled) {
-            scope.launch {
+            adaptiveSeedJob = scope.launch {
                 // Panel Assistant states the site; the last statement serves while it is unreachable.
                 val site = PanelAssistantHaFactsStore.read(config())?.site
                 if (site != null && !teardownBoundary.isStopping && adaptiveSiteGeneration.get() == generation) {
