@@ -20,8 +20,9 @@ export const THEMES = ['light', 'dark'];
 export const BROWSERS = ['chromium', 'webkit'];
 
 // Panel sizes are the escape hatch on the panel's own screen: only cut-off text (a) and unreachable
-// controls (c) block there. The four supported views block on every error. The sidebar views put the
-// page in an iframe beside Home Assistant's own chrome, exactly as Panel Assistant proxies it.
+// controls (c) block there. The four supported views block on every error; the enlarged-text phone view
+// blocks on (a) to (c) and reports (d). The sidebar views put the page in an iframe beside Home
+// Assistant's own chrome, exactly as Panel Assistant proxies it.
 export const VIEWS = [
   { name: 'panel-square', tier: 'panel', width: 480, height: 480 },
   { name: 'panel-wide', tier: 'panel', width: 520, height: 480 },
@@ -30,7 +31,26 @@ export const VIEWS = [
   { name: 'sidebar-phone', tier: 'supported', width: 390, height: 844, host: { toolbar: 56, sidebar: 0 } },
   { name: 'sidebar-tablet', tier: 'supported', width: 820, height: 1180, host: { toolbar: 56, sidebar: 56 } },
   { name: 'direct-desktop', tier: 'supported', width: 1440, height: 900 },
+  // A phone with the browser's text size raised (root font 20 px, about Android's "Large" font scale): text
+  // cut off, overflow, overlap and unreachable controls block; a wrap or a taller card is only reported.
+  { name: 'phone-large', tier: 'enlarged', width: 390, height: 844, font: 20 },
 ];
+
+/** A browser context at the view's size, with its enlarged text applied from the first style resolution. */
+export async function viewContext(browser, view) {
+  const context = await browser.newContext({ viewport: { width: view.width, height: view.height }, deviceScaleFactor: 1 });
+  if (view.font) {
+    // An adopted sheet applies before any page script runs, as a browser text-size setting does; a style
+    // added at DOMContentLoaded would land after switcher.js has fitted the header at 16 px.
+    await context.addInitScript((font) => {
+      if (location.pathname === '/__host') return;   // the text size is the page's, not Home Assistant's frame
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(`html{font-size:${font}px!important}`);
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    }, view.font);
+  }
+  return context;
+}
 
 // A card may grow this much over English at the same view before the wrapping is excessive.
 export const GROWTH_LIMIT = 1.2;
@@ -375,6 +395,8 @@ export function verdict(result, english, view, locale, scale = 1) {
   const englishKeys = (list) => new Set((english?.[list] || []).map((item) => item.key));
   const isEnglish = locale === 'en';
   const panel = view.tier === 'panel';
+  // Enlarged text: a wrap or a taller card is the text size working, not a defect.
+  const cosmetic = panel || view.tier === 'enlarged';
   const add = (family, item, blocking) => (blocking ? errors : reports).push(`(${family}) ${item.key}${item.text ? ` “${item.text}”` : ''}${item.by && item.by !== 'self' ? ` [by ${item.by}]` : ''}${item.lines ? ` [${item.lines} lines]` : ''}${item.amount ? ` [${item.amount}px]` : ''}${item.culprits ? ` [${item.culprits.join(' | ')}]` : ''}`);
 
   const cutInEnglish = englishKeys('cut');
@@ -387,7 +409,7 @@ export function verdict(result, english, view, locale, scale = 1) {
   // shorter translations or a table layout that changes English, so they are reported, not blocking,
   // (see tools/test/README.md). Descriptive labels (Entities checkbox labels, a text field's label) may wrap too; their clipping,
   // overflow, overlap, reachability and card growth are still checked independently.
-  for (const item of result.wraps) add(item.rowHeader ? 'd row header wraps' : item.descriptiveLabel ? 'd descriptive label wraps' : 'd wraps', item, !panel && !isEnglish && !item.rowHeader && !item.descriptiveLabel && !wrapsInEnglish.has(item.key));
+  for (const item of result.wraps) add(item.rowHeader ? 'd row header wraps' : item.descriptiveLabel ? 'd descriptive label wraps' : 'd wraps', item, !cosmetic && !isEnglish && !item.rowHeader && !item.descriptiveLabel && !wrapsInEnglish.has(item.key));
   if (!isEnglish && english) {
     // Rule (iii): every card more than 20% taller than English is reported. It blocks only when its
     // growth exceeds the locale's expected length scale by more than 20% (a corner case, not the length
@@ -399,7 +421,7 @@ export function verdict(result, english, view, locale, scale = 1) {
       if (!base) continue;
       if (card.height <= base.height * GROWTH_LIMIT + GROWTH_SLACK_PX) continue;
       const blocking = card.height > base.height * expected + GROWTH_SLACK_PX;
-      add('d card growth', { key, text: `${base.height}px → ${card.height}px (+${Math.round((card.height / base.height - 1) * 100)}%; ${locale} scale ${scale}, limit +${Math.round((expected - 1) * 100)}%)` }, !panel && blocking);
+      add('d card growth', { key, text: `${base.height}px → ${card.height}px (+${Math.round((card.height / base.height - 1) * 100)}%; ${locale} scale ${scale}, limit +${Math.round((expected - 1) * 100)}%)` }, !cosmetic && blocking);
     }
   }
   // A fetch the previous navigation left in flight is cancelled, not a page failure.
@@ -416,7 +438,7 @@ export async function runPage({ pageDef, browserName, origin, sel, scales = {}, 
   try {
     // A page's own breakpoint-edge views join the shared ones.
     for (const view of [...VIEWS, ...(pageDef.views || [])].filter((item) => sel.views.includes(item.name))) {
-      const context = await browser.newContext({ viewport: { width: view.width, height: view.height }, deviceScaleFactor: 1 });
+      const context = await viewContext(browser, view);
       // Card-size memory and similar per-origin state must not carry one locale's geometry into the next.
       await context.addInitScript(() => { try { localStorage.clear(); sessionStorage.clear(); } catch (_) { /* storage may be unavailable */ } });
       const page = await context.newPage();
