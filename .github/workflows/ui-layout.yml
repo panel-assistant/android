@@ -48,19 +48,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Each browser's pages split by measured gate time so no group runs much past two minutes.
+        # A browser group runs its pages in two processes, each page starting when a process is free, so
+        # the pages are grouped by measured gate time for both processes to finish together: WebKit's
+        # Configure (about 4 min privately) runs beside Install then Setup instead of beside nothing.
         # Keep the browser groups in step with tools/test/language-layout/pages/index.mjs and the shards
         # with the count passed to suite-shard.mjs below (tests in tools/test enforce both).
         include:
           - { shard: 1 }
           - { shard: 2 }
           - { shard: 3 }
-          - { browser: webkit, pages: configure }
-          - { browser: webkit, pages: profiles api dashboard }
-          - { browser: webkit, pages: install setup }
+          - { browser: webkit, pages: configure install setup }
+          - { browser: webkit, pages: logs api profiles }
           - { browser: chromium, pages: configure install }
           - { browser: chromium, pages: api entities setup dashboard }
-          - { browser: webkit, pages: logs entities }
+          - { browser: webkit, pages: dashboard entities }
           - { browser: chromium, pages: profiles logs }
     name: ${{ matrix.shard && format('suite · {0}/3', matrix.shard) || format('layout · {0} · {1}', matrix.browser, matrix.pages) }}
     env:
