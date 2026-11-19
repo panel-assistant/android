@@ -112,6 +112,25 @@ class RestApiOffTest {
             assertApi(read("/api/v1/config"), "the owner turned the REST API on")
         }
 
+    @Test fun `a dual-stack Home Assistant is served from either family and nothing else`() = served { config, _, peer ->
+        val v4 = "192.168.50.8"
+        // A ULA: the listener's LAN guard refuses a global IPv6 source before this gate is reached.
+        val v6 = "fd12:3456:789a::8"
+        assertTrue(config.recordRestApiSession(
+            listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL), listOf(InetAddress.getByName(v6), InetAddress.getByName(v4)),
+        ))
+        peer(v4)
+        assertApi(read("/api/v1/config"), "Home Assistant's IPv4 address")
+        peer(v6)
+        assertApi(read("/api/v1/config"), "Home Assistant's IPv6 address (the session's)")
+        peer("fd12:3456:789a::9")
+        assertOff(read("/api/v1/config"), "a third address")
+        // A later hello with no reported address keeps the whole set.
+        assertTrue(config.recordRestApiSession(listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL), null))
+        peer(v4)
+        assertApi(read("/api/v1/config"), "the set survives a hello with no address")
+    }
+
     @Test fun `a hello with no reported address keeps the last session address`() = served { config, _, peer ->
         grant(config)
         grant(config, peer = null)

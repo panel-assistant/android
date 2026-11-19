@@ -54,11 +54,13 @@ internal fun bindAcceptedHello(
     config: Config,
     route: HaConnectionRoute?,
     accepted: io.panelassistant.android.panelassistant.PanelAssistantSession,
+    /** Runs here, on the owner's IO worker, never in the HTTP request path. */
+    resolve: (String) -> List<java.net.InetAddress> = { host -> java.net.InetAddress.getAllByName(host).toList() },
 ): Boolean {
     if (route == null || !HaConnectionRoutes.isCurrent(config, route)) return false
     if (accepted.connection?.let { HaConnectionRoutes.learn(config, route, it, accepted.entryId) } == false) return false
     config.recordPanelAssistantGrant(accepted.capabilities)
-    config.recordRestApiSession(accepted.capabilities, accepted.connectedPeer)
+    config.recordRestApiSession(accepted.capabilities, sessionPeers(accepted.connectedPeer, route.url, resolve))
     io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.replace(config, route, accepted.haFacts, accepted.token)
     io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.hello(
         config, accepted.token, accepted.presenceOffer, accepted.presence, accepted.presenceReplied,
@@ -85,6 +87,22 @@ internal fun storeStatedPush(config: Config, op: String, args: org.json.JSONObje
 internal fun releaseRemovedEntry(config: Config, route: HaConnectionRoute?): Boolean {
     if (route == null || !HaConnectionRoutes.isCurrent(config, route)) return false
     return config.forgetRestApiSession()
+}
+
+/**
+ * The addresses Home Assistant may call the panel from: the session's connected peer, then every address the route
+ * URL's host resolves to (a literal is itself). A failed lookup keeps the connected peer alone; with no connected
+ * peer the result is empty, which keeps the last recorded set.
+ */
+internal fun sessionPeers(
+    connected: java.net.InetAddress?,
+    routeUrl: String,
+    resolve: (String) -> List<java.net.InetAddress>,
+): List<java.net.InetAddress> {
+    connected ?: return emptyList()
+    val host = runCatching { java.net.URI(routeUrl).host }.getOrNull()?.removePrefix("[")?.removeSuffix("]")
+    val resolved = host?.takeIf(String::isNotEmpty)?.let { runCatching { resolve(it) }.getOrNull() }.orEmpty()
+    return (listOf(connected) + resolved).distinct()
 }
 
 internal class ServiceHaLinks(

@@ -185,7 +185,7 @@ class HaConnectionRoutesTest {
         val native = native(config, Socket(connectedPeer = java.net.InetAddress.getByName("192.0.2.5")))
         native.owner.replaceDemand(PanelAssistantTransportDemand(owner, helloIdentity))
         runCurrent()
-        assertEquals("the session's socket address, recorded at bind", "192.0.2.5", config.haSessionPeer)
+        assertEquals("the session's socket address, recorded first at bind", "192.0.2.5", config.haSessionPeers.first())
         assertFalse("no grant in this hello", config.restApiOptionalGranted)
         native.owner.close()
 
@@ -194,9 +194,18 @@ class HaConnectionRoutesTest {
             capabilities = listOf(io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL),
             connectedPeer = java.net.InetAddress.getByName("::ffff:192.0.2.6"),
         )
-        assertTrue(bindAcceptedHello(config, HaConnectionRoutes.current(config), granted))
+        // A dual-stack Home Assistant: the route's host resolves to both families, recorded beside the socket's.
+        val resolved = mutableListOf<String>()
+        assertTrue(bindAcceptedHello(config, HaConnectionRoutes.current(config), granted) { host ->
+            resolved += host
+            listOf(java.net.InetAddress.getByName("192.168.50.8"), java.net.InetAddress.getByName("2001:db8:0:0:0:0:0:8"))
+        })
+        assertEquals(listOf(java.net.URI(HaConnectionRoutes.current(config).url).host), resolved)
         assertTrue(config.restApiOptionalGranted)
-        assertEquals("192.0.2.6", config.haSessionPeer)
+        assertEquals(listOf("192.0.2.6", "192.168.50.8", "2001:db8:0:0:0:0:0:8"), config.haSessionPeers)
+        // A failed lookup keeps the connected peer alone.
+        assertTrue(bindAcceptedHello(config, HaConnectionRoutes.current(config), granted) { throw java.net.UnknownHostException(it) })
+        assertEquals(listOf("192.0.2.6"), config.haSessionPeers)
 
         // Panel Assistant removed the panel: its next hello is refused entry_removed, and the grant goes with it.
         val removed = native(config, Socket(refuse = io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol.CODE_ENTRY_REMOVED))

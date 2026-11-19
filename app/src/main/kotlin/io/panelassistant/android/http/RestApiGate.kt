@@ -10,8 +10,8 @@ import java.net.InetAddress
 /**
  * The owner's REST API switch on the `:8888` listener. A request for a path outside the stub
  * ([StubEndpoints.admits]) is refused exactly when the bound Panel Assistant granted `rest_api_optional`, the owner's
- * `rest_api` setting is off, and the request comes neither from the panel itself (loopback) nor from the address
- * the accepted Panel Assistant session connected to. Nothing else changes what the listener serves.
+ * `rest_api` setting is off, and the request comes neither from the panel itself (loopback) nor from Home Assistant's
+ * recorded addresses (the session's connected peer and its host's resolved addresses). Nothing else changes what the listener serves.
  */
 internal object RestApiGate {
     val OFF_BODY: String = JSONObject()
@@ -24,8 +24,8 @@ internal object RestApiGate {
         if (StubEndpoints.admits(method, StubEndpoints.normalize(rawPath))) return false
         if (isLoopbackPeer(remote)) return false
         if (!off()) return false
-        val peer = literal(sessionPeer())
-        return peer == null || peer != literal(remote)
+        val source = literal(remote) ?: return true
+        return sessionPeer().split(',').none { literal(it) == source }
     }
 
     /**

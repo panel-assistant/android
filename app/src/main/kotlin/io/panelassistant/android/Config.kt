@@ -764,10 +764,13 @@ class Config private constructor(
     val restApi: Boolean get() = boolPref("rest_api")
 
     /**
-     * The address the accepted Panel Assistant session's socket connected to, as an IP literal; the HTTP API stays
-     * served to it while the owner keeps the REST API off. Blank when unknown.
+     * Home Assistant's addresses as IP literals, comma-separated: the one the accepted Panel Assistant session's
+     * socket connected to, then every address the route's host resolved to at bind (a dual-stack Home Assistant
+     * may hold the session on IPv6 while Panel Assistant calls the panel from IPv4). The HTTP API stays served to
+     * them while the owner keeps the REST API off. Blank when unknown.
      */
     val haSessionPeer: String get() = prefs.getString(HA_SESSION_PEER_PREF, null).orEmpty()
+    val haSessionPeers: List<String> get() = haSessionPeer.split(',').filter(String::isNotEmpty)
 
     /**
      * Record what an accepted hello says about the REST API: its `rest_api_optional` grant and the address its
@@ -775,9 +778,14 @@ class Config private constructor(
      * whose socket address is unknown keeps the last one: only [forgetRestApiSession] and forgetting the Home
      * Assistant binding remove it.
      */
-    fun recordRestApiSession(capabilities: Collection<String>, peer: java.net.InetAddress?): Boolean {
+    fun recordRestApiSession(capabilities: Collection<String>, peer: java.net.InetAddress?): Boolean =
+        recordRestApiSession(capabilities, listOfNotNull(peer))
+
+    /** [peers] empty keeps the last recorded set. */
+    fun recordRestApiSession(capabilities: Collection<String>, peers: Collection<java.net.InetAddress>): Boolean {
         val granted = io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL in capabilities
-        val address = peer?.hostAddress?.substringBefore('%') ?: haSessionPeer
+        val address = peers.map { it.hostAddress.orEmpty().substringBefore('%') }.filter(String::isNotEmpty).distinct()
+            .joinToString(",").ifEmpty { haSessionPeer }
         if (granted == restApiOptionalGranted && address == haSessionPeer) return true
         return durableCommit {
             putBoolean(REST_API_OPTIONAL_GRANTED_PREF, granted)
