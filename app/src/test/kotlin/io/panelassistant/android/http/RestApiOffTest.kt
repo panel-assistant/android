@@ -70,6 +70,11 @@ class RestApiOffTest {
         assertEquals("rest_api_off", JSONObject(text).getString("error"), what)
     }
 
+    /** The API read itself answers: the gate let it through. */
+    private suspend fun assertApi(response: HttpResponse, what: String) =
+        assertEquals(HttpStatusCode.OK, response.status, "$what: ${response.bodyAsText()}")
+
+    /** A path this fixture cannot render (it may answer 500), but the gate did not refuse it. */
     private suspend fun assertServed(response: HttpResponse, what: String) {
         val text = response.bodyAsText()
         assertNotEquals(HttpStatusCode.Forbidden, response.status, "$what: $text")
@@ -78,7 +83,7 @@ class RestApiOffTest {
 
     @Test fun `granted and off a LAN peer reaches only the stub while the panel and the session address keep the API`() =
         served { config, _, peer ->
-            assertServed(read("/api/v1/config"), "not granted: served as today")
+            assertApi(read("/api/v1/config"), "not granted: served as today")
             assertServed(read("/api/v1/setup"), "not granted: setup served")
             grant(config)
 
@@ -93,18 +98,18 @@ class RestApiOffTest {
 
             peer("127.0.0.1")
             assertServed(read("/api/v1/setup"), "loopback setup read (MainActivity)")
-            assertServed(read("/api/v1/config"), "loopback config read")
+            assertApi(read("/api/v1/config"), "loopback config read")
 
             peer(session)
-            assertServed(read("/api/v1/config"), "the session's own address")
+            assertApi(read("/api/v1/config"), "the session's own address")
             peer("::ffff:$session")
-            assertServed(read("/api/v1/config"), "the session's address in IPv4-mapped form")
+            assertApi(read("/api/v1/config"), "the session's address in IPv4-mapped form")
             peer("192.168.50.10")
             assertOff(read("/api/v1/config"), "a neighbour of the session address")
 
             assertTrue(config.commitRaw(requireNotNull(SettingsRegistry.spec("rest_api")), "true"))
             peer(lan)
-            assertServed(read("/api/v1/config"), "the owner turned the REST API on")
+            assertApi(read("/api/v1/config"), "the owner turned the REST API on")
         }
 
     @Test fun `a grant without a known session address leaves no exemption`() = served { config, _, peer ->
@@ -120,7 +125,7 @@ class RestApiOffTest {
         grant(config)
         assertOff(read("/api/v1/config"), "granted")
         assertTrue(config.recordRestApiSession(listOf(PanelAssistantTransportProtocol.CAPABILITY_MANAGEMENT), InetAddress.getByName(session)))
-        assertServed(read("/api/v1/config"), "a later hello that does not grant it")
+        assertApi(read("/api/v1/config"), "a later hello that does not grant it")
 
         grant(config)
         assertOff(read("/api/v1/config"), "granted again")
@@ -128,7 +133,7 @@ class RestApiOffTest {
         assertTrue(config.setHaConnection("http://other-ha.test:8123", "other-access"))
         assertFalse(config.restApiOptionalGranted)
         assertEquals("", config.haSessionPeer)
-        assertServed(read("/api/v1/config"), "binding forgotten")
+        assertApi(read("/api/v1/config"), "binding forgotten")
     }
 
     // ---- Writers of rest_api ------------------------------------------------------------------------------

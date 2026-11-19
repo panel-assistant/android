@@ -178,6 +178,27 @@ class HaConnectionRoutesTest {
         native.owner.close()
     }
 
+    @Test fun anAcceptedHelloRecordsItsRestApiGrantAndTheAddressItsSocketReached() = runTest {
+        val ha = server()
+        val (config, _) = config(ha.url)
+        val owner = HaConnectionRoutes.current(config).owner
+        val native = native(config, Socket(connectedPeer = java.net.InetAddress.getByName("192.0.2.5")))
+        native.owner.replaceDemand(PanelAssistantTransportDemand(owner, helloIdentity))
+        runCurrent()
+        assertEquals("the session's socket address, recorded at bind", "192.0.2.5", config.haSessionPeer)
+        assertFalse("no grant in this hello", config.restApiOptionalGranted)
+        native.owner.close()
+
+        val granted = io.panelassistant.android.panelassistant.PanelAssistantSession(
+            protocol = 5, token = "opaque", integrationVersion = "1.1.0",
+            capabilities = listOf(io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL),
+            connectedPeer = java.net.InetAddress.getByName("::ffff:192.0.2.6"),
+        )
+        assertTrue(bindAcceptedHello(config, HaConnectionRoutes.current(config), granted))
+        assertTrue(config.restApiOptionalGranted)
+        assertEquals("192.0.2.6", config.haSessionPeer)
+    }
+
     @Test fun aRouteThatStopsAnsweringStillMovesTheRendererToItsPeer() = runTest {
         val configured = server()
         val peer = server()
@@ -452,6 +473,7 @@ class HaConnectionRoutesTest {
     /** Panel Assistant's side of one native socket: accepts the hello and, unless told not to, answers pings. */
     private class Socket(
         private val answerPings: Boolean = true,
+        override val connectedPeer: java.net.InetAddress? = null,
         private val hello: (JSONObject) -> Unit = {},
     ) : PanelAssistantTransportConnection {
         private val inbound = Channel<String>(Channel.UNLIMITED)
