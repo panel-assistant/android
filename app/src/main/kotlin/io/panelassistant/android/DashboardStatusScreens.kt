@@ -466,7 +466,7 @@ internal class DashboardStatusScreens(
         admissionCountdownView = countdown
         if (carriedDeadlineMs != null) resumeAdmissionAutoRetry(carriedDeadlineMs, title)
         else if (autoRetryDelayMs != null) armAdmissionAutoRetry(autoRetryDelayMs, title)
-        Log.w(TAG, "$title: $detail")
+        Log.println(admissionNoticeLogPriority(progress = retryLabel == null), TAG, "$title: $detail")
     }
 
     fun localizedHaUnavailableDetail(blocked: DashboardV2ProbeResult.Unavailable): String =
