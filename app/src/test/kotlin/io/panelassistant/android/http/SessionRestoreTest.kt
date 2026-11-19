@@ -46,7 +46,8 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
                 fetches.incrementAndGet()
                 fetchStarted.countDown()
                 fetchGate?.await(20, java.util.concurrent.TimeUnit.SECONDS)
-                val bytes = served.remove(exchange.requestURI.path.removePrefix(PanelAssistantBlobs.PATH))
+                // Served on every request, so only the request count tells how often a restore downloaded.
+                val bytes = served[exchange.requestURI.path.removePrefix(PanelAssistantBlobs.PATH)]
                 if (bytes == null) exchange.sendResponseHeaders(404, -1)
                 else {
                     exchange.sendResponseHeaders(200, bytes.size.toLong())
