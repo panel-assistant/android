@@ -130,6 +130,106 @@ class PanelAssistantFilterTransportOwnerTest {
         } finally { owner.close(); runCurrent() }
     }
 
+    @Test fun `UTC day advance resends current reads without replaying old membership or bypassing ordinary cadence`() = runTest {
+        var day = 100L
+        val reporter = PanelAssistantFilterReporter(utcDay = { day })
+        val socket = Socket("daily", listOf("entity_filter"))
+        val owner = owner(socket, filter = reporter)
+        try {
+            owner.replaceDemand(DEMAND)
+            runCurrent()
+            val load = reporter.beginObservedLoad("lovelace", "main", PanelAssistantFilterReporter.Applied())!!
+            reporter.record(load, listOf("light.repeat", "light.not_read_again"), listOf("sensor.repeat"))
+            runCurrent()
+            assertEquals(listOf("light.repeat", "light.not_read_again"), socket.filters().single().getJSONArray("read").strings())
+            socket.inbound.send(ack(socket.filters().single().getLong("id")))
+            runCurrent()
+
+            day = 101L
+            reporter.record(load, listOf("light.repeat"), listOf("sensor.repeat"))
+            runCurrent()
+            assertEquals("the first new-day missing read is urgent", 2, socket.filters().size)
+            assertEquals(emptyList<String>(), socket.filters().last().getJSONArray("read").strings())
+            assertEquals(listOf("sensor.repeat"), socket.filters().last().getJSONArray("missing").strings())
+            socket.inbound.send(ack(socket.filters().last().getLong("id")))
+            runCurrent()
+            advanceTimeBy(9_999)
+            runCurrent()
+            assertEquals("day rollover preserves the ordinary present-read cadence", 2, socket.filters().size)
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(3, socket.filters().size)
+            assertEquals(listOf("light.repeat"), socket.filters().last().getJSONArray("read").strings())
+            assertEquals(emptyList<String>(), socket.filters().last().getJSONArray("missing").strings())
+            socket.inbound.send(ack(socket.filters().last().getLong("id")))
+            runCurrent()
+
+            for (sameOrOlderDay in listOf(101L, 100L)) {
+                day = sameOrOlderDay
+                val before = socket.filters().size
+                reporter.record(load, listOf("light.repeat"), listOf("sensor.repeat"))
+                runCurrent()
+                assertEquals("same-day and rollback reads retain suppression", before, socket.filters().size)
+                advanceTimeBy(10_000)
+                runCurrent()
+                assertEquals(before + 1, socket.filters().size)
+                assertEquals(emptyList<String>(), socket.filters().last().getJSONArray("read").strings())
+                assertEquals(emptyList<String>(), socket.filters().last().getJSONArray("missing").strings())
+                socket.inbound.send(ack(socket.filters().last().getLong("id")))
+                runCurrent()
+            }
+            assertEquals(PanelAssistantTransportPhase.CONNECTED, owner.status.phase)
+        } finally { owner.close(); runCurrent() }
+    }
+
+    @Test fun `pre-boundary ACK cannot suppress new-day repeats and only one filter report stays outstanding`() = runTest {
+        var day = 100L
+        val reporter = PanelAssistantFilterReporter(utcDay = { day })
+        val socket = Socket("daily-outstanding", listOf("entity_filter"))
+        val owner = owner(socket, filter = reporter)
+        try {
+            owner.replaceDemand(DEMAND)
+            runCurrent()
+            val load = reporter.beginObservedLoad("lovelace", "main", PanelAssistantFilterReporter.Applied())!!
+            reporter.record(load, listOf("light.repeat"), listOf("sensor.repeat"))
+            runCurrent()
+            val oldId = socket.filters().single().getLong("id")
+            day = 101L
+            reporter.record(load, listOf("light.repeat"), listOf("sensor.repeat"))
+            runCurrent()
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals("rollover cannot overlap the actual pending report", 1, socket.filters().size)
+            socket.inbound.send(ack(oldId))
+            runCurrent()
+            assertEquals(1, socket.filters().size)
+            advanceTimeBy(4_999)
+            runCurrent()
+            assertEquals(1, socket.filters().size)
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(2, socket.filters().size)
+            val repeated = socket.filters().last()
+            assertTrue(repeated.getLong("id") > oldId)
+            assertEquals("daily-outstanding", repeated.getString("session"))
+            assertEquals(listOf("light.repeat"), repeated.getJSONArray("read").strings())
+            assertEquals(listOf("sensor.repeat"), repeated.getJSONArray("missing").strings())
+            socket.inbound.send(ack(repeated.getLong("id")))
+            runCurrent()
+            reporter.record(load, listOf("light.repeat"), listOf("sensor.repeat"))
+            runCurrent()
+            assertEquals(2, socket.filters().size)
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertEquals(3, socket.filters().size)
+            assertEquals(emptyList<String>(), socket.filters().last().getJSONArray("read").strings())
+            assertEquals(emptyList<String>(), socket.filters().last().getJSONArray("missing").strings())
+            socket.inbound.send(ack(socket.filters().last().getLong("id")))
+            runCurrent()
+            assertEquals(PanelAssistantTransportPhase.CONNECTED, owner.status.phase)
+        } finally { owner.close(); runCurrent() }
+    }
+
     @Test fun `wrong id cannot acknowledge filter evidence and its deadline retires the socket`() = runTest {
         val reporter = PanelAssistantFilterReporter()
         val socket = Socket("timeout", listOf("entity_filter"))
