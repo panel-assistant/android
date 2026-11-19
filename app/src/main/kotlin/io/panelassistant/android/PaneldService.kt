@@ -309,7 +309,12 @@ internal data class NetworkConfigurationSnapshot(
  * configured dashboard activity, whether that is the built-in Home Assistant renderer or a launchable
  * external dashboard application.
  */
-class PaneldService : Service() {
+class PaneldService internal constructor(
+    private val filterRuntimeFactory: ((Config, EntityLearningManager, () -> Long,
+        io.panelassistant.android.panelassistant.PanelAssistantBlobs) ->
+        io.panelassistant.android.panelassistant.PanelAssistantEntityFilterRuntime)?,
+) : Service() {
+    constructor() : this(io.panelassistant.android.panelassistant.PanelAssistantEntityFilterPrototype.runtimeFactory())
     private var guardDbRedirect = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     // One dedicated transition lane owns initial start, config rebuilds, reconnects, and final teardown.
@@ -736,6 +741,15 @@ class PaneldService : Service() {
             voiceAudio.panelAssistantVoice, voiceAudio.voiceStream, { runtime }, { server },
             panelAssistantLogs = io.panelassistant.android.panelassistant.PanelAssistantLogs(config, logCaptureApp, logCaptureSystem, java.io.File(noBackupFilesDir, "panel-log-spool")),
             panelAssistantBluetooth = bluetoothProxy?.sender,
+            // Previously accepted server authority must recover after an ordinary-build rollback.
+            filterRecoveryFactory = if (filterRuntimeFactory == null) {
+                io.panelassistant.android.panelassistant.PanelAssistantEntityFilterPrototype.recoveryFactory(enabled = false)?.let { create ->
+                    { clock -> create(config, preparedEntityLearning, clock) }
+                }
+            } else null,
+            filterRuntimeFactory = filterRuntimeFactory?.let { create ->
+                { clock, blobs -> create(config, preparedEntityLearning, clock, blobs) }
+            },
         )
         displayPower.bindHaAmbient()
         controls.buildLighting()
@@ -2101,6 +2115,7 @@ class PaneldService : Service() {
      * every controller exists; normal destruction has already initialized all of them.
      */
     private fun closeServiceAdmissions() {
+        if (::haLinks.isInitialized) haLinks.closeFilterObserverAdmission()
         portalNameAccessibility.cancelPortalRename()
         approvalPrompt?.close()
         proximityWizard?.close()
@@ -2112,6 +2127,7 @@ class PaneldService : Service() {
 
     override fun onDestroy() {
         teardownBoundary.markStopping()
+        if (::haLinks.isInitialized) haLinks.closeFilterObserverAdmission()
         portalNameAccessibility.cancelPortalRename()
         controls.closeUsbDebuggingFeedback()
         notifications.releaseForeground()

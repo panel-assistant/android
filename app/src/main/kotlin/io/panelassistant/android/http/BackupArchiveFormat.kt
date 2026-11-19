@@ -86,6 +86,12 @@ internal fun declaredArchiveEntries(
             allowEmpty = true,
         ).entry
     }
+    if (entity?.has("served_wanted_ids_entry") == true) {
+        entries += archiveTextRef(
+            entity, "served_wanted_ids_entry", "served_wanted_ids_size",
+            ENTITY_SERVED_WANTED_BACKUP_ENTRY, MAX_ENTITY_BACKUP_TEXT_BYTES, allowEmpty = true,
+        ).entry
+    }
     if (profiles?.has("entry") == true) {
         entries += archiveTextRef(
             profiles,
@@ -124,6 +130,7 @@ internal fun entityBackupArchiveJson(
     state: DashboardEntityBackupState,
     filterBytes: Long,
     overrideBytes: Long,
+    servedWantedBytes: Long? = null,
 ): String = buildString {
     append("{\"instance_key\":").append(Json.str(state.instanceKey))
     append(",\"instance_origin\":").append(Json.str(state.instanceOrigin))
@@ -138,6 +145,14 @@ internal fun entityBackupArchiveJson(
     append(",\"overrides_entry\":").append(Json.str(ENTITY_OVERRIDES_BACKUP_ENTRY))
     append(",\"overrides_size\":").append(overrideBytes)
     append(",\"override_owner\":").append(Json.str(state.overrideOwner))
+    if (state.servedAuthority.isNotEmpty()) {
+        require(servedWantedBytes != null)
+        append(",\"served_authority\":").append(Json.str(state.servedAuthority))
+        append(",\"served_instance\":").append(Json.str(state.servedInstance))
+        append(",\"served_origin\":").append(Json.str(state.servedOrigin))
+        append(",\"served_wanted_ids_entry\":").append(Json.str(ENTITY_SERVED_WANTED_BACKUP_ENTRY))
+        append(",\"served_wanted_ids_size\":").append(servedWantedBytes)
+    }
     append('}')
 }
 
@@ -162,6 +177,24 @@ internal fun planEntityBackup(obj: org.json.JSONObject): DashboardEntityBackupSt
         line.drop(1).trim()
     }
     EntityFilterProtocol.normalize(overrideIds)
+    val servedAuthority = if (obj.has("served_authority")) string("served_authority", 16) else ""
+    require(servedAuthority.isEmpty() || servedAuthority == "server") { "invalid served authority" }
+    val servedInstance = if (servedAuthority.isEmpty()) "" else string("served_instance", 256)
+    val servedOrigin = if (servedAuthority.isEmpty()) "" else string("served_origin", 2_048)
+    val servedWanted = if (servedAuthority.isEmpty()) "" else EntityFilterProtocol.normalize(
+        string("served_wanted_ids", 13_000_000, allowNewline = true).lineSequence().asIterable(),
+    ).joinToString("\n")
+    if (servedAuthority.isNotEmpty()) {
+        require(servedInstance.isNotBlank() && servedInstance == string("instance_key", 256))
+        require(servedOrigin == string("instance_origin", 2_048) &&
+            io.panelassistant.android.canonicalHaOrigin(servedOrigin) == servedOrigin)
+        require(bool("filter_enabled") && bool("learning_applied"))
+        require(io.panelassistant.android.dashboardEntityInstanceOf(string("filter_owner", 2_560)) == servedInstance)
+        require(io.panelassistant.android.dashboardEntityInstanceOf(string("applied_owner", 2_560)) == servedInstance)
+    } else {
+        require(listOf("served_instance", "served_origin", "served_wanted_ids", "served_wanted_ids_entry", "served_wanted_ids_size")
+            .none(obj::has)) { "served metadata requires server authority" }
+    }
     return DashboardEntityBackupState(
         instanceKey = string("instance_key", 256),
         instanceOrigin = string("instance_origin", 2_048),
@@ -176,6 +209,10 @@ internal fun planEntityBackup(obj: org.json.JSONObject): DashboardEntityBackupSt
         overrideOwner = string("override_owner", 2_560),
         // A restored archive is established state, never an in-flight first activation.
         initialActivationPending = false,
+        servedAuthority = servedAuthority,
+        servedInstance = servedInstance,
+        servedOrigin = servedOrigin,
+        servedWantedIds = servedWanted,
     )
 }
 
@@ -226,6 +263,7 @@ internal fun planRestoreConfig(
 }
 
 internal const val ENTITY_FILTER_BACKUP_ENTRY = "entity/filter-ids.txt"
+internal const val ENTITY_SERVED_WANTED_BACKUP_ENTRY = "entity/served-wanted-ids.txt"
 internal const val ENTITY_OVERRIDES_BACKUP_ENTRY = "entity/overrides.txt"
 
 /**

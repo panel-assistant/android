@@ -1,0 +1,378 @@
+package io.panelassistant.android.panelassistant
+
+import kotlinx.coroutines.channels.Channel
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Volatile, bounded filter evidence for the transport owner's sole sender. This does not observe a
+ * WebView, acquire source provenance, request completion, or enable the entity-filter capability.
+ * A caller may create a load only after it has observed the corresponding fresh Core config load.
+ * [next] borrows an id from that sender; it owns neither a socket nor an id allocator.
+ */
+internal class PanelAssistantFilterReporter(private val limits: Limits = Limits()) {
+    data class Limits(
+        val maxTrackedIds: Int = 8_192,
+        val maxTrackedBytes: Int = 2_097_152,
+        val maxLoads: Int = 16,
+        val frameBytes: Int = MAX_FRAME_BYTES,
+    ) {
+        init {
+            require(maxTrackedIds in 1..8_192 && maxTrackedBytes in 1..2_097_152)
+            require(maxLoads in 1..16 && frameBytes in 512..MAX_FRAME_BYTES)
+        }
+    }
+
+    data class Applied(
+        val hash: String = "",
+        val count: Int = 0,
+        val authority: String = "panel",
+        val stream: String = "unfiltered",
+        val pending: String? = null,
+    ) {
+        init {
+            require(hash.isEmpty() || HASH.matches(hash))
+            require(count in 0..50_000 && authority in setOf("panel", "server", "manual"))
+            require(stream in setOf("unfiltered", "filtered", "held"))
+            require(pending == null || HASH.matches(pending))
+            require(stream != "unfiltered" || hash.isEmpty() && count == 0)
+        }
+
+        internal fun json(): JSONObject = JSONObject().put("hash", hash).put("count", count)
+            .put("authority", authority).put("stream", stream).put("pending", pending ?: JSONObject.NULL)
+    }
+
+    /** Identity, never a source hash or a route string. Old handles cannot be retargeted. */
+    class Load internal constructor()
+
+    enum class Result { UNCLAIMED, ACKNOWLEDGED, REFUSED, MALFORMED }
+
+    data class Snapshot(
+        val trackedIds: Int,
+        val trackedBytes: Int,
+        val outstanding: Boolean,
+        val lost: Long,
+        val active: Boolean,
+        val currentActivity: Long,
+    )
+
+    val wake = Channel<Unit>(Channel.CONFLATED)
+    private val lock = Any()
+    private var session: String? = null
+    private val loads = LinkedHashMap<Load, Scope>()
+    private var current: Load? = null
+    private var outstanding: Batch? = null
+    private var lastOrdinary: Long? = null
+    private var trackedIds = 0
+    private var trackedBytes = 0
+    private var lost = 0L
+    private var lastId = 0L
+
+    private data class Key(val id: String, val missing: Boolean)
+    private class Scope(val dashboard: String, val view: String, var applied: Applied) {
+        val entries = LinkedHashMap<Key, Boolean>()
+        val urgent = HashSet<Key>()
+        var epoch = 0L
+        var activity = 0L
+        var acknowledgedActivity = 0L
+        var dropped = 0L
+        var acknowledgedDrops = 0L
+        var status = true
+        var statusRevision = 0L
+        fun dirty(): Boolean = status || activity != acknowledgedActivity || dropped != acknowledgedDrops || entries.values.any { !it }
+    }
+
+    private data class Batch(
+        val id: Long,
+        val load: Load,
+        val keys: List<Key>,
+        val epoch: Long,
+        val activity: Long,
+        val dropped: Long,
+        val statusRevision: Long,
+        val deadline: Long,
+    )
+
+    /** Accepted native session only; any previous socket's handles/results are invalidated. */
+    fun open(session: String) = synchronized(lock) {
+        require(session.length in 1..128 && scalarString(session))
+        closeLocked()
+        this.session = session
+        lastId = 0L
+        lastOrdinary = null
+    }
+
+    fun close() = synchronized(lock) { closeLocked() }
+
+    private fun closeLocked() {
+        for (scope in loads.values) {
+            lost = add(lost, scope.entries.values.count { !it }.toLong())
+        }
+        session = null
+        loads.clear()
+        current = null
+        outstanding = null
+        trackedIds = 0
+        trackedBytes = 0
+    }
+
+    /** A genuinely fresh observed load starts suppression anew, even for an identical source. */
+    fun beginObservedLoad(dashboard: String, view: String, applied: Applied): Load? = synchronized(lock) {
+        if (session == null) return null
+        current = null // Even refused navigation cannot leave the old document's callback active.
+        if (!DASHBOARD.matches(dashboard) || view.length > 255 || !scalarString(view)) return null
+        discardDrainedLoads()
+        if (loads.size >= limits.maxLoads) return null
+        val load = Load()
+        loads[load] = Scope(dashboard, view, applied)
+        current = load
+        discardDrainedLoads()
+        wake.trySend(Unit)
+        load
+    }
+
+    /** Stop new reads for this exact load without discarding its already captured evidence. */
+    fun retireObservedLoad(load: Load): Boolean = synchronized(lock) {
+        if (session == null || current !== load) return false
+        current = null
+        discardDrainedLoads()
+        wake.trySend(Unit)
+        true
+    }
+
+    /** Refresh only this still-current observed load, preserving its evidence and ACK scope. */
+    fun updateApplied(load: Load, applied: Applied): Boolean = synchronized(lock) {
+        val scope = loads[load]
+        if (session == null || current !== load || scope == null) return false
+        if (scope.applied == applied) return true
+        scope.applied = applied
+        scope.statusRevision++
+        scope.status = true
+        wake.trySend(Unit)
+        true
+    }
+
+    /** Repeats remain activity; only newly admitted missing memberships acquire urgency. */
+    fun record(load: Load, read: Collection<String>, missing: Collection<String> = emptyList(), dropped: Long = 0): Boolean =
+        recordBatch(load, read.size.toLong() + missing.size, dropped) { retain ->
+            read.forEach { retain(it, false, 1) }
+            missing.forEach { retain(it, true, 1) }
+        }
+
+    /** Retains one membership per id while accounting for every captured present-read count. */
+    fun recordCounts(load: Load, accessed: Map<String, Long>, missing: Collection<String> = emptyList(), dropped: Long = 0): Boolean {
+        var activity = missing.size.toLong()
+        for (count in accessed.values) {
+            require(count > 0 && count <= MAX_SAFE - activity)
+            activity += count
+        }
+        return recordBatch(load, activity, dropped) { retain ->
+            accessed.forEach { (id, count) -> retain(id, false, count) }
+            missing.forEach { retain(it, true, 1) }
+        }
+    }
+
+    private fun recordBatch(load: Load, activity: Long, dropped: Long, entries: ((String, Boolean, Long) -> Unit) -> Unit): Boolean = synchronized(lock) {
+        require(dropped in 0..MAX_SAFE)
+        val scope = loads[load]
+        if (session == null || load !== current || scope == null) {
+            lost = add(lost, add(activity, dropped))
+            return false
+        }
+        if (activity > MAX_SAFE - scope.activity || dropped > MAX_SAFE - scope.dropped) {
+            lost = add(lost, dropped)
+            closeLocked()
+            return false
+        }
+        scope.activity += activity
+        scope.dropped = add(scope.dropped, dropped)
+        lost = add(lost, dropped)
+        fun retain(id: String, absent: Boolean, count: Long) {
+            val key = Key(id, absent)
+            if (key in scope.entries) return
+            val bytes = id.length + 2 // Valid ids are ASCII; count JSON quotes as retained payload.
+            if (id.length !in 1..255 || !ENTITY.matches(id) || trackedIds >= limits.maxTrackedIds || bytes > limits.maxTrackedBytes - trackedBytes) {
+                scope.dropped = add(scope.dropped, count)
+                lost = add(lost, count)
+                return
+            }
+            scope.entries[key] = false
+            if (absent) scope.urgent += key
+            trackedIds++
+            trackedBytes += bytes
+        }
+        entries(::retain)
+        wake.trySend(Unit)
+        true
+    }
+
+    /** The old batch may finish, but its ACK cannot suppress the new day's evidence. */
+    fun resetDay() = synchronized(lock) {
+        for (scope in loads.values) {
+            scope.epoch++
+            val iterator = scope.entries.iterator()
+            while (iterator.hasNext()) {
+                val (key, acknowledged) = iterator.next()
+                if (!acknowledged) continue
+                trackedIds--
+                trackedBytes -= key.id.length + 2
+                iterator.remove()
+            }
+            scope.urgent.clear() // A reset/retry never manufactures a new waiting miss.
+        }
+        wake.trySend(Unit)
+    }
+
+    /**
+     * One immutable batch at a time. Call only from the sole connection sender and send immediately.
+     * The entire final UTF-8 frame, including caller id and session, is bounded before any dequeue.
+     */
+    fun next(id: Long, now: Long): String? = synchronized(lock) {
+        val token = session ?: return null
+        if (outstanding != null) return null
+        require(id in 1..MAX_SAFE && id > lastId && now >= 0)
+        discardDrainedLoads()
+        val ordinaryDue = lastOrdinary?.let { now >= it && now - it >= ORDINARY_INTERVAL_MS } ?: true
+        val scopeEntry = if (ordinaryDue) loads.entries.firstOrNull { it.value.dirty() } else {
+            loads.entries.firstOrNull { (_, scope) -> scope.urgent.any { scope.entries[it] == false } }
+                ?: loads.entries.firstOrNull { it.value.status }
+                ?: loads.entries.firstOrNull { it.value.dirty() }
+        }
+        val (load, scope) = scopeEntry ?: return null
+        val urgent = scope.urgent.any { scope.entries[it] == false }
+        val onlyStatus = scope.entries.values.none { !it } && scope.activity == scope.acknowledgedActivity && scope.dropped == scope.acknowledgedDrops
+        val statusOnly = scope.status && (onlyStatus || !ordinaryDue && !urgent)
+        if (!ordinaryDue && !urgent && !statusOnly) return null
+        val keys = if (statusOnly) emptyList() else scope.entries
+            .filter { (key, acknowledged) -> !acknowledged && (ordinaryDue || key in scope.urgent) }.keys.toList()
+        val read = JSONArray()
+        val missing = JSONArray()
+        val frame = JSONObject().put("id", id).put("type", "panel_assistant/filter_report")
+            .put("session", token).put("dashboard", scope.dashboard).put("view", scope.view)
+            .put("applied", scope.applied.json()).put("read", read).put("missing", missing)
+            .put("dropped", if (statusOnly) 0 else scope.dropped - scope.acknowledgedDrops)
+            .put("complete", false)
+        fun encoded(): String = frame.toString()
+        if (encoded().toByteArray(Charsets.UTF_8).size > limits.frameBytes) {
+            closeLocked() // Even framing cannot fit; there is no valid prefix to send.
+            return null
+        }
+        val carried = ArrayList<Key>()
+        for (key in keys) {
+            val array = if (key.missing) missing else read
+            if (array.length() == MAX_IDS_PER_ARRAY) continue
+            array.put(key.id)
+            if (encoded().toByteArray(Charsets.UTF_8).size > limits.frameBytes) {
+                array.remove(array.length() - 1)
+                break
+            }
+            carried += key
+        }
+        if (keys.isNotEmpty() && carried.isEmpty()) {
+            closeLocked() // A bounded frame must carry a real prefix rather than loop on empty ACKs.
+            return null
+        }
+        val pureStatus = statusOnly
+        val activity = if (pureStatus) scope.acknowledgedActivity else scope.activity
+        val drops = if (pureStatus) scope.acknowledgedDrops else scope.dropped
+        outstanding = Batch(id, load, carried.toList(), scope.epoch, activity, drops, scope.statusRevision, add(now, RESULT_TIMEOUT_MS))
+        carried.forEach { scope.urgent.remove(it) }
+        lastId = id
+        if (!pureStatus && ordinaryDue) lastOrdinary = now
+        encoded()
+    }
+
+    /** Claims only the outstanding filter id; permissive generic state ACK parsing is never used. */
+    fun onResult(frame: JSONObject): Result = synchronized(lock) {
+        val batch = outstanding ?: return Result.UNCLAIMED
+        if (integer(frame.opt("id")) != batch.id) return Result.UNCLAIMED
+        if (frame.opt("type") != "result" || frame.opt("success") !is Boolean) return fatal(Result.MALFORMED)
+        if (frame.opt("success") == false) return fatal(Result.REFUSED)
+        val result = frame.opt("result") as? JSONObject ?: return fatal(Result.MALFORMED)
+        val accepted = integer(result.opt("accepted")) ?: return fatal(Result.MALFORMED)
+        val audit = result.opt("audit") as? JSONObject ?: return fatal(Result.MALFORMED)
+        if (accepted !in 0..batch.keys.map { it.id }.distinct().size.toLong() || audit.opt("status") != "incomplete" || audit.opt("reason") !in INCOMPLETE_REASONS) {
+            return fatal(Result.MALFORMED)
+        }
+        val scope = loads[batch.load] ?: return fatal(Result.MALFORMED)
+        if (scope.epoch == batch.epoch) {
+            batch.keys.forEach { scope.entries[it] = true }
+        }
+        scope.acknowledgedActivity = batch.activity
+        scope.acknowledgedDrops = batch.dropped
+        scope.status = scope.statusRevision != batch.statusRevision
+        outstanding = null
+        if (batch.load !== current) current?.let { loads[it]?.status = true }
+        discardDrainedLoads()
+        wake.trySend(Unit)
+        Result.ACKNOWLEDGED
+    }
+
+    private fun fatal(result: Result): Result {
+        closeLocked()
+        return result
+    }
+
+    /** An uncertain result ends this reporting lifetime; no unacknowledged batch becomes ACKed. */
+    fun expire(now: Long): Boolean = synchronized(lock) {
+        if (outstanding?.let { now >= it.deadline } != true) return false
+        closeLocked()
+        true
+    }
+
+    /** The active result deadline only; ordinary report cadence is not a send timeout. */
+    fun outstandingDeadline(): Long? = synchronized(lock) { outstanding?.deadline }
+
+    fun nextDeadline(now: Long): Long? = synchronized(lock) {
+        outstanding?.let { return it.deadline }
+        if (loads.values.none { it.dirty() }) return null
+        val deadline = lastOrdinary?.let { add(it, ORDINARY_INTERVAL_MS) } ?: now
+        deadline.takeIf { it > now }
+    }
+
+    fun snapshot(): Snapshot = synchronized(lock) {
+        Snapshot(trackedIds, trackedBytes, outstanding != null, lost, session != null, loads[current]?.activity ?: 0)
+    }
+
+    private fun discardDrainedLoads() {
+        val iterator = loads.iterator()
+        while (iterator.hasNext()) {
+            val (load, scope) = iterator.next()
+            if (load === current || load === outstanding?.load || scope.dirty()) continue
+            trackedIds -= scope.entries.size
+            trackedBytes -= scope.entries.keys.sumOf { it.id.length + 2 }
+            iterator.remove()
+        }
+    }
+
+    companion object {
+        const val MAX_FRAME_BYTES = 66_560
+        const val ORDINARY_INTERVAL_MS = 10_000L
+        const val RESULT_TIMEOUT_MS = 15_000L
+        private const val MAX_IDS_PER_ARRAY = 1_024
+        private const val MAX_SAFE = 9_007_199_254_740_991L
+        private val DASHBOARD = Regex("^[a-z0-9_-]{1,64}$")
+        private val ENTITY = Regex("^[a-z0-9_]+\\.[a-z0-9_]+$")
+        private val HASH = Regex("^[a-f0-9]{16}$")
+        private val INCOMPLETE_REASONS = setOf(
+            "evidence_only", "unqualified_adapter", "promotion_unqualified", "unknown_context", "stale_context",
+            "source_mismatch", "unclean_render", "invalid_lifecycle", "not_quiet", "analysis_unavailable",
+        )
+        private fun add(a: Long, b: Long): Long = if (b >= MAX_SAFE - a) MAX_SAFE else a + b
+        private fun integer(value: Any?): Long? = when (value) {
+            is Int -> value.toLong()
+            is Long -> value.takeIf { it in 0..MAX_SAFE }
+            else -> null
+        }
+        private fun scalarString(value: String): Boolean {
+            var at = 0
+            while (at < value.length) {
+                val ch = value[at++]
+                if (ch.isHighSurrogate()) {
+                    if (at >= value.length || !value[at++].isLowSurrogate()) return false
+                } else if (ch.isLowSurrogate()) return false
+            }
+            return true
+        }
+    }
+}

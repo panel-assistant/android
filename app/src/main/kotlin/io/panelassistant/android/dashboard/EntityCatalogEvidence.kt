@@ -66,11 +66,15 @@ internal object EntityCatalogEvidence {
         FROM evidence
     """.trimIndent()
 
-    fun selectionArgs(instance: String, path: String): Array<String> = arrayOf(instance, path, instance, path)
+    fun sql(includeCustody: Boolean = false): String = if (includeCustody) EntityCatalogCustody.sql(SQL) else SQL
+
+    fun selectionArgs(instance: String, path: String, includeCustody: Boolean = false): Array<String> =
+        if (includeCustody) arrayOf(instance, path, instance, path, instance, instance)
+        else arrayOf(instance, path, instance, path)
 
     fun unavailable(reason: String): String = JSONObject().put("available", false).put("reason", reason).toString()
 
-    fun consume(cursor: Cursor, instance: String, path: String): String {
+    fun consume(cursor: Cursor, instance: String, path: String, includeCustody: Boolean = false): String {
         if (!cursor.moveToFirst()) return unavailable("missing_evidence")
         fun text(name: String): String? = cursor.getString(cursor.getColumnIndexOrThrow(name))
         fun number(name: String): Long = cursor.getLong(cursor.getColumnIndexOrThrow(name))
@@ -109,7 +113,14 @@ internal object EntityCatalogEvidence {
             // Domain-separated canonical JSON binds all fields, including the exact stored source string.
             val cohort = sha256(utf8(COHORT_ALGORITHM + "\n" + EntityLearningProtocol.canonical(receipt)))
             receipt.put("cohort", JSONObject().put("algorithm", COHORT_ALGORITHM).put("sha256", cohort))
-            receipt.toString().let { if (utf8(it).size <= MAX_RESPONSE_BYTES) it else unavailable("response_limits") }
+            if (includeCustody) {
+                val reason = EntityCatalogCustody.append(cursor, receipt, instance, path)
+                if (reason != null) return unavailable(reason)
+            }
+            receipt.toString().let {
+                if (utf8(it).size <= MAX_RESPONSE_BYTES) it
+                else unavailable(if (includeCustody) "custody_limits" else "response_limits")
+            }
         } catch (_: Exception) {
             unavailable("invalid_evidence")
         }

@@ -16,6 +16,8 @@ plugins {
 
 val featureCostsEnabled = providers.gradleProperty("featureCosts").orNull
     ?.toBooleanStrictOrNull() ?: true
+val entityFilterPrototypeEnabled = providers.gradleProperty("entityFilterPrototype").orNull
+    ?.toBooleanStrictOrNull() ?: false
 val keystoreProps = rootProject.file("keystore.properties")
 val hasReleaseSigning = keystoreProps.exists()
 
@@ -115,6 +117,7 @@ android {
         // Local paired performance runs can build an otherwise identical no-op arm with
         // `-PfeatureCosts=false`; release/default builds retain the fixed-key event counters.
         buildConfigField("boolean", "FEATURE_COSTS_ENABLED", featureCostsEnabled.toString())
+        buildConfigField("boolean", "ENTITY_FILTER_PROTOTYPE", entityFilterPrototypeEnabled.toString())
         buildConfigField("String", "HELPER_BUILD_ID", "\"$helperBuildId\"")
         buildConfigField("String", "DATABASE_COMPATIBILITY", "\"$databaseCompatibilityContract\"")
         manifestPlaceholders["databaseCompatibility"] = databaseCompatibilityContract
@@ -234,6 +237,7 @@ android {
 // cached BuildConfig from the enabled arm being reused by a disabled performance comparison.
 tasks.matching { it.name.startsWith("generate") && it.name.endsWith("BuildConfig") }.configureEach {
     inputs.property("featureCostsEnabled", featureCostsEnabled)
+    inputs.property("entityFilterPrototypeEnabled", entityFilterPrototypeEnabled)
     inputs.files(helperIdentityFiles)
     inputs.property("helperBuildId", helperBuildId)
     inputs.file(entityCatalogSchemaSource)

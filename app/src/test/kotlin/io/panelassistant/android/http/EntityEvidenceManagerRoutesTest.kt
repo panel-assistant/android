@@ -36,6 +36,61 @@ import sun.misc.Unsafe
  * Android helper opening, manager initialization, native SQLite or CursorWindow behavior.
  */
 class EntityEvidenceManagerRoutesTest {
+    @Test fun mountedCustodyReadPreservesCommittedIntentOrphansAndIgnoredRowsWithoutInitialization() = Harness().use { h ->
+        testApplication {
+            application { h.mount(this) }
+            h.openCatalog()
+            val settings = h.settings()
+            val legacy = JSONObject(client.get(PATH).bodyAsText())
+            assertFalse(legacy.has("custody"))
+            h.resetReads()
+            val response = client.get("$PATH?custody=true")
+            assertEquals(HttpStatusCode.OK, response.status)
+            val body = JSONObject(response.bodyAsText())
+            h.assertReceipt(body)
+            assertEquals(legacy.getJSONObject("cohort").toString(), body.getJSONObject("cohort").toString())
+            val custody = body.getJSONObject("custody")
+            assertEquals("ha_instance", custody.getString("intent_scope"))
+            val rows = custody.getJSONArray("manual")
+            assertEquals(2, rows.length())
+            assertEquals("sensor.excluded_orphan", rows.getJSONObject(0).getString("entity_id"))
+            assertTrue(rows.getJSONObject(0).getBoolean("excluded"))
+            assertEquals("sensor.pinned_orphan", rows.getJSONObject(1).getString("entity_id"))
+            assertTrue(rows.getJSONObject(1).getBoolean("pinned"))
+            val raw = custody.getJSONObject("raw_settings").getJSONObject("dashboard_entity_overrides")
+            assertEquals("string", raw.getString("value_type"))
+            assertEquals("sensor.pinned_orphan=pinned", raw.getString("value_text"))
+            assertEquals(12L, raw.getLong("updated_at"))
+            val ignored = custody.getJSONArray("ignored")
+            assertEquals(1, ignored.length())
+            assertEquals(SCOPE, ignored.getJSONObject(0).getString("path"))
+            assertEquals("0123456789abcdef", ignored.getJSONObject(0).getString("fingerprint"))
+            assertEquals(13L, ignored.getJSONObject(0).getLong("ignored_at"))
+            assertFalse(body.toString().contains("SECRET_CANARY"))
+            assertEquals(64, body.getJSONObject("custody_cohort").getString("sha256").length)
+            assertEquals(settings, h.settings())
+            h.assertOneScopedRead(includeCustody = true)
+            h.assertNoInitializationOpeningOrWrites()
+            h.resetReads()
+            val disabled = JSONObject(client.get("$PATH?custody=false").bodyAsText())
+            assertEquals(legacy.toString(), disabled.toString())
+            h.assertOneScopedRead()
+        }
+    }
+
+    @Test fun custodyReadRetainsFinalGenerationFenceAfterConsumingTheWholeSnapshot() = Harness().use { h ->
+        testApplication {
+            application { h.mount(this) }
+            h.openCatalog()
+            h.afterCursorClose.set { h.generation.incrementAndGet() }
+            val response = client.get("$PATH?custody=true")
+            assertEquals(HttpStatusCode.OK, response.status)
+            assertUnavailable(JSONObject(response.bodyAsText()), "scope_changed")
+            h.assertOneScopedRead(includeCustody = true)
+            h.assertNoInitializationOpeningOrWrites()
+        }
+    }
+
     // Actual manager and SQL path remain unchanged.
     @Test fun mountedReadReturnsSavedSourceAndCompleteScopedStaticSet() = Harness().use { h ->
         testApplication {
@@ -240,7 +295,8 @@ class EntityEvidenceManagerRoutesTest {
 
         private fun seed(db: Connection) {
             val schema = loader.loadClass("io.panelassistant.android.dashboard.EntityCatalogSchema")
-            for (name in listOf("ENTITY_TABLE_SQL", "DASHBOARD_TABLE_SQL", "DASHBOARD_ENTITY_TABLE_SQL")) {
+            for (name in listOf("ENTITY_TABLE_SQL", "DASHBOARD_TABLE_SQL", "DASHBOARD_ENTITY_TABLE_SQL",
+                "APP_STATE_TABLE_SQL", "DASHBOARD_IGNORED_ISSUE_TABLE_SQL")) {
                 val sql = schema.getDeclaredField(name).apply { isAccessible = true }.get(null) as String
                 db.createStatement().use { it.execute(sql) }
             }
@@ -259,6 +315,20 @@ class EntityEvidenceManagerRoutesTest {
             member("sensor.runtime", static = false)
             member("sensor.other_path", path = "/other-home")
             member("sensor.other_instance", instance = "other-instance")
+            db.prepareStatement("INSERT INTO dashboard_entity(instance,path,entity_id,pinned,excluded) VALUES(?,?,?,?,?)").use {
+                for ((id, pin, exclude) in listOf(Triple("sensor.excluded_orphan", 0, 1), Triple("sensor.pinned_orphan", 1, 0))) {
+                    it.setString(1, INSTANCE); it.setString(2, SCOPE); it.setString(3, id)
+                    it.setInt(4, pin); it.setInt(5, exclude); it.executeUpdate()
+                }
+            }
+            db.prepareStatement("INSERT INTO app_state(namespace,state_key,value_type,value_text,updated_at,revision) VALUES('config',?,'string',?,12,1)").use {
+                for ((key, value) in listOf("dashboard_entity_overrides" to "sensor.pinned_orphan=pinned", "ha_token" to "SECRET_CANARY")) {
+                    it.setString(1, key); it.setString(2, value); it.executeUpdate()
+                }
+            }
+            db.prepareStatement("INSERT INTO dashboard_ignored_issue(instance,path,fingerprint,ignored_at) VALUES(?,?,?,13)").use {
+                it.setString(1, INSTANCE); it.setString(2, SCOPE); it.setString(3, "0123456789abcdef"); it.executeUpdate()
+            }
             for (id in listOf("light.a", "sensor.runtime")) {
                 db.prepareStatement("INSERT INTO entity(instance,entity_id,first_seen_at,last_seen_at) VALUES(?,?,1,1)").use {
                     it.setString(1, INSTANCE); it.setString(2, id); it.executeUpdate()
@@ -320,7 +390,7 @@ class EntityEvidenceManagerRoutesTest {
             assertEquals(123L, body.getLong("last_sync_at"))
             val cohort = body.getJSONObject("cohort")
             assertEquals("native-dashboard-evidence-v1", cohort.getString("algorithm"))
-            val fields = JSONObject(body.toString()).apply { remove("cohort") }
+            val fields = JSONObject(body.toString()).apply { remove("cohort"); remove("custody"); remove("custody_cohort") }
             val protocol = loader.loadClass("io.panelassistant.android.dashboard.EntityLearningProtocol")
             val canonical = protocol.getMethod("canonical", Any::class.java).invoke(protocol.getField("INSTANCE").get(null), fields) as String
             assertEquals(sha256(("native-dashboard-evidence-v1\n" + canonical).toByteArray(Charsets.UTF_8)), cohort.getString("sha256"))
@@ -334,8 +404,9 @@ class EntityEvidenceManagerRoutesTest {
             assertEquals(1, cursorCloses.get())
         }
 
-        fun assertOneScopedRead() {
-            assertEquals(listOf(INSTANCE, SCOPE, INSTANCE, SCOPE), queries.single().args)
+        fun assertOneScopedRead(includeCustody: Boolean = false) {
+            val expected = listOf(INSTANCE, SCOPE, INSTANCE, SCOPE) + if (includeCustody) listOf(INSTANCE, INSTANCE) else emptyList()
+            assertEquals(expected, queries.single().args)
             assertEquals(1, cursorCloses.get())
             assertConsumedSourceAndIds()
         }

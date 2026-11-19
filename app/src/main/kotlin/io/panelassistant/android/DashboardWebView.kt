@@ -14,7 +14,6 @@ import android.widget.FrameLayout
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import io.panelassistant.android.control.BottomSwipeDetector
 import io.panelassistant.android.control.BuiltinDashboard
-import io.panelassistant.android.dashboard.EntityLearningProtocol
 import io.panelassistant.android.dashboard.InjectionScript
 import io.panelassistant.android.util.DashboardTheme
 
@@ -165,19 +164,7 @@ internal fun createDashboardWebView(
         }
     }.onFailure { Log.w(TAG, "panel notifications unavailable", it) }
     entityGate.installDocumentStartFilter(this, config, documentStartOrigins)
-    if (config.dashboardEntityLearningEnabled) runCatching {
-        if (webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
-                this,
-                EntityLearningProtocol.documentStartScript(
-                    config.haEffectiveUrl,
-                    documentStartOrigins,
-                    BuildConfig.FEATURE_COSTS_ENABLED,
-                ),
-                documentStartOrigins,
-            )
-        }
-    }.onFailure { Log.w(TAG, "entity-learning access observer unavailable", it) }
+    bridge.installLegacyLearning(this, config)
     // Last on purpose: it must be the outermost WebSocket wrapper to see every outbound theme save
     // (see dashboardThemeSocketJs). Under Follow nothing is installed.
     if (forcedThemeDark != null) runCatching {
@@ -198,6 +185,9 @@ internal fun createDashboardWebView(
         runCatching { destroy() }
         throw ExternalV2BridgeUnavailable(error)
     }
+    // Only a captured observer reads its assets. Its access-only collector leaves the
+    // WebSocket and the outermost theme wrapper above untouched, even after frontend discovery.
+    bridge.installLearningScripts(this, config)
 }
 
 /**

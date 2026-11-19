@@ -53,6 +53,12 @@ internal object BackupFingerprint {
             records += "entity/override_owner" to overrideOwner
             records += "entity/filter_ids" to filterIds
             records += "entity/overrides" to overrides
+            if (servedAuthority.isNotEmpty()) {
+                records += "entity/served_authority" to servedAuthority
+                records += "entity/served_instance" to servedInstance
+                records += "entity/served_origin" to servedOrigin
+                records += "entity/served_wanted_ids" to servedWantedIds
+            }
         }
         capture.profileJson?.let { records += "profiles" to it }
         capture.ignoredRows.map { fields(it.instance, it.path, it.fingerprint) }.sorted().forEach { records += "ignored" to it }
