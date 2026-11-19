@@ -177,11 +177,12 @@ th{color:var(--accent);width:46%;font-weight:600}
 canvas{width:100%;display:block;background:var(--chart-bg);border:1px solid var(--divider);border-radius:8px;margin-bottom:6px}
 /* Package identifiers are unbreakable tokens: let a long one break rather than run out of its row or card
    (Vendor packages rows, the pending APK preview) when a longer translation narrows the space beside it. */
-#cfg-tame>div>span:first-child,#apk-preview{overflow-wrap:anywhere}
+#cfg-tame>div>span:first-child,#cfg-tame>.locked>div>span:first-child,#apk-preview{overflow-wrap:anywhere}
 /* A Vendor packages row keeps its label as wide as its widest tag chip: when a long button label leaves less
    room than that (enlarged text, WebKit's wider buttons), the button moves under the label instead of
-   clipping the chip. The row markup sets min-width:0 inline (VendorPackagesCard.kt). */
-#cfg-tame>div{flex-wrap:wrap}#cfg-tame>div>span:first-child{min-width:min-content!important}
+   clipping the chip. The row markup sets min-width:0 inline (VendorPackagesCard.kt). Without root the rows sit
+   inside a .locked wrapper and get the same rule. */
+#cfg-tame>div,#cfg-tame>.locked>div{flex-wrap:wrap}#cfg-tame>div>span:first-child,#cfg-tame>.locked>div>span:first-child{min-width:min-content!important}
 .leg{font-size:.72rem;color:var(--ok-dim);margin-bottom:6px}
 /* sub-heading + data table (column headers) so an in-card table reads as its own thing */
 .sub{margin:14px 0 2px;padding-top:10px;border-top:1px solid var(--divider);font-size:.72rem;text-transform:uppercase;letter-spacing:.05em;color:var(--accent2)}
