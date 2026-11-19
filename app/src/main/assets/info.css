@@ -178,6 +178,10 @@ canvas{width:100%;display:block;background:var(--chart-bg);border:1px solid var(
 /* Package identifiers are unbreakable tokens: let a long one break rather than run out of its row or card
    (Vendor packages rows, the pending APK preview) when a longer translation narrows the space beside it. */
 #cfg-tame>div>span:first-child,#apk-preview{overflow-wrap:anywhere}
+/* A Vendor packages row keeps its label as wide as its widest tag chip: when a long button label leaves less
+   room than that (enlarged text, WebKit's wider buttons), the button moves under the label instead of
+   clipping the chip. The row markup sets min-width:0 inline (VendorPackagesCard.kt). */
+#cfg-tame>div{flex-wrap:wrap}#cfg-tame>div>span:first-child{min-width:min-content!important}
 .leg{font-size:.72rem;color:var(--ok-dim);margin-bottom:6px}
 /* sub-heading + data table (column headers) so an in-card table reads as its own thing */
 .sub{margin:14px 0 2px;padding-top:10px;border-top:1px solid var(--divider);font-size:.72rem;text-transform:uppercase;letter-spacing:.05em;color:var(--accent2)}
@@ -188,8 +192,9 @@ canvas{width:100%;display:block;background:var(--chart-bg);border:1px solid var(
 .top-process-modes>button{padding:2px 7px;font-size:.68rem;line-height:1.2}
 #noisyentities th:first-child,#noisyentities td:first-child{width:auto}
 #noisyentities .num{white-space:nowrap}
-#noisyentities .rate{width:68px}
-#noisyentities .payload{width:78px}
+/* In rem, so the nowrap phone headers still fit under a larger browser text size. */
+#noisyentities .rate{width:4.25rem}
+#noisyentities .payload{width:4.875rem}
 /* Install-tab managed-component rows: name on the left, channel/version picker + actions on the right. */
 /* Fact row: a name or label at the start, its value or controls at the end, a divider between rows. */
 .fact{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;margin:0;padding:10px 0;border-bottom:1px solid var(--divider)}
@@ -213,7 +218,7 @@ input{width:100%}
 input[type=checkbox]{width:auto;flex:none}   /* checkboxes keep their natural size (never the 100% above) */
 button{background:var(--primary);border-color:var(--primary);color:var(--primary-text);cursor:pointer;align-self:flex-start}
 /* component:begin */
-.note{color:var(--ok-dim);margin-top:8px;font-size:.82rem}
+.note{color:var(--ok-dim);margin-top:8px;font-size:.82rem;overflow-wrap:break-word}   /* a long code sample or package id breaks rather than scrolling the page */
 /* component:end */
 .prox-learning-state{font-weight:650;margin:.2rem 0 .35rem}
 .prox-learning-evidence{font-size:.78rem;margin:.45rem 0}
@@ -327,7 +332,7 @@ body.revealed input.secret,input.secret:focus,input.secret.shown{color:var(--tex
 @media (max-width:857px){.entity-search-row{margin-bottom:10px}}
 /* Two lines are reserved so the per-section counts can wrap on a 480px panel without moving the tables below. */.entity-search-status{min-height:2.7em;margin-top:6px;overflow-wrap:anywhere}
 .entity-action-result{min-height:1.3em;margin-top:9px}.entity-action-result.ok{color:var(--status-ok)}.entity-action-result.error{color:var(--status-bad)}
-.entity-issues{border-left:4px solid var(--border-strong)}.entity-issues.has-blocking{border-left-color:var(--edge-crit)}.entity-issues-list:empty{display:none}.entity-issues-list{display:grid;gap:10px;margin:12px 0}.entity-issue{border:1px solid var(--divider);border-radius:8px;padding:10px 12px;background:var(--input-bg2);overflow-wrap:anywhere}.entity-issue.blocking{border-left:4px solid var(--edge-crit)}.entity-issue.advisory{border-left:4px solid var(--edge-info)}.entity-issue.allowed{border-left:4px solid var(--ok-dim)}.entity-issue-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:7px}.entity-issue-label,.entity-issue-locations>span{color:var(--accent);font-weight:600}.entity-issue code{white-space:normal;word-break:break-word}.entity-issue p{margin:7px 0 0}.entity-issue-recommendation{color:var(--text-soft)}.entity-issue-allow-note{margin:9px 0 0;color:var(--text-soft)}.entity-issue-search{margin-top:7px}.entity-issue-toggle{margin-top:10px}
+.entity-issues{border-left:4px solid var(--border-strong)}.entity-issues.has-blocking{border-left-color:var(--edge-crit)}.entity-issues-list:empty{display:none}.entity-issues-list{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:12px 0}.entity-issue{border:1px solid var(--divider);border-radius:8px;padding:10px 12px;background:var(--input-bg2);overflow-wrap:anywhere}.entity-issue.blocking{border-left:4px solid var(--edge-crit)}.entity-issue.advisory{border-left:4px solid var(--edge-info)}.entity-issue.allowed{border-left:4px solid var(--ok-dim)}.entity-issue-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:7px}.entity-issue-head .pill{white-space:normal;flex:0 1 auto;min-width:0}.entity-issue-label,.entity-issue-locations>span{color:var(--accent);font-weight:600}.entity-issue code{white-space:normal;word-break:break-word}.entity-issue p{margin:7px 0 0}.entity-issue-recommendation{color:var(--text-soft)}.entity-issue-allow-note{margin:9px 0 0;color:var(--text-soft)}.entity-issue-search{margin-top:7px}.entity-issue-toggle{margin-top:10px}
 .entity-dynamic{margin:14px 0 12px;padding-top:12px;border-top:1px solid var(--divider)}.entity-dynamic[hidden]{display:none}.entity-dynamic h3{margin:0 0 6px;color:var(--accent2);font-size:.86rem;text-transform:uppercase;letter-spacing:.04em}.entity-dynamic-list{display:grid;gap:8px;margin-top:10px}.entity-dynamic-expression{border:1px solid var(--divider);border-radius:8px;padding:9px 11px;background:var(--input-bg2);overflow:hidden}.entity-dynamic-expression pre{margin:7px 0 0;padding:8px;border-radius:6px;background:var(--bg);overflow:auto;white-space:pre-wrap;word-break:break-word}.entity-dynamic-expression code{font-size:.82rem}
 @media(max-width:600px){.entity-issue{padding:9px}.entity-issue-locations code{display:block;margin-top:3px}}
 /* Entity table, bulk bar and pager: one shared component. The column rules ask the table's own box
@@ -358,8 +363,9 @@ body.revealed input.secret,input.secret:focus,input.secret.shown{color:var(--tex
   /* The entity id is the row's identity: wrap it rather than cut it to a few characters. */
   .entity-table td.col-entity,.entity-table td.col-entity code{white-space:normal;overflow-wrap:anywhere}}
 /* The entity table's sortable headers are single words that cannot wrap: smaller header type lets the
-   Override column fit its longest translation while the entity column keeps its own header whole. */
-@container entitytable (width <= 429px){.entity-table th{font-size:.72rem}.entity-table .col-override{width:124px}}
+   Override column fit its longest translation while the entity column keeps its own header whole. The
+   width is in rem so it grows with the header text under a larger browser text size. */
+@container entitytable (width <= 429px){.entity-table th{font-size:.72rem}.entity-table .col-override{width:7.75rem}}
 /* On a phone-width table three columns leave the entity a few characters a line. Each entity takes two
    lines instead: its tick and its name and id at full width, then why it is listed beside its menu. The heading row
    takes the same two lines, so every sort control stays where its column is. */
@@ -370,7 +376,7 @@ body.revealed input.secret,input.secret:focus,input.secret.shown{color:var(--tex
   .entity-table tr>.col-select{grid-column:1;grid-row:1 / 3}
   .entity-table tr>.col-entity{grid-column:2 / 4;grid-row:1;padding-bottom:0}
   .entity-table tr>.col-reason{grid-column:2;grid-row:2;width:auto;padding-top:0;padding-bottom:6px;white-space:normal}
-  .entity-table tr>.col-override{grid-column:3;grid-row:2;padding-top:0;padding-bottom:6px;width:124px}
+  .entity-table tr>.col-override{grid-column:3;grid-row:2;padding-top:0;padding-bottom:6px;width:7.75rem}
   .entity-table tr>th.col-select{grid-row:1}
   .entity-table .reason-text{display:inline}.entity-table .reason-icons{display:none}
 }
@@ -381,7 +387,7 @@ body.revealed input.secret,input.secret:focus,input.secret.shown{color:var(--tex
 @media(max-width:760px){.entity-table .col-rate{display:none}}
 @media(max-width:600px){.entity-table .col-reason{width:82px}.entity-table .reason-text{display:none}.entity-table .reason-icons{display:inline-flex}.entity-table .col-override{width:104px}.entity-table th,.entity-table td{padding-left:6px;padding-right:6px}}
 @media(max-width:600px){.entity-table .col-reason{width:72px}.entity-table .col-override{width:132px}.entity-table td.col-entity,.entity-table td.col-entity code{white-space:normal;overflow-wrap:anywhere}}
-@media(max-width:479px){.entity-table th{font-size:.72rem}.entity-table .col-override{width:124px}}
+@media(max-width:479px){.entity-table th{font-size:.72rem}.entity-table .col-override{width:7.75rem}}
 }
 /* Responsive tab bar -> header hamburger: when the tabs can't fit one line, switcher.js sets
    body.nav-collapsed; the #navburger (first item in .hdr, before the logo) then replaces the inline bar,
@@ -475,6 +481,11 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 .frow>small{flex:1 1 100%;order:1;margin-top:-8px}
 .frow p.flabel,.frow .flabel p{margin:0}
 .frow .fctl{flex:0 0 auto;display:flex;align-items:center;gap:12px;max-width:50%}
+/* A text field keeps its 170px beside its HA-exposure button even where half the row is less (a 400px card
+   at 1280px): the label yields the width, or the control moves under it, instead of the field running
+   past the card. A flex item's automatic minimum is capped by its max-width; an explicit one is not. A
+   menu is left to shrink: its widest choice can be far wider than the row. */
+.frow .fctl:has(>input[type=text],>input[type=password],>input[type=number],>input[type=search],>.ha-entity-picker){min-width:min-content}
 /* An action row keeps its button on one line: when a translation no longer fits beside the label, the
    button moves below it intact instead of wrapping inside itself. */
 .frow.frow-action{flex-wrap:wrap}
