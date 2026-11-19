@@ -146,7 +146,7 @@ class EntityObserverHostSourceTest {
             const tick=()=>new Promise(resolve=>setImmediate(resolve));
             function fixture({pathname='/test/main',defined=true,registry=true,mounted=true,preload=false,crypto=webcrypto}={}){
               const events=[],rpc=[],legacy=[],intervals=new Map(),listeners=new Map(),store=new Map();
-              let sequence=0,config,rootPresent=mounted,definitionReady=defined,define;
+              let sequence=0,config,rootPresent=mounted,definitionReady=defined,define,usePreload=preload;
               const definition=new Promise(resolve=>{define=()=>{definitionReady=true;resolve()}});
               if(defined)define();
               const registered={url_path:'test',component_name:'lovelace'};
@@ -165,7 +165,7 @@ class EntityObserverHostSourceTest {
               class Panel{
                 constructor(){this.hass=root.hass;this.panel=registered;this.isConnected=true;this.lovelace={editMode:false};this.route={prefix:'/test',path:pathname.slice(5)}}
                 get urlPath(){return this.panel.url_path}
-                async _fetchConfig(force=false){const raw=preload?await Promise.resolve(config):await this.hass.connection.sendMessagePromise({type:'lovelace/config',url_path:this.urlPath,force});this._setLovelaceConfig(true,raw);return raw}
+                async _fetchConfig(force=false){const raw=usePreload?await Promise.resolve(config):await this.hass.connection.sendMessagePromise({type:'lovelace/config',url_path:this.urlPath,force});this._setLovelaceConfig(true,raw);return raw}
                 _setLovelaceConfig(_fresh,raw){events.push('strategy');this.lovelace.rawConfig=raw;assert.equal(root.hass.states['light.named'],value);assert.equal('sensor.missing' in root.hass.states,false)}
               }
               const fetch=Panel.prototype._fetchConfig,publish=Panel.prototype._setLovelaceConfig;
@@ -184,7 +184,7 @@ class EntityObserverHostSourceTest {
               const context=vm.createContext(host);config=vm.runInContext('({views:[]})',context);
               const panel=new Panel();
               return {host,root,registered,panel,Panel,fetch,publish,events,rpc,legacy,intervals,context,value,
-                get config(){return config},define,mount(){rootPresent=true},
+                get config(){return config},define,mount(){rootPresent=true},useFreshConfig(){usePreload=false},
                 hydrate(){root.hass.panels={test:registered};panel.hass=root.hass},
                 event(name){for(const fn of [...listeners.get(name)??[]])fn({type:name})},
                 flush(){const entry=[...intervals.values()].find(entry=>entry.ms===2000);assert.ok(entry);entry.fn()},
@@ -266,11 +266,74 @@ class EntityObserverHostSourceTest {
         assert.equal(waiting.Panel.prototype._fetchConfig,waiting.fetch);assert.equal(waiting.intervals.size,0);assert.equal(waiting.rpc.some(frame=>frame.method==='begin'),false);
     """.trimIndent())
 
-    @Test fun preconsumedSourceNeverReceivesANewBeginOrCapture() = node("""
+    @Test fun preconsumedSourceRetainsUnknownLossWithoutPreventingALaterFreshLoad() = node("""
         const f=fixture({preload:true});vm.runInContext(source,f.context);await tick();
         assert.equal(await f.panel._fetchConfig(),f.config);await tick();
         assert.equal(f.panel.lovelace.rawConfig,f.config);assert.equal(f.rpc.some(frame=>['begin','capture'].includes(frame.method)),false);
-        f.flush();await tick();assert.equal(f.intervals.size,0);assert.equal(f.Panel.prototype._fetchConfig,f.fetch);await f.close();
+        const port=f.Panel.prototype[Symbol.for('panel-assistant.entity-observer-load')];
+        f.flush();await tick();
+        assert.equal(port.active,true);assert.notEqual(f.Panel.prototype._fetchConfig,f.fetch);
+        assert.equal(f.rpc.some(frame=>frame.method==='callback'),false,'unknown reads must not acquire a native handle');
+        const loss=port.losses;
+        assert.equal(loss.callbacks,1);assert.equal(loss.accessed,1);assert.equal(loss.missing,1);
+        assert.equal(loss.last.reason,'unqualified_read_ownership');
+        assert.equal(loss.last.raw,JSON.stringify({type:'entityLearningAccesses',payload:{accessed:{'light.named':1},missing:['sensor.missing']}}));
+        assert.equal(loss.last.utf8Bytes,Buffer.byteLength(loss.last.raw,'utf8'));
+        assert.equal(loss.last.owners.length,1);assert.equal(loss.last.owners[0].owner,null);
+        assert.equal(loss.last.owners[0].lifetime_clean,false);
+        assert.equal(loss.last.audit_eligible,false);assert.equal(loss.last.complete,false);
+        assert.ok(Object.isFrozen(loss));assert.ok(Object.isFrozen(loss.last));
+        const prior=f.events.length;f.useFreshConfig();
+        assert.equal(await f.panel._fetchConfig(true),f.config);await tick();
+        assert.deepEqual(f.events.slice(prior),['begin','core','capture','strategy']);
+        f.flush();await tick();
+        const callbacks=f.rpc.filter(frame=>frame.method==='callback');assert.equal(callbacks.length,1);
+        assert.equal(callbacks[0].params.handle,f.rpc.find(frame=>frame.method==='capture').params.handle);
+        assert.equal(callbacks[0].params.raw,loss.last.raw,'a new read batch has its own equal raw values, without replaying the old reads');
+        assert.equal(port.losses.callbacks,1);assert.equal(port.active,true);
+        await f.close();assert.equal(f.intervals.size,0);assert.equal(f.Panel.prototype._fetchConfig,f.fetch);
+    """.trimIndent())
+
+    @Test fun freshLoadBoundaryQuarantinesPendingPreloadReadsBeforeNewOwnership() = node("""
+        const f=fixture({preload:true});vm.runInContext(source,f.context);await tick();
+        assert.equal(await f.panel._fetchConfig(),f.config);await tick();
+        const port=f.Panel.prototype[Symbol.for('panel-assistant.entity-observer-load')];
+        assert.equal(port.losses.callbacks,0,'no timer flush has run');
+        assert.equal(f.rpc.some(frame=>['begin','capture','callback'].includes(frame.method)),false);
+        f.useFreshConfig();assert.equal(await f.panel._fetchConfig(true),f.config);await tick();
+        assert.equal(port.losses.callbacks,1,'the genuine load boundary must account for pending unknown reads');
+        assert.equal(port.losses.last.owners.length,1);assert.equal(port.losses.last.owners[0].owner,null);
+        assert.equal(f.rpc.filter(frame=>frame.method==='begin').length,1);
+        assert.equal(f.rpc.filter(frame=>frame.method==='capture').length,1);
+        assert.equal(f.rpc.filter(frame=>frame.method==='callback').length,0,'preload reads never enter native ingress');
+        f.flush();await tick();
+        const callbacks=f.rpc.filter(frame=>frame.method==='callback');assert.equal(callbacks.length,1);
+        assert.equal(callbacks[0].params.handle,f.rpc.find(frame=>frame.method==='capture').params.handle);
+        const payload=JSON.parse(callbacks[0].params.raw).payload;
+        assert.equal(payload.accessed['light.named'],1,'the preloaded count must not be relabelled or merged');
+        assert.deepEqual(payload.missing,['sensor.missing']);
+        assert.equal(port.losses.callbacks,1);assert.equal(port.active,true);
+        await f.close();assert.equal(f.intervals.size,0);
+    """.trimIndent())
+
+    @Test fun malformedUnknownCallbacksStillStopWithoutLaunderingLossCustody() = node("""
+        const malformed=[
+          {type:'entityLearningAccesses',payload:{accessed:{'light.named':1},missing:'sensor.missing'}},
+          {type:'entityLearningAccesses',payload:{accessed:{'light.named':2},missing:['sensor.missing']}},
+          {type:'entityLearningAccesses',payload:{accessed:{'light.named':1},missing:['sensor.missing','sensor.missing']}},
+          {type:'entityLearningAccesses',payload:{accessed:{'bad-id':1},missing:['sensor.missing']}}
+        ];
+        for(const raw of malformed){
+          const f=fixture({preload:true});vm.runInContext(source,f.context);await tick();
+          assert.equal(await f.panel._fetchConfig(),f.config);await tick();
+          const port=f.Panel.prototype[Symbol.for('panel-assistant.entity-observer-load')];
+          port.flush(JSON.stringify(raw));await tick();
+          assert.equal(port.active,false);assert.equal(f.intervals.size,0);
+          assert.equal(f.Panel.prototype._fetchConfig,f.fetch);assert.equal(f.panel.lovelace.rawConfig,f.config);
+          assert.equal(port.losses.callbacks,0,'malformed input is an error, not retained as valid unknown reads');
+          assert.equal(f.rpc.some(frame=>['begin','capture','callback'].includes(frame.method)),false);
+          await f.close();
+        }
     """.trimIndent())
 
     @Test fun registeredViewNavigationCannotReviveAnOldLoadAfterReturningToItsPath() = node("""

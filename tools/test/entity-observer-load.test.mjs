@@ -101,9 +101,17 @@ test('reads before captured source binding never receive a later source owner', 
   }}});
   await f.panel._fetchConfig();
   f.port.read(f.owners[0], 'light.late', true);
-  f.port.flush(raw({'light.early': 1, 'light.late': 1})); await f.port.settled();
-  assert.equal(f.callbacks.length, 0); assert.equal(f.port.active, false);
+  const message = raw({'light.early': 1, 'light.late': 1});
+  f.port.flush(message); await f.port.settled();
+  assert.equal(f.callbacks.length, 0); assert.equal(f.port.active, true); assert.equal(f.stoppedCount, 0);
   assert.deepEqual(f.projections[0].owners.map(row => row.owner?.source.hash ?? null), [null, 'c'.repeat(64)]);
+  assert.equal(f.port.losses.callbacks, 1); assert.equal(f.port.losses.accessed, 2); assert.equal(f.port.losses.missing, 0);
+  assert.equal(f.port.losses.last.reason, 'unqualified_read_ownership'); assert.equal(f.port.losses.last.raw, message);
+  assert.equal(f.port.losses.last.utf8Bytes, Buffer.byteLength(message));
+  assert.equal(f.port.losses.last.owners, f.projections[0].owners);
+  assert.equal(Object.isFrozen(f.port.losses), true); assert.equal(Object.isFrozen(f.port.losses.last), true);
+  assert.equal(Object.isFrozen(f.port.losses.last.owners[0].accessed), true);
+  assert.deepEqual(f.retired, [{handle: 'entity-load-1', error: 'unqualified_read_ownership'}]);
 });
 
 test('read-time A ownership is preserved across a B arm and mixed callback is refused', async () => {
@@ -113,11 +121,18 @@ test('read-time A ownership is preserved across a B arm and mixed callback is re
   f.port.read(old, 'light.a', true);
   f.config = {title: 'D'}; await f.panel._fetchConfig(true);
   f.port.read(f.owners[1], 'light.b', true);
-  f.port.flush(raw({'light.a': 1, 'light.b': 1})); await f.port.settled();
+  const message = raw({'light.a': 1, 'light.b': 1});
+  f.port.flush(message); await f.port.settled();
   const owners = f.projections[0].owners.map(row => row.owner);
   assert.deepEqual(owners.map(owner => owner.handle), ['entity-load-1', 'entity-load-2']);
   assert.deepEqual(owners.map(owner => owner.source.hash), ['c'.repeat(64), 'd'.repeat(64)]);
-  assert.equal(f.callbacks.length, 0); assert.equal(f.port.active, false);
+  assert.equal(f.callbacks.length, 0); assert.equal(f.port.active, true); assert.equal(f.stoppedCount, 0);
+  assert.equal(f.port.losses.callbacks, 1); assert.equal(f.port.losses.accessed, 2); assert.equal(f.port.losses.missing, 0);
+  assert.equal(f.port.losses.last.raw, message); assert.equal(f.port.losses.last.owners, f.projections[0].owners);
+  assert.equal(f.port.losses.last.audit_eligible, false); assert.equal(f.port.losses.last.complete, false);
+  assert.equal(Object.isFrozen(f.port.losses.last.owners), true);
+  assert.deepEqual(f.retired, [{handle: 'entity-load-1', error: 'new_config_load'},
+    {handle: 'entity-load-2', error: 'unqualified_read_ownership'}]);
 });
 
 test('a retained old proxy cannot be relabelled as the new load', async () => {
@@ -125,10 +140,19 @@ test('a retained old proxy cannot be relabelled as the new load', async () => {
   await f.panel._fetchConfig(); const old = f.owners[0];
   f.config = {title: 'D'}; await f.panel._fetchConfig();
   f.port.read(old, 'light.old', true);
-  f.port.flush(raw({'light.old': 1})); await f.port.settled();
+  const message = raw({'light.old': 1});
+  f.port.flush(message); await f.port.settled();
   assert.equal(f.projections[0].owners[0].owner.handle, 'entity-load-1');
   assert.equal(f.projections[0].owners[0].lifetime_clean, false);
-  assert.equal(f.callbacks.length, 0); assert.equal(f.port.active, false);
+  assert.equal(f.callbacks.length, 0); assert.equal(f.port.active, true); assert.equal(f.stoppedCount, 0);
+  assert.equal(f.port.losses.callbacks, 1); assert.equal(f.port.losses.accessed, 1); assert.equal(f.port.losses.missing, 0);
+  assert.equal(f.port.losses.last.raw, message); assert.equal(f.port.losses.last.owners, f.projections[0].owners);
+  assert.equal(Object.isFrozen(f.port.losses.last.owners[0]), true);
+  assert.deepEqual(f.retired, [{handle: 'entity-load-1', error: 'new_config_load'}]);
+  f.port.read(f.owners[1], 'light.current', true); const currentMessage = raw({'light.current': 1});
+  f.port.flush(currentMessage); await f.port.settled();
+  assert.deepEqual(f.callbacks, [{handle: 'entity-load-2', raw: currentMessage}]);
+  assert.equal(f.port.losses.callbacks, 1);
 });
 
 test('a preexisting preload cannot acquire a begin token or qualify a read', async () => {
@@ -258,11 +282,17 @@ test('replacing the root hass object or root element refuses the old immutable r
     // The panel can temporarily retain an older hass reference during root reconciliation.
     assert.equal(f.panel.hass, capturedHass); assert.equal(f.panel.hass.connection, f.connection);
     f.port.read(owner, 'light.old_root', true);
-    f.port.flush(raw({'light.old_root': 1})); await f.port.settled();
-    assert.equal(f.callbacks.length, 0); assert.equal(f.port.active, false); assert.equal(f.stoppedCount, 1);
+    const message = raw({'light.old_root': 1});
+    f.port.flush(message); await f.port.settled();
+    assert.equal(f.callbacks.length, 0); assert.equal(f.port.active, true); assert.equal(f.stoppedCount, 0);
     const projection = f.projections[0].owners[0];
     assert.equal(projection.owner.handle, 'entity-load-1');
     assert.equal(projection.owner.source.hash, 'c'.repeat(64));
     assert.equal(projection.lifetime_clean, false);
+    assert.equal(f.port.losses.callbacks, 1); assert.equal(f.port.losses.accessed, 1); assert.equal(f.port.losses.missing, 0);
+    assert.equal(f.port.losses.last.raw, message); assert.equal(f.port.losses.last.owners[0], projection);
+    assert.equal(f.port.losses.last.audit_eligible, false); assert.equal(f.port.losses.last.complete, false);
+    assert.equal(Object.isFrozen(f.port.losses.last), true); assert.equal(Object.isFrozen(projection.accessed), true);
+    assert.deepEqual(f.retired, [{handle: 'entity-load-1', error: 'load_lifetime_changed'}]);
   }
 });

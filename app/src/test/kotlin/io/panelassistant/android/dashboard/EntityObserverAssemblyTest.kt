@@ -51,7 +51,8 @@ class EntityObserverAssemblyTest {
               const codec=raw=>{events.push('codec');assert.equal(raw,config);return {version:'pa-lovelace-source-v1',hash:'c'.repeat(64)}};
               const options={panelPrototype:Panel.prototype,codec,viewForLoad:()=> 'main',onProjection:value=>projections.push(value)};
               return {host,native,root,states,value,getterError,Panel,panel:new Panel(),options,events,callbacks,projections,legacy,retired,
-                intervals,intervalHistory,listeners,originalFetch,originalPublish,config,context:vm.createContext(host),
+                intervals,intervalHistory,listeners,originalFetch,originalPublish,get config(){return config},context:vm.createContext(host),
+                nextConfig(){config={...config}},
                 flush(){intervalHistory.find(({ms})=>ms===2000).fn()},get nativeClosed(){return nativeClosed}};
             }
             const watchdog=setTimeout(()=>{console.error('assembly caller did not settle');process.exit(1)},5000);
@@ -103,6 +104,97 @@ class EntityObserverAssemblyTest {
               assert.equal(f.intervals.size,0);assert.deepEqual(f.events,[]);assert.equal(f.host[key],sentinel);
               assert.equal(f.host.__panelAssistantEntityObserverNative,f.native);
             }
+        """.trimIndent())
+    }
+
+    @Test fun unownedCallbacksKeepOneImmutableReceiptAndCumulativeLossCountsWithoutForwarding() {
+        val assembly = JSONObject.quote(script())
+        node("""
+            const f=fixture();vm.runInContext($assembly,f.context);
+            const port=f.host.__panelAssistantStartEntityObserver(f.options);
+            f.intervalHistory.find(({ms})=>ms===1000).fn();
+            assert.equal(f.root.hass.states['light.one'],f.value);assert.equal(f.root.hass.states['light.one'],f.value);
+            assert.equal('sensor.absent' in f.root.hass.states,false);assert.equal('sensor.absent' in f.root.hass.states,false);
+            f.flush();await port.settled();
+            const first=port.losses;
+            assert.equal(port.active,true);assert.equal(first.callbacks,1);assert.equal(first.accessed,2);assert.equal(first.missing,1);
+            assert.equal(first.last.reason,'unqualified_read_ownership');assert.equal(first.last.audit_eligible,false);assert.equal(first.last.complete,false);
+            assert.equal(first.last.raw,f.projections[0].raw);assert.equal(first.last.utf8Bytes,new TextEncoder().encode(first.last.raw).length);
+            assert.equal(first.last.owners.length,1);assert.equal(first.last.owners[0].owner,null);assert.equal(first.last.owners[0].lifetime_clean,false);
+            for(const value of [first,first.last,first.last.owners,first.last.owners[0],first.last.owners[0].accessed,first.last.owners[0].missing])assert.ok(Object.isFrozen(value));
+            assert.equal(Reflect.set(first,'callbacks',99),false);assert.equal(Reflect.set(first.last.owners[0].accessed,'light.one',99),false);
+            assert.equal(f.root.hass.states['light.two'],f.states['light.two']);assert.equal('sensor.other' in f.root.hass.states,false);
+            f.flush();await port.settled();
+            assert.equal(port.active,true);assert.equal(port.losses.callbacks,2);assert.equal(port.losses.accessed,3);assert.equal(port.losses.missing,2);
+            assert.notEqual(port.losses.last,first.last);assert.equal(port.losses.last.raw,f.projections[1].raw);
+            assert.equal(first.callbacks,1);assert.equal(first.last.raw,f.projections[0].raw,'previously exported custody stays immutable');
+            assert.deepEqual(f.events,[]);assert.equal(f.callbacks.length,0,'unknown reads cannot acquire a native handle');
+            f.listeners.get('pagehide')({});
+        """.trimIndent())
+    }
+
+    @Test fun malformedUnknownCallbacksStillStopInsteadOfEnteringLossCustody() {
+        val assembly = JSONObject.quote(script())
+        node("""
+            for(const payload of [
+              {accessed:{'light.one':0},missing:[]},
+              {accessed:{'light.one':2},missing:[]},
+              {accessed:{'light.other':1},missing:[]},
+              {accessed:{'light.one':1},missing:{}},
+              {accessed:{'light.one':1},missing:[],extra:true}
+            ]){
+              const f=fixture();vm.runInContext($assembly,f.context);
+              const port=f.host.__panelAssistantStartEntityObserver(f.options);
+              f.intervalHistory.find(({ms})=>ms===1000).fn();assert.equal(f.root.hass.states['light.one'],f.value);
+              port.flush(JSON.stringify({type:'entityLearningAccesses',payload}));await port.settled();
+              assert.equal(port.active,false);assert.equal(f.Panel.prototype._fetchConfig,f.originalFetch);
+              assert.equal(port.losses.callbacks,0);assert.equal(port.losses.last,null);assert.equal(f.projections.length,0);assert.equal(f.callbacks.length,0);
+              assert.equal(f.root.hass.states['light.one'],f.value);assert.equal(await f.panel._fetchConfig(),f.config,'the unchanged page still loads after observer failure');
+              f.listeners.get('pagehide')({});
+            }
+        """.trimIndent())
+    }
+
+    @Test fun pendingCapturedReadsAtANewLoadBoundaryStayInExplicitCustodyWithoutPoisoningTheSuccessor() {
+        val assembly = JSONObject.quote(script())
+        node("""
+            const f=fixture();vm.runInContext($assembly,f.context);
+            const port=f.host.__panelAssistantStartEntityObserver(f.options);
+            assert.equal(await f.panel._fetchConfig(),f.config);assert.equal(f.root.hass.states['light.one'],f.value);
+            f.nextConfig();assert.equal(await f.panel._fetchConfig(true),f.config);await port.settled();
+            assert.equal(port.active,true);assert.equal(f.callbacks.length,0,'the superseded callback is not dispatched against a retired load');
+            assert.equal(port.losses.callbacks,1);assert.equal(port.losses.accessed,1);assert.equal(port.losses.last.reason,'superseded_load_reads');
+            assert.equal(port.losses.last.owners.length,1);assert.equal(port.losses.last.owners[0].owner.handle,'entity-load-1');
+            assert.deepEqual(JSON.parse(port.losses.last.raw).payload,{accessed:{'light.one':1},missing:[]});
+            assert.equal(f.root.hass.states['light.two'],f.states['light.two']);f.flush();await port.settled();
+            assert.equal(port.active,true);assert.equal(f.callbacks.length,1);assert.equal(f.callbacks[0].handle,'entity-load-2');
+            assert.deepEqual(JSON.parse(f.callbacks[0].raw).payload,{accessed:{'light.two':1},missing:[]});
+            assert.equal(port.losses.callbacks,1,'successful successor callback cannot erase the retained predecessor loss');
+            f.listeners.get('pagehide')({});
+        """.trimIndent())
+    }
+
+    @Test fun mixedOldAndCurrentReadsRetireOnlyTheCurrentLoadAndLeaveAFutureFreshLoadReachable() {
+        val assembly = JSONObject.quote(script())
+        node("""
+            const f=fixture();vm.runInContext($assembly,f.context);
+            const port=f.host.__panelAssistantStartEntityObserver(f.options);
+            assert.equal(await f.panel._fetchConfig(),f.config);const oldStates=f.root.hass.states;
+            f.nextConfig();assert.equal(await f.panel._fetchConfig(true),f.config);
+            assert.equal(oldStates['light.one'],f.value);assert.equal(f.root.hass.states['light.two'],f.states['light.two']);
+            f.flush();await port.settled();await Promise.resolve();
+            assert.equal(port.active,true);assert.equal(f.callbacks.length,0);
+            const loss=port.losses.last;assert.equal(port.losses.callbacks,1);assert.equal(port.losses.accessed,2);
+            assert.equal(loss.owners.length,2);assert.deepEqual(Array.from(loss.owners,bin=>bin.owner.handle),['entity-load-1','entity-load-2']);
+            assert.equal(loss.owners[0].lifetime_clean,false);assert.equal(loss.owners[1].lifetime_clean,true);
+            assert.equal(f.retired.filter(value=>value.error==='unqualified_read_ownership').length,1);
+            assert.equal(f.retired.find(value=>value.error==='unqualified_read_ownership').handle,'entity-load-2');
+            f.nextConfig();assert.equal(await f.panel._fetchConfig(true),f.config);assert.equal(f.root.hass.states['light.one'],f.value);
+            f.flush();await port.settled();
+            assert.equal(port.active,true);assert.equal(f.callbacks.length,1);assert.equal(f.callbacks[0].handle,'entity-load-3');
+            assert.deepEqual(JSON.parse(f.callbacks[0].raw).payload,{accessed:{'light.one':1},missing:[]});
+            assert.equal(port.losses.last,loss,'fresh admission does not erase earlier loss custody');
+            f.listeners.get('pagehide')({});
         """.trimIndent())
     }
 

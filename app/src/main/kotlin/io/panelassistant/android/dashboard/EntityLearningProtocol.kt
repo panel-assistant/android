@@ -420,7 +420,7 @@ object EntityLearningProtocol {
      * batched separately; enumeration is deliberately ignored because it is not dependency evidence.
      */
     /**
-     * Optional synchronous observer port: bind(arm, stop), owner(root, hass), read(owner, id,
+     * Optional synchronous observer port: bind(arm, stop, flush), owner(root, hass), read(owner, id,
      * present), flush(raw), drop(count, reason), and optional stop(reason). Ownership is captured
      * before accumulation; this port neither creates source identity nor enables transport.
      * Access-only mode delivers through that port and can be stopped without affecting page reads.
@@ -547,7 +547,7 @@ object EntityLearningProtocol {
             observerTargets.set(proxy,s);wrapped.add(proxy);root.hass=Object.assign({},h,{states:proxy});
             return proxy;
           }
-          callObserverPort('bind',[(root,h)=>{try{return wrapStates(root,h,true)}catch(e){stopObserverPort('collector_wrap')}},${if (accessOnly) "stopAccessObserver" else "()=>stopObserverPort('collector_detached')"}]);
+          callObserverPort('bind',[(root,h)=>{try{return wrapStates(root,h,true)}catch(e){stopObserverPort('collector_wrap')}},${if (accessOnly) "stopAccessObserver" else "()=>stopObserverPort('collector_detached')"},flush]);
           if(!observerStopped)pollTimer=setInterval(()=>{try{const root=document.querySelector('home-assistant');wrapStates(root,root&&root.hass)}catch(e){stopObserverPort('collector_wrap')}},1000);
         """.trimIndent() else """
               wrapped.add(proxy); root.hass=Object.assign({},h,{states:proxy});

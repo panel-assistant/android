@@ -23,8 +23,10 @@ export function installEntityObserverLoad(options) {
   const validId = id => typeof id === 'string' && id.length <= 255 && /^[a-z0-9_]+\.[a-z0-9_]+$/.test(id);
   const sourceValid = source => source?.version === 'pa-lovelace-source-v1' && /^[a-f0-9]{64}$/.test(source.hash);
   const restore = (target, key, descriptor) => descriptor ? Object.defineProperty(target, key, descriptor) : delete target[key];
-  let active = true, sequence = 0, current = null, scope = null, arm = null, stopCollector = null, queued = 0, drain = Promise.resolve();
+  let active = true, sequence = 0, current = null, scope = null, arm = null, stopCollector = null, flushCollector = null, queued = 0, drain = Promise.resolve();
   let bins = new Map(), readCount = 0, idCount = 0, signalStop;
+  let loadBoundary = false;
+  let losses = Object.freeze({callbacks: 0, accessed: 0, missing: 0, last: null});
   const stopped = new Promise(resolve => { signalStop = resolve; });
   const inflight = new Set();
 
@@ -74,10 +76,11 @@ export function installEntityObserverLoad(options) {
     }
     return true;
   }
-  function bind(collectorArm, collectorStop) {
+  function bind(collectorArm, collectorStop, collectorFlush) {
     if (typeof collectorArm !== 'function' || arm) throw Error('Collector already bound or unavailable');
     if (collectorStop !== undefined && typeof collectorStop !== 'function') throw Error('Invalid collector stop');
-    arm = collectorArm; stopCollector = collectorStop;
+    if (collectorFlush !== undefined && typeof collectorFlush !== 'function') throw Error('Invalid collector flush');
+    arm = collectorArm; stopCollector = collectorStop; flushCollector = collectorFlush;
     if (!active) stopCollector?.();
   }
   function owner(root, hass) {
@@ -120,17 +123,35 @@ export function installEntityObserverLoad(options) {
           typeof payload.accessed !== 'object' || Array.isArray(payload.accessed) || !Array.isArray(payload.missing)) {
         throw Error('Unsupported entity callback');
       }
-      const projections = Object.freeze(batch.map(bin => Object.freeze({owner: bin.owner,
-        lifetime_clean: bin.eligible, accessed: Object.freeze({...bin.accessed}), missing: Object.freeze([...bin.missing])})));
-      onProjection(Object.freeze({raw, utf8Bytes: encoder.encode(raw).length, owners: projections,
-        audit_eligible: false, complete: false}));
-      if (batch.length !== 1 || !batch[0].owner || !batch[0].eligible) throw Error('Mixed or unknown read ownership');
-      const bin = batch[0], a = Object.entries(payload.accessed), b = Object.entries(bin.accessed);
-      if (a.length !== b.length || a.some(([id, count]) => !validId(id) || !Number.isSafeInteger(count) ||
-          count <= 0 || bin.accessed[id] !== count) || payload.missing.length !== bin.missing.size ||
-          new Set(payload.missing).size !== payload.missing.length || payload.missing.some(id => !validId(id) || !bin.missing.has(id))) {
+      // Validate even unowned callbacks: loss custody must not conceal a broken collector.
+      const accessed = Object.create(null), missing = new Set();
+      for (const bin of batch) {
+        for (const [id, count] of Object.entries(bin.accessed)) accessed[id] = (accessed[id] ?? 0) + count;
+        for (const id of bin.missing) missing.add(id);
+      }
+      const entries = Object.entries(payload.accessed);
+      if (entries.length !== Object.keys(accessed).length || entries.some(([id, count]) => !validId(id) ||
+          !Number.isSafeInteger(count) || count <= 0 || accessed[id] !== count) || payload.missing.length !== missing.size ||
+          new Set(payload.missing).size !== payload.missing.length || payload.missing.some(id => !validId(id) || !missing.has(id))) {
         throw Error('Read projection differs from callback');
       }
+      const projections = Object.freeze(batch.map(bin => Object.freeze({owner: bin.owner,
+        lifetime_clean: bin.eligible, accessed: Object.freeze({...bin.accessed}), missing: Object.freeze([...bin.missing])})));
+      const projection = Object.freeze({raw, utf8Bytes: encoder.encode(raw).length, owners: projections,
+        audit_eligible: false, complete: false});
+      onProjection(projection);
+      const qualified = batch.length === 1 && batch[0].owner && batch[0].eligible;
+      if (loadBoundary || !qualified) {
+        const add = (left, right) => Math.min(Number.MAX_SAFE_INTEGER, left + right);
+        // Retain one bounded raw receipt; cumulative counters also account for replaced receipts.
+        losses = Object.freeze({callbacks: add(losses.callbacks, 1),
+          accessed: add(losses.accessed, entries.reduce((sum, [, count]) => sum + count, 0)),
+          missing: add(losses.missing, missing.size),
+          last: Object.freeze({reason: qualified ? 'superseded_load_reads' : 'unqualified_read_ownership', ...projection})});
+        if (current?.owner && batch.some(bin => bin.owner === current.owner)) retire(current, 'unqualified_read_ownership');
+        return;
+      }
+      const bin = batch[0];
       const load = current;
       if (!clean(load) || load.owner !== bin.owner || queued >= 8) throw Error('Callback owner ended or queue full');
       queued++;
@@ -217,6 +238,13 @@ export function installEntityObserverLoad(options) {
     let load;
     try {
       if (!arm || inflight.size >= 16 || sequence >= Number.MAX_SAFE_INTEGER) throw Error('Collector not armed or too many loads');
+      // Drain the old collector while its read-time ownership is still intact, before a new load.
+      loadBoundary = true;
+      try {
+        const flushed = flushCollector?.();
+        if (flushed && typeof flushed.then === 'function') throw Error('Collector flush must be synchronous');
+      } finally { loadBoundary = false; }
+      if (!active) throw Error('Collector stopped at load boundary');
       if (current) retire(current, 'new_config_load');
       const route = host.location.pathname, path = this.urlPath, dashboard = path || 'lovelace';
       const view = viewForLoad({panel: this, dashboard, route});
@@ -251,7 +279,7 @@ export function installEntityObserverLoad(options) {
     return result;
   }
   const port = Object.freeze({bind, owner, read, flush, drop: () => stop('collector_loss'), stop,
-    get active() { return active; }, async settled() { await drain; }});
+    get active() { return active; }, get losses() { return losses; }, async settled() { await drain; }});
   try {
     Object.defineProperty(proto, '_fetchConfig', {configurable: true, writable: true,
       enumerable: fetchDescriptor?.enumerable ?? false, value: fetchWrapper});
