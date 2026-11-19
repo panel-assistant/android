@@ -116,7 +116,11 @@ for (const engine of Object.keys(engines)) {
     assert.equal((await dismiss()).text, 'Dismiss1:00:04');
     await p.clock.runFor(5000);
     assert.equal((await dismiss()).text, 'Dismiss59:59');
-    await p.clock.runFor(3599 * 1000 - 500);
+    // Most of the hour is one jump, as when the panel sleeps: stepping through it fired 18,000 theme polls
+    // and 3,600 countdown ticks, two to three minutes per engine. The last ten seconds still tick.
+    await p.clock.fastForward(3589 * 1000);
+    assert.equal((await dismiss()).text, 'Dismiss0:10', 'the countdown catches up after a jump');
+    await p.clock.runFor(9500);
     assert.deepEqual(await dismiss(), { text: 'Dismiss0:01', shown: true });
     await p.clock.runFor(1000);
     assert.equal((await dismiss()).shown, false, 'the card leaves when its time is up');

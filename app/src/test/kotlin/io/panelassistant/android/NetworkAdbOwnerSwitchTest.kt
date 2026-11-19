@@ -24,16 +24,11 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
-/**
- * Keep ADB off is the owner's opt-in: while it is on the helper's lease holds ADB off, and the owner's Network
- * ADB switch still always works, at once and with no time limit, from every door. Only Hardened mode, also the
- * owner's own choice, keeps ADB off against the switch. Driven through the panel's own setting doors with the
- * production runtime, dispatcher and controller; only the helper socket is a stand-in.
- */
+/** The rig every NetworkAdbOwnerSwitch*Test shares; the tests sit in several classes so they run in parallel
+ *  test workers (as one class they took 104 s, a whole worker's share). */
 @OptIn(ExperimentalCoroutinesApi::class)
-internal class NetworkAdbOwnerSwitchTest : PanelRuntimeRig() {
-    // Each of these failed on the queue's first version, and each must pass.
-    private fun blockWorker(rig: Rig): java.util.concurrent.CountDownLatch {
+internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
+    protected fun blockWorker(rig: Rig): java.util.concurrent.CountDownLatch {
         val gate = java.util.concurrent.CountDownLatch(1)
         val entered = java.util.concurrent.CountDownLatch(1)
         rig.commands.submit(
@@ -45,364 +40,25 @@ internal class NetworkAdbOwnerSwitchTest : PanelRuntimeRig() {
         return gate
     }
 
-    @Test fun advA_aConflatedPageOnLeavesNoStampThatSilencesALaterHomeAssistantOn() = panel(firmwareOpen = false) { rig, helper, _ ->
-        val gate = blockWorker(rig)
-        // The owner's page ON passes its door; its request waits behind the busy worker.
-        val page = Thread { setting(rig, "network_adb", "true") }.also { it.start() }
-        Thread.sleep(500)
-        // Home Assistant's OFF, on the same conflation key, replaces the queued page ON.
-        val off = java.util.concurrent.CompletableFuture<PanelAssistantCommandResult>()
-        rig.commands.submit(io.panelassistant.android.panelassistant.PanelAssistantCommand("network_adb", nativeValue("network_adb", "off"), admit = { null }),
-            io.panelassistant.android.CommandOrigin.panelAssistant()) { off.complete(it) }
-        gate.countDown()
-        assertEquals(PanelAssistantCommandResult.Applied, off.get(20, java.util.concurrent.TimeUnit.SECONDS))
-        page.join(20_000)
-        assertFalse(helper.listening)
-        // Much later, the owner turns Network ADB on from Home Assistant.
-        val on = submitNative(rig, "network_adb", "on")
-        assertEquals(PanelAssistantCommandResult.Applied, on)
-        assertTrue("an Applied ON opens the port", helper.listening)
-        assertTrue("an Applied ON reads on", rig.adb.isPersisted())
-    }
-
-    /** advA2, for the page's ON as one live command: replaced in the queue by a later Home Assistant OFF, it is
-     *  answered rejected and opens nothing; the OFF stands. */
-    @Test fun advA2_aPageOnReplacedByALaterHomeAssistantOffIsRejectedAndTheOffStands() = panel(firmwareOpen = false) { rig, helper, _ ->
-        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "on"))
-        assertTrue(helper.listening)
-        val gate = blockWorker(rig)
-        val page = java.util.concurrent.CompletableFuture<LiveSettingRequestOutcome>()
-        Thread { page.complete(setting(rig, "network_adb", "true")) }.start()
-        Thread.sleep(500)
-        val off = java.util.concurrent.CompletableFuture<PanelAssistantCommandResult>()
-        rig.commands.submit(io.panelassistant.android.panelassistant.PanelAssistantCommand("network_adb", nativeValue("network_adb", "off"), admit = { null }),
-            io.panelassistant.android.CommandOrigin.panelAssistant()) { off.complete(it) }
-        gate.countDown()
-        assertEquals(PanelAssistantCommandResult.Applied, off.get(20, java.util.concurrent.TimeUnit.SECONDS))
-        assertEquals(LiveSettingRequestOutcome.REJECTED, page.get(20, java.util.concurrent.TimeUnit.SECONDS))
-        assertFalse("the Home Assistant OFF made after the page ON is the later choice", helper.listening)
-        assertFalse(rig.adb.isPersisted())
-        assertTrue(authority.pendingSnapshot().isEmpty())
-    }
-
-    @Test fun aPageOnTheWorkerCannotStartInTimeIsWithdrawnAndOpensNothing() = keptOff { rig, helper, _ ->
-        val gate = blockWorker(rig)
-        val outcome = pressNetworkAdbOn(rig.commands, CommandOrigin.peer("192.0.2.10"), startWaitMs = 300)
-        gate.countDown()
-        assertEquals(LiveSettingRequestOutcome.REJECTED, outcome)
-        barrier(rig)
-        runCurrent()
-        assertFalse("withdrawn before it ran", helper.listening)
-        assertTrue(rig.config.adbKeepOff)
-        assertTrue(ManagedNetworkAdb.managed)
-        assertTrue(authority.pendingSnapshot().isEmpty())
-    }
-
     /** Waits until the command worker has run everything queued before this. */
-    private fun barrier(rig: Rig) {
+    protected fun barrier(rig: Rig) {
         val done = java.util.concurrent.CountDownLatch(1)
         rig.commands.submit(io.panelassistant.android.panelassistant.PanelAssistantCommand("navigate", io.panelassistant.android.panelassistant.CommandValue.Text(""),
             admit = { PanelAssistantCommandResult.Refused("barrier") }), io.panelassistant.android.CommandOrigin.panelAssistant()) { done.countDown() }
         assertTrue(done.await(20, java.util.concurrent.TimeUnit.SECONDS))
     }
 
-    @Test fun advB_aHomeAssistantOnWhoseTurnTimedOutNeverAnswersAppliedForAnOnThatFailed() = keptOff { rig, helper, _ ->
-        val answer = java.util.concurrent.CompletableFuture<PanelAssistantCommandResult>()
-        var armed = true
-        helper.duringRequest = { name ->
-            if (armed && name == "beat") {
-                armed = false
-                rig.commands.submit(io.panelassistant.android.panelassistant.PanelAssistantCommand("network_adb", nativeValue("network_adb", "on"), admit = { null }),
-                    io.panelassistant.android.CommandOrigin.panelAssistant()) { answer.complete(it) }
-                // The helper is slow to answer this renewal; then refuses the give-back.
-                answer.get(20, java.util.concurrent.TimeUnit.SECONDS)
-                helper.refuseRecovery = true
-            }
-        }
-        advanceTimeBy(30_000); runCurrent()
-        helper.duringRequest = {}
-        val result = answer.get(1, java.util.concurrent.TimeUnit.SECONDS)
-        runCurrent()
-        if (result == PanelAssistantCommandResult.Applied) {
-            assertTrue("an Applied ON opened the port", helper.listening)
-            assertFalse("an Applied ON switched Keep ADB off off", rig.config.adbKeepOff)
-        }
-    }
-
-    /** advB2: an ON answered Applied has taken effect when it is answered; one that could not have its turn is
-     *  answered as not applied and has changed nothing. */
-    @Test fun advB2_aHomeAssistantOnAnsweredAppliedHasTakenEffect() = keptOff { rig, helper, _ ->
-        val answer = java.util.concurrent.CompletableFuture<PanelAssistantCommandResult>()
-        var atAnswer = ""
-        var armed = true
-        helper.duringRequest = { name ->
-            if (armed && name == "beat") {
-                armed = false
-                rig.commands.submit(io.panelassistant.android.panelassistant.PanelAssistantCommand("network_adb", nativeValue("network_adb", "on"), admit = { null }),
-                    io.panelassistant.android.CommandOrigin.panelAssistant()) {
-                    atAnswer = "listening=${helper.listening} keepOff=${rig.config.adbKeepOff} networkAdb=${rig.config.networkAdbEnabled}"
-                    answer.complete(it)
-                }
-                answer.get(20, java.util.concurrent.TimeUnit.SECONDS)
-            }
-        }
-        advanceTimeBy(30_000); runCurrent()
-        helper.duringRequest = {}
-        val result = answer.get(1, java.util.concurrent.TimeUnit.SECONDS)
-        if (result == PanelAssistantCommandResult.Applied) {
-            assertEquals("at the Applied answer", "listening=true keepOff=false networkAdb=true", atAnswer)
-        } else {
-            assertEquals("a refused ON changed nothing", "listening=false keepOff=true networkAdb=false", atAnswer)
-            runCurrent()
-            assertFalse(helper.listening)
-            assertTrue(rig.config.adbKeepOff)
-        }
-    }
-
-    @Test fun advH_aPageOnDuringTheSessionsHealthCheckIsAnsweredForWhatItDoes() =
-        panel(firmwareOpen = true, session = false, healthy = { kotlinx.coroutines.delay(1_000); true }) { rig, helper, runtime ->
-            assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
-            runtime.session("panel-assistant", true)
-            runCurrent()
-            // The session's start holds the lease's queue across its suspending health check.
-            val outcome = setting(rig, "network_adb", "true")
-            advanceTimeBy(1_500); runCurrent()
-            assertEquals("answer=$outcome listening=${helper.listening} keepOff=${rig.config.adbKeepOff} queued=${authority.pendingSnapshot()}",
-                outcome == LiveSettingRequestOutcome.APPLIED, helper.listening)
-        }
-
-    @Test fun advC_aPageOnWhoseDoorTimedOutNeverReportsFailureForAnOnThatThenOpensAdb() = keptOff { rig, helper, _ ->
-        val outcome = java.util.concurrent.CompletableFuture<LiveSettingRequestOutcome>()
-        var armed = true
-        helper.duringRequest = { name ->
-            if (armed && name == "beat") {
-                armed = false
-                Thread { outcome.complete(setting(rig, "network_adb", "true")) }.start()
-                outcome.get(30, java.util.concurrent.TimeUnit.SECONDS)
-            }
-        }
-        advanceTimeBy(30_000); runCurrent()
-        helper.duringRequest = {}
-        val result = outcome.get(1, java.util.concurrent.TimeUnit.SECONDS)
-        runCurrent()
-        val opened = helper.listening
-        assertEquals("the page's answer matches what happened: $result, listening=$opened, keepOff=${rig.config.adbKeepOff}, queued=${authority.pendingSnapshot()}",
-            result == LiveSettingRequestOutcome.APPLIED, opened)
-    }
-
-    @Test fun advE1_aRefusedPanelAssistantRecoveryKeepsOwnershipOfAPortTheHelperReopened() = keptOff { rig, helper, runtime ->
-        assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "false"))
-        assertTrue(helper.listening)
-        assertTrue(rig.adb.isPersisted())
-        helper.refuseRecovery = true
-        assertEquals("failed", runtime.request("adb.recover", JSONObject(), { true }).outcome)
-        helper.refuseRecovery = false
-        assertTrue(helper.listening)
-        assertTrue("the port is still open and still this app's", rig.adb.isPersisted())
-    }
-
-    @Test fun advE2_anOwnersOffAfterARefusedPanelAssistantRecoveryClosesThePort() = keptOff { rig, helper, runtime ->
-        assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "false"))
-        assertTrue(helper.listening)
-        helper.refuseRecovery = true
-        assertEquals("failed", runtime.request("adb.recover", JSONObject(), { true }).outcome)
-        helper.refuseRecovery = false
-        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
-        assertFalse("an Applied OFF closes the port this app's helper reopened", helper.listening)
-    }
-
-    // A slow or unreadable helper, inside its 20 s exchange budget.
-    private fun haCommand(rig: Rig, key: String, value: String, answer: java.util.concurrent.CompletableFuture<PanelAssistantCommandResult>) =
+    protected fun haCommand(rig: Rig, key: String, value: String, answer: java.util.concurrent.CompletableFuture<PanelAssistantCommandResult>) =
         rig.commands.submit(io.panelassistant.android.panelassistant.PanelAssistantCommand(key, nativeValue(key, value), admit = { null }),
             io.panelassistant.android.CommandOrigin.panelAssistant()) { answer.complete(it) }
 
-    private fun awaitWaiting(runtime: LocalAdbRuntime, n: Int) {
+    protected fun awaitWaiting(runtime: LocalAdbRuntime, n: Int) {
         val deadline = System.nanoTime() + 10_000_000_000L
         while (runtime.pressesWaiting < n && System.nanoTime() < deadline) Thread.sleep(2)
         assertEquals("presses waiting on the lease queue", n, runtime.pressesWaiting)
     }
 
-    @Test fun r2a_relaxedChosenDuringASlowRenewalEndsTheLeaseOnlyHardenedModeWanted() = panel(hardened = true, firmwareOpen = false) { rig, helper, _ ->
-        assertTrue(ManagedNetworkAdb.managed)
-        val relaxed = java.util.concurrent.CompletableFuture<Boolean>()
-        var armed = true
-        helper.duringRequest = { name ->
-            if (armed && name == "beat") {
-                armed = false
-                Thread {
-                    rig.config.setSecurityMode(Config.SecurityMode.RELAXED)
-                    relaxed.complete(io.panelassistant.android.control.endLeaseOnRelaxed(rig.config))
-                }.start()
-                Thread.sleep(6_000)
-            }
-        }
-        advanceTimeBy(30_000); runCurrent()
-        helper.duringRequest = {}
-        val ended = relaxed.get(20, java.util.concurrent.TimeUnit.SECONDS)
-        advanceTimeBy(5 * 60_000L); runCurrent()
-        assertFalse(rig.config.hardenedSecurityEnabled)
-        assertEquals("Relaxed chosen during a renewal: endLeaseOnRelaxed=$ended, [managed, listening]",
-            listOf(false, true), listOf(ManagedNetworkAdb.managed, helper.listening))
-    }
-
-    /** r2c with each give-back exchange slower than the turn's wait (19 s, past a 60 s cap that
-     *  is gone): an ON already running is answered for what it did. */
-    @Test fun r2c_anOnThatRunsPastTheTurnsWaitIsAnsweredForWhatItDid() = panel(timeoutS = 120) { rig, helper, runtime ->
-        assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
-        val answer = java.util.concurrent.CompletableFuture<PanelAssistantCommandResult>()
-        var armed = true
-        var slow = false
-        helper.duringRequest = { name ->
-            if (armed && name == "beat") {
-                armed = false
-                haCommand(rig, "network_adb", "on", answer)
-                awaitWaiting(runtime, 1)
-                slow = true
-            }
-            if (slow && name == "recover") Thread.sleep(3_000)
-        }
-        stateHook = { if (slow && !rig.config.adbKeepOff) Thread.sleep(3_000) }
-        advanceTimeBy(30_000); runCurrent()
-        slow = false
-        helper.duringRequest = {}
-        stateHook = {}
-        val result = answer.get(120, java.util.concurrent.TimeUnit.SECONDS)
-        runCurrent()
-        assertEquals("answer=$result listening=${helper.listening} keepOff=${rig.config.adbKeepOff} switch=${rig.adb.isPersisted()}",
-            result == PanelAssistantCommandResult.Applied, helper.listening)
-    }
-
-    @Test fun r2d_aRefusedRecoveryFollowedByAnUnreadableHelperKeepsThePortThisAppsToClose() = keptOff { rig, helper, runtime ->
-        assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "false"))
-        assertTrue(helper.listening)
-        assertTrue(rig.adb.isPersisted())
-        helper.refuseRecovery = true
-        helper.duringRequest = { if (it == "recover") stateUnreadable = 1 }
-        assertEquals("failed", runtime.request("adb.recover", JSONObject(), { true }).outcome)
-        helper.refuseRecovery = false
-        helper.duringRequest = {}
-        assertTrue(helper.listening)
-        val before = "before the OFF: switch=${rig.adb.isPersisted()} openedByHelper=${rig.config.adbOpenedByHelper}"
-        val off = submitNative(rig, "network_adb", "off")
-        assertEquals("$before; OFF answer=$off listening=${helper.listening} switch=${rig.adb.isPersisted()}",
-            off == PanelAssistantCommandResult.Applied, !helper.listening)
-    }
-
-    @Test fun r2e_aRestoredKeepAdbOffOffDuringASlowRenewalLeavesKeepAdbOffAsItIs() = keptOff { rig, helper, _ ->
-        val restored = java.util.concurrent.CompletableFuture<LiveSettingRequestOutcome>()
-        var armed = true
-        helper.duringRequest = { name ->
-            if (armed && name == "beat") {
-                armed = false
-                Thread { restored.complete(unattended(rig, "adb_keep_off", "false")) }.start()
-                Thread.sleep(6_000)
-            }
-        }
-        advanceTimeBy(30_000); runCurrent()
-        helper.duringRequest = {}
-        val outcome = restored.get(20, java.util.concurrent.TimeUnit.SECONDS)
-        runCurrent()
-        advanceTimeBy(5 * 60_000L); runCurrent()
-        assertEquals("outcome=$outcome queued=${authority.pendingSnapshot()}",
-            listOf(true, true, false), listOf(rig.config.adbKeepOff, ManagedNetworkAdb.managed, helper.listening))
-    }
-
-    @Test fun r2e2_afterARestoreDuringASlowRenewalANewSessionKeepsTheLease() = keptOff { rig, helper, runtime ->
-        var armed = true
-        val restored = java.util.concurrent.CompletableFuture<LiveSettingRequestOutcome>()
-        helper.duringRequest = { name ->
-            if (armed && name == "beat") {
-                armed = false
-                Thread { restored.complete(unattended(rig, "adb_keep_off", "false")) }.start()
-                Thread.sleep(6_000)
-            }
-        }
-        advanceTimeBy(30_000); runCurrent()
-        helper.duringRequest = {}
-        restored.get(20, java.util.concurrent.TimeUnit.SECONDS)
-        runtime.session("again", true); runCurrent()
-        val renewed = beatsRenewed
-        advanceTimeBy(5 * 60_000L); runCurrent()
-        val lapsed = beatsRenewed == renewed
-        if (lapsed) helper.lapse()
-        advanceTimeBy(60_000L); runCurrent()
-        assertEquals("accepted BEATs in the five minutes after the new session: ${beatsRenewed - renewed} (lapsed=$lapsed); keepOff=${rig.config.adbKeepOff}",
-            listOf(true, false), listOf(ManagedNetworkAdb.managed, helper.listening))
-    }
-
-    /** r2f: the page's ON starts after waiting on the worker, then runs slowly and is refused by the helper: it is
-     *  answered for what it did, never pending with nothing queued. */
-    @Test fun r2f_aSlowRefusedPageOnIsAnsweredForWhatItDid() = panel(timeoutS = 120) { rig, helper, runtime ->
-        assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
-        val gate = blockWorker(rig)
-        val page = java.util.concurrent.CompletableFuture<LiveSettingRequestOutcome>()
-        Thread { page.complete(setting(rig, "network_adb", "true")) }.start()
-        var armed = true
-        var slow = false
-        helper.duringRequest = { name ->
-            if (armed && name == "beat") {
-                armed = false
-                Thread.sleep(1_000)
-                gate.countDown()
-                awaitWaiting(runtime, 1)
-                slow = true
-                helper.refuseRecovery = true
-            }
-            if (slow && name == "recover") Thread.sleep(3_000)
-        }
-        stateHook = { if (slow && !rig.config.adbKeepOff) Thread.sleep(3_000) }
-        advanceTimeBy(30_000); runCurrent()
-        slow = false
-        helper.duringRequest = {}
-        stateHook = {}
-        helper.refuseRecovery = false
-        val outcome = page.get(120, java.util.concurrent.TimeUnit.SECONDS)
-        barrier(rig)
-        runCurrent()
-        assertEquals("page=$outcome queued=${authority.pendingSnapshot()} listening=${helper.listening} keepOff=${rig.config.adbKeepOff}",
-            outcome == LiveSettingRequestOutcome.APPLIED, helper.listening)
-        assertTrue(authority.pendingSnapshot().isEmpty())
-    }
-
-    /** The settings page's Network ADB ON through its real route: POST /api/v1/config reaches the production
-     *  press (pressNetworkAdbOn) and the real dispatcher, and opens ADB while Keep ADB off held it. */
-    @Test fun aSettingsPagePostOfNetworkAdbOnOpensAdbWhileKeepAdbOffHeldIt() = keptOff { rig, helper, _ ->
-        // The config route reads the panel's identity, which a running service has always settled.
-        rig.config.ensurePanelId { "door_panel" }
-        rig.config.setRaw(requireNotNull(io.panelassistant.android.config.SettingsRegistry.spec("friendly_name")), "Door panel")
-        val server = io.panelassistant.android.http.routeServer(rig.config) { key, value -> unattended(rig, key, value) }
-        server.javaClass.getDeclaredField("pressNetworkAdbOn").apply { isAccessible = true }
-            .set(server, { origin: CommandOrigin -> pressNetworkAdbOn(rig.commands, origin) })
-        var status = 0
-        var body = ""
-        val post = Thread {
-            io.ktor.server.testing.testApplication {
-                application {
-                    routing {
-                        route("/api/v1") {
-                            with(server) { installDirectConfigPostRoute { io.panelassistant.android.config.Capabilities(appCanSu = true, networkAdb = true) } }
-                        }
-                    }
-                }
-                val response = client.post("/api/v1/config") {
-                    header(io.ktor.http.HttpHeaders.ContentType, io.ktor.http.ContentType.Application.Json.toString())
-                    setBody(JSONObject(mapOf("network_adb" to true)).toString())
-                }
-                status = response.status.value
-                body = response.bodyAsText()
-            }
-        }.also { it.start() }
-        post.join(30_000)
-        assertEquals(body, 200, status)
-        assertTrue(body, JSONObject(body).getBoolean("ok"))
-        assertTrue("the lease gave ADB back and the ON opened it", helper.listening)
-        assertFalse(rig.config.adbKeepOff)
-        assertTrue(rig.adb.isPersisted())
-        assertTrue("never a journalled setting", authority.pendingSnapshot().isEmpty())
-    }
-
-    // One failed STATUS read straight before a press, and one refused Relaxed give-back.
-    private fun r3a(unreadable: Boolean) = keptOff { rig, helper, _ ->
+    protected fun r3a(unreadable: Boolean) = keptOff { rig, helper, _ ->
         if (unreadable) stateUnreadable = 1
         val outcome = setting(rig, "adb_keep_off", "false")
         advanceTimeBy(5 * 60_000L); runCurrent()
@@ -410,10 +66,7 @@ internal class NetworkAdbOwnerSwitchTest : PanelRuntimeRig() {
             if (outcome == LiveSettingRequestOutcome.APPLIED) listOf(false, true) else listOf(true, false),
             listOf(ManagedNetworkAdb.managed, helper.listening))
     }
-    @Test fun r3a_keepAdbOffOffWithAnUnreadableStatusBeforeThePressEndsTheLease() = r3a(true)
-    @Test fun r3a0_control_readable() = r3a(false)
-
-    private fun r3c(unreadable: Boolean) = panel(hardened = true, firmwareOpen = true) { rig, helper, _ ->
+    protected fun r3c(unreadable: Boolean) = panel(hardened = true, firmwareOpen = true) { rig, helper, _ ->
         assertTrue(ManagedNetworkAdb.managed)
         assertTrue(rig.config.setSecurityMode(Config.SecurityMode.RELAXED))
         if (unreadable) stateUnreadable = 1
@@ -422,10 +75,7 @@ internal class NetworkAdbOwnerSwitchTest : PanelRuntimeRig() {
         assertEquals("endLeaseOnRelaxed=$ended recovers=${helper.recovers} beatsRenewed=$beatsRenewed keepOff=${rig.config.adbKeepOff} [managed, listening]",
             listOf(false, true), listOf(ManagedNetworkAdb.managed, helper.listening))
     }
-    @Test fun r3c_relaxedWithAnUnreadableStatusBeforeThePressEndsTheLease() = r3c(true)
-    @Test fun r3c0_control_readable() = r3c(false)
-
-    private fun r3d(refuse: Boolean) = panel(hardened = true, firmwareOpen = true) { rig, helper, _ ->
+    protected fun r3d(refuse: Boolean) = panel(hardened = true, firmwareOpen = true) { rig, helper, _ ->
         assertTrue(ManagedNetworkAdb.managed)
         assertTrue(rig.config.setSecurityMode(Config.SecurityMode.RELAXED))
         helper.refuseRecovery = refuse
@@ -436,6 +86,281 @@ internal class NetworkAdbOwnerSwitchTest : PanelRuntimeRig() {
         assertEquals("endLeaseOnRelaxed=$ended BEATs accepted in the next five minutes=${beatsRenewed - renewed} keepOff=${rig.config.adbKeepOff} hardened=${rig.config.hardenedSecurityEnabled} [managed, listening]",
             listOf(false, true), listOf(ManagedNetworkAdb.managed, helper.listening))
     }
+    protected enum class LastChoice { KEEP_OFF, KEEP_OFF_THEN_NETWORK_ON, REFUSED_NETWORK_ON, REFUSED_KEEP_OFF_OFF, REFUSED_OFF_THEN_NETWORK_OFF, QUEUED_ON_WHILE_HELD, RESTORED_ON_STILL_QUEUED }
+    protected enum class Trigger { RENEWALS, GRANTED_SESSION, UNGRANTED_SESSION, SESSION_ENDED, JOURNAL_REPLAY, RESTART_REPLAY, RESTORE_NETWORK_ON, RESTORE_KEEP_OFF_OFF }
+
+    protected suspend fun TestScope.choose(choice: LastChoice, rig: Rig, helper: AdbLeftAsThePanelHasItTest.Helper) {
+        assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
+        when (choice) {
+            LastChoice.KEEP_OFF -> Unit
+            LastChoice.KEEP_OFF_THEN_NETWORK_ON -> assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "network_adb", "true"))
+            LastChoice.REFUSED_NETWORK_ON -> { helper.refuseRecovery = true; setting(rig, "network_adb", "true") }
+            LastChoice.REFUSED_KEEP_OFF_OFF -> { helper.refuseRecovery = true; setting(rig, "adb_keep_off", "false") }
+            LastChoice.REFUSED_OFF_THEN_NETWORK_OFF -> {
+                helper.refuseRecovery = true
+                setting(rig, "adb_keep_off", "false")
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
+            }
+            // An ON that reached the journal while the lease held (a restore, say), then the owner's Keep ADB off.
+            LastChoice.QUEUED_ON_WHILE_HELD -> {
+                unattended(rig, "network_adb", "true")
+                assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
+            }
+            // A restored ON that is still queued: the owner's Keep ADB off is the last choice made at a door.
+            LastChoice.RESTORED_ON_STILL_QUEUED -> {
+                unattended(rig, "network_adb", "true")
+                assertEquals(mapOf("network_adb" to "true"), authority.pendingSnapshot())
+            }
+        }
+        helper.refuseRecovery = false
+        runCurrent()
+    }
+
+    protected suspend fun TestScope.fire(trigger: Trigger, rig: Rig, runtime: LocalAdbRuntime) {
+        when (trigger) {
+            Trigger.RENEWALS -> advanceTimeBy(5 * 60_000L)
+            Trigger.GRANTED_SESSION -> { runtime.session("again", true); runCurrent(); advanceTimeBy(35_000) }
+            Trigger.UNGRANTED_SESSION -> { runtime.session("older", false); runCurrent(); advanceTimeBy(35_000) }
+            Trigger.SESSION_ENDED -> { runtime.sessionEnded("panel-assistant"); advanceTimeBy(35_000) }
+            Trigger.JOURNAL_REPLAY -> replay(rig)
+            // A process restart replays the journal before any session has published the helper's state.
+            Trigger.RESTART_REPLAY -> { ManagedNetworkAdb.managed = false; ManagedNetworkAdb.recoveryHold = false; replay(rig) }
+            Trigger.RESTORE_NETWORK_ON -> unattended(rig, "network_adb", "true")
+            Trigger.RESTORE_KEEP_OFF_OFF -> unattended(rig, "adb_keep_off", "false")
+        }
+        runCurrent()
+    }
+
+    protected enum class Request(val helperRequest: String, val onCommandWorker: Boolean = false) {
+        MIGRATION_GIVE_BACK("recover"),
+        SESSION_ARM("arm"),
+        RENEWAL_ARM("arm"),
+        RENEWAL("beat"),
+        KEEP_ADB_OFF_OFF_GIVE_BACK("recover"),
+        PAGE_ON_GIVE_BACK("recover", onCommandWorker = true),
+        HOME_ASSISTANT_ON_GIVE_BACK("recover", onCommandWorker = true),
+        KEEP_ADB_OFF_ON_ARM("arm", onCommandWorker = true),
+        PANEL_ASSISTANT_RECOVERY("recover"),
+    }
+
+    /** [firstTurnOnCommandWorker]: the press reaches the lease's queue first from the command worker (a Home
+     *  Assistant command, or a setting's handler), not from the settings page's own door. */
+    protected enum class Press(val key: String, val value: String, val homeAssistant: Boolean, val firstTurnOnCommandWorker: Boolean) {
+        HOME_ASSISTANT_ON("network_adb", "true", true, true),
+        HOME_ASSISTANT_OFF("network_adb", "false", true, true),
+        PAGE_ON("network_adb", "true", false, true),
+        PAGE_OFF("network_adb", "false", false, true),
+        KEEP_ADB_OFF_ON("adb_keep_off", "true", false, true),
+        KEEP_ADB_OFF_OFF("adb_keep_off", "false", false, false),
+    }
+
+    protected data class Ending(val answer: String, val listening: Boolean, val leaseHolds: Boolean, val switchReadsOn: Boolean, val networkAdb: Boolean, val keepAdbOff: Boolean, val queued: Map<String, String>)
+
+    /** The command worker runs one command at a time, so a press that first reaches the lease's queue from it,
+     *  during a request that runs on it, waits in the command queue instead: also straight after the request. */
+    protected fun waitsOnTheLeaseQueue(request: Request, press: Press) = !(request.onCommandWorker && press.firstTurnOnCommandWorker)
+
+    protected fun ending(request: Request, press: Press, atReply: Boolean, during: Boolean, waited: (Boolean) -> Unit = {}): Ending {
+        lateinit var ending: Ending
+        panel(
+            session = request != Request.MIGRATION_GIVE_BACK && request != Request.SESSION_ARM,
+            before = { if (request == Request.MIGRATION_GIVE_BACK) it.holdLeftByEarlierVersion() },
+            settlesInstantly = true,
+        ) { rig, helper, runtime ->
+            when (request) {
+                Request.MIGRATION_GIVE_BACK, Request.KEEP_ADB_OFF_ON_ARM -> Unit
+                // Keep ADB off chosen before Panel Assistant's session: the session arms the lease.
+                Request.SESSION_ARM -> assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
+                else -> {
+                    assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
+                    assertTrue(ManagedNetworkAdb.managed)
+                }
+            }
+            if (request == Request.RENEWAL_ARM) helper.lapse()
+            helper.actsAtReply = atReply
+            var pressed: java.util.concurrent.CompletableFuture<String>? = null
+            if (during) {
+                var armed = true
+                helper.duringRequest = { name ->
+                    if (armed && name == request.helperRequest) {
+                        armed = false
+                        val before = runtime.pressesWaiting
+                        val answer = press(rig, press).also { pressed = it }
+                        if (waitsOnTheLeaseQueue(request, press)) {
+                            val deadline = System.nanoTime() + 10_000_000_000L
+                            while (runtime.pressesWaiting == before && !answer.isDone && System.nanoTime() < deadline) Thread.sleep(2)
+                            waited(runtime.pressesWaiting > before)
+                        }
+                    }
+                }
+            }
+            when (request) {
+                Request.MIGRATION_GIVE_BACK -> { runtime.session("migrate", true); runCurrent() }
+                Request.SESSION_ARM -> { runtime.session("arm", true); runCurrent() }
+                Request.RENEWAL_ARM, Request.RENEWAL -> { advanceTimeBy(30_000); runCurrent() }
+                Request.KEEP_ADB_OFF_OFF_GIVE_BACK -> setting(rig, "adb_keep_off", "false")
+                Request.PAGE_ON_GIVE_BACK -> setting(rig, "network_adb", "true")
+                Request.HOME_ASSISTANT_ON_GIVE_BACK -> submitNative(rig, "network_adb", "on")
+                Request.KEEP_ADB_OFF_ON_ARM -> setting(rig, "adb_keep_off", "true")
+                Request.PANEL_ASSISTANT_RECOVERY -> {
+                    val reply = async { runtime.request("adb.recover", JSONObject(), { true }) }
+                    runCurrent()
+                    assertEquals("applied", reply.await().outcome)
+                }
+            }
+            helper.duringRequest = {}
+            val answer = if (during) requireNotNull(pressed) { "$request reached the helper" }.get(20, java.util.concurrent.TimeUnit.SECONDS)
+                else press(rig, press).get(20, java.util.concurrent.TimeUnit.SECONDS)
+            runCurrent()
+            advanceTimeBy(65_000)
+            runCurrent()
+            ending = Ending(answer, helper.listening, ManagedNetworkAdb.managed, rig.adb.isPersisted(), rig.config.networkAdbEnabled, rig.config.adbKeepOff, authority.pendingSnapshot())
+        }
+        return ending
+    }
+
+    /** The owner's press from Home Assistant (a native command) or the settings page (on a thread of its own). */
+    protected fun press(rig: Rig, press: Press): java.util.concurrent.CompletableFuture<String> {
+        val answer = java.util.concurrent.CompletableFuture<String>()
+        if (press.homeAssistant) {
+            rig.commands.submit(
+                io.panelassistant.android.panelassistant.PanelAssistantCommand(press.key, nativeValue(press.key, if (press.value == "true") "on" else "off"), admit = { null }),
+                io.panelassistant.android.CommandOrigin.panelAssistant(),
+            ) { answer.complete(it.toString()) }
+        } else {
+            Thread { answer.complete(runCatching { setting(rig, press.key, press.value).name }.getOrElse { "threw ${it.javaClass.simpleName}" }) }.start()
+        }
+        return answer
+    }
+
+    /** Waits in real time: the controller's settle proof sleeps on the command worker, outside test time. */
+    protected fun awaitReal(what: String, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + 20_000_000_000L
+        while (!condition()) {
+            assertTrue(what, System.nanoTime() < deadline)
+            Thread.sleep(50)
+        }
+    }
+
+    /** Runs at every STATUS exchange the runtime makes. */
+    @Volatile protected var stateHook: () -> Unit = {}
+    /** The next n STATUS exchanges fail (the helper cannot be read). */
+    @Volatile protected var stateUnreadable = 0
+    /** BEATs the helper accepted (renewed the lease). */
+    @Volatile protected var beatsRenewed = 0
+
+    /** The first session after install consumes the one migration, as Config.takeAdbLeaseMigration does. */
+    protected var migrationDue = true
+
+    /** The panel's live-setting journal, shared by every request in one test, as the service keeps one. */
+    protected lateinit var authority: LiveSettingAuthority
+    protected lateinit var lastRoot: FakeRootShell
+
+    /** The owner's press on the settings page, as DirectConfigPost makes it: a Network ADB ON is the live command
+     *  ([pressNetworkAdbOn]); anything else passes its door ([liveOwnerDoor]), then the request. */
+    protected fun setting(rig: Rig, key: String, value: String): LiveSettingRequestOutcome = when {
+        key == "network_adb" && value == "true" -> pressNetworkAdbOn(rig.commands, CommandOrigin.peer("192.0.2.10"))
+        !liveOwnerDoor(rig.config, key, value) -> LiveSettingRequestOutcome.REJECTED
+        else -> unattended(rig, key, value)
+    }
+
+    /** The same request with no owner at a door: a journal replay, a restore or an import. */
+    protected fun unattended(rig: Rig, key: String, value: String): LiveSettingRequestOutcome =
+        requestLiveSetting(authority, rig.config, { rig.commands }, key, value, unlockKiosk = { true }, refreshAutoSleep = {})
+
+    /** Replays the journal as the service does at start and after a reconfigure. */
+    protected fun replay(rig: Rig) = authority.replay { key, value, previous ->
+        applyLiveSetting(rig.config, rig.commands, key, value, previous) {}.initial
+    }
+
+    protected fun keptOff(body: suspend TestScope.(Rig, AdbLeftAsThePanelHasItTest.Helper, LocalAdbRuntime) -> Unit) = panel { rig, helper, runtime ->
+        assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
+        assertTrue(ManagedNetworkAdb.managed)
+        assertFalse(helper.listening)
+        body(rig, helper, runtime)
+    }
+
+    /** A panel (whose firmware opens ADB unless [firmwareOpen] is false) with a granted Panel Assistant session
+     *  up throughout, unless [session] is false. [before] sets the helper up before the session. */
+    protected fun panel(
+        hardened: Boolean = false,
+        firmwareOpen: Boolean = true,
+        session: Boolean = true,
+        before: (AdbLeftAsThePanelHasItTest.Helper) -> Unit = {},
+        settlesInstantly: Boolean = false,
+        healthy: suspend () -> Boolean = { true },
+        timeoutS: Long = 60,
+        body: suspend TestScope.(Rig, AdbLeftAsThePanelHasItTest.Helper, LocalAdbRuntime) -> Unit,
+    ) = runTest(timeout = kotlin.time.Duration.parse("${timeoutS}s")) {
+        migrationDue = true
+        val choicesAtStart = Config.adbOwnerChoiceEpoch.get()
+        val helper = AdbLeftAsThePanelHasItTest.Helper(firmwareOpen)
+        before(helper)
+        lateinit var root: FakeRootShell
+        root = FakeRootShell(available = true, runResult = true, onRun = { command ->
+            // A root manager that declines runs nothing.
+            if (root.runResult && command.contains("setprop persist.adb.tcp.port 5555")) helper.listening = true
+            if (root.runResult && command.contains("setprop persist.adb.tcp.port \"\"")) helper.listening = false
+        })
+        lastRoot = root
+        authority = LiveSettingAuthority(setOf("network_adb", "adb_keep_off"), bootIdentity = { "test-boot" })
+        // As the service wires it: a command that supersedes a setting retires its queued HTTP value.
+        val rig = rig(adbRoot = root, adbListening = { helper.listening }, adbSettlesInstantly = settlesInstantly, onExternalSettingApplied = { authority.discard(it) },
+            configure = { assertTrue(it.setSecurityMode(if (hardened) Config.SecurityMode.HARDENED else Config.SecurityMode.RELAXED)) })
+        stateHook = {}
+        stateUnreadable = 0
+        beatsRenewed = 0
+        // The helper as the runtime sees it: a STATUS exchange a test can slow down or fail, renewals counted.
+        val endpoint = object : io.panelassistant.android.panelassistant.LocalAdbEndpoint by helper {
+            override fun beat(nonce: String, submit: (() -> Unit) -> Boolean): Boolean =
+                helper.beat(nonce, submit).also { if (it) beatsRenewed++ }
+            override fun state(): io.panelassistant.android.panelassistant.LocalAdbState? {
+                stateHook()
+                if (stateUnreadable > 0) { stateUnreadable--; return null }
+                return helper.state()
+            }
+        }
+        val runtime = LocalAdbRuntime(
+            backgroundScope, endpoint, { rig.config.hardenedSecurityEnabled }, { JSONObject() }, { false },
+            StandardTestDispatcher(testScheduler), keepOff = { rig.config.adbKeepOff },
+            helperOpened = { open -> adbOpenedByHelper(rig.config, open) },
+            ownerChoices = { Config.adbOwnerChoiceEpoch.get() - choicesAtStart },
+            migrationDue = { migrationDue.also { migrationDue = false } },
+            healthy = healthy,
+        )
+        // Production installs the runtime as the lease owner where it is created, with the same reopen rule.
+        ManagedNetworkAdb.owner = runtime
+        try {
+            if (session) {
+                runtime.session("panel-assistant", true)
+                runCurrent()
+            }
+            body(rig, helper, runtime)
+        } finally {
+            rig.close()
+            ManagedNetworkAdb.managed = false
+            ManagedNetworkAdb.recoveryHold = false
+            ManagedNetworkAdb.panelAssistantHold = false
+            ManagedNetworkAdb.owner = null
+        }
+    }
+}
+
+/**
+ * Keep ADB off is the owner's opt-in: while it is on the helper's lease holds ADB off, and the owner's Network
+ * ADB switch still always works, at once and with no time limit, from every door. Only Hardened mode, also the
+ * owner's own choice, keeps ADB off against the switch. Driven through the panel's own setting doors with the
+ * production runtime, dispatcher and controller; only the helper socket is a stand-in.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
+    // One failed STATUS read straight before a press, and one refused Relaxed give-back.
+    @Test fun r3a_keepAdbOffOffWithAnUnreadableStatusBeforeThePressEndsTheLease() = r3a(true)
+    @Test fun r3a0_control_readable() = r3a(false)
+
+    @Test fun r3c_relaxedWithAnUnreadableStatusBeforeThePressEndsTheLease() = r3c(true)
+    @Test fun r3c0_control_readable() = r3c(false)
+
     @Test fun r3d_relaxedWhoseGiveBackIsRefusedOnceLeavesNoLeaseRenewed() = r3d(true)
     @Test fun r3d0_control_noRefusal() = r3d(false)
 
@@ -708,51 +633,6 @@ internal class NetworkAdbOwnerSwitchTest : PanelRuntimeRig() {
 
     // The invariant every composition hold broke: once the owner has made a choice, nothing that runs later
     // without an owner at a door ends the lease (reopening port 5555) or changes either ADB setting.
-    private enum class LastChoice { KEEP_OFF, KEEP_OFF_THEN_NETWORK_ON, REFUSED_NETWORK_ON, REFUSED_KEEP_OFF_OFF, REFUSED_OFF_THEN_NETWORK_OFF, QUEUED_ON_WHILE_HELD, RESTORED_ON_STILL_QUEUED }
-    private enum class Trigger { RENEWALS, GRANTED_SESSION, UNGRANTED_SESSION, SESSION_ENDED, JOURNAL_REPLAY, RESTART_REPLAY, RESTORE_NETWORK_ON, RESTORE_KEEP_OFF_OFF }
-
-    private suspend fun TestScope.choose(choice: LastChoice, rig: Rig, helper: AdbLeftAsThePanelHasItTest.Helper) {
-        assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
-        when (choice) {
-            LastChoice.KEEP_OFF -> Unit
-            LastChoice.KEEP_OFF_THEN_NETWORK_ON -> assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "network_adb", "true"))
-            LastChoice.REFUSED_NETWORK_ON -> { helper.refuseRecovery = true; setting(rig, "network_adb", "true") }
-            LastChoice.REFUSED_KEEP_OFF_OFF -> { helper.refuseRecovery = true; setting(rig, "adb_keep_off", "false") }
-            LastChoice.REFUSED_OFF_THEN_NETWORK_OFF -> {
-                helper.refuseRecovery = true
-                setting(rig, "adb_keep_off", "false")
-                assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
-            }
-            // An ON that reached the journal while the lease held (a restore, say), then the owner's Keep ADB off.
-            LastChoice.QUEUED_ON_WHILE_HELD -> {
-                unattended(rig, "network_adb", "true")
-                assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
-            }
-            // A restored ON that is still queued: the owner's Keep ADB off is the last choice made at a door.
-            LastChoice.RESTORED_ON_STILL_QUEUED -> {
-                unattended(rig, "network_adb", "true")
-                assertEquals(mapOf("network_adb" to "true"), authority.pendingSnapshot())
-            }
-        }
-        helper.refuseRecovery = false
-        runCurrent()
-    }
-
-    private suspend fun TestScope.fire(trigger: Trigger, rig: Rig, runtime: LocalAdbRuntime) {
-        when (trigger) {
-            Trigger.RENEWALS -> advanceTimeBy(5 * 60_000L)
-            Trigger.GRANTED_SESSION -> { runtime.session("again", true); runCurrent(); advanceTimeBy(35_000) }
-            Trigger.UNGRANTED_SESSION -> { runtime.session("older", false); runCurrent(); advanceTimeBy(35_000) }
-            Trigger.SESSION_ENDED -> { runtime.sessionEnded("panel-assistant"); advanceTimeBy(35_000) }
-            Trigger.JOURNAL_REPLAY -> replay(rig)
-            // A process restart replays the journal before any session has published the helper's state.
-            Trigger.RESTART_REPLAY -> { ManagedNetworkAdb.managed = false; ManagedNetworkAdb.recoveryHold = false; replay(rig) }
-            Trigger.RESTORE_NETWORK_ON -> unattended(rig, "network_adb", "true")
-            Trigger.RESTORE_KEEP_OFF_OFF -> unattended(rig, "adb_keep_off", "false")
-        }
-        runCurrent()
-    }
-
     @Test fun nothingThatRunsWithoutTheOwnerEndsTheLeaseOrChangesAnAdbSetting() {
         val broken = mutableListOf<String>()
         for (choice in LastChoice.entries) for (trigger in Trigger.entries) {
@@ -883,31 +763,6 @@ internal class NetworkAdbOwnerSwitchTest : PanelRuntimeRig() {
     // An owner's press made while the root helper is answering an earlier lease request ends exactly as the same
     // press made straight after that request: every lease request the app makes, crossed with every owner press,
     // with the helper acting on the request as it is submitted and as it replies.
-    private enum class Request(val helperRequest: String, val onCommandWorker: Boolean = false) {
-        MIGRATION_GIVE_BACK("recover"),
-        SESSION_ARM("arm"),
-        RENEWAL_ARM("arm"),
-        RENEWAL("beat"),
-        KEEP_ADB_OFF_OFF_GIVE_BACK("recover"),
-        PAGE_ON_GIVE_BACK("recover", onCommandWorker = true),
-        HOME_ASSISTANT_ON_GIVE_BACK("recover", onCommandWorker = true),
-        KEEP_ADB_OFF_ON_ARM("arm", onCommandWorker = true),
-        PANEL_ASSISTANT_RECOVERY("recover"),
-    }
-
-    /** [firstTurnOnCommandWorker]: the press reaches the lease's queue first from the command worker (a Home
-     *  Assistant command, or a setting's handler), not from the settings page's own door. */
-    private enum class Press(val key: String, val value: String, val homeAssistant: Boolean, val firstTurnOnCommandWorker: Boolean) {
-        HOME_ASSISTANT_ON("network_adb", "true", true, true),
-        HOME_ASSISTANT_OFF("network_adb", "false", true, true),
-        PAGE_ON("network_adb", "true", false, true),
-        PAGE_OFF("network_adb", "false", false, true),
-        KEEP_ADB_OFF_ON("adb_keep_off", "true", false, true),
-        KEEP_ADB_OFF_OFF("adb_keep_off", "false", false, false),
-    }
-
-    private data class Ending(val answer: String, val listening: Boolean, val leaseHolds: Boolean, val switchReadsOn: Boolean, val networkAdb: Boolean, val keepAdbOff: Boolean, val queued: Map<String, String>)
-
     @Test fun aPressDuringAnyHelperRequestEndsAsTheSamePressStraightAfterIt() {
         val differ = mutableListOf<String>()
         val notDuring = mutableListOf<String>()
@@ -924,193 +779,355 @@ internal class NetworkAdbOwnerSwitchTest : PanelRuntimeRig() {
         assertEquals(emptyList<String>(), differ)
         assertEquals("each press reached the lease's queue while the request was in flight", emptyList<String>(), notDuring)
     }
+}
 
-    /** The command worker runs one command at a time, so a press that first reaches the lease's queue from it,
-     *  during a request that runs on it, waits in the command queue instead: also straight after the request. */
-    private fun waitsOnTheLeaseQueue(request: Request, press: Press) = !(request.onCommandWorker && press.firstTurnOnCommandWorker)
+/** The first independent review of Keep ADB off and the owner's switch: a busy worker, conflated and timed-out turns. */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal class NetworkAdbOwnerSwitchReviewTest : NetworkAdbOwnerSwitchRig() {
+    // Each of these failed on the queue's first version, and each must pass.
+    @Test fun advA_aConflatedPageOnLeavesNoStampThatSilencesALaterHomeAssistantOn() = panel(firmwareOpen = false) { rig, helper, _ ->
+        val gate = blockWorker(rig)
+        // The owner's page ON passes its door; its request waits behind the busy worker.
+        val page = Thread { setting(rig, "network_adb", "true") }.also { it.start() }
+        Thread.sleep(500)
+        // Home Assistant's OFF, on the same conflation key, replaces the queued page ON.
+        val off = java.util.concurrent.CompletableFuture<PanelAssistantCommandResult>()
+        rig.commands.submit(io.panelassistant.android.panelassistant.PanelAssistantCommand("network_adb", nativeValue("network_adb", "off"), admit = { null }),
+            io.panelassistant.android.CommandOrigin.panelAssistant()) { off.complete(it) }
+        gate.countDown()
+        assertEquals(PanelAssistantCommandResult.Applied, off.get(20, java.util.concurrent.TimeUnit.SECONDS))
+        page.join(20_000)
+        assertFalse(helper.listening)
+        // Much later, the owner turns Network ADB on from Home Assistant.
+        val on = submitNative(rig, "network_adb", "on")
+        assertEquals(PanelAssistantCommandResult.Applied, on)
+        assertTrue("an Applied ON opens the port", helper.listening)
+        assertTrue("an Applied ON reads on", rig.adb.isPersisted())
+    }
 
-    private fun ending(request: Request, press: Press, atReply: Boolean, during: Boolean, waited: (Boolean) -> Unit = {}): Ending {
-        lateinit var ending: Ending
-        panel(
-            session = request != Request.MIGRATION_GIVE_BACK && request != Request.SESSION_ARM,
-            before = { if (request == Request.MIGRATION_GIVE_BACK) it.holdLeftByEarlierVersion() },
-            settlesInstantly = true,
-        ) { rig, helper, runtime ->
-            when (request) {
-                Request.MIGRATION_GIVE_BACK, Request.KEEP_ADB_OFF_ON_ARM -> Unit
-                // Keep ADB off chosen before Panel Assistant's session: the session arms the lease.
-                Request.SESSION_ARM -> assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
-                else -> {
-                    assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
-                    assertTrue(ManagedNetworkAdb.managed)
-                }
+    /** advA2, for the page's ON as one live command: replaced in the queue by a later Home Assistant OFF, it is
+     *  answered rejected and opens nothing; the OFF stands. */
+    @Test fun advA2_aPageOnReplacedByALaterHomeAssistantOffIsRejectedAndTheOffStands() = panel(firmwareOpen = false) { rig, helper, _ ->
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "on"))
+        assertTrue(helper.listening)
+        val gate = blockWorker(rig)
+        val page = java.util.concurrent.CompletableFuture<LiveSettingRequestOutcome>()
+        Thread { page.complete(setting(rig, "network_adb", "true")) }.start()
+        Thread.sleep(500)
+        val off = java.util.concurrent.CompletableFuture<PanelAssistantCommandResult>()
+        rig.commands.submit(io.panelassistant.android.panelassistant.PanelAssistantCommand("network_adb", nativeValue("network_adb", "off"), admit = { null }),
+            io.panelassistant.android.CommandOrigin.panelAssistant()) { off.complete(it) }
+        gate.countDown()
+        assertEquals(PanelAssistantCommandResult.Applied, off.get(20, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(LiveSettingRequestOutcome.REJECTED, page.get(20, java.util.concurrent.TimeUnit.SECONDS))
+        assertFalse("the Home Assistant OFF made after the page ON is the later choice", helper.listening)
+        assertFalse(rig.adb.isPersisted())
+        assertTrue(authority.pendingSnapshot().isEmpty())
+    }
+
+    @Test fun aPageOnTheWorkerCannotStartInTimeIsWithdrawnAndOpensNothing() = keptOff { rig, helper, _ ->
+        val gate = blockWorker(rig)
+        val outcome = pressNetworkAdbOn(rig.commands, CommandOrigin.peer("192.0.2.10"), startWaitMs = 300)
+        gate.countDown()
+        assertEquals(LiveSettingRequestOutcome.REJECTED, outcome)
+        barrier(rig)
+        runCurrent()
+        assertFalse("withdrawn before it ran", helper.listening)
+        assertTrue(rig.config.adbKeepOff)
+        assertTrue(ManagedNetworkAdb.managed)
+        assertTrue(authority.pendingSnapshot().isEmpty())
+    }
+
+    @Test fun advB_aHomeAssistantOnWhoseTurnTimedOutNeverAnswersAppliedForAnOnThatFailed() = keptOff { rig, helper, _ ->
+        val answer = java.util.concurrent.CompletableFuture<PanelAssistantCommandResult>()
+        var armed = true
+        helper.duringRequest = { name ->
+            if (armed && name == "beat") {
+                armed = false
+                rig.commands.submit(io.panelassistant.android.panelassistant.PanelAssistantCommand("network_adb", nativeValue("network_adb", "on"), admit = { null }),
+                    io.panelassistant.android.CommandOrigin.panelAssistant()) { answer.complete(it) }
+                // The helper is slow to answer this renewal; then refuses the give-back.
+                answer.get(20, java.util.concurrent.TimeUnit.SECONDS)
+                helper.refuseRecovery = true
             }
-            if (request == Request.RENEWAL_ARM) helper.lapse()
-            helper.actsAtReply = atReply
-            var pressed: java.util.concurrent.CompletableFuture<String>? = null
-            if (during) {
-                var armed = true
-                helper.duringRequest = { name ->
-                    if (armed && name == request.helperRequest) {
-                        armed = false
-                        val before = runtime.pressesWaiting
-                        val answer = press(rig, press).also { pressed = it }
-                        if (waitsOnTheLeaseQueue(request, press)) {
-                            val deadline = System.nanoTime() + 10_000_000_000L
-                            while (runtime.pressesWaiting == before && !answer.isDone && System.nanoTime() < deadline) Thread.sleep(2)
-                            waited(runtime.pressesWaiting > before)
+        }
+        advanceTimeBy(30_000); runCurrent()
+        helper.duringRequest = {}
+        val result = answer.get(1, java.util.concurrent.TimeUnit.SECONDS)
+        runCurrent()
+        if (result == PanelAssistantCommandResult.Applied) {
+            assertTrue("an Applied ON opened the port", helper.listening)
+            assertFalse("an Applied ON switched Keep ADB off off", rig.config.adbKeepOff)
+        }
+    }
+
+    /** advB2: an ON answered Applied has taken effect when it is answered; one that could not have its turn is
+     *  answered as not applied and has changed nothing. */
+    @Test fun advB2_aHomeAssistantOnAnsweredAppliedHasTakenEffect() = keptOff { rig, helper, _ ->
+        val answer = java.util.concurrent.CompletableFuture<PanelAssistantCommandResult>()
+        var atAnswer = ""
+        var armed = true
+        helper.duringRequest = { name ->
+            if (armed && name == "beat") {
+                armed = false
+                rig.commands.submit(io.panelassistant.android.panelassistant.PanelAssistantCommand("network_adb", nativeValue("network_adb", "on"), admit = { null }),
+                    io.panelassistant.android.CommandOrigin.panelAssistant()) {
+                    atAnswer = "listening=${helper.listening} keepOff=${rig.config.adbKeepOff} networkAdb=${rig.config.networkAdbEnabled}"
+                    answer.complete(it)
+                }
+                answer.get(20, java.util.concurrent.TimeUnit.SECONDS)
+            }
+        }
+        advanceTimeBy(30_000); runCurrent()
+        helper.duringRequest = {}
+        val result = answer.get(1, java.util.concurrent.TimeUnit.SECONDS)
+        if (result == PanelAssistantCommandResult.Applied) {
+            assertEquals("at the Applied answer", "listening=true keepOff=false networkAdb=true", atAnswer)
+        } else {
+            assertEquals("a refused ON changed nothing", "listening=false keepOff=true networkAdb=false", atAnswer)
+            runCurrent()
+            assertFalse(helper.listening)
+            assertTrue(rig.config.adbKeepOff)
+        }
+    }
+
+    @Test fun advH_aPageOnDuringTheSessionsHealthCheckIsAnsweredForWhatItDoes() =
+        panel(firmwareOpen = true, session = false, healthy = { kotlinx.coroutines.delay(1_000); true }) { rig, helper, runtime ->
+            assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
+            runtime.session("panel-assistant", true)
+            runCurrent()
+            // The session's start holds the lease's queue across its suspending health check.
+            val outcome = setting(rig, "network_adb", "true")
+            advanceTimeBy(1_500); runCurrent()
+            assertEquals("answer=$outcome listening=${helper.listening} keepOff=${rig.config.adbKeepOff} queued=${authority.pendingSnapshot()}",
+                outcome == LiveSettingRequestOutcome.APPLIED, helper.listening)
+        }
+
+    @Test fun advC_aPageOnWhoseDoorTimedOutNeverReportsFailureForAnOnThatThenOpensAdb() = keptOff { rig, helper, _ ->
+        val outcome = java.util.concurrent.CompletableFuture<LiveSettingRequestOutcome>()
+        var armed = true
+        helper.duringRequest = { name ->
+            if (armed && name == "beat") {
+                armed = false
+                Thread { outcome.complete(setting(rig, "network_adb", "true")) }.start()
+                outcome.get(30, java.util.concurrent.TimeUnit.SECONDS)
+            }
+        }
+        advanceTimeBy(30_000); runCurrent()
+        helper.duringRequest = {}
+        val result = outcome.get(1, java.util.concurrent.TimeUnit.SECONDS)
+        runCurrent()
+        val opened = helper.listening
+        assertEquals("the page's answer matches what happened: $result, listening=$opened, keepOff=${rig.config.adbKeepOff}, queued=${authority.pendingSnapshot()}",
+            result == LiveSettingRequestOutcome.APPLIED, opened)
+    }
+
+    @Test fun advE1_aRefusedPanelAssistantRecoveryKeepsOwnershipOfAPortTheHelperReopened() = keptOff { rig, helper, runtime ->
+        assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "false"))
+        assertTrue(helper.listening)
+        assertTrue(rig.adb.isPersisted())
+        helper.refuseRecovery = true
+        assertEquals("failed", runtime.request("adb.recover", JSONObject(), { true }).outcome)
+        helper.refuseRecovery = false
+        assertTrue(helper.listening)
+        assertTrue("the port is still open and still this app's", rig.adb.isPersisted())
+    }
+
+    @Test fun advE2_anOwnersOffAfterARefusedPanelAssistantRecoveryClosesThePort() = keptOff { rig, helper, runtime ->
+        assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "false"))
+        assertTrue(helper.listening)
+        helper.refuseRecovery = true
+        assertEquals("failed", runtime.request("adb.recover", JSONObject(), { true }).outcome)
+        helper.refuseRecovery = false
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
+        assertFalse("an Applied OFF closes the port this app's helper reopened", helper.listening)
+    }
+}
+
+/** The second review round: a slow or unreadable helper during a renewal. */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal class NetworkAdbOwnerSwitchSlowHelperTest : NetworkAdbOwnerSwitchRig() {
+    // A slow or unreadable helper, inside its 20 s exchange budget.
+    @Test fun r2a_relaxedChosenDuringASlowRenewalEndsTheLeaseOnlyHardenedModeWanted() = panel(hardened = true, firmwareOpen = false) { rig, helper, _ ->
+        assertTrue(ManagedNetworkAdb.managed)
+        val relaxed = java.util.concurrent.CompletableFuture<Boolean>()
+        var armed = true
+        helper.duringRequest = { name ->
+            if (armed && name == "beat") {
+                armed = false
+                Thread {
+                    rig.config.setSecurityMode(Config.SecurityMode.RELAXED)
+                    relaxed.complete(io.panelassistant.android.control.endLeaseOnRelaxed(rig.config))
+                }.start()
+                Thread.sleep(6_000)
+            }
+        }
+        advanceTimeBy(30_000); runCurrent()
+        helper.duringRequest = {}
+        val ended = relaxed.get(20, java.util.concurrent.TimeUnit.SECONDS)
+        advanceTimeBy(5 * 60_000L); runCurrent()
+        assertFalse(rig.config.hardenedSecurityEnabled)
+        assertEquals("Relaxed chosen during a renewal: endLeaseOnRelaxed=$ended, [managed, listening]",
+            listOf(false, true), listOf(ManagedNetworkAdb.managed, helper.listening))
+    }
+
+    @Test fun r2d_aRefusedRecoveryFollowedByAnUnreadableHelperKeepsThePortThisAppsToClose() = keptOff { rig, helper, runtime ->
+        assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "false"))
+        assertTrue(helper.listening)
+        assertTrue(rig.adb.isPersisted())
+        helper.refuseRecovery = true
+        helper.duringRequest = { if (it == "recover") stateUnreadable = 1 }
+        assertEquals("failed", runtime.request("adb.recover", JSONObject(), { true }).outcome)
+        helper.refuseRecovery = false
+        helper.duringRequest = {}
+        assertTrue(helper.listening)
+        val before = "before the OFF: switch=${rig.adb.isPersisted()} openedByHelper=${rig.config.adbOpenedByHelper}"
+        val off = submitNative(rig, "network_adb", "off")
+        assertEquals("$before; OFF answer=$off listening=${helper.listening} switch=${rig.adb.isPersisted()}",
+            off == PanelAssistantCommandResult.Applied, !helper.listening)
+    }
+
+    @Test fun r2e_aRestoredKeepAdbOffOffDuringASlowRenewalLeavesKeepAdbOffAsItIs() = keptOff { rig, helper, _ ->
+        val restored = java.util.concurrent.CompletableFuture<LiveSettingRequestOutcome>()
+        var armed = true
+        helper.duringRequest = { name ->
+            if (armed && name == "beat") {
+                armed = false
+                Thread { restored.complete(unattended(rig, "adb_keep_off", "false")) }.start()
+                Thread.sleep(6_000)
+            }
+        }
+        advanceTimeBy(30_000); runCurrent()
+        helper.duringRequest = {}
+        val outcome = restored.get(20, java.util.concurrent.TimeUnit.SECONDS)
+        runCurrent()
+        advanceTimeBy(5 * 60_000L); runCurrent()
+        assertEquals("outcome=$outcome queued=${authority.pendingSnapshot()}",
+            listOf(true, true, false), listOf(rig.config.adbKeepOff, ManagedNetworkAdb.managed, helper.listening))
+    }
+
+    @Test fun r2e2_afterARestoreDuringASlowRenewalANewSessionKeepsTheLease() = keptOff { rig, helper, runtime ->
+        var armed = true
+        val restored = java.util.concurrent.CompletableFuture<LiveSettingRequestOutcome>()
+        helper.duringRequest = { name ->
+            if (armed && name == "beat") {
+                armed = false
+                Thread { restored.complete(unattended(rig, "adb_keep_off", "false")) }.start()
+                Thread.sleep(6_000)
+            }
+        }
+        advanceTimeBy(30_000); runCurrent()
+        helper.duringRequest = {}
+        restored.get(20, java.util.concurrent.TimeUnit.SECONDS)
+        runtime.session("again", true); runCurrent()
+        val renewed = beatsRenewed
+        advanceTimeBy(5 * 60_000L); runCurrent()
+        val lapsed = beatsRenewed == renewed
+        if (lapsed) helper.lapse()
+        advanceTimeBy(60_000L); runCurrent()
+        assertEquals("accepted BEATs in the five minutes after the new session: ${beatsRenewed - renewed} (lapsed=$lapsed); keepOff=${rig.config.adbKeepOff}",
+            listOf(true, false), listOf(ManagedNetworkAdb.managed, helper.listening))
+    }
+
+    /** The settings page's Network ADB ON through its real route: POST /api/v1/config reaches the production
+     *  press (pressNetworkAdbOn) and the real dispatcher, and opens ADB while Keep ADB off held it. */
+    @Test fun aSettingsPagePostOfNetworkAdbOnOpensAdbWhileKeepAdbOffHeldIt() = keptOff { rig, helper, _ ->
+        // The config route reads the panel's identity, which a running service has always settled.
+        rig.config.ensurePanelId { "door_panel" }
+        rig.config.setRaw(requireNotNull(io.panelassistant.android.config.SettingsRegistry.spec("friendly_name")), "Door panel")
+        val server = io.panelassistant.android.http.routeServer(rig.config) { key, value -> unattended(rig, key, value) }
+        server.javaClass.getDeclaredField("pressNetworkAdbOn").apply { isAccessible = true }
+            .set(server, { origin: CommandOrigin -> pressNetworkAdbOn(rig.commands, origin) })
+        var status = 0
+        var body = ""
+        val post = Thread {
+            io.ktor.server.testing.testApplication {
+                application {
+                    routing {
+                        route("/api/v1") {
+                            with(server) { installDirectConfigPostRoute { io.panelassistant.android.config.Capabilities(appCanSu = true, networkAdb = true) } }
                         }
                     }
                 }
-            }
-            when (request) {
-                Request.MIGRATION_GIVE_BACK -> { runtime.session("migrate", true); runCurrent() }
-                Request.SESSION_ARM -> { runtime.session("arm", true); runCurrent() }
-                Request.RENEWAL_ARM, Request.RENEWAL -> { advanceTimeBy(30_000); runCurrent() }
-                Request.KEEP_ADB_OFF_OFF_GIVE_BACK -> setting(rig, "adb_keep_off", "false")
-                Request.PAGE_ON_GIVE_BACK -> setting(rig, "network_adb", "true")
-                Request.HOME_ASSISTANT_ON_GIVE_BACK -> submitNative(rig, "network_adb", "on")
-                Request.KEEP_ADB_OFF_ON_ARM -> setting(rig, "adb_keep_off", "true")
-                Request.PANEL_ASSISTANT_RECOVERY -> {
-                    val reply = async { runtime.request("adb.recover", JSONObject(), { true }) }
-                    runCurrent()
-                    assertEquals("applied", reply.await().outcome)
+                val response = client.post("/api/v1/config") {
+                    header(io.ktor.http.HttpHeaders.ContentType, io.ktor.http.ContentType.Application.Json.toString())
+                    setBody(JSONObject(mapOf("network_adb" to true)).toString())
                 }
+                status = response.status.value
+                body = response.bodyAsText()
             }
-            helper.duringRequest = {}
-            val answer = if (during) requireNotNull(pressed) { "$request reached the helper" }.get(20, java.util.concurrent.TimeUnit.SECONDS)
-                else press(rig, press).get(20, java.util.concurrent.TimeUnit.SECONDS)
-            runCurrent()
-            advanceTimeBy(65_000)
-            runCurrent()
-            ending = Ending(answer, helper.listening, ManagedNetworkAdb.managed, rig.adb.isPersisted(), rig.config.networkAdbEnabled, rig.config.adbKeepOff, authority.pendingSnapshot())
-        }
-        return ending
+        }.also { it.start() }
+        post.join(30_000)
+        assertEquals(body, 200, status)
+        assertTrue(body, JSONObject(body).getBoolean("ok"))
+        assertTrue("the lease gave ADB back and the ON opened it", helper.listening)
+        assertFalse(rig.config.adbKeepOff)
+        assertTrue(rig.adb.isPersisted())
+        assertTrue("never a journalled setting", authority.pendingSnapshot().isEmpty())
     }
+}
 
-    /** The owner's press from Home Assistant (a native command) or the settings page (on a thread of its own). */
-    private fun press(rig: Rig, press: Press): java.util.concurrent.CompletableFuture<String> {
-        val answer = java.util.concurrent.CompletableFuture<String>()
-        if (press.homeAssistant) {
-            rig.commands.submit(
-                io.panelassistant.android.panelassistant.PanelAssistantCommand(press.key, nativeValue(press.key, if (press.value == "true") "on" else "off"), admit = { null }),
-                io.panelassistant.android.CommandOrigin.panelAssistant(),
-            ) { answer.complete(it.toString()) }
-        } else {
-            Thread { answer.complete(runCatching { setting(rig, press.key, press.value).name }.getOrElse { "threw ${it.javaClass.simpleName}" }) }.start()
-        }
-        return answer
-    }
-
-    /** Waits in real time: the controller's settle proof sleeps on the command worker, outside test time. */
-    private fun awaitReal(what: String, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + 20_000_000_000L
-        while (!condition()) {
-            assertTrue(what, System.nanoTime() < deadline)
-            Thread.sleep(50)
-        }
-    }
-
-    /** Runs at every STATUS exchange the runtime makes. */
-    @Volatile private var stateHook: () -> Unit = {}
-    /** The next n STATUS exchanges fail (the helper cannot be read). */
-    @Volatile private var stateUnreadable = 0
-    /** BEATs the helper accepted (renewed the lease). */
-    @Volatile private var beatsRenewed = 0
-
-    /** The first session after install consumes the one migration, as Config.takeAdbLeaseMigration does. */
-    private var migrationDue = true
-
-    /** The panel's live-setting journal, shared by every request in one test, as the service keeps one. */
-    private lateinit var authority: LiveSettingAuthority
-    private lateinit var lastRoot: FakeRootShell
-
-    /** The owner's press on the settings page, as DirectConfigPost makes it: a Network ADB ON is the live command
-     *  ([pressNetworkAdbOn]); anything else passes its door ([liveOwnerDoor]), then the request. */
-    private fun setting(rig: Rig, key: String, value: String): LiveSettingRequestOutcome = when {
-        key == "network_adb" && value == "true" -> pressNetworkAdbOn(rig.commands, CommandOrigin.peer("192.0.2.10"))
-        !liveOwnerDoor(rig.config, key, value) -> LiveSettingRequestOutcome.REJECTED
-        else -> unattended(rig, key, value)
-    }
-
-    /** The same request with no owner at a door: a journal replay, a restore or an import. */
-    private fun unattended(rig: Rig, key: String, value: String): LiveSettingRequestOutcome =
-        requestLiveSetting(authority, rig.config, { rig.commands }, key, value, unlockKiosk = { true }, refreshAutoSleep = {})
-
-    /** Replays the journal as the service does at start and after a reconfigure. */
-    private fun replay(rig: Rig) = authority.replay { key, value, previous ->
-        applyLiveSetting(rig.config, rig.commands, key, value, previous) {}.initial
-    }
-
-    private fun keptOff(body: suspend TestScope.(Rig, AdbLeftAsThePanelHasItTest.Helper, LocalAdbRuntime) -> Unit) = panel { rig, helper, runtime ->
+/** The second review round's slowest cases: an ON whose exchanges run past the turn's wait is answered for what it did. */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal class NetworkAdbOwnerSwitchSlowAnswerTest : NetworkAdbOwnerSwitchRig() {
+    /** r2c with each give-back exchange slower than the turn's wait (19 s, past a 60 s cap that
+     *  is gone): an ON already running is answered for what it did. */
+    @Test fun r2c_anOnThatRunsPastTheTurnsWaitIsAnsweredForWhatItDid() = panel(timeoutS = 120) { rig, helper, runtime ->
         assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
-        assertTrue(ManagedNetworkAdb.managed)
-        assertFalse(helper.listening)
-        body(rig, helper, runtime)
+        val answer = java.util.concurrent.CompletableFuture<PanelAssistantCommandResult>()
+        var armed = true
+        var slow = false
+        helper.duringRequest = { name ->
+            if (armed && name == "beat") {
+                armed = false
+                haCommand(rig, "network_adb", "on", answer)
+                awaitWaiting(runtime, 1)
+                slow = true
+            }
+            if (slow && name == "recover") Thread.sleep(3_000)
+        }
+        stateHook = { if (slow && !rig.config.adbKeepOff) Thread.sleep(3_000) }
+        advanceTimeBy(30_000); runCurrent()
+        slow = false
+        helper.duringRequest = {}
+        stateHook = {}
+        val result = answer.get(120, java.util.concurrent.TimeUnit.SECONDS)
+        runCurrent()
+        assertEquals("answer=$result listening=${helper.listening} keepOff=${rig.config.adbKeepOff} switch=${rig.adb.isPersisted()}",
+            result == PanelAssistantCommandResult.Applied, helper.listening)
     }
 
-    /** A panel (whose firmware opens ADB unless [firmwareOpen] is false) with a granted Panel Assistant session
-     *  up throughout, unless [session] is false. [before] sets the helper up before the session. */
-    private fun panel(
-        hardened: Boolean = false,
-        firmwareOpen: Boolean = true,
-        session: Boolean = true,
-        before: (AdbLeftAsThePanelHasItTest.Helper) -> Unit = {},
-        settlesInstantly: Boolean = false,
-        healthy: suspend () -> Boolean = { true },
-        timeoutS: Long = 60,
-        body: suspend TestScope.(Rig, AdbLeftAsThePanelHasItTest.Helper, LocalAdbRuntime) -> Unit,
-    ) = runTest(timeout = kotlin.time.Duration.parse("${timeoutS}s")) {
-        migrationDue = true
-        val choicesAtStart = Config.adbOwnerChoiceEpoch.get()
-        val helper = AdbLeftAsThePanelHasItTest.Helper(firmwareOpen)
-        before(helper)
-        lateinit var root: FakeRootShell
-        root = FakeRootShell(available = true, runResult = true, onRun = { command ->
-            // A root manager that declines runs nothing.
-            if (root.runResult && command.contains("setprop persist.adb.tcp.port 5555")) helper.listening = true
-            if (root.runResult && command.contains("setprop persist.adb.tcp.port \"\"")) helper.listening = false
-        })
-        lastRoot = root
-        authority = LiveSettingAuthority(setOf("network_adb", "adb_keep_off"), bootIdentity = { "test-boot" })
-        // As the service wires it: a command that supersedes a setting retires its queued HTTP value.
-        val rig = rig(adbRoot = root, adbListening = { helper.listening }, adbSettlesInstantly = settlesInstantly, onExternalSettingApplied = { authority.discard(it) },
-            configure = { assertTrue(it.setSecurityMode(if (hardened) Config.SecurityMode.HARDENED else Config.SecurityMode.RELAXED)) })
+    /** r2f: the page's ON starts after waiting on the worker, then runs slowly and is refused by the helper: it is
+     *  answered for what it did, never pending with nothing queued. */
+    @Test fun r2f_aSlowRefusedPageOnIsAnsweredForWhatItDid() = panel(timeoutS = 120) { rig, helper, runtime ->
+        assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
+        val gate = blockWorker(rig)
+        val page = java.util.concurrent.CompletableFuture<LiveSettingRequestOutcome>()
+        Thread { page.complete(setting(rig, "network_adb", "true")) }.start()
+        var armed = true
+        var slow = false
+        helper.duringRequest = { name ->
+            if (armed && name == "beat") {
+                armed = false
+                Thread.sleep(1_000)
+                gate.countDown()
+                awaitWaiting(runtime, 1)
+                slow = true
+                helper.refuseRecovery = true
+            }
+            if (slow && name == "recover") Thread.sleep(3_000)
+        }
+        stateHook = { if (slow && !rig.config.adbKeepOff) Thread.sleep(3_000) }
+        advanceTimeBy(30_000); runCurrent()
+        slow = false
+        helper.duringRequest = {}
         stateHook = {}
-        stateUnreadable = 0
-        beatsRenewed = 0
-        // The helper as the runtime sees it: a STATUS exchange a test can slow down or fail, renewals counted.
-        val endpoint = object : io.panelassistant.android.panelassistant.LocalAdbEndpoint by helper {
-            override fun beat(nonce: String, submit: (() -> Unit) -> Boolean): Boolean =
-                helper.beat(nonce, submit).also { if (it) beatsRenewed++ }
-            override fun state(): io.panelassistant.android.panelassistant.LocalAdbState? {
-                stateHook()
-                if (stateUnreadable > 0) { stateUnreadable--; return null }
-                return helper.state()
-            }
-        }
-        val runtime = LocalAdbRuntime(
-            backgroundScope, endpoint, { rig.config.hardenedSecurityEnabled }, { JSONObject() }, { false },
-            StandardTestDispatcher(testScheduler), keepOff = { rig.config.adbKeepOff },
-            helperOpened = { open -> adbOpenedByHelper(rig.config, open) },
-            ownerChoices = { Config.adbOwnerChoiceEpoch.get() - choicesAtStart },
-            migrationDue = { migrationDue.also { migrationDue = false } },
-            healthy = healthy,
-        )
-        // Production installs the runtime as the lease owner where it is created, with the same reopen rule.
-        ManagedNetworkAdb.owner = runtime
-        try {
-            if (session) {
-                runtime.session("panel-assistant", true)
-                runCurrent()
-            }
-            body(rig, helper, runtime)
-        } finally {
-            rig.close()
-            ManagedNetworkAdb.managed = false
-            ManagedNetworkAdb.recoveryHold = false
-            ManagedNetworkAdb.panelAssistantHold = false
-            ManagedNetworkAdb.owner = null
-        }
+        helper.refuseRecovery = false
+        val outcome = page.get(120, java.util.concurrent.TimeUnit.SECONDS)
+        barrier(rig)
+        runCurrent()
+        assertEquals("page=$outcome queued=${authority.pendingSnapshot()} listening=${helper.listening} keepOff=${rig.config.adbKeepOff}",
+            outcome == LiveSettingRequestOutcome.APPLIED, helper.listening)
+        assertTrue(authority.pendingSnapshot().isEmpty())
     }
 }

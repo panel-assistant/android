@@ -84,9 +84,10 @@ change touches the pages that show the changed keys.
 ### CI
 
 [`.github/workflows/ui-layout.yml`](../../.github/workflows/ui-layout.yml) runs on pull requests and pushes to
-`main` that change `app/src/main/assets/**`, `tools/test/**` or the workflow, and on demand. One job per page ×
-browser runs in parallel and fails on errors; `suite` runs `npm test`; the `ui-layout` job aggregates them so
-one required check can be configured. Nothing in `ci.yml` needs or waits for it. The CLS job below stays
+`main` that change `app/src/main/assets/**`, `tools/test/**` or the workflow, and on demand. Its one
+`browser-tests` job runs the layout gate's page groups per browser and the rest of `npm test` in three
+`suite` shards side by side (`suite-shard.mjs` deals the files out by measured time); the `ui-layout` job
+aggregates them so one required check can be configured. Nothing in `ci.yml` needs or waits for it. The CLS job below stays
 report-only and does not run on pushes to `main`.
 
 ## CLS matrix (report-only)
