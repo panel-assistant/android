@@ -59,6 +59,9 @@ internal fun managementStatusJson(
     webView: (() -> String)? = null,
     rootLostSinceBoot: () -> Boolean = io.panelassistant.android.control.Su::rootLostSinceBoot,
     screenLockSecure: () -> Boolean? = { null },
+    /** The fingerprint of what a backup taken now would hold ([BackupFingerprint]); null, or a failed read, omits
+     *  the `backup` object rather than report a value that may be wrong. */
+    backupFingerprint: () -> String? = { null },
 ): String {
     // Engine-aware WebView age check (a Cromite swap reports the stale OEM package version). Same finding
     // set as the dashboard banner + Install tab (HealthAudit); the audit lists ALL available updates
@@ -150,6 +153,8 @@ internal fun managementStatusJson(
     // wave sends none, and Panel Assistant clears a Repair it raised before.
     val proximityJson = if (!config.wakeOnWave) "" else
         runCatching(proximity).getOrNull()?.let { "\"proximity\":$it," }.orEmpty()
+    val backupJson = runCatching(backupFingerprint).getOrNull()
+        ?.let { "\"backup\":{\"fingerprint\":${jsonStr(it)}}," }.orEmpty()
     val presentationOverlay = installWarningPresentationsJson(warns, warningPresentations)
         ?.let { "\"warning_presentations\":$it," }
         .orEmpty()
@@ -193,6 +198,7 @@ internal fun managementStatusJson(
         "\"renderer\":${renderer().statusJson()}," +
         "\"camera\":${camera().statusJson()}," +
         proximityJson +
+        backupJson +
         "\"permissions\":${PanelPermissionRepair.statusJson(runCatching(permissions).getOrDefault(emptyMap()))}," +
         "\"power_safety\":${PowerSafetyPresentation.json(powerAdvisory)}}"
 }

@@ -1,5 +1,7 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.haAuthSnapshot
+import io.panelassistant.android.restoredSignIn
 import android.content.Context
 import android.util.Log
 import io.panelassistant.android.Config
@@ -53,6 +55,7 @@ internal class RestoreExecutor(
         io.panelassistant.android.persistence.CatalogDashboardIssueCustody(appContext),
     private val applyState: (List<ConfigVault.StateRow>) -> Int = { AppState.applyRestoredRows(appContext, it) },
     private val journal: RestoreJournal = RestoreJournal { appContext.filesDir },
+    private val nowEpochSec: () -> Long = { System.currentTimeMillis() / 1000 },
 ) {
     suspend fun execute(
         configPlan: RestoreConfigPlan,
@@ -73,7 +76,12 @@ internal class RestoreExecutor(
         val before = currentValues()
         // Preview is not admission: sample current capability again for the actual execution.
         val executionCapabilities = capabilities()
-        val admittedPlan = configPlan.withAvailableLiveSettings(executionCapabilities)
+        val admittedPlan = configPlan.withAvailableLiveSettings(executionCapabilities).let { plan ->
+            // Read now, just before the restore writes: the sign-in the panel holds at this moment.
+            val values = restoredSignIn(plan.values, config.haAuthSnapshot(), nowEpochSec())
+            if (values.size == plan.values.size) plan
+            else plan.copy(values = values, warnings = plan.warnings + "the backup's sign-in had expired; the panel's own sign-in was kept")
+        }
         // Initially unavailable live values were never touched. Do not turn a genuine rollback
         // into another refusal by trying them; previously supported keys remain in rollback even
         // if their privilege disappears after this snapshot.

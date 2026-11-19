@@ -148,6 +148,9 @@ class WakeWordCatalog(
         } catch (failed: IOException) {
             staging.deleteRecursively()
             return ImportResult.Refused(failed.message ?: "the model could not be saved")
+        } finally {
+            // Every change to the imported files passes here, under this lock.
+            importGeneration.incrementAndGet()
         }
         return ImportResult.Imported(config)
     }
@@ -323,6 +326,14 @@ class WakeWordCatalog(
         MicroWakeWordModelConfig.parse(id, File(File(importDir, id), "$id$JSON").readText())
 
     companion object {
+        private val importGeneration = java.util.concurrent.atomic.AtomicLong()
+
+        /**
+         * Changes whenever any catalogue in this process may have changed its imported files, so a reader can
+         * tell its last [exportImported] is still current without reading the models again.
+         */
+        fun importGeneration(): Long = importGeneration.get()
+
         const val IMPORT_DIR = "wakeword"
         const val DOWNLOADS_ASSET = "wakeword-downloads.json"
         private const val DOWNLOADING = ".download-"

@@ -96,136 +96,204 @@ internal class PanelBackupBuilder(
         }
     }
 
+    /**
+     * Everything a backup reads, read once. The staged archive, the streamed one and the fingerprint
+     * ([BackupFingerprint]) are all written from one capture, so what an archive holds and what its
+     * fingerprint describes cannot drift apart.
+     */
+    internal class Capture(
+        /** The manifest's settings projection, secret settings included (the archive carries them). */
+        val settings: Map<String, String>,
+        /**
+         * The same projection over the persisted values alone, without the live controller readings
+         * ([configLiveValues]: the CPU governor read back from the kernel, possibly over su). The fingerprint
+         * uses this, so a status read never reaches root and a governor the vendor moved is not a change.
+         */
+        val persistedSettings: Map<String, String>,
+        val exposures: Map<String, String>,
+        /** The owner profile's id and revision, or null when none is applied. */
+        val ownerProfile: Pair<String, String>?,
+        val entity: DashboardEntityBackupState,
+        val profileJson: String?,
+        val stateRows: List<ConfigVault.StateRow>,
+        /** The validated `ignored_dashboard_issues` manifest member, or empty. */
+        val ignoredFragment: String,
+        val ignoredRows: List<io.panelassistant.android.persistence.DashboardIgnoredIssue>,
+        val calibrations: List<EntityCatalogStore.ProximityModelRow>,
+        /** Why app_state or the ignored findings could not be read; the archive marks itself incomplete. */
+        val stateFailure: Throwable?,
+        /** Why the calibrations could not be read; the archive leaves them out. */
+        val calibrationFailure: Throwable?,
+    )
+
+    /**
+     * Read every source but the imported wake words ([importedWakeWords]), which are files and large.
+     * [withLiveValues] false skips the live controller readings, which only the archive needs.
+     */
+    internal fun capture(withLiveValues: Boolean = true): Capture {
+        fun project(live: Map<String, String>) = projectConfigSnapshot(
+            specs = SettingsRegistry.settable(),
+            zigbeeRouterConfigured = config.zigbeeRouterConfigured,
+            excludedKeys = ENTITY_STATE_CONFIG_KEYS,
+            effectiveValue = { effectiveValue(it, live) },
+        )
+        val persistedSettings = project(emptyMap())
+        val settings = if (withLiveValues) project(configLiveValues()) else persistedSettings
+        val profileJson = profileAdmin?.exportBackup()?.toJson()?.toString()
+        // A database that will not read must not cost the owner the rest of the backup, which still
+        // carries the validated config projection — but it must not be silent either. The failure is
+        // logged and marked in the manifest, so this archive can never be mistaken for one taken
+        // from a panel that simply had nothing stored.
+        // Not `use { }`: SQLiteOpenHelper only implements AutoCloseable from API 29, so `use`
+        // compiles against the current compileSdk yet throws ClassCastException at runtime on
+        // Android 8.1. readThenClose also isolates the close, so a store that exported successfully
+        // but failed to close still contributes its rows.
+        val stateCapture = runCatching(exportState)
+            .onFailure { Log.w(TAG, "backup could not read app_state", it) }
+        val ignoredCapture = runCatching { dashboardIssues.export() }.onFailure {
+            // The catalog also validates its rows: malformed or oversized decisions must refuse,
+            // rather than masquerade as an operational database failure.
+            if (it is IllegalArgumentException) throw it
+            Log.w(TAG, "backup could not read ignored dashboard findings", it)
+        }
+        // Validate before degradation, even when app_state failed. Both logical payloads share
+        // the existing incomplete-state marker; a partial DB read must never claim full custody.
+        val ignoredRows = ignoredCapture.getOrDefault(emptyList())
+        val ignoredFragment = io.panelassistant.android.persistence.DashboardIssueBackup.manifestFragment(ignoredRows)
+        val stateFailure = stateCapture.exceptionOrNull() ?: ignoredCapture.exceptionOrNull()
+        // Its own table, so its own read: an unreadable calibration leaves it out of this archive and
+        // costs nothing else.
+        val calibrationCapture = runCatching { calibrations.export() }
+            .onFailure { Log.w(TAG, "backup could not read the proximity calibration", it) }
+        return Capture(
+            settings = settings,
+            persistedSettings = persistedSettings,
+            exposures = persistedExposureValues(config),
+            ownerProfile = config.profile?.let { it.id to it.revision },
+            entity = config.dashboardEntityBackupState(),
+            profileJson = profileJson,
+            stateRows = if (stateFailure == null) stateCapture.getOrThrow() else emptyList(),
+            ignoredFragment = if (stateFailure == null) ignoredFragment else "",
+            ignoredRows = if (stateFailure == null) ignoredRows else emptyList(),
+            calibrations = calibrationCapture.getOrDefault(emptyList()),
+            stateFailure = stateFailure,
+            calibrationFailure = calibrationCapture.exceptionOrNull(),
+        )
+    }
+
+    /**
+     * Imported wake words are files the settings only name, and their encoded entry, or null when there is
+     * none: the section exists only when there is one, so a panel without imports still writes an archive
+     * older builds restore. A model that cannot be read refuses the backup rather than leaving a word the
+     * settings select out of it, which a restore could never put back.
+     */
+    internal fun importedWakeWords(): Pair<List<io.panelassistant.android.assist.wakeword.WakeWordCatalog.ImportedFiles>, String?> {
+        val imported = try {
+            wakeWords?.exportImported().orEmpty()
+        } catch (unreadable: java.io.IOException) {
+            throw CompanionBackupUnavailable(unreadable.message ?: "An imported wake word could not be read")
+        }
+        val text = io.panelassistant.android.backup.WakeWordBackup.encode(imported)
+        if (text != null && text.length.toLong() > io.panelassistant.android.backup.WakeWordBackup.MAX_ENTRY_BYTES) {
+            throw CompanionBackupUnavailable(
+                "Imported wake words exceed the backup's " +
+                    "${io.panelassistant.android.backup.WakeWordBackup.MAX_ENTRY_BYTES / (1024 * 1024)} MiB limit",
+            )
+        }
+        return imported to text
+    }
+
+    /** The bounded text entries of a capture, in archive order, each with its byte limit. */
+    private fun textEntries(capture: Capture, wakeWordText: String?): List<Triple<String, String, Long>> = buildList {
+        add(Triple(ENTITY_FILTER_BACKUP_ENTRY, capture.entity.filterIds, MAX_ENTITY_BACKUP_TEXT_BYTES))
+        add(Triple(ENTITY_OVERRIDES_BACKUP_ENTRY, capture.entity.overrides, MAX_ENTITY_BACKUP_TEXT_BYTES))
+        capture.profileJson?.let { add(Triple(PROFILE_BACKUP_ENTRY, it, MAX_PROFILE_BACKUP_ENTRY_BYTES)) }
+        capture.stateRows.takeIf { it.isNotEmpty() }?.let { rows ->
+            add(Triple(STATE_BACKUP_ENTRY, ConfigVault.encode(ConfigVault.Export(rows, emptyMap())), MAX_STATE_BACKUP_BYTES))
+        }
+        wakeWordText?.let {
+            add(Triple(io.panelassistant.android.backup.WakeWordBackup.ENTRY, it, io.panelassistant.android.backup.WakeWordBackup.MAX_ENTRY_BYTES))
+        }
+    }
+
     /** Keep the v2 manifest small: large profile and owner-scoped entity strings are bounded ZIP entries. */
     private fun backupArchiveParts(companion: CapturedCompanion?): BackupArchiveParts {
+        val capture = capture()
+        val (importedWakeWords, wakeWordText) = importedWakeWords()
         return withStagedFiles { staged ->
             val owned = ArrayList<File>(3)
-            fun textEntry(name: String, prefix: String, text: String, maxBytes: Long): PanelBackup.ArchiveSource {
+            val sources = textEntries(capture, wakeWordText).map { (name, text, maxBytes) ->
+                // The storage sweeper recognises these prefixes as abandoned backup staging.
+                val prefix = STAGING_PREFIXES[name] ?: "wake-word-backup-"
                 val file = staged.stage(File.createTempFile(prefix, ".payload", cacheDir)).also(owned::add)
                 file.writer(Charsets.UTF_8).use { it.write(text) }
                 if (file.length() > maxBytes) throw ByteLimitExceeded(maxBytes)
-                return PanelBackup.ArchiveSource(name, file)
-            }
-            val entity = config.dashboardEntityBackupState()
-            val filter = textEntry(ENTITY_FILTER_BACKUP_ENTRY, "entity-filter-backup-", entity.filterIds, MAX_ENTITY_BACKUP_TEXT_BYTES)
-            val overrides = textEntry(ENTITY_OVERRIDES_BACKUP_ENTRY, "entity-overrides-backup-", entity.overrides, MAX_ENTITY_BACKUP_TEXT_BYTES)
-            val profile = profileAdmin?.exportBackup()?.let {
-                textEntry(PROFILE_BACKUP_ENTRY, "profile-backup-", it.toJson().toString(), MAX_PROFILE_BACKUP_ENTRY_BYTES)
-            }
-            // Imported wake words are files the settings only name. The section exists only when there is
-            // one, so a panel without imports still writes an archive older builds restore.
-            // A model that cannot be read refuses the backup rather than leaving a word the settings select
-            // out of it, which a restore could never put back.
-            val importedWakeWords = try {
-                wakeWords?.exportImported().orEmpty()
-            } catch (unreadable: java.io.IOException) {
-                throw CompanionBackupUnavailable(unreadable.message ?: "An imported wake word could not be read")
-            }
-            val wakeWordEntry = io.panelassistant.android.backup.WakeWordBackup.encode(importedWakeWords)?.let { text ->
-                if (text.length.toLong() > io.panelassistant.android.backup.WakeWordBackup.MAX_ENTRY_BYTES) {
-                    throw CompanionBackupUnavailable(
-                        "Imported wake words exceed the backup's " +
-                            "${io.panelassistant.android.backup.WakeWordBackup.MAX_ENTRY_BYTES / (1024 * 1024)} MiB limit",
-                    )
-                }
-                textEntry(
-                    io.panelassistant.android.backup.WakeWordBackup.ENTRY,
-                    "wake-word-backup-",
-                    text,
-                    io.panelassistant.android.backup.WakeWordBackup.MAX_ENTRY_BYTES,
-                )
-            }
-            // A database that will not read must not cost the owner the rest of the backup, which still
-            // carries the validated config projection — but it must not be silent either. The failure is
-            // logged and marked in the manifest below, so this archive can never be mistaken for one taken
-            // from a panel that simply had nothing stored.
-            // Not `use { }`: SQLiteOpenHelper only implements AutoCloseable from API 29, so `use`
-            // compiles against the current compileSdk yet throws ClassCastException at runtime on
-            // Android 8.1. readThenClose also isolates the close, so a store that exported successfully
-            // but failed to close still contributes its rows.
-            val stateCapture = runCatching(exportState)
-                .onFailure { Log.w(TAG, "backup could not read app_state", it) }
-            val ignoredCapture = runCatching { dashboardIssues.export() }.onFailure {
-                // The catalog also validates its rows: malformed or oversized decisions must refuse,
-                // rather than masquerade as an operational database failure.
-                if (it is IllegalArgumentException) throw it
-                Log.w(TAG, "backup could not read ignored dashboard findings", it)
-            }
-            // Validate before degradation, even when app_state failed. Both logical payloads share
-            // the existing incomplete-state marker; a partial DB read must never claim full custody.
-            val ignoredFragment = io.panelassistant.android.persistence.DashboardIssueBackup
-                .manifestFragment(ignoredCapture.getOrDefault(emptyList()))
-            val stateFailure = stateCapture.exceptionOrNull() ?: ignoredCapture.exceptionOrNull()
-            val stateRows = if (stateFailure == null) stateCapture.getOrThrow() else emptyList()
-            // Its own table, so its own read: an unreadable calibration leaves it out of this archive and
-            // costs nothing else.
-            val calibrationRows = runCatching { calibrations.export() }
-                .onFailure { Log.w(TAG, "backup could not read the proximity calibration", it) }
-                .getOrDefault(emptyList())
-            val state = stateRows.takeIf { it.isNotEmpty() }?.let { rows ->
-                textEntry(
-                    STATE_BACKUP_ENTRY,
-                    "app-state-backup-",
-                    ConfigVault.encode(ConfigVault.Export(rows, emptyMap())),
-                    MAX_STATE_BACKUP_BYTES,
-                )
-            }
-            val sources = ArrayList<PanelBackup.ArchiveSource>(8)
-            sources.add(filter)
-            sources.add(overrides)
-            profile?.let(sources::add)
-            state?.let(sources::add)
-            wakeWordEntry?.let(sources::add)
+                PanelBackup.ArchiveSource(name, file)
+            }.toMutableList()
+            val sizes = sources.associate { it.entry to it.file.length() }
             sources += companion?.files.orEmpty().mapIndexed { index, file ->
                 PanelBackup.ArchiveSource("companion/$index", file.file)
             }
             val parts = BackupArchiveParts(
-                manifest = backupManifest(
-                    companion,
-                    entity,
-                    filter.file.length(),
-                    overrides.file.length(),
-                    profile?.file?.length(),
-                    state?.file?.length(),
-                    stateRows.size,
-                    stateFailure != null,
-                    calibrationRows,
-                    if (stateFailure == null) ignoredFragment else "",
-                    wakeWordEntry?.let {
-                        io.panelassistant.android.backup.WakeWordBackup.manifestFragment(it.file.length(), importedWakeWords.size)
-                    },
-                ),
+                manifest = backupManifest(capture, sizes, importedWakeWords.size, companion),
                 sources = sources,
                 ownedFiles = owned,
-                stateUnavailable = stateFailure != null,
+                stateUnavailable = capture.stateFailure != null,
             )
             staged.commit()
             parts
         }
     }
 
+    /**
+     * Panel Assistant's backup (plaintext, no Companion) held in memory, every bound already checked, ready to
+     * be written straight into its upload: no staging file and no free-space reservation, since nothing
+     * touches the panel's storage. [fingerprint] describes exactly this archive's content.
+     */
+    internal class Streamable(
+        /** Null when a read the fingerprint needs failed; the archive still goes, marked as the staged one is. */
+        val fingerprint: String?,
+        val stateUnavailable: Boolean,
+        /** Write the ZIP into its output, closing it once complete. */
+        val writeTo: (java.io.OutputStream) -> Unit,
+    ) : java.io.Closeable {
+        override fun close() = Unit
+    }
+
+    internal fun streamable(): Streamable {
+        val capture = capture()
+        val (importedWakeWords, wakeWordText) = importedWakeWords()
+        val entries = textEntries(capture, wakeWordText).map { (name, text, maxBytes) ->
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            if (bytes.size > maxBytes) throw ByteLimitExceeded(maxBytes)
+            name to bytes
+        }
+        val manifest = backupManifest(capture, entries.associate { it.first to it.second.size.toLong() }, importedWakeWords.size, null)
+        if (manifest.toByteArray(Charsets.UTF_8).size > MAX_BACKUP_MANIFEST_BYTES) throw ByteLimitExceeded(MAX_BACKUP_MANIFEST_BYTES)
+        val fingerprint = runCatching { BackupFingerprint.of(capture, importedWakeWords) }.getOrNull()
+        return Streamable(fingerprint, capture.stateFailure != null) { output ->
+            PanelBackup.writeArchiveBytes(output, manifest, entries, MAX_BACKUP_MANIFEST_BYTES)
+        }
+    }
+
+    /**
+     * The fingerprint of what a backup taken now would hold, or null when it cannot be known exactly (a
+     * read failed). [memo] spares the imported wake-word models and the hash when nothing else changed.
+     */
+    internal fun fingerprint(memo: BackupFingerprint.Memo): String? = runCatching {
+        val capture = capture(withLiveValues = false)
+        memo.fingerprint(capture) { importedWakeWords().first }
+    }.onFailure { Log.w(TAG, "backup fingerprint unavailable", it) }.getOrNull()
+
     /** Build bounded metadata only. A requested Companion capture is all-or-error. */
     private fun backupManifest(
+        capture: Capture,
+        entrySizes: Map<String, Long>,
+        wakeWordCount: Int,
         companion: CapturedCompanion?,
-        entity: DashboardEntityBackupState,
-        filterBytes: Long,
-        overrideBytes: Long,
-        profileBytes: Long?,
-        stateBytes: Long?,
-        stateRows: Int,
-        stateCaptureFailed: Boolean,
-        calibrations: List<EntityCatalogStore.ProximityModelRow>,
-        ignoredIssues: String,
-        wakeWordSection: String?,
     ): String {
-        val live = configLiveValues()
-        val cfg = projectConfigSnapshot(
-            specs = SettingsRegistry.settable(),
-            zigbeeRouterConfigured = config.zigbeeRouterConfigured,
-            excludedKeys = ENTITY_STATE_CONFIG_KEYS,
-            effectiveValue = { effectiveValue(it, live) },
-        ).entries.joinToString(",") { (key, value) -> "${Json.str(key)}:${Json.str(value)}" }
-        val exposures = persistedExposureValues(config)
+        val cfg = capture.settings.entries.joinToString(",") { (key, value) -> "${Json.str(key)}:${Json.str(value)}" }
+        val exposures = capture.exposures
             .entries.joinToString(",") { (key, value) ->
                 "${Json.str(key)}:${Json.str(value)}"
             }
@@ -240,25 +308,34 @@ internal class PanelBackupBuilder(
                 config.androidId.takeIf(String::isNotBlank)?.let(::panelAssistantDiscoveryId),
             ),
         )
-        config.profile?.let {
-            sb.append(",\"owner_profile\":{\"id\":").append(Json.str(it.id))
-                .append(",\"revision\":").append(Json.str(it.revision)).append('}')
+        capture.ownerProfile?.let { (id, revision) ->
+            sb.append(",\"owner_profile\":{\"id\":").append(Json.str(id))
+                .append(",\"revision\":").append(Json.str(revision)).append('}')
         }
-        sb.append(ignoredIssues)
+        sb.append(capture.ignoredFragment)
         sb.append(",\"config\":{").append(listOf(cfg, exposures).filter { it.isNotEmpty() }.joinToString(",")).append("}")
-        sb.append(",\"entity_state\":").append(entityBackupArchiveJson(entity, filterBytes, overrideBytes))
-        if (profileBytes != null) {
+        sb.append(",\"entity_state\":").append(
+            entityBackupArchiveJson(
+                capture.entity,
+                entrySizes.getValue(ENTITY_FILTER_BACKUP_ENTRY),
+                entrySizes.getValue(ENTITY_OVERRIDES_BACKUP_ENTRY),
+            ),
+        )
+        entrySizes[PROFILE_BACKUP_ENTRY]?.let { profileBytes ->
             sb.append(",\"profiles\":{\"entry\":").append(Json.str(PROFILE_BACKUP_ENTRY))
                 .append(",\"size\":").append(profileBytes).append('}')
         }
         StateArchiveSection.manifestFragment(
             STATE_BACKUP_ENTRY,
-            stateBytes,
-            stateRows,
-            stateCaptureFailed,
+            entrySizes[STATE_BACKUP_ENTRY],
+            capture.stateRows.size,
+            capture.stateFailure != null,
         )?.let { sb.append(",\"state\":").append(it) }
-        sb.append(ProximityCalibrationBackup.manifestFragment(calibrations))
-        wakeWordSection?.let { sb.append(",\"wake_words\":").append(it) }
+        sb.append(ProximityCalibrationBackup.manifestFragment(capture.calibrations))
+        entrySizes[io.panelassistant.android.backup.WakeWordBackup.ENTRY]?.let { size ->
+            sb.append(",\"wake_words\":")
+                .append(io.panelassistant.android.backup.WakeWordBackup.manifestFragment(size, wakeWordCount))
+        }
         if (companion != null) {
             val files = companion.files.mapIndexed { index, file ->
                 "{\"rel\":${Json.str(file.relativePath)},\"entry\":${Json.str("companion/$index")},\"size\":${file.file.length()}}"
@@ -268,8 +345,13 @@ internal class PanelBackupBuilder(
         }
         return sb.append("}").toString()
     }
-
-
 }
 
 private const val TAG = "ha-paneld/http"
+
+private val STAGING_PREFIXES = mapOf(
+    ENTITY_FILTER_BACKUP_ENTRY to "entity-filter-backup-",
+    ENTITY_OVERRIDES_BACKUP_ENTRY to "entity-overrides-backup-",
+    PROFILE_BACKUP_ENTRY to "profile-backup-",
+    STATE_BACKUP_ENTRY to "app-state-backup-",
+)

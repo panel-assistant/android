@@ -26,6 +26,7 @@ internal fun controlPlaneDependencies(
     playAudio: (String) -> Boolean,
     onInstallComponent: (String, String, String) -> Boolean,
     buildBackupArtifact: (CompanionBackupRequest, String) -> PanelBackup.Artifact,
+    streamableBackup: () -> PanelBackupBuilder.Streamable,
     authorizeSensitive: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
 ): ControlPlaneRouteDependencies = ControlPlaneRouteDependencies(
     playAudio = playAudio,
@@ -47,6 +48,7 @@ internal fun controlPlaneDependencies(
             buildBackupArtifact(request, passphrase)
         }
     },
+    streamableBackup = { withContext(Dispatchers.IO) { streamableBackup() } },
     backupFileStem = { config.panelId },
     authorize = authorizeSensitive,
     apkUpload = ApkUploadRouteDependencies(

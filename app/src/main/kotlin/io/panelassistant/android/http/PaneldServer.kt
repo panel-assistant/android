@@ -412,10 +412,12 @@ class PaneldServer internal constructor(
         appContext, config, scope, pendingApks,
         playAudio, onInstallComponent,
         buildBackupArtifact = ::buildBackupArtifact,
+        streamableBackup = { backupBuilder().streamable() },
         authorizeSensitive = ::authorizeSensitive,
     ).copy(
         wakeWords = { wakeWords.takeIf { liveCapabilities(managementObservations.snapStaleOk().caps).microphone.offered } },
         wakeWordsChanged = onWakeWordsChanged,
+        restore = { call, fetched -> handleRestore(call, fetched) },
     )
     private val guardDbStaging = guardDbAppStaging(appContext)
 
@@ -735,6 +737,7 @@ class PaneldServer internal constructor(
             profileId = { profile.id },
             webView = { webViewUpdate.observe().toString() },
             screenLockSecure = system::screenLockSecure,
+            backupFingerprint = { backupFingerprint() },
         )
     }
 
@@ -1068,6 +1071,14 @@ class PaneldServer internal constructor(
     )
 
     private fun buildBackupArtifact(request: CompanionBackupRequest, passphrase: String): PanelBackup.Artifact =
+        backupBuilder().build(request, passphrase)
+
+    private val backupFingerprintMemo = BackupFingerprint.Memo()
+
+    /** What the status reports as `backup.fingerprint`; null leaves it out. */
+    private var backupFingerprint: () -> String? = { backupBuilder().fingerprint(backupFingerprintMemo) }
+
+    private fun backupBuilder() =
         PanelBackupBuilder(
             appContext = appContext,
             config = config,
@@ -1079,7 +1090,7 @@ class PaneldServer internal constructor(
             wakeWords = wakeWords,
             calibrations = calibrationCustody(),
             dashboardIssues = issueCustody(),
-        ).build(request, passphrase)
+        )
 
     private fun calibrationCustody() = proximityCalibrations
         ?: io.panelassistant.android.persistence.CatalogProximityCalibrationCustody(appContext)
@@ -1087,7 +1098,7 @@ class PaneldServer internal constructor(
     private fun issueCustody() = dashboardIssueCustody
         ?: io.panelassistant.android.persistence.CatalogDashboardIssueCustody(appContext)
 
-    private suspend fun handleRestore(call: OpCall) {
+    private suspend fun handleRestore(call: OpCall, fetched: FetchedRestoreBody? = null) {
         val executor = AcceptedConfigTransaction.restoreExecutor(
             appContext = appContext,
             config = config,
@@ -1115,7 +1126,7 @@ class PaneldServer internal constructor(
             scope = scope,
             executor = executor,
             wakeWords = wakeWords,
-        ).handle(call)
+        ).handle(call, fetched)
     }
 
 
