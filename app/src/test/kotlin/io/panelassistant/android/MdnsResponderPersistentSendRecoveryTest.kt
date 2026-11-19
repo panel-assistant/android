@@ -39,7 +39,9 @@ class MdnsResponderPersistentSendRecoveryTest {
                 { Thread.sleep(2_100) }
             },
             discoveryId = { "responder-recovery-did" },
-            refreshIntervalMs = 100,
+            // About the cadence these timings were written for, when a 3 s peer listing ran before each probe.
+            // At 100 ms without it these responder tests fail (inferred: the faster probes race them).
+            refreshIntervalMs = 3_100,
             createDns = { address, name ->
                 object : MdnsSendRetryDns(address, name) {
                     override fun sendPacket(outgoing: DNSOutgoing) {

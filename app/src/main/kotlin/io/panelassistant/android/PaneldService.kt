@@ -891,9 +891,9 @@ class PaneldService : Service() {
             permissionStatus = { PanelPermissionRepair.observe(this, voiceAudio.microphonePresence().offered, cameraReason()) },
             panelAssistantTransport = haLinks.panelAssistantTransport,
             onZigbeeJoinRetry = { runtime.current().commands.requestZigbeeJoin() },
-            // LAN ha-paneld peers over mDNS for the header panel switcher. Captures the `mdns` FIELD (not a
-            // snapshot) so it follows reconfigure()'s reassignment; browsePeers null-guards the swap window.
-            peers = { mdns.browsePeers() },
+            // The header panel switcher's roster: the panels Panel Assistant last stated, kept while it is
+            // unreachable. Read per request, so a push or a rename shows at the next page load.
+            peers = { switcherPeers(config) },
             // Report the current advertiser rather than a startup snapshot: DHCP may not have completed
             // when the service began, and the operator needs to see a later failed/deferred advertisement.
             mdnsWarningProjection = {
