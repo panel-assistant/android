@@ -707,6 +707,16 @@ class Config private constructor(
         }
     }
 
+    internal val networkAdbReplacement: String?
+        get() = prefs.getString(NETWORK_ADB_REPLACEMENT_PREF, null)
+
+    internal fun recordNetworkAdbReplacement(value: String?): Boolean = synchronized(CONFIG_LOCK) {
+        networkAdbReplacement == value || durableCommit {
+            if (value == null) remove(NETWORK_ADB_REPLACEMENT_PREF)
+            else putString(NETWORK_ADB_REPLACEMENT_PREF, value)
+        }
+    }
+
     /** This app's root helper reopened ADB on port 5555 (a lease given back, or a recovery Panel Assistant asked
      *  for): ADB is open because of this app, so the Network ADB switch reads on and its OFF closes it. This is
      *  ownership, never the owner's setting, so no helper reply can overwrite a choice the owner made since.
@@ -1773,6 +1783,7 @@ class Config private constructor(
          *  migration never runs after one. */
         internal val adbOwnerChoiceEpoch = java.util.concurrent.atomic.AtomicLong()
         internal const val ADB_OPENED_BY_HELPER_PREF = "device_local_adb_opened_by_helper"
+        private const val NETWORK_ADB_REPLACEMENT_PREF = "device_local_network_adb_replacement"
         private const val NETWORK_ADB_EXPLICIT_OFF_PREF = "device_local_network_adb_explicit_off"
         /** The minted device identity. `device_local_` and unregistered: never exported, never restored. */
         internal const val DEVICE_UID_PREF = "device_local_device_uid_v1"

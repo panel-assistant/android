@@ -96,6 +96,10 @@ internal object BundledHelperInstaller {
         if (!GuardDbProcessAdmission.ordinaryMutationsAllowed()) {
             return because(Result.BLOCKED_ACTIVE, "guard_db_maintenance_active")
         }
+        val adb = AdbController(context, Config(context))
+        adb.settleReplacement(BuildConfig.HELPER_BUILD_ID) {
+            HelperClient.replacementProbe(it.successor, it.incumbent)
+        }
         val companionSupported = HelperClient.supportsCompanionData()
         val bundledBuildMatches = HelperClient.matchesBundledHelper()
         val guardSupported = companionSupported && bundledBuildMatches && GuardDbMaintenance.client.supported()
@@ -194,7 +198,8 @@ internal object BundledHelperInstaller {
                         probe = { HelperClient.replacementProbe(stagedBuildId, requireNotNull(incumbentBuildId)) },
                         pause = { Thread.sleep(SETTLEMENT_POLL_MS) },
                         polls = SETTLEMENT_POLLS,
-                        adb = AdbController(context, Config(context)),
+                        adb = adb,
+                        adbBuilds = AdbController.ReplacementBuilds(stagedBuildId, requireNotNull(incumbentBuildId)),
                     )
                 },
                 legacy = {
@@ -1497,17 +1502,27 @@ internal fun executeBundledHelperReplacement(
     pause: () -> Unit,
     polls: Int,
     adb: AdbController? = null,
+    adbBuilds: AdbController.ReplacementBuilds? = null,
 ): BundledHelperReplacementSettlement {
     require(polls > 0)
-    val adbBefore = adb?.beforeReplacement()
+    val prepared = adbBuilds?.let { requireNotNull(adb).beforeReplacement(it) }
+    if (prepared == AdbController.PreparedReplacement.BLOCKED) {
+        return BundledHelperReplacementSettlement.NOT_SUBMITTED
+    }
     when (val result = retire()) {
         GuardDbMaintenanceProtocol.AppRetireResult.Requested,
         GuardDbMaintenanceProtocol.AppRetireResult.Indeterminate -> Unit
-        GuardDbMaintenanceProtocol.AppRetireResult.NotSubmitted ->
+        GuardDbMaintenanceProtocol.AppRetireResult.NotSubmitted -> {
+            if (prepared == AdbController.PreparedReplacement.RECORDED) adb?.cancelReplacement(requireNotNull(adbBuilds))
             return BundledHelperReplacementSettlement.NOT_SUBMITTED
-        is GuardDbMaintenanceProtocol.AppRetireResult.Rejected -> return if (
-            result.code in setOf("ARMED", "HOLD") && result.token == "replacement"
-        ) BundledHelperReplacementSettlement.BLOCKED_ACTIVE else BundledHelperReplacementSettlement.NOT_SUBMITTED
+        }
+        is GuardDbMaintenanceProtocol.AppRetireResult.Rejected -> {
+            if (result.code in setOf("ARMED", "HOLD") && result.token == "replacement") {
+                return BundledHelperReplacementSettlement.BLOCKED_ACTIVE
+            }
+            if (prepared == AdbController.PreparedReplacement.RECORDED) adb?.cancelReplacement(requireNotNull(adbBuilds))
+            return BundledHelperReplacementSettlement.NOT_SUBMITTED
+        }
     }
     var consecutiveOld = 0
     repeat(polls) { attempt ->
@@ -1515,12 +1530,15 @@ internal fun executeBundledHelperReplacement(
             is HelperReplacementProbe.Settled -> when (observed.build) {
                 HelperReplacementBuild.NEW -> {
                     // An older incumbent can reopen port 5555 in its RETIRE before execing this build.
-                    if (adbBefore != null) adb.settleReplacement(adbBefore)
+                    if (adbBuilds != null) adb?.settleReplacement(adbBuilds)
                     return BundledHelperReplacementSettlement.INSTALLED
                 }
                 HelperReplacementBuild.OLD -> {
                     consecutiveOld++
-                    if (consecutiveOld == 2) return BundledHelperReplacementSettlement.OLD_SAFE
+                    if (consecutiveOld == 2) {
+                        if (adbBuilds != null) adb?.cancelReplacement(adbBuilds)
+                        return BundledHelperReplacementSettlement.OLD_SAFE
+                    }
                 }
             }
             HelperReplacementProbe.Hold -> consecutiveOld = 0

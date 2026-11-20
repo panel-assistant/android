@@ -7,9 +7,12 @@ import android.os.SystemClock
 import android.util.Log
 import android.webkit.WebView
 import io.panelassistant.android.Config
+import io.panelassistant.android.kernelBootIdentity
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.HelperAdbState
 import io.panelassistant.android.util.HelperClient
+import io.panelassistant.android.util.HelperReplacementBuild
+import io.panelassistant.android.util.HelperReplacementProbe
 import io.panelassistant.android.platform.RootRunOutcome
 import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.util.AccessDenialMemo
@@ -22,6 +25,7 @@ import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -94,30 +98,78 @@ class AdbController internal constructor(
         root.runOutputIsolatedBounded("cat $path", MAX_TCP_INVENTORY_BYTES.toLong(), 1_000L)
     })
 
-    internal data class BeforeReplacement(val closed: Boolean, val owned: Boolean)
+    internal data class ReplacementBuilds(val successor: String, val incumbent: String)
 
-    internal fun beforeReplacement(): BeforeReplacement = RemoteDebugSecurityTransitionGate.withLock {
-        BeforeReplacement(closed = replacementIncumbentListener() == false, owned = owned())
+    private fun replacementBootIdentity(): String? = kernelBootIdentity()
+        ?: root.runOutputIsolatedBounded("cat /proc/sys/kernel/random/boot_id", 64L, 1_000L)?.trim()
+            ?.takeIf { runCatching { UUID.fromString(it).toString() == it }.getOrDefault(false) }
+
+    private fun readReplacement(boot: String): Pair<ReplacementBuilds, String>? {
+        val fields = config.networkAdbReplacement?.split(' ') ?: return null
+        if (fields.size != 4 || fields[0] != boot || fields[3] !in setOf("closed", "owned")) return null
+        return ReplacementBuilds(successor = fields[1], incumbent = fields[2]) to fields[3]
     }
 
-    internal fun settleReplacement(before: BeforeReplacement) = RemoteDebugSecurityTransitionGate.withLock {
+    internal enum class PreparedReplacement { RECORDED, READY, BLOCKED }
+
+    internal fun beforeReplacement(builds: ReplacementBuilds): PreparedReplacement = RemoteDebugSecurityTransitionGate.withLock {
+        val boot = replacementBootIdentity()
+        if (boot != null && readReplacement(boot)?.first == builds) return@withLock PreparedReplacement.READY
+        val listener = replacementIncumbentListener()
+        val state = when {
+            listener == false -> "closed"
+            owned() -> "owned"
+            else -> return@withLock PreparedReplacement.READY
+        }
+        // RETIRE may outlive this process or time out locally. Keep the first observation until the
+        // exact native outcome is known, and never attribute a new boot's listener to its predecessor.
+        if (boot != null && config.recordNetworkAdbReplacement("$boot ${builds.successor} ${builds.incumbent} $state")) {
+            PreparedReplacement.RECORDED
+        } else PreparedReplacement.BLOCKED
+    }
+
+    internal fun cancelReplacement(builds: ReplacementBuilds) = RemoteDebugSecurityTransitionGate.withLock {
+        val boot = replacementBootIdentity() ?: return@withLock
+        if (readReplacement(boot)?.first == builds) config.recordNetworkAdbReplacement(null)
+    }
+
+    internal fun settleReplacement(
+        successor: String,
+        probe: (ReplacementBuilds) -> HelperReplacementProbe,
+    ) {
+        val boot = replacementBootIdentity() ?: return
+        val (builds, _) = readReplacement(boot) ?: return
+        if (builds.successor == successor && probe(builds) == HelperReplacementProbe.Settled(HelperReplacementBuild.NEW)) {
+            settleReplacement(builds)
+        }
+    }
+
+    internal fun settleReplacement(builds: ReplacementBuilds) = RemoteDebugSecurityTransitionGate.withLock {
+        val boot = replacementBootIdentity() ?: return@withLock
+        val (recorded, state) = readReplacement(boot) ?: return@withLock
+        if (recorded != builds) return@withLock
         val ownerOff = config.networkAdbExplicitOff
         // An initially app-owned listener may have been closed by OFF after this snapshot.
-        if ((!before.closed && !(before.owned && ownerOff)) || config.networkAdbEnabled && !ownerOff ||
-            listenerState() != true
-        ) return@withLock
-        if (!ownerOff && !config.hardenedSecurityEnabled) adbOpenedByHelper(config, true)
+        val listener = listenerState()
+        if ((state == "owned" && !ownerOff) || config.networkAdbEnabled && !ownerOff || listener == false) {
+            config.recordNetworkAdbReplacement(null)
+            return@withLock
+        }
+        if (listener != true) return@withLock
+        val recordedOutcome = if (!ownerOff && !config.hardenedSecurityEnabled) config.setAdbOpenedByHelper(true)
         else RemoteDebugSecurityTransitionGate.mutate {
             // The old runtime's ManagedNetworkAdb state may still refer to the retired helper.
             // The normal durable OFF marker keeps an interrupted teardown eligible for recovery.
             if (disableMarker.arm()) {
                 if (completeDisableTransition()) resealHardenedAuthorityIfExact()
                 else Log.w("ha-paneld/adb", "Network ADB disable remains unsettled after helper replacement")
+                true
             } else {
-                adbOpenedByHelper(config, true)
                 Log.w("ha-paneld/adb", "Could not persist Network ADB disable after helper replacement")
+                false
             }
         }
+        if (recordedOutcome) config.recordNetworkAdbReplacement(null)
     }
 
     fun isActive(): Boolean = activeState() == true

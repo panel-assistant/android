@@ -138,6 +138,8 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
         runCurrent()
     }
 
+    protected val adbReplacementBuilds = AdbController.ReplacementBuilds("a".repeat(64), "b".repeat(64))
+
     protected suspend fun TestScope.fire(
         trigger: Trigger, rig: Rig, helper: AdbLeftAsThePanelHasItTest.Helper, runtime: LocalAdbRuntime,
     ) {
@@ -191,6 +193,7 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
                         pause = { error("both build and listener settled") },
                         polls = 1,
                         adb = adb,
+                        adbBuilds = adbReplacementBuilds,
                     ),
                 )
                 runtime.session("replaced-helper", true)
@@ -715,6 +718,45 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
     @Test fun replacementLeavesAnAlreadyOpenFirmwareListenerAlone() =
         ownerOffDuringLegacyRetirement(afterRetire = true, firmwareOpen = true)
 
+    @Test fun ownerOffSurvivesADelayedSuccessorAndAnInterruptedInstaller() {
+        for (interrupted in listOf(false, true)) panel(firmwareOpen = false, session = false, settlesInstantly = true) { rig, helper, _ ->
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
+            val replacement = runCatching {
+                executeBundledHelperReplacement(
+                    retire = { GuardDbMaintenanceProtocol.AppRetireResult.Requested },
+                    probe = { if (interrupted) error("installer stopped after RETIRE") else HelperReplacementProbe.Hold },
+                    pause = { error("single poll") },
+                    polls = 1,
+                    adb = rig.adb,
+                    adbBuilds = adbReplacementBuilds,
+                )
+            }
+            if (interrupted) assertEquals("installer stopped after RETIRE", replacement.exceptionOrNull()?.message)
+            else assertEquals(BundledHelperReplacementSettlement.HOLD, replacement.getOrThrow())
+
+            helper.replace(reopenUnmanaged = true)
+            var clock = 0L
+            val restarted = AdbController(
+                Config(rig.config.prefs), NetworkAdbDisableTransitionMarker(rig.tmp.resolve("network-adb-disable.v1")),
+                lastRoot, daemon = object : Daemon by FakeDaemon() {
+                    override fun adbState() = HelperAdbState(helper.listening, helper.listening)
+                },
+                directPropertyRead = { null }, directListenerRead = { null },
+                monotonicMs = { clock }, waitMs = { clock += it; true },
+            )
+            restarted.settleReplacement("c".repeat(64)) { error("a different build must not consume the record") }
+            restarted.settleReplacement(adbReplacementBuilds.successor) { HelperReplacementProbe.Hold }
+            assertTrue("an unproven successor cannot authorize OFF", helper.listening)
+            restarted.settleReplacement(adbReplacementBuilds.successor) { builds ->
+                assertEquals(adbReplacementBuilds, builds)
+                HelperReplacementProbe.Settled(HelperReplacementBuild.NEW)
+            }
+            assertFalse("the owner's OFF survives the accepted replacement", helper.listening)
+            assertFalse(restarted.isPersisted())
+            restarted.settleReplacement(adbReplacementBuilds.successor) { error("settled evidence is consumed") }
+        }
+    }
+
     private fun ownerOffDuringLegacyRetirement(afterRetire: Boolean, firmwareOpen: Boolean = false) {
         val initialOwnership = if (firmwareOpen) listOf(false) else listOf(false, true)
         for (startsOwned in initialOwnership) panel(
@@ -739,6 +781,7 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
                     pause = { error("both build and listener settled") },
                     polls = 1,
                     adb = rig.adb,
+                    adbBuilds = adbReplacementBuilds,
                 ),
             )
             assertEquals("the listener honors OFF without closing firmware ADB, starting owned=$startsOwned",
