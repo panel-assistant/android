@@ -14,6 +14,11 @@
 #define GUARD_REPLACEMENT_EXIT 75
 #define GUARD_REPLACEMENT_LEASE_FD 3
 
+enum guard_worker_retirement {
+    GUARD_WORKER_RETIRE_LEGACY = 1,
+    GUARD_WORKER_RETIRE_PRESERVING_ADB,
+};
+
 enum guard_replacement_parent_result {
     GUARD_REPLACEMENT_HOLD = -1,
     GUARD_REPLACEMENT_NONE = 0,

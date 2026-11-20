@@ -1469,6 +1469,11 @@ void adb_recovery_owner_worker(void) {
     if (owner_channel >= 0) close(owner_channel);
     server = owner_channel = -1;
 }
+int adb_recovery_worker_replacement_blocked(void) {
+    /* The supervisor rechecks its local recovery state under the actuator before exec. */
+    return worker_channel < 0 || atomic_load(&lease->actuator) ||
+        atomic_load(&lease->armed) || atomic_load(&lease->recovering);
+}
 static int recover_with_actuator(void) {
     int result = set_network(1);
     if (!result) {
@@ -1478,24 +1483,52 @@ static int recover_with_actuator(void) {
     }
     return result;
 }
-int adb_recovery_owner_reset_worker(int worker_lost) {
-    if (!owner_actuator()) return -1;
-    int result = 0;
-    if (atomic_load(&lease->armed) || atomic_load(&lease->recovering) ||
-        (worker_lost && atomic_load(&lease->ever_armed))) {
-        note_recovery_cause(2);
-        recovery_pending = 1;
-        result = recover_with_actuator();
+int adb_recovery_owner_reset_worker(int worker_lost, int preserve_lease) {
+    if (!preserve_lease) {
+        if (!owner_actuator()) return -1;
+        int result = 0;
+        if (atomic_load(&lease->armed) || atomic_load(&lease->recovering) ||
+            (worker_lost && atomic_load(&lease->ever_armed))) {
+            note_recovery_cause(2);
+            recovery_pending = 1;
+            result = recover_with_actuator();
+        }
+        atomic_store(&lease->actuator, 0);
+        if (result) return -1;
     }
-    atomic_store(&lease->actuator, 0);
-    if (result) return -1;
     if (owner_channel >= 0) close(owner_channel);
     if (worker_channel >= 0) close(worker_channel);
     owner_channel = worker_channel = -1;
     owner_draining = 0;
     return owner_channel_open();
 }
-int adb_recovery_owner_drain(int recover_without_lease) {
+static int owner_work_pending(void) {
+    for (int i = 0; i < MAX_EXECUTORS; i++) {
+        if (workers[i] > 0 || atomic_load(&lease->groups[i]) > 1) return 1;
+    }
+    for (int i = 0; i < REAP_LIMIT; i++) if (pending_reaps[i]) return 1;
+    return 0;
+}
+static int owner_drain_preserving(void) {
+    if (managed || recovery_pending || owner_work_pending() || !owner_actuator()) return -1;
+    int result = -1;
+    if (!atomic_load(&lease->armed) && !atomic_load(&lease->recovering)) {
+        if (guardian > 0 && kill(guardian, SIGKILL) == 0) {
+            /* The guardian is idle and the actuator is ours. Its intentional shutdown
+             * must never become unexpected-loss recovery, even when reaping is delayed. */
+            pid_t retiring = guardian;
+            guardian = -1;
+            result = bounded_reap(retiring, NULL) == 0 ? 0 : -1;
+        } else if (guardian < 0) {
+            result = 0;
+        }
+        owner_draining = result == 0;
+    }
+    atomic_store(&lease->actuator, 0);
+    return result;
+}
+int adb_recovery_owner_drain(enum adb_recovery_drain mode) {
+    if (mode == ADB_RECOVERY_DRAIN_PRESERVING_REPLACEMENT) return owner_drain_preserving();
     owner_draining = 1;
     /* The guardian clears armed before it reopens ADB. Own the actuator across the
      * decision and the guardian's retirement, or expiry can still be in flight. */
@@ -1505,7 +1538,7 @@ int adb_recovery_owner_drain(int recover_without_lease) {
         usleep(20000);
     }
     int failed = 0;
-    if (recover_without_lease || atomic_load(&lease->armed) || atomic_load(&lease->recovering)) {
+    if (mode == ADB_RECOVERY_DRAIN_UNINSTALL || atomic_load(&lease->armed) || atomic_load(&lease->recovering)) {
         note_recovery_cause(2);
         recovery_pending = 1;
         failed = recover_with_actuator();
@@ -1554,7 +1587,7 @@ int adb_recovery_main(void) {
         adb_recovery_owner_poll(100);
         if (helper_app_data_absent() && now_ms() >= retirement_after_ms) {
             retirement_after_ms = now_ms() + 1000;
-            if (!adb_recovery_owner_drain(1) && !retire_files()) return 0;
+            if (!adb_recovery_owner_drain(ADB_RECOVERY_DRAIN_UNINSTALL) && !retire_files()) return 0;
         }
     }
 }

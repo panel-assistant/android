@@ -156,8 +156,8 @@ internal object GuardDbMaintenanceProtocol {
     enum class AppRetireCapability { SAFE, LEGACY, UNKNOWN }
 
     fun parseAppRetireCapability(raw: String?): AppRetireCapability = when (raw) {
-        "OK GUARDRETIRE 1 APP_SAFE" -> AppRetireCapability.SAFE
-        "ERR ARGS retire" -> AppRetireCapability.LEGACY
+        "OK GUARDRETIRE 2 APP_PRESERVE" -> AppRetireCapability.SAFE
+        "ERR ARGS retire", "OK GUARDRETIRE 1 APP_SAFE" -> AppRetireCapability.LEGACY
         else -> AppRetireCapability.UNKNOWN
     }
 
@@ -288,10 +288,10 @@ internal object GuardDbMaintenanceProtocol {
         return "GUARDCANCEL $session $expectedGeneration"
     }
 
-    fun retireAppSafely(nonce: String, stagedSha256: String, stagedBuildId: String): String {
+    fun retireAppPreservingAdb(nonce: String, stagedSha256: String, stagedBuildId: String): String {
         require(validSha256(nonce) && validSha256(stagedSha256) && validSha256(stagedBuildId))
         // Older helpers must reject this before their replacement recovery can reopen ADB.
-        return "GUARDRETIRE APP_SAFE $nonce $stagedSha256 $stagedBuildId"
+        return "GUARDRETIRE APP_PRESERVE $nonce $stagedSha256 $stagedBuildId"
     }
 
     fun retireTerminal(session: String, expectedGeneration: Long, evidenceSha256: String): String {
@@ -334,8 +334,10 @@ internal object GuardDbMaintenanceProtocol {
             "OK GUARDRETIRE 1 REQUESTED" -> AppRetireResult.Requested
             "ERR ARGS retire" -> AppRetireResult.Rejected("ARGS", "retire")
             "ERR ARMED replacement" -> AppRetireResult.Rejected("ARMED", "replacement")
+            "ERR BUSY replacement" -> AppRetireResult.Rejected("BUSY", "replacement")
             "ERR HOLD replacement" -> AppRetireResult.Rejected("HOLD", "replacement")
-            "ERR INDETERMINATE replacement" -> AppRetireResult.Indeterminate
+            "ERR HOLD startup" -> AppRetireResult.Rejected("HOLD", "startup")
+            "ERR HOLD topology" -> AppRetireResult.Rejected("HOLD", "topology")
             else -> AppRetireResult.Indeterminate
         }
     }

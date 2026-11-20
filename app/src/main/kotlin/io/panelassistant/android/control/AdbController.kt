@@ -102,7 +102,11 @@ class AdbController internal constructor(
     })
 
     internal data class ReplacementBuilds(val successor: String, val incumbent: String)
-    private enum class RetirementEvidence(val token: String) { REQUESTED("requested"), INSTALLED("installed") }
+    private enum class RetirementEvidence(val token: String) {
+        REQUESTED("requested"),
+        HOLD_RESPONSE("hold"),
+        INSTALLED("installed"),
+    }
 
     private data class ReplacementObservation(
         val builds: ReplacementBuilds,
@@ -111,6 +115,8 @@ class AdbController internal constructor(
         val boot: String,
         val attempt: String?,
     ) {
+        fun canSettleOld(): Boolean = evidence == RetirementEvidence.REQUESTED || evidence == RetirementEvidence.HOLD_RESPONSE
+
         fun encode(): String {
             val baseline = "$boot ${builds.successor} ${builds.incumbent} $listener"
             return if (attempt == null) baseline + (evidence?.let { " ${it.token}" } ?: "")
@@ -128,12 +134,14 @@ class AdbController internal constructor(
     private fun readReplacement(boot: String? = null): ReplacementObservation? {
         val fields = config.networkAdbReplacement?.split(' ') ?: return null
         if (fields.size !in 4..6 || (boot != null && fields[0] != boot) ||
-            fields[3] !in setOf("closed", "owned", "external")
+            fields[3] !in setOf("closed", "owned", "external", "preserved")
         ) return null
         val attempt = fields.getOrNull(5)?.also { if (!validUuid(it)) return null }
+        if (fields[3] == "preserved" && attempt == null) return null
         val evidence = fields.getOrNull(4)?.takeUnless { it == "pending" && attempt != null }?.let { token ->
             RetirementEvidence.entries.firstOrNull { it.token == token } ?: return null
         }
+        if (evidence == RetirementEvidence.HOLD_RESPONSE && fields[3] != "preserved") return null
         return ReplacementObservation(ReplacementBuilds(fields[1], fields[2]), fields[3], evidence, fields[0], attempt)
     }
 
@@ -144,16 +152,24 @@ class AdbController internal constructor(
 
     internal fun replacementOwnershipPending(): Boolean {
         val observation = readReplacement() ?: return false
-        return observation.listener != "external" && replacementBootIdentity() == observation.boot
+        return (observation.listener == "closed" || observation.listener == "owned") &&
+            replacementBootIdentity() == observation.boot
     }
 
-    internal fun beforeReplacement(builds: ReplacementBuilds): String? = RemoteDebugSecurityTransitionGate.withLock {
+    internal fun beforeReplacement(
+        builds: ReplacementBuilds,
+        preservesAdb: Boolean = false,
+    ): String? = RemoteDebugSecurityTransitionGate.withLock {
         val boot = replacementBootIdentity() ?: return@withLock null
         if (readReplacement(boot) != null) return@withLock null
-        val state = if (owned()) "owned" else when (replacementListener()) {
-            false -> "closed"
-            true -> "external"
-            null -> return@withLock null
+        val state = when {
+            preservesAdb -> "preserved"
+            owned() -> "owned"
+            else -> when (replacementListener()) {
+                false -> "closed"
+                true -> "external"
+                null -> return@withLock null
+            }
         }
         // RETIRE may outlive this process or time out locally. Keep the first observation until the
         // exact native outcome is known, and never attribute a new boot's listener to its predecessor.
@@ -165,15 +181,27 @@ class AdbController internal constructor(
     internal fun cancelReplacement(builds: ReplacementBuilds, attempt: String): Boolean = RemoteDebugSecurityTransitionGate.withLock {
         val boot = replacementBootIdentity() ?: return@withLock false
         val observation = readReplacement(boot) ?: return@withLock true
-        observation.builds != builds || observation.attempt != attempt || config.recordNetworkAdbReplacement(null)
+        observation.builds != builds || observation.attempt != attempt || observation.evidence != null ||
+            config.recordNetworkAdbReplacement(null)
     }
 
-    internal fun recordRetirementAcknowledgment(builds: ReplacementBuilds, attempt: String) = RemoteDebugSecurityTransitionGate.withLock {
+    internal fun recordRetirementAcknowledgment(builds: ReplacementBuilds, attempt: String) =
+        recordRetirementEvidence(builds, attempt, RetirementEvidence.REQUESTED)
+
+    internal fun recordRetirementHold(builds: ReplacementBuilds, attempt: String) =
+        recordRetirementEvidence(builds, attempt, RetirementEvidence.HOLD_RESPONSE)
+
+    private fun recordRetirementEvidence(
+        builds: ReplacementBuilds,
+        attempt: String,
+        evidence: RetirementEvidence,
+    ) = RemoteDebugSecurityTransitionGate.withLock {
         val boot = replacementBootIdentity() ?: return@withLock
         val observation = readReplacement(boot) ?: return@withLock
         if (observation.builds != builds || observation.attempt != attempt || observation.evidence != null) return@withLock
-        if (!config.recordNetworkAdbReplacement(observation.copy(evidence = RetirementEvidence.REQUESTED).encode())) {
-            Log.w("ha-paneld/adb", "Could not persist helper retirement acknowledgment")
+        if (evidence == RetirementEvidence.HOLD_RESPONSE && observation.listener != "preserved") return@withLock
+        if (!config.recordNetworkAdbReplacement(observation.copy(evidence = evidence).encode())) {
+            Log.w("ha-paneld/adb", "Could not persist helper retirement response")
         }
     }
 
@@ -192,7 +220,7 @@ class AdbController internal constructor(
         var observed = probe(builds)
         if (observed == HelperReplacementProbe.Settled(HelperReplacementBuild.OLD)) {
             // Match the installer's consecutive OLD observations before acting on a rollback.
-            if (observation.evidence != RetirementEvidence.REQUESTED || !waitMs(HELPER_REPLACEMENT_SETTLEMENT_POLL_MS)) return
+            if (!observation.canSettleOld() || !waitMs(HELPER_REPLACEMENT_SETTLEMENT_POLL_MS)) return
             observed = probe(builds)
         }
         if (observed !is HelperReplacementProbe.Settled) return
@@ -218,6 +246,12 @@ class AdbController internal constructor(
     private fun settleRecordedReplacement(observation: ReplacementObservation, incumbentSettled: Boolean): Boolean {
         val (_, state, evidence) = observation
         if (incumbentSettled && evidence == RetirementEvidence.INSTALLED) return false
+        if (state == "preserved") {
+            // The safe handoff cannot actuate ADB. A lost reply with exact OLD could still be
+            // awaiting delivery. A received HOLD can settle once OLD proves both journals absent.
+            return (!incumbentSettled || observation.canSettleOld()) &&
+                config.recordNetworkAdbReplacement(null)
+        }
         if (state == "external") return config.recordNetworkAdbReplacement(null)
         if (incumbentSettled && evidence == null) {
             // A released incumbent can roll back after a lost reply. Its settled status is also

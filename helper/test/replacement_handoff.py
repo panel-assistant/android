@@ -23,11 +23,11 @@ def replace_once(text, old, new):
         raise AssertionError('historical incumbent fixture seam changed: ' + old)
     return text.replace(old, new, 1)
 
-def request(root, command, timeout=3):
+def request(root, command, timeout=3, recovery=False):
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
             client.settimeout(timeout)
-            client.connect('\0' + (root/'socket').read_text())
+            client.connect('\0' + (root/'socket').read_text() + ('-adb' if recovery else ''))
             client.sendall((command + '\n').encode())
             reply = b''
             while not reply.endswith(b'\n'):
@@ -57,13 +57,16 @@ if sys.argv[1] == '--request':
     sys.exit(0)
 
 GRANT_FAILURES = ('grant-armed', 'grant-released')
+EXPIRING = ('expiring', 'safe-expiring')
 ADB_CHOICES = ('closed', 'open', 'armed', 'released', 'abort-armed', 'abort-released',
-               *GRANT_FAILURES, 'grant-unreadable', 'bare-exit', 'expiring')
+               *GRANT_FAILURES, 'grant-unreadable', 'bare-exit', 'safe-armed', 'safe-late-arm', 'safe-delayed-reap',
+               *EXPIRING)
 if sys.argv[1:] == ['--adb-choices']:
-    runs = [subprocess.Popen([sys.executable, __file__, '--adb-choice', choice]) for choice in ADB_CHOICES[:-1]]
+    runs = [subprocess.Popen([sys.executable, __file__, '--adb-choice', choice])
+            for choice in ADB_CHOICES if choice not in EXPIRING]
     ordinary = [run.wait() for run in runs]
-    expiry = subprocess.call([sys.executable, __file__, '--adb-choice', 'expiring'])
-    sys.exit(1 if any(ordinary) or expiry else 0)
+    expiry = [subprocess.call([sys.executable, __file__, '--adb-choice', choice]) for choice in EXPIRING]
+    sys.exit(1 if any(ordinary + expiry) else 0)
 
 if sys.argv[1] == '--adb-choice':
     if sys.argv[2] not in ADB_CHOICES:
@@ -91,6 +94,7 @@ cd "${0%/*}" || exit 1
 printf '%s' "$2" > "$1" || exit 1
 case "$1" in
     ctl.restart)
+        printf '%s\n' restart >> restart-attempts
         if [ -e pause-restart ]; then
             : > restart-entered
             while [ ! -e release-restart ]; do sleep 0.01; done
@@ -106,7 +110,8 @@ esac
 """)
     setprop.chmod(0o700)
     (root/'tcp6').touch()
-    subprocess.run([str(setprop), 'ctl.stop' if adb_choice == 'closed' else 'ctl.restart', 'adbd'], check=True)
+    initial_action = 'ctl.stop' if adb_choice in ('closed', 'safe-late-arm') else 'ctl.restart'
+    subprocess.run([str(setprop), initial_action, 'adbd'], check=True)
 
 for role, source, build in [('old', incumbent, 'b'*64), ('new', candidate, 'a'*64)]:
     helper = root/role
@@ -204,6 +209,45 @@ int __wrap_accept(int sockfd, struct sockaddr *addr, socklen_t *addrlen) {
 }
 ''')
         sources.append(fault)
+    late_arm = role == 'old' and adb_choice == 'safe-late-arm'
+    if late_arm:
+        fault = root/'late_arm.c'
+        fault.write_text(r'''#include "guard_maintenance.h"
+#include <unistd.h>
+_Noreturn void __real__exit(int status);
+_Noreturn void __wrap__exit(int status) {
+    if (status == GUARD_REPLACEMENT_EXIT && !unlink(PROPS_FIXTURE_DIR "/pause-retire")) {
+        while (access(PROPS_FIXTURE_DIR "/release-retire", F_OK)) usleep(10000);
+    }
+    __real__exit(status);
+}
+''')
+        sources.append(fault)
+    delayed_reap = role == 'old' and adb_choice == 'safe-delayed-reap'
+    if delayed_reap:
+        fault = root/'delayed_reap.c'
+        fault.write_text(r'''#include <fcntl.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+static pid_t delayed;
+int __real_kill(pid_t pid, int signal);
+pid_t __real_waitpid(pid_t pid, int *status, int options);
+int __wrap_kill(pid_t pid, int signal) {
+    if (signal == SIGKILL && !unlink(PROPS_FIXTURE_DIR "/delay-reap")) delayed = pid;
+    return __real_kill(pid, signal);
+}
+pid_t __wrap_waitpid(pid_t pid, int *status, int options) {
+    if (pid == delayed && access(PROPS_FIXTURE_DIR "/allow-reap", F_OK)) return 0;
+    pid_t done = __real_waitpid(pid, status, options);
+    if (pid == delayed && done == pid) {
+        int marker = open(PROPS_FIXTURE_DIR "/guardian-reaped", O_WRONLY | O_CREAT, 0600);
+        if (marker >= 0) close(marker);
+    }
+    return done;
+}
+''')
+        sources.append(fault)
     command = ['cc', '-O1', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-format-truncation',
                '-DHAPANELD_BUILD_ID="'+build+'"',
                '-DSOCK_NAME="'+socket_name+'"', '-DAPP_DATA="'+str(root/'app')+'"',
@@ -215,8 +259,12 @@ int __wrap_accept(int sockfd, struct sockaddr *addr, socklen_t *addrlen) {
         command.insert(1, '-Wl,--wrap=guard_maintenance_replacement_parent_grant')
     if bare_exit:
         command.insert(1, '-Wl,--wrap=accept')
+    if late_arm:
+        command.insert(1, '-Wl,--wrap=_exit')
+    if delayed_reap:
+        command[1:1] = ['-Wl,--wrap=kill', '-Wl,--wrap=waitpid']
     if adb_choice:
-        if adb_choice == 'expiring':
+        if adb_choice in EXPIRING:
             command.insert(1, '-DADB_RECOVERY_LEASE_MS=600')
         for name, path in {
             'ADB_RECOVERY_DIRECTORY': root/'recovery',
@@ -249,17 +297,18 @@ if adb_choice:
         missing_journal = adb_choice == 'grant-unreadable'
         grant_failure = adb_choice in GRANT_FAILURES
         bare_exit = adb_choice == 'bare-exit'
-        if adb_choice not in ('closed', 'open'):
-            nonce = 'c'*64
+        nonce = 'c'*64
+        if adb_choice not in ('closed', 'open', 'safe-late-arm'):
             reply = request(root, 'ARM ' + nonce)
             if reply != 'OK' or (root/'tcp').read_text():
                 raise RuntimeError(f'live ARM did not close the listener: {reply}')
-            if adb_choice in ('released', 'abort-released', 'grant-released', 'grant-unreadable', 'bare-exit'):
+            if adb_choice in ('released', 'abort-released', 'grant-released', 'grant-unreadable',
+                              'bare-exit', 'safe-delayed-reap'):
                 if request(root, 'RECOVER ' + nonce) != 'OK' or not (root/'tcp').read_text():
                     raise RuntimeError('live RECOVER did not reopen the listener')
                 # The app's Network ADB OFF uses init to clear the port after give-back.
                 subprocess.run([str(setprop), 'ctl.stop', 'adbd'], check=True)
-            if adb_choice == 'expiring':
+            if adb_choice in EXPIRING:
                 (root/'pause-restart').touch()
                 # Only the independent guardian can now observe expiry and begin reopening.
                 os.kill(process.pid, signal.SIGSTOP)
@@ -286,7 +335,7 @@ if adb_choice:
             status_before = request(root, 'GUARDSTATUS')
             caps_before = request(root, 'GUARDCAPS')
             reply = request(root, 'GUARDRETIRE APP_CAPS')
-            if reply != 'OK GUARDRETIRE 1 APP_SAFE':
+            if reply != 'OK GUARDRETIRE 2 APP_PRESERVE':
                 raise RuntimeError(f'incumbent did not advertise safe retirement: {reply}')
             if (request(root, 'BUILDID') != 'BUILDID ' + 'b'*64 or
                     request(root, 'GUARDSTATUS') != status_before or
@@ -305,11 +354,12 @@ if adb_choice:
             status_before = request(root, 'GUARDSTATUS')
             stage_before = stage.stat()
             for malformed in (
-                f"APP_SAFE {'d'*63} {sha} {'a'*64}",
-                f"APP_SAFE {'d'*64} invalid {'a'*64}",
-                f"APP_SAFE {'d'*64} {sha} {'A'*64}",
-                f"APP_SAFE {'d'*64} {sha}",
-                f"APP_SAFE {'d'*64} {sha} {'a'*64} extra",
+                f"APP_PRESERVE {'d'*63} {sha} {'a'*64}",
+                f"APP_PRESERVE {'d'*64} invalid {'a'*64}",
+                f"APP_PRESERVE {'d'*64} {sha} {'A'*64}",
+                f"APP_PRESERVE {'d'*64} {sha}",
+                f"APP_PRESERVE {'d'*64} {sha} {'a'*64} extra",
+                f"APP_SAFE {'d'*64} {sha} {'a'*64}",
                 "APP_CAPS extra",
                 f"APP_CAPS {'d'*64} {sha} {'a'*64}",
             ):
@@ -320,10 +370,73 @@ if adb_choice:
                     journal.with_name('.replacement.v1.tmp').exists() or
                     stage.stat() != stage_before or (root/'tcp').read_text()):
                 raise RuntimeError('malformed retirement changed incumbent or staged state')
-        intent = 'APP_SAFE' if adb_choice in ('closed', 'open', 'abort-released') else 'APP'
+        intent = ('APP_PRESERVE' if adb_choice.startswith('safe-') or
+                  adb_choice in ('closed', 'open', 'abort-released') else 'APP')
+        if adb_choice == 'safe-late-arm':
+            (root/'pause-retire').touch()
+        if adb_choice == 'safe-delayed-reap':
+            (root/'delay-reap').touch()
+        restarts = root/'restart-attempts'
+        before_retire = restarts.read_bytes() if restarts.exists() else b''
         reply = request(root, f"GUARDRETIRE {intent} {'d'*64} {sha} {'a'*64}")
+        if adb_choice in ('safe-armed', 'safe-expiring'):
+            if reply != 'ERR BUSY replacement':
+                raise RuntimeError(f'active ADB recovery did not defer before publication: {reply}')
+            if (journal.exists() or journal.with_name('.replacement.v1.tmp').exists() or
+                    request(root, 'BUILDID') != 'BUILDID ' + 'b'*64 or (root/'tcp').read_text()):
+                raise RuntimeError('deferred replacement changed the incumbent or ADB listener')
+            if adb_choice == 'safe-expiring':
+                (root/'release-restart').touch()
+                deadline = time.monotonic() + 3
+                while not (root/'tcp').read_text() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+            else:
+                if request(root, 'BEAT ' + nonce) != 'OK' or (root/'tcp').read_text():
+                    raise RuntimeError('deferred replacement disrupted the live lease')
+                if request(root, 'RECOVER ' + nonce) != 'OK':
+                    raise RuntimeError('ordinary lease release stopped working after deferral')
+            if not (root/'tcp').read_text() or request(root, 'BUILDID') != 'BUILDID ' + 'b'*64:
+                raise RuntimeError('ordinary recovery failed while the incumbent remained live')
+            before_retire = restarts.read_bytes()
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                reply = request(root, f"GUARDRETIRE {intent} {'f'*64} {sha} {'a'*64}")
+                if reply != 'ERR BUSY replacement':
+                    break
+                time.sleep(0.02)
         if reply != 'OK GUARDRETIRE 1 REQUESTED':
             raise RuntimeError(f'live replacement refused: {reply}')
+        if adb_choice == 'safe-late-arm':
+            if request(root, 'ARM ' + nonce, recovery=True) != 'OK' or (root/'tcp').read_text():
+                raise RuntimeError('failed to arm via the incumbent between ACK and worker exit')
+            (root/'release-retire').touch()
+            deadline = time.monotonic() + 5
+            while journal.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            wait_build(root, 'b'*64)
+            if (journal.exists() or (root/'tcp').read_text() or
+                    request(root, 'BEAT ' + nonce) != 'OK'):
+                raise RuntimeError('rollback disrupted the lease armed after publication')
+            print('PASS: APP_PRESERVE rolls back a late ARM with the same live lease and closed ADB')
+            sys.exit(0)
+        if adb_choice == 'safe-delayed-reap':
+            deadline = time.monotonic() + 5
+            while journal.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            wait_build(root, 'b'*64)
+            if journal.exists() or (root/'delay-reap').exists():
+                raise RuntimeError('intentional guardian drain did not reach delayed OLD rollback')
+            (root/'allow-reap').touch()
+            while not (root/'guardian-reaped').exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            if (not (root/'guardian-reaped').exists() or
+                    request(root, 'STATUS', recovery=True) != 'READY 1 ' + 'b'*64 + ' 0 1 0' or
+                    (root/'tcp').read_text() or restarts.read_bytes() != before_retire):
+                raise RuntimeError('delayed reap was mistaken for unexpected guardian loss')
+            if request(root, 'ARM ' + 'e'*64) != 'OK':
+                raise RuntimeError('incumbent did not resume lease service after delayed reap')
+            print('PASS: APP_PRESERVE preserves closed ADB after delayed guardian reap and OLD rollback')
+            sys.exit(0)
         if adb_choice == 'expiring':
             # A premature replacement reaches the socket while the actual reopen is still blocked.
             deadline = time.monotonic() + 0.4
@@ -348,13 +461,15 @@ if adb_choice:
         rejected = abort or grant_failure or missing_journal
         wait_build(root, ('b' if rejected else 'a')*64)
         opened = '15B3' in (root/'tcp').read_text()
-        expected_open = adb_choice in ('armed', 'open', 'expiring', 'abort-armed', 'grant-armed')
+        expected_open = adb_choice in ('armed', 'open', *EXPIRING, 'abort-armed', 'grant-armed', 'safe-armed')
         if opened != expected_open:
             print(f'FAIL: replacement must preserve ADB choice for {adb_choice}')
             sys.exit(1)
         if adb_choice == 'open' and (root/'network-adb-recovery.fence').exists():
             print('FAIL: replacement must leave firmware-open ADB without a recovery fence')
             sys.exit(1)
+        if intent == 'APP_PRESERVE' and (restarts.read_bytes() if restarts.exists() else b'') != before_retire:
+            raise RuntimeError('ADB restarted during APP_PRESERVE handoff')
         if rejected and request(root, 'ARM ' + 'e'*64) != 'OK':
             raise RuntimeError('incumbent did not resume lease service after the abort')
         if grant_failure:

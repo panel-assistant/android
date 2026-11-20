@@ -87,9 +87,11 @@ class BundledHelperReplacementCallerTest {
     }
 
     @Test fun `legacy refusal and unconfirmed capability keep the helper serving without staging`() {
-        val legacy = Calls(capability = "ERR ARGS retire")
-        assertEquals(BundledHelperInstaller.Result.DEFERRED_LEGACY, legacy.install())
-        assertEquals(listOf("capability"), legacy.actions)
+        for (reply in listOf("ERR ARGS retire", "OK GUARDRETIRE 1 APP_SAFE")) {
+            val legacy = Calls(capability = reply)
+            assertEquals(BundledHelperInstaller.Result.DEFERRED_LEGACY, legacy.install())
+            assertEquals(listOf("capability"), legacy.actions)
+        }
 
         for (reply in listOf(null, "ERR HOLD replacement", "OK GUARDRETIRE 2 APP_SAFE")) {
             val unknown = Calls(capability = reply)
@@ -102,7 +104,7 @@ class BundledHelperReplacementCallerTest {
         val stageOk: Boolean = true,
         val settlement: BundledHelperReplacementSettlement = BundledHelperReplacementSettlement.INSTALLED,
         val cleanupOk: Boolean = true,
-        val capability: String? = "OK GUARDRETIRE 1 APP_SAFE",
+        val capability: String? = "OK GUARDRETIRE 2 APP_PRESERVE",
     ) {
         val actions = mutableListOf<String>()
         fun install(

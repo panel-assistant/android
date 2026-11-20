@@ -7,8 +7,14 @@ void cmd_adb_recovery(conn_ctx *ctx, const char *args);
 int adb_recovery_owner_init(void);
 void adb_recovery_owner_poll(int timeout_ms);
 void adb_recovery_owner_worker(void);
-int adb_recovery_owner_reset_worker(int worker_lost);
-int adb_recovery_owner_drain(int recover_without_lease);
+int adb_recovery_worker_replacement_blocked(void);
+int adb_recovery_owner_reset_worker(int worker_lost, int preserve_lease);
+enum adb_recovery_drain {
+    ADB_RECOVERY_DRAIN_LEGACY_REPLACEMENT,
+    ADB_RECOVERY_DRAIN_UNINSTALL,
+    ADB_RECOVERY_DRAIN_PRESERVING_REPLACEMENT,
+};
+int adb_recovery_owner_drain(enum adb_recovery_drain mode);
 int adb_recovery_bootstrap(void);
 int adb_recovery_legacy_main(const char *name);
 #endif

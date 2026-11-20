@@ -1,6 +1,12 @@
 package io.panelassistant.android.control
 
+import io.panelassistant.android.Config
+import io.panelassistant.android.fakePreferences
+import io.panelassistant.android.platform.Daemon
+import io.panelassistant.android.platform.HelperAdbState
 import io.panelassistant.android.testsupport.scratchDirectory
+import io.panelassistant.android.util.HelperReplacementBuild
+import io.panelassistant.android.util.HelperReplacementProbe
 
 import java.nio.file.Files
 import org.junit.Assert.assertFalse
@@ -79,6 +85,87 @@ class AdbControllerPolicyTest {
         assertEquals("off", networkAdbDiagnostic(persisted = false, active = false, managed = false, hardened = true))
         assertEquals("on in Android settings; ADB is stopped (Keep ADB off)", usbDebuggingDiagnostic("on", managed = true))
         assertEquals("on", usbDebuggingDiagnostic("on", managed = false))
+    }
+
+    @Test fun `safe helper settlement leaves an independently opened listener alone`() {
+        for (choice in listOf("unowned", "owner-off", "hardened")) {
+            for (restarted in listOf(false, true)) {
+                val rig = ReplacementControllerRig()
+                assertTrue(rig.config.setSecurityMode(
+                    if (choice == "hardened") Config.SecurityMode.HARDENED else Config.SecurityMode.RELAXED,
+                ))
+                val adb = rig.controller()
+                if (choice == "owner-off") assertEquals(ControlApplyOutcome.APPLIED, adb.set(false, recordOwnerOff = true))
+                val attempt = requireNotNull(adb.beforeReplacement(rig.builds, preservesAdb = true))
+                if (!restarted) adb.recordRetirementAcknowledgment(rig.builds, attempt)
+                rig.listening = true
+                rig.result = HelperReplacementProbe.Settled(HelperReplacementBuild.NEW)
+                val settling = if (restarted) rig.controller(Config(rig.config.prefs)) else adb
+                if (restarted) settling.reassert() else assertTrue(settling.settleReplacement(rig.builds, attempt = attempt))
+
+                assertTrue("$choice must leave the firmware listener usable", rig.listening)
+                assertFalse("$choice must not claim the firmware listener", rig.config.adbOpenedByHelper)
+                assertEquals(choice == "owner-off", rig.config.networkAdbExplicitOff)
+                assertNull(settling.pendingReplacement())
+                assertFalse(rig.marker.isPending())
+                assertEquals(0, rig.teardowns)
+            }
+        }
+    }
+
+    @Test fun `a fresh safe attempt only clears on its exact refusal or settled acknowledged return`() {
+        val rig = ReplacementControllerRig()
+        val adb = rig.controller()
+        val fresh = requireNotNull(adb.beforeReplacement(rig.builds, preservesAdb = true))
+        assertTrue(adb.cancelReplacement(rig.builds, "unrelated-attempt"))
+        adb.recordRetirementHold(rig.builds, "unrelated-attempt")
+        assertEquals(rig.builds, adb.pendingReplacement())
+        rig.result = HelperReplacementProbe.Settled(HelperReplacementBuild.OLD)
+        assertFalse("neither the wrong response nor exact OLD can settle this attempt",
+            adb.settleReplacement(rig.builds, incumbentSettled = true, attempt = fresh),
+        )
+        assertNull("exact OLD cannot rule out delayed submission", adb.beforeReplacement(rig.builds, preservesAdb = true))
+        assertTrue(adb.cancelReplacement(rig.builds, fresh))
+
+        val retried = requireNotNull(adb.beforeReplacement(rig.builds, preservesAdb = true))
+        assertTrue(adb.cancelReplacement(rig.builds, fresh))
+        assertEquals(rig.builds, adb.pendingReplacement())
+        adb.recordRetirementAcknowledgment(rig.builds, retried)
+        adb.cancelReplacement(rig.builds, retried)
+        assertEquals("a refusal cannot cancel an acknowledged retirement", rig.builds, adb.pendingReplacement())
+        rig.listening = true
+        rig.controller(Config(rig.config.prefs)).retryPendingReplacement()
+        assertTrue(rig.listening)
+        assertFalse(rig.config.adbOpenedByHelper)
+        assertNull(adb.pendingReplacement())
+    }
+
+    private class ReplacementControllerRig {
+        val config = Config(fakePreferences().instance)
+        val marker = NetworkAdbDisableTransitionMarker(scratchDirectory("adb-replacement-policy").resolve("disable").toFile())
+        val builds = AdbController.ReplacementBuilds("a".repeat(64), "b".repeat(64))
+        var result: HelperReplacementProbe = HelperReplacementProbe.Hold
+        var listening = false
+        var teardowns = 0
+        private var elapsed = 0L
+        private val root = FakeRootShell(onRun = {
+            if (it == networkAdbDisableCommand()) {
+                teardowns++
+                listening = false
+            }
+        })
+
+        fun controller(current: Config = config): AdbController = AdbController(
+            current, marker, root,
+            daemon = object : Daemon by FakeDaemon() {
+                override fun adbState() = HelperAdbState(listening, listening)
+            },
+            directPropertyRead = { null },
+            directListenerRead = { null },
+            monotonicMs = { elapsed },
+            waitMs = { elapsed += it; true },
+            replacementProbe = { result },
+        )
     }
 
     @Test fun `listener proof fails closed on unreadable truncated or malformed inventory`() {

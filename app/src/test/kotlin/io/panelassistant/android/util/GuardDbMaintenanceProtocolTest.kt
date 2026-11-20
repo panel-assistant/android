@@ -246,20 +246,26 @@ class GuardDbMaintenanceProtocolTest {
         )
     }
 
-    @Test fun `APP_SAFE retire request and receipt are exact and malformed replies remain indeterminate`() {
+    @Test fun `APP_PRESERVE retire request and receipt are exact and malformed replies remain indeterminate`() {
         val nonce = "1".repeat(64)
         val sha = "2".repeat(64)
         val build = "3".repeat(64)
         assertEquals(
-            "GUARDRETIRE APP_SAFE $nonce $sha $build",
-            GuardDbMaintenanceProtocol.retireAppSafely(nonce, sha, build),
+            "GUARDRETIRE APP_PRESERVE $nonce $sha $build",
+            GuardDbMaintenanceProtocol.retireAppPreservingAdb(nonce, sha, build),
         )
         assertEquals(
             GuardDbMaintenanceProtocol.AppRetireResult.Requested,
             GuardDbMaintenanceProtocol.parseAppRetireReply("OK GUARDRETIRE 1 REQUESTED"),
         )
-        listOf("ARGS" to "retire", "ARMED" to "replacement", "HOLD" to "replacement").forEach {
-                (code, token) ->
+        listOf(
+            "ARGS" to "retire",
+            "ARMED" to "replacement",
+            "BUSY" to "replacement",
+            "HOLD" to "replacement",
+            "HOLD" to "startup",
+            "HOLD" to "topology",
+        ).forEach { (code, token) ->
             assertEquals(
                 GuardDbMaintenanceProtocol.AppRetireResult.Rejected(code, token),
                 GuardDbMaintenanceProtocol.parseAppRetireReply("ERR $code $token"),
@@ -268,6 +274,7 @@ class GuardDbMaintenanceProtocolTest {
         listOf(
             null,
             "ERR INDETERMINATE replacement",
+            "ERR BUSY future",
             " OK GUARDRETIRE 1 REQUESTED",
             "OK GUARDRETIRE 1 REQUESTED ",
             "OK GUARDRETIRE 01 REQUESTED",
@@ -284,8 +291,8 @@ class GuardDbMaintenanceProtocolTest {
     }
 
     @Test(expected = IllegalArgumentException::class)
-    fun `APP_SAFE retire rejects noncanonical nonce`() {
-        GuardDbMaintenanceProtocol.retireAppSafely("A".repeat(64), "2".repeat(64), "3".repeat(64))
+    fun `APP_PRESERVE retire rejects noncanonical nonce`() {
+        GuardDbMaintenanceProtocol.retireAppPreservingAdb("A".repeat(64), "2".repeat(64), "3".repeat(64))
     }
 
     @Test fun `TERMINAL retire binds collected evidence and only exact reply settles`() {
@@ -341,10 +348,11 @@ class GuardDbMaintenanceProtocolTest {
         val transport = FakeTransport()
         val client = GuardDbMaintenanceClient(transport)
         listOf(
-            "OK GUARDRETIRE 1 APP_SAFE" to GuardDbMaintenanceProtocol.AppRetireCapability.SAFE,
+            "OK GUARDRETIRE 2 APP_PRESERVE" to GuardDbMaintenanceProtocol.AppRetireCapability.SAFE,
+            "OK GUARDRETIRE 1 APP_SAFE" to GuardDbMaintenanceProtocol.AppRetireCapability.LEGACY,
             "ERR ARGS retire" to GuardDbMaintenanceProtocol.AppRetireCapability.LEGACY,
             "ERR HOLD replacement" to GuardDbMaintenanceProtocol.AppRetireCapability.UNKNOWN,
-            "OK GUARDRETIRE 1 APP_SAFE " to GuardDbMaintenanceProtocol.AppRetireCapability.UNKNOWN,
+            "OK GUARDRETIRE 2 APP_PRESERVE " to GuardDbMaintenanceProtocol.AppRetireCapability.UNKNOWN,
             null to GuardDbMaintenanceProtocol.AppRetireCapability.UNKNOWN,
         ).forEach { (reply, expected) ->
             transport.short = reply
@@ -355,7 +363,7 @@ class GuardDbMaintenanceProtocolTest {
         }
     }
 
-    @Test fun `APP_SAFE retire client submits once including when an older helper rejects it`() {
+    @Test fun `APP_PRESERVE retire client submits once including when an older helper rejects it`() {
         val nonce = "1".repeat(64)
         val sha = "2".repeat(64)
         val build = "3".repeat(64)
@@ -373,8 +381,8 @@ class GuardDbMaintenanceProtocolTest {
         ).forEach { (wire, expected) ->
             transport.long = wire
             transport.longCommands.clear()
-            assertEquals(expected, client.retireAppSafely(nonce, sha, build))
-            assertEquals(listOf("GUARDRETIRE APP_SAFE $nonce $sha $build"), transport.longCommands)
+            assertEquals(expected, client.retireAppPreservingAdb(nonce, sha, build))
+            assertEquals(listOf("GUARDRETIRE APP_PRESERVE $nonce $sha $build"), transport.longCommands)
         }
     }
 

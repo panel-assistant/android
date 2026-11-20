@@ -737,6 +737,26 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
             assertFalse(rig.adb.isPersisted())
         }
 
+    @Test fun ownerOffDuringSafeReplacementLeavesLaterFirmwareListenerUsable() =
+        panel(firmwareOpen = false, session = false, settlesInstantly = true) { rig, helper, _ ->
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "on"))
+            assertEquals(BundledHelperReplacementSettlement.INSTALLED, executeBundledHelperReplacement(
+                retire = {
+                    assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
+                    assertFalse("the owner closed the app-owned listener", helper.listening)
+                    helper.listening = true
+                    GuardDbMaintenanceProtocol.AppRetireResult.Requested
+                },
+                probe = { HelperReplacementProbe.Settled(HelperReplacementBuild.NEW) },
+                pause = {}, polls = 1, adb = rig.adb, adbBuilds = adbReplacementBuilds, preservesAdb = true,
+            ))
+            assertTrue("the safe handoff must leave the new firmware listener usable", helper.listening)
+            assertTrue(rig.config.networkAdbExplicitOff)
+            assertFalse(rig.adb.isPersisted())
+            assertFalse(rig.config.adbOpenedByHelper)
+            assertNull(rig.adb.pendingReplacement())
+        }
+
     @Test fun aLostRetirementReplyAndAnIndependentFirmwareOpenBothLeaveUnprovenOwnershipAlone() {
         for (submitted in listOf(false, true)) panel(firmwareOpen = false, session = false, settlesInstantly = true) { rig, helper, _ ->
             assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
@@ -895,7 +915,7 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
             var probes = 0
             val restarted = replacementController(rig, replacementProbe = {
                 if (++probes == 2) java.util.concurrent.CompletableFuture.runAsync {
-                    assertTrue(rig.adb.cancelReplacement(adbReplacementBuilds, first))
+                    assertTrue(rig.adb.settleReplacement(adbReplacementBuilds, incumbentSettled = true, attempt = first))
                     startAttempt()
                     helper.listening = true
                 }.get(5, java.util.concurrent.TimeUnit.SECONDS)

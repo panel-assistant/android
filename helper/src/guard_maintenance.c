@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "guard_maintenance_internal.h"
+#include "adb_recovery.h"
 #include <stdatomic.h>
 #include <stddef.h>
 #include <sys/socket.h>
@@ -5658,11 +5659,11 @@ static void cmd_guardretire_app(conn_ctx *ctx, const char *args) {
     char storage[513], *tokens[4];
     int count = split_tokens(args, storage, tokens, 4);
     if (count == 1 && strcmp(tokens[0], "APP_CAPS") == 0) {
-        reply(ctx->fd, "OK GUARDRETIRE 1 APP_SAFE\n");
+        reply(ctx->fd, "OK GUARDRETIRE 2 APP_PRESERVE\n");
         return;
     }
-    /* APP_SAFE lets a caller require the supervisor's ADB-preserving handoff. */
-    if (count != 4 || (strcmp(tokens[0], "APP") != 0 && strcmp(tokens[0], "APP_SAFE") != 0) ||
+    int preserve_adb = count == 4 && strcmp(tokens[0], "APP_PRESERVE") == 0;
+    if (count != 4 || (!preserve_adb && strcmp(tokens[0], "APP") != 0) ||
         !lower_hex_64(tokens[1]) || !lower_hex_64(tokens[2]) || !lower_hex_64(tokens[3])) {
         error_reply(ctx, "ARGS", "retire");
         return;
@@ -5682,6 +5683,12 @@ static void cmd_guardretire_app(conn_ctx *ctx, const char *args) {
     if (!guard_admission_ready(ctx)) {
         (void)release_helper_transaction_lock(&transaction_lock);
         pthread_mutex_unlock(&package_gate);
+        return;
+    }
+    if (preserve_adb && (!guard_worker_retirement || adb_recovery_worker_replacement_blocked())) {
+        (void)release_helper_transaction_lock(&transaction_lock);
+        pthread_mutex_unlock(&package_gate);
+        error_reply(ctx, "BUSY", "replacement");
         return;
     }
     pthread_mutex_lock(&guard_lock);
@@ -5731,7 +5738,8 @@ static void cmd_guardretire_app(conn_ctx *ctx, const char *args) {
     }
     (void)release_helper_transaction_lock(&transaction_lock);
     guard_initialized = 0;
-    if (guard_worker_retirement) atomic_store(guard_worker_retirement, 1);
+    if (guard_worker_retirement) atomic_store(guard_worker_retirement, preserve_adb
+        ? GUARD_WORKER_RETIRE_PRESERVING_ADB : GUARD_WORKER_RETIRE_LEGACY);
     /* Keep guard_lock held through process death: the durable fence closes admission before reply. */
     (void)reply(ctx->fd, "OK GUARDRETIRE 1 REQUESTED\n");
     _exit(GUARD_REPLACEMENT_EXIT);

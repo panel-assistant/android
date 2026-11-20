@@ -501,7 +501,7 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
         fprintf(stderr, "hapaneld-helper recovery custody unavailable; ARM disabled\n");
         recovery_retry_at_ms = monotonic_millis() + recovery_retry_delay_ms;
     }
-    enum { WORKER_READY, WORKER_LOST, WORKER_RETIRED } worker_reset = WORKER_READY;
+    enum { WORKER_READY, WORKER_LOST, WORKER_RETIRED, WORKER_RETIRED_PRESERVING_ADB } worker_reset = WORKER_READY;
     pid_t worker = -1;
     long long worker_after_ms = 0;
     pid_t executor = -1;
@@ -515,7 +515,7 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
         if (now < 0) return 1;
         if (supervised && executor <= 1 && pending_work == GUARD_WORK_NONE && now >= retirement_after_ms &&
             helper_app_data_absent()) {
-            if (sysexec_reap_pending() || (recovery && adb_recovery_owner_drain(1))) {
+            if (sysexec_reap_pending() || (recovery && adb_recovery_owner_drain(ADB_RECOVERY_DRAIN_UNINSTALL))) {
                 if (recovery) adb_recovery_owner_poll(50);
                 continue;
             }
@@ -534,7 +534,8 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
             retirement_after_ms = now + 1000;
         }
         if (worker_reset != WORKER_READY) {
-            if (adb_recovery_owner_reset_worker(worker_reset == WORKER_LOST)) {
+            if (adb_recovery_owner_reset_worker(worker_reset == WORKER_LOST,
+                worker_reset == WORKER_RETIRED_PRESERVING_ADB)) {
                 adb_recovery_owner_poll(50);
                 continue;
             }
@@ -551,10 +552,11 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
             if (reaped == worker) {
                 worker = -1;
                 if (recovery) worker_reset = WORKER_LOST;
-                if (retirement && WIFEXITED(status) && WEXITSTATUS(status) == GUARD_REPLACEMENT_EXIT &&
-                    atomic_load(retirement)) {
+                int retire_mode = retirement ? atomic_load(retirement) : 0;
+                if (retire_mode && WIFEXITED(status) && WEXITSTATUS(status) == GUARD_REPLACEMENT_EXIT) {
                     /* The worker recorded a durable RETIRE. Grant still requires exact custody. */
-                    if (recovery) worker_reset = WORKER_RETIRED;
+                    int preserve_adb = retire_mode == GUARD_WORKER_RETIRE_PRESERVING_ADB;
+                    if (recovery) worker_reset = preserve_adb ? WORKER_RETIRED_PRESERVING_ADB : WORKER_RETIRED;
                     char nonce[65];
                     if (executor > 1 || pending_work != GUARD_WORK_NONE ||
                         guard_maintenance_replacement_parent_grant(nonce) !=
@@ -569,7 +571,10 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
                     char *const replacement_env[] = {
                         (char *)"PATH=/system/bin:/system/xbin", NULL,
                     };
-                    if (sysexec_reap_pending() || (recovery && adb_recovery_owner_drain(0))) {
+                    enum adb_recovery_drain drain_mode = preserve_adb
+                        ? ADB_RECOVERY_DRAIN_PRESERVING_REPLACEMENT : ADB_RECOVERY_DRAIN_LEGACY_REPLACEMENT;
+                    if (sysexec_reap_pending() || (preserve_adb && !recovery) ||
+                        (recovery && adb_recovery_owner_drain(drain_mode))) {
                         (void)guard_maintenance_replacement_parent_abort(nonce);
                         worker_after_ms = now + 1000;
                         continue;

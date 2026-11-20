@@ -1046,22 +1046,101 @@ class BundledHelperInstallerTest {
         assertEquals(1, retires)
     }
 
-    @Test fun `PREPARE winning retire race blocks before settlement probes`() {
-        var retires = 0
-        var probes = 0
-        val result = executeBundledHelperReplacement(
-            retire = {
-                retires++
-                GuardDbMaintenanceProtocol.AppRetireResult.Rejected("ARMED", "replacement")
-            },
-            probe = { probes++; HelperReplacementProbe.Hold },
-            adbBuilds = replacementBuilds,
-            pause = {},
-            polls = 2,
-        )
-        assertEquals(BundledHelperReplacementSettlement.BLOCKED_ACTIVE, result)
-        assertEquals(1, retires)
-        assertEquals(0, probes)
+    @Test fun `definite Guard refusal permits a replacement retry with owner ADB still on`() {
+        for (refusal in listOf("ERR ARMED replacement", "ERR BUSY replacement", "ERR HOLD startup", "ERR HOLD topology")) {
+            val preferences = fakePreferences()
+            val config = Config(preferences.instance)
+            assertTrue(config.setNetworkAdbEnabled(true))
+            val marker = NetworkAdbDisableTransitionMarker(
+                scratchDirectory("helper-refused-adb").resolve("adb-off").toFile(),
+            )
+            val root = FakeRootShell()
+            var serving = incumbentBuild
+            fun controller() = AdbController(
+                Config(preferences.instance), marker, root,
+                daemon = object : Daemon by FakeDaemon() {
+                    override fun adbState() = HelperAdbState(true, true)
+                },
+                replacementProbe = { exactProbe(serving) },
+            )
+            var retires = 0
+            fun install() = executeBundledHelperReplacement(
+                retire = {
+                    val reply = if (retires++ == 0) refusal else {
+                        serving = stagedBuild
+                        "OK GUARDRETIRE 1 REQUESTED"
+                    }
+                    GuardDbMaintenanceProtocol.parseAppRetireReply(reply)
+                },
+                probe = { exactProbe(serving) },
+                adbBuilds = replacementBuilds,
+                pause = {},
+                polls = 2,
+                adb = controller(),
+                preservesAdb = true,
+            )
+
+            assertEquals(refusal, BundledHelperReplacementSettlement.BLOCKED_ACTIVE, install())
+            assertEquals(exactProbe(incumbentBuild), exactProbe(serving))
+            controller().retryPendingReplacement()
+            assertEquals(refusal, BundledHelperReplacementSettlement.INSTALLED, install())
+            assertEquals(2, retires)
+            assertTrue(config.networkAdbEnabled)
+            assertTrue(root.ran.isEmpty())
+            assertFalse(marker.isPending())
+            assertNull(controller().pendingReplacement())
+        }
+    }
+
+    @Test fun `only a delivered HOLD can retry after two exact incumbent observations`() {
+        for (reply in listOf(null, "ERR HOLD replacement", "ERR INDETERMINATE replacement", "ERR BUSY future")) {
+            val config = Config(fakePreferences().instance)
+            assertTrue(config.setNetworkAdbEnabled(true))
+            val root = FakeRootShell()
+            val adb = AdbController(
+                config,
+                NetworkAdbDisableTransitionMarker(scratchDirectory("helper-held-adb").resolve("adb-off").toFile()),
+                root,
+                replacementProbe = { HelperReplacementProbe.Hold },
+            )
+            var retires = 0
+            var probe: HelperReplacementProbe = HelperReplacementProbe.Hold
+            fun install(polls: Int = 2) = executeBundledHelperReplacement(
+                retire = {
+                    val response = if (retires++ == 0) reply else {
+                        probe = exactProbe(stagedBuild)
+                        "OK GUARDRETIRE 1 REQUESTED"
+                    }
+                    GuardDbMaintenanceProtocol.parseAppRetireReply(response)
+                },
+                probe = { probe },
+                adbBuilds = replacementBuilds,
+                pause = {},
+                polls = polls,
+                adb = adb,
+                preservesAdb = true,
+            )
+
+            install()
+            assertEquals(reply, BundledHelperReplacementSettlement.HOLD, install())
+            assertEquals(1, retires)
+            assertEquals(replacementBuilds, adb.pendingReplacement())
+
+            probe = exactProbe(incumbentBuild)
+            assertEquals(reply, BundledHelperReplacementSettlement.HOLD, install(polls = 1))
+            assertEquals(1, retires)
+            if (reply == "ERR HOLD replacement") {
+                assertEquals(BundledHelperReplacementSettlement.INSTALLED, install())
+                assertEquals(2, retires)
+                assertNull(adb.pendingReplacement())
+            } else {
+                assertEquals(reply, BundledHelperReplacementSettlement.HOLD, install())
+                assertEquals(1, retires)
+                assertEquals(replacementBuilds, adb.pendingReplacement())
+            }
+            assertTrue(config.networkAdbEnabled)
+            assertTrue(root.ran.isEmpty())
+        }
     }
 
     @Test fun `retire winning race tolerates handoff hold then settles new`() {

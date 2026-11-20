@@ -193,7 +193,7 @@ internal object BundledHelperInstaller {
                 guarded = { prepare ->
                     executeBundledHelperReplacement(
                         retire = {
-                            GuardDbMaintenance.client.retireAppSafely(
+                            GuardDbMaintenance.client.retireAppPreservingAdb(
                                 freshBundledHelperReplacementNonce(),
                                 expectedSha256,
                                 stagedBuildId,
@@ -205,6 +205,7 @@ internal object BundledHelperInstaller {
                         prepare = prepare,
                         adb = adb,
                         adbBuilds = AdbController.ReplacementBuilds(stagedBuildId, requireNotNull(incumbentBuildId)),
+                        preservesAdb = true,
                     )
                 },
                 legacy = {
@@ -1525,6 +1526,7 @@ internal fun executeBundledHelperReplacement(
     adbBuilds: AdbController.ReplacementBuilds,
     adb: AdbController? = null,
     prepare: () -> BundledHelperReplacementSettlement? = { null },
+    preservesAdb: Boolean = false,
 ): BundledHelperReplacementSettlement {
     require(polls > 0)
     val pending = adb?.pendingReplacement()
@@ -1544,7 +1546,7 @@ internal fun executeBundledHelperReplacement(
         }
     }
     prepare()?.let { return it }
-    val attempt = adb?.beforeReplacement(adbBuilds)
+    val attempt = adb?.beforeReplacement(adbBuilds, preservesAdb = preservesAdb)
     if (adb != null && attempt == null) {
         return BundledHelperReplacementSettlement.NOT_SUBMITTED
     }
@@ -1558,14 +1560,20 @@ internal fun executeBundledHelperReplacement(
             return BundledHelperReplacementSettlement.NOT_SUBMITTED
         }
         is GuardDbMaintenanceProtocol.AppRetireResult.Rejected -> {
-            if (result.code in setOf("ARMED", "HOLD") && result.token == "replacement") {
-                return BundledHelperReplacementSettlement.BLOCKED_ACTIVE
+            val disposition = when ("${result.code} ${result.token}") {
+                "ARGS retire" -> BundledHelperReplacementSettlement.DEFERRED_LEGACY
+                "ARMED replacement", "BUSY replacement", "HOLD startup", "HOLD topology" ->
+                    BundledHelperReplacementSettlement.BLOCKED_ACTIVE
+                "HOLD replacement" -> {
+                    // A retained REQUESTED temporary record can still be promoted. This reply
+                    // proves the command has returned so a later exact OLD can rule it out.
+                    if (attempt != null) adb.recordRetirementHold(adbBuilds, attempt)
+                    return BundledHelperReplacementSettlement.BLOCKED_ACTIVE
+                }
+                else -> return BundledHelperReplacementSettlement.HOLD
             }
             if (attempt != null) adb.cancelReplacement(adbBuilds, attempt)
-            if (result.code == "ARGS" && result.token == "retire") {
-                return BundledHelperReplacementSettlement.DEFERRED_LEGACY
-            }
-            return BundledHelperReplacementSettlement.NOT_SUBMITTED
+            return disposition
         }
     }
     val settlement = observeBundledHelperReplacement({ probe(adbBuilds) }, pause, polls)
