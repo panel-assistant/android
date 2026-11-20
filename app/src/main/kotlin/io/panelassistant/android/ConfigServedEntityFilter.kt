@@ -57,6 +57,18 @@ internal fun Config.servedEntityFilterState(): ServedEntityFilterState? = synchr
     )
 }
 
+/** First-set evidence and commit must agree on the renderer target and current filter authority. */
+internal fun Config.canAcceptFirstServedEntityFilter(expectedTarget: String): Boolean = synchronized(CONFIG_LOCK) {
+    val configuredPath = dashboardEntityScopePath(homeDashboard)
+    expectedTarget.isNotBlank() && expectedTarget == dashboardEntityTargetKey &&
+        (configuredPath == "/" || configuredPath == dashboardEntityDashboardPath) &&
+        dashboardEntityInstanceOrigin == canonicalHaOrigin(haUrl) &&
+        dashboardEntityLearningEnabled && !dashboardEntityFilterEnabled &&
+        !dashboardEntityLearningApplied && !dashboardEntityServerManaged &&
+        !(prefs.getString("dashboard_entity_filter_instance", "") == expectedTarget &&
+            prefs.getBoolean("dashboard_entity_filter_enabled", false))
+}
+
 /** Unregistered storage operation. Its caller owns session admission and renderer reconciliation. */
 internal fun Config.commitServedEntityFilter(
     expectedInstance: String,
@@ -65,6 +77,7 @@ internal fun Config.commitServedEntityFilter(
     defer: Boolean = false,
     expectedOrigin: String? = null,
     admit: () -> Boolean = { true },
+    expectedFirstTarget: String? = null,
 ): ServedEntityFilterResult = synchronized(CONFIG_LOCK) {
     if (!admit()) return ServedEntityFilterResult(ServedEntityFilterStatus.EXPIRED)
     val wanted = runCatching { EntityFilterProtocol.normalize(entityIds) }.getOrNull()
@@ -75,18 +88,26 @@ internal fun Config.commitServedEntityFilter(
     if (!currentServedInstance(expectedInstance, expectedOrigin)) {
         return ServedEntityFilterResult(ServedEntityFilterStatus.STALE_INSTANCE)
     }
-    if (!dashboardEntityFilterEnabled || !dashboardEntityLearningEnabled) {
+    // A static first set must not hand over a filter that the local learner applied while the
+    // server was preparing the request. Read the target and authority under the same write lock.
+    val filterActive = dashboardEntityFilterEnabled
+    val commandable = if (expectedFirstTarget == null) {
+        dashboardEntityLearningEnabled && filterActive
+    } else {
+        canAcceptFirstServedEntityFilter(expectedFirstTarget)
+    }
+    if (!commandable) {
         return ServedEntityFilterResult(ServedEntityFilterStatus.NOT_COMMANDABLE)
     }
-    val current = dashboardEntityFilterIds
+    // A first selection has no active baseline for deferral, even if inactive IDs survive in storage.
+    val current = if (filterActive) dashboardEntityFilterIds else null
     val old = servedEntityFilterState()
     if (old?.wantedIds == wanted) {
         return ServedEntityFilterResult(ServedEntityFilterStatus.APPLIED, pending = old.pending)
     }
-    val currentSet = current.toHashSet()
-    val additions = wanted.any { it !in currentSet }
-    val pending = wanted != current && (defer || !additions)
-    val embodied = if (pending) current else wanted
+    val embodied = if (current != null && wanted != current && (defer || current.toHashSet().containsAll(wanted))) {
+        current
+    } else wanted
     if (!admit()) return ServedEntityFilterResult(ServedEntityFilterStatus.EXPIRED)
     val changed = applyBatch { edit {
         putString(SERVED_FILTER_AUTHORITY_KEY, "server")
@@ -100,7 +121,7 @@ internal fun Config.commitServedEntityFilter(
         ServedEntityFilterStatus.APPLIED,
         changed = true,
         streamChanged = current != embodied,
-        pending = pending,
+        pending = wanted != embodied,
     )
 }
 

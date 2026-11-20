@@ -11,7 +11,9 @@ import io.panelassistant.android.dashboard.EntityLearningProtocol
 import io.panelassistant.android.dashboardEntityInstanceKey
 import io.panelassistant.android.dashboardEntityInstanceOrigin
 import io.panelassistant.android.dashboardEntityInstanceUuid
+import io.panelassistant.android.dashboardEntityTargetKey
 import io.panelassistant.android.haUrl
+import io.panelassistant.android.util.DashboardPath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -53,7 +55,25 @@ internal class PanelAssistantEntityFilterManagement(
         }
         val hash = (args.opt("hash") as? String)?.takeIf(HASH::matches)
             ?: return refused(PanelAssistantCommandProcessor.CODE_INVALID_VALUE)
-        val keys = args.keys().asSequence().toSet()
+        val firstSet = if (args.has(FIRST_SET_TARGET)) {
+            val target = args.opt(FIRST_SET_TARGET) as? JSONObject
+                ?: return refused(PanelAssistantCommandProcessor.CODE_INVALID_VALUE)
+            if (target.length() != 3) return refused(PanelAssistantCommandProcessor.CODE_INVALID_VALUE)
+            val instance = (target.opt("instance") as? String)?.takeIf(HASH::matches)
+                ?: return refused(PanelAssistantCommandProcessor.CODE_INVALID_VALUE)
+            val path = target.opt("path") as? String
+                ?: return refused(PanelAssistantCommandProcessor.CODE_INVALID_VALUE)
+            val custodyHash = (target.opt("custody_hash") as? String)?.takeIf(CUSTODY_HASH::matches)
+                ?: return refused(PanelAssistantCommandProcessor.CODE_INVALID_VALUE)
+            if (path.length > MAX_SCOPE_BYTES || (path != "/" && DashboardPath.root(path) != path)) {
+                return refused(PanelAssistantCommandProcessor.CODE_INVALID_VALUE)
+            }
+            if (instance != binding.instanceKey) return refused(PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE)
+            FirstSet(dashboardEntityTargetKey(instance, path), custodyHash)
+        } else {
+            null
+        }
+        val keys = args.keys().asSequence().toSet() - FIRST_SET_TARGET
         val ids = try {
             when (keys) {
                 setOf("hash", "entity_ids") -> {
@@ -94,8 +114,13 @@ internal class PanelAssistantEntityFilterManagement(
         } catch (_: java.io.IOException) {
             return failed()
         }
-        return answer(manager.applyServedFilter(binding.instanceKey, ids, hash, expectedOrigin = binding.origin, admit = admit))
+        return answer(manager.applyServedFilter(
+            binding.instanceKey, ids, hash, expectedOrigin = binding.origin,
+            expectedFirstTarget = firstSet?.targetKey, expectedFirstCustodyHash = firstSet?.custodyHash, admit = admit,
+        ))
     }
+
+    private data class FirstSet(val targetKey: String, val custodyHash: String)
 
     private fun entityIds(array: JSONArray): List<String> {
         require(array.length() <= EntityFilterProtocol.MAX_ENTITY_IDS)
@@ -158,7 +183,10 @@ internal class PanelAssistantEntityFilterManagement(
         const val CAPABILITY = "entity_filter"
         const val APPLY = "entity_filter.apply"
         const val RELEASE = "entity_filter.release"
+        private const val FIRST_SET_TARGET = "first_set_target"
         private val HASH = Regex("^[0-9a-f]{16}$")
+        private val CUSTODY_HASH = Regex("^[0-9a-f]{64}$")
+        private const val MAX_SCOPE_BYTES = 4096
         private const val INLINE_BYTES = 256 * 1024
         // Fifty thousand maximum-length ids plus JSON quotes, commas and enclosing brackets.
         private const val MAX_BLOB_BYTES = 50_000L * 258L + 1L

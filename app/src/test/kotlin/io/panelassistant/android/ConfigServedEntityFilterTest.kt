@@ -93,6 +93,29 @@ class ConfigServedEntityFilterTest {
         assertFalse(fixture.config.servedEntityFilterState()!!.pending)
     }
 
+    @Test fun inactiveIdsDoNotDeferTheFirstServedSelectionOrReplaceOverrides() {
+        val fixture = prepared(active = false)
+        val config = fixture.config
+        assertTrue(config.commitDashboardEntitySubscription(false, IDS, applied = false))
+        val overrides = config.dashboardEntityOverrides
+        val wanted = listOf(IDS.first())
+
+        val result = config.commitServedEntityFilter(
+            INSTANCE, wanted, EntityFilterProtocol.hash(wanted), defer = true,
+            expectedFirstTarget = config.dashboardEntityTargetKey,
+        )
+
+        assertEquals(ServedEntityFilterStatus.APPLIED, result.status)
+        assertTrue(result.streamChanged)
+        assertFalse(result.pending)
+        val reloaded = Config(fixture.preferences.instance)
+        assertTrue(reloaded.dashboardEntityFilterEnabled)
+        assertTrue(reloaded.dashboardEntityLearningApplied)
+        assertEquals(wanted, reloaded.dashboardEntityFilterIds)
+        assertEquals(wanted, requireNotNull(reloaded.servedEntityFilterState()).embodiedIds)
+        assertEquals(overrides, reloaded.dashboardEntityOverrides)
+    }
+
     @Test fun anOldRendererAdmissionCannotSelectANewerPendingIntent() {
         val fixture = prepared()
         val oldWanted = listOf(IDS.first())
@@ -460,14 +483,14 @@ class ConfigServedEntityFilterTest {
     private fun settle(config: Config, ids: Collection<String>, admit: () -> Boolean = { true }) =
         config.commitPendingServedEntityFilter(INSTANCE, EntityFilterProtocol.hash(ids), ORIGIN, admit)
 
-    private fun prepared(): Fixture {
+    private fun prepared(active: Boolean = true): Fixture {
         val preferences = fakePreferences(initial = mapOf(
             "panel_id" to "served-filter-test", "friendly_name" to "Served filter test",
             "ha_url" to ORIGIN, "home_dashboard" to DASHBOARD, "dashboard_entity_learning" to true,
         ))
         val config = Config(preferences.instance)
         assertEquals(INSTANCE, config.prepareDashboardEntityInstance(ORIGIN, DASHBOARD, INSTANCE))
-        assertTrue(config.commitDashboardEntitySubscription(true, IDS, applied = true))
+        if (active) assertTrue(config.commitDashboardEntitySubscription(true, IDS, applied = true))
         assertTrue(config.setDashboardEntityOverrides(mapOf("sensor.orphan" to "pinned")))
         return Fixture(config, preferences)
     }
