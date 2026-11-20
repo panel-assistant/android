@@ -7,6 +7,7 @@ import io.panelassistant.android.HaConnectionAdvertisement
 import io.panelassistant.android.ServedEntityFilterResult
 import io.panelassistant.android.ServedEntityFilterStatus
 import io.panelassistant.android.adoptDashboardEntityInstance
+import io.panelassistant.android.commitDashboardEntityEvidenceReset
 import io.panelassistant.android.commitDashboardEntitySubscription
 import io.panelassistant.android.commitServedEntityFilter
 import io.panelassistant.android.dashboard.EntityCatalogStore
@@ -17,7 +18,6 @@ import io.panelassistant.android.dashboard.entityLearningHold
 import io.panelassistant.android.dashboardEntityFilterEnabled
 import io.panelassistant.android.dashboardEntityFilterIds
 import io.panelassistant.android.dashboardEntityLearningApplied
-import io.panelassistant.android.dashboardEntityOverrides
 import io.panelassistant.android.fakePreferences
 import io.panelassistant.android.prepareDashboardEntityInstance
 import io.panelassistant.android.servedEntityFilterState
@@ -51,48 +51,48 @@ import java.util.concurrent.locks.LockSupport
 class PanelAssistantEntityFilterManagementAdmissionTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    @Test fun aFirstEmptySetReleasesTheLearningHoldAndReconcilesTheRenderer() = runTest {
+    @Test fun anUnguardedEmptyApplyCannotReleaseTheLearningHold() = runTest {
         Fixture(backgroundScope, configureFilter = {}).use { fixture ->
             assertTrue(entityLearningHold(fixture.config))
             assertFalse(fixture.config.dashboardEntityLearningApplied)
+            val before = fixture.preferences.values.toMap()
 
             fixture.requests.onRequest(apply("first-empty", emptyList()))
             runCurrent()
 
             val answer = requireNotNull(fixture.answer())
-            assertEquals("applied", answer.getString("outcome"))
-            assertFalse(answer.getJSONObject("result").getBoolean("pending"))
+            assertEquals("refused", answer.getString("outcome"))
+            assertEquals("not_commandable", answer.getString("code"))
             val reloaded = Config(fixture.preferences.instance)
-            assertTrue(reloaded.dashboardEntityFilterEnabled)
-            assertTrue(reloaded.dashboardEntityLearningApplied)
-            assertFalse(entityLearningHold(reloaded))
-            assertEquals("e3b0c44298fc1c14", requireNotNull(reloaded.servedEntityFilterState()).embodiedHash)
-            assertEquals(1, fixture.rendererChanges)
+            assertFalse(reloaded.dashboardEntityFilterEnabled)
+            assertFalse(reloaded.dashboardEntityLearningApplied)
+            assertTrue(entityLearningHold(reloaded))
+            assertNull(reloaded.servedEntityFilterState())
+            assertEquals(before, fixture.preferences.values)
+            assertEquals(0, fixture.rendererChanges)
             fixture.assertCatalogueUnopened()
         }
     }
 
-    @Test fun inactiveIdsDoNotDeferTheFirstServedSelectionOrReplaceManualOverrides() = runTest {
+    @Test fun anOrdinaryApplyQueuedBeforeAClearResetCannotSelectTheFirstFilter() = runTest {
         val overrides = mapOf("light.office" to "pinned", "sensor.office" to "forced_exclude")
-        Fixture(backgroundScope, configureFilter = {
-            assertTrue(setDashboardEntityFilter(false, IDS))
-            assertTrue(setDashboardEntityOverrides(overrides))
-        }).use { fixture ->
-            val wanted = listOf("light.office")
+        Fixture(backgroundScope).use { fixture ->
+            assertTrue(fixture.config.dashboardEntityFilterEnabled)
+            fixture.requests.onRequest(apply("queued-ordinary", listOf("light.office")))
+            assertTrue(fixture.config.commitDashboardEntityEvidenceReset(clearFilter = true))
+            assertTrue(fixture.config.setDashboardEntityOverrides(overrides))
+            val afterReset = fixture.preferences.values.toMap()
             assertFalse(fixture.config.dashboardEntityFilterEnabled)
-            assertEquals(IDS, fixture.config.dashboardEntityFilterIds)
+            assertFalse(fixture.config.dashboardEntityLearningApplied)
 
-            fixture.requests.onRequest(apply("first-selection", wanted))
             runCurrent()
 
             val answer = requireNotNull(fixture.answer())
-            assertEquals("applied", answer.getString("outcome"))
-            assertFalse(answer.getJSONObject("result").getBoolean("pending"))
-            assertTrue(fixture.config.dashboardEntityFilterEnabled)
-            assertEquals(wanted, fixture.config.dashboardEntityFilterIds)
-            assertEquals(wanted, requireNotNull(fixture.config.servedEntityFilterState()).embodiedIds)
-            assertEquals(overrides, fixture.config.dashboardEntityOverrides)
-            assertEquals(1, fixture.rendererChanges)
+            assertEquals("refused", answer.getString("outcome"))
+            assertEquals("not_commandable", answer.getString("code"))
+            assertEquals(afterReset, fixture.preferences.values)
+            assertNull(fixture.config.servedEntityFilterState())
+            assertEquals(0, fixture.rendererChanges)
             fixture.assertCatalogueUnopened()
         }
     }

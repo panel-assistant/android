@@ -698,6 +698,13 @@ class EntityCatalogStore internal constructor(
             .use { cursor -> EntityCatalogEvidence.consume(cursor, instance, path, includeCustody) }
     }
 
+    internal fun firstSetEvidenceJson(target: EntityCatalogEvidence.FirstSetTarget): String {
+        val db = evidenceDatabase?.takeIf { it.isOpen }
+            ?: return EntityCatalogEvidence.unavailable("database_unopened")
+        return db.rawQuery(EntityCatalogEvidence.firstSetSql, arrayOf(target.instance, target.instance))
+            .use { cursor -> EntityCatalogEvidence.consumeFirstSet(cursor, target) }
+    }
+
     fun entitiesJson(
         instance: String,
         path: String,

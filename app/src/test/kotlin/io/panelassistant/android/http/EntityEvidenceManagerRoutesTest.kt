@@ -22,6 +22,9 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.function.BiFunction
 import java.util.function.BooleanSupplier
 import javax.tools.ToolProvider
+import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import org.json.JSONArray
@@ -88,6 +91,137 @@ class EntityEvidenceManagerRoutesTest {
             assertUnavailable(JSONObject(response.bodyAsText()), "scope_changed")
             h.assertOneScopedRead(includeCustody = true)
             h.assertNoInitializationOpeningOrWrites()
+        }
+    }
+
+    @Test fun firstSetReadReturnsOwnedIntentWithoutASavedDashboardOrScan() = Harness().use { h ->
+        testApplication {
+            application { h.mount(this) }
+            h.openCatalog(firstSet = true)
+            val settings = h.settings()
+            val response = client.get("$PATH?first_set=true")
+            assertEquals(HttpStatusCode.OK, response.status)
+            val body = JSONObject(response.bodyAsText())
+            assertEquals(setOf("available", "instance", "path", "authority", "pending", "stream", "cohort", "custody", "custody_cohort"),
+                body.keys().asSequence().toSet())
+            assertTrue(body.toString(), body.getBoolean("available"))
+            assertEquals(FIRST_INSTANCE, body.getString("instance"))
+            assertEquals(SCOPE, body.getString("path"))
+            assertEquals("panel", body.getString("authority"))
+            assertSame(JSONObject.NULL, body.get("pending"))
+            assertEquals("held", body.getString("stream"))
+            val custody = body.getJSONObject("custody")
+            assertEquals("ha_instance", custody.getString("intent_scope"))
+            val manual = custody.getJSONArray("manual")
+            assertEquals(2, manual.length())
+            assertEquals("sensor.excluded_orphan", manual.getJSONObject(0).getString("entity_id"))
+            assertTrue(manual.getJSONObject(0).getBoolean("excluded"))
+            assertEquals("sensor.pinned_orphan", manual.getJSONObject(1).getString("entity_id"))
+            assertTrue(manual.getJSONObject(1).getBoolean("pinned"))
+            val ignored = custody.getJSONArray("ignored").getJSONObject(0)
+            assertEquals(PRIOR_SCOPE, ignored.getString("path"))
+            assertEquals("0123456789abcdef", ignored.getString("fingerprint"))
+            val raw = custody.getJSONObject("raw_settings")
+            assertEquals(12, raw.length())
+            assertEquals(ORIGIN, raw.getJSONObject("dashboard_entity_instance_origin").getString("value_text"))
+            assertEquals(FIRST_UUID, raw.getJSONObject("dashboard_entity_instance_uuid").getString("value_text"))
+            assertEquals("+sensor.pinned_orphan", raw.getJSONObject("dashboard_entity_overrides").getString("value_text"))
+            val owner = custody.getJSONObject("encoded_owner_match")
+            assertTrue(owner.getBoolean("override_instance"))
+            assertFalse(owner.getBoolean("filter_target"))
+            assertFalse(owner.getBoolean("applied_target"))
+            assertFalse(body.toString().contains("SECRET_CANARY"))
+            h.assertCohort(body.getJSONObject("cohort"), "native-dashboard-first-set-v1", JSONObject(body.toString()).apply {
+                remove("cohort"); remove("custody"); remove("custody_cohort")
+            })
+            h.assertCohort(body.getJSONObject("custody_cohort"), "native-dashboard-custody-v1",
+                JSONObject().put("cohort", body.getJSONObject("cohort")).put("custody", custody))
+            assertEquals(settings, h.settings())
+            assertEquals(1, h.queries.size)
+            assertEquals(1, h.cursorCloses.get())
+            h.assertNoInitializationOpeningOrWrites()
+            assertEquals(HttpStatusCode.BadRequest, client.get("$PATH?first_set=true&custody=false").status)
+
+            h.releaseRendererHold()
+            val released = JSONObject(client.get("$PATH?first_set=true").bodyAsText())
+            assertTrue(released.toString(), released.getBoolean("available"))
+            assertEquals("unfiltered", released.getString("stream"))
+            assertEquals(custody.toString(), released.getJSONObject("custody").toString())
+            assertNotEquals(body.getJSONObject("cohort").getString("sha256"), released.getJSONObject("cohort").getString("sha256"))
+
+            val managed = h.managedEvidence(JSONObject().put("first_set", true))
+            assertEquals(200, managed.first)
+            assertEquals(released.toString(), (managed.second as JSONObject).toString())
+            assertEquals(400, h.managedEvidence(JSONObject().put("first_set", "true")).first)
+            assertEquals(400, h.managedEvidence(JSONObject().put("first_set", true).put("custody", JSONObject.NULL)).first)
+        }
+    }
+
+    @Test fun firstSetReadRefusesSettingsThatDoNotDescribeAnOwnedAutomaticFirstSet() = Harness().use { h ->
+        testApplication {
+            application { h.mount(this) }
+            h.openCatalog(firstSet = true)
+            val first = h.settings()
+            val ownedFilter = mapOf("dashboard_entity_filter_enabled" to true, "dashboard_entity_filter_instance" to FIRST_TARGET)
+            val cases = mapOf(
+                "off" to mapOf("dashboard_entity_learning" to false),
+                "manual" to ownedFilter + ("dashboard_entity_learning" to false),
+                "active" to ownedFilter,
+                "previously applied" to mapOf("dashboard_entity_learning_applied" to true, "dashboard_entity_applied_instance" to FIRST_TARGET),
+                "inactive server authority" to mapOf("dashboard_entity_filter_authority" to "server",
+                    "dashboard_entity_server_instance" to FIRST_INSTANCE, "dashboard_entity_server_origin" to ORIGIN),
+                "stale dashboard" to mapOf("home_dashboard" to "/other-home/view"),
+            )
+            for ((case, settings) in cases) {
+                h.setSettings(first + settings)
+                val response = client.get("$PATH?first_set=true")
+                assertEquals(case, HttpStatusCode.OK, response.status)
+                assertUnavailable(JSONObject(response.bodyAsText()), "first_set_unavailable")
+            }
+            assertTrue(h.queries.isEmpty())
+            h.assertNoInitializationOpeningOrWrites()
+        }
+    }
+
+    @Test fun firstSetReadDiscardsCustodyWhenGenerationChangesDuringTheRead() = Harness().use { h ->
+        testApplication {
+            application { h.mount(this) }
+            h.openCatalog(firstSet = true)
+            h.afterCursorClose.set { h.generation.incrementAndGet() }
+            val response = client.get("$PATH?first_set=true")
+            assertEquals(HttpStatusCode.OK, response.status)
+            assertUnavailable(JSONObject(response.bodyAsText()), "scope_changed")
+            assertEquals(1, h.cursorCloses.get())
+            h.assertNoInitializationOpeningOrWrites()
+        }
+    }
+
+    @Test fun firstSetApplyRequiresTheCustodyThatStillExistsWhenItCommits() = Harness().use { h ->
+        testApplication {
+            application { h.mount(this) }
+            h.openCatalog(firstSet = true)
+            suspend fun custodyHash(): String = JSONObject(client.get("$PATH?first_set=true").bodyAsText())
+                .getJSONObject("custody_cohort").getString("sha256")
+            val original = custodyHash()
+            h.addManualPin("sensor.added_orphan")
+            val settings = h.settings()
+            val current = custodyHash()
+            assertNotEquals(original, current)
+
+            val refused = h.applyFirstSet(original)
+            assertEquals("refused", refused.first)
+            assertEquals("not_commandable", refused.second)
+            assertEquals(settings, h.settings())
+            assertEquals(0, h.rendererChanges.get())
+
+            val applied = h.applyFirstSet(current)
+            assertEquals("applied", applied.first)
+            assertNull(applied.second)
+            assertEquals("server", h.settings()["dashboard_entity_filter_authority"])
+            assertEquals(true, h.settings()["dashboard_entity_filter_enabled"])
+            assertEquals("", h.settings()["dashboard_entity_filter_ids"])
+            assertEquals(settings["dashboard_entity_overrides"], h.settings()["dashboard_entity_overrides"])
+            assertEquals(1, h.rendererChanges.get())
         }
     }
 
@@ -212,6 +346,7 @@ class EntityEvidenceManagerRoutesTest {
         val generation = AtomicLong(41)
         val queries = CopyOnWriteArrayList<Query>()
         val cursorCloses = AtomicInteger()
+        val rendererChanges = AtomicInteger()
         val afterCursorClose = AtomicReference<(() -> Unit)?>(null)
         private val columnsRead = ConcurrentHashMap.newKeySet<String>()
         @Volatile var queryFailure = false
@@ -257,6 +392,8 @@ class EntityEvidenceManagerRoutesTest {
                 manager = field(server, "entityLearning")!!
                 setField(manager!!, "config", field(fixture!!, "config"))
                 setField(manager!!, "effectGeneration", generation)
+                val onFilterChanged: () -> Unit = { rendererChanges.incrementAndGet() }
+                setField(manager!!, "onFilterChanged", onFilterChanged)
                 initialInitialized = field(manager!!, "initialized") as Boolean
                 assertFalse("fixture must remain cold", initialInitialized)
             } catch (failure: Throwable) {
@@ -272,6 +409,67 @@ class EntityEvidenceManagerRoutesTest {
 
         fun settings(): Map<String, Any?> = values.toMap()
         fun changeHome(path: String) { values["home_dashboard"] = path }
+        fun setSettings(settings: Map<String, Any?>) { values.clear(); values.putAll(settings) }
+
+        suspend fun managedEvidence(args: JSONObject): Pair<Int, Any?> {
+            val origin = loader.loadClass("io.panelassistant.android.CommandOrigin").getField("Companion").get(null)
+                .let { it.javaClass.getMethod("panelAssistant", String::class.java).invoke(it, null) }
+            val operations = requireNotNull(field(fixture!!, "operations"))
+            val manage = operations.javaClass.methods.single { it.name == "manage" }
+            val reply = suspendCoroutine<Any> { continuation ->
+                val onPending: () -> Unit = { error("read unexpectedly requested approval") }
+                val done: (Any) -> Unit = { continuation.resume(it) }
+                manage.invoke(operations, "first-set-read", "dashboard.entities.evidence", args, origin, null, onPending, done)
+            }
+            return (reply.javaClass.getMethod("getStatus").invoke(reply) as Int) to
+                reply.javaClass.getMethod("getResult").invoke(reply)
+        }
+
+        fun releaseRendererHold() {
+            val hold = loader.loadClass("io.panelassistant.android.dashboard.RendererEntityHold")
+            hold.getMethod("release", String::class.java, Long::class.javaPrimitiveType, String::class.java)
+                .invoke(hold.getField("INSTANCE").get(null), "entity_bootstrap", 90_001L, "")
+        }
+
+        fun addManualPin(id: String) {
+            val db = requireNotNull(connection)
+            val overrides = FIRST_RAW.getValue("dashboard_entity_overrides") + "\n+$id"
+            db.createStatement().use { it.execute("PRAGMA query_only=OFF") }
+            try {
+                db.prepareStatement("INSERT INTO dashboard_entity(instance,path,entity_id,pinned) VALUES(?,?,?,1)").use {
+                    it.setString(1, FIRST_INSTANCE)
+                    it.setString(2, SCOPE)
+                    it.setString(3, id)
+                    it.executeUpdate()
+                }
+                db.prepareStatement("UPDATE app_state SET value_text=?,updated_at=14,revision=2 WHERE namespace='config' AND state_key='dashboard_entity_overrides'").use {
+                    it.setString(1, overrides)
+                    it.executeUpdate()
+                }
+            } finally {
+                db.createStatement().use { it.execute("PRAGMA query_only=ON") }
+            }
+            values["dashboard_entity_overrides"] = overrides
+        }
+
+        suspend fun applyFirstSet(custodyHash: String): Pair<String, String?> {
+            val hash = sha256(byteArrayOf()).take(16)
+            val args = JSONObject().put("entity_ids", JSONArray()).put("hash", hash)
+                .put("first_set_target", JSONObject().put("instance", FIRST_INSTANCE).put("path", SCOPE)
+                    .put("custody_hash", custodyHash))
+            val bindingType = loader.loadClass("io.panelassistant.android.panelassistant.PanelAssistantEntityFilterBinding")
+            val binding = bindingType.getConstructor(String::class.java, String::class.java).newInstance(FIRST_INSTANCE, ORIGIN)
+            val handlerType = loader.loadClass("io.panelassistant.android.panelassistant.PanelAssistantEntityFilterManagement")
+            val handler = handlerType.constructors.single { it.parameterCount == 4 }
+                .newInstance(field(fixture!!, "config"), manager, null, null)
+            val request = handlerType.methods.single { it.name == "request" }
+            val admit: () -> Boolean = { true }
+            val reply = requireNotNull(suspendCoroutineUninterceptedOrReturn<Any?> { continuation ->
+                request.invoke(handler, "entity_filter.apply", args, binding, admit, continuation)
+            })
+            return (reply.javaClass.getMethod("getOutcome").invoke(reply) as String) to
+                (reply.javaClass.getMethod("getCode").invoke(reply) as String?)
+        }
 
         fun attachUnopenedCatalog() {
             check(store == null)
@@ -279,10 +477,11 @@ class EntityEvidenceManagerRoutesTest {
             setField(manager!!, "store", store)
         }
 
-        fun openCatalog() {
+        fun openCatalog(firstSet: Boolean = false) {
             attachUnopenedCatalog()
             val db = DriverManager.getConnection("jdbc:sqlite::memory:").also { connection = it }
-            seed(db)
+            if (firstSet) values.putAll(FIRST_RAW + mapOf("dashboard_entity_learning" to true, "ha_token" to "fixture-token"))
+            seed(db, firstSet)
             // The production read may only query: a mutation through rawQuery also fails in SQLite.
             db.createStatement().use { it.execute("PRAGMA query_only=ON") }
             val databaseType = loader.loadClass(DATABASE)
@@ -293,15 +492,22 @@ class EntityEvidenceManagerRoutesTest {
             store!!.javaClass.getMethod("onOpen", databaseType).invoke(store, platformDatabase)
         }
 
-        private fun seed(db: Connection) {
+        private fun seed(db: Connection, firstSet: Boolean) {
             val schema = loader.loadClass("io.panelassistant.android.dashboard.EntityCatalogSchema")
             for (name in listOf("ENTITY_TABLE_SQL", "DASHBOARD_TABLE_SQL", "DASHBOARD_ENTITY_TABLE_SQL",
                 "APP_STATE_TABLE_SQL", "DASHBOARD_IGNORED_ISSUE_TABLE_SQL")) {
                 val sql = schema.getDeclaredField(name).apply { isAccessible = true }.get(null) as String
                 db.createStatement().use { it.execute(sql) }
             }
-            db.prepareStatement("INSERT INTO dashboard(instance,path,config_json,config_hash,analyzer_policy_version,sync_generation,last_sync_at) VALUES(?,?,?,?,7,9,123)").use {
+            if (!firstSet) db.prepareStatement("INSERT INTO dashboard(instance,path,config_json,config_hash,analyzer_policy_version,sync_generation,last_sync_at) VALUES(?,?,?,?,7,9,123)").use {
                 it.setString(1, INSTANCE); it.setString(2, SCOPE); it.setString(3, SOURCE); it.setString(4, NATIVE_HASH)
+                it.executeUpdate()
+            }
+            val instance = if (firstSet) FIRST_INSTANCE else INSTANCE
+            val ignoredPath = if (firstSet) PRIOR_SCOPE else SCOPE
+            if (firstSet) db.prepareStatement("INSERT INTO dashboard(instance,path) VALUES(?,?)").use {
+                it.setString(1, instance)
+                it.setString(2, ignoredPath)
                 it.executeUpdate()
             }
             fun member(id: String, static: Boolean = true, instance: String = INSTANCE, path: String = SCOPE) {
@@ -310,26 +516,29 @@ class EntityEvidenceManagerRoutesTest {
                     it.executeUpdate()
                 }
             }
-            member("sensor.z_orphan")
-            member("light.a")
-            member("sensor.runtime", static = false)
+            if (!firstSet) {
+                member("sensor.z_orphan")
+                member("light.a")
+                member("sensor.runtime", static = false)
+            }
             member("sensor.other_path", path = "/other-home")
             member("sensor.other_instance", instance = "other-instance")
             db.prepareStatement("INSERT INTO dashboard_entity(instance,path,entity_id,pinned,excluded) VALUES(?,?,?,?,?)").use {
                 for ((id, pin, exclude) in listOf(Triple("sensor.excluded_orphan", 0, 1), Triple("sensor.pinned_orphan", 1, 0))) {
-                    it.setString(1, INSTANCE); it.setString(2, SCOPE); it.setString(3, id)
+                    it.setString(1, instance); it.setString(2, SCOPE); it.setString(3, id)
                     it.setInt(4, pin); it.setInt(5, exclude); it.executeUpdate()
                 }
             }
             db.prepareStatement("INSERT INTO app_state(namespace,state_key,value_type,value_text,updated_at,revision) VALUES('config',?,'string',?,12,1)").use {
-                for ((key, value) in listOf("dashboard_entity_overrides" to "sensor.pinned_orphan=pinned", "ha_token" to "SECRET_CANARY")) {
+                val raw = if (firstSet) FIRST_RAW else mapOf("dashboard_entity_overrides" to "sensor.pinned_orphan=pinned")
+                for ((key, value) in raw + ("ha_token" to "SECRET_CANARY")) {
                     it.setString(1, key); it.setString(2, value); it.executeUpdate()
                 }
             }
             db.prepareStatement("INSERT INTO dashboard_ignored_issue(instance,path,fingerprint,ignored_at) VALUES(?,?,?,13)").use {
-                it.setString(1, INSTANCE); it.setString(2, SCOPE); it.setString(3, "0123456789abcdef"); it.executeUpdate()
+                it.setString(1, instance); it.setString(2, ignoredPath); it.setString(3, "0123456789abcdef"); it.executeUpdate()
             }
-            for (id in listOf("light.a", "sensor.runtime")) {
+            if (!firstSet) for (id in listOf("light.a", "sensor.runtime")) {
                 db.prepareStatement("INSERT INTO entity(instance,entity_id,first_seen_at,last_seen_at) VALUES(?,?,1,1)").use {
                     it.setString(1, INSTANCE); it.setString(2, id); it.executeUpdate()
                 }
@@ -388,15 +597,19 @@ class EntityEvidenceManagerRoutesTest {
             assertEquals(7, body.getInt("analyzer_policy_version"))
             assertEquals(9L, body.getLong("sync_generation"))
             assertEquals(123L, body.getLong("last_sync_at"))
-            val cohort = body.getJSONObject("cohort")
-            assertEquals("native-dashboard-evidence-v1", cohort.getString("algorithm"))
             val fields = JSONObject(body.toString()).apply { remove("cohort"); remove("custody"); remove("custody_cohort") }
-            val protocol = loader.loadClass("io.panelassistant.android.dashboard.EntityLearningProtocol")
-            val canonical = protocol.getMethod("canonical", Any::class.java).invoke(protocol.getField("INSTANCE").get(null), fields) as String
-            assertEquals(sha256(("native-dashboard-evidence-v1\n" + canonical).toByteArray(Charsets.UTF_8)), cohort.getString("sha256"))
+            assertCohort(body.getJSONObject("cohort"), "native-dashboard-evidence-v1", fields)
             for (name in listOf(STORE, MANAGER, EVIDENCE, "io.panelassistant.android.http.EntityRoutes", "io.panelassistant.android.http.PaneldServer")) {
                 assertNotNull("production class was not loaded unchanged: $name", copiedClassHashes[name])
             }
+        }
+
+        fun assertCohort(cohort: JSONObject, algorithm: String, fields: JSONObject) {
+            assertEquals(setOf("algorithm", "sha256"), cohort.keys().asSequence().toSet())
+            assertEquals(algorithm, cohort.getString("algorithm"))
+            val protocol = loader.loadClass("io.panelassistant.android.dashboard.EntityLearningProtocol")
+            val canonical = protocol.getMethod("canonical", Any::class.java).invoke(protocol.getField("INSTANCE").get(null), fields) as String
+            assertEquals(sha256(("$algorithm\n" + canonical).toByteArray(Charsets.UTF_8)), cohort.getString("sha256"))
         }
 
         fun assertConsumedSourceAndIds() {
@@ -480,6 +693,9 @@ class EntityEvidenceManagerRoutesTest {
         const val PATH = "/api/v1/dashboard/entities/evidence"
         const val INSTANCE = "instance"
         const val SCOPE = "/home-one"
+        const val PRIOR_SCOPE = "/prior-home"
+        const val ORIGIN = "http://fixture.invalid"
+        const val FIRST_UUID = "c1f9195e265f40808e1edc2718c8857c"
         const val SOURCE = " {\"views\":[{\"title\":\"Café ☀\"}]}\n"
         const val DATABASE = "android.database.sqlite.SQLiteDatabase"
         const val HELPER = "android.database.sqlite.SQLiteOpenHelper"
@@ -487,6 +703,16 @@ class EntityEvidenceManagerRoutesTest {
         const val MANAGER = "io.panelassistant.android.dashboard.EntityLearningManager"
         const val EVIDENCE = "io.panelassistant.android.dashboard.EntityCatalogEvidence"
         val NATIVE_HASH = sha256("{\"views\":[{\"title\":\"Café ☀\"}]}".toByteArray(Charsets.UTF_8)).take(16)
+        val FIRST_INSTANCE = sha256("ha-instance:$FIRST_UUID".toByteArray(Charsets.UTF_8)).take(16)
+        val FIRST_TARGET = "${FIRST_INSTANCE.length}:$FIRST_INSTANCE$SCOPE"
+        val FIRST_RAW = mapOf(
+            "dashboard_entity_instance" to FIRST_INSTANCE,
+            "dashboard_entity_instance_origin" to ORIGIN,
+            "dashboard_entity_instance_uuid" to FIRST_UUID,
+            "dashboard_entity_dashboard_path" to SCOPE,
+            "dashboard_entity_overrides" to "+sensor.pinned_orphan",
+            "dashboard_entity_override_instance" to FIRST_TARGET,
+        )
         val unsafe = Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null) as Unsafe
 
         fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes)

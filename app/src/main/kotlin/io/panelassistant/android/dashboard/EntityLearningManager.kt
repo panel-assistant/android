@@ -6,6 +6,7 @@ import android.util.Log
 import io.panelassistant.android.Config
 import io.panelassistant.android.ServedEntityFilterResult
 import io.panelassistant.android.ServedEntityFilterStatus
+import io.panelassistant.android.canAcceptFirstServedEntityFilter
 import io.panelassistant.android.commitServedEntityFilter
 import io.panelassistant.android.releaseServedEntityFilter
 import io.panelassistant.android.dashboardEntityServerManaged
@@ -23,6 +24,8 @@ import io.panelassistant.android.dashboardEntityFilterEnabled
 import io.panelassistant.android.dashboardEntityFilterIds
 import io.panelassistant.android.dashboardEntityInitialActivationPending
 import io.panelassistant.android.dashboardEntityInstanceKey
+import io.panelassistant.android.dashboardEntityInstanceOrigin
+import io.panelassistant.android.dashboardEntityInstanceUuid
 import io.panelassistant.android.dashboardEntityLearningApplied
 import io.panelassistant.android.dashboardEntityLearningEnabled
 import io.panelassistant.android.dashboardEntityOverrides
@@ -309,11 +312,30 @@ class EntityLearningManager(
         expectedHash: String,
         defer: Boolean = false,
         expectedOrigin: String? = null,
+        expectedFirstTarget: String? = null,
+        expectedFirstCustodyHash: String? = null,
         admit: () -> Boolean = { true },
     ): ServedEntityFilterResult {
         if (!admit()) return ServedEntityFilterResult(ServedEntityFilterStatus.EXPIRED)
         if (closed) return ServedEntityFilterResult(ServedEntityFilterStatus.NOT_COMMANDABLE)
-        val result = config.commitServedEntityFilter(expectedInstance, entityIds, expectedHash, defer, expectedOrigin, admit)
+        val result = if (expectedFirstTarget == null && expectedFirstCustodyHash == null) {
+            config.commitServedEntityFilter(expectedInstance, entityIds, expectedHash, defer, expectedOrigin, admit)
+        } else config.synchronizedTransaction {
+            // The manager monitor serializes catalog overrides and the Config lock serializes
+            // durable preference writes until the same-target first-set commit.
+            if (expectedFirstTarget == null || expectedFirstCustodyHash == null ||
+                !config.canAcceptFirstServedEntityFilter(expectedFirstTarget)
+            ) return@synchronizedTransaction ServedEntityFilterResult(ServedEntityFilterStatus.NOT_COMMANDABLE)
+            val custodyHash = JSONObject(firstSetEvidenceJson()).optJSONObject("custody_cohort")?.optString("sha256")
+            when {
+                !admit() -> ServedEntityFilterResult(ServedEntityFilterStatus.EXPIRED)
+                custodyHash != expectedFirstCustodyHash -> ServedEntityFilterResult(ServedEntityFilterStatus.NOT_COMMANDABLE)
+                else -> config.commitServedEntityFilter(
+                    expectedInstance, entityIds, expectedHash, defer, expectedOrigin, admit,
+                    expectedFirstTarget = expectedFirstTarget,
+                )
+            }
+        }
         if (result.status == ServedEntityFilterStatus.APPLIED && result.changed) {
             // A failed write must leave the old scan, promotion and generation fully intact.
             invalidateEffects()
@@ -1316,6 +1338,41 @@ class EntityLearningManager(
         }
         return if (generation == effectGeneration.get() && state == currentEffectState()) receipt
         else EntityCatalogEvidence.unavailable("scope_changed")
+    }
+
+    /** Initial automatic intent has no dashboard source until the first scan commits. */
+    @Synchronized internal fun firstSetEvidenceJson(): String {
+        val before = firstSetEvidenceSnapshot()
+            ?: return EntityCatalogEvidence.unavailable("first_set_unavailable")
+        val receipt = try {
+            store.firstSetEvidenceJson(before.target)
+        } catch (_: Exception) {
+            return EntityCatalogEvidence.unavailable("read_failed")
+        }
+        return if (before == firstSetEvidenceSnapshot()) receipt else EntityCatalogEvidence.unavailable("scope_changed")
+    }
+
+    private data class FirstSetEvidenceSnapshot(
+        val generation: Long,
+        val route: HaConnectionRoute,
+        val target: EntityCatalogEvidence.FirstSetTarget,
+    )
+
+    private fun firstSetEvidenceSnapshot(): FirstSetEvidenceSnapshot? = config.synchronizedTransaction {
+        val instance = config.dashboardEntityInstanceKey
+        val uuid = config.dashboardEntityInstanceUuid
+        val path = dashboardPath()
+        if (closed || uuid.isBlank() || instance != EntityLearningProtocol.hash("ha-instance:${uuid.lowercase()}") ||
+            path == "/" || path != config.dashboardEntityDashboardPath ||
+            AutoScopeVerification.unverified(config.homeDashboard) ||
+            !config.canAcceptFirstServedEntityFilter(config.dashboardEntityTargetKey)
+        ) return@synchronizedTransaction null
+        val stream = entityStreamMode(shouldHoldRendererForEntityBootstrap(config), filtered = false)
+        FirstSetEvidenceSnapshot(
+            effectGeneration.get(),
+            HaConnectionRoutes.current(config),
+            EntityCatalogEvidence.FirstSetTarget(instance, path, config.dashboardEntityInstanceOrigin, uuid, stream),
+        )
     }
 
     fun entitiesJson(

@@ -18,6 +18,11 @@ internal object EntityCatalogEvidence {
     private const val MAX_SCOPE_BYTES = 4096
     private const val NATIVE_ALGORITHM = "DashboardConfigurationLint.revision/EntityLearningProtocol.canonical+SHA-256-first-8-bytes"
     private const val COHORT_ALGORITHM = "native-dashboard-evidence-v1"
+    private const val FIRST_SET_ALGORITHM = "native-dashboard-first-set-v1"
+
+    data class FirstSetTarget(val instance: String, val path: String, val origin: String, val uuid: String, val stream: String)
+
+    val firstSetSql: String = EntityCatalogCustody.sql("SELECT 1 AS first_set")
 
     // CASE gates every variable-size output before SQLite materializes the result. No JSON1 needed.
     val SQL = """
@@ -73,6 +78,33 @@ internal object EntityCatalogEvidence {
         else arrayOf(instance, path, instance, path)
 
     fun unavailable(reason: String): String = JSONObject().put("available", false).put("reason", reason).toString()
+
+    fun consumeFirstSet(cursor: Cursor, target: FirstSetTarget): String {
+        if (!cursor.moveToFirst()) return unavailable("missing_evidence")
+        return try {
+            require(utf8(target.path).size <= MAX_SCOPE_BYTES)
+            val receipt = JSONObject().put("available", true)
+                .put("instance", target.instance).put("path", target.path)
+                .put("authority", "panel").put("pending", JSONObject.NULL).put("stream", target.stream)
+            val cohort = sha256(utf8(FIRST_SET_ALGORITHM + "\n" + EntityLearningProtocol.canonical(receipt)))
+            receipt.put("cohort", JSONObject().put("algorithm", FIRST_SET_ALGORITHM).put("sha256", cohort))
+            val reason = EntityCatalogCustody.append(cursor, receipt, target.instance, target.path)
+            if (reason != null) return unavailable(reason)
+
+            val custody = receipt.getJSONObject("custody")
+            val settings = custody.getJSONObject("raw_settings")
+            val matches = custody.getJSONObject("encoded_owner_match")
+            fun raw(key: String): String = settings.optJSONObject("dashboard_entity_$key")?.getString("value_text").orEmpty()
+            if (raw("instance") != target.instance || raw("dashboard_path") != target.path ||
+                raw("instance_origin") != target.origin || raw("instance_uuid") != target.uuid ||
+                (matches.getBoolean("filter_target") && raw("filter_enabled") == "1") ||
+                (matches.getBoolean("applied_target") && raw("learning_applied") == "1")
+            ) return unavailable("scope_changed")
+            receipt.toString().let { if (utf8(it).size <= MAX_RESPONSE_BYTES) it else unavailable("custody_limits") }
+        } catch (_: Exception) {
+            unavailable("invalid_custody")
+        }
+    }
 
     fun consume(cursor: Cursor, instance: String, path: String, includeCustody: Boolean = false): String {
         if (!cursor.moveToFirst()) return unavailable("missing_evidence")
