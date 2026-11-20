@@ -91,7 +91,8 @@ internal class DirectConfigPost(
         // taken before the handover probe, which waits on the network: a save that lands during the
         // probe (an address typed while the handover was checking its own) must refuse this commit
         // rather than become its baseline and be overwritten.
-        val admissionBaselineHash = io.panelassistant.android.config.ConfigHash.of(directMutationValues())
+        val admissionBaseline = directMutationValues()
+        val admissionBaselineHash = io.panelassistant.android.config.ConfigHash.of(admissionBaseline)
         // Settle a handed-over Home Assistant URL before anything else looks at `ha_url`: every
         // admission decision below reads the posted parameters, and a handover that verified is an
         // ordinary `ha_url` write from here on.
@@ -105,7 +106,7 @@ internal class DirectConfigPost(
             return
         }
         if (rejectHardenedNetworkAdb(call, p["network_adb"])) return
-        if (rejectOwnerOnlySettings(call, postedValues)) return
+        if (rejectOwnerOnlySettings(call, postedValues, admissionBaseline)) return
         val requestedAutoSleepSource = p[PresenceMode.KEY] ?: config.presenceMode.wire
         val requestedAutoSleep = p["auto_sleep"]?.let(SettingValue::parseBool) ?: config.autoSleep
         val enablingAutoSleep = autoSleepRequiresHaAdmission(
@@ -306,7 +307,8 @@ internal class DirectConfigPost(
             synchronized(directConfigMutationLock) {
                 val saved = rendererPreparation.transaction {
                     val persisted = config.synchronizedTransaction {
-                    if (io.panelassistant.android.config.ConfigHash.of(directMutationValues()) != admissionBaselineHash ||
+                    val currentValues = directMutationValues()
+                    if (io.panelassistant.android.config.ConfigHash.of(currentValues) != admissionBaselineHash ||
                         SettingsRegistry.automaticBrightnessBoundsError(
                             postedValues, config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,
                         ) != null
@@ -316,7 +318,7 @@ internal class DirectConfigPost(
                     }
                     mutationPlan = planDirectConfigMutation(
                         posted = postedValues,
-                        before = directMutationValues().let { before ->
+                        before = currentValues.let { before ->
                             // An ON the door let through while Panel Assistant manages network ADB is the
                             // owner's press (PaneldServer refuses it otherwise). ADB is off, so compare it with
                             // off: an ON queued while the lease held (a restore, say) would otherwise make the
@@ -635,17 +637,19 @@ internal class DirectConfigPost(
     }
 
     /**
-     * The owner's REST API switch changes only from the settings page: on the panel (loopback), over the `/ui`
-     * socket or through the sidebar relay. A LAN HTTP client and Panel Assistant cannot change it, so the API's
-     * own callers cannot turn it on. A posted value equal to the stored one is no change and passes, since the
-     * settings form posts every key.
+     * The panel itself and authenticated sidebar users can change the REST API switch. Every origin may submit
+     * its unchanged value with other settings. Compare with the baseline the commit rechecks before writing.
      */
-    private suspend fun rejectOwnerOnlySettings(call: OpCall, posted: Map<String, String>): Boolean {
-        if (!call.origin.isPanelAssistant && (call.http == null || call.origin.isLoopback)) return false
+    private suspend fun rejectOwnerOnlySettings(
+        call: OpCall,
+        posted: Map<String, String>,
+        admissionBaseline: Map<String, String>,
+    ): Boolean {
+        if (call.origin.isLoopback || call.origin.isUser) return false
         val changed = SettingsRegistry.ownerOnlyKeys.filter { key ->
             val value = posted[key] ?: return@filter false
             val spec = SettingsRegistry.spec(key) ?: return@filter false
-            (SettingValue.validate(spec, value) as? Validation.Ok)?.normalized != directMutationValues()[key]
+            (SettingValue.validate(spec, value) as? Validation.Ok)?.normalized != admissionBaseline[key]
         }
         if (changed.isEmpty()) return false
         call.respondText(

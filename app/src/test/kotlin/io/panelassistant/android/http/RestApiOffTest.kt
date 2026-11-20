@@ -1,5 +1,8 @@
 package io.panelassistant.android.http
 
+import com.sun.net.httpserver.HttpServer
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -13,23 +16,42 @@ import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readText
+import io.ktor.websocket.send
 import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
 import io.panelassistant.android.ManageReply
 import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.SettingsRegistry
-import io.panelassistant.android.config.Validation
+import io.panelassistant.android.device.profile.DataDeviceProfile
 import io.panelassistant.android.device.profile.ProfileValidator
+import io.panelassistant.android.device.profile.ProfileYaml
+import io.panelassistant.android.device.profile.testProfileDocument
+import io.panelassistant.android.haUrl
+import io.panelassistant.android.panelassistant.PanelAssistantManagement
+import io.panelassistant.android.panelassistant.PanelAssistantManagementRequests
+import io.panelassistant.android.panelassistant.PanelAssistantSession
+import io.panelassistant.android.panelassistant.PanelAssistantSessionEvent
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.setHaConnection
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Test
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
@@ -184,55 +206,186 @@ class RestApiOffTest {
         setBody(JSONObject(values).toString())
     }
 
-    private fun turnOff(config: Config) = assertTrue(config.commitRaw(requireNotNull(SettingsRegistry.spec("rest_api")), "false"))
+    private fun restSetting(config: Config, enabled: Boolean) =
+        assertTrue(config.commitRaw(requireNotNull(SettingsRegistry.spec("rest_api")), enabled.toString()))
 
-    @Test fun `only the owner's settings page changes rest_api`() = served { config, fixture, peer ->
-        data class Row(val writer: String, val allowed: Boolean, val write: suspend () -> Boolean)
-        val on = mapOf("rest_api" to true)
-        val rows = listOf(
-            Row("HTTP from a LAN peer", false) { peer(lan); post(on).status.value in 200..299 },
-            Row("HTTP from the session's address (Home Assistant's rest_command)", false) {
-                grant(config); peer(session)
-                (post(on).status.value in 200..299).also { assertTrue(config.recordRestApiSession(emptyList(), null)) }
-            },
-            Row("Panel Assistant's settings op", false) {
-                manage(fixture, JSONObject().put("rest_api", "true"), CommandOrigin.panelAssistant()).outcome == "applied"
-            },
-            Row("Panel Assistant's managed settings", false) {
-                fixture.server.applyManagedSettings(mapOf("rest_api" to "true")) { true } == null
-            },
-            Row("HTTP from the panel itself (loopback)", true) { peer("127.0.0.1"); post(on).status.value in 200..299 },
-            Row("a LAN page over the /ui socket", true) {
-                manage(fixture, JSONObject().put("rest_api", "true"), CommandOrigin.peer(lan).withConnection("ui-1")).outcome == "applied"
-            },
-            Row("the sidebar relay", true) {
-                manage(
-                    fixture, JSONObject().put("rest_api", "true"),
-                    CommandOrigin.user("0123456789abcdef0123456789abcdef").withConnection("relay-1"),
-                ).outcome == "applied"
-            },
+    private suspend fun ApplicationTestBuilder.socketSettings(values: Map<String, Any>): JSONObject {
+        val client = createClient { install(WebSockets) }
+        lateinit var answer: JSONObject
+        client.webSocket("/ui", request = { header(HttpHeaders.Host, "localhost") }) {
+            val id = UUID.randomUUID().toString()
+            send(Frame.Text(settingsEvent(id, values).toString()))
+            answer = withTimeout(20_000) {
+                var frame: JSONObject
+                do frame = JSONObject((incoming.receive() as Frame.Text).readText())
+                while (frame.optString("command_id") != id || frame.optBoolean("interim"))
+                frame
+            }
+        }
+        return answer
+    }
+
+    private fun settingsEvent(id: String, values: Map<String, Any>) =
+        JSONObject().put("kind", "manage").put("command_id", id).put("op", "settings").put("args", JSONObject(values))
+
+    private suspend fun relaySettings(fixture: PaneldServerHttpFixture, values: Map<String, Any>): JSONObject = coroutineScope {
+        val session = "settings-relay-session"
+        val requests = PanelAssistantManagementRequests(
+            this,
+            PanelAssistantManagement.of({ error("unused") }, { _, _ -> error("unused") }, { fixture.door }),
+            PanelAssistantSession(5, session, listOf("management", "ui_subscribe", "ui_bundle"), "1.1.0"),
+            { System.nanoTime() / 1_000_000 },
         )
-        for (row in rows) {
-            turnOff(config)
-            val answered = row.write()
-            assertEquals(row.allowed, answered, row.writer)
-            assertEquals(row.allowed, config.restApi, row.writer)
+        try {
+            val id = UUID.randomUUID().toString()
+            val event = settingsEvent(id, values).put("session", session).put(
+                "origin", JSONObject().put("user", "0123456789abcdef0123456789abcdef").put("connection", "sidebar-1"),
+            )
+            val frame = JSONObject().put("id", 1).put("type", "event").put("event", event)
+            requests.onRequest(PanelAssistantTransportProtocol.sessionEvent(frame, 1L) as PanelAssistantSessionEvent.Manage)
+            withTimeout(20_000) {
+                var answer: JSONObject?
+                do {
+                    answer = requests.next(2L)?.let(::JSONObject)
+                    if (answer == null) delay(10)
+                } while (answer?.optString("command_id") != id || answer.optBoolean("interim"))
+                requireNotNull(answer)
+            }
+        } finally {
+            requests.close()
         }
     }
 
-    @Test fun `a LAN form post that leaves rest_api unchanged still saves`() = served { config, _, peer ->
-        peer(lan)
-        val saved = post(mapOf("rest_api" to false, "friendly_name" to "Hall"))
-        assertEquals(HttpStatusCode.OK, saved.status, saved.bodyAsText())
-        assertEquals("Hall", config.friendlyName)
-        val refused = post(mapOf("rest_api" to true, "friendly_name" to "Kitchen"))
-        assertEquals(HttpStatusCode.Forbidden, refused.status)
-        assertEquals("owner-only-setting", JSONObject(refused.bodyAsText()).getString("error"))
-        assertEquals("Hall", config.friendlyName, "the refused save changed nothing")
-        assertFalse(config.restApi)
+    @Test fun `only loopback and authenticated sidebar requests change rest_api`() = served { config, fixture, peer ->
+        data class Row(val writer: String, val expected: String, val write: suspend (Map<String, Any>) -> String)
+        val rows = listOf(
+            Row("HTTP from a LAN peer", "owner-only-setting") { values ->
+                peer(lan)
+                val response = post(values)
+                assertEquals(HttpStatusCode.Forbidden, response.status, response.bodyAsText())
+                JSONObject(response.bodyAsText()).getString("error")
+            },
+            Row("HTTP from Home Assistant's address", "owner-only-setting") { values ->
+                grant(config); peer(session)
+                try {
+                    val response = post(values)
+                    assertEquals(HttpStatusCode.Forbidden, response.status, response.bodyAsText())
+                    JSONObject(response.bodyAsText()).getString("error")
+                } finally {
+                    assertTrue(config.recordRestApiSession(emptyList(), null))
+                }
+            },
+            Row("LAN /ui socket", "owner-only-setting") { values ->
+                peer(lan)
+                val answer = socketSettings(values)
+                assertEquals("refused", answer.getString("outcome"), answer.toString())
+                answer.getJSONObject("result").getString("error")
+            },
+            Row("Panel Assistant's settings op", "not-commandable") { values ->
+                val reply = manage(fixture, JSONObject(values), CommandOrigin.panelAssistant())
+                assertEquals("refused", reply.outcome, reply.toString())
+                (reply.result as String).trim()
+            },
+            Row("Panel Assistant's managed settings", "not_commandable") { values ->
+                requireNotNull(fixture.server.applyManagedSettings(values.mapValues { it.value.toString() }) { true })
+            },
+            Row("loopback HTTP", "applied") { values ->
+                peer("127.0.0.1")
+                val response = post(values)
+                assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+                "applied"
+            },
+            Row("loopback /ui socket", "applied") { values ->
+                peer("127.0.0.1")
+                socketSettings(values).getString("outcome")
+            },
+            Row("authenticated sidebar relay", "applied") { values ->
+                relaySettings(fixture, values).getString("outcome")
+            },
+        )
+        for (row in rows) for (requested in listOf(true, false)) {
+            restSetting(config, !requested)
+            val originalName = config.friendlyName
+            val label = "${row.writer} requests rest_api=$requested"
+            val allowed = row.expected == "applied"
+            assertEquals(row.expected, row.write(mapOf("rest_api" to requested, "friendly_name" to label)), label)
+            assertEquals(if (allowed) requested else !requested, config.restApi, label)
+            assertEquals(if (allowed) label else originalName, config.friendlyName, label)
+        }
     }
 
-    @Test fun `an import or a revision rollback leaves rest_api as it is`() = served { config, fixture, peer ->
+    @Test fun `LAN settings requests that leave rest_api unchanged still save`() = served { config, _, peer ->
+        peer(lan)
+        for (enabled in listOf(false, true)) {
+            restSetting(config, enabled)
+            val saved = post(mapOf("rest_api" to enabled, "friendly_name" to "HTTP $enabled"))
+            assertEquals(HttpStatusCode.OK, saved.status, saved.bodyAsText())
+            assertEquals("HTTP $enabled", config.friendlyName)
+            val answer = socketSettings(mapOf("rest_api" to enabled, "friendly_name" to "Socket $enabled"))
+            assertEquals("applied", answer.getString("outcome"), answer.toString())
+            assertEquals("Socket $enabled", config.friendlyName)
+            assertEquals(enabled, config.restApi)
+        }
+    }
+
+    @Test fun `a change to rest_api during a handover cannot reclassify a LAN save`() = served { config, _, peer ->
+        for (posted in listOf(false, true)) {
+            restSetting(config, false)
+            peer(lan)
+            val probing = CompletableDeferred<Unit>()
+            val resume = CountDownLatch(1)
+            val ha = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+                createContext("/auth/providers") { exchange ->
+                    probing.complete(Unit)
+                    resume.await(5, TimeUnit.SECONDS)
+                    val body = """{"providers":[{"name":"Local","id":null,"type":"homeassistant"}]}""".toByteArray()
+                    exchange.responseHeaders.add("Content-Type", "application/json")
+                    exchange.sendResponseHeaders(200, body.size.toLong())
+                    exchange.responseBody.use { it.write(body) }
+                }
+                start()
+            }
+            try {
+                coroutineScope {
+                    val queued = async {
+                        post(mapOf(
+                            "rest_api" to posted,
+                            "friendly_name" to "Queued LAN settings",
+                            "ha_setup_handover" to true,
+                            "ha_url_handover" to "http://127.0.0.1:${ha.address.port}",
+                        ))
+                    }
+                    try {
+                        withTimeout(10_000) { probing.await() }
+                        peer("127.0.0.1")
+                        val ownerSave = post(mapOf("rest_api" to true, "friendly_name" to "Owner settings"))
+                        assertEquals(HttpStatusCode.OK, ownerSave.status, ownerSave.bodyAsText())
+                        resume.countDown()
+
+                        val response = withTimeout(10_000) { queued.await() }
+                        val body = JSONObject(response.bodyAsText())
+                        if (posted) {
+                            assertEquals(HttpStatusCode.Forbidden, response.status, body.toString())
+                            assertEquals("owner-only-setting", body.getString("error"), body.toString())
+                        } else {
+                            assertEquals(HttpStatusCode.Conflict, response.status, body.toString())
+                            assertEquals("configuration-stale", body.getString("status"), body.toString())
+                        }
+                        assertTrue(config.restApi)
+                        assertEquals("Owner settings", config.friendlyName)
+                        assertEquals("", config.haUrl)
+                    } finally {
+                        resume.countDown()
+                        queued.cancelAndJoin()
+                    }
+                }
+            } finally {
+                ha.stop(0)
+            }
+        }
+    }
+
+    @Test fun `configuration imports and revision rollbacks preserve the current rest_api value`() = served { config, fixture, peer ->
         peer("127.0.0.1")
         // The import reads a fresh capability snapshot; this fixture never probes, so the current one is renewed.
         val observations = fixture.server.javaClass.getDeclaredField("managementObservations")
@@ -248,36 +401,45 @@ class RestApiOffTest {
             assertEquals(HttpStatusCode.OK, response.status, text)
             return JSONObject(text)
         }
-        val turnedOn = import(mapOf("rest_api" to "true", "friendly_name" to "Imported"))
-        assertEquals("Imported", config.friendlyName)
-        assertFalse(config.restApi, "an import never turns it on")
-        val skipped = turnedOn.optJSONArray("skipped") ?: JSONArray()
-        assertTrue((0 until skipped.length()).any { skipped.getString(it) == "rest_api" }, turnedOn.toString())
+        for (enabled in listOf(false, true)) {
+            restSetting(config, enabled)
+            val importedName = "Imported $enabled"
+            val result = import(mapOf("rest_api" to (!enabled).toString(), "friendly_name" to importedName))
+            val skipped = result.getJSONArray("skipped")
+            assertTrue((0 until skipped.length()).any { skipped.getString(it) == "rest_api" }, result.toString())
+            assertEquals(enabled, config.restApi)
+            assertEquals(importedName, config.friendlyName)
 
-        assertTrue(config.commitRaw(requireNotNull(SettingsRegistry.spec("rest_api")), "true"))
-        import(mapOf("rest_api" to "false", "friendly_name" to "Again"))
-        assertTrue(config.restApi, "nor off")
-        import(mapOf("friendly_name" to "Absent"))
-        assertTrue(config.restApi, "absent leaves it")
-
-        turnOff(config)
-        val revisions = JSONArray(client.get("/api/v1/config/revisions").bodyAsText())
-        assertTrue(revisions.length() > 0)
-        assertTrue(config.commitRaw(requireNotNull(SettingsRegistry.spec("rest_api")), "true"))
-        for (i in 0 until revisions.length()) {
+            // An owner save records both old values in the rollback revision.
+            val saved = post(mapOf("rest_api" to !enabled, "friendly_name" to "Changed $enabled"))
+            assertEquals(HttpStatusCode.OK, saved.status, saved.bodyAsText())
+            assertEquals(!enabled, config.restApi)
+            val revisions = JSONArray(client.get("/api/v1/config/revisions").bodyAsText())
             renew()
-            val restored = client.post("/api/v1/config/revisions/${revisions.getJSONObject(i).getLong("id")}/restore")
+            val restored = client.post("/api/v1/config/revisions/${revisions.getJSONObject(0).getLong("id")}/restore")
             assertEquals(HttpStatusCode.OK, restored.status, restored.bodyAsText())
-            assertTrue(config.restApi, "a rollback leaves it")
+            assertEquals(!enabled, config.restApi)
+            assertEquals(importedName, config.friendlyName)
         }
+        import(mapOf("friendly_name" to "Absent"))
+        assertFalse(config.restApi)
+        assertEquals("Absent", config.friendlyName)
     }
 
-    @Test fun `a backup restore and a profile never set rest_api`() {
-        val decided = planRestoreSettings(mapOf("rest_api" to "true", "friendly_name" to "Restored"), null)
-        assertEquals(emptyList(), decided.errors, "ignored, never an error that sinks the archive")
-        assertEquals(mapOf("friendly_name" to "Restored"), decided.accepted)
-        assertTrue(ProfileValidator.settingDefault("rest_api", true) is Validation.Bad)
-        assertTrue(ProfileValidator.settingDefault("rest_api", false) is Validation.Bad)
+    @Test fun `a device profile cannot recommend rest_api`() {
+        val control = testProfileDocument().copy(settingDefaults = mapOf("dashboard_zoom" to 85))
+        assertTrue(ProfileValidator.validate(control, "1.0.0", bundled = false).isEmpty())
+        assertEquals(mapOf("dashboard_zoom" to "85"), DataDeviceProfile(control, "1.0.0", "test", false).settingDefaults)
+        for (enabled in listOf(false, true)) {
+            val document = control.copy(settingDefaults = control.settingDefaults + ("rest_api" to enabled))
+            val parsed = ProfileYaml.parse(ProfileYaml.serialize(document))
+            assertTrue(parsed.issues.isEmpty(), parsed.issues.toString())
+            val profile = requireNotNull(parsed.document)
+            val issues = ProfileValidator.validate(profile, "1.0.0", bundled = false)
+            assertEquals(listOf("setting_defaults.rest_api"), issues.map { it.path }, issues.toString())
+            val refused = assertFailsWith<IllegalStateException> { DataDeviceProfile(profile, "1.0.0", "test", false) }
+            assertTrue(refused.message.orEmpty().contains("rest_api"))
+        }
     }
 
     @Test fun `the session address matches in every spelling and nothing is resolved`() {

@@ -58,17 +58,19 @@ internal fun bindAcceptedHello(
     resolve: (String) -> List<java.net.InetAddress> = { host -> java.net.InetAddress.getAllByName(host).toList() },
 ): Boolean {
     if (route == null || !HaConnectionRoutes.isCurrent(config, route)) return false
-    // The lookup runs before the fence: a binding change during it must win, not be overwritten by this stale grant.
+    // The route carries the epoch from before this lookup. Learning the first binding can advance it,
+    // so validate that original route and hold the configuration lock through learning and the grants.
     val peers = sessionPeers(accepted.connectedPeer, route.url, resolve)
-    if (accepted.connection?.let { HaConnectionRoutes.learn(config, route, it, accepted.entryId) } == false) return false
-    // Learning the first binding moves the epoch: the binding this hello holds is the account's at that epoch.
-    val learned = HaConnectionRoute(route.owner, route.url, config.haRouteEpoch())
-    config.recordPanelAssistantGrant(accepted.capabilities)
-    // Binding changes forget the grant under the config lock; record it under the same lock, only for this binding.
-    if (!config.synchronizedTransaction {
-            sameBinding(config, learned) && config.recordRestApiSession(accepted.capabilities, peers)
+    val bound = config.synchronizedTransaction {
+        if (!HaConnectionRoutes.isCurrent(config, route)) return@synchronizedTransaction false
+        val connection = accepted.connection
+        if (connection != null && !HaConnectionRoutes.learn(config, route, connection, accepted.entryId)) {
+            return@synchronizedTransaction false
         }
-    ) return false
+        config.recordPanelAssistantGrant(accepted.capabilities)
+        config.recordRestApiSession(accepted.capabilities, peers)
+    }
+    if (!bound) return false
     io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.replace(config, route, accepted.haFacts, accepted.token)
     io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.hello(
         config, accepted.token, accepted.presenceOffer, accepted.presence, accepted.presenceReplied,

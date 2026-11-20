@@ -836,6 +836,38 @@ class ConfigPostProductionRouteTest {
         return out.toByteArray()
     }
 
+    @Test fun `restoring a backup preserves the panel's current REST API setting`() =
+        withFullReadServer { config, fixture ->
+            val restApi = requireNotNull(SettingsRegistry.spec("rest_api"))
+            val builder = fixture.backupBuilder(null, config)
+            builder.build(CompanionBackupRequest.EXCLUDED, "").use { artifact ->
+                setField(fixture.server, "onDurableStateRestored", {})
+                val observations = PaneldServer::class.java.getDeclaredField("managementObservations")
+                    .apply { isAccessible = true }.get(fixture.server) as ManagementObservations
+                val snapshot = observations.snapCache.get()
+                testApplication {
+                    application { fixture.mount(this) }
+                    for (enabled in listOf(false, true)) {
+                        assertTrue(config.commitRaw(restApi, enabled.toString()))
+                        val name = "Restored panel $enabled"
+                        val archive = rewriteManifest(artifact.file) {
+                            it.put("config", JSONObject().put("rest_api", !enabled).put("friendly_name", name))
+                        }
+                        observations.snapCache.set(snapshot)
+                        val response = client.post("/api/v1/restore") { setBody(archive) }
+                        assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+                        withTimeout(5_000) {
+                            while (InstallProgress.running) kotlinx.coroutines.delay(10)
+                        }
+                        val result = JSONObject(InstallProgress.json()).getJSONObject("result")
+                        assertEquals("succeeded", result.getJSONObject("config").getString("status"), result.toString())
+                        assertEquals(name, config.friendlyName)
+                        assertEquals(enabled, config.restApi)
+                    }
+                }
+            }
+        }
+
     @Test fun `a backup written by an MQTT release restores supported values without its broker settings`() =
         withFullReadServer { config, fixture ->
             config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Original panel")

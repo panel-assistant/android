@@ -87,6 +87,14 @@ class BackupFingerprintStatusTest {
         assertEquals(before, fingerprint())
     }
 
+    @Test fun changingTheRestApiSwitchDoesNotChangeTheBackupFingerprint() = withStatus { fixture, fingerprint ->
+        val before = fingerprint()
+        assertTrue("a fingerprint is reported", before != null)
+        fixture.values["rest_api"] = true
+        assertTrue(fixture.config.restApi)
+        assertEquals(before, fingerprint())
+    }
+
     @Test fun deviceLocalRowsCountButRuntimeScratchAndRowTimestampsDoNot() = withStatus { _, fingerprint ->
         val before = fingerprint()
         // The same value written again: only its timestamp moves.

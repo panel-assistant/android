@@ -2,19 +2,24 @@ package io.panelassistant.android
 
 import android.content.SharedPreferences
 import com.sun.net.httpserver.HttpServer
+import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
 import io.panelassistant.android.sensors.DashboardHaApiSessionProvider
 import io.panelassistant.android.panelassistant.PanelAssistantHelloIdentity
+import io.panelassistant.android.panelassistant.PanelAssistantSession
 import io.panelassistant.android.panelassistant.PanelAssistantTransportConnection
 import io.panelassistant.android.panelassistant.PanelAssistantTransportDemand
 import io.panelassistant.android.panelassistant.PanelAssistantTransportOwner
+import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import java.io.IOException
 import java.lang.reflect.Proxy
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.selects.onTimeout
@@ -216,22 +221,102 @@ class HaConnectionRoutesTest {
         removed.owner.close()
     }
 
-    @Test fun aBindingChangeDuringTheAddressLookupKeepsTheApiOpenForTheNewSetup() = runTest {
-        val ha = server()
-        val (config, _) = config(ha.url)
-        val granted = io.panelassistant.android.panelassistant.PanelAssistantSession(
-            protocol = 5, token = "opaque", integrationVersion = "1.1.0",
-            capabilities = listOf(io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL),
-            connectedPeer = java.net.InetAddress.getByName("192.0.2.6"),
+    @Test fun onlyTheRouteThatSurvivesAddressLookupMayLearnAndRecordGrants() {
+        val interleavings = listOf(
+            BindingChange.NONE to false,
+            BindingChange.SAME_OWNER to false,
+            BindingChange.SAME_OWNER to true,
+            BindingChange.DIFFERENT_OWNER to false,
+            BindingChange.DIFFERENT_OWNER to true,
         )
-        // A new Home Assistant's setup hands the panel over while the old session's bind is still resolving its host.
-        val bound = bindAcceptedHello(config, HaConnectionRoutes.current(config), granted) {
-            config.setHaConnection("http://replacement.invalid:8123", null)
-            listOf(java.net.InetAddress.getByName("192.168.50.8"))
+        for ((change, duringLookup) in interleavings) {
+            for (advertisesRoutes in listOf(false, true)) {
+                val case = "$change, duringLookup=$duringLookup, advertisesRoutes=$advertisesRoutes"
+                val (config, _) = config("http://original.invalid:8123")
+                val route = HaConnectionRoutes.current(config)
+                val hello = PanelAssistantSession(
+                    protocol = 5, token = "hello-token", integrationVersion = "1.1.0",
+                    capabilities = listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_RETIRED,
+                        PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL),
+                    connectedPeer = InetAddress.getByName("192.0.2.6"),
+                    connection = advertisement().takeIf { advertisesRoutes },
+                    entryId = "entry",
+                    haFacts = JSONObject().put("device_id", "dev1"),
+                )
+                val rebind = FutureTask { changeBinding(config, route, change) }
+                if (!duringLookup) rebind.run()
+                var lookedUp = false
+                var completedDuringLookup = false
+                var wroteBeforeLookup = false
+                val accepted = bindAcceptedHello(config, route, hello) {
+                    lookedUp = true
+                    wroteBeforeLookup = config.restApiOptionalGranted || config.uiRoutesClosed ||
+                        HaConnectionRoutes.panelAssistantEntryId(config) != null
+                    if (duringLookup) {
+                        Thread(rebind).start()
+                        rebind.get(5, TimeUnit.SECONDS)
+                        completedDuringLookup = true
+                    }
+                    listOf(InetAddress.getByName("192.168.50.8"))
+                }
+
+                if (!duringLookup || lookedUp) rebind.get(5, TimeUnit.SECONDS)
+                val current = change == BindingChange.NONE
+                assertEquals(case, current || duringLookup, lookedUp)
+                assertFalse(case, wroteBeforeLookup)
+                assertEquals(case, duringLookup, completedDuringLookup)
+                assertEquals(case, current, accepted)
+                assertEquals(case, current, config.restApiOptionalGranted)
+                assertEquals(case, current, config.uiRoutesClosed)
+                assertEquals(case, if (current) listOf("192.0.2.6", "192.168.50.8") else emptyList<String>(), config.haSessionPeers)
+                assertEquals(case, if (current && advertisesRoutes) "entry" else null, HaConnectionRoutes.panelAssistantEntryId(config))
+                assertEquals(case, if (current) "dev1" else null, PanelAssistantHaFactsStore.read(config)?.deviceId)
+            }
         }
-        assertFalse("the stale bind must not record", bound)
-        assertFalse("the new setup's calls stay served", config.restApiOptionalGranted)
-        assertEquals("", config.haSessionPeer)
+    }
+
+    @Test fun onlyTheCurrentBindingCanClearTheRestApiGrantOnEntryRemoved() = runTest {
+        val ha = server()
+        val capability = listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL)
+        val granted = PanelAssistantSession(protocol = 5, token = "opaque", integrationVersion = "1.1.0",
+            capabilities = capability, connectedPeer = InetAddress.getByName("192.0.2.6"))
+        for (change in BindingChange.entries) {
+            val (config, _) = config(ha.url)
+            val route = HaConnectionRoutes.current(config)
+            assertTrue(bindAcceptedHello(config, route, granted) { emptyList() })
+            val removed = native(config, Socket(refuse = PanelAssistantTransportProtocol.CODE_ENTRY_REMOVED, beforeRefusal = {
+                if (change != BindingChange.NONE) {
+                    changeBinding(config, route, change)
+                    val replacement = granted.copy(connectedPeer = InetAddress.getByName("192.0.2.7"))
+                    assertTrue(bindAcceptedHello(config, HaConnectionRoutes.current(config), replacement) { emptyList() })
+                }
+            }))
+            removed.owner.replaceDemand(PanelAssistantTransportDemand(route.owner, helloIdentity))
+            runCurrent()
+            assertEquals(change.name, PanelAssistantTransportProtocol.CODE_ENTRY_REMOVED, removed.owner.status.refusal)
+            assertEquals(change.name, change != BindingChange.NONE, config.restApiOptionalGranted)
+            assertEquals(change.name, if (change == BindingChange.NONE) "" else "192.0.2.7", config.haSessionPeer)
+            removed.owner.close()
+        }
+    }
+
+    private enum class BindingChange { NONE, SAME_OWNER, DIFFERENT_OWNER }
+
+    private fun changeBinding(config: Config, route: HaConnectionRoute, change: BindingChange) {
+        when (change) {
+            BindingChange.NONE -> assertEquals(route, HaConnectionRoutes.current(config))
+            BindingChange.SAME_OWNER -> {
+                // Provisioning replaces the access token. This owner is still identified by its refresh token.
+                assertTrue(config.setHaConnection(route.owner.url, "replacement-access"))
+                val replacement = HaConnectionRoutes.current(config)
+                assertEquals(route.owner, replacement.owner)
+                assertNotEquals(route.epoch, replacement.epoch)
+            }
+            BindingChange.DIFFERENT_OWNER -> {
+                assertTrue(config.setHaConnection("http://replacement.invalid:8123", null))
+                assertNotEquals(route.owner, HaConnectionRoutes.current(config).owner)
+            }
+        }
     }
 
     @Test fun aRouteThatStopsAnsweringStillMovesTheRendererToItsPeer() = runTest {
@@ -511,6 +596,7 @@ class HaConnectionRoutesTest {
         private val answerPings: Boolean = true,
         override val connectedPeer: java.net.InetAddress? = null,
         private val refuse: String? = null,
+        private val beforeRefusal: () -> Unit = {},
         private val hello: (JSONObject) -> Unit = {},
     ) : PanelAssistantTransportConnection {
         private val inbound = Channel<String>(Channel.UNLIMITED)
@@ -519,8 +605,11 @@ class HaConnectionRoutesTest {
             val frame = JSONObject(text)
             val id = frame.getLong("id")
             when (frame.getString("type")) {
-                "panel_assistant/hello" -> if (refuse != null) inbound.trySend(JSONObject().put("id", id).put("type", "result")
-                    .put("success", false).put("error", JSONObject().put("code", refuse).put("message", "refused")).toString())
+                "panel_assistant/hello" -> if (refuse != null) {
+                    beforeRefusal()
+                    inbound.trySend(JSONObject().put("id", id).put("type", "result").put("success", false)
+                        .put("error", JSONObject().put("code", refuse).put("message", "refused")).toString())
+                }
                 else inbound.trySend(JSONObject().put("id", id).put("type", "result")
                     .put("success", true).put("result", JSONObject().put("protocol", 5).put("session", "opaque")
                         .put("capabilities", JSONArray()).put("integration", JSONObject().put("version", "1.0.0"))
