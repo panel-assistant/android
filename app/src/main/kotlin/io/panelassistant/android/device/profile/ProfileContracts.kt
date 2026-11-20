@@ -219,6 +219,7 @@ data class ProfilePresentation(
             "backup-restore-reservation-failed",
             "backup-revision-store-failed",
             "backup-post-write-coherency-failed",
+            "backup-catalog-changed-selection-unchanged",
             "backup-import-partial-selection-unchanged",
             "backup-restored-selection-unchanged",
             "backup-restored-selection-staged",

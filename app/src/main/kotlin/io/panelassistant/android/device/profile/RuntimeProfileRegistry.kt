@@ -405,6 +405,27 @@ class RuntimeProfileRegistry internal constructor(
     ): ProfileBackupRestoreResult {
         ensureHydrated()
         val before = statusLocked()
+        val receiptBefore = readManagedReceipt()
+        val result = restoreBackupLocked(payload, expectedCatalogRevision, before)
+        // Managed housekeeping reserves a catalogue revision before the first unlink. A failed
+        // sync or receipt write can therefore leave a partial restore even with no new imports.
+        if (result.outcome != ProfileBackupRestoreOutcome.SUCCEEDED && result.imported.isEmpty() &&
+            (catalogRevision() != before.catalogRevision || readManagedReceipt() != receiptBefore)) {
+            return result.copy(
+                outcome = ProfileBackupRestoreOutcome.PARTIAL,
+                alreadyPresent = result.alreadyPresent.filter { it in entries },
+                message = "The profile catalog changed before restore could finish. Selection was unchanged.",
+                presentation = ProfilePresentation("backup-catalog-changed-selection-unchanged"),
+            )
+        }
+        return result
+    }
+
+    private fun restoreBackupLocked(
+        payload: ProfileBackup,
+        expectedCatalogRevision: Long,
+        before: ProfileStatus,
+    ): ProfileBackupRestoreResult {
         if (expectedCatalogRevision != before.catalogRevision) {
             return rejectedBackupRestore(
                 before,
@@ -968,6 +989,13 @@ class RuntimeProfileRegistry internal constructor(
         val pinned = payload.selection as? ProfileSelection.Pinned ?: return payload.selection
         if (pinned.ref in available) return pinned
         if (payload.revisions.any { it.ref.id == pinned.ref.id }) return null
+        // An import may be absent from the bounded inventory while managed cleanup is pending.
+        // A stock successor is only appropriate for a retired bundled revision.
+        val file = store.importedFile(pinned.ref)
+        if (store.expectedRef(file) != pinned.ref || file.exists() || entries[pinned.ref]?.origin == ProfileOrigin.IMPORTED) return null
+        val receipt = readManagedReceipt()
+        if (receipt?.supersededImports != null && receipt.ref?.id == pinned.ref.id &&
+            (receipt.ref == pinned.ref || pinned.ref.revision in receipt.supersededImports)) return null
         return currentBundledAsset(pinned)?.let { ProfileSelection.Pinned(it.ref) }
     }
 
