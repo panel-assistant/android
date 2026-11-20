@@ -496,7 +496,9 @@ internal class PanelAssistantTransportOwner(
                                         described,
                                         PanelAssistantTransportProtocol.CAPABILITY_UNKNOWN_STATE in outcome.session.capabilities,
                                     )
-                                    speaking?.open(opened, outcome.session.token, session.baseUrl)
+                                    speaking?.open(
+                                        opened, outcome.session.token, session.baseUrl, outcome.session.voiceRunPipeline,
+                                    )
                                     // Start the handshake only once initial sampling can no longer block its carrier.
                                     if (streaming != null && streamGrant != null) streaming.open(outcome.session.token, streamGrant)
                                     holdSession(run, opened, outcome.session, reporting, filtering, loading, commanding, speaking, streaming, demand.credential, helloId)

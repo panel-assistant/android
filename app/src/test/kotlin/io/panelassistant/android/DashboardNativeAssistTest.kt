@@ -56,15 +56,14 @@ class DashboardNativeAssistTest {
         DashboardAssist.serveWith({ error("settings unreadable") }) { error("microphone gone") }
         assertFalse(DashboardAssist.offered())
         assertTrue(DashboardAssist.press(null) is VoiceTestTrigger.Result.Unavailable)
-            }
+    }
 
     /**
      * Every way Home Assistant's frontend (46204a195554) presses Assist, as the page sends it. Each that leaves the
-     * assistant to the panel listens, a card's default that asks not to included: a panel is not typed on. Each
-     * that names an assistant is declined, since the panel cannot promise which one its turn runs. The quick bar's
-     * typed prompt is already dropped by the frontend.
+     * assistant to the panel uses the existing choice. Each named choice reaches the voice service as sent.
+     * A wall panel listens even when a card's default asks to type.
      */
-    @Test fun everyFrontendPressListensOnThePanelsOwnAssistantOrSaysWhyNot() {
+    @Test fun everyFrontendPressListensOnTheRequestedOrPanelsOwnAssistant() {
         val callers = linkedMapOf(
             "toolbar button" to """{"pipeline_id":"last_used","start_listening":true}""",
             "keyboard shortcut a" to """{"pipeline_id":"last_used","start_listening":true}""",
@@ -77,24 +76,15 @@ class DashboardNativeAssistTest {
             "quick bar prompt" to """{"pipeline_id":"last_used","start_listening":false}""",
             "no payload" to null,
         )
-        var listened = 0
-        DashboardAssist.serveWith({ true }) { listened++; VoiceTestTrigger.Result.Accepted }
+        val listened = mutableListOf<String?>()
+        DashboardAssist.serveWith({ true }) { pipelineId -> listened += pipelineId; VoiceTestTrigger.Result.Accepted }
         val outcome = callers.mapValues { (_, payload) ->
             val raw = """{"type":"assist/show"${payload?.let { ",\"payload\":$it" } ?: ""}}"""
             val show = ExternalBusProtocol.parse(raw) as ExternalBusProtocol.Incoming.AssistShow
             DashboardAssist.press(show.pipelineId)
         }
-        val declined = VoiceTestTrigger.Result.Refused(DashboardAssist.OTHER_ASSISTANT_REASON)
-        assertEquals(
-            callers.keys.associateWith { if (it.contains("names")) declined else VoiceTestTrigger.Result.Accepted },
-            outcome,
-        )
-        assertEquals("a declined press never touches the microphone", callers.keys.count { !it.contains("names") }, listened)
-    }
-
-    @Test fun onlyAPressThatLeavesTheAssistantToThePanelRuns() {
-        mapOf(null to true, "" to true, "last_used" to true, "preferred" to false, "p-kitchen" to false, "LAST_USED" to false)
-            .forEach { (asked, runs) -> assertEquals("$asked", runs, DashboardAssist.runs(asked)) }
+        assertEquals(callers.keys.associateWith { VoiceTestTrigger.Result.Accepted }, outcome)
+        assertEquals(listOf(null, null, null, null, "preferred", "p-preferred", "p-kitchen", "p-kitchen", null, null), listened)
     }
 
     @Test fun thePanelTakesTheButtonOnlyWhereATurnCanRun() {

@@ -266,5 +266,6 @@ internal fun voiceAssistantCoordinator(
         muted = muted,
         stopWordModel = { StopWordModel.load(context) },
         log = log,
+        supportsPipelineSelection = voice::supportsPipelineSelection,
     ).also { VoiceAttention.prepare(context) }
 }

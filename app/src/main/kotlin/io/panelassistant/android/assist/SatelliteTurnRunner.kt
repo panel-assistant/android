@@ -46,7 +46,7 @@ internal class SatelliteTurnRunner(
         playback: AssistPlayback,
         onReply: (String) -> Unit,
     ): AssistOutcome {
-        val turn = voice.begin(request.wakeWordId, request.continued)
+        val turn = voice.begin(request.wakeWordId, request.continued, request.pipelineId)
             ?: return AssistOutcome(
                 error = AssistError(CODE_UNAVAILABLE, "Panel Assistant is not connected"),
                 turn = VoiceTurnRecord(null, null, VoiceTurnRecord.ERROR, CODE_UNAVAILABLE, null),

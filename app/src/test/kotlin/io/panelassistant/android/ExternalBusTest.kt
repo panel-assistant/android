@@ -60,13 +60,19 @@ class ExternalBusProtocolTest {
             ExternalBusProtocol.parse("""{"type":"assist/show"}"""),
         )
         assertEquals(
-            "values of the wrong type are ignored, not coerced",
+            "a malformed start-listening flag uses the ordinary default",
             ExternalBusProtocol.Incoming.AssistShow(null, startListening = true),
-            ExternalBusProtocol.parse("""{"type":"assist/show","payload":{"pipeline_id":7,"start_listening":"no"}}"""),
+            ExternalBusProtocol.parse("""{"type":"assist/show","payload":{"pipeline_id":null,"start_listening":"no"}}"""),
         )
-        val long = ExternalBusProtocol.parse("""{"type":"assist/show","payload":{"pipeline_id":"${"p".repeat(500)}"}}""")
-            as ExternalBusProtocol.Incoming.AssistShow
-        assertEquals(128, long.pipelineId!!.length)
+        val longest = "p".repeat(64)
+        assertEquals(
+            ExternalBusProtocol.Incoming.AssistShow(longest, startListening = true),
+            ExternalBusProtocol.parse("""{"type":"assist/show","payload":{"pipeline_id":"$longest"}}"""),
+        )
+        listOf("7", "\"${longest}p\"", "\" \"", "\"a\\u0000b\"").forEach { invalid ->
+            val parsed = ExternalBusProtocol.parse("""{"type":"assist/show","payload":{"pipeline_id":$invalid}}""")
+            assertEquals(ExternalBusProtocol.Incoming.Malformed("invalid-pipeline-id"), parsed)
+        }
     }
 
     @Test fun `malformed ids and result shapes are rejected rather than coerced`() {

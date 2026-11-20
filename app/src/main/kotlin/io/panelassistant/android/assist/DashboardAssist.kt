@@ -21,13 +21,13 @@ import java.util.concurrent.CopyOnWriteArraySet
  */
 internal object DashboardAssist {
     fun interface Starter {
-        fun start(): VoiceTestTrigger.Result
+        fun start(pipelineId: String?): VoiceTestTrigger.Result
     }
 
     /** The frontend's name for the assistant its page last used, which the panel does not share. */
     const val LAST_USED = "last_used"
 
-    /** A press named an assistant, which the panel cannot promise its turn runs. */
+    /** A press named an assistant that the current Panel Assistant session cannot select. */
     const val OTHER_ASSISTANT_REASON = "the page asked for an assistant this panel's voice assistant does not run"
 
     @Volatile private var available: () -> Boolean = { false }
@@ -47,14 +47,6 @@ internal object DashboardAssist {
         starter = null
         changed()
     }
-
-    /**
-     * Whether a press asking for [requested] runs on the panel. The page's last-used choice is its own memory,
-     * so the panel's assistant answers it. Any assistant the page names ("preferred" or a pipeline) is declined:
-     * the turn tells Panel Assistant only its wake word, which picks the pipeline from settings and a catalogue
-     * the panel sees late, so the panel cannot promise the named assistant answers, and must not run another.
-     */
-    fun runs(requested: String?): Boolean = requested.isNullOrEmpty() || requested == LAST_USED
 
     /**
      * Whether the panel takes the button: its voice assistant is on, it has a microphone, and the panel's
@@ -81,7 +73,7 @@ internal object DashboardAssist {
     fun press(pipelineId: String?): VoiceTestTrigger.Result {
         val start = starter ?: return VoiceTestTrigger.Result.Unavailable("the voice assistant is not running")
         return runCatching {
-            if (!runs(pipelineId)) VoiceTestTrigger.Result.Refused(OTHER_ASSISTANT_REASON) else start.start()
+            start.start(pipelineId?.takeIf { it.isNotEmpty() && it != LAST_USED })
         }.getOrElse { error -> VoiceTestTrigger.Result.Unavailable(error.javaClass.simpleName) }
     }
 

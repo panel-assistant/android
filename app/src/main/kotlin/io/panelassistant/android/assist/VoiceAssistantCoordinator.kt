@@ -143,6 +143,8 @@ internal data class VoiceTurnRequest(
     val continued: Boolean = false,
     /** When the wake word was heard, `System.nanoTime()` base; 0 when no wake word started this turn. */
     val heardAtNs: Long = 0L,
+    /** A dashboard press can choose a pipeline for every turn of its conversation. */
+    val pipelineId: String? = null,
 )
 
 /** An armed wake-word listener: a microphone consumer that reports activations until closed. */
@@ -243,6 +245,7 @@ class VoiceAssistantCoordinator internal constructor(
     private val wakeTestMs: Long = DEFAULT_WAKE_TEST_MS,
     /** Wall-clock milliseconds, for when the last command ended. */
     private val clock: () -> Long = System::currentTimeMillis,
+    private val supportsPipelineSelection: () -> Boolean = { false },
 ) : AutoCloseable, VoiceDiagnosticsControl, PageMicrophoneYield {
 
     private val lock = Any()
@@ -404,8 +407,17 @@ class VoiceAssistantCoordinator internal constructor(
         }
     }
 
-    /** Press-to-talk: start one run with the preferred pipeline, as if a wake word had fired. */
-    fun trigger(): VoiceTestTrigger.Result {
+    /** Press-to-talk: start one run with the panel's existing pipeline selection. */
+    fun trigger(): VoiceTestTrigger.Result = trigger(pipelineId = null)
+
+    internal fun triggerDashboardAssist(pipelineId: String?): VoiceTestTrigger.Result {
+        if (pipelineId != null && !supportsPipelineSelection()) {
+            return VoiceTestTrigger.Result.Refused(DashboardAssist.OTHER_ASSISTANT_REASON)
+        }
+        return trigger(pipelineId)
+    }
+
+    private fun trigger(pipelineId: String?): VoiceTestTrigger.Result {
         if (closed.get()) return VoiceTestTrigger.Result.Unavailable("voice assistant is shut down")
         val current = settings()
         if (!current.enabled) return VoiceTestTrigger.Result.Refused("voice assistant is disabled")
@@ -419,7 +431,7 @@ class VoiceAssistantCoordinator internal constructor(
             MicrophoneCheck.NO_AUDIO -> return VoiceTestTrigger.Result.Unavailable(NO_AUDIO_REASON)
             else -> Unit
         }
-        return when (beginRun(activation = null, current)) {
+        return when (beginRun(activation = null, current, generation = null, pipelineId = pipelineId)) {
             RunAdmission.STARTED -> VoiceTestTrigger.Result.Accepted
             RunAdmission.BUSY -> VoiceTestTrigger.Result.Refused(BUSY_REASON)
             // The platform refused the microphone foreground service, which on recent Android happens
@@ -508,9 +520,6 @@ class VoiceAssistantCoordinator internal constructor(
         if (!swallowed) beginRun(activation, settings(), generation)
     }
 
-    private fun beginRun(activation: WakeWordActivation?, current: VoiceSettings): RunAdmission =
-        beginRun(activation, current, null)
-
     /** A media player announcement Panel Assistant streams: played like a satellite announcement, wake word paused. */
     internal fun announceStreamedMedia(url: String, stream: String): Boolean {
         announce(VoiceAnnouncement(url, null, listenAfter = false, done = {}, stream = stream))
@@ -549,6 +558,7 @@ class VoiceAssistantCoordinator internal constructor(
         current: VoiceSettings,
         generation: Long?,
         announcement: VoiceAnnouncement? = null,
+        pipelineId: String? = null,
     ): RunAdmission {
         // Playing an announcement needs no microphone; listening afterwards does, and an announcement
         // still plays where the microphone has not proven itself.
@@ -603,7 +613,7 @@ class VoiceAssistantCoordinator internal constructor(
                     if (listens && mic != null) {
                         // An announcement stopped as it ended must not go on to listen.
                         coroutineContext.ensureActive()
-                        failed = !converse(mic, activation, current, speaker, stop?.listener)
+                        failed = !converse(mic, activation, current, speaker, stop?.listener, pipelineId)
                     }
                 } finally {
                     stop?.close()
@@ -692,8 +702,11 @@ class VoiceAssistantCoordinator internal constructor(
         current: VoiceSettings,
         speaker: AssistPlayback,
         stop: StopWordListener?,
+        pipelineId: String?,
     ): Boolean {
-        var request = VoiceTurnRequest(activation?.modelId, heardAtNs = activation?.heardAtNs ?: 0L)
+        var request = VoiceTurnRequest(
+            activation?.modelId, heardAtNs = activation?.heardAtNs ?: 0L, pipelineId = pipelineId,
+        )
         var turns = 0
         while (true) {
             // Cued first, so the listening tint that the state change raises already has this pipeline's colour.
