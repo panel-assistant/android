@@ -33,6 +33,7 @@ internal class HaAreaRuntime(
     private val config: Config,
     private val scope: CoroutineScope,
     private val directConfigMutationLock: Any,
+    private val onAreaAdopted: () -> Unit = {},
     private val stopping: () -> Boolean,
 ) {
     private val followLock = Any()
@@ -113,8 +114,8 @@ internal class HaAreaRuntime(
         }
         when (HaAreaProtocol.reconcile(snapshot.localArea, catalog.device.areaName, catalog.admin, snapshot.userOverride)) {
             HaAreaProtocol.ReconcileAction.ADOPT_HA -> withContext(Dispatchers.IO) {
-                synchronized(directConfigMutationLock) {
-                    if (!ownsHaAreaSnapshot(snapshot)) return@synchronized
+                val adopted = synchronized(directConfigMutationLock) {
+                    if (!ownsHaAreaSnapshot(snapshot)) return@synchronized false
                     config.synchronizedTransaction {
                         if (!ownsHaAreaSnapshot(snapshot)) return@synchronizedTransaction false
                         Log.i(TAG, "ha-area: adopting Home Assistant's area for this device")
@@ -123,6 +124,7 @@ internal class HaAreaRuntime(
                         config.commitHaArea(catalog.device.areaName, userOverride = false)
                     }
                 }
+                if (adopted) onAreaAdopted()
             }
             // Panel Assistant states the moved Area once Home Assistant reports it, and the rule then keeps it.
             HaAreaProtocol.ReconcileAction.WRITE_BACK -> if (allowWriteBack && ownsHaAreaSnapshot(snapshot)) {

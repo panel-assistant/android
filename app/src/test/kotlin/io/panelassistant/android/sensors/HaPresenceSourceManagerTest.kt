@@ -1,12 +1,27 @@
 package io.panelassistant.android.sensors
 
+import io.panelassistant.android.Config
 import io.panelassistant.android.HaAuthSnapshot
+import io.panelassistant.android.HaConnectionAdvertisement
+import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.PresenceMode
+import io.panelassistant.android.autoSleep
+import io.panelassistant.android.bindAcceptedHello
+import io.panelassistant.android.fakePreferences
+import io.panelassistant.android.haUrl
+import io.panelassistant.android.http.HaAreaRuntime
+import io.panelassistant.android.setHaConnection
+import io.panelassistant.android.storeStatedPush
 import io.panelassistant.android.http.HaAreaProtocol
 import io.panelassistant.android.panelassistant.PanelAssistantHaArea
 import io.panelassistant.android.panelassistant.PanelAssistantHaReads
 import io.panelassistant.android.panelassistant.PanelAssistantPresenceResult
 import io.panelassistant.android.panelassistant.PanelAssistantPresenceStated
 import io.panelassistant.android.panelassistant.PanelAssistantReadException
+import io.panelassistant.android.panelassistant.PanelAssistantPresenceStore
+import io.panelassistant.android.panelassistant.PanelAssistantSession
+import io.panelassistant.android.panelassistant.PanelAssistantSessionRequests
+import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.stableOwner
 import io.panelassistant.android.control.AutoSleepController
 import io.panelassistant.android.control.AutoSleepLearnedLease
@@ -24,8 +39,13 @@ import io.panelassistant.android.control.ScreenController
 import io.panelassistant.android.device.ScreenOff
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -47,6 +67,121 @@ import kotlin.concurrent.thread
  */
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class HaPresenceSourceManagerTest {
+    @Test fun `Auto sleep follows a Home Assistant Area rename within the same session`() = runTest {
+        followAreaRefresh("room", "Living room", ENTITY)
+    }
+
+    @Test fun `Auto sleep follows a Home Assistant device move within the same session`() = runTest {
+        followAreaRefresh("hall", "Hall", SECOND)
+    }
+
+    private suspend fun TestScope.followAreaRefresh(areaId: String, areaName: String, entityId: String) {
+        val config = Config(fakePreferences(mapOf(
+            "auto_sleep" to true,
+            PresenceMode.KEY to "home_assistant",
+            "ha_area" to "Room",
+            "panel_id" to "panel-device",
+        )).instance)
+        config.setHaConnection("https://ha.example", "token")
+        val requests = PanelAssistantSessionRequests(
+            offer = { PanelAssistantPresenceStore.offer(config) },
+            onRestated = { token, offer, code -> PanelAssistantPresenceStore.restated(config, token, offer, code) },
+        )
+        val session = "area-refresh"
+        val helloOffer = requests.helloOffer()
+        fun area(id: String, name: String) = JSONObject().put("id", id).put("name", name)
+            .put("admin", false).put("areas", JSONArray())
+        fun result(id: String, name: String, selected: String, digest: String) = JSONObject()
+            .put("area", area(id, name)).put("mode", "area").put("digest", digest.repeat(32))
+            .put("sources", JSONArray().put(source(selected, areaName = name)))
+        assertTrue(bindAcceptedHello(config, HaConnectionRoutes.current(config), PanelAssistantSession(
+            5, session, listOf("management"), "1",
+            connection = HaConnectionAdvertisement("a".repeat(32), "b".repeat(32), emptyList()),
+            entryId = "entry",
+            haFacts = JSONObject().put("device_id", "panel-device").put("area", area("room", "Room")),
+            presence = result("room", "Room", ENTITY, "1"),
+            presenceReplied = true,
+            presenceOffer = helloOffer,
+        )))
+        requests.open(session, helloOffer)
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val exact = FakeExactTransport(FakeExactConnection(), FakeExactConnection())
+        val owner = HaExactEntityStreamOwner(
+            scope = backgroundScope, auth = auth(), transport = exact, workerDispatcher = dispatcher,
+        )
+        lateinit var manager: HaPresenceSourceManager
+        val controller = AutoSleepController(
+            scope = backgroundScope,
+            screen = ScreenController(
+                FakeBacklight(), FakeScreenPower(), FakeRootShell(), FakeDaemon(), FakeWakeTap(),
+                ScreenOff.DAEMON_BLPOWER,
+            ),
+            configuration = { AutoSleepRuntimeConfig(config.autoSleep, config.haUrl, config.haArea) },
+            learning = object : AutoSleepLearning {
+                override fun learnedLease(partition: String, baseLeaseMs: Long) =
+                    AutoSleepLearnedLease(baseLeaseMs, 0, 0, MIN_AUTO_SLEEP_LEASE_MS)
+                override fun recordGap(partition: String, evidence: AutoSleepLocalEvidence, gapMs: Long) = Unit
+                override fun recordCorrection(partition: String, floorMs: Long) = Unit
+                override fun flush() = Unit
+            },
+            elapsedRealtime = { testScheduler.currentTime },
+            epochMillis = { 1_000L },
+            workerDispatcher = dispatcher,
+            sourceManagerFactory = { offer ->
+                manager = HaPresenceSourceManager(config, owner, offer, requests, requests::restate)
+                AutoSleepManagerHandle(manager::configure, manager::close, manager::refresh)
+            },
+        )
+        val areaScope = CoroutineScope(SupervisorJob(backgroundScope.coroutineContext.job) + dispatcher)
+        val areaRuntime = HaAreaRuntime(config, areaScope, Any(), onAreaAdopted = { controller.refresh() }) { false }
+        fun status() = JSONObject(controller.statusJson())
+        fun pushPresence(body: JSONObject): Set<String> = storeStatedPush(
+            config, PanelAssistantTransportProtocol.MANAGE_PRESENCE_UPDATE,
+            JSONObject().put("presence", body).put(PanelAssistantPresenceStore.STAMP, PanelAssistantPresenceStore.requestStamp()),
+            session,
+        ) { true }
+        try {
+            areaRuntime.startHaAreaConvergence()
+            assertTrue(controller.start())
+            runCurrent()
+            assertEquals("live", status().getString("phase"))
+            assertEquals("Room", status().getString("area_name"))
+
+            val refresh = JSONObject().put("ha", JSONObject().put("area", area(areaId, areaName)))
+            assertEquals(setOf("area"), storeStatedPush(
+                config, PanelAssistantTransportProtocol.MANAGE_HA_AREA_REFRESH, refresh, session,
+            ) { true })
+            runCurrent()
+            areaScope.coroutineContext.job.children.toList().joinAll()
+            assertEquals(areaName, config.haArea)
+            assertFalse(config.haAreaUserOverride)
+
+            // Panel Assistant may push again for the old request before it receives the restatement.
+            val oldResult = if (areaId == "room") result(areaId, areaName, entityId, "2") else result("room", "Room", ENTITY, "2")
+            assertEquals(setOf("presence.update"), pushPresence(oldResult))
+            runCurrent()
+            assertEquals("discovering", status().getString("phase"))
+            val restatement = requests.next(7L, session)
+            assertTrue("the open session restates presence after Area adoption", restatement != null)
+            val command = JSONObject(checkNotNull(restatement))
+            assertEquals("panel_assistant/presence", command.getString("type"))
+            assertEquals(session, command.getString("session"))
+            assertEquals(areaName, command.getJSONObject("presence").getString("area"))
+            assertTrue(requests.result(7L, JSONObject().put("type", "result").put("success", true)))
+
+            assertEquals(setOf("presence.update"), pushPresence(result(areaId, areaName, entityId, "3")))
+            runCurrent()
+            assertEquals("live", status().getString("phase"))
+            assertEquals(areaName, status().getString("area_name"))
+            assertEquals(setOf(entityId), exact.subscriptions.last())
+        } finally {
+            areaRuntime.stop()
+            manager.close()
+            owner.close()
+            requests.close()
+        }
+    }
+
     @Test fun `an Area result selects available sources with evidence, minus exclusions, at the largest suggested lease`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val exact = FakeExactTransport(FakeExactConnection())
