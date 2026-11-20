@@ -1428,6 +1428,16 @@
       "state": "machine-cross-checked",
       "text": "{package} · (non installato)"
     },
+    "configure.panel_assistant_update.body": {
+      "text": "Aggiorna l’integrazione alla versione 1.1 o successiva per usare gli annunci vocali, l’area del pannello, la sospensione automatica in base alla presenza e la cronologia del sensore di luce.",
+      "sourceHash": "3b6ef8245ec49833a76d910240a4995751c62ab3079dc543d8d0eff1fcbe7b75",
+      "state": "machine-cross-checked"
+    },
+    "configure.panel_assistant_update.title": {
+      "text": "Aggiorna Panel Assistant in Home Assistant",
+      "sourceHash": "9e5baf25006cbe9202151128c4fd93615a382223e4cf5bcecc5f235dac5e6f15",
+      "state": "machine-cross-checked"
+    },
     "configure.proximity.action.cancel_teaching": {
       "text": "Annulla apprendimento",
       "sourceHash": "ad661665ed155a3a035fc1fe7b20240364695b1fbf2ca09fad9f3717050b6813",

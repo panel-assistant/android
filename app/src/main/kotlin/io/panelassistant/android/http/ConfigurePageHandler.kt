@@ -19,6 +19,7 @@ internal class ConfigurePageHandler(
     private val pageHealth: PageHealth,
     private val powerSafetyAdvisory: (PrivilegedRouteObservation) -> PowerSafetyAdvisory,
     private val haSignInNeededForEffectiveDashboard: () -> Boolean,
+    private val panelAssistantNeedsUpdate: () -> Boolean,
 ) {
     /** [embedded]: rendered for the sidebar's embed link, whose document carries no panel address. */
     fun body(strings: AppStrings, embedded: Boolean = false): String =
@@ -41,13 +42,22 @@ internal class ConfigurePageHandler(
         val resume = if (setupState.setupNeedsUser()) {
             configureResumeBanner(strings)
         } else ""
+        val update = if (panelAssistantNeedsUpdate()) {
+            notice(
+                NoticeSeverity.UPDATE,
+                strings,
+                title = esc(strings.get("configure.panel_assistant_update.title")),
+                detail = esc(strings.get("configure.panel_assistant_update.body")),
+            )
+        } else ""
+        val banners = power + update + resume
         if (haSignInNeededForEffectiveDashboard()) {
-            return power + resume + haSignInBanner(strings)
+            return banners + haSignInBanner(strings)
         }
         val noRenderer = pageHealth.healthFindings(pageHealth.healthInputs(), "", emptyList()).any { it.kind == HealthAudit.Kind.NO_RENDERER }
         // Only a panel past setup runs a filtered dashboard, so only this path can carry the strategy note.
-        if (!noRenderer) return power + resume + strategySelectorAllowedBanner(strings)
-        return power + resume + noRendererNotice(strings)
+        if (!noRenderer) return banners + strategySelectorAllowedBanner(strings)
+        return banners + noRendererNotice(strings)
     }
 
     // Issue #133 follow-up. With a strategy dashboard's check allowed, cards for entities outside the

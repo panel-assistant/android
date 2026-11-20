@@ -95,6 +95,48 @@ class PanelAssistantTransportOwnerTest {
         } finally { harness.owner.close() }
     }
 
+    @Test fun `on-panel settings explain missing Home Assistant facts from Panel Assistant 1_0`() {
+        val versionAndFacts = listOf(
+            "1.0.3" to null,
+            "1.0.4" to null,
+            "1.1.0-rc1" to null,
+            "1.1.0" to JSONObject().put("area", JSONObject.NULL),
+        )
+        val connections = versionAndFacts.map { (version, facts) ->
+            FakeConnection(Ha.accepting(integrationVersion = version, haFacts = facts))
+        }
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.enablePages()
+            fixture.enableConfigurePage()
+            testApplication {
+                application { fixture.mount(this) }
+                suspend fun showsUpdate(): Boolean {
+                    val page = client.get("/configure?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }
+                    assertEquals(HttpStatusCode.OK, page.status)
+                    return page.bodyAsText().contains("Update Panel Assistant in Home Assistant")
+                }
+                runTest {
+                    val harness = harness(*connections.toTypedArray())
+                    fixture.usePanelAssistantTransport(harness.owner)
+                    try {
+                        val observed = mutableListOf(showsUpdate())
+                        for (index in connections.indices) {
+                            harness.owner.replaceDemand(DEMAND.copy(routeEpoch = index.toLong()))
+                            runCurrent()
+                            assertEquals(PanelAssistantTransportPhase.CONNECTED, harness.owner.status.phase)
+                            observed += showsUpdate()
+                        }
+                        harness.owner.replaceDemand(null)
+                        observed += showsUpdate()
+                        assertEquals(listOf(false, true, true, false, false, false), observed)
+                    } finally {
+                        harness.owner.close()
+                    }
+                }
+            }
+        }
+    }
+
     @Test fun `LAN and relayed Profile pages guide owners using the accepted Panel Assistant hello`() {
         val versions = listOf("1.0.3", "1.0.4", "1.1.0-rc1", "1.1.0")
         val connections = versions.map { version ->
@@ -2087,6 +2129,7 @@ class PanelAssistantTransportOwnerTest {
             holdFullEnd: Boolean = false,
             logs: JSONObject? = null,
             integrationVersion: String = "0.3.0",
+            haFacts: JSONObject? = null,
         ): (JSONObject, FakeConnection) -> Unit = { frame, connection ->
             when (frame.getString("type")) {
                 "panel_assistant/hello" -> connection.inbound.trySend(
@@ -2101,6 +2144,7 @@ class PanelAssistantTransportOwnerTest {
                                 .put("session", "opaque-session")
                                 .put("capabilities", JSONArray(capabilities))
                                 .put("integration", JSONObject().put("version", integrationVersion))
+                                .putOpt("ha", haFacts)
                                 .put("channels", JSONObject().put("accepted", 0).put("unknown", JSONArray()))
                                 .apply { if (voiceStream != null) put("voice_stream_session", voiceStream) }
                                 .apply { if (logs != null) put("logs", JSONObject().put("sources", logs)) }

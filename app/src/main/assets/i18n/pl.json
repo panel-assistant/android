@@ -1553,6 +1553,16 @@
    "sourceHash": "a1fd67a2fad62ffba6c9be55ccfc50d793385a19d23e769f5bb4714175837338",
    "state": "machine-cross-checked"
   },
+    "configure.panel_assistant_update.body": {
+      "text": "Zaktualizuj integrację do wersji 1.1 lub nowszej, aby korzystać z komunikatów głosowych, obszaru panelu, automatycznego uśpienia na podstawie obecności i historii czujnika światła.",
+      "sourceHash": "3b6ef8245ec49833a76d910240a4995751c62ab3079dc543d8d0eff1fcbe7b75",
+      "state": "machine-cross-checked"
+    },
+    "configure.panel_assistant_update.title": {
+      "text": "Zaktualizuj Panel Assistant w Home Assistant",
+      "sourceHash": "9e5baf25006cbe9202151128c4fd93615a382223e4cf5bcecc5f235dac5e6f15",
+      "state": "machine-cross-checked"
+    },
   "configure.setup.explanation": {
    "text": "przeprowadzi cię przez to krok po kroku. Na tej stronie masz wszystkie ustawienia naraz.",
    "sourceHash": "06f97d616bdc1eb895f8ae22cd297c486eda4a15e5915f73eb92c9d73a71187b",
