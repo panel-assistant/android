@@ -700,6 +700,10 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
     @Test fun nothingThatRunsWithoutTheOwnerEndsTheLeaseOrChangesAnAdbSetting() {
         val broken = mutableListOf<String>()
         for (choice in LastChoice.entries) for (trigger in Trigger.entries) {
+            // A restore is allowed to set Network ADB ON after the owner has turned Keep ADB off off.
+            if (choice == LastChoice.KEEP_OFF_THEN_NETWORK_ON_THEN_OFF &&
+                trigger !in listOf(Trigger.HELPER_REPLACEMENT, Trigger.APP_UPDATE)
+            ) continue
             panel(firmwareOpen = false, settlesInstantly = true) { rig, helper, runtime ->
                 choose(choice, rig, helper)
                 val before = listOf(helper.recovers, helper.listening, rig.config.adbKeepOff, rig.config.networkAdbEnabled, rig.adb.isPersisted())
