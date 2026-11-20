@@ -609,7 +609,110 @@ class ManagedProfileApplicationTest {
         }
     }
 
-    @Test fun `blocked managed cleanup refuses local import and a backup pin before other revisions are written`() {
+    @Test fun `pin-only restore keeps the exact local revision after a transient cleanup failure`() {
+        assertExactPinOnlyRestore(emptyMap())
+    }
+
+    @Test fun `pin-only restore keeps the exact local revision when a bundled profile shares its ID`() {
+        val bundled = testProfileDocument()
+        assertExactPinOnlyRestore(mapOf("${bundled.id}.yaml" to ProfileYaml.serialize(bundled)))
+    }
+
+    private fun assertExactPinOnlyRestore(additionalBundled: Map<String, String>) {
+        val persistence = BlockedRevisionUnlinks()
+        withLegacyCatalog(persistence = persistence, additionalBundled = additionalBundled) { directory, registry, prior ->
+            var owner = registry()
+            val body = ProfileYaml.serialize(testProfileDocument(version = "2.0.0"))
+            val ref = owner.preview(body).summary!!.ref
+            val pin = ProfileSelection.Pinned(ref)
+            val file = importedFile(directory, ref)
+            persistence.blocked = setOf(file)
+            fun apply() = owner.managedApply("installation:panel", "a".repeat(64), 1,
+                body, null, { true }, { true }, { false })
+            val rolledBack = apply().receipt!!
+            assertEquals("rolled_back", rolledBack.state)
+            assertEquals("managed-import-busy", apply().error)
+            assertEquals(body, file.readText())
+
+            owner = registry()
+            val backup = ProfileBackup(revisions = emptyList(), selection = pin, active = null, lastKnownGood = null)
+            val plan = owner.planBackupRestore(backup)
+            assertTrue(plan.valid)
+            assertEquals(pin, plan.selection)
+            persistence.blocked = emptySet()
+
+            val restored = owner.restoreBackup(backup, plan.expectedCatalogRevision)
+            assertEquals(ProfileBackupRestoreOutcome.SUCCEEDED, restored.outcome)
+            assertTrue(restored.selectionStaged)
+            assertTrue(restored.restartRequired)
+            assertEquals(pin, restored.status.activation.desired)
+            assertTrue(restored.imported.isEmpty())
+            assertLocalRevisions(directory, owner, prior + (ref to body))
+
+            owner = registry()
+            val startup = owner.resolveForStartup()
+            assertEquals(ref, startup.summary.ref)
+            assertTrue(owner.markActivationHealthy(startup.activationGeneration!!))
+            assertEquals(rolledBack.toJson().toString(), apply().receipt!!.toJson().toString())
+
+            owner = registry()
+            assertEquals(ref, owner.resolveForStartup().summary.ref)
+            assertEquals(pin, owner.status().selection)
+            assertEquals(ref, owner.status().active!!.ref)
+            assertLocalRevisions(directory, owner, prior + (ref to body))
+        }
+    }
+
+    @Test fun `pin-only restore rescues one revision from healthy managed pruning and retires its sibling`() {
+        val persistence = BlockedRevisionUnlinks()
+        withLegacyCatalog(revisions = 2, persistence = persistence) { directory, registry, prior ->
+            var owner = registry()
+            val (keep, keepBody) = prior.entries.first()
+            val discarded = (prior.keys - keep).single()
+            val keepFile = importedFile(directory, keep)
+            val discardedFile = importedFile(directory, discarded)
+            val body = ProfileYaml.serialize(testProfileDocument(version = "2.0.0"))
+            var restarts = 0
+            fun apply() = owner.managedApply("installation:panel", "a".repeat(64), 1,
+                body, null, { true }, { true }, { restarts++; true })
+            assertEquals("pending", apply().receipt!!.state)
+            owner = registry()
+            val managed = owner.resolveForStartup()
+            persistence.blocked = setOf(keepFile, discardedFile)
+            assertTrue(owner.markActivationHealthy(managed.activationGeneration!!))
+            assertEquals("applied", owner.managedStatus().receipt!!.state)
+            assertLocalRevisions(directory, owner, prior + (managed.summary.ref to body))
+
+            owner = registry()
+            val pin = ProfileSelection.Pinned(keep)
+            val backup = ProfileBackup(revisions = emptyList(), selection = pin, active = null, lastKnownGood = null)
+            val plan = owner.planBackupRestore(backup)
+            assertTrue(plan.valid)
+            assertEquals(pin, plan.selection)
+            persistence.blocked = setOf(keepFile)
+            val keepUnlinks = persistence.attempted.count { it == keepFile }
+            val restored = owner.restoreBackup(backup, plan.expectedCatalogRevision)
+            assertEquals(ProfileBackupRestoreOutcome.SUCCEEDED, restored.outcome)
+            assertEquals(pin, restored.status.activation.desired)
+            assertEquals(keepUnlinks, persistence.attempted.count { it == keepFile })
+            assertNull(owner.exportProfile(discarded))
+            assertFalse(discardedFile.exists())
+
+            owner = registry()
+            val startup = owner.resolveForStartup()
+            assertEquals(keep, startup.summary.ref)
+            assertTrue(owner.markActivationHealthy(startup.activationGeneration!!))
+            persistence.blocked = emptySet()
+            apply()
+            assertEquals(1, restarts)
+            owner = registry()
+            assertEquals(keep, owner.resolveForStartup().summary.ref)
+            assertLocalRevisions(directory, owner, mapOf(keep to keepBody, managed.summary.ref to body))
+            assertNull(owner.exportProfile(discarded))
+        }
+    }
+
+    @Test fun `blocked managed cleanup protects a backup pin and refuses an overlapping manual import`() {
         val persistence = BlockedRevisionUnlinks()
         withLegacyCatalog(persistence = persistence) { directory, registry, prior ->
             var owner = registry()
@@ -631,47 +734,179 @@ class ManagedProfileApplicationTest {
                 selection = pin, active = unchanged.active?.ref, lastKnownGood = unchanged.lastKnownGood)
             fun attemptImport() = owner.importProfile(body, owner.preview(body).previewToken!!)
             fun restore() = owner.restoreBackup(backup, owner.planBackupRestore(backup).expectedCatalogRevision)
-            val before = owner.status()
-            val importResult = attemptImport()
-            val refused = restore()
-            assertEquals(ProfileBackupRestoreOutcome.REJECTED, refused.outcome)
-            assertTrue(importResult is ProfileMutation.Rejected)
-            assertFalse(refused.selectionStaged)
-            assertFalse(refused.restartRequired)
-            assertTrue(refused.imported.isEmpty())
-            assertNull(owner.exportProfile(unrelated))
-            assertFalse(importedFile(directory, unrelated).exists())
-            assertEquals(before.selection, owner.status().selection)
-            assertEquals(before.activation, owner.status().activation)
-            assertEquals(rolledBack.toJson().toString(), owner.managedStatus().receipt!!.toJson().toString())
-            assertEquals(body, file.readText())
-
-            persistence.blocked = emptySet()
-            assertTrue(attemptImport() is ProfileMutation.Success)
+            assertTrue(attemptImport() is ProfileMutation.Rejected)
+            val pinUnlinks = persistence.attempted.count { it == file }
             val restored = restore()
             assertEquals(ProfileBackupRestoreOutcome.SUCCEEDED, restored.outcome)
             assertTrue(restored.selectionStaged)
+            assertEquals(pin, restored.status.activation.desired)
+            assertEquals(pinUnlinks, persistence.attempted.count { it == file })
+            assertEquals(rolledBack.toJson().toString(), owner.managedStatus().receipt!!.toJson().toString())
+            assertLocalRevisions(directory, registry(), prior + mapOf(ref to body, unrelated to unrelatedBody))
+        }
+    }
+
+    @Test fun `pin-only restore leaves catalogue and selection unchanged when ownership cannot persist`() {
+        val persistence = BlockedRevisionUnlinks()
+        val preferences = FaultedPreferences()
+        withLegacyCatalog(persistence = persistence, preferences = preferences) { directory, registry, prior ->
+            var owner = registry()
+            val body = ProfileYaml.serialize(testProfileDocument(version = "2.0.0"))
+            val ref = owner.preview(body).summary!!.ref
+            val file = importedFile(directory, ref)
+            persistence.blocked = setOf(file)
+            val rolledBack = owner.managedApply("installation:panel", "a".repeat(64), 1,
+                body, null, { true }, { true }, { false }).receipt!!
+            assertEquals("rolled_back", rolledBack.state)
+
+            val unrelatedBody = ProfileYaml.serialize(testProfileDocument(id = "unrelated-profile"))
+            val unrelated = owner.preview(unrelatedBody).summary!!.ref
+            val pin = ProfileSelection.Pinned(ref)
+            val backup = ProfileBackup(revisions = listOf(ProfileBackupRevision(unrelated, unrelatedBody)),
+                selection = pin, active = null, lastKnownGood = null)
+            owner = registry()
+            val before = owner.status()
+            val plan = owner.planBackupRestore(backup)
+            assertTrue(plan.valid)
+            assertEquals(pin, plan.selection)
+            persistence.blocked = emptySet()
+            var writeFailed = false
+            preferences.canWrite = {
+                val previousFailure = writeFailed
+                writeFailed = true
+                previousFailure
+            }
+            val refused = owner.restoreBackup(backup, plan.expectedCatalogRevision)
+            assertTrue(writeFailed)
+            assertEquals(ProfileBackupRestoreOutcome.REJECTED, refused.outcome)
+            assertFalse(refused.selectionStaged)
+            assertTrue(refused.imported.isEmpty())
+            assertEquals(before.selection, owner.status().selection)
+            assertEquals(before.activation, owner.status().activation)
+            assertNull(owner.exportProfile(unrelated))
+            assertFalse(importedFile(directory, unrelated).exists())
+            assertEquals(rolledBack.toJson().toString(), owner.managedStatus().receipt!!.toJson().toString())
+            assertLocalRevisions(directory, owner, prior + (ref to body))
+
+            preferences.canWrite = { true }
+            owner = registry()
+            val restored = owner.restoreBackup(backup, owner.planBackupRestore(backup).expectedCatalogRevision)
+            assertEquals(ProfileBackupRestoreOutcome.SUCCEEDED, restored.outcome)
             assertEquals(pin, restored.status.activation.desired)
             assertLocalRevisions(directory, registry(), prior + mapOf(ref to body, unrelated to unrelatedBody))
         }
     }
 
+    @Test fun `pin-only restore rejects malformed UTF-8 that decodes to the confirmed profile`() {
+        val persistence = BlockedRevisionUnlinks()
+        withLegacyCatalog(persistence = persistence) { directory, registry, prior ->
+            val owner = registry()
+            val prefix = ProfileYaml.serialize(testProfileDocument(version = "2.0.0")) + "\n# Restore marker "
+            val body = "$prefix\uFFFD\n"
+            val ref = owner.preview(body).summary!!.ref
+            val file = importedFile(directory, ref)
+            persistence.blocked = setOf(file)
+            val rolledBack = owner.managedApply("installation:panel", "a".repeat(64), 1,
+                body, null, { true }, { true }, { false }).receipt!!
+            assertEquals("rolled_back", rolledBack.state)
+
+            val pin = ProfileSelection.Pinned(ref)
+            val backup = ProfileBackup(revisions = emptyList(), selection = pin, active = null, lastKnownGood = null)
+            val before = owner.status()
+            val plan = owner.planBackupRestore(backup)
+            assertTrue(plan.valid)
+            assertEquals(pin, plan.selection)
+            assertEquals(body, owner.exportProfile(ref))
+            val malformed = prefix.toByteArray(Charsets.UTF_8) + byteArrayOf(0x80.toByte(), '\n'.code.toByte())
+            assertEquals(body, malformed.toString(Charsets.UTF_8))
+            file.writeBytes(malformed)
+            persistence.blocked = emptySet()
+
+            val refused = owner.restoreBackup(backup, plan.expectedCatalogRevision)
+            assertEquals(ProfileBackupRestoreOutcome.REJECTED, refused.outcome)
+            assertFalse(refused.selectionStaged)
+            assertEquals(before.selection, owner.status().selection)
+            assertEquals(before.activation, owner.status().activation)
+            assertArrayEquals(malformed, file.readBytes())
+            assertEquals(rolledBack.toJson().toString(), owner.managedStatus().receipt!!.toJson().toString())
+            assertLocalRevisions(directory, registry(), prior)
+        }
+    }
+
+    @Test fun `pin-only restore cannot adopt a provisional revision above the per-ID quota`() {
+        val persistence = BlockedRevisionUnlinks()
+        val preferences = FaultedPreferences()
+        withLegacyCatalog(ProfileMetadata.MAX_IMPORTED_REVISIONS_PER_ID, persistence, preferences = preferences) { directory, registry, prior ->
+            var owner = registry()
+            val body = ProfileYaml.serialize(testProfileDocument(version = "2.0.0"))
+            val ref = owner.preview(body).summary!!.ref
+            val file = importedFile(directory, ref)
+            persistence.blocked = setOf(file)
+            fun apply(restart: () -> Boolean) = owner.managedApply("installation:panel", "a".repeat(64), 1,
+                body, null, { true }, { true }, restart)
+            val rolledBack = apply {
+                // Refuse a standalone catalogue reservation so the same registry still knows the
+                // provisional revision before a reload gives its slot back to the original catalogue.
+                preferences.canWrite = { values -> values.singleOrNull()?.second !is Long }
+                false
+            }.receipt!!
+            assertEquals("rolled_back", rolledBack.state)
+            assertEquals(body, owner.exportProfile(ref))
+            assertEquals(body, file.readText())
+            preferences.canWrite = { true }
+
+            val pin = ProfileSelection.Pinned(ref)
+            val backup = ProfileBackup(revisions = emptyList(), selection = pin, active = null, lastKnownGood = null)
+            val before = owner.status()
+            val plan = owner.planBackupRestore(backup)
+            assertTrue(plan.valid)
+            assertEquals(pin, plan.selection)
+            val refused = owner.restoreBackup(backup, plan.expectedCatalogRevision)
+            assertEquals(ProfileBackupRestoreOutcome.REJECTED, refused.outcome)
+            assertFalse(refused.selectionStaged)
+            assertEquals(before.selection, owner.status().selection)
+            assertEquals(before.activation, owner.status().activation)
+            assertEquals(body, file.readText())
+
+            persistence.blocked = emptySet()
+            assertEquals(rolledBack.toJson().toString(), apply { error("A rolled back intent cannot restart") }.receipt!!.toJson().toString())
+            owner = registry()
+            assertNull(owner.exportProfile(ref))
+            assertFalse(file.exists())
+            assertLocalRevisions(directory, owner, prior)
+            assertEquals(prior.keys, owner.exportBackup().revisions.map { it.ref }.toSet())
+        }
+    }
+
     private class BlockedRevisionUnlinks : ProfileRevisionPersistence by FileProfileRevisionPersistence {
         var blocked = emptySet<File>()
+        val attempted = mutableListOf<File>()
 
-        override fun delete(file: File): Boolean =
-            file !in blocked && FileProfileRevisionPersistence.delete(file)
+        override fun delete(file: File): Boolean {
+            attempted += file
+            return file !in blocked && FileProfileRevisionPersistence.delete(file)
+        }
+    }
+
+    private class FaultedPreferences(
+        private val delegate: ProfilePreferences = TransientProfilePreferences(),
+    ) : ProfilePreferences by delegate {
+        var canWrite: (List<Pair<String, Any?>>) -> Boolean = { true }
+
+        override fun put(vararg values: Pair<String, Any?>): Boolean =
+            canWrite(values.asList()) && delegate.put(*values)
     }
 
     private fun withLegacyCatalog(
         revisions: Int = 1,
         persistence: ProfileRevisionPersistence = FileProfileRevisionPersistence,
+        additionalBundled: Map<String, String> = emptyMap(),
+        preferences: ProfilePreferences = TransientProfilePreferences(),
         check: (File, () -> RuntimeProfileRegistry, Map<ProfileRef, String>) -> Unit,
     ) {
         val directory = scratchDirectory("managed-profile-legacy-catalog").toFile()
         try {
-            val preferences = TransientProfilePreferences()
-            val bundled = mapOf("generic.yaml" to ProfileYaml.serialize(testProfileDocument(id = "generic", fallback = true)))
+            val bundled = mapOf("generic.yaml" to ProfileYaml.serialize(testProfileDocument(id = "generic", fallback = true))) + additionalBundled
             fun registry() = RuntimeProfileRegistry(directory, preferences, { bundled }, facts, "1.1.0", { 0L }, persistence)
             val owner = registry()
             owner.resolveForStartup().also { assertTrue(owner.markStartupHealthy(it.summary.ref)) }

@@ -63,9 +63,18 @@ internal class ProfileRevisionStore(
 
     fun writeImported(ref: ProfileRef, raw: String): Boolean = writeImmutable(importedFile(ref), raw)
 
+    fun confirmImported(ref: ProfileRef): Boolean = runCatching {
+        val file = importedFile(ref)
+        if (!file.isFile || ProfileYaml.sha256(readBoundedBytes(file)) != ref.revision) return@runCatching false
+        revisionPersistence.syncDirectory(requireNotNull(file.parentFile))
+        true
+    }.getOrDefault(false)
+
     fun writeRollback(ref: ProfileRef, raw: String): Boolean = writeImmutable(rollbackFile(ref), raw)
 
-    private fun readBounded(file: File): String {
+    private fun readBounded(file: File): String = readBoundedBytes(file).toString(Charsets.UTF_8)
+
+    private fun readBoundedBytes(file: File): ByteArray {
         if (file.length() > ProfileMetadata.MAX_BYTES) error("profile is too large")
         val bytes = ByteArrayOutputStream(minOf(file.length().coerceAtLeast(0).toInt(), ProfileMetadata.MAX_BYTES))
         FileInputStream(file).use { input ->
@@ -79,7 +88,7 @@ internal class ProfileRevisionStore(
                 bytes.write(buffer, 0, read)
             }
         }
-        return bytes.toString(Charsets.UTF_8.name())
+        return bytes.toByteArray()
     }
 
     fun readCatalogFile(file: File): String = catalogFileReader?.invoke(file) ?: readBounded(file)

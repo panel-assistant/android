@@ -96,7 +96,7 @@ internal object ProfileYaml {
 
     fun sha256(raw: String): String = sha256(raw.toByteArray(StandardCharsets.UTF_8))
 
-    private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
+    internal fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
         .digest(bytes)
         .joinToString("") { "%02x".format(it) }
 

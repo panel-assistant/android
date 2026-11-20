@@ -142,7 +142,7 @@ class RuntimeProfileRegistry internal constructor(
         return reconcileManagedStatus(retryCleanup = false)
     }
 
-    private fun reconcileManagedStatus(retryCleanup: Boolean): ManagedProfileResult {
+    private fun reconcileManagedStatus(retryCleanup: Boolean, retainedPin: ProfileRef? = null): ManagedProfileResult {
         var receipt = readManagedReceipt()
         val unsettled = receipt?.takeIf {
             it.supersededImports != null && it.state in setOf("applied", "rejected", "rolled_back")
@@ -151,7 +151,7 @@ class RuntimeProfileRegistry internal constructor(
         // catalogue revision as the inventory PA reads immediately before them.
         val deferCleanup = unsettled != null && !retryCleanup
         if (unsettled != null && !deferCleanup) {
-            val settled = settleManagedImport(unsettled)
+            val settled = settleManagedImport(unsettled, retainedPin)
             if (settled.error != null) return settled
             receipt = settled.receipt
         }
@@ -178,7 +178,7 @@ class RuntimeProfileRegistry internal constructor(
         if (!preferences.put(KEY_MANAGED to updated.stored())) {
             return ManagedProfileResult(statusLocked(), receipt, "receipt-persist-failed")
         }
-        return settleManagedImport(updated)
+        return settleManagedImport(updated, retainedPin)
     }
 
     /** All admission, import and selection effects share the registry's existing single owner. */
@@ -416,7 +416,9 @@ class RuntimeProfileRegistry internal constructor(
 
         val candidates = payload.revisions.associateBy { it.ref }
         val selected = (plan.selection as? ProfileSelection.Pinned)?.ref
-        if (!settleBeforeLocalImport(candidates.keys + listOfNotNull(selected))) {
+        // A pin-only backup relies on the destination's immutable file for this exact selection.
+        val retainedPin = selected?.takeIf { plan.selection == payload.selection && entries[it]?.origin == ProfileOrigin.IMPORTED }
+        if (!settleBeforeLocalImport(candidates.keys + listOfNotNull(selected), retainedPin)) {
             return rejectedBackupRestore(statusLocked(), listOf(profileIssue(
                 ProfileIssueSeverity.ERROR, "profiles.revisions", "Could not store the immutable revision.", "backup-revision-store-failed",
             )))
@@ -425,6 +427,11 @@ class RuntimeProfileRegistry internal constructor(
         if (catalogRevision() != expectedCatalogRevision) {
             plan = planBackupRestoreLocked(payload)
             if (!plan.valid) return rejectedBackupRestore(plan.status, plan.issues, plan.alreadyPresent)
+            if (retainedPin != null && plan.selection != ProfileSelection.Pinned(retainedPin)) {
+                return rejectedBackupRestore(plan.status, listOf(profileIssue(
+                    ProfileIssueSeverity.ERROR, "profiles.catalog_revision", "Catalog changed; revalidate the backup and retry.", "backup-restore-catalog-stale",
+                )), plan.alreadyPresent)
+            }
         }
         val imported = mutableListOf<ProfileRef>()
         val writeIssues = mutableListOf<ProfileIssue>()
@@ -1464,7 +1471,7 @@ class RuntimeProfileRegistry internal constructor(
         ?.let { ManagedProfileReceipt.parse(it) }
 
     /** Resolve any managed claim before acknowledging local ownership, including identical bytes already on disk. */
-    private fun settleBeforeLocalImport(refs: Collection<ProfileRef>): Boolean {
+    private fun settleBeforeLocalImport(refs: Collection<ProfileRef>, retainedPin: ProfileRef? = null): Boolean {
         val receipt = readManagedReceipt() ?: return true
         val incoming = receipt.ref ?: return true
         val superseded = receipt.supersededImports ?: return true
@@ -1477,32 +1484,49 @@ class RuntimeProfileRegistry internal constructor(
             }
         }
         if (!affected) return true
-        val settled = reconcileManagedStatus(retryCleanup = true)
+        val settled = reconcileManagedStatus(retryCleanup = true, retainedPin = retainedPin)
         return settled.error == null && settled.receipt?.supersededImports == null
     }
 
-    private fun settleManagedImport(receipt: ManagedProfileReceipt?): ManagedProfileResult {
+    private fun settleManagedImport(receipt: ManagedProfileReceipt?, retainedPin: ProfileRef? = null): ManagedProfileResult {
         val prior = receipt?.supersededImports
         val incoming = receipt?.ref
         if (prior == null || incoming == null) return ManagedProfileResult(statusLocked(), receipt)
         if (receipt.state !in setOf("applied", "rejected", "rolled_back")) return ManagedProfileResult(statusLocked(), receipt)
-        if (receipt.state in setOf("rejected", "rolled_back") &&
+        val candidates = if (receipt.state == "applied") prior.map { ProfileRef(incoming.id, it) } else listOf(incoming)
+        val adopted = retainedPin?.takeIf { it in candidates }
+        if (adopted != null && !store.confirmImported(adopted)) {
+            return ManagedProfileResult(statusLocked(), receipt, "managed-import-busy")
+        }
+        if (receipt.state in setOf("rejected", "rolled_back") && adopted != incoming &&
             incoming == resolvedStartupRef && incoming !in referencedRevisions(includeStartup = false)) {
             // Only the running process still holds this revision. Retry after its next startup.
             return ManagedProfileResult(statusLocked(), receipt, "managed-import-busy")
         }
-        val candidates = if (receipt.state == "applied") prior.map { ProfileRef(incoming.id, it) } else listOf(incoming)
-        val discard = candidates - referencedRevisions()
+        val discard = candidates - referencedRevisions() - listOfNotNull(adopted)
         // A receipt survives a process interruption or failed unlink. Reserve the change before
         // deleting and clear ownership only once every eligible directory entry is durable.
         if (discard.isNotEmpty()) {
             if (!bumpCatalogRevision()) return ManagedProfileResult(statusLocked(), receipt, "managed-import-busy")
             val removed = discard.all(store::removeImportedIfPresent)
-            if (catalog.fullyHydrated) reload()
+            if (catalog.fullyHydrated) reload(adopted)
             if (!removed) return ManagedProfileResult(statusLocked(), receipt, "managed-import-busy")
         }
         val settled = receipt.copy(supersededImports = null)
-        if (!preferences.put(KEY_MANAGED to settled.stored())) return ManagedProfileResult(statusLocked(), receipt, "receipt-persist-failed")
+        val saved = if (adopted == null) {
+            preferences.put(KEY_MANAGED to settled.stored())
+        } else {
+            // Managed writes can temporarily exceed the ordinary import limits until housekeeping succeeds.
+            val files = store.importedFiles()
+            if (files.size > ProfileMetadata.MAX_IMPORTED_REVISIONS ||
+                files.count { it.parentFile?.name == adopted.id } > ProfileMetadata.MAX_IMPORTED_REVISIONS_PER_ID ||
+                files.sumOf { it.length().coerceAtMost(ProfileMetadata.MAX_IMPORTED_BYTES + 1L) } > ProfileMetadata.MAX_IMPORTED_BYTES) {
+                return ManagedProfileResult(statusLocked(), receipt, "managed-import-busy")
+            }
+            preferences.put(KEY_MANAGED to settled.stored(), KEY_CATALOG_REVISION to catalogRevision() + 1)
+        }
+        if (!saved) return ManagedProfileResult(statusLocked(), receipt, "receipt-persist-failed")
+        if (adopted != null) reload(adopted)
         return ManagedProfileResult(statusLocked(), settled)
     }
 
