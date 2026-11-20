@@ -817,6 +817,12 @@ class PaneldServer internal constructor(
             pageHealth.powerSafetyAdvisory(privilege, { profile.appCanSu }, powerSafety)
         },
         haSignInNeededForEffectiveDashboard = setupState::haSignInNeededForEffectiveDashboard,
+        panelAssistantNeedsUpdate = {
+            panelAssistantTransport?.status
+                ?.takeIf { it.phase == PanelAssistantTransportPhase.CONNECTED }
+                ?.session
+                ?.let { it.haFacts == null && it.integrationVersion.startsWith("1.0.") } == true
+        },
     )
 
     private fun installPageHandler() = InstallPageHandler(
