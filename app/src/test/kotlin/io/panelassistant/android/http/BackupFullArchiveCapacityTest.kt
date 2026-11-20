@@ -24,6 +24,7 @@ class BackupFullArchiveCapacityTest {
     @Test fun completeServedBackupWritesAndReadsEverySupportedPayloadWithinTheEntryCeiling() {
         PaneldServerHttpFixture().use { fixture ->
             val config = fixture.config
+            fixture.values["friendly_name"] = "Backup test fixture"
             fixture.values["ha_url"] = "http://ha.test"
             fixture.values["home_dashboard"] = "/office-panel"
             fixture.values["dashboard_entity_learning"] = true
@@ -51,9 +52,7 @@ class BackupFullArchiveCapacityTest {
                 captureCompanion = { CapturedCompanion("io.homeassistant.companion.android.minimal", companionFiles, Closeable {}) },
                 effectiveValue = { spec, live -> effectiveSettingValue(config, spec, live) },
             )
-            val built = runCatching { builder.build(CompanionBackupRequest.REQUIRED, "") }
-            assertTrue("a complete supported backup must build: ${built.exceptionOrNull()}", built.isSuccess)
-            built.getOrThrow().use { artifact ->
+            builder.build(CompanionBackupRequest.REQUIRED, "").use { artifact ->
                 val text = PanelBackup.readManifest(artifact.file, MAX_BACKUP_MANIFEST_BYTES)
                 assertNotNull("the complete archive manifest must remain readable", text)
                 val manifest = JSONObject(text!!)
