@@ -321,6 +321,9 @@ class RuntimeProfileRegistry internal constructor(
         val issues = parsed.issues + document?.let { catalog.measuredValidate(it, bundled = false) }.orEmpty()
         if (document == null || issues.any { it.severity == ProfileIssueSeverity.ERROR }) return ProfileMutation.Rejected(statusLocked(), issues)
         val ref = ProfileRef(document.id, hash)
+        if (superseded == null && !settleBeforeLocalImport(listOf(ref))) {
+            return rejected("$", "Could not store the immutable profile revision.", "profile-store-failed")
+        }
         if (entries[ref] == null) {
             val rawBytes = rawYaml.toByteArray(Charsets.UTF_8).size.toLong()
             // One managed candidate may overlap the same-ID files it will replace after native health.
@@ -352,8 +355,7 @@ class RuntimeProfileRegistry internal constructor(
             // may conservatively make clients refresh, but can no longer change the catalog while leaving
             // its revision unchanged.
             if (!bumpCatalogRevision()) return rejected("catalog_revision", "Could not reserve the catalog change.", "catalog-reservation-failed")
-            val stored = if (superseded == null) writeLocalImport(ref, rawYaml) else store.writeImported(ref, rawYaml)
-            if (!stored) return rejected("$", "Could not store the immutable profile revision.", "profile-store-failed")
+            if (!store.writeImported(ref, rawYaml)) return rejected("$", "Could not store the immutable profile revision.", "profile-store-failed")
             if (superseded.isNullOrEmpty()) reload() else reload(ref)
         }
         return ProfileMutation.Success(
@@ -409,10 +411,21 @@ class RuntimeProfileRegistry internal constructor(
                 listOf(profileIssue(ProfileIssueSeverity.ERROR, "profiles.catalog_revision", "Catalog changed; revalidate the backup and retry.", "backup-restore-catalog-stale")),
             )
         }
-        val plan = planBackupRestoreLocked(payload)
+        var plan = planBackupRestoreLocked(payload)
         if (!plan.valid) return rejectedBackupRestore(plan.status, plan.issues, plan.alreadyPresent)
 
         val candidates = payload.revisions.associateBy { it.ref }
+        val selected = (plan.selection as? ProfileSelection.Pinned)?.ref
+        if (!settleBeforeLocalImport(candidates.keys + listOfNotNull(selected))) {
+            return rejectedBackupRestore(statusLocked(), listOf(profileIssue(
+                ProfileIssueSeverity.ERROR, "profiles.revisions", "Could not store the immutable revision.", "backup-revision-store-failed",
+            )))
+        }
+        // Cleanup can remove an entry that the original plan counted as already present.
+        if (catalogRevision() != expectedCatalogRevision) {
+            plan = planBackupRestoreLocked(payload)
+            if (!plan.valid) return rejectedBackupRestore(plan.status, plan.issues, plan.alreadyPresent)
+        }
         val imported = mutableListOf<ProfileRef>()
         val writeIssues = mutableListOf<ProfileIssue>()
         if (plan.toImport.isNotEmpty()) {
@@ -427,7 +440,7 @@ class RuntimeProfileRegistry internal constructor(
             }
             plan.toImport.forEach { ref ->
                 val raw = candidates.getValue(ref).rawYaml
-                if (writeLocalImport(ref, raw)) {
+                if (store.writeImported(ref, raw)) {
                     imported += ref
                 } else {
                     writeIssues += ProfileIssue(
@@ -1450,19 +1463,22 @@ class RuntimeProfileRegistry internal constructor(
     private fun readManagedReceipt() = preferences.getString(KEY_MANAGED, "").takeIf { it.isNotEmpty() }
         ?.let { ManagedProfileReceipt.parse(it) }
 
-    private fun writeLocalImport(ref: ProfileRef, raw: String): Boolean {
-        val receipt = readManagedReceipt()
-        if (receipt?.ref?.id == ref.id && receipt.supersededImports != null) {
-            // An unlink may have succeeded just before a sync or receipt write failed. Settle it
-            // before a manual import or restore recreates the same path and becomes its new owner.
-            val affected = when (receipt.state) {
-                "applied" -> ref.revision in receipt.supersededImports
-                "preparing", "rejected", "rolled_back" -> ref == receipt.ref
+    /** Resolve any managed claim before acknowledging local ownership, including identical bytes already on disk. */
+    private fun settleBeforeLocalImport(refs: Collection<ProfileRef>): Boolean {
+        val receipt = readManagedReceipt() ?: return true
+        val incoming = receipt.ref ?: return true
+        val superseded = receipt.supersededImports ?: return true
+        val affected = refs.any { ref ->
+            ref.id == incoming.id && when (receipt.state) {
+                "applied" -> ref.revision in superseded
+                "pending", "applying" -> ref == incoming || ref.revision in superseded
+                "preparing", "rejected", "rolled_back" -> ref == incoming
                 else -> false
             }
-            if (affected && reconcileManagedStatus(retryCleanup = true).error != null) return false
         }
-        return store.writeImported(ref, raw)
+        if (!affected) return true
+        val settled = reconcileManagedStatus(retryCleanup = true)
+        return settled.error == null && settled.receipt?.supersededImports == null
     }
 
     private fun settleManagedImport(receipt: ManagedProfileReceipt?): ManagedProfileResult {
