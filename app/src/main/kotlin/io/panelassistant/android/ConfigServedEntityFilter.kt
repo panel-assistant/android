@@ -75,18 +75,21 @@ internal fun Config.commitServedEntityFilter(
     if (!currentServedInstance(expectedInstance, expectedOrigin)) {
         return ServedEntityFilterResult(ServedEntityFilterStatus.STALE_INSTANCE)
     }
-    if (!dashboardEntityFilterEnabled || !dashboardEntityLearningEnabled) {
+    val filterActive = dashboardEntityFilterEnabled
+    if (!dashboardEntityLearningEnabled ||
+        (!filterActive && (dashboardEntityLearningApplied || dashboardEntityServerManaged))
+    ) {
         return ServedEntityFilterResult(ServedEntityFilterStatus.NOT_COMMANDABLE)
     }
-    val current = dashboardEntityFilterIds
+    // A first selection has no active baseline for deferral, even if inactive IDs survive in storage.
+    val current = if (filterActive) dashboardEntityFilterIds else null
     val old = servedEntityFilterState()
     if (old?.wantedIds == wanted) {
         return ServedEntityFilterResult(ServedEntityFilterStatus.APPLIED, pending = old.pending)
     }
-    val currentSet = current.toHashSet()
-    val additions = wanted.any { it !in currentSet }
-    val pending = wanted != current && (defer || !additions)
-    val embodied = if (pending) current else wanted
+    val embodied = if (current != null && wanted != current && (defer || current.toHashSet().containsAll(wanted))) {
+        current
+    } else wanted
     if (!admit()) return ServedEntityFilterResult(ServedEntityFilterStatus.EXPIRED)
     val changed = applyBatch { edit {
         putString(SERVED_FILTER_AUTHORITY_KEY, "server")
@@ -100,7 +103,7 @@ internal fun Config.commitServedEntityFilter(
         ServedEntityFilterStatus.APPLIED,
         changed = true,
         streamChanged = current != embodied,
-        pending = pending,
+        pending = wanted != embodied,
     )
 }
 

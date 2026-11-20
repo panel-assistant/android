@@ -13,10 +13,16 @@ import io.panelassistant.android.dashboard.EntityCatalogStore
 import io.panelassistant.android.dashboard.EntityFilterProtocol
 import io.panelassistant.android.dashboard.EntityLearningManager
 import io.panelassistant.android.dashboard.EntityLearningProtocol
+import io.panelassistant.android.dashboard.entityLearningHold
+import io.panelassistant.android.dashboardEntityFilterEnabled
 import io.panelassistant.android.dashboardEntityFilterIds
+import io.panelassistant.android.dashboardEntityLearningApplied
+import io.panelassistant.android.dashboardEntityOverrides
 import io.panelassistant.android.fakePreferences
 import io.panelassistant.android.prepareDashboardEntityInstance
 import io.panelassistant.android.servedEntityFilterState
+import io.panelassistant.android.setDashboardEntityFilter
+import io.panelassistant.android.setDashboardEntityOverrides
 import io.panelassistant.android.setHaConnection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -44,6 +50,69 @@ import java.util.concurrent.locks.LockSupport
 
 class PanelAssistantEntityFilterManagementAdmissionTest {
     @get:Rule val temporary = TemporaryFolder()
+
+    @Test fun aFirstEmptySetReleasesTheLearningHoldAndReconcilesTheRenderer() = runTest {
+        Fixture(backgroundScope, configureFilter = {}).use { fixture ->
+            assertTrue(entityLearningHold(fixture.config))
+            assertFalse(fixture.config.dashboardEntityLearningApplied)
+
+            fixture.requests.onRequest(apply("first-empty", emptyList()))
+            runCurrent()
+
+            val answer = requireNotNull(fixture.answer())
+            assertEquals("applied", answer.getString("outcome"))
+            assertFalse(answer.getJSONObject("result").getBoolean("pending"))
+            val reloaded = Config(fixture.preferences.instance)
+            assertTrue(reloaded.dashboardEntityFilterEnabled)
+            assertTrue(reloaded.dashboardEntityLearningApplied)
+            assertFalse(entityLearningHold(reloaded))
+            assertEquals("e3b0c44298fc1c14", requireNotNull(reloaded.servedEntityFilterState()).embodiedHash)
+            assertEquals(1, fixture.rendererChanges)
+            fixture.assertCatalogueUnopened()
+        }
+    }
+
+    @Test fun inactiveIdsDoNotDeferTheFirstServedSelectionOrReplaceManualOverrides() = runTest {
+        val overrides = mapOf("light.office" to "pinned", "sensor.office" to "forced_exclude")
+        Fixture(backgroundScope, configureFilter = {
+            assertTrue(setDashboardEntityFilter(false, IDS))
+            assertTrue(setDashboardEntityOverrides(overrides))
+        }).use { fixture ->
+            val wanted = listOf("light.office")
+            assertFalse(fixture.config.dashboardEntityFilterEnabled)
+            assertEquals(IDS, fixture.config.dashboardEntityFilterIds)
+
+            fixture.requests.onRequest(apply("first-selection", wanted))
+            runCurrent()
+
+            val answer = requireNotNull(fixture.answer())
+            assertEquals("applied", answer.getString("outcome"))
+            assertFalse(answer.getJSONObject("result").getBoolean("pending"))
+            assertTrue(fixture.config.dashboardEntityFilterEnabled)
+            assertEquals(wanted, fixture.config.dashboardEntityFilterIds)
+            assertEquals(wanted, requireNotNull(fixture.config.servedEntityFilterState()).embodiedIds)
+            assertEquals(overrides, fixture.config.dashboardEntityOverrides)
+            assertEquals(1, fixture.rendererChanges)
+            fixture.assertCatalogueUnopened()
+        }
+    }
+
+    @Test fun anAlreadyAppliedButInactiveFilterDoesNotQualifyAsAFirstSelection() = runTest {
+        Fixture(backgroundScope).use { fixture ->
+            assertTrue(fixture.config.setDashboardEntityFilter(false, IDS))
+            assertTrue(fixture.config.dashboardEntityLearningApplied)
+            val before = fixture.config.dashboardEntityBackupState()
+
+            fixture.requests.onRequest(apply("inactive-applied"))
+            runCurrent()
+
+            val answer = requireNotNull(fixture.answer())
+            assertEquals("refused", answer.getString("outcome"))
+            assertEquals("not_commandable", answer.getString("code"))
+            assertEquals(before, fixture.config.dashboardEntityBackupState())
+            assertEquals(0, fixture.rendererChanges)
+        }
+    }
 
     @Test fun equalIdsHandOverThroughTheManagementCarrierWithoutRendererChange() = runTest {
         Fixture(backgroundScope).use { fixture ->
@@ -294,6 +363,7 @@ class PanelAssistantEntityFilterManagementAdmissionTest {
         scope: CoroutineScope,
         grants: List<String> = listOf("management", "entity_filter"),
         connection: HaConnectionAdvertisement? = HaConnectionAdvertisement(UUID, USER_UUID, listOf(ORIGIN)),
+        configureFilter: Config.() -> Unit = { assertTrue(commitDashboardEntitySubscription(true, IDS, applied = true)) },
     ) : AutoCloseable {
         val preferences: FakePreferences = fakePreferences(initial = mapOf(
             "panel_id" to "management-admission",
@@ -313,7 +383,7 @@ class PanelAssistantEntityFilterManagementAdmissionTest {
         init {
             assertEquals(INSTANCE, config.prepareDashboardEntityInstance(ORIGIN, "/office-panel", INSTANCE))
             assertTrue(config.adoptDashboardEntityInstance(ORIGIN, "/office-panel", UUID, INSTANCE, INSTANCE))
-            assertTrue(config.commitDashboardEntitySubscription(true, IDS, applied = true))
+            config.configureFilter()
             manager = EntityLearningManager(context(directory), config, scope, onFilterChanged = { rendererChanges++ })
             val handler = PanelAssistantEntityFilterManagement(config, manager)
             val management = PanelAssistantManagement.of(
