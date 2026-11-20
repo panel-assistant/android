@@ -1,11 +1,16 @@
 package io.panelassistant.android
 
+import io.panelassistant.android.control.AdbController
+import io.panelassistant.android.control.FakeDaemon
 import io.panelassistant.android.control.FakeRootShell
 import io.panelassistant.android.control.ManagedNetworkAdb
+import io.panelassistant.android.control.NetworkAdbDisableTransitionMarker
 import io.panelassistant.android.control.adbOpenedByHelper
 import io.panelassistant.android.control.liveOwnerDoor
 import io.panelassistant.android.panelassistant.LocalAdbRuntime
 import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
+import io.panelassistant.android.platform.Daemon
+import io.panelassistant.android.platform.HelperAdbState
 import io.panelassistant.android.testsupport.PanelRuntimeRig
 import io.panelassistant.android.util.BundledHelperReplacementSettlement
 import io.panelassistant.android.util.GuardDbMaintenanceProtocol
@@ -148,17 +153,33 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
             Trigger.HELPER_REPLACEMENT, Trigger.APP_UPDATE -> {
                 val oldBinary = trigger == Trigger.APP_UPDATE
                 val wasClosed = !helper.listening
+                var retired = false
+                val adb = if (oldBinary) {
+                    val header = "sl local_address rem_address st\n"
+                    val tcp = if (wasClosed) header else header + "0: 00000000:15B3 00000000:0000 0A\n"
+                    // Android blocks the app's TCP inventories, and the released incumbent lacks ADBSTATE.
+                    AdbController(
+                        rig.config,
+                        NetworkAdbDisableTransitionMarker(rig.tmp.resolve("network-adb-disable.v1")),
+                        FakeRootShell(outputs = mapOf("/proc/net/tcp" to tcp, "/proc/net/tcp6" to header)),
+                        daemon = object : Daemon by FakeDaemon() {
+                            override fun adbState() = if (retired) HelperAdbState(null, helper.listening) else null
+                        },
+                        directListenerRead = { null },
+                    )
+                } else rig.adb
                 assertEquals(
                     BundledHelperReplacementSettlement.INSTALLED,
                     executeBundledHelperReplacement(
                         retire = {
                             helper.replace(reopenUnmanaged = oldBinary)
+                            retired = true
                             GuardDbMaintenanceProtocol.AppRetireResult.Requested
                         },
                         probe = { HelperReplacementProbe.Settled(HelperReplacementBuild.NEW) },
                         pause = { error("both build and listener settled") },
                         polls = 1,
-                        adb = rig.adb,
+                        adb = adb,
                     ),
                 )
                 runtime.session("replaced-helper", true)

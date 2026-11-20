@@ -88,6 +88,11 @@ class AdbController internal constructor(
     /** Persisted intent reports the listener alone, rather than its own property writes. */
     fun listenerState(): Boolean? = networkAdbListenerActiveState(directListenerRead) { daemon.adbState()?.listener }
 
+    // Released Guard incumbents may predate ADBSTATE, and Android may hide these tables from apps.
+    internal fun replacementIncumbentListener(): Boolean? = listenerState() ?: networkAdbListenerActiveState({ path ->
+        root.runOutputIsolatedBounded("cat $path", MAX_TCP_INVENTORY_BYTES.toLong(), 1_000L)
+    })
+
     internal fun recordReplacementReopen(ownerChoice: Long) = RemoteDebugSecurityTransitionGate.withLock {
         if (Config.adbOwnerChoiceEpoch.get() == ownerChoice) adbOpenedByHelper(config, true)
     }

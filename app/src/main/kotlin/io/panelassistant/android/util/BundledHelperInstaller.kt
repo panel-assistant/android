@@ -1500,7 +1500,7 @@ internal fun executeBundledHelperReplacement(
 ): BundledHelperReplacementSettlement {
     require(polls > 0)
     val ownerChoice = Config.adbOwnerChoiceEpoch.get()
-    val adbWasClosed = adb?.listenerState() == false
+    val adbWasClosed = adb?.replacementIncumbentListener() == false
     when (val result = retire()) {
         GuardDbMaintenanceProtocol.AppRetireResult.Requested,
         GuardDbMaintenanceProtocol.AppRetireResult.Indeterminate -> Unit
