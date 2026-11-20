@@ -376,7 +376,7 @@ internal class HaPresenceSourceManager(
 
     private val generation = AtomicLong()
     private val lock = Any()
-    @Volatile private var request = disabledRequest()
+    private var request = disabledRequest()
     @Volatile private var aggregate = HaPresenceAggregate()
     @Volatile private var selection: HaPresenceResolution? = null
     /** The outcome last published for [request]; an equal one publishes nothing. Guarded by [lock]. */
@@ -526,24 +526,26 @@ internal class HaPresenceSourceManager(
         return HaPresenceSourceCatalog(chosen, chosen.filter { it !in known }, candidates)
     }
 
-    fun configure(next: HaPresenceRequest) = resolve(next, force = false)
+    fun configure(next: HaPresenceRequest) = resolve(next)
 
     /** Works the selection out again from the result held now. */
-    fun refresh() = resolve(request, force = true)
+    fun refresh() = resolve()
 
     /**
-     * Applies [next] against the result Panel Assistant states. An unchanged request whose selection, Area key and
-     * missing ids stay the same keeps its generation and live feed, replacing only the stored selection (labels,
-     * lease); any other outcome takes a new generation and publishes.
+     * Applies [configuration] or refreshes the current request against the result Panel Assistant states.
+     * An unchanged request whose selection, Area key and missing ids stay the same keeps its generation
+     * and live feed, replacing only the stored selection (labels, lease). Any other outcome takes a new
+     * generation and publishes.
      */
-    private fun resolve(next: HaPresenceRequest, force: Boolean) {
+    private fun resolve(configuration: HaPresenceRequest? = null) {
         var run = 0L
         var published: HaPresenceAggregate? = null
         val requestChanged: Boolean
         synchronized(lock) {
             check(!closed) { "presence source manager is closed" }
+            val next = configuration ?: request
             requestChanged = next != request || !configured
-            if (!force && !requestChanged) return
+            if (configuration != null && !requestChanged) return
             configured = true
             request = next
             if (!next.enabled) {

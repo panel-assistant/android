@@ -37,6 +37,7 @@ import io.panelassistant.android.control.FakeWakeTap
 import io.panelassistant.android.control.PRESENCE_GAP_GRACE_MS
 import io.panelassistant.android.control.ScreenController
 import io.panelassistant.android.device.ScreenOff
+import io.panelassistant.android.util.MonotonicDeadline
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -59,6 +60,8 @@ import org.junit.Test
 import java.security.MessageDigest
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
@@ -644,6 +647,64 @@ class HaPresenceSourceManagerTest {
         manager.close()
         owner.close()
     }
+
+    @Test fun `a waiting presence refresh cannot restore the previous Area configuration epoch`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val exact = FakeExactTransport(FakeExactConnection(), FakeExactConnection())
+        val stated = FakeStated(areaResult(source(ENTITY)))
+        val (manager, owner) = manager(dispatcher, exact, mutableListOf(), stated)
+        try {
+            manager.configure(request(controllerEpoch = 41L).copy(preferredAreaName = "Room"))
+            runCurrent()
+            assertEquals(HaPresencePhase.LIVE, manager.latestAggregate().phase)
+
+            // The monitor only controls scheduling. Exercise the same refresh the stated-result listener calls.
+            val refresh = FutureTask { manager.refresh() }
+            synchronized(managerMonitor(manager)) {
+                val worker = thread(isDaemon = true) { refresh.run() }
+                val deadline = MonotonicDeadline(5_000)
+                while (worker.state != Thread.State.BLOCKED && deadline.remainingMs() > 0L) Thread.yield()
+                assertEquals("refresh reached the manager monitor", Thread.State.BLOCKED, worker.state)
+                manager.configure(request(controllerEpoch = 42L).copy(preferredAreaName = "Hall"))
+            }
+            refresh.get(5, TimeUnit.SECONDS)
+
+            stated.state(areaResult(
+                source(SECOND, areaName = "Hall"), area = JSONObject().put("id", "hall").put("name", "Hall"),
+            ))
+            runCurrent()
+            val live = manager.latestAggregate()
+            assertEquals(HaPresencePhase.LIVE, live.phase)
+            assertEquals("Hall", live.areaName)
+            assertEquals(setOf(SECOND), live.selectedEntityIds)
+            assertEquals(42L, live.controllerEpoch)
+        } finally {
+            manager.close()
+            owner.close()
+        }
+    }
+
+    @Test fun `presence request change callbacks run outside the manager monitor`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val callbackLocks = mutableListOf<Boolean>()
+        lateinit var monitor: Any
+        val (manager, owner) = manager(
+            dispatcher, FakeExactTransport(), mutableListOf(),
+            onRequestChanged = { callbackLocks += Thread.holdsLock(monitor) },
+        )
+        monitor = managerMonitor(manager)
+        try {
+            manager.refresh()
+            manager.configure(request())
+            assertEquals(listOf(false, false), callbackLocks)
+        } finally {
+            manager.close()
+            owner.close()
+        }
+    }
+
+    private fun managerMonitor(manager: HaPresenceSourceManager): Any =
+        HaPresenceSourceManager::class.java.getDeclaredField("lock").apply { isAccessible = true }.get(manager)
 
     @Test fun `activity during a refresh reaches consumers and the unchanged result keeps it`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
