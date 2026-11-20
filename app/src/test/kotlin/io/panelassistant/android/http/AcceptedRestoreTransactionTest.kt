@@ -6,6 +6,8 @@ import io.panelassistant.android.dashboard.EntityCatalogSchema
 import io.panelassistant.android.dashboard.EntityCatalogStore
 import io.panelassistant.android.persistence.ProximityCalibrationBackup
 import io.panelassistant.android.persistence.ProximityCalibrationCustody
+import io.panelassistant.android.persistence.ProximityCalibrationRestore
+import io.panelassistant.android.persistence.restoreProximityCalibrations
 import io.panelassistant.android.sensors.ProximityCalibrationEngine
 import io.panelassistant.android.sensors.ProximityCalibrationRuntime
 import io.panelassistant.android.config.Capabilities
@@ -223,7 +225,7 @@ class AcceptedRestoreTransactionTest {
                     val database = File(fixture.directory, "calibrations.db")
                     val custody = SqliteCalibrations(database)
                     val existing = saved.copy(behaviorSignature = "local-calibration", updatedAt = 2000L)
-                    if (payload == "existing") assertEquals(1, custody.restore(listOf(existing)))
+                    if (payload == "existing") assertEquals(1, custody.restore(listOf(existing)).inserted)
                     var concurrentImport = false
                     var reloads = 0
                     val executor = restoreExecutor(
@@ -321,15 +323,96 @@ class AcceptedRestoreTransactionTest {
         }
     }
 
-    // JVM SQLite custody uses the production table schema and missing-only contract. Android's
-    // CatalogProximityCalibrationCustody adapter is reviewed statically, not executed here.
+    @Test fun aRefusedCalibrationWriteKeepsInterruptedRestoreReportedUntilRetryPersistsIt() = runBlocking {
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Restore contract panel")
+            val journal = RestoreJournal { fixture.directory }
+            journal.begin()
+            journal.configSaved()
+            assertTrue(journal.reportInterrupted())
+
+            val database = File(fixture.directory, "calibrations.db")
+            val snapshot = ProximityCalibrationRuntime.encode(
+                ProximityCalibrationEngine.Calibration(mode = ProximityCalibrationEngine.Mode.RANGED, clearRaw = 120f, nearRaw = 900f),
+            )
+            val saved = EntityCatalogStore.ProximityModelRow(
+                "a".repeat(64), ProximityCalibrationRuntime.STORAGE_VERSION, "explicit-calibration-v2", snapshot, true, 1000L,
+            )
+            val missing = saved.copy(fingerprint = "b".repeat(64))
+            val local = saved.copy(behaviorSignature = "local-calibration", updatedAt = 2000L)
+            val custody = SqliteCalibrations(database)
+            custody.restore(listOf(local))
+            fun sql(statement: String) = DriverManager.getConnection("jdbc:sqlite:${database.path}").use { db ->
+                db.createStatement().use { it.execute(statement) }
+            }
+            fun localId() = DriverManager.getConnection("jdbc:sqlite:${database.path}").use { db ->
+                db.createStatement().use { statement ->
+                    statement.executeQuery("SELECT rowid FROM proximity_model WHERE fingerprint='${local.fingerprint}'").use {
+                        check(it.next())
+                        it.getLong(1)
+                    }
+                }
+            }
+            val originalId = localId()
+            var reloads = 0
+            val executor = restoreExecutor(
+                fixture, capabilities = { Capabilities() }, persist = { true }, onReconfigure = {},
+                calibrations = custody, onDurableStateRestored = { reloads++ },
+            )
+            suspend fun restore(zoom: String): JSONObject {
+                val ticket = requireNotNull(InstallProgress.start("Restore"))
+                try {
+                    executor.execute(
+                        RestoreConfigPlan(mapOf("panel_id" to "restored", "dashboard_zoom" to zoom), emptyList(), emptyList()),
+                        null, null, null, null, emptyList(), false, emptyList(), null, ticket,
+                        restorableCalibrations = listOf(saved, missing),
+                    )
+                    return JSONObject(InstallProgress.json())
+                } finally {
+                    InstallProgress.finish(ticket, "test cleanup")
+                }
+            }
+            try {
+                sql("CREATE TRIGGER refuse_calibration BEFORE INSERT ON proximity_model WHEN NEW.fingerprint='${missing.fingerprint}' BEGIN SELECT RAISE(IGNORE); END")
+                val failed = restore("120")
+                val failure = failed.getJSONObject("result")
+                assertEquals(failed.toString(), "partial", failure.getString("status"))
+                assertEquals("succeeded", failure.getJSONObject("config").getString("status"))
+                assertEquals("partial", failure.getJSONObject("state").getString("status"))
+                assertEquals(0, failure.getJSONObject("state").getInt("items"))
+                assertEquals(listOf(local), SqliteCalibrations(database).export())
+                assertEquals(originalId, localId())
+                assertEquals(0, reloads)
+                assertTrue(failed.getBoolean("restore_interrupted"))
+                assertTrue(RestoreJournal { fixture.directory }.reportInterrupted())
+
+                sql("DROP TRIGGER refuse_calibration")
+                val completed = restore("125")
+                val result = completed.getJSONObject("result")
+                assertEquals(completed.toString(), "succeeded", result.getString("status"))
+                assertEquals("succeeded", result.getJSONObject("state").getString("status"))
+                assertEquals(1, result.getJSONObject("state").getInt("items"))
+                assertEquals(setOf(local, missing), SqliteCalibrations(database).export().toSet())
+                assertEquals(originalId, localId())
+                assertEquals(1, reloads)
+                assertFalse(completed.getBoolean("restore_interrupted"))
+                assertFalse(RestoreJournal { fixture.directory }.reportInterrupted())
+            } finally {
+                journal.end()
+                InstallProgress.finish(requireNotNull(InstallProgress.start("Restore")), "test cleanup", clearsInterruptedRestore = true)
+            }
+        }
+    }
+
+    // The JVM uses the production table schema and restore accounting with JDBC SQLite.
+    // Android's database adapter is reviewed statically.
     private class SqliteCalibrations(private val database: File) : ProximityCalibrationCustody {
         init {
             connection().use { db -> db.createStatement().use { it.execute(EntityCatalogSchema.PROXIMITY_MODEL_TABLE_SQL.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ")) } }
         }
         private fun connection() = DriverManager.getConnection("jdbc:sqlite:${database.path}")
-        override fun restore(rows: List<EntityCatalogStore.ProximityModelRow>): Int = connection().use { db ->
-            rows.sumOf { row ->
+        override fun restore(rows: List<EntityCatalogStore.ProximityModelRow>) = connection().use { db ->
+            restoreProximityCalibrations(rows, insert = { row ->
                 db.prepareStatement("INSERT OR IGNORE INTO proximity_model(fingerprint,algorithm_version,behavior_signature,snapshot_json,ready,updated_at) VALUES(?,?,?,?,?,?)").use {
                     it.setString(1, row.fingerprint)
                     it.setInt(2, row.algorithmVersion)
@@ -337,9 +420,14 @@ class AcceptedRestoreTransactionTest {
                     it.setString(4, row.snapshotJson)
                     it.setInt(5, if (row.ready) 1 else 0)
                     it.setLong(6, row.updatedAt)
-                    it.executeUpdate()
+                    it.executeUpdate() == 1
                 }
-            }
+            }, exists = { fingerprint ->
+                db.prepareStatement("SELECT 1 FROM proximity_model WHERE fingerprint=?").use {
+                    it.setString(1, fingerprint)
+                    it.executeQuery().use { rows -> rows.next() }
+                }
+            })
         }
         override fun export(): List<EntityCatalogStore.ProximityModelRow> = connection().use { db ->
             db.createStatement().use { statement ->
@@ -439,9 +527,9 @@ class AcceptedRestoreTransactionTest {
                 onReconfigure = { if (configSaved) cutHere() },
                 calibrations = object : ProximityCalibrationCustody {
                     override fun export() = emptyList<EntityCatalogStore.ProximityModelRow>()
-                    override fun restore(rows: List<EntityCatalogStore.ProximityModelRow>): Int {
+                    override fun restore(rows: List<EntityCatalogStore.ProximityModelRow>): ProximityCalibrationRestore {
                         if (!configSaved) cutHere()
-                        return 0
+                        return ProximityCalibrationRestore(existing = rows.size)
                     }
                 },
             )
@@ -548,14 +636,16 @@ class AcceptedRestoreTransactionTest {
                 }
                 assertTrue(pending.toString(), requestedNetworkAdb)
                 assertEquals(pending.toString(), "partial", pending.getJSONObject("result").getString("status"))
-                assertEquals(pending.toString(), "Restore partially completed; live settings pending", pending.getString("message"))
+                assertEquals("partial", pending.getJSONObject("result").getJSONObject("config").getString("status"))
+                assertEquals("restore-partial", pending.getJSONObject("presentation").getString("code"))
                 assertTrue(pending.optBoolean("restore_interrupted"))
                 assertTrue(journal.reportInterrupted())
 
                 val completed = restore(networkAdbAvailable = false, values = mapOf("dashboard_zoom" to "125"))
                 assertEquals("partial", completed.getJSONObject("result").getString("status"))
                 assertEquals("restored-panel", fixture.config.panelId)
-                assertEquals("Restore partially completed; unavailable settings: Network ADB", completed.getString("message"))
+                assertEquals("partial", completed.getJSONObject("result").getJSONObject("config").getString("status"))
+                assertEquals("restore-partial", completed.getJSONObject("presentation").getString("code"))
                 assertFalse(completed.optBoolean("restore_interrupted"))
                 assertFalse(journal.reportInterrupted())
             } finally {

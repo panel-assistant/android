@@ -19,6 +19,7 @@ import io.panelassistant.android.dashboard.EntityCatalogStore
 import io.panelassistant.android.persistence.AppState
 import io.panelassistant.android.persistence.CatalogProximityCalibrationCustody
 import io.panelassistant.android.persistence.ProximityCalibrationCustody
+import io.panelassistant.android.persistence.ProximityCalibrationRestore
 import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.InstallProgress
@@ -99,7 +100,7 @@ internal class RestoreExecutor(
             addAll(admittedPlan.warnings)
         }.joinToString("; ")
         var restoredStateRows = 0
-        var restoredCalibrations = 0
+        var calibrationRestore = ProximityCalibrationRestore()
         val admittedStateCount = restorableState.size + ownerChoices.values.size + restorableIssues.size
         var ownerChoicesRestored = 0
         var issuesRestored = 0
@@ -107,10 +108,10 @@ internal class RestoreExecutor(
         // A row the restore policy withheld was never admitted, so the restore is partial.
         val policySkipIsPartial = stateSkipped > 0
         fun stateComponent(): InstallProgress.ComponentResult? {
-            // Calibration restore only fills gaps. Count actual inserts, not existing local rows.
-            val admitted = admittedStateCount + restoredCalibrations
+            // Existing calibration keys needed no write. Every other admitted row must land.
+            val admitted = admittedStateCount + restorableCalibrations.size - calibrationRestore.existing
             if (admitted == 0 && stateSkipped == 0 && !stateUnavailable) return null
-            val restored = restoredStateRows + ownerChoicesRestored + issuesRestored + restoredCalibrations
+            val restored = restoredStateRows + ownerChoicesRestored + issuesRestored + calibrationRestore.inserted
             val failed = (admitted - restored).coerceAtLeast(0)
             return InstallProgress.ComponentResult(
                 status = if (failed > 0 || stateRefreshFailed) InstallProgress.Outcome.PARTIAL
@@ -145,9 +146,11 @@ internal class RestoreExecutor(
         // replace nothing; a later rollback leaves it, as with the wake words above. After the commit it
         // could be lost: Android kills the app when an app-op changes, and on the bench X2i that landed
         // seven seconds into a restore, after the configuration and before this write. Never fatal.
-        restoredCalibrations = if (restorableCalibrations.isEmpty()) 0
-            else runCatching { calibrations.restore(restorableCalibrations) }.getOrDefault(0)
-        if (restoredCalibrations > 0 && runCatching { onDurableStateRestored() }.isFailure) stateRefreshFailed = true
+        if (restorableCalibrations.isNotEmpty()) {
+            calibrationRestore = runCatching { calibrations.restore(restorableCalibrations) }
+                .getOrDefault(ProximityCalibrationRestore())
+        }
+        if (calibrationRestore.inserted > 0 && runCatching { onDurableStateRestored() }.isFailure) stateRefreshFailed = true
         val execution = runCatching {
             configReceipt = commitConfig.apply(
                 admittedPlan.values,

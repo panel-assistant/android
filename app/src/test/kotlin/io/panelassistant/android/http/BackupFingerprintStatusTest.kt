@@ -46,7 +46,8 @@ class BackupFingerprintStatusTest {
                 wakeWords,
                 calibrations = object : io.panelassistant.android.persistence.ProximityCalibrationCustody {
                 override fun export() = emptyList<io.panelassistant.android.dashboard.EntityCatalogStore.ProximityModelRow>()
-                override fun restore(rows: List<io.panelassistant.android.dashboard.EntityCatalogStore.ProximityModelRow>) = 0
+                override fun restore(rows: List<io.panelassistant.android.dashboard.EntityCatalogStore.ProximityModelRow>): Nothing =
+                    error("Backup fingerprint must not restore calibration")
             },
                 exportState = { check(stateReadable) { "database unreadable" }; rows },
                 // Live controller readings can reach root (the CPU governor); a passive status read never does.

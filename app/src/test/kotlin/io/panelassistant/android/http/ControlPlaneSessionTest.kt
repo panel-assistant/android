@@ -313,7 +313,8 @@ class ControlPlaneSessionTest {
             wakeWordCatalog,
             calibrations = object : io.panelassistant.android.persistence.ProximityCalibrationCustody {
                 override fun export() = emptyList<io.panelassistant.android.dashboard.EntityCatalogStore.ProximityModelRow>()
-                override fun restore(rows: List<io.panelassistant.android.dashboard.EntityCatalogStore.ProximityModelRow>) = 0
+                override fun restore(rows: List<io.panelassistant.android.dashboard.EntityCatalogStore.ProximityModelRow>): Nothing =
+                    error("Session backup must not restore calibration")
             },
             exportState = { rows },
             cacheDir = cacheDir,

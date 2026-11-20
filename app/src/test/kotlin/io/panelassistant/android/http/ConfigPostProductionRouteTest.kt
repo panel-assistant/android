@@ -739,7 +739,9 @@ class ConfigPostProductionRouteTest {
         val rows = rows.associateBy { it.fingerprint }.toMutableMap()
         override fun export() = rows.values.filter { it.ready }
         override fun restore(rows: List<EntityCatalogStore.ProximityModelRow>) =
-            rows.count { this.rows.putIfAbsent(it.fingerprint, it) == null }
+            io.panelassistant.android.persistence.restoreProximityCalibrations(
+                rows, insert = { this.rows.putIfAbsent(it.fingerprint, it) == null }, exists = this.rows::containsKey,
+            )
     }
 
     private fun savedCalibration(source: String = "android-hal|fixture-sensor|build=fixture") = EntityCatalogStore.ProximityModelRow(
