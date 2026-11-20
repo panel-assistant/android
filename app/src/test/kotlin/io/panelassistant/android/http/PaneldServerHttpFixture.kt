@@ -360,6 +360,9 @@ internal class PaneldServerHttpFixture(
     /** The camera every later render sees; the page enablers reset it to an absent camera, so call this after them. */
     fun useCamera(surface: io.panelassistant.android.camera.CameraSurface) = server.field("camera", surface)
 
+    fun usePanelAssistantTransport(owner: io.panelassistant.android.panelassistant.PanelAssistantTransportOwner) =
+        server.field("panelAssistantTransport", owner)
+
     fun enablePages() {
         config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Contract <panel>")
         config.setRaw(requireNotNull(SettingsRegistry.spec("manufacturer")), "Contract manufacturer")

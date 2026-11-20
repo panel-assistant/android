@@ -1,6 +1,13 @@
 package io.panelassistant.android.panelassistant
 
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.testing.testApplication
 import io.panelassistant.android.HaAuthOwner
+import io.panelassistant.android.http.PaneldServerHttpFixture
 import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.panelassistant.android.sensors.HaAuthenticationException
@@ -17,6 +24,7 @@ import io.panelassistant.android.util.ServiceRuntimeOwner
 import kotlinx.coroutines.async
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.selects.onTimeout
@@ -27,6 +35,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -84,6 +93,68 @@ class PanelAssistantTransportOwnerTest {
             harness.owner.replaceDemand(DEMAND.copy(credential = OWNER.copy(refreshToken = "other-account")))
             assertNull(harness.owner.expectedEntityCount(OWNER))
         } finally { harness.owner.close() }
+    }
+
+    @Test fun `LAN and relayed Profile pages guide owners using the accepted Panel Assistant hello`() {
+        val versions = listOf("1.0.3", "1.0.4", "1.1.0-rc1", "1.1.0")
+        val connections = versions.map { version ->
+            FakeConnection(Ha.accepting(capabilities = listOf("management"), integrationVersion = version))
+        }
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.enablePages()
+            val management = PanelAssistantManagement.of({ error("no snapshot") }, { _, _ -> null }, door = { fixture.door })
+            fun guidance(html: String): String? = Regex("""<p id="profile-management">(.*?)</p>""")
+                .find(html)?.groupValues?.get(1)
+            val update = "Update the Panel Assistant integration in Home Assistant to manage profiles."
+            val central = "Manage profiles in Panel Assistant: choose All panels, then Profiles."
+            testApplication {
+                application { fixture.mount(this) }
+                suspend fun lan(): String {
+                    val page = client.get("/profiles?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }
+                    assertEquals(HttpStatusCode.OK, page.status)
+                    return page.bodyAsText()
+                }
+                runTest {
+                    val harness = harness(*connections.toTypedArray(), management = management)
+                    fixture.usePanelAssistantTransport(harness.owner)
+                    val observed = mutableMapOf<String, String?>()
+                    val expected = mutableMapOf<String, String?>()
+                    try {
+                        for ((index, connection) in connections.withIndex()) {
+                            val version = versions[index]
+                            val text = if (version.startsWith("1.0.")) update else central
+                            harness.owner.replaceDemand(DEMAND.copy(routeEpoch = index.toLong()))
+                            runCurrent()
+                            assertEquals(PanelAssistantTransportPhase.CONNECTED, harness.owner.status.phase)
+                            expected["$version LAN"] = text
+                            observed["$version LAN"] = guidance(lan())
+
+                            val requestId = "profile-page"
+                            val reply = CompletableDeferred<JSONObject>()
+                            connection.onSend = { frame ->
+                                if (frame.optString("command_id") == requestId) reply.complete(frame)
+                            }
+                            val args = JSONObject().put("embed", "v=1;theme=dark;hide=api").put("lang", "en")
+                            val request = JSONObject(Ha.manage(requestId, "page.profiles", args = args))
+                            request.getJSONObject("event").put(
+                                "origin", JSONObject().put("user", "0123456789abcdef0123456789abcdef").put("connection", "profile-sidebar"),
+                            )
+                            connection.inbound.send(request.toString())
+                            val response = withContext(Dispatchers.Default) { withTimeout(10_000) { reply.await() } }
+                            assertEquals("applied", response.getString("outcome"))
+                            val embedded = response.getString("result")
+                            assertTrue(Regex("<body[^>]*data-ui-relay").containsMatchIn(embedded))
+                            expected["$version embed"] = text
+                            observed["$version embed"] = guidance(embedded)
+                        }
+                        harness.owner.replaceDemand(null)
+                        expected["Disconnected LAN"] = null
+                        observed["Disconnected LAN"] = guidance(lan())
+                        assertEquals(expected, observed)
+                    } finally { harness.owner.close() }
+                }
+            }
+        }
     }
 
     @Test fun `native notices replay hello then live phases and fence retired generation teardown`() = runTest {
@@ -1970,6 +2041,7 @@ class PanelAssistantTransportOwnerTest {
         var closed = false
         var closeStarted = false
         var holdClose: CompletableDeferred<Unit>? = null
+        var onSend: (JSONObject) -> Unit = {}
 
         /** When set, a read cancelled mid-wait returns only once this completes, as a slow socket might. */
         var holdReadAfterCancel: CompletableDeferred<Unit>? = null
@@ -1977,7 +2049,9 @@ class PanelAssistantTransportOwnerTest {
         override suspend fun send(text: String) {
             check(!closed) { "send on a closed connection" }
             sent += text
-            respond(JSONObject(text), this)
+            val frame = JSONObject(text)
+            respond(frame, this)
+            onSend(frame)
         }
 
         override suspend fun receive(timeoutMs: Long): String? = try {
@@ -2012,6 +2086,7 @@ class PanelAssistantTransportOwnerTest {
             /** Leave the `full_end` request unanswered; the test injects [reportAcknowledged] itself. */
             holdFullEnd: Boolean = false,
             logs: JSONObject? = null,
+            integrationVersion: String = "0.3.0",
         ): (JSONObject, FakeConnection) -> Unit = { frame, connection ->
             when (frame.getString("type")) {
                 "panel_assistant/hello" -> connection.inbound.trySend(
@@ -2025,7 +2100,7 @@ class PanelAssistantTransportOwnerTest {
                                 .put("protocol", protocol)
                                 .put("session", "opaque-session")
                                 .put("capabilities", JSONArray(capabilities))
-                                .put("integration", JSONObject().put("version", "0.3.0"))
+                                .put("integration", JSONObject().put("version", integrationVersion))
                                 .put("channels", JSONObject().put("accepted", 0).put("unknown", JSONArray()))
                                 .apply { if (voiceStream != null) put("voice_stream_session", voiceStream) }
                                 .apply { if (logs != null) put("logs", JSONObject().put("sources", logs)) }

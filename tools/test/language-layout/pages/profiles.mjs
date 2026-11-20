@@ -1,12 +1,12 @@
-// Local profile status and recovery, mirroring profilesBody(strings) inside the production page shell.
+// Local profile status and recovery, mirroring the production body inside the page shell.
 import { tabbedPage } from '../harness.mjs';
 
-export function profilesBody(s) {
+export function profilesBody(s, managementKey = 'profiles.management.central') {
   const t = key => s.t(key);
   return `<main class="profile-page">
   <section class="card">
     <h2>${t('shell.nav.profile')}</h2>
-    <p id="profile-management">${t('profiles.management.central')}</p>
+    <p id="profile-management">${t(managementKey)}</p>
     <p>${t('profiles.management.offline')}</p>
     <div id="profile-status" role="status" aria-live="polite">${t('profiles.status.loading_catalog')}</div>
     <dl id="profile-runtime"></dl>
@@ -30,7 +30,9 @@ export default {
   name: 'profiles', path: '/profiles',
   views: [519, 520, 856, 857, 1049, 1050].map(width => ({name:`profiles-${width}`,tier:'supported',width,height:width > 1000 ? 900 : 800})),
   html(context) {
-    return tabbedPage({...context, active:'profiles', sectionTitle:context.s.text('shell.nav.profile'),body:profilesBody(context.s),prefixes:['shell.','profiles.','runtime.']});
+    // Exercise a compatible peer in the direct views and an older peer in the sidebar views.
+    const managementKey = context.embed ? 'profiles.management.update_integration' : 'profiles.management.central';
+    return tabbedPage({...context, active:'profiles', sectionTitle:context.s.text('shell.nav.profile'),body:profilesBody(context.s, managementKey),prefixes:['shell.','profiles.','runtime.']});
   },
   api(url) {
     if (url.pathname !== '/api/v1/profiles') return {};
