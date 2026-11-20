@@ -4,26 +4,30 @@ import android.app.admin.DeviceAdminReceiver
 import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import androidx.core.content.pm.PackageInfoCompat
 import io.panelassistant.android.persistence.AppState
+import io.panelassistant.android.persistence.commitWithDurableVisibility
 
 /** Where the vendor software record lives. One key, so a baseline and its transition commit together. */
 interface VendorSoftwareStore {
     fun load(): String?
 
-    /** Durable before it returns. */
-    fun save(encoded: String)
+    /** Durable before it returns true; on false the stored record, in memory too, is unchanged. */
+    fun save(encoded: String): Boolean
 }
 
-internal class AndroidVendorSoftwareStore(context: Context) : VendorSoftwareStore {
-    private val preferences = AppState.preferences(context, NAMESPACE)
+internal class AndroidVendorSoftwareStore(private val preferences: SharedPreferences) : VendorSoftwareStore {
+    constructor(context: Context) : this(AppState.preferences(context, NAMESPACE))
+
     override fun load(): String? = preferences.getString(KEY, null)
-    override fun save(encoded: String) {
-        preferences.edit().putString(KEY, encoded).commit()
-    }
+    // Not the ordinary commit, which publishes the new value in memory before the disk write and so
+    // would hide a failed write from the next observe.
+    override fun save(encoded: String): Boolean =
+        preferences.commitWithDurableVisibility { putString(KEY, encoded) }
 
     companion object {
         const val NAMESPACE = "vendor-software"
@@ -51,31 +55,47 @@ class VendorSoftwareMonitor(
 ) {
     private val lock = Any()
 
-    /** Returns the state after this observation, or null when the identity could not be read. */
+    /**
+     * Returns the durable state after this observation, or null when the identity could not be read or a
+     * baseline or transition could not be saved. Nothing is logged, checked or published for a record
+     * that did not reach disk, so the next observe finds the same difference and tries again.
+     */
     fun observe(): VendorSoftwareState? = synchronized(lock) {
         val current = runCatching(read).getOrNull() ?: return@synchronized null
         val stored = VendorSoftwareLedger.decode(store.load())
         var state = when (val outcome = VendorSoftwareLedger.observe(stored, current, now())) {
             is VendorSoftwareLedger.Outcome.Recorded -> {
-                store.save(VendorSoftwareLedger.encode(outcome.state))
+                if (!save(outcome.state)) return@synchronized null
                 log("vendor baseline recorded: ${current.describe()}")
                 outcome.state
             }
             is VendorSoftwareLedger.Outcome.Unchanged -> outcome.state
             is VendorSoftwareLedger.Outcome.Changed -> {
-                store.save(VendorSoftwareLedger.encode(outcome.state))
+                if (!save(outcome.state)) return@synchronized null
                 log("vendor software changed: ${outcome.transition.describe()}")
                 outcome.state
             }
         }
         state.pendingChecks?.let {
             val results = runCatching(checks).getOrElse { e -> mapOf("checks" to "failed: ${e.javaClass.simpleName}") }
-            state = VendorSoftwareLedger.withChecks(state, results)
-            store.save(VendorSoftwareLedger.encode(state))
-            log("vendor change checks: " + results.entries.joinToString(" ") { (k, v) -> "$k=$v" })
+            val checked = VendorSoftwareLedger.withChecks(state, results)
+            val line = results.entries.joinToString(" ") { (k, v) -> "$k=$v" }
+            // Unsaved results leave the transition pending, so the next observe runs the checks again.
+            if (save(checked)) {
+                state = checked
+                log("vendor change checks: $line")
+            } else {
+                log("vendor change checks not saved, will run again: $line")
+            }
         }
         current(state)
         state
+    }
+
+    private fun save(state: VendorSoftwareState): Boolean {
+        val saved = runCatching { store.save(VendorSoftwareLedger.encode(state)) }.getOrDefault(false)
+        if (!saved) log("vendor software record not saved; the next observe retries")
+        return saved
     }
 
     companion object {

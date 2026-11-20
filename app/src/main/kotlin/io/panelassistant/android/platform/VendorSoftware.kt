@@ -31,10 +31,16 @@ data class VendorIdentity(val fingerprint: String, val app: VendorApp?) {
             app?.packageName == other.app?.packageName &&
             app?.versionCode == other.app?.versionCode
 
-    fun describe(): String =
-        "fingerprint=$fingerprint vendor=" +
-            (app?.let { "${it.packageName} ${it.versionName ?: "?"} (${it.versionCode}) ${it.role}" } ?: "none")
+    /**
+     * For the log and the diagnostics download, which owners paste into public issues: no package name,
+     * because a custom profile can name a private vendor namespace. The status keeps the package.
+     */
+    fun describe(): String = "fingerprint=$fingerprint vendor=" + publicAppText(app)
 }
+
+/** A vendor app without its package name: role, version name and versionCode. */
+internal fun publicAppText(app: VendorApp?): String =
+    app?.let { "${it.role} ${it.versionName ?: "?"} (${it.versionCode})" } ?: "none"
 
 /** One observed change. [checks] is null until the self-checks that follow it have run. */
 data class VendorTransition(
@@ -46,15 +52,14 @@ data class VendorTransition(
     fun describe(): String {
         val parts = buildList {
             if (from.fingerprint != to.fingerprint) add("fingerprint ${from.fingerprint} -> ${to.fingerprint}")
-            if (from.app?.packageName != to.app?.packageName || from.app?.versionCode != to.app?.versionCode) {
-                add("vendor ${appText(from.app)} -> ${appText(to.app)}")
+            val samePackage = from.app?.packageName == to.app?.packageName
+            if (!samePackage || from.app?.versionCode != to.app?.versionCode) {
+                val other = if (samePackage || from.app == null || to.app == null) "" else " (another package)"
+                add("vendor ${publicAppText(from.app)} -> ${publicAppText(to.app)}$other")
             }
         }
         return parts.joinToString("; ")
     }
-
-    private fun appText(app: VendorApp?): String =
-        app?.let { "${it.packageName} ${it.versionName ?: "?"} (${it.versionCode})" } ?: "none"
 }
 
 /** What is stored: the current baseline, when it was first seen, and the latest transitions, newest last. */

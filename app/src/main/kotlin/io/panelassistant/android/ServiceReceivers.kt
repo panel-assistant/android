@@ -221,6 +221,8 @@ internal class ServiceReceivers(
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
             addAction(Intent.ACTION_PACKAGE_REPLACED)
+            // The WebView rule ignores removals (UNRELATED_ACTION); the vendor software record notes one.
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
             // Package broadcasts carry the subject as a `package:` URI; without the scheme the filter
             // matches nothing at all rather than matching everything.
             addDataScheme("package")

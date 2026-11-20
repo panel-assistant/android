@@ -10,10 +10,17 @@ import org.junit.Test
 class VendorSoftwareMonitorTest {
     private class MemoryStore(var raw: String? = null) : VendorSoftwareStore {
         var saves = 0
+        /** Number of upcoming saves that fail, leaving [raw] unchanged as the durable store does. */
+        var failNext = 0
         override fun load(): String? = raw
-        override fun save(encoded: String) {
+        override fun save(encoded: String): Boolean {
+            if (failNext > 0) {
+                failNext--
+                return false
+            }
             saves++
             raw = encoded
+            return true
         }
     }
 
@@ -174,5 +181,66 @@ class VendorSoftwareMonitorTest {
         val h = Harness(store, x2i284)
         assertTrue(h.monitor.observe()!!.transitions.isEmpty())
         assertEquals(0, h.checkRuns)
+    }
+
+    @Test fun anUnsavedTransitionIsNotLoggedCheckedOrPublishedAndTheNextObserveRecordsIt() {
+        val store = MemoryStore()
+        val h = Harness(store, x2i284)
+        val first = h.monitor.observe()!!
+        h.current = x2i285
+        store.failNext = 1
+        assertNull(h.monitor.observe())
+        assertEquals(0, h.checkRuns)
+        assertTrue(h.logs.none { it.startsWith("vendor software changed") })
+        assertEquals(first, VendorSoftwareMonitor.latest())
+        assertEquals(x2i284, VendorSoftwareLedger.decode(store.raw)!!.baseline)
+        // Retried: exactly one transition, then its checks.
+        val state = h.monitor.observe()!!
+        assertEquals(1, state.transitions.size)
+        assertEquals(1, h.checkRuns)
+        assertEquals(1, h.logs.count { it.startsWith("vendor software changed") })
+    }
+
+    @Test fun anUnsavedFirstBaselineIsRecordedByTheNextObserve() {
+        val store = MemoryStore().apply { failNext = 1 }
+        val h = Harness(store, x2i284)
+        assertNull(h.monitor.observe())
+        assertNull(store.raw)
+        assertTrue(h.monitor.observe()!!.transitions.isEmpty())
+        assertEquals(1, h.logs.count { it.startsWith("vendor baseline recorded") })
+    }
+
+    @Test fun unsavedCheckResultsLeaveTheTransitionPendingAndTheChecksRunAgain() {
+        val store = MemoryStore()
+        val h = Harness(store, x2i284)
+        h.monitor.observe()
+        // The transition is durable (as after a crash before its checks); then the results' save fails.
+        val committed = VendorSoftwareLedger.observe(VendorSoftwareLedger.decode(store.raw), x2i285, 9)
+            as VendorSoftwareLedger.Outcome.Changed
+        store.raw = VendorSoftwareLedger.encode(committed.state)
+        h.current = x2i285
+        store.failNext = 1
+        val pending = h.monitor.observe()!!
+        assertNull(pending.transitions.single().checks)
+        assertNull(VendorSoftwareLedger.decode(store.raw)!!.pendingChecks?.checks)
+        assertEquals(1, h.checkRuns)
+        val done = h.monitor.observe()!!
+        assertEquals(2, h.checkRuns)
+        assertNotNull(done.transitions.single().checks)
+        assertNotNull(VendorSoftwareLedger.decode(store.raw)!!.transitions.single().checks)
+    }
+
+    @Test fun logLinesNeverNameTheVendorPackage() {
+        val privateApp = VendorApp("com.private.organization.launcher", VendorApp.ROLE_VENDOR_HOME, "3.1", 31, null)
+        val store = MemoryStore()
+        val h = Harness(store, VendorIdentity("fp", privateApp))
+        h.monitor.observe()
+        h.current = VendorIdentity("fp", privateApp.copy(versionName = "3.2", versionCode = 32))
+        h.monitor.observe()
+        h.current = VendorIdentity("fp", stargate(1, "x"))
+        h.monitor.observe()
+        assertTrue(h.logs.isNotEmpty())
+        assertTrue(h.logs.toString(), h.logs.none { "com.private" in it || "cloud.shelly" in it })
+        assertTrue(h.logs.toString(), h.logs.any { "(another package)" in it })
     }
 }
