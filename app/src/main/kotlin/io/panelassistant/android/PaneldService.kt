@@ -739,6 +739,7 @@ class PaneldService internal constructor(
         haLinks = ServiceHaLinks(
             this, scope, config, teardownBoundary, panelAssistantReporter, panelAssistantCommands,
             voiceAudio.panelAssistantVoice, voiceAudio.voiceStream, { runtime }, { server },
+            retryPendingAdbReplacement = { controls.adb.retryPendingReplacement() },
             panelAssistantLogs = io.panelassistant.android.panelassistant.PanelAssistantLogs(config, logCaptureApp, logCaptureSystem, java.io.File(noBackupFilesDir, "panel-log-spool")),
             panelAssistantBluetooth = bluetoothProxy?.sender,
             // Previously accepted server authority must recover after an ordinary-build rollback.

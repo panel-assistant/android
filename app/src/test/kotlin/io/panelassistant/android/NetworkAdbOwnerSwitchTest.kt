@@ -718,6 +718,24 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
     @Test fun replacementLeavesAnAlreadyOpenFirmwareListenerAlone() =
         ownerOffDuringLegacyRetirement(afterRetire = true, firmwareOpen = true)
 
+    @Test fun firmwareListenerTakenOverThenClosedByTheOwnerStaysClosedDuringReplacement() =
+        panel(firmwareOpen = true, session = false, settlesInstantly = true) { rig, helper, _ ->
+            assertEquals(BundledHelperReplacementSettlement.INSTALLED, executeBundledHelperReplacement(
+                retire = {
+                    assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "on"))
+                    assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
+                    assertFalse("the owner closed the app-owned listener", helper.listening)
+                    helper.replace(reopenUnmanaged = true)
+                    assertTrue("the incumbent reopened after the owner pressed OFF", helper.listening)
+                    GuardDbMaintenanceProtocol.AppRetireResult.Requested
+                },
+                probe = { HelperReplacementProbe.Settled(HelperReplacementBuild.NEW) },
+                pause = {}, polls = 1, adb = rig.adb, adbBuilds = adbReplacementBuilds,
+            ))
+            assertFalse("settled handoff must respect the intervening owner OFF", helper.listening)
+            assertFalse(rig.adb.isPersisted())
+        }
+
     @Test fun retryAfterInterruptionBeforeRetireLeavesAnIndependentlyOpenedListenerAlone() =
         panel(firmwareOpen = false, session = false, settlesInstantly = true) { rig, helper, _ ->
             assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))

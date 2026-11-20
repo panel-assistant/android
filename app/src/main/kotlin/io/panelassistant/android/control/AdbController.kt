@@ -53,6 +53,9 @@ class AdbController internal constructor(
     private val directListenerRead: (String) -> String? = ::readTcpListenerInventoryDirect,
     private val monotonicMs: () -> Long = SystemClock::elapsedRealtime,
     private val waitMs: (Long) -> Boolean = ::waitForNetworkAdb,
+    private val replacementProbe: (ReplacementBuilds) -> HelperReplacementProbe = {
+        HelperClient.replacementProbe(it.successor, it.incumbent)
+    },
 ) {
     constructor(context: Context, config: Config) : this(
         config = config,
@@ -99,23 +102,35 @@ class AdbController internal constructor(
     })
 
     internal data class ReplacementBuilds(val successor: String, val incumbent: String)
-    private data class ReplacementObservation(val builds: ReplacementBuilds, val listener: String, val requested: Boolean)
+    private data class ReplacementObservation(
+        val builds: ReplacementBuilds,
+        val listener: String,
+        val requested: Boolean,
+        val boot: String,
+    ) {
+        fun encode(): String =
+            "$boot ${builds.successor} ${builds.incumbent} $listener" + if (requested) " requested" else ""
+    }
 
     private fun replacementBootIdentity(): String? = kernelBootIdentity()
         ?: root.runOutputIsolatedBounded("cat /proc/sys/kernel/random/boot_id", 64L, 1_000L)?.trim()
             ?.takeIf { runCatching { UUID.fromString(it).toString() == it }.getOrDefault(false) }
 
-    private fun readReplacement(boot: String): ReplacementObservation? {
+    private fun readReplacement(boot: String? = null): ReplacementObservation? {
         val fields = config.networkAdbReplacement?.split(' ') ?: return null
-        if (fields.size !in 4..5 || fields[0] != boot || fields[3] !in setOf("closed", "owned")) return null
+        if (fields.size !in 4..5 || (boot != null && fields[0] != boot) ||
+            fields[3] !in setOf("closed", "owned", "external")
+        ) return null
         if (fields.size == 5 && fields[4] != "requested") return null
-        return ReplacementObservation(ReplacementBuilds(successor = fields[1], incumbent = fields[2]), fields[3], fields.size == 5)
+        return ReplacementObservation(ReplacementBuilds(fields[1], fields[2]), fields[3], fields.size == 5, fields[0])
     }
 
-    internal enum class PreparedReplacement { RECORDED, READY, BLOCKED }
+    internal enum class PreparedReplacement { RECORDED, BLOCKED }
 
-    internal fun pendingReplacement(): ReplacementBuilds? =
-        replacementBootIdentity()?.let(::readReplacement)?.builds
+    internal fun pendingReplacement(): ReplacementBuilds? {
+        if (config.networkAdbReplacement == null) return null
+        return replacementBootIdentity()?.let(::readReplacement)?.builds
+    }
 
     internal fun beforeReplacement(builds: ReplacementBuilds): PreparedReplacement = RemoteDebugSecurityTransitionGate.withLock {
         val boot = replacementBootIdentity()
@@ -124,12 +139,12 @@ class AdbController internal constructor(
         }
         val state = if (owned()) "owned" else when (replacementListener()) {
             false -> "closed"
-            true -> return@withLock PreparedReplacement.READY
+            true -> "external"
             null -> return@withLock PreparedReplacement.BLOCKED
         }
         // RETIRE may outlive this process or time out locally. Keep the first observation until the
         // exact native outcome is known, and never attribute a new boot's listener to its predecessor.
-        if (boot != null && config.recordNetworkAdbReplacement("$boot ${builds.successor} ${builds.incumbent} $state")) {
+        if (boot != null && config.recordNetworkAdbReplacement(ReplacementObservation(builds, state, false, boot).encode())) {
             PreparedReplacement.RECORDED
         } else PreparedReplacement.BLOCKED
     }
@@ -143,18 +158,22 @@ class AdbController internal constructor(
         val boot = replacementBootIdentity() ?: return@withLock
         val observation = readReplacement(boot) ?: return@withLock
         if (observation.builds != builds || observation.requested) return@withLock
-        if (!config.recordNetworkAdbReplacement("$boot ${builds.successor} ${builds.incumbent} ${observation.listener} requested")) {
+        if (!config.recordNetworkAdbReplacement(observation.copy(requested = true).encode())) {
             Log.w("ha-paneld/adb", "Could not persist helper retirement acknowledgment")
         }
     }
 
+    // An exact successor can be running even while its listener observation remains unreadable.
+    internal fun retryPendingReplacement() = settleReplacement(successor = null, probe = replacementProbe)
+
     internal fun settleReplacement(
-        successor: String,
+        successor: String?,
         probe: (ReplacementBuilds) -> HelperReplacementProbe,
     ) {
-        val boot = replacementBootIdentity() ?: return
-        val (builds, _) = readReplacement(boot) ?: return
-        if (builds.successor == successor && probe(builds) == HelperReplacementProbe.Settled(HelperReplacementBuild.NEW)) {
+        val builds = pendingReplacement() ?: return
+        if ((successor == null || builds.successor == successor) &&
+            probe(builds) == HelperReplacementProbe.Settled(HelperReplacementBuild.NEW)
+        ) {
             settleReplacement(builds)
         }
     }
@@ -169,7 +188,9 @@ class AdbController internal constructor(
         if (recorded != builds) return@withLock true
         // A released incumbent can reopen ADB before a handoff that later aborts. A committed
         // REQUESTED reply distinguishes that path from an observation taken before submission.
-        if (incumbentSettled && !requested) return@withLock config.recordNetworkAdbReplacement(null)
+        if (state == "external" || (incumbentSettled && !requested)) {
+            return@withLock config.recordNetworkAdbReplacement(null)
+        }
         val ownerOff = config.networkAdbExplicitOff
         if (!ownerOff && (state == "owned" || config.networkAdbEnabled)) {
             return@withLock config.recordNetworkAdbReplacement(null)
@@ -226,7 +247,9 @@ class AdbController internal constructor(
                 RootRunOutcome.RAN_FAILED -> return@mutate ControlApplyOutcome.FAILED
                 RootRunOutcome.RAN_OK -> Unit
             }
-            if (!config.setNetworkAdbEnabled(true)) return@mutate ControlApplyOutcome.FAILED
+            // Persist ownership of an external listener that the owner takes over during RETIRE.
+            val replacement = readReplacement()?.takeIf { it.listener == "external" }?.copy(listener = "owned")?.encode()
+            if (!config.setNetworkAdbEnabled(true, replacement)) return@mutate ControlApplyOutcome.FAILED
             return@mutate if (apply()) ControlApplyOutcome.APPLIED else ControlApplyOutcome.FAILED
         }
         if (recordOwnerOff && !config.setNetworkAdbExplicitOff(true)) return@mutate ControlApplyOutcome.FAILED
@@ -259,6 +282,7 @@ class AdbController internal constructor(
             resealHardenedAuthorityIfExact()
             return@mutate
         }
+        retryPendingReplacement()
         if (ManagedNetworkAdb.ownsRuntime()) return@mutate
         val persisted = config.networkAdbEnabled
         val rootAvailable = available()

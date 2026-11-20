@@ -689,11 +689,14 @@ class Config private constructor(
     // was ha-paneld that turned it on — never disabling adb another mechanism started.
     val networkAdbEnabled: Boolean
         get() = boolPref("network_adb")
-    fun setNetworkAdbEnabled(on: Boolean): Boolean = synchronized(CONFIG_LOCK) {
+    fun setNetworkAdbEnabled(on: Boolean, replacementAfterTakeover: String? = null): Boolean = synchronized(CONFIG_LOCK) {
         if (on && prefs.getBoolean(SECURITY_MODE_PREF, false)) return@synchronized false
         durableCommit {
             putBoolean("network_adb", on)
-            if (on) remove(NETWORK_ADB_EXPLICIT_OFF_PREF)
+            if (on) {
+                remove(NETWORK_ADB_EXPLICIT_OFF_PREF)
+                if (replacementAfterTakeover != null) putString(NETWORK_ADB_REPLACEMENT_PREF, replacementAfterTakeover)
+            }
         }
     }
 

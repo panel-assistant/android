@@ -1488,6 +1488,7 @@ internal fun freshBundledHelperReplacementNonce(): String = ByteArray(32)
     .joinToString("") { "%02x".format(it) }
 
 internal enum class BundledHelperReplacementSettlement {
+    /** The exact successor is serving. Startup may still need to settle a pending Network ADB observation. */
     INSTALLED,
     OLD_SAFE,
     BLOCKED_ACTIVE,

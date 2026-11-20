@@ -1,6 +1,14 @@
 package io.panelassistant.android.util
 
+import io.panelassistant.android.Config
 import io.panelassistant.android.control.AdbController
+import io.panelassistant.android.control.FakeDaemon
+import io.panelassistant.android.control.FakeRootShell
+import io.panelassistant.android.control.NetworkAdbDisableTransitionMarker
+import io.panelassistant.android.control.networkAdbDisableCommand
+import io.panelassistant.android.fakePreferences
+import io.panelassistant.android.platform.Daemon
+import io.panelassistant.android.platform.HelperAdbState
 import io.panelassistant.android.testsupport.scratchDirectory
 import io.panelassistant.android.util.BundledHelperShellFixtures.STALE_JOURNAL_MS
 import io.panelassistant.android.util.BundledHelperShellFixtures.emptyStatus
@@ -1071,6 +1079,73 @@ class BundledHelperInstallerTest {
         )
         assertEquals(BundledHelperReplacementSettlement.INSTALLED, result)
         assertEquals(1, retires)
+    }
+
+    @Test fun `confirmed install leaves unreadable ADB settlement for startup or reconnect`() {
+        val preferences = fakePreferences()
+        val config = Config(preferences.instance)
+        assertTrue(config.setNetworkAdbExplicitOff(true))
+        val directory = scratchDirectory("helper-install-adb")
+        val marker = NetworkAdbDisableTransitionMarker(directory.resolve("adb-off").toFile())
+        var listening = false
+        var readable = true
+        var elapsed = 0L
+        var helperProbe = exactProbe(stagedBuild)
+        val root = FakeRootShell(onRun = { if (it == networkAdbDisableCommand()) listening = false })
+        fun controller(current: Config) = AdbController(
+            current,
+            marker,
+            root,
+            daemon = object : Daemon by FakeDaemon() {
+                override fun adbState() = HelperAdbState(listening, listening.takeIf { readable })
+            },
+            directPropertyRead = { null },
+            directListenerRead = { null },
+            monotonicMs = { elapsed },
+            waitMs = { elapsed += it; true },
+            replacementProbe = { helperProbe },
+        )
+        val adb = controller(config)
+        var retires = 0
+        fun install() = executeBundledHelperReplacement(
+            retire = {
+                retires++
+                listening = true
+                readable = false
+                GuardDbMaintenanceProtocol.AppRetireResult.Requested
+            },
+            probe = { exactProbe(stagedBuild) },
+            adbBuilds = replacementBuilds,
+            pause = {},
+            polls = 1,
+            adb = adb,
+        )
+
+        assertEquals(BundledHelperReplacementSettlement.INSTALLED, install())
+        assertEquals(BundledHelperReplacementSettlement.INSTALLED, install())
+        assertEquals(1, retires)
+        assertEquals(replacementBuilds, adb.pendingReplacement())
+        assertFalse(marker.isPending())
+
+        val restarted = controller(Config(preferences.instance))
+        restarted.reassert()
+        assertTrue(listening)
+        assertTrue(root.ran.isEmpty())
+        assertEquals(replacementBuilds, restarted.pendingReplacement())
+
+        readable = true
+        helperProbe = exactProbe(incumbentBuild)
+        restarted.reassert()
+        assertTrue("an incumbent probe cannot settle a successor's reopen", listening)
+        assertTrue(root.ran.isEmpty())
+        assertEquals(replacementBuilds, restarted.pendingReplacement())
+
+        helperProbe = exactProbe(stagedBuild)
+        restarted.reassert()
+        assertFalse("startup/reconnect must close the confirmed helper's reopen for owner OFF", listening)
+        assertNull(restarted.pendingReplacement())
+        assertFalse(marker.isPending())
+        assertEquals(listOf(networkAdbDisableCommand()), root.ran)
     }
 
     @Test fun `old safe requires two uninterrupted exact incumbent tuples`() {
