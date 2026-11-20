@@ -176,6 +176,20 @@ int __wrap_renameat(int olddir, const char *old, int newdir, const char *new) {
 }
 ''')
         sources.append(fault)
+    missing_journal = role == 'old' and adb_choice == 'grant-unreadable'
+    if missing_journal:
+        fault = root/'missing_journal.c'
+        fault.write_text(r'''#include "guard_maintenance.h"
+#include <stdio.h>
+#define JOURNAL_DIR PROPS_FIXTURE_DIR "/data/local/.hapaneld-guard-db/"
+int __real_guard_maintenance_replacement_parent_grant(char nonce[65]);
+int __wrap_guard_maintenance_replacement_parent_grant(char nonce[65]) {
+    /* The supervisor has reaped the worker that acknowledged the request. */
+    rename(JOURNAL_DIR "replacement.v1", JOURNAL_DIR "replacement.unavailable");
+    return __real_guard_maintenance_replacement_parent_grant(nonce);
+}
+''')
+        sources.append(fault)
     bare_exit = role == 'old' and adb_choice == 'bare-exit'
     if bare_exit:
         fault = root/'bare_exit.c'
@@ -197,6 +211,8 @@ int __wrap_accept(int sockfd, struct sockaddr *addr, socklen_t *addrlen) {
                '-lpthread', '-o', str(root/role/'helper')]
     if grant_fault:
         command.insert(1, '-Wl,--wrap=renameat')
+    if missing_journal:
+        command.insert(1, '-Wl,--wrap=guard_maintenance_replacement_parent_grant')
     if bare_exit:
         command.insert(1, '-Wl,--wrap=accept')
     if adb_choice:
@@ -273,24 +289,9 @@ if adb_choice:
             shutil.copy(root/'asset', stage)
         sha = hashlib.sha256(stage.read_bytes()).hexdigest()
         journal = local/'.hapaneld-guard-db/replacement.v1'
-        if missing_journal:
-            os.kill(process.pid, signal.SIGSTOP)
-            children = Path(f'/proc/{process.pid}/task/{process.pid}/children').read_text().split()
-            if len(children) != 2:
-                raise RuntimeError('expected separate recovery guardian and socket worker')
-            worker_stat = Path(f'/proc/{children[1]}/stat')
         reply = request(root, f"GUARDRETIRE APP {'d'*64} {sha} {'a'*64}")
         if reply != 'OK GUARDRETIRE 1 REQUESTED':
             raise RuntimeError(f'live replacement refused: {reply}')
-        if missing_journal:
-            # The REQUESTED acknowledgement is already durable while its supervisor is stopped.
-            journal.rename(journal.with_suffix('.unavailable'))
-            deadline = time.monotonic() + 5
-            while ') Z ' not in worker_stat.read_text() and time.monotonic() < deadline:
-                time.sleep(0.02)
-            if ') Z ' not in worker_stat.read_text():
-                raise RuntimeError('acknowledged socket worker did not retire')
-            os.kill(process.pid, signal.SIGCONT)
         if adb_choice == 'expiring':
             # A premature replacement reaches the socket while the actual reopen is still blocked.
             deadline = time.monotonic() + 0.4
@@ -305,13 +306,13 @@ if adb_choice:
                 time.sleep(0.02)
             if journal.exists():
                 raise RuntimeError('supervisor did not roll back the accepted replacement')
-        if grant_failure:
-            marker = root/'grant-write-refused'
+        if grant_failure or missing_journal:
+            marker = root/'grant-write-refused' if grant_failure else journal.with_suffix('.unavailable')
             deadline = time.monotonic() + 5
             while not marker.exists() and time.monotonic() < deadline:
                 time.sleep(0.02)
             if not marker.exists():
-                raise RuntimeError('supervisor did not attempt to publish the grant')
+                raise RuntimeError('supervisor did not reach the grant fault')
         rejected = abort or grant_failure or missing_journal
         wait_build(root, ('b' if rejected else 'a')*64)
         opened = '15B3' in (root/'tcp').read_text()
