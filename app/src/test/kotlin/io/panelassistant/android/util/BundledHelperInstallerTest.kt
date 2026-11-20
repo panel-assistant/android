@@ -1,5 +1,6 @@
 package io.panelassistant.android.util
 
+import io.panelassistant.android.control.AdbController
 import io.panelassistant.android.testsupport.scratchDirectory
 import io.panelassistant.android.util.BundledHelperShellFixtures.STALE_JOURNAL_MS
 import io.panelassistant.android.util.BundledHelperShellFixtures.emptyStatus
@@ -25,6 +26,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BundledHelperInstallerTest {
+    private val replacementBuilds = AdbController.ReplacementBuilds(stagedBuild, incumbentBuild)
+
     @Test fun `an already-current helper is admitted without probing root at all`() {
         var probes = 0
         val result = bundledHelperAdmission(
@@ -1027,6 +1030,7 @@ class BundledHelperInstallerTest {
         val result = executeBundledHelperReplacement(
             retire = { retires++; GuardDbMaintenanceProtocol.AppRetireResult.Indeterminate },
             probe = { exactProbe(stagedBuild) },
+            adbBuilds = replacementBuilds,
             pause = {},
             polls = 2,
         )
@@ -1043,6 +1047,7 @@ class BundledHelperInstallerTest {
                 GuardDbMaintenanceProtocol.AppRetireResult.Rejected("ARMED", "replacement")
             },
             probe = { probes++; HelperReplacementProbe.Hold },
+            adbBuilds = replacementBuilds,
             pause = {},
             polls = 2,
         )
@@ -1060,6 +1065,7 @@ class BundledHelperInstallerTest {
         val result = executeBundledHelperReplacement(
             retire = { retires++; GuardDbMaintenanceProtocol.AppRetireResult.Requested },
             probe = { probes.removeFirst() },
+            adbBuilds = replacementBuilds,
             pause = {},
             polls = 2,
         )
@@ -1077,6 +1083,7 @@ class BundledHelperInstallerTest {
         val result = executeBundledHelperReplacement(
             retire = { GuardDbMaintenanceProtocol.AppRetireResult.Indeterminate },
             probe = { probes.removeFirst() },
+            adbBuilds = replacementBuilds,
             pause = {},
             polls = 4,
         )
@@ -1094,6 +1101,7 @@ class BundledHelperInstallerTest {
             executeBundledHelperReplacement(
                 retire = { GuardDbMaintenanceProtocol.AppRetireResult.Requested },
                 probe = { probes.removeFirst() },
+                adbBuilds = replacementBuilds,
                 pause = {},
                 polls = 3,
             ),
@@ -1107,6 +1115,7 @@ class BundledHelperInstallerTest {
             executeBundledHelperReplacement(
                 retire = { GuardDbMaintenanceProtocol.AppRetireResult.NotSubmitted },
                 probe = { probes++; HelperReplacementProbe.Hold },
+                adbBuilds = replacementBuilds,
                 pause = {},
                 polls = 1,
             ),

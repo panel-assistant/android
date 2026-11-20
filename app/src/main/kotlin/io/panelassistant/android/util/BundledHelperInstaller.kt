@@ -195,7 +195,7 @@ internal object BundledHelperInstaller {
                                 stagedBuildId,
                             )
                         },
-                        probe = { HelperClient.replacementProbe(stagedBuildId, requireNotNull(incumbentBuildId)) },
+                        probe = { HelperClient.replacementProbe(it.successor, it.incumbent) },
                         pause = { Thread.sleep(SETTLEMENT_POLL_MS) },
                         polls = SETTLEMENT_POLLS,
                         adb = adb,
@@ -1498,14 +1498,30 @@ internal enum class BundledHelperReplacementSettlement {
 /** Submit RETIRE exactly once; after possible submission the helper alone owns every filesystem/process mutation. */
 internal fun executeBundledHelperReplacement(
     retire: () -> GuardDbMaintenanceProtocol.AppRetireResult,
-    probe: () -> HelperReplacementProbe,
+    probe: (AdbController.ReplacementBuilds) -> HelperReplacementProbe,
     pause: () -> Unit,
     polls: Int,
+    adbBuilds: AdbController.ReplacementBuilds,
     adb: AdbController? = null,
-    adbBuilds: AdbController.ReplacementBuilds? = null,
 ): BundledHelperReplacementSettlement {
     require(polls > 0)
-    val prepared = adbBuilds?.let { requireNotNull(adb).beforeReplacement(it) }
+    val pending = adb?.pendingReplacement()
+    if (pending != null) {
+        // A persisted observation may precede submission or an accepted request. Only an exact,
+        // settled incumbent permits a new listener sample; retain the old evidence during handoff.
+        when (observeBundledHelperReplacement({ probe(pending) }, pause, polls)) {
+            BundledHelperReplacementSettlement.INSTALLED -> {
+                adb.settleReplacement(pending)
+                return if (pending == adbBuilds) BundledHelperReplacementSettlement.INSTALLED
+                else BundledHelperReplacementSettlement.HOLD
+            }
+            BundledHelperReplacementSettlement.OLD_SAFE -> {
+                if (!adb.cancelReplacement(pending)) return BundledHelperReplacementSettlement.HOLD
+            }
+            else -> return BundledHelperReplacementSettlement.HOLD
+        }
+    }
+    val prepared = adb?.beforeReplacement(adbBuilds)
     if (prepared == AdbController.PreparedReplacement.BLOCKED) {
         return BundledHelperReplacementSettlement.NOT_SUBMITTED
     }
@@ -1513,32 +1529,39 @@ internal fun executeBundledHelperReplacement(
         GuardDbMaintenanceProtocol.AppRetireResult.Requested,
         GuardDbMaintenanceProtocol.AppRetireResult.Indeterminate -> Unit
         GuardDbMaintenanceProtocol.AppRetireResult.NotSubmitted -> {
-            if (prepared == AdbController.PreparedReplacement.RECORDED) adb?.cancelReplacement(requireNotNull(adbBuilds))
+            if (prepared == AdbController.PreparedReplacement.RECORDED) adb.cancelReplacement(adbBuilds)
             return BundledHelperReplacementSettlement.NOT_SUBMITTED
         }
         is GuardDbMaintenanceProtocol.AppRetireResult.Rejected -> {
             if (result.code in setOf("ARMED", "HOLD") && result.token == "replacement") {
                 return BundledHelperReplacementSettlement.BLOCKED_ACTIVE
             }
-            if (prepared == AdbController.PreparedReplacement.RECORDED) adb?.cancelReplacement(requireNotNull(adbBuilds))
+            if (prepared == AdbController.PreparedReplacement.RECORDED) adb.cancelReplacement(adbBuilds)
             return BundledHelperReplacementSettlement.NOT_SUBMITTED
         }
     }
+    val settlement = observeBundledHelperReplacement({ probe(adbBuilds) }, pause, polls)
+    when (settlement) {
+        BundledHelperReplacementSettlement.INSTALLED -> adb?.settleReplacement(adbBuilds)
+        BundledHelperReplacementSettlement.OLD_SAFE -> adb?.cancelReplacement(adbBuilds)
+        else -> Unit
+    }
+    return settlement
+}
+
+private fun observeBundledHelperReplacement(
+    probe: () -> HelperReplacementProbe,
+    pause: () -> Unit,
+    polls: Int,
+): BundledHelperReplacementSettlement {
     var consecutiveOld = 0
     repeat(polls) { attempt ->
         when (val observed = probe()) {
             is HelperReplacementProbe.Settled -> when (observed.build) {
-                HelperReplacementBuild.NEW -> {
-                    // An older incumbent can reopen port 5555 in its RETIRE before execing this build.
-                    if (adbBuilds != null) adb?.settleReplacement(adbBuilds)
-                    return BundledHelperReplacementSettlement.INSTALLED
-                }
+                HelperReplacementBuild.NEW -> return BundledHelperReplacementSettlement.INSTALLED
                 HelperReplacementBuild.OLD -> {
                     consecutiveOld++
-                    if (consecutiveOld == 2) {
-                        if (adbBuilds != null) adb?.cancelReplacement(adbBuilds)
-                        return BundledHelperReplacementSettlement.OLD_SAFE
-                    }
+                    if (consecutiveOld == 2) return BundledHelperReplacementSettlement.OLD_SAFE
                 }
             }
             HelperReplacementProbe.Hold -> consecutiveOld = 0

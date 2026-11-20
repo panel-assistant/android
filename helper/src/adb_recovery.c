@@ -1478,17 +1478,17 @@ static int recover_with_actuator(void) {
     }
     return result;
 }
-int adb_recovery_owner_recover(void) {
-    if (!lease || lease == MAP_FAILED) return -1;
-    note_recovery_cause(2);
-    recovery_pending = 1;
+int adb_recovery_owner_reset_worker(int worker_lost) {
     if (!owner_actuator()) return -1;
-    int result = recover_with_actuator();
+    int result = 0;
+    if (atomic_load(&lease->armed) || atomic_load(&lease->recovering) ||
+        (worker_lost && atomic_load(&lease->ever_armed))) {
+        note_recovery_cause(2);
+        recovery_pending = 1;
+        result = recover_with_actuator();
+    }
     atomic_store(&lease->actuator, 0);
-    return result;
-}
-int adb_recovery_owner_worker_lost(void) {
-    if (atomic_load(&lease->ever_armed) && adb_recovery_owner_recover()) return -1;
+    if (result) return -1;
     if (owner_channel >= 0) close(owner_channel);
     if (worker_channel >= 0) close(worker_channel);
     owner_channel = worker_channel = -1;

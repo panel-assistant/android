@@ -94,7 +94,7 @@ class AdbController internal constructor(
     fun listenerState(): Boolean? = networkAdbListenerActiveState(directListenerRead) { daemon.adbState()?.listener }
 
     // Released Guard incumbents may predate ADBSTATE, and Android may hide these tables from apps.
-    private fun replacementIncumbentListener(): Boolean? = listenerState() ?: networkAdbListenerActiveState({ path ->
+    private fun replacementListener(): Boolean? = listenerState() ?: networkAdbListenerActiveState({ path ->
         root.runOutputIsolatedBounded("cat $path", MAX_TCP_INVENTORY_BYTES.toLong(), 1_000L)
     })
 
@@ -112,12 +112,17 @@ class AdbController internal constructor(
 
     internal enum class PreparedReplacement { RECORDED, READY, BLOCKED }
 
+    internal fun pendingReplacement(): ReplacementBuilds? =
+        replacementBootIdentity()?.let(::readReplacement)?.first
+
     internal fun beforeReplacement(builds: ReplacementBuilds): PreparedReplacement = RemoteDebugSecurityTransitionGate.withLock {
         val boot = replacementBootIdentity()
-        if (boot != null && readReplacement(boot)?.first == builds) return@withLock PreparedReplacement.READY
-        val listener = replacementIncumbentListener()
+        if (config.networkAdbReplacement != null && (boot == null || readReplacement(boot) != null)) {
+            return@withLock PreparedReplacement.BLOCKED
+        }
+        val listener = replacementListener() ?: return@withLock PreparedReplacement.BLOCKED
         val state = when {
-            listener == false -> "closed"
+            !listener -> "closed"
             owned() -> "owned"
             else -> return@withLock PreparedReplacement.READY
         }
@@ -128,9 +133,9 @@ class AdbController internal constructor(
         } else PreparedReplacement.BLOCKED
     }
 
-    internal fun cancelReplacement(builds: ReplacementBuilds) = RemoteDebugSecurityTransitionGate.withLock {
-        val boot = replacementBootIdentity() ?: return@withLock
-        if (readReplacement(boot)?.first == builds) config.recordNetworkAdbReplacement(null)
+    internal fun cancelReplacement(builds: ReplacementBuilds): Boolean = RemoteDebugSecurityTransitionGate.withLock {
+        val boot = replacementBootIdentity() ?: return@withLock false
+        readReplacement(boot)?.first != builds || config.recordNetworkAdbReplacement(null)
     }
 
     internal fun settleReplacement(
@@ -150,7 +155,7 @@ class AdbController internal constructor(
         if (recorded != builds) return@withLock
         val ownerOff = config.networkAdbExplicitOff
         // An initially app-owned listener may have been closed by OFF after this snapshot.
-        val listener = listenerState()
+        val listener = replacementListener()
         if ((state == "owned" && !ownerOff) || config.networkAdbEnabled && !ownerOff || listener == false) {
             config.recordNetworkAdbReplacement(null)
             return@withLock

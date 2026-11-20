@@ -56,7 +56,7 @@ if sys.argv[1] == '--request':
     print(reply)
     sys.exit(0)
 
-ADB_CHOICES = ('closed', 'open', 'armed', 'released', 'expiring')
+ADB_CHOICES = ('closed', 'open', 'armed', 'released', 'abort-armed', 'abort-released', 'expiring')
 if sys.argv[1:] == ['--adb-choices']:
     runs = [subprocess.Popen([sys.executable, __file__, '--adb-choice', choice]) for choice in ADB_CHOICES[:-1]]
     ordinary = [run.wait() for run in runs]
@@ -191,12 +191,13 @@ if adb_choice:
         status = request(root, 'STATUS')
         if status != 'READY 1 ' + 'b'*64 + ' 0 0 0':
             raise RuntimeError(f'incumbent did not acquire recovery custody: {status}')
-        if adb_choice in ('armed', 'released', 'expiring'):
+        abort = adb_choice in ('abort-armed', 'abort-released')
+        if adb_choice in ('armed', 'released', 'expiring') or abort:
             nonce = 'c'*64
             reply = request(root, 'ARM ' + nonce)
             if reply != 'OK' or (root/'tcp').read_text():
                 raise RuntimeError(f'live ARM did not close the listener: {reply}')
-            if adb_choice == 'released':
+            if adb_choice in ('released', 'abort-released'):
                 if request(root, 'RECOVER ' + nonce) != 'OK' or not (root/'tcp').read_text():
                     raise RuntimeError('live RECOVER did not reopen the listener')
                 # The app's Network ADB OFF uses init to clear the port after give-back.
@@ -212,7 +213,12 @@ if adb_choice:
                     time.sleep(0.01)
                 os.kill(process.pid, signal.SIGCONT)
         stage = local/'.hapaneld-helper.new'
-        shutil.copy(root/'asset', stage)
+        if abort:
+            # Keep the exact stage identity valid through the grant, then make execve fail.
+            stage.write_text(f'#!{root}/missing-interpreter\n')
+            stage.chmod(0o700)
+        else:
+            shutil.copy(root/'asset', stage)
         sha = hashlib.sha256(stage.read_bytes()).hexdigest()
         reply = request(root, f"GUARDRETIRE APP {'d'*64} {sha} {'a'*64}")
         if reply != 'OK GUARDRETIRE 1 REQUESTED':
@@ -225,15 +231,24 @@ if adb_choice:
                     raise AssertionError('replacement killed the expiring guardian before ADB reopened')
                 time.sleep(0.01)
             (root/'release-restart').touch()
-        wait_build(root, 'a'*64)
+        if abort:
+            journal = local/'.hapaneld-guard-db/replacement.v1'
+            deadline = time.monotonic() + 5
+            while journal.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            if journal.exists():
+                raise RuntimeError('supervisor did not roll back the accepted replacement')
+        wait_build(root, ('b' if abort else 'a')*64)
         opened = '15B3' in (root/'tcp').read_text()
-        expected_open = adb_choice in ('armed', 'open', 'expiring')
+        expected_open = adb_choice in ('armed', 'open', 'expiring', 'abort-armed')
         if opened != expected_open:
             print(f'FAIL: replacement must preserve ADB choice for {adb_choice}')
             sys.exit(1)
         if adb_choice == 'open' and (root/'network-adb-recovery.fence').exists():
             print('FAIL: replacement must leave firmware-open ADB without a recovery fence')
             sys.exit(1)
+        if abort and request(root, 'ARM ' + 'e'*64) != 'OK':
+            raise RuntimeError('incumbent did not resume lease service after the abort')
         print('PASS: replacement preserves ADB choice for ' + adb_choice)
     finally:
         try:

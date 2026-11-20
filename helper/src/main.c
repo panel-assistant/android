@@ -491,7 +491,7 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
         fprintf(stderr, "hapaneld-helper recovery custody unavailable; ARM disabled\n");
         recovery_retry_at_ms = monotonic_millis() + recovery_retry_delay_ms;
     }
-    int worker_recovery_pending = 0;
+    enum { WORKER_READY, WORKER_LOST, WORKER_RETIRED } worker_reset = WORKER_READY;
     pid_t worker = -1;
     long long worker_after_ms = 0;
     pid_t executor = -1;
@@ -516,16 +516,19 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
                 do reaped = waitpid(worker, NULL, 0); while (reaped < 0 && errno == EINTR);
                 if (reaped != worker && errno != ECHILD) return 1;
                 worker = -1;
-                worker_recovery_pending = recovery;
+                if (recovery) worker_reset = WORKER_LOST;
             }
             if (guard_maintenance_retire_uninstalled() == 0) return 0;
             // A reinstall, active Guard plan, lease or Companion restore retains the supervisor.
             // Give its socket worker time to serve recovery/status between refused cleanup attempts.
             retirement_after_ms = now + 1000;
         }
-        if (worker_recovery_pending && recovery) {
-            if (adb_recovery_owner_worker_lost()) { adb_recovery_owner_poll(50); continue; }
-            worker_recovery_pending = 0;
+        if (worker_reset != WORKER_READY) {
+            if (adb_recovery_owner_reset_worker(worker_reset == WORKER_LOST)) {
+                adb_recovery_owner_poll(50);
+                continue;
+            }
+            worker_reset = WORKER_READY;
         }
         if (worker <= 1 && now >= worker_after_ms) {
             worker = spawn_socket_worker(argc, argv, supervised, replacement_nonce, listener);
@@ -536,7 +539,7 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
             pid_t reaped = waitpid(worker, &status, WNOHANG);
             if (reaped == worker) {
                 worker = -1;
-                worker_recovery_pending = recovery;
+                if (recovery) worker_reset = WORKER_LOST;
                 if (supervised && WIFEXITED(status) && WEXITSTATUS(status) == GUARD_REPLACEMENT_EXIT) {
                     char nonce[65];
                     if (executor > 1 || pending_work != GUARD_WORK_NONE ||
@@ -547,6 +550,8 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
                         worker_after_ms = now + 1000;
                         continue;
                     }
+                    /* If the handoff aborts, reset the IPC channel without reopening a released lease. */
+                    if (recovery) worker_reset = WORKER_RETIRED;
                     char *const replacement_argv[] = {
                         (char *)"hapaneld-helper", (char *)"--replace-app-lease", nonce, NULL,
                     };
@@ -566,7 +571,7 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
                 worker_after_ms = now + 1000;
             } else if (reaped < 0 && errno != EINTR) {
                 worker = -1;
-                worker_recovery_pending = recovery;
+                if (recovery) worker_reset = WORKER_LOST;
                 worker_after_ms = now + 1000;
             }
         }
