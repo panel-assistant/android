@@ -80,6 +80,9 @@ data class VendorSoftwareState(
 object VendorSoftwareLedger {
     const val MAX_TRANSITIONS = 5
 
+    /** Check results recorded for a transition another change overtook before its checks ran. */
+    val SUPERSEDED: Map<String, String> = mapOf("checks" to "superseded")
+
     sealed interface Outcome {
         /** No baseline was stored: this read becomes it, with no transition. */
         data class Recorded(val state: VendorSoftwareState) : Outcome
@@ -98,7 +101,10 @@ object VendorSoftwareLedger {
             return Outcome.Unchanged(stored)
         }
         val transition = VendorTransition(nowMs, stored.baseline, current, checks = null)
-        val transitions = (stored.transitions + transition).takeLast(MAX_TRANSITIONS)
+        // A transition whose checks never ran (the process stopped first) is settled as superseded, never
+        // given results the current build produced, so only the new one is pending.
+        val settled = stored.transitions.map { if (it.checks == null) it.copy(checks = SUPERSEDED) else it }
+        val transitions = (settled + transition).takeLast(MAX_TRANSITIONS)
         return Outcome.Changed(VendorSoftwareState(current, nowMs, transitions), transition)
     }
 

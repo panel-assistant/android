@@ -243,4 +243,25 @@ class VendorSoftwareMonitorTest {
         assertTrue(h.logs.toString(), h.logs.none { "com.private" in it || "cloud.shelly" in it })
         assertTrue(h.logs.toString(), h.logs.any { "(another package)" in it })
     }
+
+    @Test fun aChangeOverTakingUncheckedWorkSettlesItAsSupersededAndChecksOnlyTheNewOne() {
+        val store = MemoryStore()
+        val h = Harness(store, x2i284)
+        h.monitor.observe()
+        // A -> B is durable but its checks never ran (the process stopped first).
+        val ab = VendorSoftwareLedger.observe(VendorSoftwareLedger.decode(store.raw), x2i285, 7)
+            as VendorSoftwareLedger.Outcome.Changed
+        store.raw = VendorSoftwareLedger.encode(ab.state)
+        val x2i286 = VendorIdentity(x2iFingerprint, stargate(261200000, "2.8.6-test"))
+        h.current = x2i286
+        val state = h.monitor.observe()!!
+        assertEquals(2, state.transitions.size)
+        assertEquals(VendorSoftwareLedger.SUPERSEDED, state.transitions[0].checks)
+        assertEquals(mapOf("home" to "ok", "admin" to "ok", "profile" to "x"), state.transitions[1].checks)
+        assertNull(state.pendingChecks)
+        assertEquals(1, h.checkRuns)
+        // Durable, and nothing is left pending for a later observe.
+        Harness(store, x2i286).also { it.monitor.observe(); assertEquals(0, it.checkRuns) }
+        assertTrue(VendorSoftwareLedger.decode(store.raw)!!.transitions.all { it.checks != null })
+    }
 }
