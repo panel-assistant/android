@@ -11,12 +11,14 @@ import io.panelassistant.android.Config
 import io.panelassistant.android.LiveSettingApplyResult
 import io.panelassistant.android.applyLiveSetting
 import io.panelassistant.android.fakePreferences
+import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
 import io.panelassistant.android.panelassistant.PanelBleStatus
 import io.panelassistant.android.testsupport.PanelRuntimeRig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.ConcurrentLinkedQueue
 import sun.misc.Unsafe
 
 internal class PanelBluetoothProxyTest : PanelRuntimeRig() {
@@ -61,20 +63,27 @@ internal class PanelBluetoothProxyTest : PanelRuntimeRig() {
     @Test fun `restore and replay require permissions without bringing up Android settings`() {
         val settings = Config(fakePreferences().instance)
         withProxy(settings) { proxy, android ->
-            val runtime = rig(sharedConfig = settings, onBluetoothProxyChanged = proxy::refresh)
+            // The JVM Handler fake delivers on the test's timeline, so carry the dispatcher's
+            // callback from its real command worker to that timeline before advancing it.
+            val offers = ConcurrentLinkedQueue<Boolean>()
+            val runtime = rig(sharedConfig = settings, onBluetoothProxyChanged = { offers.add(it) })
+            fun deliverChange() {
+                proxy.refresh(offerPermissions = offers.remove())
+                advance(0)
+            }
             try {
                 proxy.sender.open(true)
                 val replay = applyLiveSetting(settings, runtime.commands, "bluetooth_proxy", "true", null) {}
                 assertEquals(LiveSettingApplyResult.APPLIED, replay.initial)
-                advance(0)
+                deliverChange()
                 assertEquals(PanelBleStatus.PERMISSION_NEEDED, proxy.status())
                 assertEquals(0, android.settingsOpens)
 
-                submitNative(runtime, "bluetooth_proxy", "off")
-                advance(0)
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(runtime, "bluetooth_proxy", "off"))
+                deliverChange()
                 assertEquals(PanelBleStatus.OFF, proxy.status())
-                submitNative(runtime, "bluetooth_proxy", "on")
-                advance(0)
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(runtime, "bluetooth_proxy", "on"))
+                deliverChange()
                 assertEquals(1, android.settingsOpens)
             } finally {
                 runtime.close()
