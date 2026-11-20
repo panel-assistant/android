@@ -20,6 +20,7 @@ import java.io.File
  */
 internal object ControlPlaneSessionOps {
     const val BACKUP = "backup"
+    const val AUTOMATIC_BACKUP = "backup.automatic"
     const val RESTORE = "restore"
     const val INSTALL_APK = "install.apk"
     const val INSTALL_APK_COMMIT = "install.apk.commit"
@@ -42,7 +43,7 @@ internal object ControlPlaneSessionOps {
             is ApkCommit.Ready -> authorize(SensitiveOperation.APK_INSTALL, "$op\u0000${commit.token}", commit.summary)
                 ?.let(::refused) ?: reply(startApkCommit(routes, commit))
         }
-        BACKUP -> backup(args, routes, blobs)
+        BACKUP, AUTOMATIC_BACKUP -> backup(args, routes, blobs, automatic = op == AUTOMATIC_BACKUP)
         RESTORE -> restore(args, routes, blobs)
         WAKE_WORD_IMPORT -> reply(importWakeWord(routes, args, blobs))
         else -> null
@@ -124,6 +125,7 @@ internal object ControlPlaneSessionOps {
         args: JSONObject,
         routes: ControlPlaneRouteDependencies,
         blobs: PanelAssistantBlobs,
+        automatic: Boolean,
     ): PanelAssistantManageReply {
         val token = PanelAssistantBlobs.validToken(args.opt("blob_token"))
             ?: return reply(ControlPlaneAnswer(HttpStatusCode.BadRequest, """{"ok":false,"error":"invalid-request"}"""))
@@ -137,10 +139,14 @@ internal object ControlPlaneSessionOps {
             is BackupRequest.Refused -> return reply(parsed.answer)
             is BackupRequest.Accepted -> parsed
         }
+        val streamable = request.passphrase.isEmpty() && request.companion == CompanionBackupRequest.EXCLUDED
+        if (automatic && !streamable) {
+            return reply(ControlPlaneAnswer(HttpStatusCode.BadRequest, """{"ok":false,"error":"invalid-request"}"""))
+        }
         var uploaded: PanelAssistantBlobs.Reference? = null
         var fingerprint: String? = null
-        if (request.passphrase.isEmpty() && request.companion == CompanionBackupRequest.EXCLUDED) {
-            deliverBackupInLane(routes.streamableBackup, { it.stateUnavailable }) { backup, release ->
+        if (streamable) {
+            deliverBackupInLane(routes.streamableBackup, { it.stateUnavailable }, requireCompleteRestore = automatic) { backup, release ->
                 try {
                     fingerprint = backup.fingerprint
                     uploaded = blobs.uploadStreaming(token, BACKUP_TYPE, MAX_RESTORE_BYTES, backup.writeTo)

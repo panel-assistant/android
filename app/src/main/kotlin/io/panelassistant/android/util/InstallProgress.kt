@@ -167,6 +167,9 @@ object InstallProgress {
         return true
     }
 
+    @Synchronized
+    internal fun hasInterruptedRestore(): Boolean = restoreInterrupted
+
     /**
      * Report the restore an earlier process left unfinished. Nothing changes while an operation runs.
      * The interruption flag outlives the visible result, which belongs to the latest operation.

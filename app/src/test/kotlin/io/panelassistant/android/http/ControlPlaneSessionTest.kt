@@ -263,6 +263,37 @@ class ControlPlaneSessionTest {
         }
     }
 
+    @Test fun anAutomaticSessionBackupWaitsForAnInterruptedRestoreToBeCompleted() {
+        val journal = RestoreJournal { fixture().directory }
+        journal.begin()
+        journal.configSaved()
+        assertTrue(journal.reportInterrupted())
+        var captures = 0
+        streamable = {
+            captures++
+            PanelBackupBuilder.Streamable("a".repeat(64), false) { out -> out.use { it.write(BACKUP) } }
+        }
+        val args = JSONObject().put("allow_plaintext", "1").put("include_companion", "false")
+            .put("blob_token", "upload-token-00001")
+        try {
+            val refused = request("backup.automatic", args)
+            assertEquals("refused", refused?.outcome)
+            assertEquals("restore-interrupted", refused?.body?.optString("error"))
+            assertEquals(0, captures)
+            assertTrue(requests.isEmpty())
+
+            journal.end()
+            InstallProgress.finish(requireNotNull(InstallProgress.start("Restore")), "completed", clearsInterruptedRestore = true)
+            val accepted = request("backup.automatic", args)
+            assertEquals("applied", accepted?.outcome)
+            assertEquals(1, captures)
+            assertArrayEquals(BACKUP, received.getValue("upload-token-00001"))
+        } finally {
+            journal.end()
+            InstallProgress.finish(requireNotNull(InstallProgress.start("Restore")), "test cleanup", clearsInterruptedRestore = true)
+        }
+    }
+
     @Test fun panelAssistantsBackupIsStreamedFromMemoryWithNoStagingFileAndNoSpaceReservation() {
         val fixture = fixture()
         val cache = fixture.directory
