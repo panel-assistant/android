@@ -1119,6 +1119,10 @@ class BundledHelperInstallerTest {
             pause = {},
             polls = 1,
             adb = adb,
+            prepare = {
+                check(retires == 0) { "a known replacement must settle before consulting new admission" }
+                null
+            },
         )
 
         assertEquals(BundledHelperReplacementSettlement.INSTALLED, install())
@@ -1183,19 +1187,66 @@ class BundledHelperInstallerTest {
         )
     }
 
-    @Test fun `definitely not submitted never probes or mutates`() {
-        var probes = 0
-        assertEquals(
-            BundledHelperReplacementSettlement.NOT_SUBMITTED,
-            executeBundledHelperReplacement(
-                retire = { GuardDbMaintenanceProtocol.AppRetireResult.NotSubmitted },
-                probe = { probes++; HelperReplacementProbe.Hold },
-                adbBuilds = replacementBuilds,
-                pause = {},
-                polls = 1,
-            ),
+    @Test fun `definite non-submission and old helper refusal leave later firmware opens external`() {
+        assertUnsubmittedReplacement(GuardDbMaintenanceProtocol.AppRetireResult.NotSubmitted, BundledHelperInstaller.Result.FAILED)
+        assertUnsubmittedReplacement(GuardDbMaintenanceProtocol.parseAppRetireReply("ERR ARGS retire"), BundledHelperInstaller.Result.DEFERRED_LEGACY)
+    }
+
+    private fun assertUnsubmittedReplacement(
+        reply: GuardDbMaintenanceProtocol.AppRetireResult,
+        expectedResult: BundledHelperInstaller.Result,
+    ) {
+        val preferences = fakePreferences()
+        val config = Config(preferences.instance)
+        assertTrue(config.setNetworkAdbExplicitOff(true))
+        val marker = NetworkAdbDisableTransitionMarker(
+            scratchDirectory("helper-unsubmitted-adb").resolve("adb-off").toFile(),
         )
-        assertEquals(0, probes)
+        var listening = false
+        val root = FakeRootShell(onRun = { if (it == networkAdbDisableCommand()) listening = false })
+        fun controller() = AdbController(
+            Config(preferences.instance),
+            marker,
+            root,
+            daemon = object : Daemon by FakeDaemon() {
+                override fun adbState() = HelperAdbState(listening, listening)
+            },
+            directPropertyRead = { null },
+            directListenerRead = { null },
+            replacementProbe = { error("unsubmitted replacement must not be probed") },
+        )
+        var retires = 0
+        val result = installBundledHelperReplacement(
+            BundledHelperReplacementMode.GUARDED_RETIRE,
+            stagedBuild, incumbentBuild,
+            GuardDbMaintenanceProtocol.SelfIdentity(1, incumbentBuild, incumbentBuild),
+            priorRecord = null,
+            stage = { true },
+            guarded = { prepare ->
+                executeBundledHelperReplacement(
+                    retire = { retires++; reply },
+                    probe = { error("unsubmitted replacement must not be probed") },
+                    adbBuilds = replacementBuilds,
+                    pause = {},
+                    polls = 1,
+                    adb = controller(),
+                    prepare = prepare,
+                )
+            },
+            legacy = { error("unsupported retirement must not fall back to legacy takeover") },
+            fresh = { error("the incumbent is still serving") },
+            cleanup = { error("the incumbent retains custody") },
+            guardedCapability = { GuardDbMaintenanceProtocol.AppRetireCapability.SAFE },
+        )
+        assertEquals(expectedResult, result)
+        assertEquals(1, retires)
+        listening = true
+        val restarted = controller()
+        restarted.reassert()
+        assertNull(restarted.pendingReplacement())
+        assertTrue(listening)
+        assertFalse(config.adbOpenedByHelper)
+        assertTrue(root.ran.isEmpty())
     }
 
     @Test fun `replacement tuple requires ping exact build supervised and exact EMPTY`() {

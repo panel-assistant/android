@@ -6,6 +6,7 @@ import android.util.Log
 import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.Config
 import io.panelassistant.android.control.AdbController
+import io.panelassistant.android.control.HELPER_REPLACEMENT_SETTLEMENT_POLL_MS
 import io.panelassistant.android.control.Su
 import java.io.File
 import java.security.MessageDigest
@@ -33,12 +34,14 @@ import java.security.SecureRandom
  * service start because nothing registers it for boot.
  */
 internal object BundledHelperInstaller {
-    enum class Result {
+    enum class Result(val defaultReason: String? = null) {
         ALREADY_CURRENT,
         INSTALLED,
         SKIPPED,
         REPROVISION_REQUIRED,
         BLOCKED_ACTIVE,
+        DEFERRED_LEGACY("incumbent_lacks_safe_hot_replacement"),
+        REPLACEMENT_CAPABILITY_UNKNOWN("incumbent_safe_hot_replacement_unconfirmed"),
         FAILED,
     }
 
@@ -68,7 +71,7 @@ internal object BundledHelperInstaller {
             Log.w(TAG, "bundled helper check threw", failure)
             throw failure
         }
-        val reason = lastReason ?: result.name.lowercase()
+        val reason = lastReason ?: result.defaultReason ?: result.name.lowercase()
         lastReason = reason
         diagnostics.finished(result, reason)
         Log.i(TAG, "bundled helper check -> $result ($reason) in ${android.os.SystemClock.elapsedRealtime() - startedAt}ms")
@@ -186,18 +189,20 @@ internal object BundledHelperInstaller {
                         INSTALL_TIMEOUT_MS,
                     ))
                 },
-                guarded = {
+                guardedCapability = GuardDbMaintenance.client::appRetireCapability,
+                guarded = { prepare ->
                     executeBundledHelperReplacement(
                         retire = {
-                            GuardDbMaintenance.client.retireApp(
+                            GuardDbMaintenance.client.retireAppSafely(
                                 freshBundledHelperReplacementNonce(),
                                 expectedSha256,
                                 stagedBuildId,
                             )
                         },
                         probe = { HelperClient.replacementProbe(it.successor, it.incumbent) },
-                        pause = { Thread.sleep(SETTLEMENT_POLL_MS) },
+                        pause = { Thread.sleep(HELPER_REPLACEMENT_SETTLEMENT_POLL_MS) },
                         polls = SETTLEMENT_POLLS,
+                        prepare = prepare,
                         adb = adb,
                         adbBuilds = AdbController.ReplacementBuilds(stagedBuildId, requireNotNull(incumbentBuildId)),
                     )
@@ -360,7 +365,6 @@ internal object BundledHelperInstaller {
     private const val TAG = "ha-paneld/helper-migrate"
     private const val INSTALL_TIMEOUT_MS = 30_000L
     private const val SETTLEMENT_POLLS = 120
-    private const val SETTLEMENT_POLL_MS = 250L
 }
 
 /**
@@ -668,11 +672,14 @@ internal fun installBundledHelperReplacement(
     incumbentIdentity: GuardDbMaintenanceProtocol.SelfIdentity?,
     priorRecord: BundledLegacyTakeoverRecord?,
     stage: () -> Boolean,
-    guarded: () -> BundledHelperReplacementSettlement,
+    guarded: (() -> BundledHelperReplacementSettlement?) -> BundledHelperReplacementSettlement,
     legacy: () -> Boolean,
     fresh: () -> Boolean,
     cleanup: () -> Boolean,
     migrate: () -> Boolean = { false },
+    guardedCapability: () -> GuardDbMaintenanceProtocol.AppRetireCapability = {
+        GuardDbMaintenanceProtocol.AppRetireCapability.UNKNOWN
+    },
 ): BundledHelperInstaller.Result {
     if (mode == BundledHelperReplacementMode.GUARDED_RETIRE &&
         (incumbentIdentity == null || incumbentIdentity.buildId != incumbentBuildId)
@@ -681,9 +688,17 @@ internal fun installBundledHelperReplacement(
             stagedBuildId, priorRecord, incumbentIdentity,
         ) == BundledLegacyPriorRecordDisposition.REPROVISION
     ) return BundledHelperInstaller.Result.REPROVISION_REQUIRED
-    if (!stage()) return BundledHelperInstaller.Result.FAILED
+    if (mode != BundledHelperReplacementMode.GUARDED_RETIRE && !stage()) return BundledHelperInstaller.Result.FAILED
     val settlement = when (mode) {
-        BundledHelperReplacementMode.GUARDED_RETIRE -> guarded()
+        BundledHelperReplacementMode.GUARDED_RETIRE -> guarded {
+            when (guardedCapability()) {
+                GuardDbMaintenanceProtocol.AppRetireCapability.SAFE ->
+                    if (stage()) null else BundledHelperReplacementSettlement.NOT_SUBMITTED
+                GuardDbMaintenanceProtocol.AppRetireCapability.LEGACY -> BundledHelperReplacementSettlement.DEFERRED_LEGACY
+                GuardDbMaintenanceProtocol.AppRetireCapability.UNKNOWN ->
+                    BundledHelperReplacementSettlement.REPLACEMENT_CAPABILITY_UNKNOWN
+            }
+        }
         BundledHelperReplacementMode.RELEASED_LEGACY_TAKEOVER -> if (legacy()) {
             BundledHelperReplacementSettlement.INSTALLED
         } else BundledHelperReplacementSettlement.HOLD
@@ -700,6 +715,9 @@ internal fun installBundledHelperReplacement(
                 BundledHelperInstaller.Result.INSTALLED
             } else BundledHelperInstaller.Result.FAILED
         BundledHelperReplacementSettlement.BLOCKED_ACTIVE -> BundledHelperInstaller.Result.BLOCKED_ACTIVE
+        BundledHelperReplacementSettlement.DEFERRED_LEGACY -> BundledHelperInstaller.Result.DEFERRED_LEGACY
+        BundledHelperReplacementSettlement.REPLACEMENT_CAPABILITY_UNKNOWN ->
+            BundledHelperInstaller.Result.REPLACEMENT_CAPABILITY_UNKNOWN
         BundledHelperReplacementSettlement.OLD_SAFE,
         BundledHelperReplacementSettlement.NOT_SUBMITTED,
         BundledHelperReplacementSettlement.HOLD -> BundledHelperInstaller.Result.FAILED
@@ -1492,6 +1510,8 @@ internal enum class BundledHelperReplacementSettlement {
     INSTALLED,
     OLD_SAFE,
     BLOCKED_ACTIVE,
+    DEFERRED_LEGACY,
+    REPLACEMENT_CAPABILITY_UNKNOWN,
     NOT_SUBMITTED,
     HOLD,
 }
@@ -1504,6 +1524,7 @@ internal fun executeBundledHelperReplacement(
     polls: Int,
     adbBuilds: AdbController.ReplacementBuilds,
     adb: AdbController? = null,
+    prepare: () -> BundledHelperReplacementSettlement? = { null },
 ): BundledHelperReplacementSettlement {
     require(polls > 0)
     val pending = adb?.pendingReplacement()
@@ -1522,30 +1543,38 @@ internal fun executeBundledHelperReplacement(
             else -> return BundledHelperReplacementSettlement.HOLD
         }
     }
-    val prepared = adb?.beforeReplacement(adbBuilds)
-    if (prepared == AdbController.PreparedReplacement.BLOCKED) {
+    prepare()?.let { return it }
+    val attempt = adb?.beforeReplacement(adbBuilds)
+    if (adb != null && attempt == null) {
         return BundledHelperReplacementSettlement.NOT_SUBMITTED
     }
     when (val result = retire()) {
-        GuardDbMaintenanceProtocol.AppRetireResult.Requested -> adb?.recordRetirementAcknowledgment(adbBuilds)
+        GuardDbMaintenanceProtocol.AppRetireResult.Requested -> if (attempt != null) {
+            adb.recordRetirementAcknowledgment(adbBuilds, attempt)
+        }
         GuardDbMaintenanceProtocol.AppRetireResult.Indeterminate -> Unit
         GuardDbMaintenanceProtocol.AppRetireResult.NotSubmitted -> {
-            if (prepared == AdbController.PreparedReplacement.RECORDED) adb.cancelReplacement(adbBuilds)
+            if (attempt != null) adb.cancelReplacement(adbBuilds, attempt)
             return BundledHelperReplacementSettlement.NOT_SUBMITTED
         }
         is GuardDbMaintenanceProtocol.AppRetireResult.Rejected -> {
             if (result.code in setOf("ARMED", "HOLD") && result.token == "replacement") {
                 return BundledHelperReplacementSettlement.BLOCKED_ACTIVE
             }
-            if (prepared == AdbController.PreparedReplacement.RECORDED) adb.cancelReplacement(adbBuilds)
+            if (attempt != null) adb.cancelReplacement(adbBuilds, attempt)
+            if (result.code == "ARGS" && result.token == "retire") {
+                return BundledHelperReplacementSettlement.DEFERRED_LEGACY
+            }
             return BundledHelperReplacementSettlement.NOT_SUBMITTED
         }
     }
     val settlement = observeBundledHelperReplacement({ probe(adbBuilds) }, pause, polls)
     when (settlement) {
-        BundledHelperReplacementSettlement.INSTALLED -> adb?.settleReplacement(adbBuilds)
+        BundledHelperReplacementSettlement.INSTALLED -> adb?.settleReplacement(adbBuilds, attempt = attempt)
         BundledHelperReplacementSettlement.OLD_SAFE -> {
-            if (adb?.settleReplacement(adbBuilds, incumbentSettled = true) == false) return BundledHelperReplacementSettlement.HOLD
+            if (adb?.settleReplacement(adbBuilds, incumbentSettled = true, attempt = attempt) == false) {
+                return BundledHelperReplacementSettlement.HOLD
+            }
         }
         else -> Unit
     }

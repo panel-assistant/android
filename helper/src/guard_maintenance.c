@@ -5657,8 +5657,13 @@ int guard_maintenance_replacement_safe(void) {
 static void cmd_guardretire_app(conn_ctx *ctx, const char *args) {
     char storage[513], *tokens[4];
     int count = split_tokens(args, storage, tokens, 4);
-    if (count != 4 || strcmp(tokens[0], "APP") != 0 || !lower_hex_64(tokens[1]) ||
-        !lower_hex_64(tokens[2]) || !lower_hex_64(tokens[3])) {
+    if (count == 1 && strcmp(tokens[0], "APP_CAPS") == 0) {
+        reply(ctx->fd, "OK GUARDRETIRE 1 APP_SAFE\n");
+        return;
+    }
+    /* APP_SAFE lets a caller require the supervisor's ADB-preserving handoff. */
+    if (count != 4 || (strcmp(tokens[0], "APP") != 0 && strcmp(tokens[0], "APP_SAFE") != 0) ||
+        !lower_hex_64(tokens[1]) || !lower_hex_64(tokens[2]) || !lower_hex_64(tokens[3])) {
         error_reply(ctx, "ARGS", "retire");
         return;
     }

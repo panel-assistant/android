@@ -7,6 +7,7 @@ import io.panelassistant.android.control.ManagedNetworkAdb
 import io.panelassistant.android.control.NetworkAdbDisableTransitionMarker
 import io.panelassistant.android.control.adbOpenedByHelper
 import io.panelassistant.android.control.liveOwnerDoor
+import io.panelassistant.android.control.networkAdbDiagnostic
 import io.panelassistant.android.panelassistant.LocalAdbRuntime
 import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
 import io.panelassistant.android.platform.Daemon
@@ -736,32 +737,60 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
             assertFalse(rig.adb.isPersisted())
         }
 
-    @Test fun retryAfterInterruptionBeforeRetireLeavesAnIndependentlyOpenedListenerAlone() =
-        panel(firmwareOpen = false, session = false, settlesInstantly = true) { rig, helper, _ ->
+    @Test fun aLostRetirementReplyAndAnIndependentFirmwareOpenBothLeaveUnprovenOwnershipAlone() {
+        for (submitted in listOf(false, true)) panel(firmwareOpen = false, session = false, settlesInstantly = true) { rig, helper, _ ->
             assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
             val old = HelperReplacementProbe.Settled(HelperReplacementBuild.OLD)
-            val new = HelperReplacementProbe.Settled(HelperReplacementBuild.NEW)
-            assertEquals("app stopped before submission", runCatching {
+            val attempt = runCatching {
                 executeBundledHelperReplacement(
-                    retire = { error("app stopped before submission") },
+                    retire = {
+                        if (!submitted) error("app stopped before submission")
+                        helper.listening = true
+                        GuardDbMaintenanceProtocol.AppRetireResult.Indeterminate
+                    },
                     probe = { old }, pause = {}, polls = 2, adb = rig.adb, adbBuilds = adbReplacementBuilds,
                 )
-            }.exceptionOrNull()?.message)
-
-            helper.listening = true
-            val restarted = replacementController(rig) { HelperAdbState(helper.listening, helper.listening) }
-            var retired = false
-            assertEquals(BundledHelperReplacementSettlement.INSTALLED, executeBundledHelperReplacement(
-                retire = {
-                    retired = true
-                    GuardDbMaintenanceProtocol.AppRetireResult.Requested
-                },
-                probe = { if (retired) new else old },
-                pause = {}, polls = 2, adb = restarted, adbBuilds = adbReplacementBuilds,
-            ))
-            assertTrue("the fresh attempt must not claim or close firmware ADB", helper.listening)
+            }
+            if (submitted) {
+                assertEquals("a lost reply must leave ambiguous OLD pending", BundledHelperReplacementSettlement.HOLD, attempt.getOrThrow())
+            } else {
+                assertEquals("app stopped before submission", attempt.exceptionOrNull()?.message)
+                helper.listening = true
+            }
+            val historicalReceipt = requireNotNull(rig.config.networkAdbReplacement).split(' ').take(4).joinToString(" ")
+            assertTrue(rig.config.recordNetworkAdbReplacement(historicalReceipt))
+            val restarted = replacementController(rig, replacementProbe = { old }) {
+                HelperAdbState(helper.listening, helper.listening)
+            }
+            restarted.retryPendingReplacement()
+            val next = executeBundledHelperReplacement(
+                retire = { error("the previous observation is unresolved") },
+                probe = { old }, pause = {}, polls = 2, adb = restarted, adbBuilds = adbReplacementBuilds,
+            )
+            assertEquals(BundledHelperReplacementSettlement.HOLD, next)
+            assertEquals(adbReplacementBuilds, restarted.pendingReplacement())
+            assertTrue("neither path proves that the app owns this listener", helper.listening)
             assertFalse(restarted.isPersisted())
+            fun diagnostic() = networkAdbDiagnostic(
+                restarted.isPersisted(), restarted.activeState(),
+                replacementOwnershipPending = restarted.replacementOwnershipPending(),
+            )
+            assertEquals("active (helper replacement attribution pending)", restarted.statusText())
+            assertEquals("active (5555) · helper replacement attribution pending", diagnostic())
+            assertTrue(rig.config.recordNetworkAdbReplacement(historicalReceipt.replaceBefore(' ', "00000000-0000-0000-0000-000000000000")))
+            assertEquals("active (5555) · external — not persisted by Panel Assistant", diagnostic())
+            assertTrue(rig.config.recordNetworkAdbReplacement(historicalReceipt))
+
+            helper.listening = false
+            assertEquals(BundledHelperReplacementSettlement.NOT_SUBMITTED, executeBundledHelperReplacement(
+                retire = { GuardDbMaintenanceProtocol.AppRetireResult.NotSubmitted },
+                probe = { old }, pause = {}, polls = 2, adb = restarted, adbBuilds = adbReplacementBuilds,
+            ))
+            assertEquals(null, restarted.pendingReplacement())
+            helper.listening = true
+            assertEquals("active (5555) · external — not persisted by Panel Assistant", diagnostic())
         }
+    }
 
     @Test fun aReplacementWaitsForARealListenerObservationWhenAnOlderHelperCannotReportIt() =
         panel(firmwareOpen = false, session = false, settlesInstantly = true) { rig, helper, _ ->
@@ -819,6 +848,64 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
         }
     }
 
+    @Test fun startupAndReconnectRetryAnAcknowledgedLegacyRollbackWhenItsListenerBecomesReadable() {
+        for (startup in listOf(false, true)) panel(firmwareOpen = false, session = false, settlesInstantly = true) { rig, helper, _ ->
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
+            val old = HelperReplacementProbe.Settled(HelperReplacementBuild.OLD)
+            val probes = ArrayDeque<HelperReplacementProbe>()
+            var readable = true
+            fun controller() = replacementController(rig, replacementProbe = { probes.removeFirst() }) {
+                if (readable) HelperAdbState(helper.listening, helper.listening) else null
+            }
+            val installing = controller()
+            assertEquals(BundledHelperReplacementSettlement.HOLD, executeBundledHelperReplacement(
+                retire = {
+                    helper.listening = true
+                    readable = false
+                    GuardDbMaintenanceProtocol.AppRetireResult.Requested
+                },
+                probe = { old }, pause = {}, polls = 2, adb = installing, adbBuilds = adbReplacementBuilds,
+            ))
+
+            val historicalReceipt = requireNotNull(rig.config.networkAdbReplacement).split(' ').take(5).joinToString(" ")
+            assertTrue(rig.config.recordNetworkAdbReplacement(historicalReceipt))
+            val restarted = controller()
+            assertEquals(adbReplacementBuilds, restarted.pendingReplacement())
+            readable = true
+            probes.addAll(listOf(old, HelperReplacementProbe.Hold))
+            restarted.retryPendingReplacement()
+            assertTrue("an intervening HOLD cannot authorize closing ADB", helper.listening)
+            probes.addAll(listOf(old, old))
+            if (startup) restarted.reassert() else restarted.retryPendingReplacement()
+            assertFalse("settled OLD must honor owner OFF once the listener is readable", helper.listening)
+            assertEquals(null, restarted.pendingReplacement())
+            assertFalse(restarted.isPersisted())
+        }
+    }
+
+    @Test fun aReconnectCannotApplyRollbackEvidenceToALaterAttemptForTheSameBuilds() =
+        panel(firmwareOpen = false, session = false, settlesInstantly = true) { rig, helper, _ ->
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
+            fun startAttempt(): String {
+                val attempt = requireNotNull(rig.adb.beforeReplacement(adbReplacementBuilds))
+                rig.adb.recordRetirementAcknowledgment(adbReplacementBuilds, attempt)
+                return attempt
+            }
+            val first = startAttempt()
+            var probes = 0
+            val restarted = replacementController(rig, replacementProbe = {
+                if (++probes == 2) java.util.concurrent.CompletableFuture.runAsync {
+                    assertTrue(rig.adb.cancelReplacement(adbReplacementBuilds, first))
+                    startAttempt()
+                    helper.listening = true
+                }.get(5, java.util.concurrent.TimeUnit.SECONDS)
+                HelperReplacementProbe.Settled(HelperReplacementBuild.OLD)
+            }) { HelperAdbState(helper.listening, helper.listening) }
+            restarted.retryPendingReplacement()
+            assertTrue("the first attempt's observations cannot settle a different attempt", helper.listening)
+            assertEquals(adbReplacementBuilds, restarted.pendingReplacement())
+        }
+
     @Test fun anOwnedListenerCanRetireWhenAnOlderHelperCannotReportIt() =
         panel(firmwareOpen = false, session = false, settlesInstantly = true) { rig, helper, _ ->
             assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "on"))
@@ -842,7 +929,11 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
             assertFalse(legacy.isPersisted())
         }
 
-    private fun replacementController(rig: Rig, adbState: () -> HelperAdbState?): AdbController {
+    private fun replacementController(
+        rig: Rig,
+        replacementProbe: (AdbController.ReplacementBuilds) -> HelperReplacementProbe = { HelperReplacementProbe.Hold },
+        adbState: () -> HelperAdbState?,
+    ): AdbController {
         var clock = 0L
         return AdbController(
             Config(rig.config.prefs), NetworkAdbDisableTransitionMarker(rig.tmp.resolve("network-adb-disable.v1")),
@@ -851,6 +942,7 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
             },
             directPropertyRead = { null }, directListenerRead = { null },
             monotonicMs = { clock }, waitMs = { clock += it; true },
+            replacementProbe = replacementProbe,
         )
     }
 

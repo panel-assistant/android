@@ -16,6 +16,7 @@ internal object GuardDbMaintenanceProtocol {
     const val RECOVERY_RESERVE_MS = 480_000L
     const val CAPS_REPLY =
         "OK GUARDCAPS 1 PREPARE DEFINE STREAM ACTION HEALTH REFUSAL STATUS EVIDENCE CANCEL RETIRE JOURNAL"
+    const val APP_RETIRE_CAPABILITY_REQUEST = "GUARDRETIRE APP_CAPS"
 
     private val HEX_64 = Regex("[0-9a-f]{64}")
     private val ERROR_CODE = Regex("[A-Z][A-Z0-9_]{0,63}")
@@ -152,6 +153,14 @@ internal object GuardDbMaintenanceProtocol {
         data object Indeterminate : AppRetireResult
     }
 
+    enum class AppRetireCapability { SAFE, LEGACY, UNKNOWN }
+
+    fun parseAppRetireCapability(raw: String?): AppRetireCapability = when (raw) {
+        "OK GUARDRETIRE 1 APP_SAFE" -> AppRetireCapability.SAFE
+        "ERR ARGS retire" -> AppRetireCapability.LEGACY
+        else -> AppRetireCapability.UNKNOWN
+    }
+
     sealed interface TerminalRetireResult {
         data class Accepted(val retirementGeneration: Long) : TerminalRetireResult
         data class Rejected(val code: String, val token: String) : TerminalRetireResult
@@ -279,9 +288,10 @@ internal object GuardDbMaintenanceProtocol {
         return "GUARDCANCEL $session $expectedGeneration"
     }
 
-    fun retireApp(nonce: String, stagedSha256: String, stagedBuildId: String): String {
+    fun retireAppSafely(nonce: String, stagedSha256: String, stagedBuildId: String): String {
         require(validSha256(nonce) && validSha256(stagedSha256) && validSha256(stagedBuildId))
-        return "GUARDRETIRE APP $nonce $stagedSha256 $stagedBuildId"
+        // Older helpers must reject this before their replacement recovery can reopen ADB.
+        return "GUARDRETIRE APP_SAFE $nonce $stagedSha256 $stagedBuildId"
     }
 
     fun retireTerminal(session: String, expectedGeneration: Long, evidenceSha256: String): String {

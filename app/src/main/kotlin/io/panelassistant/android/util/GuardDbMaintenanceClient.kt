@@ -124,12 +124,17 @@ internal class GuardDbMaintenanceClient(
         GuardDbMaintenanceProtocol.cancel(session, expectedGeneration),
     )
 
-    fun retireApp(
+    fun appRetireCapability(): GuardDbMaintenanceProtocol.AppRetireCapability =
+        GuardDbMaintenanceProtocol.parseAppRetireCapability(
+            transport.send(GuardDbMaintenanceProtocol.APP_RETIRE_CAPABILITY_REQUEST),
+        )
+
+    fun retireAppSafely(
         nonce: String,
         stagedSha256: String,
         stagedBuildId: String,
     ): GuardDbMaintenanceProtocol.AppRetireResult = when (val result = transport.sendLong(
-        GuardDbMaintenanceProtocol.retireApp(nonce, stagedSha256, stagedBuildId),
+        GuardDbMaintenanceProtocol.retireAppSafely(nonce, stagedSha256, stagedBuildId),
         GuardDbMaintenanceProtocol.MUTATION_TIMEOUT_MS,
     )) {
         is DaemonLongResult.Reply -> GuardDbMaintenanceProtocol.parseAppRetireReply(result.value)

@@ -281,6 +281,19 @@ if adb_choice:
             print('PASS: genuine worker loss recovers after a bare replacement exit')
             sys.exit(0)
         stage = local/'.hapaneld-helper.new'
+        journal = local/'.hapaneld-guard-db/replacement.v1'
+        if adb_choice == 'closed':
+            status_before = request(root, 'GUARDSTATUS')
+            caps_before = request(root, 'GUARDCAPS')
+            reply = request(root, 'GUARDRETIRE APP_CAPS')
+            if reply != 'OK GUARDRETIRE 1 APP_SAFE':
+                raise RuntimeError(f'incumbent did not advertise safe retirement: {reply}')
+            if (request(root, 'BUILDID') != 'BUILDID ' + 'b'*64 or
+                    request(root, 'GUARDSTATUS') != status_before or
+                    request(root, 'GUARDCAPS') != caps_before or stage.exists() or journal.exists() or
+                    journal.with_name('.replacement.v1.tmp').exists() or (root/'tcp').read_text() or
+                    (root/'network-adb-recovery.fence').exists()):
+                raise RuntimeError('capability query changed incumbent, Guard or listener state')
         if abort:
             # Keep the exact stage identity valid through the grant, then make execve fail.
             stage.write_text(f'#!{root}/missing-interpreter\n')
@@ -288,8 +301,27 @@ if adb_choice:
         else:
             shutil.copy(root/'asset', stage)
         sha = hashlib.sha256(stage.read_bytes()).hexdigest()
-        journal = local/'.hapaneld-guard-db/replacement.v1'
-        reply = request(root, f"GUARDRETIRE APP {'d'*64} {sha} {'a'*64}")
+        if adb_choice == 'closed':
+            status_before = request(root, 'GUARDSTATUS')
+            stage_before = stage.stat()
+            for malformed in (
+                f"APP_SAFE {'d'*63} {sha} {'a'*64}",
+                f"APP_SAFE {'d'*64} invalid {'a'*64}",
+                f"APP_SAFE {'d'*64} {sha} {'A'*64}",
+                f"APP_SAFE {'d'*64} {sha}",
+                f"APP_SAFE {'d'*64} {sha} {'a'*64} extra",
+                "APP_CAPS extra",
+                f"APP_CAPS {'d'*64} {sha} {'a'*64}",
+            ):
+                if request(root, 'GUARDRETIRE ' + malformed) != 'ERR ARGS retire':
+                    raise RuntimeError(f'incumbent accepted malformed retirement: {malformed}')
+            if (request(root, 'BUILDID') != 'BUILDID ' + 'b'*64 or
+                    request(root, 'GUARDSTATUS') != status_before or journal.exists() or
+                    journal.with_name('.replacement.v1.tmp').exists() or
+                    stage.stat() != stage_before or (root/'tcp').read_text()):
+                raise RuntimeError('malformed retirement changed incumbent or staged state')
+        intent = 'APP_SAFE' if adb_choice in ('closed', 'open', 'abort-released') else 'APP'
+        reply = request(root, f"GUARDRETIRE {intent} {'d'*64} {sha} {'a'*64}")
         if reply != 'OK GUARDRETIRE 1 REQUESTED':
             raise RuntimeError(f'live replacement refused: {reply}')
         if adb_choice == 'expiring':
@@ -332,7 +364,7 @@ if adb_choice:
             if request(root, f"GUARDRETIRE APP {'f'*64} {sha} {'a'*64}") != 'OK GUARDRETIRE 1 REQUESTED':
                 raise RuntimeError('incumbent did not accept a fresh request after the failed grant')
             wait_build(root, 'a'*64)
-        print('PASS: replacement preserves ADB choice for ' + adb_choice)
+        print(f'PASS: {intent} replacement preserves ADB choice for {adb_choice}')
     finally:
         try:
             os.killpg(process.pid, signal.SIGKILL)
