@@ -1,9 +1,14 @@
 package io.panelassistant.android.device.profile
 
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsText
+import io.ktor.server.routing.routing
+import io.ktor.server.testing.testApplication
 import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.ManageRequest
 import io.panelassistant.android.ManageTable
 import io.panelassistant.android.http.ProfileRouteDependencies
+import io.panelassistant.android.http.profileRoutes
 import io.panelassistant.android.http.registerManagedProfileOperations
 import io.panelassistant.android.testsupport.scratchDirectory
 import kotlinx.coroutines.runBlocking
@@ -13,6 +18,69 @@ import org.junit.Test
 
 class ManagedProfileApplicationTest {
     private val facts = DeviceFacts("test-panel", "test-device", "fw-1")
+
+    @Test fun `managed status reports the native automatic winner while a custom pin is loaded`() = testApplication {
+        val directory = scratchDirectory("managed-profile-automatic").toFile()
+        try {
+            val preferences = TransientProfilePreferences()
+            val portal = DeviceFacts("portal", "omni", "")
+            fun registry() = RuntimeProfileRegistry(directory, preferences, BundledProfileFixtures::rawByName, portal, "1.1.0", { 0L })
+            var owner = registry()
+            val automatic = owner.resolveForStartup().summary.ref
+            assertEquals("meta-portal-10-gen2", automatic.id)
+            assertTrue(owner.markStartupHealthy(automatic))
+            assertEquals(
+                setOf("meta-portal", "meta-portal-10-gen2"),
+                owner.list().filter { it.matchesThisDevice && it.ref.id.startsWith("meta-portal") }.map { it.ref.id }.toSet(),
+            )
+
+            var restarts = 0
+            suspend fun request(operation: String, args: JSONObject = JSONObject()): JSONObject {
+                val table = ManageTable()
+                val dependencies = ProfileRouteDependencies(owner, requestRestart = { restarts++; true })
+                registerManagedProfileOperations(table, owner, dependencies)
+                return table[operation]!!.handler.handle(ManageRequest(operation, args, CommandOrigin.panelAssistant(), null)).result as JSONObject
+            }
+
+            val custom = testProfileDocument(facts = portal)
+            val raw = ProfileYaml.serialize(custom)
+            val accepted = request("profiles.managed_apply", JSONObject()
+                .put("assignment_id", "installation:portal")
+                .put("intent_id", "a".repeat(64))
+                .put("sequence", 1)
+                .put("body", raw))
+            assertEquals("pending", accepted.getJSONObject("receipt").getString("state"))
+            owner = registry()
+            val pinned = owner.resolveForStartup()
+            assertTrue(owner.markActivationHealthy(pinned.activationGeneration!!))
+            owner = registry()
+
+            val response = request("profiles.managed_status")
+            val status = response.getJSONObject("status")
+            val receipt = response.getJSONObject("receipt")
+            assertEquals("applied", receipt.getString("state"))
+            val selection = status.getJSONObject("selection")
+            assertEquals("pinned", selection.getString("mode"))
+            fun assertRef(expected: ProfileRef, actual: JSONObject?) {
+                assertEquals(expected.id, actual?.getString("id"))
+                assertEquals(expected.revision, actual?.getString("revision"))
+            }
+            val pinRef = ProfileRef(custom.id, ProfileYaml.sha256(raw))
+            assertRef(pinRef, selection.getJSONObject("ref"))
+            assertRef(pinRef, status.getJSONObject("active").getJSONObject("ref"))
+            assertRef(pinRef, receipt.getJSONObject("ref"))
+            assertEquals(1, restarts)
+
+            assertRef(automatic, status.optJSONObject("automatic_ref"))
+
+            application { routing { profileRoutes(ProfileRouteDependencies(owner)) } }
+            val catalogue = JSONObject(client.get("/profiles").bodyAsText())
+            assertRef(automatic, catalogue.getJSONObject("automatic_ref"))
+            val catalogueSelection = catalogue.getJSONObject("selection")
+            assertEquals("pinned", catalogueSelection.getString("mode"))
+            assertRef(pinRef, catalogueSelection.getJSONObject("ref"))
+        } finally { directory.deleteRecursively() }
+    }
 
     @Test fun `service dispatcher persists intent and only startup health proves applied across restart`() = runBlocking {
         val directory = scratchDirectory("managed-profile").toFile()

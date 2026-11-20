@@ -1342,9 +1342,12 @@ class RuntimeProfileRegistry internal constructor(
         val activation = readActivation()
         val selection = readSelection()
         val activeSelection = if (activation.phase == ProfileActivationPhase.PENDING) activation.previous ?: ProfileSelection.Auto else selection
-        val resolution = resolveSelection(activeSelection)
+        val automatic = autoResolve()
+        fun resolveStatusSelection(selection: ProfileSelection) =
+            if (selection == ProfileSelection.Auto) automatic else resolveSelection(selection)
+        val resolution = resolveStatusSelection(activeSelection)
         val activeEntry = resolution.entry ?: entries.values.firstOrNull { it.isBundledFallback() }
-        val requestedRef = resolveSelection(selection).entry?.ref
+        val requestedRef = resolveStatusSelection(selection).entry?.ref
         val active = activeEntry?.let { summary(it, active = true, selected = it.ref == requestedRef) }
             ?: emergencySummary(active = true)
         return ProfileStatus(
@@ -1354,6 +1357,7 @@ class RuntimeProfileRegistry internal constructor(
             activation = activation,
             issues = catalogIssues + resolution.issues,
             lastKnownGood = readLastKnownGood(),
+            automaticRef = automatic.entry?.ref,
         )
     }
 
