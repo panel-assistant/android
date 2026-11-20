@@ -57,12 +57,12 @@ class ServicePackageReceiverTest {
     private class RecordingContext : ContextWrapper(null) {
         lateinit var receiver: BroadcastReceiver
 
-        override fun registerReceiver(receiver: BroadcastReceiver, filter: IntentFilter): Intent? {
-            this.receiver = receiver
+        override fun registerReceiver(receiver: BroadcastReceiver?, filter: IntentFilter): Intent? {
+            this.receiver = checkNotNull(receiver)
             return null
         }
 
-        override fun registerReceiver(receiver: BroadcastReceiver, filter: IntentFilter, flags: Int): Intent? =
+        override fun registerReceiver(receiver: BroadcastReceiver?, filter: IntentFilter, flags: Int): Intent? =
             registerReceiver(receiver, filter)
     }
 }
