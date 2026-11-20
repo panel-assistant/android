@@ -769,6 +769,61 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
             assertFalse("proven legacy reopen can honor persisted owner OFF", helper.listening)
         }
 
+    @Test fun anAcknowledgedLegacyRetirementThatAbortsStillHonorsOwnerOff() {
+        for (restart in listOf(false, true)) panel(firmwareOpen = false, session = false, settlesInstantly = true) { rig, helper, _ ->
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
+            val old = HelperReplacementProbe.Settled(HelperReplacementBuild.OLD)
+            val attempt = runCatching {
+                executeBundledHelperReplacement(
+                    retire = {
+                        helper.listening = true
+                        GuardDbMaintenanceProtocol.AppRetireResult.Requested
+                    },
+                    probe = { if (restart) error("app stopped after retirement acknowledgment") else old },
+                    pause = {}, polls = 2, adb = rig.adb, adbBuilds = adbReplacementBuilds,
+                )
+            }
+            if (restart) {
+                assertEquals("app stopped after retirement acknowledgment", attempt.exceptionOrNull()?.message)
+                val restarted = replacementController(rig) { HelperAdbState(helper.listening, helper.listening) }
+                assertEquals(BundledHelperReplacementSettlement.NOT_SUBMITTED, executeBundledHelperReplacement(
+                    retire = {
+                        assertFalse("settled OLD must honor OFF before a new request", helper.listening)
+                        GuardDbMaintenanceProtocol.AppRetireResult.NotSubmitted
+                    },
+                    probe = { old }, pause = {}, polls = 2, adb = restarted, adbBuilds = adbReplacementBuilds,
+                ))
+            } else {
+                assertEquals(BundledHelperReplacementSettlement.OLD_SAFE, attempt.getOrThrow())
+            }
+            assertFalse("an acknowledged legacy abort can leave the port open", helper.listening)
+            assertFalse(rig.adb.isPersisted())
+        }
+    }
+
+    @Test fun anOwnedListenerCanRetireWhenAnOlderHelperCannotReportIt() =
+        panel(firmwareOpen = false, session = false, settlesInstantly = true) { rig, helper, _ ->
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "on"))
+            assertTrue(helper.listening)
+            var inventoryReadable = false
+            val legacy = replacementController(rig) {
+                if (inventoryReadable) HelperAdbState(helper.listening, helper.listening) else null
+            }
+            assertEquals(BundledHelperReplacementSettlement.INSTALLED, executeBundledHelperReplacement(
+                retire = {
+                    assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
+                    assertFalse(helper.listening)
+                    helper.replace(reopenUnmanaged = true)
+                    inventoryReadable = true
+                    GuardDbMaintenanceProtocol.AppRetireResult.Requested
+                },
+                probe = { HelperReplacementProbe.Settled(HelperReplacementBuild.NEW) },
+                pause = {}, polls = 2, adb = legacy, adbBuilds = adbReplacementBuilds,
+            ))
+            assertFalse("latest OFF remains effective through an owned listener's handoff", helper.listening)
+            assertFalse(legacy.isPersisted())
+        }
+
     private fun replacementController(rig: Rig, adbState: () -> HelperAdbState?): AdbController {
         var clock = 0L
         return AdbController(

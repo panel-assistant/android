@@ -99,32 +99,33 @@ class AdbController internal constructor(
     })
 
     internal data class ReplacementBuilds(val successor: String, val incumbent: String)
+    private data class ReplacementObservation(val builds: ReplacementBuilds, val listener: String, val requested: Boolean)
 
     private fun replacementBootIdentity(): String? = kernelBootIdentity()
         ?: root.runOutputIsolatedBounded("cat /proc/sys/kernel/random/boot_id", 64L, 1_000L)?.trim()
             ?.takeIf { runCatching { UUID.fromString(it).toString() == it }.getOrDefault(false) }
 
-    private fun readReplacement(boot: String): Pair<ReplacementBuilds, String>? {
+    private fun readReplacement(boot: String): ReplacementObservation? {
         val fields = config.networkAdbReplacement?.split(' ') ?: return null
-        if (fields.size != 4 || fields[0] != boot || fields[3] !in setOf("closed", "owned")) return null
-        return ReplacementBuilds(successor = fields[1], incumbent = fields[2]) to fields[3]
+        if (fields.size !in 4..5 || fields[0] != boot || fields[3] !in setOf("closed", "owned")) return null
+        if (fields.size == 5 && fields[4] != "requested") return null
+        return ReplacementObservation(ReplacementBuilds(successor = fields[1], incumbent = fields[2]), fields[3], fields.size == 5)
     }
 
     internal enum class PreparedReplacement { RECORDED, READY, BLOCKED }
 
     internal fun pendingReplacement(): ReplacementBuilds? =
-        replacementBootIdentity()?.let(::readReplacement)?.first
+        replacementBootIdentity()?.let(::readReplacement)?.builds
 
     internal fun beforeReplacement(builds: ReplacementBuilds): PreparedReplacement = RemoteDebugSecurityTransitionGate.withLock {
         val boot = replacementBootIdentity()
         if (config.networkAdbReplacement != null && (boot == null || readReplacement(boot) != null)) {
             return@withLock PreparedReplacement.BLOCKED
         }
-        val listener = replacementListener() ?: return@withLock PreparedReplacement.BLOCKED
-        val state = when {
-            !listener -> "closed"
-            owned() -> "owned"
-            else -> return@withLock PreparedReplacement.READY
+        val state = if (owned()) "owned" else when (replacementListener()) {
+            false -> "closed"
+            true -> return@withLock PreparedReplacement.READY
+            null -> return@withLock PreparedReplacement.BLOCKED
         }
         // RETIRE may outlive this process or time out locally. Keep the first observation until the
         // exact native outcome is known, and never attribute a new boot's listener to its predecessor.
@@ -135,7 +136,16 @@ class AdbController internal constructor(
 
     internal fun cancelReplacement(builds: ReplacementBuilds): Boolean = RemoteDebugSecurityTransitionGate.withLock {
         val boot = replacementBootIdentity() ?: return@withLock false
-        readReplacement(boot)?.first != builds || config.recordNetworkAdbReplacement(null)
+        readReplacement(boot)?.builds != builds || config.recordNetworkAdbReplacement(null)
+    }
+
+    internal fun recordRetirementAcknowledgment(builds: ReplacementBuilds) = RemoteDebugSecurityTransitionGate.withLock {
+        val boot = replacementBootIdentity() ?: return@withLock
+        val observation = readReplacement(boot) ?: return@withLock
+        if (observation.builds != builds || observation.requested) return@withLock
+        if (!config.recordNetworkAdbReplacement("$boot ${builds.successor} ${builds.incumbent} ${observation.listener} requested")) {
+            Log.w("ha-paneld/adb", "Could not persist helper retirement acknowledgment")
+        }
     }
 
     internal fun settleReplacement(
@@ -149,18 +159,25 @@ class AdbController internal constructor(
         }
     }
 
-    internal fun settleReplacement(builds: ReplacementBuilds) = RemoteDebugSecurityTransitionGate.withLock {
-        val boot = replacementBootIdentity() ?: return@withLock
-        val (recorded, state) = readReplacement(boot) ?: return@withLock
-        if (recorded != builds) return@withLock
+    internal fun settleReplacement(
+        builds: ReplacementBuilds,
+        incumbentSettled: Boolean = false,
+    ): Boolean = RemoteDebugSecurityTransitionGate.withLock {
+        if (config.networkAdbReplacement == null) return@withLock true
+        val boot = replacementBootIdentity() ?: return@withLock false
+        val (recorded, state, requested) = readReplacement(boot) ?: return@withLock true
+        if (recorded != builds) return@withLock true
+        // A released incumbent can reopen ADB before a handoff that later aborts. A committed
+        // REQUESTED reply distinguishes that path from an observation taken before submission.
+        if (incumbentSettled && !requested) return@withLock config.recordNetworkAdbReplacement(null)
         val ownerOff = config.networkAdbExplicitOff
+        if (!ownerOff && (state == "owned" || config.networkAdbEnabled)) {
+            return@withLock config.recordNetworkAdbReplacement(null)
+        }
         // An initially app-owned listener may have been closed by OFF after this snapshot.
         val listener = replacementListener()
-        if ((state == "owned" && !ownerOff) || config.networkAdbEnabled && !ownerOff || listener == false) {
-            config.recordNetworkAdbReplacement(null)
-            return@withLock
-        }
-        if (listener != true) return@withLock
+        if (listener == false) return@withLock config.recordNetworkAdbReplacement(null)
+        if (listener != true) return@withLock false
         val recordedOutcome = if (!ownerOff && !config.hardenedSecurityEnabled) config.setAdbOpenedByHelper(true)
         else RemoteDebugSecurityTransitionGate.mutate {
             // The old runtime's ManagedNetworkAdb state may still refer to the retired helper.
@@ -174,7 +191,7 @@ class AdbController internal constructor(
                 false
             }
         }
-        if (recordedOutcome) config.recordNetworkAdbReplacement(null)
+        recordedOutcome && config.recordNetworkAdbReplacement(null)
     }
 
     fun isActive(): Boolean = activeState() == true

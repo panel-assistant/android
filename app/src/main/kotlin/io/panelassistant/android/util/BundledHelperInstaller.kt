@@ -1516,7 +1516,7 @@ internal fun executeBundledHelperReplacement(
                 else BundledHelperReplacementSettlement.HOLD
             }
             BundledHelperReplacementSettlement.OLD_SAFE -> {
-                if (!adb.cancelReplacement(pending)) return BundledHelperReplacementSettlement.HOLD
+                if (!adb.settleReplacement(pending, incumbentSettled = true)) return BundledHelperReplacementSettlement.HOLD
             }
             else -> return BundledHelperReplacementSettlement.HOLD
         }
@@ -1526,7 +1526,7 @@ internal fun executeBundledHelperReplacement(
         return BundledHelperReplacementSettlement.NOT_SUBMITTED
     }
     when (val result = retire()) {
-        GuardDbMaintenanceProtocol.AppRetireResult.Requested,
+        GuardDbMaintenanceProtocol.AppRetireResult.Requested -> adb?.recordRetirementAcknowledgment(adbBuilds)
         GuardDbMaintenanceProtocol.AppRetireResult.Indeterminate -> Unit
         GuardDbMaintenanceProtocol.AppRetireResult.NotSubmitted -> {
             if (prepared == AdbController.PreparedReplacement.RECORDED) adb.cancelReplacement(adbBuilds)
@@ -1543,7 +1543,9 @@ internal fun executeBundledHelperReplacement(
     val settlement = observeBundledHelperReplacement({ probe(adbBuilds) }, pause, polls)
     when (settlement) {
         BundledHelperReplacementSettlement.INSTALLED -> adb?.settleReplacement(adbBuilds)
-        BundledHelperReplacementSettlement.OLD_SAFE -> adb?.cancelReplacement(adbBuilds)
+        BundledHelperReplacementSettlement.OLD_SAFE -> {
+            if (adb?.settleReplacement(adbBuilds, incumbentSettled = true) == false) return BundledHelperReplacementSettlement.HOLD
+        }
         else -> Unit
     }
     return settlement
