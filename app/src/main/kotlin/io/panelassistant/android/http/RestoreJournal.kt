@@ -18,6 +18,10 @@ import java.io.File
 internal class RestoreJournal(private val directory: () -> File) {
     private fun file() = File(directory(), FILE)
 
+    private fun containsMarker(target: File): Boolean = checkNotNull(
+        target.parentFile?.list { _, name -> name == FILE },
+    ) { "restore journal directory unreadable" }.isNotEmpty()
+
     /** Keep the earlier interruption's stage until a new restore reaches a durable configuration. */
     fun begin(): Boolean {
         val alreadyInterrupted = InstallProgress.hasInterruptedRestore() ||
@@ -30,30 +34,37 @@ internal class RestoreJournal(private val directory: () -> File) {
 
     fun end(): Boolean = runCatching {
         val target = file()
-        check(target.delete() || !target.exists()) { "delete failed" }
+        check(target.delete() || !containsMarker(target)) { "delete failed" }
         true
     }.onFailure { Log.w(TAG, "restore journal not removed", it) }.getOrDefault(false)
 
-    /** Report a restore an earlier process left unfinished; false when there is none. */
+    /** Report a restore an earlier process left unfinished. Only a readable directory can prove absence. */
     fun reportInterrupted(): Boolean {
-        val stage = runCatching { file().takeIf(File::isFile)?.readText()?.trim() }.getOrNull() ?: return false
-        val configSaved = stage == STAGE_CONFIG_SAVED
+        val target = runCatching { file().takeIf(::containsMarker) }.getOrElse {
+            Log.w(TAG, "restore journal directory unreadable", it)
+            InstallProgress.reportRestoreJournalAvailability(available = false)
+            return false
+        }
+        if (target == null) {
+            InstallProgress.reportRestoreJournalAvailability(available = true)
+            return false
+        }
+        val stage = runCatching { target.readText().trim() }
+            .onFailure { Log.w(TAG, "restore journal stage unreadable", it) }.getOrNull()
+        val outcome = if (stage == STAGE_STARTED) InstallProgress.Outcome.FAILED else InstallProgress.Outcome.PARTIAL
+        val detail = when (stage) {
+            STAGE_STARTED -> "interrupted before the configuration was saved"
+            STAGE_CONFIG_SAVED -> "interrupted after the configuration was saved"
+            else -> "interrupted at an unknown stage"
+        }
         val reported = InstallProgress.reportRestoreInterrupted(
-            result = if (configSaved) {
-                "Restore interrupted after the configuration was saved; restore the backup again"
-            } else {
-                "Restore interrupted before the configuration was saved; restore the backup again"
-            },
+            result = "Restore $detail; restore the backup again",
             structured = InstallProgress.OperationResult(
-                status = if (configSaved) InstallProgress.Outcome.PARTIAL else InstallProgress.Outcome.FAILED,
-                config = InstallProgress.ComponentResult(
-                    if (configSaved) InstallProgress.Outcome.PARTIAL else InstallProgress.Outcome.FAILED,
-                    detail = if (configSaved) "interrupted after the configuration was saved"
-                        else "interrupted before the configuration was saved",
-                ),
+                status = outcome,
+                config = InstallProgress.ComponentResult(outcome, detail = detail),
                 interrupted = true,
             ),
-            presentation = InstallPresentation(if (configSaved) "restore-partial" else "restore-failed"),
+            presentation = InstallPresentation(if (outcome == InstallProgress.Outcome.PARTIAL) "restore-partial" else "restore-failed"),
         )
         if (reported) Log.w(TAG, "restore: an earlier restore was interrupted ($stage)")
         return reported

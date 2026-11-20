@@ -987,6 +987,9 @@ internal suspend fun <T : java.io.Closeable> deliverBackupInLane(
         if (requireCompleteRestore && InstallProgress.hasInterruptedRestore()) {
             return ControlPlaneAnswer(HttpStatusCode.Conflict, """{"ok":false,"error":"restore-interrupted"}""")
         }
+        if (requireCompleteRestore && InstallProgress.isRestoreJournalUnavailable()) {
+            return ControlPlaneAnswer(HttpStatusCode.Conflict, """{"ok":false,"error":"restore-custody-unavailable"}""")
+        }
         val built = build()
         artifact = built
         // The archive records its own incompleteness, but the owner is standing here now: a bundle whose

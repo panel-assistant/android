@@ -264,10 +264,8 @@ class ControlPlaneSessionTest {
     }
 
     @Test fun anAutomaticSessionBackupWaitsForAnInterruptedRestoreToBeCompleted() {
-        val journal = RestoreJournal { fixture().directory }
-        journal.begin()
-        journal.configSaved()
-        assertTrue(journal.reportInterrupted())
+        val directory = fixture().directory
+        val journal = RestoreJournal { directory }
         var captures = 0
         streamable = {
             captures++
@@ -276,6 +274,17 @@ class ControlPlaneSessionTest {
         val args = JSONObject().put("allow_plaintext", "1").put("include_companion", "false")
             .put("blob_token", "upload-token-00001")
         try {
+            val unavailableDirectory = directory.resolve("not-a-directory").apply { writeText("") }
+            assertFalse(RestoreJournal { unavailableDirectory }.reportInterrupted())
+            val unavailable = request("backup.automatic", args)
+            assertEquals("refused", unavailable?.outcome)
+            assertEquals("restore-custody-unavailable", unavailable?.body?.optString("error"))
+            assertEquals(0, captures)
+            assertTrue(requests.isEmpty())
+
+            journal.begin()
+            journal.configSaved()
+            assertTrue(journal.reportInterrupted())
             val refused = request("backup.automatic", args)
             assertEquals("refused", refused?.outcome)
             assertEquals("restore-interrupted", refused?.body?.optString("error"))

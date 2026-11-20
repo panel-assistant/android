@@ -60,7 +60,7 @@ object InstallProgress {
     private var generation = 0L
     private var active: Ticket? = null
     private var activeConfigMutation: ConfigMutationTicket? = null
-    private var restoreInterrupted = false
+    private var restoreInterrupted: Boolean? = false
 
     /**
      * Told after every claim or release of the visible operation lane, outside this object's monitor.
@@ -168,7 +168,15 @@ object InstallProgress {
     }
 
     @Synchronized
-    internal fun hasInterruptedRestore(): Boolean = restoreInterrupted
+    internal fun hasInterruptedRestore(): Boolean = restoreInterrupted == true
+
+    @Synchronized
+    internal fun isRestoreJournalUnavailable(): Boolean = restoreInterrupted == null
+
+    @Synchronized
+    internal fun reportRestoreJournalAvailability(available: Boolean) {
+        if (restoreInterrupted != true) restoreInterrupted = if (available) false else null
+    }
 
     /**
      * Report the restore an earlier process left unfinished. Nothing changes while an operation runs.
@@ -212,7 +220,7 @@ object InstallProgress {
         append("{\"running\":").append(running)
         append(",\"component\":").append(Json.str(component))
         append(",\"message\":").append(Json.str(message))
-        if (restoreInterrupted) append(",\"restore_interrupted\":true")
+        append(",\"restore_interrupted\":").append(restoreInterrupted)
         presentation?.let { append(",\"presentation\":").append(it.json()) }
         result?.let { append(",\"result\":").append(resultJson(it)) }
         append('}')
