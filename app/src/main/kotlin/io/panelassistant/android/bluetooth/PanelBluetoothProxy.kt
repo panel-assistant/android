@@ -14,10 +14,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.location.LocationManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import io.panelassistant.android.Config
 import io.panelassistant.android.control.Su
@@ -109,8 +111,17 @@ internal class PanelBluetoothProxy private constructor(
 
     fun status(): PanelBleStatus = loop.status()
 
-    /** Re-read the switch and Android, then start or stop the scan to match. Safe from any thread. */
-    fun refresh() = loop.refresh()
+    /** An owner turned the switch on or off. Only this path can open the Android permission page. */
+    fun refresh() = loop.refresh(offerPermissions = ::openPermissionSettings)
+
+    private fun openPermissionSettings() {
+        // The dashboard lock also prevents Panel Assistant's Android Settings action.
+        if (config.kioskLock || !config.bluetoothProxy) return
+        val page = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+            .apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        runCatching { context.startActivity(page) }
+            .onFailure { Log.w(TAG, "could not open Android app permissions", it) }
+    }
 
     private fun adapter(): BluetoothAdapter? =
         (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
@@ -179,7 +190,7 @@ internal class PanelBluetoothProxy private constructor(
         // Resolve the source before the first hello can go out, whatever the switch says, so every session
         // offers the same one; a hello sent before this finishes on first start omits it.
         handler.post(::resolveSource)
-        refresh()
+        loop.refresh()
     }
 
     /**

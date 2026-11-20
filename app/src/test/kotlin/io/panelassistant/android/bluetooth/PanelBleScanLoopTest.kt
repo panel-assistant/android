@@ -18,6 +18,7 @@ class PanelBleScanLoopTest {
         val running = mutableSetOf<PanelBleScan>()
         val started = mutableListOf<PanelBleScan>()
         val recorded = mutableListOf<String>()
+        var permissionsHeld = true
         var startError: String? = null
         var closedOnWorker = false
         var discards = 0
@@ -40,6 +41,7 @@ class PanelBleScanLoopTest {
             status = { failed ->
                 when {
                     !switchOn -> PanelBleStatus.OFF
+                    !permissionsHeld -> PanelBleStatus.PERMISSION_NEEDED
                     !granted -> PanelBleStatus.NOT_GRANTED
                     failed -> PanelBleStatus.FAILED
                     else -> PanelBleStatus.SCANNING
@@ -73,6 +75,19 @@ class PanelBleScanLoopTest {
         rig.loop.refresh(); rig.loop.refresh(); rig.drain()
         assertEquals(1, rig.started.size)
         assertEquals(1, rig.running.size)
+    }
+
+    @Test fun `external permission grant starts the scan without a new switch or session event`() {
+        val rig = Rig()
+        rig.permissionsHeld = false
+        rig.loop.refresh(); rig.drain()
+        assertEquals(PanelBleStatus.PERMISSION_NEEDED, rig.loop.status())
+        assertTrue(rig.running.isEmpty())
+
+        rig.permissionsHeld = true
+        rig.advance(10_000L)
+        assertEquals(1, rig.running.size)
+        assertEquals(PanelBleStatus.SCANNING, rig.loop.status())
     }
 
     @Test fun `a grant queued behind close never starts a scan`() {
@@ -179,6 +194,7 @@ class PanelBleScanLoopTest {
         assertEquals(4, rig.started.size)
         rig.loop.refresh(); rig.drain()
         assertEquals(4, rig.started.size)
+        assertEquals(PanelBleStatus.OFF, rig.loop.status())
         rig.advance(30_000L)
         assertEquals(5, rig.started.size)
     }
