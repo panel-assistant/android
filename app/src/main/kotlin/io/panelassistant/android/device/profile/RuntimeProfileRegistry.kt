@@ -13,6 +13,7 @@ import io.panelassistant.android.metrics.FeatureCostOperation
 import io.panelassistant.android.metrics.FeatureCostOutcome
 import io.panelassistant.android.metrics.FeatureCosts
 import io.panelassistant.android.persistence.AppState
+import io.panelassistant.android.persistence.commitWithDurableVisibility
 import io.panelassistant.android.util.SystemProps
 import java.io.File
 import java.security.SecureRandom
@@ -116,17 +117,7 @@ class RuntimeProfileRegistry internal constructor(
     private var resolvedStartupRef: ProfileRef? = null
 
     init {
-        catalog.loadStartup {
-            val activation = readActivation()
-            listOfNotNull(
-                readSelection(),
-                activation.previous,
-                activation.desired,
-                readLastKnownGood(),
-                readActiveRef()?.let { ProfileSelection.Pinned(it) },
-            ).filterIsInstance<ProfileSelection.Pinned>()
-                .mapTo(linkedSetOf()) { it.ref }
-        }
+        catalog.loadStartup(::referencedRevisions)
     }
 
     constructor(
@@ -148,7 +139,22 @@ class RuntimeProfileRegistry internal constructor(
     @Synchronized
     fun managedStatus(): ManagedProfileResult {
         ensureHydrated()
-        val receipt = ManagedProfileReceipt.parse(preferences.getString(KEY_MANAGED, ""))
+        return reconcileManagedStatus(retryCleanup = false)
+    }
+
+    private fun reconcileManagedStatus(retryCleanup: Boolean): ManagedProfileResult {
+        var receipt = readManagedReceipt()
+        val unsettled = receipt?.takeIf {
+            it.supersededImports != null && it.state in setOf("applied", "rejected", "rolled_back")
+        }
+        // Retry failed housekeeping before a write. Repeated status reads must share the same
+        // catalogue revision as the inventory PA reads immediately before them.
+        val deferCleanup = unsettled != null && !retryCleanup
+        if (unsettled != null && !deferCleanup) {
+            val settled = settleManagedImport(unsettled)
+            if (settled.error != null) return settled
+            receipt = settled.receipt
+        }
         val activation = readActivation()
         val updated = receipt?.let {
             when {
@@ -166,10 +172,13 @@ class RuntimeProfileRegistry internal constructor(
                 else -> it.copy(state = "rolled_back", error = "activation-rolled-back")
             }
         }
-        if (updated != receipt && updated != null && !preferences.put(KEY_MANAGED to updated.stored())) {
+        if (updated == receipt || updated == null || deferCleanup) {
+            return ManagedProfileResult(statusLocked(), updated)
+        }
+        if (!preferences.put(KEY_MANAGED to updated.stored())) {
             return ManagedProfileResult(statusLocked(), receipt, "receipt-persist-failed")
         }
-        return ManagedProfileResult(statusLocked(), updated)
+        return settleManagedImport(updated)
     }
 
     /** All admission, import and selection effects share the registry's existing single owner. */
@@ -184,7 +193,8 @@ class RuntimeProfileRegistry internal constructor(
         restartAllowed: () -> Boolean,
         requestRestart: () -> Boolean,
     ): ManagedProfileResult {
-        val current = managedStatus()
+        ensureHydrated()
+        val current = reconcileManagedStatus(retryCleanup = true)
         fun refused(code: String) = ManagedProfileResult(statusLocked(), current.receipt, code)
         val prior = current.receipt
         if (current.error != null) return current
@@ -199,20 +209,29 @@ class RuntimeProfileRegistry internal constructor(
         if (!restartAllowed()) return refused("destructive-operation-in-progress")
         val preview = preview(rawYaml)
         val ref = preview.summary?.ref
-        var receipt = ManagedProfileReceipt(assignmentId, intentId, sequence, ref, "preparing", bodySha256 = ProfileYaml.sha256(rawYaml))
+        if (ref != null && ref !in entries && store.importedFile(ref).isFile) {
+            // A legacy catalogue at capacity may already contain these exact immutable bytes.
+            reload(ref)
+        }
+        val existing = ref?.let(entries::get)?.takeIf { it.compatible }
+        val newImport = ref != null && existing == null && preview.compatible && !store.importedFile(ref).exists()
+        val superseded = if (newImport) supersededImports(requireNotNull(ref)) else emptyList()
+        var receipt = ManagedProfileReceipt(assignmentId, intentId, sequence, ref, "preparing",
+            bodySha256 = ProfileYaml.sha256(rawYaml),
+            supersededImports = if (newImport) superseded.map { it.nameWithoutExtension } else null)
         if (!admit()) return refused("expired")
         if (!preferences.put(KEY_MANAGED to receipt.stored())) return refused("receipt-persist-failed")
         fun reject(code: String): ManagedProfileResult {
             receipt = receipt.copy(state = "rejected", error = code)
-            val persisted = preferences.put(KEY_MANAGED to receipt.stored())
-            return ManagedProfileResult(statusLocked(), receipt, if (persisted) code else "receipt-persist-failed")
+            if (!preferences.put(KEY_MANAGED to receipt.stored())) return ManagedProfileResult(statusLocked(), receipt, "receipt-persist-failed")
+            val settled = settleManagedImport(receipt)
+            return settled.copy(error = settled.error ?: code)
         }
         // Exact bundled bytes retain their native trust and fallback role. Newly supplied bytes still
         // enter the normal untrusted preview/import path, even when they claim a bundled ID.
-        val existing = ref?.let(entries::get)?.takeIf { it.compatible }
         if (existing == null) {
             if (!preview.compatible || preview.previewToken == null || ref == null) return reject("profile-incompatible")
-            val imported = importProfile(rawYaml, preview.previewToken)
+            val imported = importProfile(rawYaml, preview.previewToken, superseded)
             if (imported is ProfileMutation.Rejected) return reject(imported.issues.firstOrNull()?.presentation?.code ?: "profile-import-failed")
         }
         if (!admit()) return reject("expired")
@@ -228,7 +247,7 @@ class RuntimeProfileRegistry internal constructor(
             receipt = receipt.copy(state = if (healthy) "applied" else "rejected", generation = readActivation().generation,
                 error = if (healthy) null else "profile-not-healthy")
             if (!preferences.put(KEY_MANAGED to receipt.stored())) return ManagedProfileResult(statusLocked(), receipt, "receipt-persist-failed")
-            return ManagedProfileResult(statusLocked(), receipt)
+            return settleManagedImport(receipt)
         }
         if (!admit() || !restartAllowed() || !runCatching(requestRestart).getOrDefault(false)) {
             if (!abortPendingActivation("Managed profile restart was not admitted.")) return ManagedProfileResult(statusLocked(), receipt, "activation-abort-persist-failed")
@@ -288,7 +307,10 @@ class RuntimeProfileRegistry internal constructor(
     }
 
     @Synchronized
-    override fun importProfile(rawYaml: String, previewToken: String): ProfileMutation {
+    override fun importProfile(rawYaml: String, previewToken: String): ProfileMutation =
+        importProfile(rawYaml, previewToken, null)
+
+    private fun importProfile(rawYaml: String, previewToken: String, superseded: List<File>?): ProfileMutation {
         ensureHydrated()
         val hash = ProfileYaml.sha256(rawYaml)
         if (!previewTokens.consume(previewToken, hash)) {
@@ -301,13 +323,16 @@ class RuntimeProfileRegistry internal constructor(
         val ref = ProfileRef(document.id, hash)
         if (entries[ref] == null) {
             val rawBytes = rawYaml.toByteArray(Charsets.UTF_8).size.toLong()
+            // One managed candidate may overlap the same-ID files it will replace after native health.
+            // All ordinary imports and other profile IDs are charged their full on-disk cost.
+            val reclaimable = superseded.orEmpty()
             val quotaIssue = when {
-                catalog.importedDiskCount >= ProfileMetadata.MAX_IMPORTED_REVISIONS ->
+                catalog.importedDiskCount - reclaimable.size >= ProfileMetadata.MAX_IMPORTED_REVISIONS ->
                     "Imported catalog is limited to ${ProfileMetadata.MAX_IMPORTED_REVISIONS} revisions." to ProfilePresentation(
                         "imported-catalog-revision-limit",
                         mapOf("max" to ProfileMetadata.MAX_IMPORTED_REVISIONS.toString()),
                     )
-                catalog.importedDiskCountById.getOrDefault(document.id, 0) >= ProfileMetadata.MAX_IMPORTED_REVISIONS_PER_ID ->
+                catalog.importedDiskCountById.getOrDefault(document.id, 0) - reclaimable.size >= ProfileMetadata.MAX_IMPORTED_REVISIONS_PER_ID ->
                     "Profile '${document.id}' is limited to ${ProfileMetadata.MAX_IMPORTED_REVISIONS_PER_ID} revisions." to ProfilePresentation(
                         "imported-profile-revision-limit",
                         mapOf(
@@ -315,7 +340,7 @@ class RuntimeProfileRegistry internal constructor(
                             "max" to ProfileMetadata.MAX_IMPORTED_REVISIONS_PER_ID.toString(),
                         ),
                     )
-                catalog.importedDiskBytes > ProfileMetadata.MAX_IMPORTED_BYTES - rawBytes ->
+                catalog.importedDiskBytes - reclaimable.sumOf { it.length() } > ProfileMetadata.MAX_IMPORTED_BYTES - rawBytes ->
                     "Imported catalog is limited to ${ProfileMetadata.MAX_IMPORTED_BYTES} bytes." to ProfilePresentation(
                         "imported-catalog-byte-limit",
                         mapOf("max" to ProfileMetadata.MAX_IMPORTED_BYTES.toString()),
@@ -327,8 +352,9 @@ class RuntimeProfileRegistry internal constructor(
             // may conservatively make clients refresh, but can no longer change the catalog while leaving
             // its revision unchanged.
             if (!bumpCatalogRevision()) return rejected("catalog_revision", "Could not reserve the catalog change.", "catalog-reservation-failed")
-            if (!store.writeImported(ref, rawYaml)) return rejected("$", "Could not store the immutable profile revision.", "profile-store-failed")
-            reload()
+            val stored = if (superseded == null) writeLocalImport(ref, rawYaml) else store.writeImported(ref, rawYaml)
+            if (!stored) return rejected("$", "Could not store the immutable profile revision.", "profile-store-failed")
+            if (superseded.isNullOrEmpty()) reload() else reload(ref)
         }
         return ProfileMutation.Success(
             statusLocked(),
@@ -401,7 +427,7 @@ class RuntimeProfileRegistry internal constructor(
             }
             plan.toImport.forEach { ref ->
                 val raw = candidates.getValue(ref).rawYaml
-                if (store.writeImported(ref, raw)) {
+                if (writeLocalImport(ref, raw)) {
                     imported += ref
                 } else {
                     writeIssues += ProfileIssue(
@@ -704,7 +730,12 @@ class RuntimeProfileRegistry internal constructor(
         if (state.phase != ProfileActivationPhase.APPLYING || state.generation != generation) return false
         val activeRef = resolveSelection(readSelection()).entry?.ref ?: return false
         if (!writeRollbackSnapshot(activeRef)) return false
+        val managed = readManagedReceipt()?.takeIf {
+            it.supersededImports != null && it.ref == activeRef && it.generation == generation &&
+                it.state in setOf("pending", "applying")
+        }?.copy(state = "applied", error = null)
         val persisted = preferences.put(
+            *if (managed != null) arrayOf(KEY_MANAGED to managed.stored()) else emptyArray(),
             *selectionState(readSelection()),
             KEY_PHASE to ProfileActivationPhase.ACTIVE.name,
             KEY_ACTIVE_REF to encode(ProfileSelection.Pinned(activeRef)),
@@ -715,7 +746,10 @@ class RuntimeProfileRegistry internal constructor(
             KEY_PRESENTATION_CODE to null,
             KEY_CATALOG_REVISION to catalogRevision() + 1,
         )
-        if (persisted) pruneRollbackSnapshots(activeRef)
+        if (persisted) {
+            pruneRollbackSnapshots(activeRef)
+            if (managed != null) settleManagedImport(managed)
+        }
         return persisted
     }
 
@@ -726,7 +760,12 @@ class RuntimeProfileRegistry internal constructor(
         if (state.phase == ProfileActivationPhase.PENDING || state.phase == ProfileActivationPhase.APPLYING) return false
         if (!writeRollbackSnapshot(ref)) return false
         val persisted = preferences.put(KEY_ACTIVE_REF to encode(ProfileSelection.Pinned(ref)))
-        if (persisted) pruneRollbackSnapshots(ref)
+        if (persisted) {
+            pruneRollbackSnapshots(ref)
+            // Recover outstanding file work on ordinary startup. Catalogue reads and backup
+            // previews stay read-only while a failed cleanup waits for startup or the next write.
+            if (readManagedReceipt()?.supersededImports != null) reconcileManagedStatus(retryCleanup = true)
+        }
         return persisted
     }
 
@@ -1379,10 +1418,76 @@ class RuntimeProfileRegistry internal constructor(
         return output
     }
 
-    private fun reload() = catalog.reload {
+    private fun referencedRevisions(includeStartup: Boolean = true): Set<ProfileRef> = buildSet {
         val activation = readActivation()
         listOfNotNull(readSelection(), activation.previous, activation.desired, readLastKnownGood())
-            .filterIsInstance<ProfileSelection.Pinned>().mapTo(mutableSetOf()) { it.ref }
+            .filterIsInstance<ProfileSelection.Pinned>().mapTo(this) { it.ref }
+        readActiveRef()?.let(::add)
+        if (includeStartup) resolvedStartupRef?.let(::add)
+    }
+
+    private fun reload(incoming: ProfileRef? = null) {
+        val receipt = readManagedReceipt()
+        val candidate = receipt?.ref
+        val reclaimable = when {
+            candidate == null || receipt.supersededImports == null -> emptySet()
+            receipt.state in setOf("rejected", "rolled_back") -> setOf(candidate)
+            receipt.state == "preparing" && incoming != candidate -> setOf(candidate)
+            else -> receipt.supersededImports.mapTo(mutableSetOf()) { ProfileRef(candidate.id, it) }
+        }
+        // While both generations occupy disk, only an eligible same-ID file may yield its
+        // place in the bounded catalogue. Other profiles remain visible to inventory and backup.
+        catalog.reload(reclaimable) { referencedRevisions() + listOfNotNull(incoming) }
+    }
+
+    private fun supersededImports(incoming: ProfileRef): List<File> {
+        val keep = referencedRevisions() + incoming
+        return store.importedFiles().asSequence().filter { file ->
+            store.expectedRef(file)?.let { it.id == incoming.id && it !in keep } == true
+        }.take(ProfileMetadata.MAX_IMPORTED_REVISIONS_PER_ID).toList()
+    }
+
+    private fun readManagedReceipt() = preferences.getString(KEY_MANAGED, "").takeIf { it.isNotEmpty() }
+        ?.let { ManagedProfileReceipt.parse(it) }
+
+    private fun writeLocalImport(ref: ProfileRef, raw: String): Boolean {
+        val receipt = readManagedReceipt()
+        if (receipt?.ref?.id == ref.id && receipt.supersededImports != null) {
+            // An unlink may have succeeded just before a sync or receipt write failed. Settle it
+            // before a manual import or restore recreates the same path and becomes its new owner.
+            val affected = when (receipt.state) {
+                "applied" -> ref.revision in receipt.supersededImports
+                "preparing", "rejected", "rolled_back" -> ref == receipt.ref
+                else -> false
+            }
+            if (affected && reconcileManagedStatus(retryCleanup = true).error != null) return false
+        }
+        return store.writeImported(ref, raw)
+    }
+
+    private fun settleManagedImport(receipt: ManagedProfileReceipt?): ManagedProfileResult {
+        val prior = receipt?.supersededImports
+        val incoming = receipt?.ref
+        if (prior == null || incoming == null) return ManagedProfileResult(statusLocked(), receipt)
+        if (receipt.state !in setOf("applied", "rejected", "rolled_back")) return ManagedProfileResult(statusLocked(), receipt)
+        if (receipt.state in setOf("rejected", "rolled_back") &&
+            incoming == resolvedStartupRef && incoming !in referencedRevisions(includeStartup = false)) {
+            // Only the running process still holds this revision. Retry after its next startup.
+            return ManagedProfileResult(statusLocked(), receipt, "managed-import-busy")
+        }
+        val candidates = if (receipt.state == "applied") prior.map { ProfileRef(incoming.id, it) } else listOf(incoming)
+        val discard = candidates - referencedRevisions()
+        // A receipt survives a process interruption or failed unlink. Reserve the change before
+        // deleting and clear ownership only once every eligible directory entry is durable.
+        if (discard.isNotEmpty()) {
+            if (!bumpCatalogRevision()) return ManagedProfileResult(statusLocked(), receipt, "managed-import-busy")
+            val removed = discard.all(store::removeImportedIfPresent)
+            if (catalog.fullyHydrated) reload()
+            if (!removed) return ManagedProfileResult(statusLocked(), receipt, "managed-import-busy")
+        }
+        val settled = receipt.copy(supersededImports = null)
+        if (!preferences.put(KEY_MANAGED to settled.stored())) return ManagedProfileResult(statusLocked(), receipt, "receipt-persist-failed")
+        return ManagedProfileResult(statusLocked(), settled)
     }
 
     private fun ensureHydrated() {
@@ -1640,15 +1745,15 @@ private class AndroidProfilePreferences(private val preferences: SharedPreferenc
     override fun getString(key: String, default: String): String = preferences.getString(key, default) ?: default
     override fun getLong(key: String, default: Long): Long = preferences.getLong(key, default)
     override fun put(vararg values: Pair<String, Any?>): Boolean {
-        val editor = preferences.edit()
-        values.forEach { (key, value) ->
-            when (value) {
-                null -> editor.remove(key)
-                is String -> editor.putString(key, value)
-                is Long -> editor.putLong(key, value)
-                else -> error("Unsupported preference value")
+        return preferences.commitWithDurableVisibility {
+            values.forEach { (key, value) ->
+                when (value) {
+                    null -> remove(key)
+                    is String -> putString(key, value)
+                    is Long -> putLong(key, value)
+                    else -> error("Unsupported preference value")
+                }
             }
         }
-        return editor.commit()
     }
 }

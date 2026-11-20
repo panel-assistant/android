@@ -166,7 +166,7 @@ internal class ProfileCatalog(
         )
     }
 
-    fun reload(protectedRefs: () -> Set<ProfileRef>) = loadCatalog(markHydrated = true) { loaded, issues ->
+    fun reload(reclaimable: Set<ProfileRef> = emptySet(), protectedRefs: () -> Set<ProfileRef>) = loadCatalog(markHydrated = true) { loaded, issues ->
         store.rollbackFiles().forEach { file ->
             val expected = store.expectedRef(file) ?: return@forEach
             if (expected in loaded) return@forEach
@@ -183,6 +183,7 @@ internal class ProfileCatalog(
         val protected = protectedRefs()
         val orderedFiles = importedFiles.sortedWith(
             compareBy<File> { file -> store.expectedRef(file) !in protected }
+                .thenBy { file -> reclaimable.isNotEmpty() && store.expectedRef(file) in reclaimable }
                 .thenBy { it.parentFile?.name.orEmpty() }
                 .thenBy { it.name },
         )

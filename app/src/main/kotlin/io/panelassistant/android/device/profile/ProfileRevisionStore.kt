@@ -132,6 +132,17 @@ internal class ProfileRevisionStore(
         true
     }.getOrDefault(false)
 
+    /** A previous unlink can have succeeded just before its directory sync failed. */
+    fun removeImportedIfPresent(ref: ProfileRef): Boolean {
+        val file = importedFile(ref)
+        if (expectedRef(file) != ref) return false
+        if (file.exists()) return deleteImmutable(file)
+        return runCatching {
+            val directory = if (file.parentFile.isDirectory) file.parentFile else importedDir
+            if (directory.isDirectory) revisionPersistence.syncDirectory(directory)
+        }.isSuccess
+    }
+
     fun expectedRef(file: File): ProfileRef? {
         val id = file.parentFile?.name ?: return null
         val revision = file.name.removeSuffix(".yaml")

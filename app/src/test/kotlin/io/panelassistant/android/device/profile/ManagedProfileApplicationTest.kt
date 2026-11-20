@@ -15,6 +15,8 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.File
+import java.io.IOException
 
 class ManagedProfileApplicationTest {
     private val facts = DeviceFacts("test-panel", "test-device", "fw-1")
@@ -129,6 +131,63 @@ class ManagedProfileApplicationTest {
         } finally { directory.deleteRecursively() }
     }
 
+    @Test fun `managed following retains recovery revisions across many updates`() {
+        val directory = scratchDirectory("managed-profile-retention").toFile()
+        try {
+            val preferences = TransientProfilePreferences()
+            val bundled = mapOf("generic.yaml" to ProfileYaml.serialize(testProfileDocument(id = "generic", fallback = true)))
+            fun registry() = RuntimeProfileRegistry(directory, preferences, { bundled }, facts, "1.1.0", { 0L })
+            var owner = registry()
+            owner.resolveForStartup().also { owner.markStartupHealthy(it.summary.ref) }
+            val document = testProfileDocument()
+            val otherBody = ProfileYaml.serialize(document.copy(id = "unrelated-profile"))
+            val otherPreview = owner.preview(otherBody)
+            assertTrue(owner.importProfile(otherBody, otherPreview.previewToken!!) is ProfileMutation.Success)
+            val otherRef = otherPreview.summary!!.ref
+            var previous: ProfileRef? = null
+
+            for (sequence in 1L..18L) {
+                if (sequence == 18L) {
+                    // Earlier versions could leave a full catalog on disk for the same profile.
+                    val retainedCount = owner.exportBackup().revisions.count { it.ref.id == document.id }
+                    repeat(ProfileMetadata.MAX_IMPORTED_REVISIONS_PER_ID - retainedCount) { index ->
+                        val old = ProfileYaml.serialize(document.copy(version = "0.9.$index"))
+                        assertTrue(owner.importProfile(old, owner.preview(old).previewToken!!) is ProfileMutation.Success)
+                    }
+                    assertEquals(ProfileMetadata.MAX_IMPORTED_REVISIONS_PER_ID,
+                        owner.exportBackup().revisions.count { it.ref.id == document.id })
+                    owner = registry()
+                    owner.resolveForStartup().also { assertTrue(owner.markStartupHealthy(it.summary.ref)) }
+                }
+                val raw = ProfileYaml.serialize(document.copy(version = "1.0.$sequence"))
+                val result = owner.managedApply("installation:panel", sequence.toString(16).padStart(64, '0'),
+                    sequence, raw, null, { true }, { true }, { true })
+                assertEquals("revision $sequence: ${result.error}", "pending", result.receipt!!.state)
+                val ref = requireNotNull(result.receipt.ref)
+                previous?.let {
+                    assertEquals(ProfileSelection.Pinned(it), result.status.activation.previous)
+                    assertNotNull(owner.exportProfile(it))
+                }
+                (result.status.lastKnownGood as? ProfileSelection.Pinned)?.let {
+                    assertNotNull(owner.exportProfile(it.ref))
+                }
+                owner = registry()
+                val startup = owner.resolveForStartup()
+                assertEquals(ref, startup.summary.ref)
+                assertTrue(owner.markActivationHealthy(startup.activationGeneration!!))
+                assertEquals("applied", owner.managedStatus().receipt!!.state)
+                previous?.let {
+                    assertEquals(ProfileSelection.Pinned(it), owner.status().lastKnownGood)
+                    assertNotNull(owner.exportProfile(it))
+                }
+                previous = ref
+            }
+
+            assertTrue(owner.exportBackup().revisions.count { it.ref.id == document.id } <= 3)
+            assertEquals(otherBody, owner.exportProfile(otherRef))
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test fun `failed native startup rolls back and repeated failed intent never restarts`() {
         val directory = scratchDirectory("managed-profile-rollback").toFile()
         try {
@@ -139,6 +198,7 @@ class ManagedProfileApplicationTest {
             owner.resolveForStartup().also { owner.markStartupHealthy(it.summary.ref) }
             var restarts = 0
             val body = ProfileYaml.serialize(testProfileDocument())
+            val local = importLocally(owner, ProfileYaml.serialize(testProfileDocument(version = "0.9.0")))
             fun apply() = owner.managedApply("installation:panel", "a".repeat(64), 1, body, null, { true }, { true }, { restarts++; true })
             assertEquals("pending", apply().receipt!!.state)
             owner = registry(); owner.resolveForStartup()
@@ -148,8 +208,307 @@ class ManagedProfileApplicationTest {
             assertFalse(apply().ok)
             assertEquals(1, restarts)
             assertEquals("generic", owner.status().active!!.ref.id)
+            assertLocalRevisions(directory, registry(), mapOf(local))
         } finally { directory.deleteRecursively() }
     }
+
+    @Test fun `a device mismatch at the legacy quota preserves manual revisions until a healthy apply`() {
+        withLegacyCatalog(ProfileMetadata.MAX_IMPORTED_REVISIONS_PER_ID) { directory, registry, prior ->
+            val wrongDevice = facts.copy(model = "other-device")
+            var owner = registry()
+            repeat(3) { index ->
+                val body = ProfileYaml.serialize(testProfileDocument(version = "2.0.$index", facts = wrongDevice))
+                assertTrue(owner.preview(body).compatible)
+                val rejected = owner.managedApply("installation:panel", "$index".repeat(64), index + 1L,
+                    body, null, { true }, { true }, { error("A mismatched profile cannot restart the app") })
+                assertEquals("activation-device-mismatch", rejected.error)
+                assertEquals("rejected", rejected.receipt!!.state)
+                owner = registry()
+                assertEquals(rejected.receipt, owner.managedStatus().receipt)
+                assertLocalRevisions(directory, owner, prior)
+                assertEquals(ProfileMetadata.MAX_IMPORTED_REVISIONS_PER_ID, owner.exportBackup().revisions.size)
+            }
+
+            val body = ProfileYaml.serialize(testProfileDocument(version = "3.0.0"))
+            val accepted = owner.managedApply("installation:panel", "a".repeat(64), 4,
+                body, null, { true }, { true }, { true })
+            assertEquals("pending", accepted.receipt!!.state)
+            owner = registry()
+            val startup = owner.resolveForStartup()
+            assertEquals(accepted.receipt.ref, startup.summary.ref)
+            assertTrue(owner.markActivationHealthy(startup.activationGeneration!!))
+            owner = registry()
+            assertEquals("applied", owner.managedStatus().receipt!!.state)
+            assertEquals(body, owner.exportProfile(startup.summary.ref))
+            assertTrue(owner.exportBackup().revisions.size < ProfileMetadata.MAX_IMPORTED_REVISIONS_PER_ID)
+        }
+    }
+
+    @Test fun `pending managed apply at the global quota keeps unrelated revisions visible across restarts`() {
+        val directory = scratchDirectory("managed-profile-global-quota").toFile()
+        try {
+            val preferences = TransientProfilePreferences()
+            val bundled = mapOf("generic.yaml" to ProfileYaml.serialize(testProfileDocument(id = "generic", fallback = true)))
+            fun registry() = RuntimeProfileRegistry(directory, preferences, { bundled }, facts, "1.1.0", { 0L })
+            val targetId = "legacy-profile-0"
+            // Leave each ID below its own quota; only the shared catalogue limit may bind.
+            val profileCount = ProfileMetadata.MAX_IMPORTED_REVISIONS / ProfileMetadata.MAX_IMPORTED_REVISIONS_PER_ID + 1
+            val prior = (0 until ProfileMetadata.MAX_IMPORTED_REVISIONS).associate { index ->
+                val id = "legacy-profile-${index % profileCount}"
+                val raw = ProfileYaml.serialize(testProfileDocument(id = id, version = "0.9.$index"))
+                val ref = ProfileRef(id, ProfileYaml.sha256(raw))
+                val file = importedFile(directory, ref)
+                file.parentFile.mkdirs()
+                file.writeText(raw)
+                ref to raw
+            }
+            val unrelated = prior.filterKeys { it.id != targetId }
+            var owner = registry()
+            owner.resolveForStartup().also { assertTrue(owner.markStartupHealthy(it.summary.ref)) }
+            assertEquals(prior.keys, owner.list().filter { it.origin == ProfileOrigin.IMPORTED }.map { it.ref }.toSet())
+            assertLocalRevisions(directory, owner, prior)
+
+            val body = ProfileYaml.serialize(testProfileDocument(id = targetId, version = "2.0.0"))
+            val accepted = owner.managedApply("installation:panel", "a".repeat(64), 1,
+                body, null, { true }, { true }, { true })
+            assertEquals("pending", accepted.receipt!!.state)
+            val candidate = requireNotNull(accepted.receipt.ref)
+            fun assertPendingInventory(registry: RuntimeProfileRegistry) {
+                assertEquals("pending", registry.managedStatus().receipt!!.state)
+                val visible = registry.list().map { it.ref }.toSet()
+                assertEquals(emptySet<ProfileRef>(), unrelated.keys - visible)
+                assertLocalRevisions(directory, registry, unrelated + (candidate to body))
+            }
+            assertPendingInventory(owner)
+            owner = registry()
+            assertPendingInventory(owner)
+
+            assertEquals(candidate, owner.resolveForStartup().summary.ref)
+            owner = registry()
+            assertEquals("generic", owner.resolveForStartup().summary.ref.id)
+            assertEquals("rolled_back", owner.managedStatus().receipt!!.state)
+            assertEquals(prior.keys, owner.list().filter { it.origin == ProfileOrigin.IMPORTED }.map { it.ref }.toSet())
+            assertLocalRevisions(directory, owner, prior)
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun `failed managed revision write leaves the unreferenced manual bytes intact`() {
+        var failWrite = false
+        val persistence = object : ProfileRevisionPersistence by FileProfileRevisionPersistence {
+            override fun writeAndSync(file: File, bytes: ByteArray) {
+                if (failWrite) throw IOException("test failed revision write")
+                FileProfileRevisionPersistence.writeAndSync(file, bytes)
+            }
+        }
+        withLegacyCatalog(persistence = persistence) { directory, registry, prior ->
+            val owner = registry()
+            val body = ProfileYaml.serialize(testProfileDocument(version = "2.0.0"))
+            failWrite = true
+            val rejected = owner.managedApply("installation:panel", "a".repeat(64), 1,
+                body, null, { true }, { true }, { error("A failed write cannot restart the app") })
+            assertEquals("profile-store-failed", rejected.error)
+            assertEquals("rejected", rejected.receipt!!.state)
+            assertLocalRevisions(directory, registry(), prior)
+        }
+    }
+
+    @Test fun `admission lost while writing a managed revision preserves unreferenced manual bytes`() {
+        val body = ProfileYaml.serialize(testProfileDocument(version = "2.0.0"))
+        var admitted = true
+        val persistence = object : ProfileRevisionPersistence by FileProfileRevisionPersistence {
+            override fun writeAndSync(file: File, bytes: ByteArray) {
+                FileProfileRevisionPersistence.writeAndSync(file, bytes)
+                if (bytes.contentEquals(body.toByteArray(Charsets.UTF_8))) admitted = false
+            }
+        }
+        withLegacyCatalog(persistence = persistence) { directory, registry, prior ->
+            val owner = registry()
+            val rejected = owner.managedApply("installation:panel", "a".repeat(64), 1,
+                body, null, { admitted }, { true }, { error("An expired operation cannot restart the app") })
+            assertFalse(admitted)
+            assertEquals("expired", rejected.error)
+            assertEquals("rejected", rejected.receipt!!.state)
+            assertLocalRevisions(directory, registry(), prior)
+        }
+    }
+
+    @Test fun `refused managed restart preserves the prior local revisions and selection`() {
+        withLegacyCatalog { directory, registry, prior ->
+            val owner = registry()
+            val body = ProfileYaml.serialize(testProfileDocument(version = "2.0.0"))
+            val active = owner.status().active!!.ref
+            val rejected = owner.managedApply("installation:panel", "a".repeat(64), 1,
+                body, null, { true }, { true }, { false })
+            assertEquals("rolled_back", rejected.receipt!!.state)
+            val reloaded = registry()
+            assertEquals(active, reloaded.resolveForStartup().summary.ref)
+            assertEquals("rolled_back", reloaded.managedStatus().receipt!!.state)
+            assertLocalRevisions(directory, reloaded, prior)
+        }
+    }
+
+    @Test fun `interrupted managed writes recover the full legacy catalog across retries`() {
+        val interrupted = Error("test process interruption after managed write")
+        var interruptAfterWriteOf: String? = null
+        var candidateWritten = false
+        val persistence = object : ProfileRevisionPersistence by FileProfileRevisionPersistence {
+            override fun writeAndSync(file: File, bytes: ByteArray) {
+                FileProfileRevisionPersistence.writeAndSync(file, bytes)
+                if (bytes.toString(Charsets.UTF_8) == interruptAfterWriteOf) candidateWritten = true
+            }
+        }
+        withLegacyCatalog(ProfileMetadata.MAX_IMPORTED_REVISIONS_PER_ID, persistence) { directory, registry, prior ->
+            var owner = registry()
+            var restarts = 0
+            repeat(3) { index ->
+                val body = ProfileYaml.serialize(testProfileDocument(version = "2.0.$index"))
+                val ref = owner.preview(body).summary!!.ref
+                interruptAfterWriteOf = body
+                candidateWritten = false
+                fun apply(admit: () -> Boolean) = owner.managedApply("installation:panel", "$index".repeat(64), index + 1L,
+                    body, null, admit, { true }, { restarts++; true })
+                val attempt = runCatching { apply { if (candidateWritten) throw interrupted else true } }
+                assertSame(interrupted, attempt.exceptionOrNull())
+
+                owner = registry()
+                assertEquals("generic", owner.resolveForStartup().summary.ref.id)
+                val settled = owner.managedStatus().receipt!!
+                assertEquals("rejected", settled.state)
+                assertEquals("interrupted-before-activation", settled.error)
+                assertEquals(settled, apply { true }.receipt)
+                assertFalse(importedFile(directory, ref).exists())
+                assertLocalRevisions(directory, owner, prior)
+                assertEquals(ProfileMetadata.MAX_IMPORTED_REVISIONS_PER_ID, owner.exportBackup().revisions.size)
+            }
+            assertEquals(0, restarts)
+        }
+    }
+
+    @Test fun `cleanup retried after healthy activation preserves a newer local import`() {
+        var blockedFiles = emptySet<String>()
+        val persistence = object : ProfileRevisionPersistence by FileProfileRevisionPersistence {
+            override fun delete(file: File): Boolean =
+                file.name !in blockedFiles && FileProfileRevisionPersistence.delete(file)
+        }
+        withLegacyCatalog(revisions = 2, persistence = persistence) { directory, registry, prior ->
+            var owner = registry()
+            var restarts = 0
+            val body = ProfileYaml.serialize(testProfileDocument(version = "2.0.0"))
+            fun apply() = owner.managedApply("installation:panel", "a".repeat(64), 1,
+                body, null, { true }, { true }, { restarts++; true })
+            assertEquals("pending", apply().receipt!!.state)
+            owner = registry()
+            val startup = owner.resolveForStartup()
+            blockedFiles = prior.keys.map { importedFile(directory, it).name }.toSet()
+            assertTrue(owner.markActivationHealthy(startup.activationGeneration!!))
+            assertEquals("applied", owner.managedStatus().receipt!!.state)
+
+            owner = registry()
+            assertEquals(startup.summary.ref, owner.resolveForStartup().summary.ref)
+            assertLocalRevisions(directory, owner, prior)
+            val later = importLocally(owner, ProfileYaml.serialize(testProfileDocument(version = "3.0.0")))
+            blockedFiles = emptySet()
+            assertEquals("applied", apply().receipt!!.state)
+            assertEquals(1, restarts)
+
+            owner = registry()
+            assertEquals("applied", owner.managedStatus().receipt!!.state)
+            assertLocalRevisions(directory, owner, mapOf(later, startup.summary.ref to body))
+            prior.keys.forEach { ref ->
+                assertFalse(importedFile(directory, ref).exists())
+                assertNull(owner.exportProfile(ref))
+            }
+        }
+    }
+
+    @Test fun `cleanup sync failure preserves a manually reimported revision and allows the next intent to retry`() {
+        var blockedDirectory: File? = null
+        var failedSyncs = 0
+        val persistence = object : ProfileRevisionPersistence by FileProfileRevisionPersistence {
+            override fun syncDirectory(directory: File) {
+                if (directory == blockedDirectory) {
+                    failedSyncs++
+                    throw IOException("test failed sync after revision unlink")
+                }
+                FileProfileRevisionPersistence.syncDirectory(directory)
+            }
+        }
+        withLegacyCatalog(persistence = persistence) { directory, registry, prior ->
+            val (original, originalBody) = prior.entries.single()
+            var owner = registry()
+            var restarts = 0
+            val body = ProfileYaml.serialize(testProfileDocument(version = "2.0.0"))
+            val nextBody = ProfileYaml.serialize(testProfileDocument(id = "next-profile"))
+            fun apply(sequence: Long, raw: String) = owner.managedApply("installation:panel", sequence.toString().repeat(64),
+                sequence, raw, null, { true }, { true }, { restarts++; true })
+            assertEquals("pending", apply(1, body).receipt!!.state)
+            owner = registry()
+            val startup = owner.resolveForStartup()
+            val originalFile = importedFile(directory, original)
+            blockedDirectory = originalFile.parentFile
+            assertTrue(owner.markActivationHealthy(startup.activationGeneration!!))
+            assertEquals(1, failedSyncs)
+            assertFalse(originalFile.exists())
+
+            owner = registry()
+            val revision = owner.status().catalogRevision
+            repeat(3) {
+                val status = owner.managedStatus()
+                assertEquals("applied", status.receipt!!.state)
+                assertEquals(revision, status.status.catalogRevision)
+                assertEquals(revision, owner.status().catalogRevision)
+            }
+            assertEquals("managed-import-busy", apply(2, nextBody).error)
+            assertEquals(1L, owner.managedStatus().receipt!!.sequence)
+            assertEquals(1, restarts)
+
+            blockedDirectory = null
+            assertEquals(original, importLocally(owner, originalBody).first)
+            assertLocalRevisions(directory, registry(), prior)
+            assertEquals("applied", apply(1, body).receipt!!.state)
+            assertLocalRevisions(directory, registry(), prior)
+            assertEquals("pending", apply(2, nextBody).receipt!!.state)
+            assertEquals(2, restarts)
+        }
+    }
+
+    private fun withLegacyCatalog(
+        revisions: Int = 1,
+        persistence: ProfileRevisionPersistence = FileProfileRevisionPersistence,
+        check: (File, () -> RuntimeProfileRegistry, Map<ProfileRef, String>) -> Unit,
+    ) {
+        val directory = scratchDirectory("managed-profile-legacy-catalog").toFile()
+        try {
+            val preferences = TransientProfilePreferences()
+            val bundled = mapOf("generic.yaml" to ProfileYaml.serialize(testProfileDocument(id = "generic", fallback = true)))
+            fun registry() = RuntimeProfileRegistry(directory, preferences, { bundled }, facts, "1.1.0", { 0L }, persistence)
+            val owner = registry()
+            owner.resolveForStartup().also { assertTrue(owner.markStartupHealthy(it.summary.ref)) }
+            val prior = (0 until revisions).associate { index ->
+                importLocally(owner, ProfileYaml.serialize(testProfileDocument(version = "0.9.$index")))
+            }
+            assertLocalRevisions(directory, registry(), prior)
+            check(directory, ::registry, prior)
+        } finally { directory.deleteRecursively() }
+    }
+
+    private fun importLocally(owner: RuntimeProfileRegistry, raw: String): Pair<ProfileRef, String> {
+        val preview = owner.preview(raw)
+        assertTrue(owner.importProfile(raw, preview.previewToken!!) is ProfileMutation.Success)
+        return preview.summary!!.ref to raw
+    }
+
+    private fun assertLocalRevisions(directory: File, reloaded: RuntimeProfileRegistry, revisions: Map<ProfileRef, String>) {
+        revisions.forEach { (ref, raw) ->
+            val file = importedFile(directory, ref)
+            assertTrue("Missing manual revision $ref", file.isFile)
+            assertArrayEquals(raw.toByteArray(Charsets.UTF_8), file.readBytes())
+            assertEquals(raw, reloaded.exportProfile(ref))
+        }
+    }
+
+    private fun importedFile(directory: File, ref: ProfileRef): File =
+        File(directory, "device-profiles/imported/${ref.id}/${ref.revision}.yaml")
 
     @Test fun `admission failures preserve monotonic receipt and rejected bytes cannot replay different content`() {
         val directory = scratchDirectory("managed-profile-admission").toFile()
