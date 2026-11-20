@@ -1469,16 +1469,21 @@ void adb_recovery_owner_worker(void) {
     if (owner_channel >= 0) close(owner_channel);
     server = owner_channel = -1;
 }
+static int recover_with_actuator(void) {
+    int result = set_network(1);
+    if (!result) {
+        managed = 0; recovery_pending = 0;
+        atomic_store(&lease->armed, 0); atomic_store(&lease->recovered, 1);
+        atomic_store(&lease->recovering, 0);
+    }
+    return result;
+}
 int adb_recovery_owner_recover(void) {
     if (!lease || lease == MAP_FAILED) return -1;
     note_recovery_cause(2);
     recovery_pending = 1;
     if (!owner_actuator()) return -1;
-    int result = set_network(1);
-    if (!result) {
-        managed = 0; recovery_pending = 0;
-        atomic_store(&lease->armed, 0); atomic_store(&lease->recovered, 1);
-    }
+    int result = recover_with_actuator();
     atomic_store(&lease->actuator, 0);
     return result;
 }
@@ -1492,9 +1497,26 @@ int adb_recovery_owner_worker_lost(void) {
 }
 int adb_recovery_owner_drain(int recover_without_lease) {
     owner_draining = 1;
-    /* Guard replacement returns a lease still held by the incumbent. The owner may
-     * have closed ADB since an earlier lease was released. */
-    if ((recover_without_lease || atomic_load(&lease->armed)) && adb_recovery_owner_recover()) return -1;
+    /* The guardian clears armed before it reopens ADB. Own the actuator across the
+     * decision and the guardian's retirement, or expiry can still be in flight. */
+    long long until = now_ms() + 6000;
+    while (!owner_actuator()) {
+        if (now_ms() >= until) return -1;
+        usleep(20000);
+    }
+    int failed = 0;
+    if (recover_without_lease || atomic_load(&lease->armed) || atomic_load(&lease->recovering)) {
+        note_recovery_cause(2);
+        recovery_pending = 1;
+        failed = recover_with_actuator();
+    }
+    if (!failed && guardian > 0) {
+        (void)kill(guardian, SIGKILL);
+        if (bounded_reap(guardian, NULL) < 0) failed = 1;
+        else guardian = -1;
+    }
+    atomic_store(&lease->actuator, 0);
+    if (failed) return -1;
     for (int i = 0; i < MAX_EXECUTORS; i++) {
         int group = atomic_exchange(&lease->groups[i], 0);
         if (group > 1) (void)kill(-group, SIGKILL);
@@ -1503,11 +1525,6 @@ int adb_recovery_owner_drain(int recover_without_lease) {
             if (bounded_reap(workers[i], NULL) < 0) return -1;
             workers[i] = 0;
         }
-    }
-    if (guardian > 0) {
-        (void)kill(guardian, SIGKILL);
-        if (bounded_reap(guardian, NULL) < 0) return -1;
-        guardian = -1;
     }
     (void)reap_capacity();
     for (int i = 0; i < REAP_LIMIT; i++) if (pending_reaps[i]) return -1;

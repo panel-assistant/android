@@ -23,10 +23,10 @@ def replace_once(text, old, new):
         raise AssertionError('historical incumbent fixture seam changed: ' + old)
     return text.replace(old, new, 1)
 
-def request(root, command):
+def request(root, command, timeout=3):
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-            client.settimeout(3)
+            client.settimeout(timeout)
             client.connect('\0' + (root/'socket').read_text())
             client.sendall((command + '\n').encode())
             reply = b''
@@ -56,10 +56,12 @@ if sys.argv[1] == '--request':
     print(reply)
     sys.exit(0)
 
-ADB_CHOICES = ('closed', 'open', 'armed', 'released')
+ADB_CHOICES = ('closed', 'open', 'armed', 'released', 'expiring')
 if sys.argv[1:] == ['--adb-choices']:
-    runs = [subprocess.Popen([sys.executable, __file__, '--adb-choice', choice]) for choice in ADB_CHOICES]
-    sys.exit(1 if any([run.wait() for run in runs]) else 0)
+    runs = [subprocess.Popen([sys.executable, __file__, '--adb-choice', choice]) for choice in ADB_CHOICES[:-1]]
+    ordinary = [run.wait() for run in runs]
+    expiry = subprocess.call([sys.executable, __file__, '--adb-choice', 'expiring'])
+    sys.exit(1 if any(ordinary) or expiry else 0)
 
 if sys.argv[1] == '--adb-choice':
     if sys.argv[2] not in ADB_CHOICES:
@@ -87,6 +89,10 @@ cd "${0%/*}" || exit 1
 printf '%s' "$2" > "$1" || exit 1
 case "$1" in
     ctl.restart)
+        if [ -e pause-restart ]; then
+            : > restart-entered
+            while [ ! -e release-restart ]; do sleep 0.01; done
+        fi
         printf running > init.svc.adbd
         printf '0: 00000000:15B3 00000000:0000 0A\\n' > tcp
         ;;
@@ -156,6 +162,8 @@ for role, source, build in [('old', incumbent, 'b'*64), ('new', candidate, 'a'*6
                 '-I'+str(helper/'src'), *map(str, sources),
                '-lpthread', '-o', str(root/role/'helper')]
     if adb_choice:
+        if adb_choice == 'expiring':
+            command.insert(1, '-DADB_RECOVERY_LEASE_MS=600')
         for name, path in {
             'ADB_RECOVERY_DIRECTORY': root/'recovery',
             'ADB_RECOVERY_FENCE_PARENT': root,
@@ -183,7 +191,7 @@ if adb_choice:
         status = request(root, 'STATUS')
         if status != 'READY 1 ' + 'b'*64 + ' 0 0 0':
             raise RuntimeError(f'incumbent did not acquire recovery custody: {status}')
-        if adb_choice in ('armed', 'released'):
+        if adb_choice in ('armed', 'released', 'expiring'):
             nonce = 'c'*64
             reply = request(root, 'ARM ' + nonce)
             if reply != 'OK' or (root/'tcp').read_text():
@@ -193,15 +201,33 @@ if adb_choice:
                     raise RuntimeError('live RECOVER did not reopen the listener')
                 # The app's Network ADB OFF uses init to clear the port after give-back.
                 subprocess.run([str(setprop), 'ctl.stop', 'adbd'], check=True)
+            if adb_choice == 'expiring':
+                (root/'pause-restart').touch()
+                # Only the independent guardian can now observe expiry and begin reopening.
+                os.kill(process.pid, signal.SIGSTOP)
+                deadline = time.monotonic() + 3
+                while not (root/'restart-entered').exists():
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError('independent guardian did not reach the restart barrier')
+                    time.sleep(0.01)
+                os.kill(process.pid, signal.SIGCONT)
         stage = local/'.hapaneld-helper.new'
         shutil.copy(root/'asset', stage)
         sha = hashlib.sha256(stage.read_bytes()).hexdigest()
         reply = request(root, f"GUARDRETIRE APP {'d'*64} {sha} {'a'*64}")
         if reply != 'OK GUARDRETIRE 1 REQUESTED':
             raise RuntimeError(f'live replacement refused: {reply}')
+        if adb_choice == 'expiring':
+            # A premature replacement reaches the socket while the actual reopen is still blocked.
+            deadline = time.monotonic() + 0.4
+            while time.monotonic() < deadline:
+                if request(root, 'BUILDID', timeout=0.05) == 'BUILDID ' + 'a'*64:
+                    raise AssertionError('replacement killed the expiring guardian before ADB reopened')
+                time.sleep(0.01)
+            (root/'release-restart').touch()
         wait_build(root, 'a'*64)
         opened = '15B3' in (root/'tcp').read_text()
-        expected_open = adb_choice in ('armed', 'open')
+        expected_open = adb_choice in ('armed', 'open', 'expiring')
         if opened != expected_open:
             print(f'FAIL: replacement must preserve ADB choice for {adb_choice}')
             sys.exit(1)

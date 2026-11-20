@@ -1499,8 +1499,7 @@ internal fun executeBundledHelperReplacement(
     adb: AdbController? = null,
 ): BundledHelperReplacementSettlement {
     require(polls > 0)
-    val ownerChoice = Config.adbOwnerChoiceEpoch.get()
-    val adbWasClosed = adb?.replacementIncumbentListener() == false
+    val adbBefore = adb?.beforeReplacement()
     when (val result = retire()) {
         GuardDbMaintenanceProtocol.AppRetireResult.Requested,
         GuardDbMaintenanceProtocol.AppRetireResult.Indeterminate -> Unit
@@ -1516,7 +1515,7 @@ internal fun executeBundledHelperReplacement(
             is HelperReplacementProbe.Settled -> when (observed.build) {
                 HelperReplacementBuild.NEW -> {
                     // An older incumbent can reopen port 5555 in its RETIRE before execing this build.
-                    if (adbWasClosed && adb?.listenerState() == true) adb.recordReplacementReopen(ownerChoice)
+                    if (adbBefore != null) adb.settleReplacement(adbBefore)
                     return BundledHelperReplacementSettlement.INSTALLED
                 }
                 HelperReplacementBuild.OLD -> {

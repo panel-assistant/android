@@ -11,6 +11,7 @@ import io.panelassistant.android.panelassistant.LocalAdbRuntime
 import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.HelperAdbState
+import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.testsupport.PanelRuntimeRig
 import io.panelassistant.android.util.BundledHelperReplacementSettlement
 import io.panelassistant.android.util.GuardDbMaintenanceProtocol
@@ -154,6 +155,7 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
                 val oldBinary = trigger == Trigger.APP_UPDATE
                 val wasClosed = !helper.listening
                 var retired = false
+                var settleClock = 0L
                 val adb = if (oldBinary) {
                     val header = "sl local_address rem_address st\n"
                     val tcp = if (wasClosed) header else header + "0: 00000000:15B3 00000000:0000 0A\n"
@@ -161,11 +163,20 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
                     AdbController(
                         rig.config,
                         NetworkAdbDisableTransitionMarker(rig.tmp.resolve("network-adb-disable.v1")),
-                        FakeRootShell(outputs = mapOf("/proc/net/tcp" to tcp, "/proc/net/tcp6" to header)),
+                        object : RootShell by lastRoot {
+                            override fun runOutputIsolatedBounded(cmd: String, maxBytes: Long, timeoutMs: Long) =
+                                when (cmd) {
+                                    "cat /proc/net/tcp" -> tcp
+                                    "cat /proc/net/tcp6" -> header
+                                    else -> null
+                                }
+                        },
                         daemon = object : Daemon by FakeDaemon() {
-                            override fun adbState() = if (retired) HelperAdbState(null, helper.listening) else null
+                            override fun adbState() = if (retired) HelperAdbState(helper.listening, helper.listening) else null
                         },
                         directListenerRead = { null },
+                        monotonicMs = { settleClock },
+                        waitMs = { settleClock += it; true },
                     )
                 } else rig.adb
                 assertEquals(
@@ -695,8 +706,48 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
         awaitReal("the owner can close it") { !helper.listening }
     }
 
-    // The invariant every composition hold broke: once the owner has made a choice, nothing that runs later
-    // without an owner at a door ends the lease (reopening port 5555) or changes either ADB setting.
+    @Test fun anOwnerOffBeforeLegacyRetirementSurvivesItsReopen() =
+        ownerOffDuringLegacyRetirement(afterRetire = false)
+
+    @Test fun anOwnerOffAfterLegacyRetirementSurvivesSettlement() =
+        ownerOffDuringLegacyRetirement(afterRetire = true)
+
+    @Test fun replacementLeavesAnAlreadyOpenFirmwareListenerAlone() =
+        ownerOffDuringLegacyRetirement(afterRetire = true, firmwareOpen = true)
+
+    private fun ownerOffDuringLegacyRetirement(afterRetire: Boolean, firmwareOpen: Boolean = false) {
+        val initialOwnership = if (firmwareOpen) listOf(false) else listOf(false, true)
+        for (startsOwned in initialOwnership) panel(
+            firmwareOpen = firmwareOpen, session = false, settlesInstantly = true,
+        ) { rig, helper, _ ->
+            if (startsOwned) assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "on"))
+            fun ownerOff() {
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
+            }
+            assertEquals(
+                BundledHelperReplacementSettlement.INSTALLED,
+                executeBundledHelperReplacement(
+                    retire = {
+                        if (!afterRetire) ownerOff()
+                        helper.replace(reopenUnmanaged = true)
+                        GuardDbMaintenanceProtocol.AppRetireResult.Requested
+                    },
+                    probe = {
+                        if (afterRetire) ownerOff()
+                        HelperReplacementProbe.Settled(HelperReplacementBuild.NEW)
+                    },
+                    pause = { error("both build and listener settled") },
+                    polls = 1,
+                    adb = rig.adb,
+                ),
+            )
+            assertEquals("the listener honors OFF without closing firmware ADB, starting owned=$startsOwned",
+                firmwareOpen, helper.listening)
+            assertFalse(rig.adb.isPersisted())
+        }
+    }
+
+    // Replacement and unattended work leave both ADB settings and the owner's latest choice in effect.
     @Test fun nothingThatRunsWithoutTheOwnerEndsTheLeaseOrChangesAnAdbSetting() {
         val broken = mutableListOf<String>()
         for (choice in LastChoice.entries) for (trigger in Trigger.entries) {

@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.webkit.WebView
 import io.panelassistant.android.Config
 import io.panelassistant.android.platform.Daemon
@@ -89,12 +90,34 @@ class AdbController internal constructor(
     fun listenerState(): Boolean? = networkAdbListenerActiveState(directListenerRead) { daemon.adbState()?.listener }
 
     // Released Guard incumbents may predate ADBSTATE, and Android may hide these tables from apps.
-    internal fun replacementIncumbentListener(): Boolean? = listenerState() ?: networkAdbListenerActiveState({ path ->
+    private fun replacementIncumbentListener(): Boolean? = listenerState() ?: networkAdbListenerActiveState({ path ->
         root.runOutputIsolatedBounded("cat $path", MAX_TCP_INVENTORY_BYTES.toLong(), 1_000L)
     })
 
-    internal fun recordReplacementReopen(ownerChoice: Long) = RemoteDebugSecurityTransitionGate.withLock {
-        if (Config.adbOwnerChoiceEpoch.get() == ownerChoice) adbOpenedByHelper(config, true)
+    internal data class BeforeReplacement(val closed: Boolean, val owned: Boolean)
+
+    internal fun beforeReplacement(): BeforeReplacement = RemoteDebugSecurityTransitionGate.withLock {
+        BeforeReplacement(closed = replacementIncumbentListener() == false, owned = owned())
+    }
+
+    internal fun settleReplacement(before: BeforeReplacement) = RemoteDebugSecurityTransitionGate.withLock {
+        val ownerOff = config.networkAdbExplicitOff
+        // An initially app-owned listener may have been closed by OFF after this snapshot.
+        if ((!before.closed && !(before.owned && ownerOff)) || config.networkAdbEnabled && !ownerOff ||
+            listenerState() != true
+        ) return@withLock
+        if (!ownerOff && !config.hardenedSecurityEnabled) adbOpenedByHelper(config, true)
+        else RemoteDebugSecurityTransitionGate.mutate {
+            // The old runtime's ManagedNetworkAdb state may still refer to the retired helper.
+            // The normal durable OFF marker keeps an interrupted teardown eligible for recovery.
+            if (disableMarker.arm()) {
+                if (completeDisableTransition()) resealHardenedAuthorityIfExact()
+                else Log.w("ha-paneld/adb", "Network ADB disable remains unsettled after helper replacement")
+            } else {
+                adbOpenedByHelper(config, true)
+                Log.w("ha-paneld/adb", "Could not persist Network ADB disable after helper replacement")
+            }
+        }
     }
 
     fun isActive(): Boolean = activeState() == true
@@ -111,7 +134,7 @@ class AdbController internal constructor(
      * intent + brings adb up. OFF clears the intent, and only tears adb down if ha-paneld was the one
      * persisting it — an adb port another mechanism opened is left running.
      */
-    internal fun set(on: Boolean): ControlApplyOutcome = RemoteDebugSecurityTransitionGate.mutate {
+    internal fun set(on: Boolean, recordOwnerOff: Boolean = false): ControlApplyOutcome = RemoteDebugSecurityTransitionGate.mutate {
         if (on) {
             // A held lease is given back before this, outside the gate (openForNetworkAdbOn); one that still
             // holds would close ADB again at its next renewal.
@@ -132,6 +155,7 @@ class AdbController internal constructor(
             if (!config.setNetworkAdbEnabled(true)) return@mutate ControlApplyOutcome.FAILED
             return@mutate if (apply()) ControlApplyOutcome.APPLIED else ControlApplyOutcome.FAILED
         }
+        if (recordOwnerOff && !config.setNetworkAdbExplicitOff(true)) return@mutate ControlApplyOutcome.FAILED
         if (ManagedNetworkAdb.ownsRuntime()) {
             closeWebViewDebugging()
             return@mutate if (config.setNetworkAdbEnabled(false)) ControlApplyOutcome.APPLIED else ControlApplyOutcome.FAILED
@@ -506,7 +530,11 @@ internal fun liveOwnerDoor(config: Config, key: String, value: String): Boolean 
 internal fun openForKeepAdbOffOff(config: Config): Boolean {
     if (!ManagedNetworkAdb.managed || !ManagedNetworkAdb.ownerSwitchWorks()) return true
     if (!config.setAdbKeepOff(false)) return false
-    if (ManagedNetworkAdb.releaseForOwner()) return true
+    if (ManagedNetworkAdb.releaseForOwner()) {
+        // An explicit successful give-back supersedes a previous switch OFF.
+        if (!config.setNetworkAdbExplicitOff(false)) Log.w("ha-paneld/adb", "Could not record the owner's ADB give-back")
+        return true
+    }
     config.setAdbKeepOff(true)
     return false
 }
