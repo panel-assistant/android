@@ -9338,6 +9338,11 @@
       "sourceHash": "d287baa4b7dbf6a9cb3c516d5439f34354bf64a19a48151cf6f4b3c81a708dab",
       "state": "machine-cross-checked"
     },
+    "profiles.management.update_integration": {
+      "text": "Atualize a integração do Panel Assistant no Home Assistant para gerenciar perfis.",
+      "sourceHash": "7a780b773b67845e9816ed50ca7cbc04c498613cba6fa67480f2a3ba85b005e2",
+      "state": "machine-cross-checked"
+    },
     "profiles.maturity.draft": {
       "text": "rascunho",
       "sourceHash": "7743ce348d9284d677a185f33295b92266cc435a5b5f775029b300066d26693a",

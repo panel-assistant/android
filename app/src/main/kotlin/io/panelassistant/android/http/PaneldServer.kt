@@ -65,6 +65,7 @@ import io.panelassistant.android.util.Json
 import io.panelassistant.android.util.GenerationSingleFlight
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.panelassistant.android.util.UpdateChecker
+import io.panelassistant.android.panelassistant.PanelAssistantTransportPhase
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -489,7 +490,13 @@ class PaneldServer internal constructor(
                 // other tabs are dedicated pages that consume /api/v1.
                 configurePageRoute(::requestStrings, { pages }) { strings, embedded -> configurePageHandler().body(strings, embedded) }
                 setupPageRoute(::requestStrings, { pages }, ::buildToken)
-                profilesPageRoute(::requestStrings, { pages })
+                profilesPageRoute(::requestStrings, { pages }) {
+                    panelAssistantTransport?.status
+                        ?.takeIf { it.phase == PanelAssistantTransportPhase.CONNECTED }
+                        ?.session
+                        ?.takeIf { PanelAssistantTransportProtocol.CAPABILITY_MANAGEMENT in it.capabilities }
+                        ?.integrationVersion
+                }
                 installPageRoute(::requestStrings, { pages }) { strings -> installPageHandler().body(strings) }
                 logsPageRoute(::requestStrings, { pages }) { config.httpPort }
                 entitiesPageRoute(::requestStrings, { pages }) { config.dashboardEntityLearningEnabled && effectiveDashboardIsBuiltin() }

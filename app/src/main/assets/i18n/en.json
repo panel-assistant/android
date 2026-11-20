@@ -27621,6 +27621,21 @@
       "softMaxChars": 180,
       "hardMaxChars": 320
     },
+    "profiles.management.update_integration": {
+      "text": "Update the Panel Assistant integration in Home Assistant to manage profiles.",
+      "sourceHash": "7a780b773b67845e9816ed50ca7cbc04c498613cba6fa67480f2a3ba85b005e2",
+      "surface": "profiles",
+      "context": "Local Profile page guidance when the paired Panel Assistant integration predates central profile management.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [
+        "Panel Assistant",
+        "Home Assistant"
+      ],
+      "softMaxChars": 180,
+      "hardMaxChars": 320
+    },
     "profiles.maturity.draft": {
       "text": "draft",
       "sourceHash": "7743ce348d9284d677a185f33295b92266cc435a5b5f775029b300066d26693a",
