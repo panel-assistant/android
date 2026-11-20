@@ -26,6 +26,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import io.panelassistant.android.bluetooth.PanelBluetoothProxy
 import io.panelassistant.android.util.LocalAdminEndpoint
 import io.panelassistant.android.util.localIpv4
 import io.panelassistant.android.util.localIpv6
@@ -66,6 +67,7 @@ class MainActivity : AppCompatActivity() {
     private var configButtonCompact = false
     private var hintView: TextView? = null
     private var signInRow: View? = null
+    private var bluetoothPermissionsRow: View? = null
     private var lastStageKey: String? = null
     // The URL the current QR encodes (null: no QR), compared with the live one on each poll tick.
     private var encodedUrl: String? = null
@@ -91,6 +93,7 @@ class MainActivity : AppCompatActivity() {
                     if (generation != introGeneration || presentedIntro == null) return@post
                     if (live != encodedUrl) rebuildIntro()
                     body?.let { runCatching { applySetupStage(org.json.JSONObject(it)) } }
+                    updateBluetoothPermissionsVisibility()
                     handler.postDelayed(this, SETUP_POLL_MS)
                 }
             }
@@ -455,6 +458,7 @@ class MainActivity : AppCompatActivity() {
         stageView = null
         hintView = null
         signInRow = null
+        bluetoothPermissionsRow = null
         introGeneration++
         super.onDestroy()
     }
@@ -469,6 +473,7 @@ class MainActivity : AppCompatActivity() {
         presentedIntro?.let {
             val dark = StatusSurface.darkFor(this, config)
             if (statusSurface?.dark != dark) rebuildIntro()
+            updateBluetoothPermissionsVisibility()
         }
         updateKioskAdminVisibility()
     }
@@ -494,6 +499,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateKioskAdminVisibility() {
         KioskAdminUi.setVisible(this, presentedIntro != null)
+    }
+
+    private fun updateBluetoothPermissionsVisibility() {
+        bluetoothPermissionsRow?.visibility =
+            if (PanelBluetoothProxy.needsPermissionSettings(this, config)) View.VISIBLE else View.GONE
     }
 
     private fun buildUi(): View {
@@ -523,6 +533,12 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.dashboard)
         }
         val haBtn = dashboardIntent()?.let { notice.action(dashboardLabel) { openDashboard() } }
+        val bluetoothPermissions = notice.actions(notice.action(getString(R.string.bluetooth_permissions)) {
+            cancelAutoReturn()
+            PanelBluetoothProxy.openPermissionSettings(this, config)
+        })
+        bluetoothPermissionsRow = bluetoothPermissions
+        updateBluetoothPermissionsVisibility()
         // The one moment setup hands BACK to the panel: sign-in. The wizard announces it in the browser;
         // this button is the same action under the user's finger, so the handoff never depends on the
         // automatic relaunch having fired. DashboardActivity's readiness gate routes a URL-without-
@@ -537,6 +553,7 @@ class MainActivity : AppCompatActivity() {
             qr,
             line,
             notice.actions(*listOfNotNull(cfgBtn, haBtn).toTypedArray()),
+            bluetoothPermissions,
             signIn,
             hint,
         )
