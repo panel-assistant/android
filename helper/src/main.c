@@ -29,12 +29,14 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <signal.h>
 #include <poll.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/prctl.h>
@@ -437,7 +439,7 @@ static int run_daemon(
 static pid_t spawn_socket_worker(
         int argc, char **argv, int supervised,
         const char *replacement_nonce,
-        int listener) {
+        int listener, _Atomic int *retirement) {
     pid_t supervisor = getpid();
     pid_t worker = fork();
     if (worker != 0) return worker;
@@ -446,6 +448,7 @@ static pid_t spawn_socket_worker(
     adb_recovery_owner_worker();
     sysexec_set_lifecycle_owner(0);
     guard_maintenance_set_supervised(supervised);
+    guard_maintenance_set_worker_retirement(retirement);
     _exit(run_daemon(argc, argv, replacement_nonce, listener));
 }
 
@@ -481,6 +484,13 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
      * incompatible main must not cause a recovery takeover or a restart loop. */
     int listener = open_main_listener(may_retire_replaced);
     if (listener < 0) return 1;
+    _Atomic int *retirement = NULL;
+    if (supervised) {
+        retirement = mmap(NULL, sizeof *retirement, PROT_READ | PROT_WRITE,
+                          MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+        if (retirement == MAP_FAILED) return 1;
+        atomic_init(retirement, 0);
+    }
     /* Recovery custody is retried for the process's life: a refused incumbent, an
      * owner held elsewhere or a predecessor guardian's custody lock (-2) all clear without
      * a restart. Until then ARM is refused, so retrying weakens no custody check. */
@@ -531,7 +541,8 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
             worker_reset = WORKER_READY;
         }
         if (worker <= 1 && now >= worker_after_ms) {
-            worker = spawn_socket_worker(argc, argv, supervised, replacement_nonce, listener);
+            if (retirement) atomic_store(retirement, 0);
+            worker = spawn_socket_worker(argc, argv, supervised, replacement_nonce, listener, retirement);
             if (worker < 0) worker_after_ms = now + 1000;
         }
         if (worker > 1) {
@@ -540,18 +551,18 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
             if (reaped == worker) {
                 worker = -1;
                 if (recovery) worker_reset = WORKER_LOST;
-                if (supervised && WIFEXITED(status) && WEXITSTATUS(status) == GUARD_REPLACEMENT_EXIT) {
+                if (retirement && WIFEXITED(status) && WEXITSTATUS(status) == GUARD_REPLACEMENT_EXIT &&
+                    atomic_load(retirement)) {
+                    /* The worker recorded a durable RETIRE. Grant still requires exact custody. */
+                    if (recovery) worker_reset = WORKER_RETIRED;
                     char nonce[65];
                     if (executor > 1 || pending_work != GUARD_WORK_NONE ||
                         guard_maintenance_replacement_parent_grant(nonce) !=
                             GUARD_REPLACEMENT_READY) {
-                        /* A bare exit code is only a worker crash. A valid durable request may not
-                         * preempt package work; remain fail-closed under the original lease. */
+                        /* A valid durable request may not preempt package work. */
                         worker_after_ms = now + 1000;
                         continue;
                     }
-                    /* If the handoff aborts, reset the IPC channel without reopening a released lease. */
-                    if (recovery) worker_reset = WORKER_RETIRED;
                     char *const replacement_argv[] = {
                         (char *)"hapaneld-helper", (char *)"--replace-app-lease", nonce, NULL,
                     };

@@ -48,6 +48,7 @@ const char *guard_phase_name(enum guard_phase phase);
 /* Reconcile durable state and start the deadline worker. Must run before the accept loop. */
 int guard_maintenance_init(void);
 void guard_maintenance_set_supervised(int supervised);
+void guard_maintenance_set_worker_retirement(_Atomic int *retirement);
 int guard_maintenance_supervised(void);
 void guard_maintenance_set_supervisor_owner(void);
 int guard_maintenance_supervisor_authoritative(void);

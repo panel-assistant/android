@@ -59,6 +59,7 @@ int guard_maintenance_replacement_startup_reconcile_app(char nonce[65]) {
     (void)nonce; return 0;
 }
 void guard_maintenance_set_supervised(int supervised) { (void)supervised; }
+void guard_maintenance_set_worker_retirement(_Atomic int *retirement) { (void)retirement; }
 void guard_maintenance_set_supervisor_owner(void) {}
 int guard_maintenance_supervisor_tick(void) { return 0; }
 int guard_maintenance_supervisor_work_deadline(enum guard_supervisor_work work,

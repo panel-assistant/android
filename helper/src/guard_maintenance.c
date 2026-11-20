@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "guard_maintenance_internal.h"
+#include <stdatomic.h>
 #include <stddef.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -14,6 +15,7 @@ int guard_initialized;
 static int guard_supervised;
 static int guard_supervisor_owner;
 static pid_t guard_supervisor_pid = -1;
+static _Atomic int *guard_worker_retirement;
 int guard_owner_fd = -1;
 
 int known_file_present(int dir, const char *name);
@@ -5724,6 +5726,7 @@ static void cmd_guardretire_app(conn_ctx *ctx, const char *args) {
     }
     (void)release_helper_transaction_lock(&transaction_lock);
     guard_initialized = 0;
+    if (guard_worker_retirement) atomic_store(guard_worker_retirement, 1);
     /* Keep guard_lock held through process death: the durable fence closes admission before reply. */
     (void)reply(ctx->fd, "OK GUARDRETIRE 1 REQUESTED\n");
     _exit(GUARD_REPLACEMENT_EXIT);
@@ -5856,6 +5859,10 @@ void guard_maintenance_set_supervised(int supervised) {
     guard_supervised = supervised == 1;
     guard_supervisor_owner = 0;
     guard_supervisor_pid = guard_supervised ? getppid() : -1;
+}
+
+void guard_maintenance_set_worker_retirement(_Atomic int *retirement) {
+    guard_worker_retirement = retirement;
 }
 
 void guard_maintenance_set_supervisor_owner(void) {

@@ -56,7 +56,9 @@ if sys.argv[1] == '--request':
     print(reply)
     sys.exit(0)
 
-ADB_CHOICES = ('closed', 'open', 'armed', 'released', 'abort-armed', 'abort-released', 'expiring')
+GRANT_FAILURES = ('grant-armed', 'grant-released')
+ADB_CHOICES = ('closed', 'open', 'armed', 'released', 'abort-armed', 'abort-released',
+               *GRANT_FAILURES, 'grant-unreadable', 'bare-exit', 'expiring')
 if sys.argv[1:] == ['--adb-choices']:
     runs = [subprocess.Popen([sys.executable, __file__, '--adb-choice', choice]) for choice in ADB_CHOICES[:-1]]
     ordinary = [run.wait() for run in runs]
@@ -156,11 +158,47 @@ for role, source, build in [('old', incumbent, 'b'*64), ('new', candidate, 'a'*6
     if adb_choice:
         sources.remove(helper/'src/props.c')
         sources.append(candidate/'helper/test/props_fixture.c')
+    grant_fault = role == 'old' and adb_choice in GRANT_FAILURES
+    if grant_fault:
+        fault = root/'grant_fault.c'
+        fault.write_text(r'''#include <errno.h>
+#include <fcntl.h>
+#include <string.h>
+#include <unistd.h>
+int __real_renameat(int olddir, const char *old, int newdir, const char *new);
+int __wrap_renameat(int olddir, const char *old, int newdir, const char *new) {
+    if (!strcmp(old, ".replacement.v1.tmp") && !strcmp(new, "replacement.v1") &&
+        faccessat(newdir, new, F_OK, 0) == 0) {
+        int marker = open(PROPS_FIXTURE_DIR "/grant-write-refused", O_WRONLY | O_CREAT | O_EXCL, 0600);
+        if (marker >= 0) { close(marker); errno = EIO; return -1; }
+    }
+    return __real_renameat(olddir, old, newdir, new);
+}
+''')
+        sources.append(fault)
+    bare_exit = role == 'old' and adb_choice == 'bare-exit'
+    if bare_exit:
+        fault = root/'bare_exit.c'
+        fault.write_text(r'''#include "guard_maintenance.h"
+#include <sys/socket.h>
+#include <unistd.h>
+int __real_accept(int sockfd, struct sockaddr *addr, socklen_t *addrlen);
+int __wrap_accept(int sockfd, struct sockaddr *addr, socklen_t *addrlen) {
+    int fd = __real_accept(sockfd, addr, addrlen);
+    if (fd >= 0 && !unlink(PROPS_FIXTURE_DIR "/exit-worker")) _exit(GUARD_REPLACEMENT_EXIT);
+    return fd;
+}
+''')
+        sources.append(fault)
     command = ['cc', '-O1', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-format-truncation',
                '-DHAPANELD_BUILD_ID="'+build+'"',
                '-DSOCK_NAME="'+socket_name+'"', '-DAPP_DATA="'+str(root/'app')+'"',
                 '-I'+str(helper/'src'), *map(str, sources),
                '-lpthread', '-o', str(root/role/'helper')]
+    if grant_fault:
+        command.insert(1, '-Wl,--wrap=renameat')
+    if bare_exit:
+        command.insert(1, '-Wl,--wrap=accept')
     if adb_choice:
         if adb_choice == 'expiring':
             command.insert(1, '-DADB_RECOVERY_LEASE_MS=600')
@@ -192,12 +230,15 @@ if adb_choice:
         if status != 'READY 1 ' + 'b'*64 + ' 0 0 0':
             raise RuntimeError(f'incumbent did not acquire recovery custody: {status}')
         abort = adb_choice in ('abort-armed', 'abort-released')
-        if adb_choice in ('armed', 'released', 'expiring') or abort:
+        missing_journal = adb_choice == 'grant-unreadable'
+        grant_failure = adb_choice in GRANT_FAILURES
+        bare_exit = adb_choice == 'bare-exit'
+        if adb_choice not in ('closed', 'open'):
             nonce = 'c'*64
             reply = request(root, 'ARM ' + nonce)
             if reply != 'OK' or (root/'tcp').read_text():
                 raise RuntimeError(f'live ARM did not close the listener: {reply}')
-            if adb_choice in ('released', 'abort-released'):
+            if adb_choice in ('released', 'abort-released', 'grant-released', 'grant-unreadable', 'bare-exit'):
                 if request(root, 'RECOVER ' + nonce) != 'OK' or not (root/'tcp').read_text():
                     raise RuntimeError('live RECOVER did not reopen the listener')
                 # The app's Network ADB OFF uses init to clear the port after give-back.
@@ -212,6 +253,17 @@ if adb_choice:
                         raise RuntimeError('independent guardian did not reach the restart barrier')
                     time.sleep(0.01)
                 os.kill(process.pid, signal.SIGCONT)
+        if bare_exit:
+            exit_marker = root/'exit-worker'
+            exit_marker.touch()
+            if request(root, 'BUILDID') or exit_marker.exists():
+                raise RuntimeError('socket worker did not exit without acknowledging RETIRE')
+            wait_build(root, 'b'*64)
+            if '15B3' not in (root/'tcp').read_text():
+                print('FAIL: bare replacement exit must preserve genuine worker-loss recovery')
+                sys.exit(1)
+            print('PASS: genuine worker loss recovers after a bare replacement exit')
+            sys.exit(0)
         stage = local/'.hapaneld-helper.new'
         if abort:
             # Keep the exact stage identity valid through the grant, then make execve fail.
@@ -220,9 +272,25 @@ if adb_choice:
         else:
             shutil.copy(root/'asset', stage)
         sha = hashlib.sha256(stage.read_bytes()).hexdigest()
+        journal = local/'.hapaneld-guard-db/replacement.v1'
+        if missing_journal:
+            os.kill(process.pid, signal.SIGSTOP)
+            children = Path(f'/proc/{process.pid}/task/{process.pid}/children').read_text().split()
+            if len(children) != 2:
+                raise RuntimeError('expected separate recovery guardian and socket worker')
+            worker_stat = Path(f'/proc/{children[1]}/stat')
         reply = request(root, f"GUARDRETIRE APP {'d'*64} {sha} {'a'*64}")
         if reply != 'OK GUARDRETIRE 1 REQUESTED':
             raise RuntimeError(f'live replacement refused: {reply}')
+        if missing_journal:
+            # The REQUESTED acknowledgement is already durable while its supervisor is stopped.
+            journal.rename(journal.with_suffix('.unavailable'))
+            deadline = time.monotonic() + 5
+            while ') Z ' not in worker_stat.read_text() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            if ') Z ' not in worker_stat.read_text():
+                raise RuntimeError('acknowledged socket worker did not retire')
+            os.kill(process.pid, signal.SIGCONT)
         if adb_choice == 'expiring':
             # A premature replacement reaches the socket while the actual reopen is still blocked.
             deadline = time.monotonic() + 0.4
@@ -232,23 +300,37 @@ if adb_choice:
                 time.sleep(0.01)
             (root/'release-restart').touch()
         if abort:
-            journal = local/'.hapaneld-guard-db/replacement.v1'
             deadline = time.monotonic() + 5
             while journal.exists() and time.monotonic() < deadline:
                 time.sleep(0.02)
             if journal.exists():
                 raise RuntimeError('supervisor did not roll back the accepted replacement')
-        wait_build(root, ('b' if abort else 'a')*64)
+        if grant_failure:
+            marker = root/'grant-write-refused'
+            deadline = time.monotonic() + 5
+            while not marker.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            if not marker.exists():
+                raise RuntimeError('supervisor did not attempt to publish the grant')
+        rejected = abort or grant_failure or missing_journal
+        wait_build(root, ('b' if rejected else 'a')*64)
         opened = '15B3' in (root/'tcp').read_text()
-        expected_open = adb_choice in ('armed', 'open', 'expiring', 'abort-armed')
+        expected_open = adb_choice in ('armed', 'open', 'expiring', 'abort-armed', 'grant-armed')
         if opened != expected_open:
             print(f'FAIL: replacement must preserve ADB choice for {adb_choice}')
             sys.exit(1)
         if adb_choice == 'open' and (root/'network-adb-recovery.fence').exists():
             print('FAIL: replacement must leave firmware-open ADB without a recovery fence')
             sys.exit(1)
-        if abort and request(root, 'ARM ' + 'e'*64) != 'OK':
+        if rejected and request(root, 'ARM ' + 'e'*64) != 'OK':
             raise RuntimeError('incumbent did not resume lease service after the abort')
+        if grant_failure:
+            if journal.exists():
+                print('FAIL: failed grant left the exact request fenced')
+                sys.exit(1)
+            if request(root, f"GUARDRETIRE APP {'f'*64} {sha} {'a'*64}") != 'OK GUARDRETIRE 1 REQUESTED':
+                raise RuntimeError('incumbent did not accept a fresh request after the failed grant')
+            wait_build(root, 'a'*64)
         print('PASS: replacement preserves ADB choice for ' + adb_choice)
     finally:
         try:

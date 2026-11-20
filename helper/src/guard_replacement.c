@@ -3,6 +3,16 @@
 #define _GNU_SOURCE
 #include "guard_maintenance_internal.h"
 
+static int revoke_replacement_lease(void) {
+    /* FD3 may itself be the authoritative owner, including after adoption. */
+    if (guard_owner_fd == GUARD_REPLACEMENT_LEASE_FD) {
+        int flags = fcntl(guard_owner_fd, F_GETFD, 0);
+        return flags >= 0 && fcntl(guard_owner_fd, F_SETFD, flags | FD_CLOEXEC) == 0 ? 0 : -1;
+    }
+    close(GUARD_REPLACEMENT_LEASE_FD);
+    return 0;
+}
+
 int guard_maintenance_replacement_parent_grant(char nonce[65]) {
     if (!guard_maintenance_supervisor_authoritative() || !nonce ||
         guard_maintenance_replacement_export_lease() != 0) return GUARD_REPLACEMENT_HOLD;
@@ -22,7 +32,14 @@ int guard_maintenance_replacement_parent_grant(char nonce[65]) {
     if (stored == GUARD_PUBLISH_COMMITTED) snprintf(nonce, 65, "%s", replacement.nonce);
     if (dir >= 0) close(dir);
     pthread_mutex_unlock(&guard_lock);
-    return stored == GUARD_PUBLISH_COMMITTED ? GUARD_REPLACEMENT_READY : GUARD_REPLACEMENT_HOLD;
+    if (stored == GUARD_PUBLISH_COMMITTED) return GUARD_REPLACEMENT_READY;
+    /* A failed publication can roll back the exact request. Leave an uncertain
+     * publication fenced for the existing startup reconciliation. */
+    if (valid && stored == GUARD_PUBLISH_FAILED)
+        (void)guard_maintenance_replacement_parent_abort(replacement.nonce);
+    else
+        (void)revoke_replacement_lease();
+    return GUARD_REPLACEMENT_HOLD;
 }
 
 int guard_maintenance_replacement_export_lease(void) {
@@ -52,13 +69,7 @@ int guard_maintenance_replacement_parent_abort(const char nonce[65]) {
         replacement_boot_current(&replacement) && replacement_old_caller_exact(&replacement) == 0;
     int removed = safe && unlinkat(dir, GUARD_REPLACEMENT, 0) == 0 && fsync(dir) == 0;
     if (dir >= 0) close(dir);
-    /* FD3 may itself be the authoritative owner (including after adoption). Abort
-     * revokes its exec inheritance, never the continuing supervisor's flock. */
-    int revoked = 1;
-    if (guard_owner_fd == GUARD_REPLACEMENT_LEASE_FD) {
-        int flags = fcntl(guard_owner_fd, F_GETFD, 0);
-        revoked = flags >= 0 && fcntl(guard_owner_fd, F_SETFD, flags | FD_CLOEXEC) == 0;
-    } else close(GUARD_REPLACEMENT_LEASE_FD);
+    int revoked = revoke_replacement_lease() == 0;
     pthread_mutex_unlock(&guard_lock);
     return removed && revoked ? 0 : -1;
 }
