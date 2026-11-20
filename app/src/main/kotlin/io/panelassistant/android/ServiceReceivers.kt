@@ -32,7 +32,7 @@ internal class ServiceReceivers(
     private val screen: () -> ScreenController,
     private val core: () -> PanelStateCore,
     private val webViewRebindRestart: () -> ProfileRestartCoordinator,
-    /** Any package installed or replaced while the service runs; a vendor app can update without a reboot. */
+    /** A package installed, replaced or removed while the service runs. */
     private val onPackageChanged: (String?) -> Unit = {},
 ) {
     // Guards both receiver fields, so a startup registering on the runtime lane and onDestroy releasing
@@ -176,15 +176,24 @@ internal class ServiceReceivers(
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (teardownBoundary.isStopping) return
-                onPackageChanged(intent?.data?.schemeSpecificPart)
+                val action = intent?.action
+                val changedPackage = intent?.data?.schemeSpecificPart
+                val replacing = intent?.getBooleanExtra(Intent.EXTRA_REPLACING, false) == true
+                // An update sends both REMOVED and ADDED with EXTRA_REPLACING. Observe it once,
+                // on REPLACED, when the package roster reflects the completed update.
+                when (action) {
+                    Intent.ACTION_PACKAGE_REPLACED -> onPackageChanged(changedPackage)
+                    Intent.ACTION_PACKAGE_ADDED, Intent.ACTION_PACKAGE_REMOVED ->
+                        if (!replacing) onPackageChanged(changedPackage)
+                }
                 // Resolved at most once per broadcast, and only if the cheap questions did not already
                 // answer: an app updating in the background on a healthy panel costs nothing here.
                 val provider = lazy { resolveWebViewProviderIdentity() }
                 val blocked = blockedProviderRepairableAdmission()
                 val decision = webViewRebindDecision(
-                    action = intent?.action,
-                    changedPackage = intent?.data?.schemeSpecificPart,
-                    replacingExistingInstall = intent?.getBooleanExtra(Intent.EXTRA_REPLACING, false) == true,
+                    action = action,
+                    changedPackage = changedPackage,
+                    replacingExistingInstall = replacing,
                     blockedOutcome = blocked,
                     resolveProvider = provider::value,
                 )

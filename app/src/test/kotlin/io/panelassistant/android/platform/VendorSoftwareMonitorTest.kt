@@ -1,10 +1,17 @@
 package io.panelassistant.android.platform
 
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
+import android.test.mock.MockPackageManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import sun.misc.Unsafe
 
 /** Drives the monitor the way the service does: a stored record, a read, and the checks it runs. */
 class VendorSoftwareMonitorTest {
@@ -161,6 +168,106 @@ class VendorSoftwareMonitorTest {
         val h = Harness(store, null)
         assertNull(h.monitor.observe())
         assertNull(store.raw)
+    }
+
+    @Test fun failedActiveAdminQueryKeepsTheBaseline() = assertFailedAndroidRead {
+        activeAdmins = { throw SecurityException("active admins unavailable") }
+    }
+
+    @Test fun failedReceiverQueryKeepsTheBaseline() = assertFailedAndroidRead {
+        packages.receivers = { throw IllegalStateException("receiver roster unavailable") }
+    }
+
+    @Test fun failedOwnerQueryKeepsTheBaseline() = assertFailedAndroidRead {
+        owner = { throw SecurityException("device owner unavailable") }
+    }
+
+    @Test fun failedFallbackLauncherQueryKeepsTheBaseline() = assertFailedAndroidRead(hasOwner = false) {
+        val available = packages.info
+        packages.info = { pkg ->
+            if (pkg == VENDOR_HOME) throw IllegalStateException("package info unavailable")
+            available(pkg)
+        }
+    }
+
+    @Test fun missingPackageInfoForAnIdentifiedOwnerKeepsTheBaseline() = assertFailedAndroidRead {
+        packages.info = { throw PackageManager.NameNotFoundException(it) }
+    }
+
+    @Test fun absentLauncherFallsBackAndGenuineRemovalIsRecorded() {
+        val android = AndroidQueries(hasOwner = false)
+        val installed = android.packages.info
+        android.packages.info = { pkg ->
+            if (pkg == VENDOR_HOME) throw PackageManager.NameNotFoundException(pkg)
+            installed(pkg)
+        }
+        val first = android.monitor.observe()!!
+        assertEquals(ALTERNATE_HOME, first.baseline.app?.packageName)
+        assertEquals(VendorApp.ROLE_VENDOR_HOME, first.baseline.app?.role)
+
+        android.packages.info = { throw PackageManager.NameNotFoundException(it) }
+        val removed = android.monitor.observe()!!
+        assertNull(removed.baseline.app)
+        assertEquals(first.baseline, removed.transitions.single().from)
+        assertEquals(1, android.checkRuns)
+    }
+
+    private fun assertFailedAndroidRead(hasOwner: Boolean = true, fail: AndroidQueries.() -> Unit) {
+        val android = AndroidQueries(hasOwner)
+        val first = android.monitor.observe()!!
+        assertEquals(if (hasOwner) OWNER else VENDOR_HOME, first.baseline.app?.packageName)
+        assertEquals(if (hasOwner) VendorApp.ROLE_DEVICE_OWNER else VendorApp.ROLE_VENDOR_HOME, first.baseline.app?.role)
+        val saved = android.store.raw
+        val logs = android.logs.toList()
+
+        android.fail()
+        assertNull(android.monitor.observe())
+        assertEquals(saved, android.store.raw)
+        assertEquals(1, android.store.saves)
+        assertEquals(0, android.checkRuns)
+        assertEquals(logs, android.logs)
+        assertEquals(first, VendorSoftwareMonitor.latest())
+    }
+
+    private class AndroidQueries(hasOwner: Boolean) {
+        val store = MemoryStore()
+        val logs = mutableListOf<String>()
+        var checkRuns = 0
+        var activeAdmins: () -> Collection<String> = { listOf(OWN_PACKAGE) }
+        var owner: (String) -> Boolean = { hasOwner && it == OWNER }
+        // The host SDK's MockPackageManager constructor throws. Exercise its query overrides only.
+        val packages = (unsafe.allocateInstance(QueryPackages::class.java) as QueryPackages).apply {
+            receivers = {
+                listOf(ResolveInfo().apply { activityInfo = ActivityInfo().apply { packageName = OWNER } })
+            }
+            info = { pkg -> PackageInfo().apply { packageName = pkg; versionCode = 1 } }
+        }
+        val monitor = VendorSoftwareMonitor(
+            store = store,
+            read = {
+                VendorSoftwareMonitor.readIdentity(
+                    packages, "fingerprint", OWN_PACKAGE, listOf(VENDOR_HOME, ALTERNATE_HOME), activeAdmins, owner,
+                )
+            },
+            checks = { checkRuns++; mapOf("home" to "ok") },
+            log = { logs += it },
+        )
+    }
+
+    private class QueryPackages : MockPackageManager() {
+        lateinit var receivers: () -> List<ResolveInfo>
+        lateinit var info: (String) -> PackageInfo
+
+        override fun queryBroadcastReceivers(intent: Intent, flags: Int): List<ResolveInfo> = receivers()
+        override fun getPackageInfo(packageName: String, flags: Int): PackageInfo = info(packageName)
+    }
+
+    private companion object {
+        const val OWN_PACKAGE = "panel.assistant"
+        const val OWNER = "vendor.owner"
+        const val VENDOR_HOME = "vendor.home"
+        const val ALTERNATE_HOME = "vendor.alternate"
+        val unsafe = Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null) as Unsafe
     }
 
     @Test fun onlyTheLatestTransitionsAreKept() {

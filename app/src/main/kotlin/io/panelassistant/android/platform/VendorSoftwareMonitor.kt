@@ -121,25 +121,37 @@ class VendorSoftwareMonitor(
         fun readIdentity(context: Context, vendorHomePackages: Collection<String>): VendorIdentity {
             val pm = context.packageManager
             val dpm = context.getSystemService(DevicePolicyManager::class.java)
-            val adminPackages = runCatching {
-                dpm?.activeAdmins.orEmpty().map { it.packageName } +
-                    pm.queryBroadcastReceivers(Intent(DeviceAdminReceiver.ACTION_DEVICE_ADMIN_ENABLED), 0)
-                        .mapNotNull { it.activityInfo?.packageName }
-            }.getOrDefault(emptyList())
+            return readIdentity(
+                pm, Build.FINGERPRINT, context.packageName, vendorHomePackages,
+                activeAdminPackages = { dpm?.activeAdmins.orEmpty().map { it.packageName } },
+                isDeviceOwner = { pkg -> dpm?.isDeviceOwnerApp(pkg) == true },
+            )
+        }
+
+        internal fun readIdentity(
+            pm: PackageManager,
+            fingerprint: String,
+            ownPackage: String,
+            vendorHomePackages: Collection<String>,
+            activeAdminPackages: () -> Collection<String>,
+            isDeviceOwner: (String) -> Boolean,
+        ): VendorIdentity {
+            // Let failed queries abort observe. Only a missing launcher candidate is a normal negative.
+            val adminPackages = activeAdminPackages() +
+                pm.queryBroadcastReceivers(Intent(DeviceAdminReceiver.ACTION_DEVICE_ADMIN_ENABLED), 0)
+                    .mapNotNull { it.activityInfo?.packageName }
             val chosen = chooseVendorApp(
-                ownPackage = context.packageName,
+                ownPackage = ownPackage,
                 adminPackages = adminPackages,
                 vendorHomePackages = vendorHomePackages,
-                isDeviceOwner = { pkg -> runCatching { dpm?.isDeviceOwnerApp(pkg) == true }.getOrDefault(false) },
+                isDeviceOwner = isDeviceOwner,
                 installed = { pkg -> installed(pm, pkg) },
             )
             val app = chosen?.let { (pkg, role) ->
-                runCatching {
-                    val info = pm.getPackageInfo(pkg, 0)
-                    VendorApp(pkg, role, info.versionName, PackageInfoCompat.getLongVersionCode(info), info.lastUpdateTime)
-                }.getOrNull()
+                val info = pm.getPackageInfo(pkg, 0)
+                VendorApp(pkg, role, info.versionName, PackageInfoCompat.getLongVersionCode(info), info.lastUpdateTime)
             }
-            return VendorIdentity(Build.FINGERPRINT, app)
+            return VendorIdentity(fingerprint, app)
         }
 
         /**
@@ -159,7 +171,11 @@ class VendorSoftwareMonitor(
                 ?.let { it to VendorApp.ROLE_VENDOR_HOME }
         }
 
-        private fun installed(pm: PackageManager, pkg: String): Boolean =
-            runCatching { pm.getPackageInfo(pkg, 0); true }.getOrDefault(false)
+        private fun installed(pm: PackageManager, pkg: String): Boolean = try {
+            pm.getPackageInfo(pkg, 0)
+            true
+        } catch (_: PackageManager.NameNotFoundException) {
+            false
+        }
     }
 }
