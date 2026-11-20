@@ -16,6 +16,7 @@
     <string name="dashboard_activity_label">Home Assistant-dashboard</string>
     <string name="admin_launcher_activity_label">Paneellauncher</string>
     <string name="settings">Instellingen</string>
+    <string name="bluetooth_permissions">Bluetooth-machtigingen</string>
     <string name="back_to_dashboard">Terug naar het dashboard</string>
     <string name="security_mode">Beveiligingsmodus</string>
     <string name="security_mode_hardened_summary">De Hardened-modus staat aan. Verzoeken met grote impact vanuit het netwerk moeten op dit paneel worden goedgekeurd. In behandeling: %1$d.</string>

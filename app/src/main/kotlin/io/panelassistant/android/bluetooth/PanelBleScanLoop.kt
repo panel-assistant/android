@@ -16,8 +16,8 @@ internal interface PanelBleRadio {
 /**
  * The scan lifecycle of the Bluetooth proxy, with no Android types so every trigger can be tested.
  *
- * Invariant: a scan runs only while the proxy is open and [status] says SCANNING, and only the scan that is
- * current records results. Every change runs on one worker, reached through [post]; [close] retires the loop
+ * Only a running scan can report SCANNING, and only the current scan records results.
+ * Every change runs on one worker, reached through [post]; [close] retires the loop
  * before its own stop runs, so work already queued behind it, such as a grant, can never start a scan again.
  */
 internal class PanelBleScanLoop<T>(
@@ -43,13 +43,18 @@ internal class PanelBleScanLoop<T>(
 ) {
     @Volatile private var closed = false
     @Volatile private var startFailed = false
-    private var current: PanelBleScan? = null // worker only
+    @Volatile private var current: PanelBleScan? = null // written only by the worker
     private var lastStatus: PanelBleStatus? = null // worker only
 
-    fun status(): PanelBleStatus = status(startFailed)
+    fun status(): PanelBleStatus {
+        val status = status(startFailed)
+        // The conditions can turn ready before the worker has started the radio, or the
+        // start-rate guard can be holding it back. Keep the existing wire status vocabulary.
+        return if (status == PanelBleStatus.SCANNING && (current == null || closed)) PanelBleStatus.OFF else status
+    }
 
     /** Re-read the switch and Android, then start or stop the scan to match. Safe from any thread. */
-    fun refresh() = post(Runnable(::reconcile))
+    fun refresh(offerPermissions: (() -> Unit)? = null) = post(Runnable { reconcile(offerPermissions) })
 
     /** A grant arrived or was lost; a new grant is a fresh chance for a scan that failed to start. */
     fun grantChanged(granted: Boolean) = post(Runnable {
@@ -77,17 +82,26 @@ internal class PanelBleScanLoop<T>(
     fun close() {
         closed = true
         post(Runnable {
+            cancel(recheck)
             stop()
             onClosed()
         })
     }
 
-    private fun reconcile() {
+    private fun reconcile(offerPermissions: (() -> Unit)? = null) {
         if (closed) return
+        cancel(recheck)
         if (switchOn()) prepare() else startFailed = false
-        val wanted = status() == PanelBleStatus.SCANNING
+        val eligibility = status(startFailed)
+        val wanted = eligibility == PanelBleStatus.SCANNING
         if (wanted && current == null) start()
         if (!wanted && current != null) stop()
+        if (eligibility == PanelBleStatus.PERMISSION_NEEDED) {
+            // A stock Android permission grant need not restart the app or trigger a broadcast.
+            startFailed = false
+            postDelayed(recheck, PERMISSION_RECHECK_MS)
+            offerPermissions?.invoke()
+        }
         val now = status()
         if (now != lastStatus) {
             lastStatus = now
@@ -99,7 +113,7 @@ internal class PanelBleScanLoop<T>(
         val at = now()
         guard.admit(at)?.let { next ->
             log("scan start deferred by the start-rate guard")
-            postDelayed(Runnable(::reconcile), (next - at).coerceAtLeast(1L))
+            postDelayed(recheck, (next - at).coerceAtLeast(1L))
             return
         }
         val scan = PanelBleScan()
@@ -113,6 +127,8 @@ internal class PanelBleScanLoop<T>(
         cancel(restart)
         postDelayed(restart, restartAfterMs)
     }
+
+    private val recheck = Runnable { reconcile() }
 
     /** Android moves a scan older than 30 minutes to opportunistic mode without a callback; restart it. */
     private val restart = Runnable {
@@ -139,5 +155,9 @@ internal class PanelBleScanLoop<T>(
             lastStatus = now
             publish(now)
         }
+    }
+
+    private companion object {
+        const val PERMISSION_RECHECK_MS = 5_000L
     }
 }

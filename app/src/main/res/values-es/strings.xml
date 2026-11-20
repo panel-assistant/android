@@ -18,6 +18,7 @@
     <string name="admin_launcher_activity_label">Iniciador del panel</string>
 
     <string name="settings">Configuración</string>
+    <string name="bluetooth_permissions">Permisos de Bluetooth</string>
     <string name="back_to_dashboard">Volver al panel de control</string>
     <string name="security_mode">Modo de seguridad</string>
     <string name="security_mode_hardened_summary">El modo reforzado está activado. Las solicitudes de alto impacto procedentes de la red necesitan aprobación en este panel. Pendientes: %1$d.</string>

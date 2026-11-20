@@ -18,6 +18,7 @@
     <string name="admin_launcher_activity_label">Lanceur du panneau</string>
 
     <string name="settings">Paramètres</string>
+    <string name="bluetooth_permissions">Autorisations Bluetooth</string>
     <string name="back_to_dashboard">Retour au tableau de bord</string>
     <string name="security_mode">Mode de sécurité</string>
     <string name="security_mode_hardened_summary">Le mode renforcé est activé. Les requêtes réseau à fort impact doivent être approuvées sur ce panneau. En attente : %1$d.</string>

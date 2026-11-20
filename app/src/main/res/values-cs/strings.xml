@@ -16,6 +16,7 @@
     <string name="dashboard_activity_label">Ovládací panel Home Assistant</string>
     <string name="admin_launcher_activity_label">Spouštěč panelu</string>
     <string name="settings">Nastavení</string>
+    <string name="bluetooth_permissions">Oprávnění Bluetooth</string>
     <string name="back_to_dashboard">Zpět na ovládací panel</string>
     <string name="security_mode">Bezpečnostní režim</string>
     <string name="security_mode_hardened_summary">Režim zvýšené bezpečnosti je zapnutý. Žádosti s významným dopadem ze sítě vyžadují v tomto panelu schválení. Čeká se na: %1$d.</string>
