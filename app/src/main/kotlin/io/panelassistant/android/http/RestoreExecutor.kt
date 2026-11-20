@@ -125,7 +125,7 @@ internal class RestoreExecutor(
         var profileResult: ProfileBackupRestoreResult? = null
         var appliedRevisionHash: String? = null
         // Before the first durable write below: if the process ends part way, the next start reports it.
-        journal.begin()
+        val alreadyInterrupted = journal.begin()
         // Before the configuration, so a restored `voice_wake_words` selecting an imported id finds
         // its model when the listener rearms. Additive and never fatal: a model the engine refuses is
         // reported in the result, and a later configuration rollback leaves these imports in place,
@@ -148,7 +148,7 @@ internal class RestoreExecutor(
         restoredCalibrations = if (restorableCalibrations.isEmpty()) 0
             else runCatching { calibrations.restore(restorableCalibrations) }.getOrDefault(0)
         if (restoredCalibrations > 0 && runCatching { onDurableStateRestored() }.isFailure) stateRefreshFailed = true
-        val operation = runCatching {
+        val execution = runCatching {
             configReceipt = commitConfig.apply(
                 admittedPlan.values,
                 entityState,
@@ -244,7 +244,8 @@ internal class RestoreExecutor(
                     else -> InstallPresentation("restore-completed")
                 },
             )
-        }.getOrElse { error ->
+        }
+        val operation = execution.getOrElse { error ->
             Log.w(TAG, "restore failed", error)
             val profileRestartRejection = (error as? ProfileApplyFailed)?.restartRejection
             val rollback = if (configCommitted) {
@@ -289,14 +290,15 @@ internal class RestoreExecutor(
             )
         }
         Log.i(TAG, "restore: ${operation.message}")
-        // Every write is done, so the note goes while this restore still holds the lane: once finish
-        // releases it, the next restore may write its own note at once, which this one must not remove.
-        journal.end()
+        // Remove the note while this restore still holds the lane. A failed retry keeps the
+        // interrupted restore reported, even though the retry itself has a terminal result.
+        val removed = (execution.isSuccess || !alreadyInterrupted) && journal.end()
         InstallProgress.finish(
             progress,
             operation.message,
             operation.structured,
             operation.presentation,
+            clearsInterruptedRestore = removed && execution.isSuccess,
         )
     }
 

@@ -60,7 +60,7 @@ object InstallProgress {
     private var generation = 0L
     private var active: Ticket? = null
     private var activeConfigMutation: ConfigMutationTicket? = null
-    private var onSuperseded: (() -> Unit)? = null
+    private var restoreInterrupted = false
 
     /**
      * Told after every claim or release of the visible operation lane, outside this object's monitor.
@@ -74,9 +74,7 @@ object InstallProgress {
 
     /** Claim the operation lane for [component]. Returns null if another owner is already in flight. */
     fun start(component: String, presentation: InstallPresentation? = null): Ticket? {
-        var superseded: (() -> Unit)? = null
-        val ticket = startLocked(component, presentation) { superseded = it } ?: return null
-        superseded?.let { runCatching { it() } }
+        val ticket = startLocked(component, presentation) ?: return null
         notifyObserver()
         return ticket
     }
@@ -85,11 +83,8 @@ object InstallProgress {
     private fun startLocked(
         component: String,
         presentation: InstallPresentation?,
-        supersede: (() -> Unit) -> Unit,
     ): Ticket? {
         if (running || activeConfigMutation != null) return null
-        onSuperseded?.let(supersede)
-        onSuperseded = null
         val ticket = Ticket(++generation)
         active = ticket
         this.component = component
@@ -149,8 +144,9 @@ object InstallProgress {
         result: String,
         structured: OperationResult? = null,
         presentation: InstallPresentation? = null,
+        clearsInterruptedRestore: Boolean = false,
     ) {
-        if (finishLocked(ticket, result, structured, presentation)) notifyObserver()
+        if (finishLocked(ticket, result, structured, presentation, clearsInterruptedRestore)) notifyObserver()
     }
 
     @Synchronized
@@ -159,8 +155,10 @@ object InstallProgress {
         result: String,
         structured: OperationResult?,
         presentation: InstallPresentation?,
+        clearsInterruptedRestore: Boolean,
     ): Boolean {
         if (active != ticket) return false
+        if (clearsInterruptedRestore) restoreInterrupted = false
         this.message = result
         this.result = structured
         this.presentation = presentation
@@ -170,33 +168,28 @@ object InstallProgress {
     }
 
     /**
-     * Report a finished operation this process never ran: one an earlier process left unfinished when it
-     * ended. Nothing changes while an operation runs. [onSuperseded] runs once, when the next operation
-     * claims the lane, so the durable record behind this report outlives every restart until then.
+     * Report the restore an earlier process left unfinished. Nothing changes while an operation runs.
+     * The interruption flag outlives the visible result, which belongs to the latest operation.
      */
-    fun reportFinished(
-        component: String,
+    fun reportRestoreInterrupted(
         result: String,
         structured: OperationResult,
         presentation: InstallPresentation,
-        onSuperseded: () -> Unit,
-    ): Boolean = reportFinishedLocked(component, result, structured, presentation, onSuperseded)
+    ): Boolean = reportRestoreInterruptedLocked(result, structured, presentation)
         .also { if (it) notifyObserver() }
 
     @Synchronized
-    private fun reportFinishedLocked(
-        component: String,
+    private fun reportRestoreInterruptedLocked(
         result: String,
         structured: OperationResult,
         presentation: InstallPresentation,
-        onSuperseded: () -> Unit,
     ): Boolean {
         if (running || activeConfigMutation != null) return false
-        this.component = component
+        this.component = "Restore"
         this.message = result
         this.result = structured
         this.presentation = presentation
-        this.onSuperseded = onSuperseded
+        restoreInterrupted = true
         return true
     }
 
@@ -216,6 +209,7 @@ object InstallProgress {
         append("{\"running\":").append(running)
         append(",\"component\":").append(Json.str(component))
         append(",\"message\":").append(Json.str(message))
+        if (restoreInterrupted) append(",\"restore_interrupted\":true")
         presentation?.let { append(",\"presentation\":").append(it.json()) }
         result?.let { append(",\"result\":").append(resultJson(it)) }
         append('}')

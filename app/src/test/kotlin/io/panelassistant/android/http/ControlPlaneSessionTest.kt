@@ -1,8 +1,10 @@
 package io.panelassistant.android.http
 
 import com.sun.net.httpserver.HttpServer
+import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.server.routing.routing
@@ -229,6 +231,36 @@ class ControlPlaneSessionTest {
         // The archive was released once uploaded, and the operation lane is free again.
         assertFalse(built!!.file.exists())
         InstallProgress.start("probe")!!.also { InstallProgress.finish(it, "released") }
+    }
+
+    @Test fun aSessionBackupKeepsTheInterruptedRestoreReported() {
+        val panel = fixture()
+        val journal = RestoreJournal { panel.directory }
+        journal.begin()
+        journal.configSaved()
+        assertTrue(journal.reportInterrupted())
+        try {
+            val reply = request(
+                "backup",
+                JSONObject().put("passphrase", "pass phrase").put("include_companion", "false").put("blob_token", "upload-token-00001"),
+            )!!
+            assertEquals("applied", reply.outcome)
+            assertArrayEquals(BACKUP, received.getValue("upload-token-00001"))
+            testApplication {
+                application { panel.mount(this) }
+                val status = JSONObject(client.get("/api/v1/install/status").bodyAsText())
+                assertFalse(status.getBoolean("running"))
+                assertEquals("Backup", status.getString("component"))
+                assertTrue(status.toString(), status.optBoolean("restore_interrupted"))
+            }
+            assertTrue(journal.reportInterrupted())
+            val restoredStatus = JSONObject(InstallProgress.json())
+            assertEquals("partial", restoredStatus.getJSONObject("result").getString("status"))
+            assertTrue(restoredStatus.getJSONObject("result").optBoolean("interrupted"))
+        } finally {
+            journal.end()
+            InstallProgress.finish(requireNotNull(InstallProgress.start("Restore")), "test cleanup", clearsInterruptedRestore = true)
+        }
     }
 
     @Test fun panelAssistantsBackupIsStreamedFromMemoryWithNoStagingFileAndNoSpaceReservation() {

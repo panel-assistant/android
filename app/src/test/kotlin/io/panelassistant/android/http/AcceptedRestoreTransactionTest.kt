@@ -425,7 +425,7 @@ class AcceptedRestoreTransactionTest {
         }
     }
 
-    @Test fun aRestoreCutShortByTheEndOfTheProcessIsReportedAtEveryStartUntilAnotherOperationRuns() = runBlocking {
+    @Test fun aRestoreCutShortByTheEndOfTheProcessIsReportedAtEveryStartDespiteOtherOperations() = runBlocking {
         // Android ends the app whenever one of its app-ops changes; on the bench X2i (2026-11-05) that cut a
         // restore at its first saved configuration, and the next process reported nothing at all.
         for (configSaved in listOf(true, false)) PaneldServerHttpFixture().use { fixture ->
@@ -480,16 +480,53 @@ class AcceptedRestoreTransactionTest {
                         status.getJSONObject("presentation").getString("code"),
                     )
                 }
-                // The owner's next operation supersedes the report, and later starts no longer make it.
                 val next = requireNotNull(InstallProgress.start("WebView"))
                 InstallProgress.finish(next, "done")
-                nextStart()
                 val status = JSONObject(InstallProgress.json())
                 assertEquals("WebView", status.getString("component"))
                 assertFalse(status.toString(), status.has("result"))
+                assertTrue(status.toString(), status.optBoolean("restore_interrupted"))
+                nextStart()
+                assertTrue(JSONObject(InstallProgress.json()).getJSONObject("result").getBoolean("interrupted"))
             } finally {
                 processEnds.countDown()
                 restore.join(10_000)
+                InstallProgress.finish(requireNotNull(InstallProgress.start("Restore")), "test cleanup", clearsInterruptedRestore = true)
+            }
+        }
+    }
+
+    @Test fun anInterruptedRestoreSurvivesAFailedRetryUntilOneCompletes() = runBlocking {
+        PaneldServerHttpFixture().use { fixture ->
+            val journal = RestoreJournal { fixture.directory }
+            journal.begin()
+            journal.configSaved()
+            assertTrue(journal.reportInterrupted())
+            suspend fun restore(onReconfigure: () -> Unit) {
+                val executor = restoreExecutor(
+                    fixture, capabilities = { Capabilities(networkAdb = true) },
+                    persist = { true }, onReconfigure = onReconfigure,
+                )
+                executor.execute(
+                    RestoreConfigPlan(mapOf("panel_id" to "restored-panel"), emptyList(), emptyList()),
+                    null, null, null, null, emptyList(), false,
+                    emptyList(), null, requireNotNull(InstallProgress.start("Restore")),
+                )
+            }
+            try {
+                restore { error("renderer failed") }
+                val failure = JSONObject(InstallProgress.json())
+                assertEquals("failed", failure.getJSONObject("result").getString("status"))
+                assertTrue(failure.optBoolean("restore_interrupted"))
+                assertTrue(journal.reportInterrupted())
+                restore {}
+                val success = JSONObject(InstallProgress.json())
+                assertEquals("succeeded", success.getJSONObject("result").getString("status"))
+                assertFalse(success.optBoolean("restore_interrupted"))
+                assertFalse(journal.reportInterrupted())
+            } finally {
+                journal.end()
+                InstallProgress.finish(requireNotNull(InstallProgress.start("Restore")), "test cleanup", clearsInterruptedRestore = true)
             }
         }
     }
@@ -550,7 +587,7 @@ class AcceptedRestoreTransactionTest {
             ).run { attachSoftwareUpdateObservers(); detachSoftwareUpdateObservers() }
             val status = JSONObject(InstallProgress.json())
             assertTrue("the second restore's cut is not reported: $status", status.optJSONObject("result")?.optBoolean("interrupted") == true)
-            InstallProgress.finish(requireNotNull(InstallProgress.start("cleanup")), "done")
+            InstallProgress.finish(requireNotNull(InstallProgress.start("Restore")), "test cleanup", clearsInterruptedRestore = true)
         }
     }
 
