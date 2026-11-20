@@ -58,9 +58,17 @@ internal fun bindAcceptedHello(
     resolve: (String) -> List<java.net.InetAddress> = { host -> java.net.InetAddress.getAllByName(host).toList() },
 ): Boolean {
     if (route == null || !HaConnectionRoutes.isCurrent(config, route)) return false
+    // The lookup runs before the fence: a binding change during it must win, not be overwritten by this stale grant.
+    val peers = sessionPeers(accepted.connectedPeer, route.url, resolve)
     if (accepted.connection?.let { HaConnectionRoutes.learn(config, route, it, accepted.entryId) } == false) return false
+    // Learning the first binding moves the epoch: the binding this hello holds is the account's at that epoch.
+    val learned = HaConnectionRoute(route.owner, route.url, config.haRouteEpoch())
     config.recordPanelAssistantGrant(accepted.capabilities)
-    config.recordRestApiSession(accepted.capabilities, sessionPeers(accepted.connectedPeer, route.url, resolve))
+    // Binding changes forget the grant under the config lock; record it under the same lock, only for this binding.
+    if (!config.synchronizedTransaction {
+            sameBinding(config, learned) && config.recordRestApiSession(accepted.capabilities, peers)
+        }
+    ) return false
     io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.replace(config, route, accepted.haFacts, accepted.token)
     io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.hello(
         config, accepted.token, accepted.presenceOffer, accepted.presence, accepted.presenceReplied,
@@ -85,9 +93,17 @@ internal fun storeStatedPush(config: Config, op: String, args: org.json.JSONObje
  * panel needs (its setup read and handover come from an address that is not the old session's).
  */
 internal fun releaseRemovedEntry(config: Config, route: HaConnectionRoute?): Boolean {
-    if (route == null || !HaConnectionRoutes.isCurrent(config, route)) return false
-    return config.forgetRestApiSession()
+    if (route == null) return false
+    return config.synchronizedTransaction { sameBinding(config, route) && config.forgetRestApiSession() }
 }
+
+/**
+ * Whether [route]'s binding is still the panel's: the same account and route epoch. The selected URL may move with
+ * reachability, so whole-route equality is too strict; a binding change moves the owner or the epoch
+ * ([forgetHaRoutes]). Callers hold the config lock, the fence binding changes take.
+ */
+private fun sameBinding(config: Config, route: HaConnectionRoute): Boolean =
+    HaConnectionRoutes.current(config).let { it.owner == route.owner && it.epoch == route.epoch }
 
 /**
  * The addresses Home Assistant may call the panel from: the session's connected peer, then every address the route

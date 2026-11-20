@@ -216,6 +216,24 @@ class HaConnectionRoutesTest {
         removed.owner.close()
     }
 
+    @Test fun aBindingChangeDuringTheAddressLookupKeepsTheApiOpenForTheNewSetup() = runTest {
+        val ha = server()
+        val (config, _) = config(ha.url)
+        val granted = io.panelassistant.android.panelassistant.PanelAssistantSession(
+            protocol = 5, token = "opaque", integrationVersion = "1.1.0",
+            capabilities = listOf(io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL),
+            connectedPeer = java.net.InetAddress.getByName("192.0.2.6"),
+        )
+        // A new Home Assistant's setup hands the panel over while the old session's bind is still resolving its host.
+        val bound = bindAcceptedHello(config, HaConnectionRoutes.current(config), granted) {
+            config.setHaConnection("http://replacement.invalid:8123", null)
+            listOf(java.net.InetAddress.getByName("192.168.50.8"))
+        }
+        assertFalse("the stale bind must not record", bound)
+        assertFalse("the new setup's calls stay served", config.restApiOptionalGranted)
+        assertEquals("", config.haSessionPeer)
+    }
+
     @Test fun aRouteThatStopsAnsweringStillMovesTheRendererToItsPeer() = runTest {
         val configured = server()
         val peer = server()
