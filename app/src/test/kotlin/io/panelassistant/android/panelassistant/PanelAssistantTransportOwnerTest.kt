@@ -113,7 +113,11 @@ class PanelAssistantTransportOwnerTest {
                 suspend fun showsUpdate(): Boolean {
                     val page = client.get("/configure?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }
                     assertEquals(HttpStatusCode.OK, page.status)
-                    return page.bodyAsText().contains("Update Panel Assistant in Home Assistant")
+                    return page.bodyAsText().contains(
+                        """<b class="notice-title">Update Panel Assistant in Home Assistant</b> """ +
+                            """<span class="notice-detail">Update the integration to 1.1 or later to use spoken announcements, """ +
+                            """your panel’s area, presence-based Auto sleep, and light sensor history.</span>"""
+                    )
                 }
                 runTest {
                     val harness = harness(*connections.toTypedArray())
