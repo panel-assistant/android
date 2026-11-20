@@ -290,15 +290,19 @@ internal class RestoreExecutor(
             )
         }
         Log.i(TAG, "restore: ${operation.message}")
-        // Remove the note while this restore still holds the lane. A failed retry keeps the
-        // interrupted restore reported, even though the retry itself has a terminal result.
-        val removed = (execution.isSuccess || !alreadyInterrupted) && journal.end()
+        // Policy skips can leave a partial result even after all admitted work completed.
+        val completed = execution.isSuccess && configReceipt.pendingKeys.isEmpty() &&
+            operation.structured.wakeWords?.status != InstallProgress.Outcome.PARTIAL &&
+            operation.structured.state?.status != InstallProgress.Outcome.PARTIAL
+        // Update custody while this restore still holds the lane. Failed or pending work on a
+        // retry keeps the interruption reported alongside the retry's terminal result.
+        val removed = (completed || !alreadyInterrupted) && journal.end()
         InstallProgress.finish(
             progress,
             operation.message,
             operation.structured,
             operation.presentation,
-            clearsInterruptedRestore = removed && execution.isSuccess,
+            clearsInterruptedRestore = removed && completed,
         )
     }
 

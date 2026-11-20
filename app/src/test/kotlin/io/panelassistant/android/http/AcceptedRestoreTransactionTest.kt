@@ -498,31 +498,65 @@ class AcceptedRestoreTransactionTest {
 
     @Test fun anInterruptedRestoreSurvivesAFailedRetryUntilOneCompletes() = runBlocking {
         PaneldServerHttpFixture().use { fixture ->
+            fixture.config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Restore contract panel")
+            fixture.config.setPanelId("interrupted-panel")
             val journal = RestoreJournal { fixture.directory }
             journal.begin()
             journal.configSaved()
             assertTrue(journal.reportInterrupted())
-            suspend fun restore(onReconfigure: () -> Unit) {
+            suspend fun restore(
+                rendererPrepared: Boolean = true,
+                networkAdbAvailable: Boolean = true,
+                values: Map<String, String> = emptyMap(),
+                applySetting: (String, String) -> LiveSettingRequestOutcome = { key, _ ->
+                    check(key != "network_adb") { "Unavailable Network ADB was applied" }
+                    LiveSettingRequestOutcome.APPLIED
+                },
+            ): JSONObject {
                 val executor = restoreExecutor(
-                    fixture, capabilities = { Capabilities(networkAdb = true) },
-                    persist = { true }, onReconfigure = onReconfigure,
+                    fixture, capabilities = { Capabilities(networkAdb = networkAdbAvailable) },
+                    persist = { rendererPrepared }, onReconfigure = {}, applySetting = applySetting,
                 )
-                executor.execute(
-                    RestoreConfigPlan(mapOf("panel_id" to "restored-panel"), emptyList(), emptyList()),
-                    null, null, null, null, emptyList(), false,
-                    emptyList(), null, requireNotNull(InstallProgress.start("Restore")),
-                )
+                val ticket = requireNotNull(InstallProgress.start("Restore"))
+                try {
+                    executor.execute(
+                        RestoreConfigPlan(
+                            mapOf("panel_id" to "restored-panel", "network_adb" to "true") + values,
+                            emptyList(), emptyList(),
+                        ),
+                        null, null, null, null, emptyList(), false,
+                        emptyList(), null, ticket,
+                    )
+                    return JSONObject(InstallProgress.json())
+                } finally {
+                    InstallProgress.finish(ticket, "test cleanup")
+                }
             }
             try {
-                restore { error("renderer failed") }
-                val failure = JSONObject(InstallProgress.json())
-                assertEquals("failed", failure.getJSONObject("result").getString("status"))
+                val failure = restore(rendererPrepared = false, networkAdbAvailable = false)
+                assertEquals(failure.toString(), "failed", failure.getJSONObject("result").getString("status"))
+                assertEquals("interrupted-panel", fixture.config.panelId)
                 assertTrue(failure.optBoolean("restore_interrupted"))
                 assertTrue(journal.reportInterrupted())
-                restore {}
-                val success = JSONObject(InstallProgress.json())
-                assertEquals("succeeded", success.getJSONObject("result").getString("status"))
-                assertFalse(success.optBoolean("restore_interrupted"))
+
+                var requestedNetworkAdb = false
+                val pending = restore(values = mapOf("dashboard_zoom" to "120")) { key, _ ->
+                    if (key == "network_adb") {
+                        requestedNetworkAdb = true
+                        LiveSettingRequestOutcome.DEFERRED
+                    } else LiveSettingRequestOutcome.APPLIED
+                }
+                assertTrue(pending.toString(), requestedNetworkAdb)
+                assertEquals(pending.toString(), "partial", pending.getJSONObject("result").getString("status"))
+                assertEquals(pending.toString(), "Restore partially completed; live settings pending", pending.getString("message"))
+                assertTrue(pending.optBoolean("restore_interrupted"))
+                assertTrue(journal.reportInterrupted())
+
+                val completed = restore(networkAdbAvailable = false, values = mapOf("dashboard_zoom" to "125"))
+                assertEquals("partial", completed.getJSONObject("result").getString("status"))
+                assertEquals("restored-panel", fixture.config.panelId)
+                assertEquals("Restore partially completed; unavailable settings: Network ADB", completed.getString("message"))
+                assertFalse(completed.optBoolean("restore_interrupted"))
                 assertFalse(journal.reportInterrupted())
             } finally {
                 journal.end()
@@ -603,6 +637,7 @@ class AcceptedRestoreTransactionTest {
         calibrations: ProximityCalibrationCustody = io.panelassistant.android.persistence.CatalogProximityCalibrationCustody(fixture.context),
         onDurableStateRestored: () -> Unit = {},
         onWakeWordsChanged: () -> Unit = { error("No wake word payload") },
+        applySetting: (String, String) -> LiveSettingRequestOutcome = { _, _ -> LiveSettingRequestOutcome.APPLIED },
     ): RestoreExecutor {
         val values = ConfigValueProjection(
             config = config,
@@ -640,7 +675,7 @@ class AcceptedRestoreTransactionTest {
                     rendererPreparation = renderer,
                     system = system,
                     values = values,
-                    applySetting = { _, _ -> LiveSettingRequestOutcome.APPLIED },
+                    applySetting = applySetting,
                     onEntityTargetChanged = {},
                     setEntityLearningEnabled = { true },
                     effectiveDashboardIsBuiltin = { false },
