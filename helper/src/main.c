@@ -505,7 +505,7 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
         if (now < 0) return 1;
         if (supervised && executor <= 1 && pending_work == GUARD_WORK_NONE && now >= retirement_after_ms &&
             helper_app_data_absent()) {
-            if (sysexec_reap_pending() || (recovery && adb_recovery_owner_drain())) {
+            if (sysexec_reap_pending() || (recovery && adb_recovery_owner_drain(1))) {
                 if (recovery) adb_recovery_owner_poll(50);
                 continue;
             }
@@ -553,7 +553,7 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
                     char *const replacement_env[] = {
                         (char *)"PATH=/system/bin:/system/xbin", NULL,
                     };
-                    if (sysexec_reap_pending() || (recovery && adb_recovery_owner_drain())) {
+                    if (sysexec_reap_pending() || (recovery && adb_recovery_owner_drain(0))) {
                         (void)guard_maintenance_replacement_parent_abort(nonce);
                         worker_after_ms = now + 1000;
                         continue;

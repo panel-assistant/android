@@ -7,6 +7,11 @@ import io.panelassistant.android.control.liveOwnerDoor
 import io.panelassistant.android.panelassistant.LocalAdbRuntime
 import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
 import io.panelassistant.android.testsupport.PanelRuntimeRig
+import io.panelassistant.android.util.BundledHelperReplacementSettlement
+import io.panelassistant.android.util.GuardDbMaintenanceProtocol
+import io.panelassistant.android.util.HelperReplacementBuild
+import io.panelassistant.android.util.HelperReplacementProbe
+import io.panelassistant.android.util.executeBundledHelperReplacement
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -86,14 +91,25 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
         assertEquals("endLeaseOnRelaxed=$ended BEATs accepted in the next five minutes=${beatsRenewed - renewed} keepOff=${rig.config.adbKeepOff} hardened=${rig.config.hardenedSecurityEnabled} [managed, listening]",
             listOf(false, true), listOf(ManagedNetworkAdb.managed, helper.listening))
     }
-    protected enum class LastChoice { KEEP_OFF, KEEP_OFF_THEN_NETWORK_ON, REFUSED_NETWORK_ON, REFUSED_KEEP_OFF_OFF, REFUSED_OFF_THEN_NETWORK_OFF, QUEUED_ON_WHILE_HELD, RESTORED_ON_STILL_QUEUED }
-    protected enum class Trigger { RENEWALS, GRANTED_SESSION, UNGRANTED_SESSION, SESSION_ENDED, JOURNAL_REPLAY, RESTART_REPLAY, RESTORE_NETWORK_ON, RESTORE_KEEP_OFF_OFF }
+    protected enum class LastChoice {
+        KEEP_OFF, KEEP_OFF_THEN_NETWORK_ON, KEEP_OFF_THEN_NETWORK_ON_THEN_OFF, REFUSED_NETWORK_ON,
+        REFUSED_KEEP_OFF_OFF, REFUSED_OFF_THEN_NETWORK_OFF, QUEUED_ON_WHILE_HELD, RESTORED_ON_STILL_QUEUED,
+    }
+    protected enum class Trigger {
+        RENEWALS, GRANTED_SESSION, UNGRANTED_SESSION, SESSION_ENDED, JOURNAL_REPLAY, RESTART_REPLAY,
+        RESTORE_NETWORK_ON, RESTORE_KEEP_OFF_OFF, HELPER_REPLACEMENT, APP_UPDATE,
+    }
 
     protected suspend fun TestScope.choose(choice: LastChoice, rig: Rig, helper: AdbLeftAsThePanelHasItTest.Helper) {
         assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
         when (choice) {
             LastChoice.KEEP_OFF -> Unit
             LastChoice.KEEP_OFF_THEN_NETWORK_ON -> assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "network_adb", "true"))
+            LastChoice.KEEP_OFF_THEN_NETWORK_ON_THEN_OFF -> {
+                assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "network_adb", "true"))
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
+                assertFalse(helper.listening)
+            }
             LastChoice.REFUSED_NETWORK_ON -> { helper.refuseRecovery = true; setting(rig, "network_adb", "true") }
             LastChoice.REFUSED_KEEP_OFF_OFF -> { helper.refuseRecovery = true; setting(rig, "adb_keep_off", "false") }
             LastChoice.REFUSED_OFF_THEN_NETWORK_OFF -> {
@@ -116,7 +132,9 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
         runCurrent()
     }
 
-    protected suspend fun TestScope.fire(trigger: Trigger, rig: Rig, runtime: LocalAdbRuntime) {
+    protected suspend fun TestScope.fire(
+        trigger: Trigger, rig: Rig, helper: AdbLeftAsThePanelHasItTest.Helper, runtime: LocalAdbRuntime,
+    ) {
         when (trigger) {
             Trigger.RENEWALS -> advanceTimeBy(5 * 60_000L)
             Trigger.GRANTED_SESSION -> { runtime.session("again", true); runCurrent(); advanceTimeBy(35_000) }
@@ -127,6 +145,31 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
             Trigger.RESTART_REPLAY -> { ManagedNetworkAdb.managed = false; ManagedNetworkAdb.recoveryHold = false; replay(rig) }
             Trigger.RESTORE_NETWORK_ON -> unattended(rig, "network_adb", "true")
             Trigger.RESTORE_KEEP_OFF_OFF -> unattended(rig, "adb_keep_off", "false")
+            Trigger.HELPER_REPLACEMENT, Trigger.APP_UPDATE -> {
+                val oldBinary = trigger == Trigger.APP_UPDATE
+                val wasClosed = !helper.listening
+                assertEquals(
+                    BundledHelperReplacementSettlement.INSTALLED,
+                    executeBundledHelperReplacement(
+                        retire = {
+                            helper.replace(reopenUnmanaged = oldBinary)
+                            GuardDbMaintenanceProtocol.AppRetireResult.Requested
+                        },
+                        probe = { HelperReplacementProbe.Settled(HelperReplacementBuild.NEW) },
+                        pause = { error("both build and listener settled") },
+                        polls = 1,
+                        adb = rig.adb,
+                    ),
+                )
+                runtime.session("replaced-helper", true)
+                runCurrent()
+                if (wasClosed && helper.listening) {
+                    assertTrue("an update reopen belongs to this app", rig.adb.isPersisted())
+                    assertEquals("open (Panel Assistant's helper reopened it)", rig.adb.statusText())
+                    assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
+                    assertFalse("the owner can close the update reopen", helper.listening)
+                }
+            }
         }
         runCurrent()
     }
@@ -636,10 +679,10 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
     @Test fun nothingThatRunsWithoutTheOwnerEndsTheLeaseOrChangesAnAdbSetting() {
         val broken = mutableListOf<String>()
         for (choice in LastChoice.entries) for (trigger in Trigger.entries) {
-            panel(firmwareOpen = false) { rig, helper, runtime ->
+            panel(firmwareOpen = false, settlesInstantly = true) { rig, helper, runtime ->
                 choose(choice, rig, helper)
                 val before = listOf(helper.recovers, helper.listening, rig.config.adbKeepOff, rig.config.networkAdbEnabled, rig.adb.isPersisted())
-                fire(trigger, rig, runtime)
+                fire(trigger, rig, helper, runtime)
                 val after = listOf(helper.recovers, helper.listening, rig.config.adbKeepOff, rig.config.networkAdbEnabled, rig.adb.isPersisted())
                 if (before != after) broken += "$choice then $trigger: [recovers, listening, keepOff, networkAdb, switch] $before -> $after"
             }

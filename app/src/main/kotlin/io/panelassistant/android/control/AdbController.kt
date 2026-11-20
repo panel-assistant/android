@@ -88,6 +88,10 @@ class AdbController internal constructor(
     /** Persisted intent reports the listener alone, rather than its own property writes. */
     fun listenerState(): Boolean? = networkAdbListenerActiveState(directListenerRead) { daemon.adbState()?.listener }
 
+    internal fun recordReplacementReopen(ownerChoice: Long) = RemoteDebugSecurityTransitionGate.withLock {
+        if (Config.adbOwnerChoiceEpoch.get() == ownerChoice) adbOpenedByHelper(config, true)
+    }
+
     fun isActive(): Boolean = activeState() == true
 
     /** Every settled sample acquires fresh helper observations; no management cache can prove OFF. */

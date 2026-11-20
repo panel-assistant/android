@@ -4,39 +4,70 @@
 HAPANELD_INCUMBENT_SOURCE may name an untouched historical source checkout to qualify
 an installed incumbent independently of the candidate. The default old role models the
 pre-merge worker-owned listener and occupied-FD3 defect; it has no merged recovery owner.
-The candidate uses its real main. This fixture qualifies Guard replacement, while the
-separate main-socket composition fixture qualifies integrated recovery custody.
+The candidate uses its real main. The ADB choice cases run the incumbent's unmodified
+Guard RETIRE and recovery paths with synthetic init properties and listener inventories.
 """
+import hashlib
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import socket
 import sys
+import tempfile
+import time
 
 def replace_once(text, old, new):
     if text.count(old) != 1:
         raise AssertionError('historical incumbent fixture seam changed: ' + old)
     return text.replace(old, new, 1)
 
-if sys.argv[1] == '--request':
-    root = Path(sys.argv[2])
+def request(root, command):
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
             client.settimeout(3)
             client.connect('\0' + (root/'socket').read_text())
-            client.sendall((sys.argv[3] + '\n').encode())
+            client.sendall((command + '\n').encode())
             reply = b''
             while not reply.endswith(b'\n'):
                 block = client.recv(4096)
                 if not block:
                     break
                 reply += block
-            sys.stdout.buffer.write(reply)
+            return reply.decode().rstrip('\n')
     except (OSError, TimeoutError):
+        return None
+
+
+def wait_build(root, build):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if request(root, 'BUILDID') == 'BUILDID ' + build:
+            return
+        time.sleep(0.02)
+    raise RuntimeError('supervisor did not publish build ' + build)
+
+
+if sys.argv[1] == '--request':
+    reply = request(Path(sys.argv[2]), sys.argv[3])
+    if reply is None:
         sys.exit(1)
+    print(reply)
     sys.exit(0)
 
+ADB_CHOICES = ('closed', 'open', 'armed', 'released')
+if sys.argv[1:] == ['--adb-choices']:
+    runs = [subprocess.Popen([sys.executable, __file__, '--adb-choice', choice]) for choice in ADB_CHOICES]
+    sys.exit(1 if any([run.wait() for run in runs]) else 0)
+
+if sys.argv[1] == '--adb-choice':
+    if sys.argv[2] not in ADB_CHOICES:
+        sys.exit('unknown ADB choice')
+    with tempfile.TemporaryDirectory(prefix='handoff-') as directory:
+        sys.exit(subprocess.call([sys.executable, __file__, directory, sys.argv[2]]))
+
+adb_choice = sys.argv[2] if len(sys.argv) > 2 else None
 root = Path(sys.argv[1]).resolve()
 candidate = Path(os.environ.get('HAPANELD_CANDIDATE_SOURCE', Path(__file__).resolve().parents[2]))
 incumbent = Path(os.environ.get('HAPANELD_INCUMBENT_SOURCE', candidate))
@@ -49,6 +80,26 @@ local.chmod(0o751)
 (root/'boot').write_text('123e4567-e89b-12d3-a456-426614174000')
 socket_name = 'handoff-' + root.name
 (root/'socket').write_text(socket_name)
+if adb_choice:
+    setprop = root/'setprop'
+    setprop.write_text("""#!/bin/sh
+cd "${0%/*}" || exit 1
+printf '%s' "$2" > "$1" || exit 1
+case "$1" in
+    ctl.restart)
+        printf running > init.svc.adbd
+        printf '0: 00000000:15B3 00000000:0000 0A\\n' > tcp
+        ;;
+    ctl.stop)
+        printf stopped > init.svc.adbd
+        : > tcp
+        ;;
+esac
+""")
+    setprop.chmod(0o700)
+    (root/'tcp6').touch()
+    subprocess.run([str(setprop), 'ctl.stop' if adb_choice == 'closed' else 'ctl.restart', 'adbd'], check=True)
+
 for role, source, build in [('old', incumbent, 'b'*64), ('new', candidate, 'a'*64)]:
     helper = root/role
     shutil.copytree(source/'helper/src', helper/'src')
@@ -60,13 +111,15 @@ for role, source, build in [('old', incumbent, 'b'*64), ('new', candidate, 'a'*6
         '"/data/local/hapaneld-helper"': f'"{local}/hapaneld-helper"',
         '"/data/local/.hapaneld-helper.new"': f'"{local}/.hapaneld-helper.new"',
     }
+    if adb_choice:
+        remap['#define ADB_RECOVERY_SOCKET "hapaneld-adb-recovery"'] = f'#define ADB_RECOVERY_SOCKET "{socket_name}-adb"'
     for path in (helper/'src').glob('*.[ch]'):
         text = path.read_text()
         for old, new in remap.items():
             text = text.replace(old, new)
         # The default fixture preserves the occupied-FD3 defect in the old role. Qualification
         # can instead name an untouched released source tree, with no behavioral substitutions.
-        if role == 'old' and 'HAPANELD_INCUMBENT_SOURCE' not in os.environ:
+        if role == 'old' and not adb_choice and 'HAPANELD_INCUMBENT_SOURCE' not in os.environ:
             if path.name == 'guard_replacement.c':
                 text = replace_once(text, '!guard_maintenance_supervisor_authoritative() || !nonce ||\n        guard_maintenance_replacement_export_lease() != 0',
                                     '!guard_maintenance_supervisor_authoritative() || !nonce')
@@ -93,11 +146,25 @@ for role, source, build in [('old', incumbent, 'b'*64), ('new', candidate, 'a'*6
                                     '    if (listener < 0) _exit(1);\n'
                                     '    _exit(run_daemon(argc, argv, replacement_nonce, listener));')
         path.write_text(text)
+    sources = sorted((helper/'src').glob('*.c'))
+    if adb_choice:
+        sources.remove(helper/'src/props.c')
+        sources.append(candidate/'helper/test/props_fixture.c')
     command = ['cc', '-O1', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-format-truncation',
                '-DHAPANELD_BUILD_ID="'+build+'"',
                '-DSOCK_NAME="'+socket_name+'"', '-DAPP_DATA="'+str(root/'app')+'"',
-               '-I'+str(helper/'src'), *map(str, sorted((helper/'src').glob('*.c'))),
+                '-I'+str(helper/'src'), *map(str, sources),
                '-lpthread', '-o', str(root/role/'helper')]
+    if adb_choice:
+        for name, path in {
+            'ADB_RECOVERY_DIRECTORY': root/'recovery',
+            'ADB_RECOVERY_FENCE_PARENT': root,
+            'ADB_RECOVERY_TCP': root/'tcp',
+            'ADB_RECOVERY_TCP6': root/'tcp6',
+            'ADB_RECOVERY_SETPROP': setprop,
+            'PROPS_FIXTURE_DIR': root,
+        }.items():
+            command.insert(1, f'-D{name}="{path}"')
     subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
 shutil.copyfile(root/'old/helper', local/'hapaneld-helper')
 (local/'hapaneld-helper').chmod(0o700)
@@ -109,3 +176,42 @@ process = subprocess.Popen(['bash', '-c', launch, 'handoff', str(local/'hapaneld
                            stderr=subprocess.DEVNULL, start_new_session=True)
 (root/'incumbent.pid').write_text(str(process.pid))
 print('real incumbent started', process.pid, flush=True)
+
+if adb_choice:
+    try:
+        wait_build(root, 'b'*64)
+        status = request(root, 'STATUS')
+        if status != 'READY 1 ' + 'b'*64 + ' 0 0 0':
+            raise RuntimeError(f'incumbent did not acquire recovery custody: {status}')
+        if adb_choice in ('armed', 'released'):
+            nonce = 'c'*64
+            reply = request(root, 'ARM ' + nonce)
+            if reply != 'OK' or (root/'tcp').read_text():
+                raise RuntimeError(f'live ARM did not close the listener: {reply}')
+            if adb_choice == 'released':
+                if request(root, 'RECOVER ' + nonce) != 'OK' or not (root/'tcp').read_text():
+                    raise RuntimeError('live RECOVER did not reopen the listener')
+                # The app's Network ADB OFF uses init to clear the port after give-back.
+                subprocess.run([str(setprop), 'ctl.stop', 'adbd'], check=True)
+        stage = local/'.hapaneld-helper.new'
+        shutil.copy(root/'asset', stage)
+        sha = hashlib.sha256(stage.read_bytes()).hexdigest()
+        reply = request(root, f"GUARDRETIRE APP {'d'*64} {sha} {'a'*64}")
+        if reply != 'OK GUARDRETIRE 1 REQUESTED':
+            raise RuntimeError(f'live replacement refused: {reply}')
+        wait_build(root, 'a'*64)
+        opened = '15B3' in (root/'tcp').read_text()
+        expected_open = adb_choice in ('armed', 'open')
+        if opened != expected_open:
+            print(f'FAIL: replacement must preserve ADB choice for {adb_choice}')
+            sys.exit(1)
+        if adb_choice == 'open' and (root/'network-adb-recovery.fence').exists():
+            print('FAIL: replacement must leave firmware-open ADB without a recovery fence')
+            sys.exit(1)
+        print('PASS: replacement preserves ADB choice for ' + adb_choice)
+    finally:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait()

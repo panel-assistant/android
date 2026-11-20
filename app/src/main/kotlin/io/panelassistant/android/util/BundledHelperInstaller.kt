@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import io.panelassistant.android.BuildConfig
+import io.panelassistant.android.Config
+import io.panelassistant.android.control.AdbController
 import io.panelassistant.android.control.Su
 import java.io.File
 import java.security.MessageDigest
@@ -192,6 +194,7 @@ internal object BundledHelperInstaller {
                         probe = { HelperClient.replacementProbe(stagedBuildId, requireNotNull(incumbentBuildId)) },
                         pause = { Thread.sleep(SETTLEMENT_POLL_MS) },
                         polls = SETTLEMENT_POLLS,
+                        adb = AdbController(context, Config(context)),
                     )
                 },
                 legacy = {
@@ -1493,8 +1496,11 @@ internal fun executeBundledHelperReplacement(
     probe: () -> HelperReplacementProbe,
     pause: () -> Unit,
     polls: Int,
+    adb: AdbController? = null,
 ): BundledHelperReplacementSettlement {
     require(polls > 0)
+    val ownerChoice = Config.adbOwnerChoiceEpoch.get()
+    val adbWasClosed = adb?.listenerState() == false
     when (val result = retire()) {
         GuardDbMaintenanceProtocol.AppRetireResult.Requested,
         GuardDbMaintenanceProtocol.AppRetireResult.Indeterminate -> Unit
@@ -1508,7 +1514,11 @@ internal fun executeBundledHelperReplacement(
     repeat(polls) { attempt ->
         when (val observed = probe()) {
             is HelperReplacementProbe.Settled -> when (observed.build) {
-                HelperReplacementBuild.NEW -> return BundledHelperReplacementSettlement.INSTALLED
+                HelperReplacementBuild.NEW -> {
+                    // An older incumbent can reopen port 5555 in its RETIRE before execing this build.
+                    if (adbWasClosed && adb?.listenerState() == true) adb.recordReplacementReopen(ownerChoice)
+                    return BundledHelperReplacementSettlement.INSTALLED
+                }
                 HelperReplacementBuild.OLD -> {
                     consecutiveOld++
                     if (consecutiveOld == 2) return BundledHelperReplacementSettlement.OLD_SAFE

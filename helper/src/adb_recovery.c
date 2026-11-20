@@ -1490,9 +1490,11 @@ int adb_recovery_owner_worker_lost(void) {
     owner_draining = 0;
     return owner_channel_open();
 }
-int adb_recovery_owner_drain(void) {
+int adb_recovery_owner_drain(int recover_without_lease) {
     owner_draining = 1;
-    if (adb_recovery_owner_recover()) return -1;
+    /* Guard replacement returns a lease still held by the incumbent. The owner may
+     * have closed ADB since an earlier lease was released. */
+    if ((recover_without_lease || atomic_load(&lease->armed)) && adb_recovery_owner_recover()) return -1;
     for (int i = 0; i < MAX_EXECUTORS; i++) {
         int group = atomic_exchange(&lease->groups[i], 0);
         if (group > 1) (void)kill(-group, SIGKILL);
@@ -1535,7 +1537,7 @@ int adb_recovery_main(void) {
         adb_recovery_owner_poll(100);
         if (helper_app_data_absent() && now_ms() >= retirement_after_ms) {
             retirement_after_ms = now_ms() + 1000;
-            if (!adb_recovery_owner_drain() && !retire_files()) return 0;
+            if (!adb_recovery_owner_drain(1) && !retire_files()) return 0;
         }
     }
 }
