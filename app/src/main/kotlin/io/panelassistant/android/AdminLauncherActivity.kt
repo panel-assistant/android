@@ -17,6 +17,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import io.panelassistant.android.bluetooth.PanelBluetoothProxy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -106,10 +107,13 @@ class AdminLauncherActivity : AppCompatActivity() {
         refreshJob?.cancel()
         refreshJob = activityScope.launch {
             // Config can open SQLite namespaces on a cold HOME launch.
-            val language = readActivityStateOffMain { Config(applicationContext).uiLanguage }
+            val (config, language) = readActivityStateOffMain {
+                val config = Config(applicationContext)
+                config to config.uiLanguage
+            }
             if (!isActive) return@launch
             NativeLocale.apply(language)
-            setContentView(buildUi())
+            setContentView(buildUi(config))
         }
     }
 
@@ -119,7 +123,7 @@ class AdminLauncherActivity : AppCompatActivity() {
         super.onPause()
     }
 
-    private fun buildUi(): View {
+    private fun buildUi(config: Config): View {
         val dashboardTarget = dashboardTarget()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -146,7 +150,7 @@ class AdminLauncherActivity : AppCompatActivity() {
         ))
 
         // Admin shortcuts — the things you open a drawer to reach but that aren't ordinary app icons.
-        root.addView(grid(adminTiles(dashboardTarget)))
+        root.addView(grid(adminTiles(dashboardTarget, config)))
 
         root.addView(text(getString(R.string.apps), 14f, subtle, bold = true, padTop = 18, padBottom = 8))
         val apps = installedApps(dashboardTarget)
@@ -177,7 +181,7 @@ class AdminLauncherActivity : AppCompatActivity() {
         val onClick: () -> Unit,
     )
 
-    private fun adminTiles(dashboardTarget: RendererTarget?): List<Tile> = buildList {
+    private fun adminTiles(dashboardTarget: RendererTarget?, config: Config): List<Tile> = buildList {
         when (dashboardTarget) {
             RendererTarget.Builtin -> add(Tile(getString(R.string.dashboard), appIcon(packageName), "HA") {
                 startSafely(builtinDashboardIntent())
@@ -196,6 +200,11 @@ class AdminLauncherActivity : AppCompatActivity() {
                 putExtra(MainActivity.EXTRA_EXPLICIT_ADMIN_ENTRY, true)
             })
         })
+        if (PanelBluetoothProxy.needsPermissionSettings(this@AdminLauncherActivity, config)) {
+            add(Tile(getString(R.string.bluetooth_permissions), appIcon("com.android.settings"), "⚙") {
+                PanelBluetoothProxy.openPermissionSettings(this@AdminLauncherActivity, config)
+            })
+        }
     }
 
     /** Lay tiles out in a column-count grid sized to the panel width (square 480 → 4 cols). */

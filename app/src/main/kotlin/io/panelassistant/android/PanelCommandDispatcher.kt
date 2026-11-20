@@ -110,7 +110,7 @@ internal class PanelCommandDispatcher(
     private val helperSend: (String) -> String? = HelperClient::send,
     private val onAutoSleepConfigChanged: (Boolean) -> Unit = {},
     // The Bluetooth proxy follows its persisted switch; told after each committed change.
-    private val onBluetoothProxyChanged: () -> Unit = {},
+    private val onBluetoothProxyChanged: (offerPermissions: Boolean) -> Unit = {},
     // The named operations the HTTP routes register (protocol section 20.3), served by [manage].
     manageTable: ManageTable = ManageTable(),
     manageFamilies: Map<String, ManageFamily> = ManageFamilies.DEFAULT,
@@ -497,7 +497,8 @@ internal class PanelCommandDispatcher(
 
     override fun handleBluetoothProxy(on: Boolean) {
         check(config.commitBluetoothProxy(on)) { "bluetooth proxy intent could not be persisted" }
-        onBluetoothProxyChanged()
+        // Restores and queued settings use the same handler without a live command origin.
+        onBluetoothProxyChanged(on && currentOrigin.get()?.isPanelAssistant == true)
         core.reconcile("bluetooth_proxy")
     }
 

@@ -246,6 +246,7 @@ internal abstract class PanelRuntimeRig {
         systemAccessibility: io.panelassistant.android.platform.AccessibilityActions =
             io.panelassistant.android.input.PanelAccessibilityService,
         onZigbeeExplicitRetry: () -> Unit = {},
+        onBluetoothProxyChanged: (offerPermissions: Boolean) -> Unit = {},
         /** Retires a queued HTTP value an external command superseded; a test records the keys. */
         onExternalSettingApplied: (String) -> Boolean = { true },
         /** The kiosk controller's lock and its start-up recovery; a test records the calls. */
@@ -457,6 +458,7 @@ internal abstract class PanelRuntimeRig {
             kioskRecover = kioskRecover,
             onAutoSleepConfigChanged = { autoSleepConfigChanges.incrementAndGet() },
             onZigbeeExplicitRetry = onZigbeeExplicitRetry,
+            onBluetoothProxyChanged = onBluetoothProxyChanged,
             onExternalSettingApplied = onExternalSettingApplied,
             helperSend = helperSend ?: io.panelassistant.android.util.HelperClient::send,
             goRecents = navigation::recents,

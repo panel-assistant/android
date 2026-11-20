@@ -98,7 +98,7 @@ internal class PanelBluetoothProxy private constructor(
         radio = radio,
         status = { failed -> PanelBleWire.status(conditions(failed)) },
         switchOn = { config.bluetoothProxy },
-        prepare = { if (!permissionsHeld() && canSu && !grantAttempted) grantPermissions() },
+        prepare = { if (canSu && !grantAttempted && !permissionsHeld(context)) grantPermissions() },
         record = { r -> sender.record(r.device?.address, r.rssi, r.scanRecord?.bytes, r.timestampNanos) },
         discard = { sender.discard() },
         publish = { runCatching { onStatusChanged() } },
@@ -111,32 +111,12 @@ internal class PanelBluetoothProxy private constructor(
 
     fun status(): PanelBleStatus = loop.status()
 
-    /** An owner turned the switch on or off. Only this path can open the Android permission page. */
-    fun refresh() = loop.refresh(offerPermissions = ::openPermissionSettings)
-
-    private fun openPermissionSettings() {
-        // The dashboard lock also prevents Panel Assistant's Android Settings action.
-        if (config.kioskLock || !config.bluetoothProxy) return
-        val page = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
-            .apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-        runCatching { context.startActivity(page) }
-            .onFailure { Log.w(TAG, "could not open Android app permissions", it) }
-    }
+    /** Only a live Panel Assistant opt-in can offer the Android permission page remotely. */
+    fun refresh(offerPermissions: Boolean = false) =
+        loop.refresh(offerPermissions = if (offerPermissions) ({ openPermissionSettings(context, config) }) else null)
 
     private fun adapter(): BluetoothAdapter? =
         (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
-
-    private fun held(permission: String) =
-        context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
-
-    private fun permissionsHeld(): Boolean = scanPermissions().all(::held)
-
-    /** Fine location; background location on 10+ so scans started off-screen get results; scan on 12+. */
-    private fun scanPermissions(): List<String> = buildList {
-        add(Manifest.permission.ACCESS_FINE_LOCATION)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) add(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(Manifest.permission.BLUETOOTH_SCAN)
-    }
 
     private fun locationOn(): Boolean = runCatching {
         val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
@@ -147,7 +127,7 @@ internal class PanelBluetoothProxy private constructor(
     private fun conditions(startFailed: Boolean) = PanelBleConditions(
         switchOn = config.bluetoothProxy,
         granted = sender.granted(),
-        permissionsHeld = permissionsHeld(),
+        permissionsHeld = permissionsHeld(context),
         locationOn = locationOn(),
         sdkInt = Build.VERSION.SDK_INT,
         bluetoothOn = runCatching { adapter()?.isEnabled == true }.getOrDefault(false),
@@ -164,10 +144,10 @@ internal class PanelBluetoothProxy private constructor(
     /** Grant the scan permissions through the existing root route, once per session. */
     private fun grantPermissions() {
         grantAttempted = true
-        scanPermissions().filterNot(::held).forEach { permission ->
+        scanPermissions().filterNot { held(context, it) }.forEach { permission ->
             runCatching { Su.run("pm grant ${context.packageName} $permission") }
         }
-        Log.i(TAG, "location permission ${if (permissionsHeld()) "granted through root" else "still missing"}")
+        Log.i(TAG, "location permission ${if (permissionsHeld(context)) "granted through root" else "still missing"}")
     }
 
     private val receiver = object : BroadcastReceiver() {
@@ -216,6 +196,30 @@ internal class PanelBluetoothProxy private constructor(
 
         /** Android's start limit counts per app, so one guard serves every proxy the process makes. */
         private val startGuard = PanelBleStartGuard()
+
+        private fun held(context: Context, permission: String) =
+            context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+        private fun permissionsHeld(context: Context): Boolean = scanPermissions().all { held(context, it) }
+
+        /** Fine location, background location on 10+ for off-screen scans, and Bluetooth scan on 12+. */
+        private fun scanPermissions(): List<String> = buildList {
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) add(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(Manifest.permission.BLUETOOTH_SCAN)
+        }
+
+        fun needsPermissionSettings(context: Context, config: Config): Boolean =
+            config.bluetoothProxy && !config.kioskLock &&
+                context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE) && !permissionsHeld(context)
+
+        fun openPermissionSettings(context: Context, config: Config) {
+            if (!needsPermissionSettings(context, config)) return
+            val page = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                .apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            runCatching { context.startActivity(page) }
+                .onFailure { Log.w(TAG, "could not open Android app permissions", it) }
+        }
 
         /** The proxy for a panel with BLE hardware, else null: no channel, no hello offer. */
         fun create(context: Context, config: Config, canSu: Boolean): PanelBluetoothProxy? {

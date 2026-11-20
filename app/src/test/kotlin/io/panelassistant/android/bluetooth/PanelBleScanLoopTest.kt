@@ -19,6 +19,7 @@ class PanelBleScanLoopTest {
         val started = mutableListOf<PanelBleScan>()
         val recorded = mutableListOf<String>()
         var permissionsHeld = true
+        var bluetoothOn = true
         var startError: String? = null
         var closedOnWorker = false
         var discards = 0
@@ -43,6 +44,7 @@ class PanelBleScanLoopTest {
                     !switchOn -> PanelBleStatus.OFF
                     !permissionsHeld -> PanelBleStatus.PERMISSION_NEEDED
                     !granted -> PanelBleStatus.NOT_GRANTED
+                    !bluetoothOn -> PanelBleStatus.BLUETOOTH_OFF
                     failed -> PanelBleStatus.FAILED
                     else -> PanelBleStatus.SCANNING
                 }
@@ -182,6 +184,26 @@ class PanelBleScanLoopTest {
         rig.loop.grantChanged(true); rig.drain()
         assertEquals(2, rig.started.size)
         assertEquals(1, rig.running.size)
+    }
+
+    @Test fun `a radio state change cancels the scan without a failure callback`() {
+        val rig = Rig()
+        rig.loop.refresh(); rig.drain()
+        val previous = rig.scanning()
+
+        rig.bluetoothOn = false
+        rig.loop.retry(); rig.drain()
+        assertEquals(PanelBleStatus.BLUETOOTH_OFF, rig.loop.status())
+        assertTrue(rig.running.isEmpty())
+        rig.loop.result(previous, "queued by Android before the radio stopped")
+        rig.drain()
+        assertTrue(rig.recorded.isEmpty())
+
+        rig.bluetoothOn = true
+        assertEquals(PanelBleStatus.OFF, rig.loop.status())
+        rig.loop.retry(); rig.drain()
+        assertEquals(PanelBleStatus.SCANNING, rig.loop.status())
+        assertEquals(2, rig.started.size)
     }
 
     @Test fun `the start-rate guard defers a fifth start within 30 seconds`() {

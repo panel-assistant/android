@@ -1024,7 +1024,7 @@ class PaneldService internal constructor(
             acceptCommittedAutoSleepSetting(liveSettingAuthority) { displayPower.refreshAutoSleepPresence() }
         },
         manageTable = manageTable,
-        onBluetoothProxyChanged = { bluetoothProxy?.refresh() },
+        onBluetoothProxyChanged = { offerPermissions -> bluetoothProxy?.refresh(offerPermissions) },
     )
 
     private fun buildMdns(identity: NetworkRuntimeIdentity): MdnsAdvertiser = MdnsAdvertiser(

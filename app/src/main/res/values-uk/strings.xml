@@ -16,6 +16,7 @@
     <string name="dashboard_activity_label">Інформаційна панель Home Assistant</string>
     <string name="admin_launcher_activity_label">Запускач панелі</string>
     <string name="settings">Налаштування</string>
+    <string name="bluetooth_permissions">Дозволи Bluetooth</string>
     <string name="back_to_dashboard">Назад до інформаційної панелі</string>
     <string name="security_mode">Режим безпеки</string>
     <string name="security_mode_hardened_summary">Увімкнено режим «Hardened». Запити з мережі, що мають значні наслідки, потребують схвалення на цій панелі. Очікують: %1$d.</string>
