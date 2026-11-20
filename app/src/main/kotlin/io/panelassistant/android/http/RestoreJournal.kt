@@ -20,7 +20,8 @@ internal class RestoreJournal(private val directory: () -> File) {
 
     /** Keep the earlier interruption's stage until a new restore reaches a durable configuration. */
     fun begin(): Boolean {
-        val alreadyInterrupted = file().isFile
+        val alreadyInterrupted = InstallProgress.hasInterruptedRestore() ||
+            runCatching { file().isFile }.getOrDefault(false)
         if (!alreadyInterrupted) write(STAGE_STARTED)
         return alreadyInterrupted
     }
