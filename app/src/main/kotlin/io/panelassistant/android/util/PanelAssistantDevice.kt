@@ -83,7 +83,7 @@ object PanelAssistantDevice {
      * are the hardware addresses another integration's device for this panel also carries, so Home
      * Assistant can list it as a linked device; none is sent when the panel cannot read one.
      */
-    fun hardwareJson(
+    internal fun hardwareJson(
         firmware: String?,
         androidRelease: String?,
         hardwareSerial: String?,
@@ -91,15 +91,13 @@ object PanelAssistantDevice {
         networkMacs: List<String> = emptyList(),
         buildFingerprint: String? = null,
         vendorSoftware: VendorSoftwareState? = null,
-        includeVendorPackages: Boolean = false,
-        vendorHomePackages: Collection<String> = emptyList(),
+        metadata: PublicVendorMetadata? = PublicVendorMetadata.from(vendorSoftware),
     ): String {
-        val metadata = if (includeVendorPackages) null else PublicVendorMetadata.from(vendorSoftware, vendorHomePackages)
         fun hardwareField(value: String?): String? = field(if (metadata == null) value else metadata.text(value))
         val entries = buildList {
             hardwareField(firmware)?.let { add("\"firmware\":${JSONObject.quote(it)}") }
             hardwareField(buildFingerprint)?.let { add("\"build_fingerprint\":${JSONObject.quote(it)}") }
-            // What the vendor software is now and its last change, so a regression after a vendor update
+            // The last recorded vendor software and its last change, so a regression after a vendor update
             // can be traced to it. Released integrations keep only the fields they list here.
             vendorSoftware?.let { state ->
                 val latest = state.transitions.lastOrNull()

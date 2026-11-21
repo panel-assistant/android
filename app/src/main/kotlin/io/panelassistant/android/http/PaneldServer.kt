@@ -22,6 +22,7 @@ import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.i18n.Strings as AppStrings
 import io.panelassistant.android.camera.AbsentCameraSurface
 import io.panelassistant.android.camera.CameraSurface
+import io.panelassistant.android.platform.AndroidVendorSoftwareStore
 import io.panelassistant.android.platform.PanelPermissionRepair
 import io.panelassistant.android.util.GuardDbProcessAdmission
 import io.panelassistant.android.control.CdpRelay
@@ -736,6 +737,7 @@ class PaneldServer internal constructor(
             }) else null,
             english = catalogueLoader.strings(AppLocale.ENGLISH),
             includeVendorPackages = includeVendorPackages,
+            vendorSoftware = AndroidVendorSoftwareStore.readState(appContext),
             profileId = { profile.id },
             webView = webViewUpdate::observe,
             screenLockSecure = system::screenLockSecure,

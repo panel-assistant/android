@@ -227,7 +227,6 @@ class VendorSoftwareMonitorTest {
         assertEquals(1, android.store.saves)
         assertEquals(0, android.checkRuns)
         assertEquals(logs, android.logs)
-        assertEquals(first, VendorSoftwareMonitor.latest())
     }
 
     private class AndroidQueries(hasOwner: Boolean) {
@@ -291,7 +290,7 @@ class VendorSoftwareMonitorTest {
         assertEquals(0, h.checkRuns)
     }
 
-    @Test fun anUnsavedTransitionIsNotLoggedCheckedOrPublishedAndTheNextObserveRecordsIt() {
+    @Test fun anUnsavedTransitionIsNotLoggedOrCheckedAndTheNextObserveRecordsIt() {
         val store = MemoryStore()
         val h = Harness(store, x2i284)
         val first = h.monitor.observe()!!
@@ -300,8 +299,7 @@ class VendorSoftwareMonitorTest {
         assertNull(h.monitor.observe())
         assertEquals(0, h.checkRuns)
         assertTrue(h.logs.none { it.startsWith("vendor software changed") })
-        assertEquals(first, VendorSoftwareMonitor.latest())
-        assertEquals(x2i284, VendorSoftwareLedger.decode(store.raw)!!.baseline)
+        assertEquals(first, VendorSoftwareLedger.decode(store.raw))
         // Retried: exactly one transition, then its checks.
         val state = h.monitor.observe()!!
         assertEquals(1, state.transitions.size)

@@ -38,11 +38,11 @@ data class VendorIdentity(val fingerprint: String, val app: VendorApp?) {
 }
 
 /** The public projection can use all retained identities without changing what is stored or authenticated. */
-internal class PublicVendorMetadata(packageNames: Collection<String>) {
-    private val packages = packageNames.filter(String::isNotEmpty).toSet()
+internal class PublicVendorMetadata(packageNames: Collection<String>?) {
+    private val packages = packageNames?.filter(String::isNotEmpty)?.toSet()
 
     fun text(value: String?): String? = value?.takeIf { text ->
-        text.isNotBlank() && text.none { it.isISOControl() || it == '\u2028' || it == '\u2029' } &&
+        packages != null && text.isNotBlank() && text.none { it.isISOControl() || it == '\u2028' || it == '\u2029' } &&
             packages.none { text.contains(it, ignoreCase = true) }
     }
 
@@ -56,6 +56,10 @@ internal class PublicVendorMetadata(packageNames: Collection<String>) {
         results.filterKeys { text(it) != null }.mapValues { text(it.value) ?: "?" }
 
     companion object {
+        /** Without a readable baseline, an owner outside the profile's vendor packages is unknown. */
+        fun forReport(state: VendorSoftwareState?, additionalPackages: Collection<String>): PublicVendorMetadata =
+            if (state == null) PublicVendorMetadata(null) else from(state, additionalPackages)
+
         fun from(state: VendorSoftwareState?, additionalPackages: Collection<String> = emptyList()): PublicVendorMetadata =
             PublicVendorMetadata(buildList {
                 addAll(additionalPackages)
@@ -194,7 +198,7 @@ object VendorSoftwareLedger {
 
     private fun parseIdentity(o: JSONObject): VendorIdentity = VendorIdentity(
         o.getString("fingerprint"),
-        o.optJSONObject("vendor")?.let { v ->
+        (if (o.isNull("vendor")) null else o.getJSONObject("vendor"))?.let { v ->
             VendorApp(
                 v.getString("package"),
                 v.getString("role"),

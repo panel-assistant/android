@@ -32,6 +32,11 @@ internal class AndroidVendorSoftwareStore(private val preferences: SharedPrefere
     companion object {
         const val NAMESPACE = "vendor-software"
         private const val KEY = "record_v1"
+
+        /** Reads the last durable record without waiting for a new Android identity observation. */
+        fun readState(context: Context): VendorSoftwareState? = runCatching {
+            VendorSoftwareLedger.decode(AndroidVendorSoftwareStore(context).load())
+        }.getOrNull()
     }
 }
 
@@ -91,7 +96,6 @@ class VendorSoftwareMonitor(
                 log("vendor change checks not saved, will run again: $line")
             }
         }
-        current(state)
         state
     }
 
@@ -103,16 +107,6 @@ class VendorSoftwareMonitor(
 
     companion object {
         private const val TAG = "VendorSoftware"
-
-        @Volatile
-        private var latest: VendorSoftwareState? = null
-
-        /** The last observed state in this process, for status and diagnostics; null before the first. */
-        fun latest(): VendorSoftwareState? = latest
-
-        private fun current(state: VendorSoftwareState) {
-            latest = state
-        }
 
         /**
          * Reads the identity with ordinary app permissions: the fingerprint, then the vendor app chosen by

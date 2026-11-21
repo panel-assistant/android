@@ -6,7 +6,6 @@ import io.panelassistant.android.platform.VendorApp
 import io.panelassistant.android.platform.VendorIdentity
 import io.panelassistant.android.platform.VendorSoftwareLedger
 import io.panelassistant.android.platform.VendorSoftwareMonitor
-import io.panelassistant.android.platform.VendorSoftwareStore
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
@@ -32,27 +31,16 @@ class VendorSoftwareStatusHttpTest {
         val previous = VendorIdentity("vendor/product:11/build1", VendorApp(previousPackage, "vendor_home", previousVersion, 20, null))
         val current = VendorIdentity("vendor/product:11/build2", VendorApp(currentPackage, "device_owner", currentVersion, 21, 100L))
         var observed = retired
-        var record: String? = null
-        val monitor = VendorSoftwareMonitor(
-            object : VendorSoftwareStore {
-                override fun load() = record
-                override fun save(encoded: String): Boolean {
-                    record = encoded
-                    return true
-                }
-            },
-            read = { observed },
-            checks = { mapOf("home" to "ok", "profile" to if (observed == previous) "normal-profile" else profile.id) },
-            now = { 500L },
-            log = {},
-        )
-        val originalObservation = VendorSoftwareMonitor.latest()
-        val latestField = VendorSoftwareMonitor::class.java.getDeclaredField("latest").apply { isAccessible = true }
-        try {
-            PaneldServerHttpFixture(statusProfile = profile).use { fixture ->
-                fixture.useManagementStatus { error("Passive status must not refresh storage") }
-                PaneldServer::class.java.getDeclaredField("configLiveValues").apply { isAccessible = true }
-                    .set(fixture.server, { emptyMap<String, String>() })
+        PaneldServerHttpFixture(statusProfile = profile).use { fixture ->
+            fixture.configureVendorStatus(profile)
+            VendorReportStore(fixture).use { vendorStore ->
+                val monitor = VendorSoftwareMonitor(
+                    store = vendorStore.store,
+                    read = { observed },
+                    checks = { mapOf("home" to "ok", "profile" to if (observed == previous) "normal-profile" else profile.id) },
+                    now = { 500L },
+                    log = {},
+                )
                 testApplication {
                     application { fixture.mount(this) }
                     checkNotNull(monitor.observe())
@@ -68,7 +56,7 @@ class VendorSoftwareStatusHttpTest {
 
                     observed = current
                     checkNotNull(monitor.observe())
-                    val savedRecord = checkNotNull(record)
+                    val savedRecord = checkNotNull(vendorStore.store.load())
                     val savedState = checkNotNull(VendorSoftwareLedger.decode(savedRecord))
                     assertEquals(current, savedState.baseline)
                     assertEquals(retired, savedState.transitions.first().from)
@@ -123,11 +111,9 @@ class VendorSoftwareStatusHttpTest {
                         assertEquals(currentVersion, privateTo.getString("version_name"))
                         assertEquals(currentPackage, privateChange.getJSONObject("checks").getString("profile"))
                     }
-                    assertEquals(savedRecord, record)
+                    assertEquals(savedRecord, vendorStore.store.load())
                 }
             }
-        } finally {
-            latestField.set(null, originalObservation)
         }
     }
 }

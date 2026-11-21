@@ -96,6 +96,25 @@ class ServicePackageReceiverTest {
         assertEquals(rig.updated, rig.saved.baseline)
     }
 
+    @Test fun recoversAfterTheVendorStoreTemporarilyCannotBeRead() = observeVendor { rig ->
+        rig.storeReadFailures = 1
+        deliver(Intent.ACTION_PACKAGE_REPLACED, replacing = true)
+        runCurrent()
+
+        assertEquals(1, rig.storeReads)
+        assertEquals(rig.before, rig.saved.baseline)
+        assertTrue(rig.saved.transitions.isEmpty())
+
+        advanceUntilIdle()
+
+        assertEquals(2, rig.storeReads)
+        val transition = rig.saved.transitions.single()
+        assertEquals(rig.before, transition.from)
+        assertEquals(rig.updated, transition.to)
+        assertEquals(rig.updated, rig.saved.baseline)
+        assertEquals(mapOf("home" to "ok"), transition.checks)
+    }
+
     @Test fun teardownPreventsTheDelayedRead() = observeVendor { rig ->
         rig.failReads = true
         deliver(Intent.ACTION_PACKAGE_REPLACED, replacing = true)
@@ -129,11 +148,21 @@ class ServicePackageReceiverTest {
         )
         val saved get() = checkNotNull(VendorSoftwareLedger.decode(encoded))
         var failReads = false
+        var storeReadFailures = 0
+        var storeReads = 0
+            private set
         var reads = 0
             private set
         val monitor = VendorSoftwareMonitor(
             store = object : VendorSoftwareStore {
-                override fun load() = encoded
+                override fun load(): String {
+                    storeReads++
+                    if (storeReadFailures > 0) {
+                        storeReadFailures--
+                        error("vendor store temporarily unavailable")
+                    }
+                    return encoded
+                }
                 override fun save(encoded: String): Boolean {
                     this@VendorObservation.encoded = encoded
                     return true

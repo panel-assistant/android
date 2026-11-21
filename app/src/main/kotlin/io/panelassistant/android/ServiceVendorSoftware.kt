@@ -43,10 +43,10 @@ internal class ServiceVendorSoftware(
     private val worker = scope.launch(start = CoroutineStart.LAZY) {
         for (request in requests) {
             if (teardownBoundary.isStopping) break
-            val incomplete = runCatching { monitor.observe() == null }.getOrDefault(false)
+            val incomplete = runCatching { monitor.observe() == null }.getOrDefault(true)
             if (incomplete) {
-                // The final replacement broadcast may arrive while a package query is still failing.
-                // One delayed read also serves requests received before it begins.
+                // The package source or the state store may be temporarily unavailable. One delayed
+                // read also serves replacement broadcasts received before it begins.
                 delay(RETRY_DELAY_MS)
                 requests.tryReceive()
                 if (teardownBoundary.isStopping) break

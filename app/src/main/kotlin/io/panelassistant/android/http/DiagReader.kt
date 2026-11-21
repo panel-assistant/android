@@ -19,8 +19,8 @@ import io.panelassistant.android.hardware.NativeLed
 import io.panelassistant.android.input.ButtonCaptureHealth
 import io.panelassistant.android.input.EvdevButtonClient
 import io.panelassistant.android.metrics.PanelMetrics
+import io.panelassistant.android.platform.AndroidVendorSoftwareStore
 import io.panelassistant.android.platform.PublicVendorMetadata
-import io.panelassistant.android.platform.VendorSoftwareMonitor
 import io.panelassistant.android.platform.VendorSoftwareState
 import io.panelassistant.android.storage.StorageHealthSnapshot
 import io.panelassistant.android.util.CompanionInstaller
@@ -310,8 +310,9 @@ object DiagReader {
         voice: String? = null,
     ): String {
         val deadline = MonotonicDeadline(DUMP_TIMEOUT_MS)
-        val vendorSoftware = VendorSoftwareMonitor.latest()
-        val vendorMetadata = PublicVendorMetadata.from(vendorSoftware, profile.vendorHomePackages)
+        val vendorSoftware = AndroidVendorSoftwareStore.readState(ctx)
+        val vendorMetadata = PublicVendorMetadata.forReport(vendorSoftware, profile.vendorHomePackages)
+        val knownVendorMetadata = if (vendorSoftware == null) PublicVendorMetadata(profile.vendorHomePackages) else vendorMetadata
         val routes = privilege
         val su = routes.directSuReady
         val daemon = routes.helperRootReady
@@ -325,7 +326,10 @@ object DiagReader {
         if (facts.isNotEmpty()) {
             appendLine()
             appendLine("[panel]")
-            for ((k, v) in publicPanelFacts(facts, wifiStabilityChronic)) appendLine("$k=${vendorMetadata.text(v) ?: "?"}")
+            for ((k, v) in publicPanelFacts(facts, wifiStabilityChronic)) {
+                val metadata = if (k in VENDOR_PANEL_FACTS) vendorMetadata else knownVendorMetadata
+                appendLine("$k=${metadata.text(v) ?: "?"}")
+            }
         }
         appendLine()
         appendLine("[build] fingerprint=${vendorMetadata.text(Build.FINGERPRINT) ?: "?"}")
@@ -446,7 +450,7 @@ object DiagReader {
     private fun vendorAppLine(version: String, metadata: PublicVendorMetadata): String =
         "[vendor-app] version=${metadata.text(version) ?: "?"}"
 
-    /** The vendor software baseline and its recorded changes, newest last; see VendorSoftwareMonitor. */
+    /** The vendor software baseline and its recorded changes, newest last. */
     internal fun vendorSoftwareLines(
         state: VendorSoftwareState,
         metadata: PublicVendorMetadata = PublicVendorMetadata.from(state),
@@ -507,6 +511,9 @@ object DiagReader {
         "LED", "Nav actions (a11y)", "Navbar", "Zigbee", "Relays", "Network ADB", "USB debugging", "Audio playback",
         "App database", "Product version", "Local-state sync", WIFI_STABILITY_FACT,
     )
+
+    /** Facts that include vendor-controlled build properties or package metadata. */
+    private val VENDOR_PANEL_FACTS = setOf("Android", "Firmware", "Device", "CPU", "System WebView", "HA Companion", "Product version")
 
     /**
      * The public-safe subset of [facts] for the pasted report.
