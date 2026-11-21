@@ -924,6 +924,8 @@ static int pm_storage_exception(const char *output) {
     // Older Java pm prints the session-creation exception as a single Error line. The
     // package shell command prints the same exception first, followed by its stack trace.
     if (starts_with(output, "Error: ")) output += strlen("Error: ");
+    else if (starts_with(output, "\nException occurred while executing 'install':\n"))
+        output += strlen("\nException occurred while executing 'install':\n");
     else if (starts_with(output, "\nException occurred while executing:\n"))
         output += strlen("\nException occurred while executing:\n");
     else return 0;
@@ -943,17 +945,39 @@ static int pm_storage_exception(const char *output) {
         (len >= strlen(automatic) && starts_with(output, automatic));
 }
 
+static int pm_write_no_space(const char *message, const char *end) {
+    // StorageManagerService reports both byte counts in the session write IOException.
+    const char *prefix = "Failed to allocate ";
+    const char *separator = " because only ";
+    const char *suffix = " allocatable";
+    if (!starts_with(message, prefix)) return 0;
+    message += strlen(prefix);
+    size_t digits = strspn(message, "0123456789");
+    if (!digits || !starts_with(message + digits, separator)) return 0;
+    message += digits + strlen(separator);
+    digits = strspn(message, "0123456789");
+    return digits && starts_with(message + digits, suffix) && message + digits + strlen(suffix) == end;
+}
+
 static const char *pm_install_failure(const char *output, size_t used) {
-    // Exact capture prevents an embedded NUL or a truncated prefix from becoming a reason.
-    if (memchr(output, '\0', used)) return "FAIL PM_FAILED\n";
+    // Only a PackageManager result or a known pre-commit failure can resolve this request.
+    // An empty capture (including overflow) or a wrapper/Binder error leaves it uncertain.
+    if (!used || memchr(output, '\0', used)) return NULL;
     if (pm_storage_exception(output)) return "FAIL NO_SPACE\n";
 
-    const char *prefix = "Failure [";
     if (used > 0 && output[used - 1] == '\n') used--;
     if (used > 0 && output[used - 1] == '\r') used--;
-    if (used <= strlen(prefix) || output[used - 1] != ']' ||
-        !starts_with(output, prefix) || memchr(output, '\n', used) || memchr(output, '\r', used))
-        return "FAIL PM_FAILED\n";
+    if (memchr(output, '\n', used) || memchr(output, '\r', used)) return NULL;
+
+    const char *write_prefix = "Error: failed to write; ";
+    if (used > strlen(write_prefix) && starts_with(output, write_prefix)) {
+        return pm_write_no_space(output + strlen(write_prefix), output + used)
+            ? "FAIL NO_SPACE\n" : "FAIL PM_FAILED\n";
+    }
+
+    const char *prefix = "Failure [";
+    if (used <= strlen(prefix) + 1 || output[used - 1] != ']' || !starts_with(output, prefix))
+        return NULL;
     const char *code = output + strlen(prefix);
     static const struct { const char *code; const char *reply; } reasons[] = {
         { "INSTALL_FAILED_INSUFFICIENT_STORAGE", "FAIL NO_SPACE\n" },
