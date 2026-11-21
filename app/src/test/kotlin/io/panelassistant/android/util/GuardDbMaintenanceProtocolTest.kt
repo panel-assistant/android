@@ -246,20 +246,29 @@ class GuardDbMaintenanceProtocolTest {
         )
     }
 
-    @Test fun `APP retire request and receipt are exact and malformed replies remain indeterminate`() {
+    @Test fun `APP_PRESERVE retire request and receipt are exact and malformed replies remain indeterminate`() {
         val nonce = "1".repeat(64)
         val sha = "2".repeat(64)
         val build = "3".repeat(64)
+        val permit = "4".repeat(64)
+        val ticket = GuardDbMaintenanceProtocol.AppRetireTicket(nonce, permit)
         assertEquals(
-            "GUARDRETIRE APP $nonce $sha $build",
-            GuardDbMaintenanceProtocol.retireApp(nonce, sha, build),
+            "GUARDRETIRE APP_PRESERVE $nonce $sha $build $permit",
+            GuardDbMaintenanceProtocol.retireAppPreservingAdb(ticket, sha, build),
         )
         assertEquals(
             GuardDbMaintenanceProtocol.AppRetireResult.Requested,
             GuardDbMaintenanceProtocol.parseAppRetireReply("OK GUARDRETIRE 1 REQUESTED"),
         )
-        listOf("ARGS" to "retire", "ARMED" to "replacement", "HOLD" to "replacement").forEach {
-                (code, token) ->
+        listOf(
+            "ARGS" to "retire",
+            "ARMED" to "replacement",
+            "BUSY" to "replacement",
+            "STALE" to "replacement",
+            "HOLD" to "replacement",
+            "HOLD" to "startup",
+            "HOLD" to "topology",
+        ).forEach { (code, token) ->
             assertEquals(
                 GuardDbMaintenanceProtocol.AppRetireResult.Rejected(code, token),
                 GuardDbMaintenanceProtocol.parseAppRetireReply("ERR $code $token"),
@@ -268,6 +277,7 @@ class GuardDbMaintenanceProtocolTest {
         listOf(
             null,
             "ERR INDETERMINATE replacement",
+            "ERR BUSY future",
             " OK GUARDRETIRE 1 REQUESTED",
             "OK GUARDRETIRE 1 REQUESTED ",
             "OK GUARDRETIRE 01 REQUESTED",
@@ -284,8 +294,8 @@ class GuardDbMaintenanceProtocolTest {
     }
 
     @Test(expected = IllegalArgumentException::class)
-    fun `APP retire rejects noncanonical nonce`() {
-        GuardDbMaintenanceProtocol.retireApp("A".repeat(64), "2".repeat(64), "3".repeat(64))
+    fun `APP_PRESERVE retire rejects noncanonical nonce`() {
+        GuardDbMaintenanceProtocol.AppRetireTicket("A".repeat(64), "2".repeat(64))
     }
 
     @Test fun `TERMINAL retire binds collected evidence and only exact reply settles`() {
@@ -337,15 +347,39 @@ class GuardDbMaintenanceProtocolTest {
         }
     }
 
-    @Test fun `APP retire client submits exact request once and preserves transport epistemics`() {
+    @Test fun `app retirement capability requires an exact authenticated reply`() {
+        val transport = FakeTransport()
+        val client = GuardDbMaintenanceClient(transport)
+        listOf(
+            "OK GUARDRETIRE 3 APP_PRESERVE" to GuardDbMaintenanceProtocol.AppRetireCapability.SAFE,
+            "OK GUARDRETIRE 2 APP_PRESERVE" to GuardDbMaintenanceProtocol.AppRetireCapability.LEGACY,
+            "OK GUARDRETIRE 1 APP_SAFE" to GuardDbMaintenanceProtocol.AppRetireCapability.LEGACY,
+            "ERR ARGS retire" to GuardDbMaintenanceProtocol.AppRetireCapability.LEGACY,
+            "ERR HOLD replacement" to GuardDbMaintenanceProtocol.AppRetireCapability.UNKNOWN,
+            "OK GUARDRETIRE 3 APP_PRESERVE " to GuardDbMaintenanceProtocol.AppRetireCapability.UNKNOWN,
+            null to GuardDbMaintenanceProtocol.AppRetireCapability.UNKNOWN,
+        ).forEach { (reply, expected) ->
+            transport.short = reply
+            transport.shortCommands.clear()
+            assertEquals(expected, client.appRetireCapability())
+            assertEquals(listOf("GUARDRETIRE APP_CAPS"), transport.shortCommands)
+            assertTrue(transport.longCommands.isEmpty())
+        }
+    }
+
+    @Test fun `APP_PRESERVE retire client submits once including when an older helper rejects it`() {
         val nonce = "1".repeat(64)
         val sha = "2".repeat(64)
         val build = "3".repeat(64)
+        val permit = "4".repeat(64)
+        val ticket = GuardDbMaintenanceProtocol.AppRetireTicket(nonce, permit)
         val transport = FakeTransport()
         val client = GuardDbMaintenanceClient(transport)
         listOf(
             DaemonLongResult.Reply("OK GUARDRETIRE 1 REQUESTED") to
                 GuardDbMaintenanceProtocol.AppRetireResult.Requested,
+            DaemonLongResult.Reply("ERR ARGS retire") to
+                GuardDbMaintenanceProtocol.AppRetireResult.Rejected("ARGS", "retire"),
             DaemonLongResult.Reply("ERR HOLD replacement") to
                 GuardDbMaintenanceProtocol.AppRetireResult.Rejected("HOLD", "replacement"),
             DaemonLongResult.NotSubmitted to GuardDbMaintenanceProtocol.AppRetireResult.NotSubmitted,
@@ -353,8 +387,8 @@ class GuardDbMaintenanceProtocolTest {
         ).forEach { (wire, expected) ->
             transport.long = wire
             transport.longCommands.clear()
-            assertEquals(expected, client.retireApp(nonce, sha, build))
-            assertEquals(listOf("GUARDRETIRE APP $nonce $sha $build"), transport.longCommands)
+            assertEquals(expected, client.retireAppPreservingAdb(ticket, sha, build))
+            assertEquals(listOf("GUARDRETIRE APP_PRESERVE $nonce $sha $build $permit"), transport.longCommands)
         }
     }
 

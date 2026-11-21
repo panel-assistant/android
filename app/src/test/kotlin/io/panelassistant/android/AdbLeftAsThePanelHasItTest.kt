@@ -132,6 +132,12 @@ internal class AdbLeftAsThePanelHasItTest : PanelRuntimeRig() {
         fun holdLeftByEarlierVersion() { managed = true; listening = false; nonce = "earlier-version" }
         /** The helper's own five-minute lapse: it reopens ADB and holds nothing. */
         fun lapse() { managed = false; hold = false; listening = true }
+        fun replace(reopenUnmanaged: Boolean) {
+            if (managed || reopenUnmanaged) listening = true
+            managed = false
+            hold = false
+            nonce = ""
+        }
         override fun state() = LocalAdbState(managed, hold)
         override fun arm(nonce: String): Boolean { arms++; return armNow(nonce) }
         override fun arm(nonce: String, submit: (() -> Unit) -> Boolean): Boolean =

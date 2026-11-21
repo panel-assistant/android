@@ -600,13 +600,16 @@ class PaneldService internal constructor(
         if (teardownBoundary.isStopping) return
         when (BundledHelperInstaller.ensureCurrent(this@PaneldService)) {
             BundledHelperInstaller.Result.INSTALLED -> Log.i(TAG, "migrated bundled root helper for this release")
-            BundledHelperInstaller.Result.FAILED -> Log.w(
+            BundledHelperInstaller.Result.FAILED,
+            BundledHelperInstaller.Result.REPLACEMENT_CAPABILITY_UNKNOWN -> Log.w(
                 TAG,
                 "root helper migration failed (${BundledHelperInstaller.lastReason ?: "no reason recorded"}); " +
                     "versioned helper features remain unavailable",
             )
             BundledHelperInstaller.Result.BLOCKED_ACTIVE ->
                 Log.i(TAG, "retaining current root helper while Guard DB maintenance owns recovery")
+            BundledHelperInstaller.Result.DEFERRED_LEGACY ->
+                Log.w(TAG, "retaining current root helper (${BundledHelperInstaller.lastReason})")
             BundledHelperInstaller.Result.REPROVISION_REQUIRED ->
                 Log.w(TAG, "root helper reprovision required: ${BundledHelperInstaller.lastReason ?: "no reason recorded"}")
             BundledHelperInstaller.Result.ALREADY_CURRENT,
@@ -739,6 +742,7 @@ class PaneldService internal constructor(
         haLinks = ServiceHaLinks(
             this, scope, config, teardownBoundary, panelAssistantReporter, panelAssistantCommands,
             voiceAudio.panelAssistantVoice, voiceAudio.voiceStream, { runtime }, { server },
+            retryPendingAdbReplacement = { controls.adb.retryPendingReplacement() },
             panelAssistantLogs = io.panelassistant.android.panelassistant.PanelAssistantLogs(config, logCaptureApp, logCaptureSystem, java.io.File(noBackupFilesDir, "panel-log-spool")),
             panelAssistantBluetooth = bluetoothProxy?.sender,
             // Previously accepted server authority must recover after an ordinary-build rollback.
@@ -1348,6 +1352,7 @@ class PaneldService internal constructor(
         val cpuGovernorsAvailable: Boolean,
         val networkAdbPersisted: Boolean,
         val networkAdbActive: Boolean?,
+        val networkAdbReplacementOwnershipPending: Boolean,
         val zigbee: ZigbeeObservation,
         val relayCount: Int,
         val buttonLedCount: Int,
@@ -1355,15 +1360,17 @@ class PaneldService internal constructor(
 
     private fun observeManagementControllers(privilege: PrivilegedRouteObservation): ManagementControllerObservation {
         val persistedAdb = controls.adb.isPersisted()
+        // A persisted intent is reported by whether adbd really listens: its own property writes
+        // would otherwise read as active while vendor init or an adbd restart has dropped TCP.
+        val activeAdb = if (io.panelassistant.android.control.ManagedNetworkAdb.managed) false
+            else if (persistedAdb) controls.adb.listenerState()
+            else controls.adb.activeState()
         return ManagementControllerObservation(
             cpuTier = controls.cpu.currentTier(),
             cpuGovernorsAvailable = controls.cpu.available(),
             networkAdbPersisted = persistedAdb,
-            // A persisted intent is reported by whether adbd really listens: its own property writes
-            // would otherwise read as active while vendor init or an adbd restart has dropped TCP.
-            networkAdbActive = if (io.panelassistant.android.control.ManagedNetworkAdb.managed) false
-                else if (persistedAdb) controls.adb.listenerState()
-                else controls.adb.activeState(),
+            networkAdbActive = activeAdb,
+            networkAdbReplacementOwnershipPending = activeAdb == true && !persistedAdb && controls.adb.replacementOwnershipPending(),
             zigbee = controls.zigbee.observe(includeRole = true),
             relayCount = controls.relay.count(),
             buttonLedCount = controls.relay.ledCount(),
@@ -1411,7 +1418,8 @@ class PaneldService internal constructor(
             capabilities = capabilitiesSnapshot(privilege, controllers),
             capabilityRows = diagnostic.rows,
             wifiChronic = wifiOutageChronic(wifi),
-            networkAdbExternal = !controllers.networkAdbPersisted && controllers.networkAdbActive == true,
+            networkAdbExternal = !controllers.networkAdbPersisted && controllers.networkAdbActive == true &&
+                !controllers.networkAdbReplacementOwnershipPending,
         )
     }
 
@@ -1466,6 +1474,7 @@ class PaneldService internal constructor(
                 controllers.networkAdbPersisted, controllers.networkAdbActive,
                 io.panelassistant.android.control.ManagedNetworkAdb.managed,
                 config.hardenedSecurityEnabled,
+                replacementOwnershipPending = controllers.networkAdbReplacementOwnershipPending,
             ),
             "USB debugging" to io.panelassistant.android.control.usbDebuggingDiagnostic(controls.usbDebugging.statusText()),
             "Audio playback" to voiceAudio.audio.snapshot().statusText(),
