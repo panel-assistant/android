@@ -116,10 +116,13 @@ internal fun managementStatusJson(
     val mdns = runCatching(health.mdns).getOrNull()
     addWarning(NoticeSeverity.WARNING, mdns?.first, mdns?.second)
     val rollback = health.rollback()
-    findings.forEach { finding ->
+    findings.forEach { observed ->
+        val finding = if (observed.kind == HealthAudit.Kind.WEBVIEW_OLD && vendorMetadata != null) {
+            observed.copy(detail = publicWebViewDisplay(observed.detail, vendorMetadata) ?: "?")
+        } else observed
         addWarning(
             statusWarningSeverity(finding),
-            statusWarning(finding, profileId, vendorMetadata),
+            statusWarning(finding, profileId),
             HealthAudit.presentation(
                 finding,
                 targetChromium = PanelHealth.MIN_CHROMIUM,
@@ -228,9 +231,9 @@ internal fun publicWebViewDisplay(value: String, metadata: PublicVendorMetadata)
     // PanelInfo intentionally includes the WebView provider first. Only the version is free-form.
     metadata.text(value)?.takeIf { metadata.vendorText(value.substringAfter(' ', value)) != null }
 
-private fun statusWarning(f: HealthAudit.Finding, profileId: () -> String, metadata: PublicVendorMetadata?): String = when (f.kind) {
+private fun statusWarning(f: HealthAudit.Finding, profileId: () -> String): String = when (f.kind) {
     HealthAudit.Kind.WEBVIEW_OLD ->
-        "⚠ <b>System WebView is too old</b> (${esc(if (metadata == null) f.detail else publicWebViewDisplay(f.detail, metadata) ?: "?")}) — the Home Assistant dashboard may render blank. " +
+        "⚠ <b>System WebView is too old</b> (${esc(f.detail)}) — the Home Assistant dashboard may render blank. " +
             "<a href=\"${webViewUpdateSteps(profileId())}\" target=\"_blank\" rel=\"noopener\">How &amp; why to update</a> (target Chromium ${PanelHealth.MIN_CHROMIUM}+)."
     HealthAudit.Kind.NO_RENDERER ->
         "ℹ <b>Next: choose a dashboard renderer.</b> Select Panel Assistant's built-in renderer, install the Home Assistant Companion app, or configure another dashboard package."
