@@ -26,6 +26,7 @@ import io.panelassistant.android.platform.VendorSoftwareState
 import io.panelassistant.android.platform.VendorTransition
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.panelassistant.android.testsupport.TestSources
+import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
@@ -47,24 +48,24 @@ import sun.misc.Unsafe
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class VendorStartupReportingTest {
-    @Test fun storedOwnerIsPrivateBeforeObservationAndAcrossFailedStartupReads() {
-        val profile = object : DeviceProfile by fakeProfile(id = OWNER) {
+    @Test fun newUnlistedOwnerStaysPrivateBeforeObservationThroughFailedReadsAndRecovery() {
+        val profile = object : DeviceProfile by fakeProfile(id = LIVE_OWNER) {
             override val vendorHomePackages = setOf("com.vendor.current.home")
         }
         val stored = VendorIdentity(
-            FINGERPRINT,
-            VendorApp(OWNER, VendorApp.ROLE_DEVICE_OWNER, "2.0 $OWNER", 20L, 100L),
+            "vendor/panel:11/$STORED_OWNER",
+            VendorApp(STORED_OWNER, VendorApp.ROLE_DEVICE_OWNER, "2.0 $STORED_OWNER", 20L, 100L),
         )
         val previous = stored.copy(app = stored.app!!.copy(versionName = "1.0", versionCode = 10L))
-        val recovered = VendorIdentity("vendor/panel:11/recovered", VendorApp(
-            profile.vendorHomePackages.single(), VendorApp.ROLE_VENDOR_HOME, "3.0", 30L, null,
+        val recovered = VendorIdentity(LIVE_FINGERPRINT, VendorApp(
+            LIVE_OWNER, VendorApp.ROLE_DEVICE_OWNER, "3.0", 30L, null,
         ))
         val record = VendorSoftwareLedger.encode(VendorSoftwareState(
-            stored, 200L, listOf(VendorTransition(200L, previous, stored, mapOf("profile" to OWNER))),
+            stored, 200L, listOf(VendorTransition(200L, previous, stored, mapOf("profile" to STORED_OWNER))),
         ))
         PaneldServerHttpFixture(statusProfile = profile).use { fixture ->
             fixture.configureVendorStatus(profile)
-            withBuildFields(FINGERPRINT) {
+            withBuildFields(LIVE_FINGERPRINT, LIVE_DISPLAY) {
                 VendorReportStore(fixture, record).use { vendorStore ->
                     val scheduler = TestCoroutineScheduler()
                     val scope = CoroutineScope(StandardTestDispatcher(scheduler))
@@ -89,11 +90,7 @@ class VendorStartupReportingTest {
                         testApplication {
                             application { fixture.mount(this) }
 
-                            suspend fun capture(): Report {
-                                val response = client.get("/api/v1/status")
-                                assertEquals(HttpStatusCode.OK, response.status)
-                                return Report(response.bodyAsText(), diagnostics(vendorStore.context, profile))
-                            }
+                            suspend fun capture() = client.report(fixture, vendorStore.context, profile)
 
                             val reports = linkedMapOf("before startup observation" to capture())
                             assertEquals(0, observeReads)
@@ -111,7 +108,6 @@ class VendorStartupReportingTest {
                             assertEquals(record, vendorStore.store.load())
                             assertTrue(logs.toString(), logs.isEmpty())
 
-                            val authenticated = authenticatedStatuses(fixture)
                             readFails = false
                             service.observe()
                             scheduler.advanceUntilIdle()
@@ -119,30 +115,31 @@ class VendorStartupReportingTest {
 
                             val disclosures = reports.flatMap { (phase, report) ->
                                 listOf("LAN status" to report.status, "diagnostics" to report.diagnostics)
-                                    .filter { (_, value) -> OWNER in value }
+                                    .filter { (_, value) -> LIVE_OWNER in value || STORED_OWNER in value }
                                     .map { (caller, _) -> "$caller $phase" }
                             }
-                            assertTrue("Stored owner disclosed by $disclosures", disclosures.isEmpty())
+                            assertTrue("Vendor owner disclosed by $disclosures", disclosures.isEmpty())
 
                             for ((phase, report) in reports) {
                                 val status = JSONObject(report.status)
                                 val hardware = status.getJSONObject("panel_assistant_hardware")
+                                assertFalse(phase, hardware.has("firmware"))
                                 assertFalse(phase, hardware.has("build_fingerprint"))
                                 assertEquals("?", status.getJSONObject("webview").getString("profile_id"))
+                                assertTrue(phase, report.diagnostics.lineSequence().any { it == "Firmware=?" })
                                 assertTrue(phase, report.diagnostics.contains("[profile] id=? revision=test-revisio"))
                                 assertTrue(phase, report.diagnostics.contains("[build] fingerprint=?"))
+                                report.authenticated.forEach { assertBuildAndProfile(it, LIVE_FINGERPRINT, LIVE_DISPLAY, LIVE_OWNER) }
                             }
-                            for (status in authenticated) {
-                                assertEquals(OWNER, status.getJSONObject("webview").getString("profile_id"))
+                            for (status in reports.getValue("after the failed delayed retry").authenticated) {
                                 val hardware = status.getJSONObject("panel_assistant_hardware")
-                                assertEquals(FINGERPRINT, hardware.getString("build_fingerprint"))
                                 val baseline = hardware.getJSONObject("vendor_software")
-                                assertEquals(OWNER, baseline.getString("package"))
-                                assertEquals("2.0 $OWNER", baseline.getString("version_name"))
+                                assertEquals(STORED_OWNER, baseline.getString("package"))
+                                assertEquals("2.0 $STORED_OWNER", baseline.getString("version_name"))
                                 val change = hardware.getJSONObject("vendor_change")
-                                assertEquals(OWNER, change.getJSONObject("checks").getString("profile"))
-                                assertEquals(OWNER, change.getJSONObject("from").getJSONObject("vendor").getString("package"))
-                                assertEquals(FINGERPRINT, change.getJSONObject("to").getString("fingerprint"))
+                                assertEquals(STORED_OWNER, change.getJSONObject("checks").getString("profile"))
+                                assertEquals(STORED_OWNER, change.getJSONObject("from").getJSONObject("vendor").getString("package"))
+                                assertEquals(stored.fingerprint, change.getJSONObject("to").getString("fingerprint"))
                             }
 
                             assertEquals(3, observeReads)
@@ -152,9 +149,16 @@ class VendorStartupReportingTest {
                             assertEquals(recovered, current.baseline)
                             assertEquals(stored, current.transitions.last().from)
                             assertEquals(mapOf("home" to "ok"), current.transitions.last().checks)
-                            assertEquals(30L, JSONObject(reports.getValue("after a successful later read").status)
+                            val recovery = reports.getValue("after a successful later read")
+                            assertEquals(30L, JSONObject(recovery.status)
                                 .getJSONObject("panel_assistant_hardware").getJSONObject("vendor_software")
                                 .getLong("version_code"))
+                            for (status in recovery.authenticated) {
+                                val hardware = status.getJSONObject("panel_assistant_hardware")
+                                assertEquals(LIVE_OWNER, hardware.getJSONObject("vendor_software").getString("package"))
+                                assertEquals(LIVE_FINGERPRINT, hardware.getJSONObject("vendor_change")
+                                    .getJSONObject("to").getString("fingerprint"))
+                            }
                         }
                     } finally {
                         scope.cancel()
@@ -164,58 +168,104 @@ class VendorStartupReportingTest {
         }
     }
 
-    @Test fun unobservedStartupKeepsTheVendorBlockAbsentAndPrivateStatusExact() {
-        assertOrdinaryStartup(hasBaseline = false)
+    @Test fun absentRecordAndFailedReadsKeepOrdinaryPublicBuildAndProfile() {
+        assertOrdinaryStartup(
+            record = null, hasBaseline = false, profileId = "shelly-x2",
+            fingerprint = "Shelly/Jenna/Jenna:11/RD2A.211001.002/vJenna.9a5979d:user/release-keys",
+            display = "RD2A.211001.002 release-keys",
+        )
+    }
+
+    @Test fun unreadableRecordAndFailedReadsKeepOrdinaryPublicBuildAndProfile() {
+        assertOrdinaryStartup("{\"v\":1", hasBaseline = false, "tuya-tpa10", HALL_FINGERPRINT, HALL_DISPLAY)
     }
 
     @Test fun storedFingerprintOnlyBaselineKeepsOrdinaryPublicBuildAndProfile() {
-        assertOrdinaryStartup(hasBaseline = true)
+        val record = VendorSoftwareLedger.encode(VendorSoftwareState(VendorIdentity(HALL_FINGERPRINT, null), 200L, emptyList()))
+        assertOrdinaryStartup(record, hasBaseline = true, "tuya-tpa10", HALL_FINGERPRINT, HALL_DISPLAY)
     }
 
-    private fun assertOrdinaryStartup(hasBaseline: Boolean) {
-        val profile = fakeProfile(id = "normal-profile")
-        val fingerprint = "vendor/panel:11/normal"
-        val record = if (hasBaseline) {
-            VendorSoftwareLedger.encode(VendorSoftwareState(VendorIdentity(fingerprint, null), 200L, emptyList()))
-        } else null
+    private fun assertOrdinaryStartup(
+        record: String?, hasBaseline: Boolean, profileId: String, fingerprint: String, display: String,
+    ) {
+        val profile = fakeProfile(id = profileId)
         PaneldServerHttpFixture(statusProfile = profile).use { fixture ->
             fixture.configureVendorStatus(profile)
-            withBuildFields(fingerprint) {
+            withBuildFields(fingerprint, display) {
                 VendorReportStore(fixture, record).use { vendorStore ->
-                    testApplication {
-                        application { fixture.mount(this) }
-                        val response = client.get("/api/v1/status")
-                        assertEquals(HttpStatusCode.OK, response.status)
-                        val publicStatus = JSONObject(response.bodyAsText())
-                        val publicHardware = publicStatus.getJSONObject("panel_assistant_hardware")
-                        assertEquals(if (hasBaseline) profile.id else "?", publicStatus.getJSONObject("webview").getString("profile_id"))
-                        assertEquals(if (hasBaseline) fingerprint else "", publicHardware.optString("build_fingerprint"))
-                        val authenticated = authenticatedStatuses(fixture)
-                        for (status in authenticated) {
-                            assertEquals(profile.id, status.getJSONObject("webview").getString("profile_id"))
-                            assertEquals(fingerprint, status.getJSONObject("panel_assistant_hardware").getString("build_fingerprint"))
+                    val scheduler = TestCoroutineScheduler()
+                    val scope = CoroutineScope(StandardTestDispatcher(scheduler))
+                    var observeReads = 0
+                    val service = ServiceVendorSoftware(vendorStore.context, scope, ServiceTeardownBoundary()) {
+                        VendorSoftwareMonitor(
+                            store = vendorStore.store,
+                            read = {
+                                observeReads++
+                                VendorSoftwareMonitor.readIdentity(vendorStore.context, profile.vendorHomePackages)
+                            },
+                            checks = { error("A failed read must not start checks") },
+                            log = {},
+                        )
+                    }
+                    try {
+                        testApplication {
+                            application { fixture.mount(this) }
+
+                            suspend fun capture() = client.report(fixture, vendorStore.context, profile)
+
+                            val before = capture()
+                            assertEquals(0, observeReads)
+                            service.observe()
+                            scheduler.runCurrent()
+                            val firstFailure = capture()
+                            assertEquals(1, observeReads)
+                            scheduler.advanceUntilIdle()
+                            val secondFailure = capture()
+                            assertEquals(2, observeReads)
+
+                            for (report in listOf(before, firstFailure, secondFailure)) {
+                                for (status in listOf(JSONObject(report.status)) + report.authenticated) {
+                                    assertBuildAndProfile(status, fingerprint, display, profile.id)
+                                    val hardware = status.getJSONObject("panel_assistant_hardware")
+                                    assertEquals(hasBaseline, hardware.has("vendor_software"))
+                                    if (hasBaseline) assertTrue(hardware.isNull("vendor_software"))
+                                    assertFalse(hardware.has("vendor_change"))
+                                }
+                                assertTrue(report.diagnostics.lineSequence().any { it == "Firmware=$display" })
+                                assertTrue(report.diagnostics.lineSequence().any { it == "Android=$ANDROID_RELEASE (API ${Build.VERSION.SDK_INT})" })
+                                assertTrue(report.diagnostics.contains("[build] fingerprint=$fingerprint"))
+                                assertTrue(report.diagnostics.contains("[profile] id=${profile.id} revision="))
+                                assertEquals(hasBaseline, report.diagnostics.contains("[vendor-baseline]"))
+                            }
+                            assertEquals(0, vendorStore.writes)
                         }
-                        for (status in listOf(publicStatus) + authenticated) {
-                            val hardware = status.getJSONObject("panel_assistant_hardware")
-                            assertEquals(hasBaseline, hardware.has("vendor_software"))
-                            if (hasBaseline) assertTrue(hardware.isNull("vendor_software"))
-                            assertFalse(hardware.has("vendor_change"))
-                        }
-                        val report = diagnostics(vendorStore.context, profile)
-                        assertTrue(report.contains("[build] fingerprint=${if (hasBaseline) fingerprint else "?"}"))
-                        assertTrue(report.contains("[profile] id=${if (hasBaseline) profile.id else "?"}"))
-                        assertEquals(hasBaseline, report.contains("[vendor-baseline]"))
-                        assertEquals(0, vendorStore.writes)
+                    } finally {
+                        scope.cancel()
                     }
                 }
             }
         }
     }
 
-    private fun diagnostics(context: Context, profile: DeviceProfile): String = DiagReader.dump(
-        context, profile, privilege = PrivilegedRouteObservation(false, false),
-        capabilityRows = emptyList(), english = catalogue.strings(AppLocale.ENGLISH),
-    )
+    private fun assertBuildAndProfile(status: JSONObject, fingerprint: String, display: String, profileId: String) {
+        val hardware = status.getJSONObject("panel_assistant_hardware")
+        assertEquals(display, hardware.getString("firmware"))
+        assertEquals(fingerprint, hardware.getString("build_fingerprint"))
+        assertEquals(ANDROID_RELEASE, hardware.getString("android_release"))
+        assertEquals(profileId, status.getJSONObject("webview").getString("profile_id"))
+    }
+
+    private suspend fun HttpClient.report(fixture: PaneldServerHttpFixture, context: Context, profile: DeviceProfile): Report {
+        val response = get("/api/v1/status")
+        assertEquals(HttpStatusCode.OK, response.status)
+        val diagnostics = DiagReader.dump(
+            context, profile,
+            facts = mapOf("Firmware" to Build.DISPLAY, "Android" to "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"),
+            privilege = PrivilegedRouteObservation(false, false),
+            capabilityRows = emptyList(), english = catalogue.strings(AppLocale.ENGLISH),
+        )
+        return Report(response.bodyAsText(), diagnostics, authenticatedStatuses(fixture))
+    }
 
     private suspend fun authenticatedStatuses(fixture: PaneldServerHttpFixture): List<JSONObject> {
         val reply = checkNotNull(fixture.server.managementRequest("status", JSONObject(), {}, HaApiSessionProvider {
@@ -225,23 +275,35 @@ class VendorStartupReportingTest {
         return listOf(reply.result as JSONObject, JSONObject(fixture.server.managementSnapshot().status))
     }
 
-    private data class Report(val status: String, val diagnostics: String)
+    private data class Report(val status: String, val diagnostics: String, val authenticated: List<JSONObject>)
 
     private companion object {
-        const val OWNER = "com.private.previous.deviceowner"
-        const val FINGERPRINT = "vendor/panel:11/$OWNER"
+        const val STORED_OWNER = "com.private.previous.deviceowner"
+        const val LIVE_OWNER = "com.private.new.deviceowner"
+        const val LIVE_FINGERPRINT = "vendor/panel:11/$LIVE_OWNER"
+        const val LIVE_DISPLAY = "Firmware $LIVE_OWNER"
+        const val ANDROID_RELEASE = "11"
+        const val HALL_FINGERPRINT = "tuya/tpa10/tpa10:11/RD2A.211001.002/2.6.8-beta.33:userdebug/release-keys"
+        const val HALL_DISPLAY = "tpa10-userdebug 11 RD2A.211001.002 2.6.8-beta.33 release-keys"
         // Source-text reason: diagnostics consumes the shipped catalogue as mounted status does.
         val catalogue = CatalogueLoader { TestSources.asset(it).readText() }
 
-        fun withBuildFields(fingerprint: String, block: () -> Unit) {
+        fun withBuildFields(fingerprint: String, display: String, block: () -> Unit) {
             val unsafe = Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null) as Unsafe
-            Class.forName(Build::class.java.name)
-            val fields = mapOf("FINGERPRINT" to fingerprint, "TYPE" to "user", "SUPPORTED_ABIS" to arrayOf("arm64-v8a"))
-            val originals = fields.map { (name, value) ->
-                val field = Build::class.java.getDeclaredField(name)
-                val owner = unsafe.staticFieldBase(field)
-                val offset = unsafe.staticFieldOffset(field)
-                Triple(owner, offset, unsafe.getObject(owner, offset)).also { unsafe.putObject(owner, offset, value) }
+            val fields = mapOf(
+                Build::class.java to mapOf(
+                    "FINGERPRINT" to fingerprint, "DISPLAY" to display, "TYPE" to "user", "SUPPORTED_ABIS" to arrayOf("arm64-v8a"),
+                ),
+                Build.VERSION::class.java to mapOf("RELEASE" to ANDROID_RELEASE),
+            )
+            val originals = fields.flatMap { (type, values) ->
+                Class.forName(type.name)
+                values.map { (name, value) ->
+                    val field = type.getDeclaredField(name)
+                    val owner = unsafe.staticFieldBase(field)
+                    val offset = unsafe.staticFieldOffset(field)
+                    Triple(owner, offset, unsafe.getObject(owner, offset)).also { unsafe.putObject(owner, offset, value) }
+                }
             }
             try {
                 block()

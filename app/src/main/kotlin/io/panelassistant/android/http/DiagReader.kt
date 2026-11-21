@@ -311,8 +311,7 @@ object DiagReader {
     ): String {
         val deadline = MonotonicDeadline(DUMP_TIMEOUT_MS)
         val vendorSoftware = AndroidVendorSoftwareStore.readState(ctx)
-        val vendorMetadata = PublicVendorMetadata.forReport(vendorSoftware, profile.vendorHomePackages)
-        val knownVendorMetadata = if (vendorSoftware == null) PublicVendorMetadata(profile.vendorHomePackages) else vendorMetadata
+        val vendorMetadata = PublicVendorMetadata.from(vendorSoftware, profile.vendorHomePackages)
         val routes = privilege
         val su = routes.directSuReady
         val daemon = routes.helperRootReady
@@ -327,15 +326,26 @@ object DiagReader {
             appendLine()
             appendLine("[panel]")
             for ((k, v) in publicPanelFacts(facts, wifiStabilityChronic)) {
-                val metadata = if (k in VENDOR_PANEL_FACTS) vendorMetadata else knownVendorMetadata
-                appendLine("$k=${metadata.text(v) ?: "?"}")
+                val value = when (k) {
+                    "System WebView" -> publicWebViewDisplay(v, vendorMetadata)
+                    "HA Companion" -> {
+                        // PanelInfo includes the ID of a supported Companion after its version.
+                        val suffix = CompanionInstaller.SUPPORTED_PACKAGES.map { " ($it)" }.firstOrNull(v::endsWith)
+                        val version = suffix?.let(v::removeSuffix) ?: v
+                        vendorMetadata.text(v)?.takeIf { vendorMetadata.vendorText(version) != null }
+                    }
+                    in VENDOR_PANEL_FACTS -> vendorMetadata.vendorText(v)
+                    else -> vendorMetadata.text(v)
+                }
+                appendLine("$k=${value ?: "?"}")
             }
         }
         appendLine()
-        appendLine("[build] fingerprint=${vendorMetadata.text(Build.FINGERPRINT) ?: "?"}")
+        appendLine("[build] fingerprint=${vendorMetadata.vendorText(Build.FINGERPRINT) ?: "?"}")
         appendLine(
-            "board=${vendorMetadata.text(Build.BOARD) ?: "?"} product=${vendorMetadata.text(Build.PRODUCT) ?: "?"} " +
-                "hardware=${vendorMetadata.text(Build.HARDWARE) ?: "?"} abis=${Build.SUPPORTED_ABIS.joinToString(",")}",
+            "board=${vendorMetadata.vendorText(Build.BOARD) ?: "?"} product=${vendorMetadata.vendorText(Build.PRODUCT) ?: "?"} " +
+                "hardware=${vendorMetadata.vendorText(Build.HARDWARE) ?: "?"} " +
+                "abis=${Build.SUPPORTED_ABIS.joinToString(",") { vendorMetadata.vendorText(it) ?: "?" }}",
         )
         appendLine(PanelInfo.webViewSigningLine(ctx))
         appendLine(profileLine(profile, vendorMetadata))
@@ -404,7 +414,7 @@ object DiagReader {
             appendLine("  value_nodes: ${valueNodes.ifBlank { "(none)" }}")
         }
         appendLine("[packages] " + CompanionInstaller.SUPPORTED_PACKAGES
-            .joinToString(" ") { "${it.substringAfterLast('.')}=${vendorMetadata.text(pkgVer(ctx, it)) ?: "?"}" })
+            .joinToString(" ") { "${it.substringAfterLast('.')}=${vendorMetadata.vendorText(pkgVer(ctx, it)) ?: "?"}" })
         // Keep profile package identifiers out of the public report: a custom profile can contain a private
         // package namespace. Counts retain the useful "is this candidate present/active?" evidence.
         val tameCandidates = profile.tameVendorCandidates
@@ -434,7 +444,7 @@ object DiagReader {
     internal fun profileLine(
         profile: DeviceProfile,
         metadata: PublicVendorMetadata = PublicVendorMetadata(profile.vendorHomePackages),
-    ): String = "[profile] id=${metadata.text(profile.id) ?: "?"} revision=${metadata.text(profile.revision.take(12)) ?: "?"}"
+    ): String = "[profile] id=${metadata.vendorText(profile.id) ?: "?"} revision=${metadata.vendorText(profile.revision)?.take(12) ?: "?"}"
 
     /** SELinux labels of the LED and backlight nodes. A node this model lacks is dropped; a denied
      *  read is kept, because it says the app cannot see nodes that exist. */
@@ -448,7 +458,7 @@ object DiagReader {
         vendorAppLine(version, PublicVendorMetadata(packageNames))
 
     private fun vendorAppLine(version: String, metadata: PublicVendorMetadata): String =
-        "[vendor-app] version=${metadata.text(version) ?: "?"}"
+        "[vendor-app] version=${metadata.vendorText(version) ?: "?"}"
 
     /** The vendor software baseline and its recorded changes, newest last. */
     internal fun vendorSoftwareLines(
@@ -513,7 +523,7 @@ object DiagReader {
     )
 
     /** Facts that include vendor-controlled build properties or package metadata. */
-    private val VENDOR_PANEL_FACTS = setOf("Android", "Firmware", "Device", "CPU", "System WebView", "HA Companion", "Product version")
+    private val VENDOR_PANEL_FACTS = setOf("Android", "Firmware", "Device", "CPU", "Product version")
 
     /**
      * The public-safe subset of [facts] for the pasted report.

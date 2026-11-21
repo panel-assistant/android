@@ -34,32 +34,53 @@ data class VendorIdentity(val fingerprint: String, val app: VendorApp?) {
     fun describe(): String = describe(PublicVendorMetadata(listOfNotNull(app?.packageName)))
 
     internal fun describe(metadata: PublicVendorMetadata): String =
-        "fingerprint=${metadata.text(fingerprint) ?: "?"} vendor=${metadata.appText(app)}"
+        "fingerprint=${metadata.vendorText(fingerprint) ?: "?"} vendor=${metadata.appText(app)}"
 }
 
 /** The public projection can use all retained identities without changing what is stored or authenticated. */
-internal class PublicVendorMetadata(packageNames: Collection<String>?) {
-    private val packages = packageNames?.filter(String::isNotEmpty)?.toSet()
+internal class PublicVendorMetadata(packageNames: Collection<String>) {
+    private val packages = packageNames.filter(String::isNotEmpty).toSet()
 
     fun text(value: String?): String? = value?.takeIf { text ->
-        packages != null && text.isNotBlank() && text.none { it.isISOControl() || it == '\u2028' || it == '\u2029' } &&
+        text.isNotBlank() && text.none { it.isISOControl() || it == '\u2028' || it == '\u2029' } &&
             packages.none { text.contains(it, ignoreCase = true) }
     }
+
+    // Live metadata can precede a successful Android query, and a recorded field may mention a
+    // package it never observed. Filter package-shaped text in both cases.
+    fun vendorText(value: String?): String? = text(value)?.takeUnless { it.containsPackageName() }
 
     fun role(app: VendorApp): String =
         text(app.role)?.takeIf { it == VendorApp.ROLE_DEVICE_OWNER || it == VendorApp.ROLE_VENDOR_HOME } ?: "?"
 
     fun appText(app: VendorApp?): String =
-        app?.let { "${role(it)} ${text(it.versionName) ?: "?"} (${it.versionCode})" } ?: "none"
+        app?.let { "${role(it)} ${vendorText(it.versionName) ?: "?"} (${it.versionCode})" } ?: "none"
 
     fun checks(results: Map<String, String>): Map<String, String> =
-        results.filterKeys { text(it) != null }.mapValues { text(it.value) ?: "?" }
+        results.filterKeys { vendorText(it) != null }.mapValues { vendorText(it.value) ?: "?" }
+
+    // A letter-starting segment after a dot can continue an Android package name. Numeric
+    // continuations in build and version strings (RD2A.211001.002, 2.6.8-beta.33) stay visible.
+    private fun String.containsPackageName(): Boolean {
+        var letterBeforeDot = false
+        for (index in indices) {
+            val ch = this[index]
+            when {
+                ch.isPackageLetter() -> letterBeforeDot = true
+                ch == '.' -> {
+                    val next = getOrNull(index + 1)
+                    if (letterBeforeDot && next?.isPackageLetter() == true) return true
+                    if (next != '.') letterBeforeDot = false
+                }
+                ch !in '0'..'9' && ch != '_' -> letterBeforeDot = false
+            }
+        }
+        return false
+    }
+
+    private fun Char.isPackageLetter(): Boolean = this in 'a'..'z' || this in 'A'..'Z'
 
     companion object {
-        /** Without a readable baseline, an owner outside the profile's vendor packages is unknown. */
-        fun forReport(state: VendorSoftwareState?, additionalPackages: Collection<String>): PublicVendorMetadata =
-            if (state == null) PublicVendorMetadata(null) else from(state, additionalPackages)
-
         fun from(state: VendorSoftwareState?, additionalPackages: Collection<String> = emptyList()): PublicVendorMetadata =
             PublicVendorMetadata(buildList {
                 addAll(additionalPackages)
@@ -86,7 +107,7 @@ data class VendorTransition(
     internal fun describe(metadata: PublicVendorMetadata): String {
         val parts = buildList {
             if (from.fingerprint != to.fingerprint) {
-                add("fingerprint ${metadata.text(from.fingerprint) ?: "?"} -> ${metadata.text(to.fingerprint) ?: "?"}")
+                add("fingerprint ${metadata.vendorText(from.fingerprint) ?: "?"} -> ${metadata.vendorText(to.fingerprint) ?: "?"}")
             }
             val samePackage = from.app?.packageName == to.app?.packageName
             if (!samePackage || from.app?.versionCode != to.app?.versionCode) {

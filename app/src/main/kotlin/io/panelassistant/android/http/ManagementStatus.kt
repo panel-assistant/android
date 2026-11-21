@@ -65,7 +65,8 @@ internal fun managementStatusJson(
     screenLockSecure: () -> Boolean? = { null },
 ): String {
     val vendorMetadata = if (includeVendorPackages) null else
-        PublicVendorMetadata.forReport(vendorSoftware, config.profile?.vendorHomePackages.orEmpty())
+        PublicVendorMetadata.from(vendorSoftware, config.profile?.vendorHomePackages.orEmpty())
+    fun vendorText(value: String): String? = if (vendorMetadata == null) value else vendorMetadata.vendorText(value)
     // Engine-aware WebView age check (a Cromite swap reports the stale OEM package version). Same finding
     // set as the dashboard banner + Install tab (HealthAudit); the audit lists ALL available updates
     // (not the ignore-filtered view — Ignore only silences the dashboard banner). Plus two warnings not
@@ -118,7 +119,7 @@ internal fun managementStatusJson(
     findings.forEach { finding ->
         addWarning(
             statusWarningSeverity(finding),
-            statusWarning(finding, profileId),
+            statusWarning(finding, profileId, vendorMetadata),
             HealthAudit.presentation(
                 finding,
                 targetChromium = PanelHealth.MIN_CHROMIUM,
@@ -169,9 +170,9 @@ internal fun managementStatusJson(
         // Additive, presentation-only, and read from state the panel already holds.
         "\"panel_assistant_device\":${
             PanelAssistantDevice.json(
-                config.friendlyName,
-                config.manufacturer,
-                config.model,
+                config.chosenFriendlyName ?: vendorText(config.friendlyName),
+                config.manufacturerRaw.takeIf(String::isNotBlank) ?: vendorText(config.manufacturer),
+                config.modelRaw.takeIf(String::isNotBlank) ?: vendorText(config.model),
                 config.haArea,
             )
         }," +
@@ -200,7 +201,7 @@ internal fun managementStatusJson(
         }," +
         (webView?.invoke()?.let { observation ->
             if (vendorMetadata != null && observation.has("profile_id") && !observation.isNull("profile_id")) {
-                observation.put("profile_id", vendorMetadata.text(observation.getString("profile_id")) ?: "?")
+                observation.put("profile_id", vendorMetadata.vendorText(observation.getString("profile_id")) ?: "?")
             }
             "\"webview\":$observation,"
         } ?: "") +
@@ -223,9 +224,13 @@ private fun statusWarningSeverity(f: HealthAudit.Finding): NoticeSeverity = when
     HealthAudit.Kind.UPDATE -> NoticeSeverity.UPDATE
 }
 
-private fun statusWarning(f: HealthAudit.Finding, profileId: () -> String): String = when (f.kind) {
+internal fun publicWebViewDisplay(value: String, metadata: PublicVendorMetadata): String? =
+    // PanelInfo intentionally includes the WebView provider first. Only the version is free-form.
+    metadata.text(value)?.takeIf { metadata.vendorText(value.substringAfter(' ', value)) != null }
+
+private fun statusWarning(f: HealthAudit.Finding, profileId: () -> String, metadata: PublicVendorMetadata?): String = when (f.kind) {
     HealthAudit.Kind.WEBVIEW_OLD ->
-        "⚠ <b>System WebView is too old</b> (${esc(f.detail)}) — the Home Assistant dashboard may render blank. " +
+        "⚠ <b>System WebView is too old</b> (${esc(if (metadata == null) f.detail else publicWebViewDisplay(f.detail, metadata) ?: "?")}) — the Home Assistant dashboard may render blank. " +
             "<a href=\"${webViewUpdateSteps(profileId())}\" target=\"_blank\" rel=\"noopener\">How &amp; why to update</a> (target Chromium ${PanelHealth.MIN_CHROMIUM}+)."
     HealthAudit.Kind.NO_RENDERER ->
         "ℹ <b>Next: choose a dashboard renderer.</b> Select Panel Assistant's built-in renderer, install the Home Assistant Companion app, or configure another dashboard package."

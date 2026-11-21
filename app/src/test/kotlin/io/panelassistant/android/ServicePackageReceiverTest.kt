@@ -21,6 +21,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -115,6 +116,34 @@ class ServicePackageReceiverTest {
         assertEquals(mapOf("home" to "ok"), transition.checks)
     }
 
+    @Test fun persistsPendingVendorChecksAfterASoleReplacementBroadcast() = observeVendor { rig ->
+        rig.checksWriteFailures = 1
+        deliver(Intent.ACTION_PACKAGE_REPLACED, replacing = true)
+        runCurrent()
+
+        val pending = rig.saved.transitions.single()
+        assertEquals(rig.updated, rig.saved.baseline)
+        assertNull(pending.checks)
+        assertEquals(1, rig.checksWrites)
+
+        advanceUntilIdle()
+
+        assertEquals(pending.copy(checks = mapOf("home" to "ok")), rig.saved.transitions.single())
+        assertEquals(2, rig.checksWrites)
+        assertEquals(1, rig.logs.count { it.startsWith("vendor software changed:") })
+    }
+
+    @Test fun aPersistentVendorChecksWriteFailureGetsOnlyOneRetry() = observeVendor { rig ->
+        rig.checksWriteFailures = 3
+        deliver(Intent.ACTION_PACKAGE_REPLACED, replacing = true)
+        advanceUntilIdle()
+
+        assertEquals(2, rig.checksWrites)
+        assertEquals(rig.updated, rig.saved.baseline)
+        assertNull(rig.saved.transitions.single().checks)
+        assertEquals(1, rig.logs.count { it.startsWith("vendor software changed:") })
+    }
+
     @Test fun teardownPreventsTheDelayedRead() = observeVendor { rig ->
         rig.failReads = true
         deliver(Intent.ACTION_PACKAGE_REPLACED, replacing = true)
@@ -151,8 +180,12 @@ class ServicePackageReceiverTest {
         var storeReadFailures = 0
         var storeReads = 0
             private set
+        var checksWriteFailures = 0
+        var checksWrites = 0
+            private set
         var reads = 0
             private set
+        val logs = mutableListOf<String>()
         val monitor = VendorSoftwareMonitor(
             store = object : VendorSoftwareStore {
                 override fun load(): String {
@@ -164,6 +197,13 @@ class ServicePackageReceiverTest {
                     return encoded
                 }
                 override fun save(encoded: String): Boolean {
+                    if (VendorSoftwareLedger.decode(encoded)?.transitions?.lastOrNull()?.checks != null) {
+                        checksWrites++
+                        if (checksWriteFailures > 0) {
+                            checksWriteFailures--
+                            return false
+                        }
+                    }
                     this@VendorObservation.encoded = encoded
                     return true
                 }
@@ -174,7 +214,7 @@ class ServicePackageReceiverTest {
                 updated
             },
             checks = { mapOf("home" to "ok") },
-            log = {},
+            log = { logs.add(it) },
         )
     }
 

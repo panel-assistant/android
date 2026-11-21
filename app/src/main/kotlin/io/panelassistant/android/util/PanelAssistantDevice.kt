@@ -93,7 +93,7 @@ object PanelAssistantDevice {
         vendorSoftware: VendorSoftwareState? = null,
         metadata: PublicVendorMetadata? = PublicVendorMetadata.from(vendorSoftware),
     ): String {
-        fun hardwareField(value: String?): String? = field(if (metadata == null) value else metadata.text(value))
+        fun hardwareField(value: String?): String? = field(if (metadata == null) value else metadata.vendorText(value))
         val entries = buildList {
             hardwareField(firmware)?.let { add("\"firmware\":${JSONObject.quote(it)}") }
             hardwareField(buildFingerprint)?.let { add("\"build_fingerprint\":${JSONObject.quote(it)}") }
@@ -106,12 +106,12 @@ object PanelAssistantDevice {
                         if (metadata != null) {
                             remove("package")
                             put("role", metadata.role(it))
-                            put("version_name", metadata.text(it.versionName) ?: JSONObject.NULL)
+                            put("version_name", metadata.vendorText(it.versionName) ?: JSONObject.NULL)
                         }
                     }
                 } ?: JSONObject.NULL
                 fun identityJson(identity: VendorIdentity): JSONObject = JSONObject()
-                    .put("fingerprint", if (metadata == null) identity.fingerprint else metadata.text(identity.fingerprint) ?: "?")
+                    .put("fingerprint", if (metadata == null) identity.fingerprint else metadata.vendorText(identity.fingerprint) ?: "?")
                     .put("vendor", appJson(identity.app))
                 add("\"vendor_software\":${appJson(state.baseline.app)}")
                 latest?.let { t ->
@@ -123,7 +123,7 @@ object PanelAssistantDevice {
                     add("\"vendor_change\":$change")
                 }
             }
-            field(androidRelease)?.let { add("\"android_release\":${JSONObject.quote(it)}") }
+            hardwareField(androidRelease)?.let { add("\"android_release\":${JSONObject.quote(it)}") }
             (field(hardwareSerial) ?: field(androidId))?.let { add("\"serial_number\":${JSONObject.quote(it)}") }
             if (networkMacs.isNotEmpty()) {
                 add("\"network_macs\":[${networkMacs.joinToString(",") { JSONObject.quote(it) }}]")
