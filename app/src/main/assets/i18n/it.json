@@ -11064,9 +11064,9 @@
       "state": "machine-cross-checked"
     },
     "settings.notifications_enabled.help": {
-      "text": "Mostra brevemente le notifiche importanti. Le altre restano nell’elenco notifiche di Home Assistant. Nessuna riattivazione dello schermo, suono o LED. La modifica ricarica la dashboard.",
-      "sourceHash": "5e05b7b3dd431070c4b188f64932eef33367829b73f020966b7f32fa50bacd63",
-      "state": "machine-cross-checked"
+      "text": "Show notifications over the dashboard and allow alert sounds. Dismiss messages from Home Assistant's Notifications list. Changing this reloads the dashboard.",
+      "sourceHash": "9adf030aba6f99080f92d1572c1936d85a2d2e5e1ad9c686db203a360c43ed7f",
+      "state": "english-fallback"
     },
     "settings.notifications_enabled.label": {
       "text": "Notifiche del pannello",
@@ -11074,9 +11074,9 @@
       "state": "machine-cross-checked"
     },
     "settings.notifications_enabled.summary": {
-      "text": "Mostra le notifiche importanti sopra la dashboard.",
-      "sourceHash": "f1e4e595581ea0eaad9f3f1c7c46781f590b2da5f9a6c3e00cc8d04e152a95af",
-      "state": "machine-cross-checked"
+      "text": "Show and play panel notification alerts.",
+      "sourceHash": "8d33e21c75455c9332dc3988b978674d739991b0f1f805be06cdcf87356d156b",
+      "state": "english-fallback"
     },
     "settings.panel_id.help": {
       "sourceHash": "f6f3b34b5d382474a82ac87481b3a630471efddad5ca8ed1b5cccdf94edae85e",

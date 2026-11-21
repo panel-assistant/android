@@ -10,6 +10,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -23,6 +25,9 @@ internal interface AudioPlaybackRun {
 internal fun interface AudioPlaybackRunFactory {
     fun create(url: String): AudioPlaybackRun
     fun createSpeech(url: String): AudioPlaybackRun = create(url)
+
+    fun createNotification(url: String?, route: NotificationAudioRoute, canStart: () -> Boolean): AudioPlaybackRun =
+        throw UnsupportedOperationException("this panel has no notification audio")
 
     /** Speech Panel Assistant streams as [streamId]: held until that stream's end. */
     fun createStream(streamId: String): AudioPlaybackRun =
@@ -42,6 +47,8 @@ internal class AudioPlaybackCoordinator(
      * this coordinator's monitor, so it must only hand the change on.
      */
     private val onBusyChanged: (Boolean) -> Unit = {},
+    private val notificationRoute: (critical: Boolean) -> NotificationAudioRoute? = { null },
+    private val alarmPlaybackAllowed: () -> Boolean = { notificationRoute(true) == NotificationAudioRoute.ALARM },
 ) {
     enum class State { IDLE, QUEUED, ACTIVE, FAILED, CLOSED }
 
@@ -64,8 +71,12 @@ internal class AudioPlaybackCoordinator(
         val url: String,
         val speech: Boolean,
         val stream: String? = null,
+        val notification: Notification? = null,
     )
-    private class Active(val generation: Long, val run: AudioPlaybackRun, val job: Job) {
+
+    private data class Notification(val owner: Any, val url: String?, val critical: Boolean, val admit: () -> Boolean)
+
+    private class Active(val generation: Long, val notificationOwner: Any?, val run: AudioPlaybackRun, val job: Job) {
         private val cancelled = AtomicBoolean(false)
         fun cancel() {
             if (cancelled.compareAndSet(false, true)) {
@@ -77,16 +88,30 @@ internal class AudioPlaybackCoordinator(
 
     private val owner = SupervisorJob()
     private val scope = CoroutineScope(owner + dispatcher)
-    private val requests = Channel<Request>(Channel.CONFLATED)
+    private val wake = Channel<Unit>(Channel.CONFLATED)
     private var generation = 0L
+    private var queued: Request? = null
+    // Until revalidated, a notification leaves the queued or playing announcement untouched.
+    private var pendingNotification: Request? = null
+        set(value) {
+            field = value
+            updateBusy()
+        }
     private var closed = false
+    private var busy = false
     private var snapshot = Snapshot(State.IDLE, 0L)
         set(next) {
-            val wasBusy = field.state == State.QUEUED || field.state == State.ACTIVE
             field = next
-            val busy = next.state == State.QUEUED || next.state == State.ACTIVE
-            if (busy != wasBusy) runCatching { onBusyChanged(busy) }
+            updateBusy()
         }
+
+    private fun updateBusy() {
+        val next = pendingNotification != null || snapshot.state == State.QUEUED || snapshot.state == State.ACTIVE
+        if (next == busy) return
+        busy = next
+        runCatching { onBusyChanged(next) }
+    }
+
     @Volatile private var active: Active? = null
     private val worker = scope.launch { consume() }
 
@@ -111,16 +136,32 @@ internal class AudioPlaybackCoordinator(
     @Synchronized
     fun submitStreamForGeneration(streamId: String): Long? = admit("", true, streamId)
 
+    /** A notification shares the announcement lane and is admitted only while its local policy allows audio. */
+    @Synchronized
+    fun submitNotification(owner: Any, url: String?, critical: Boolean, eligible: () -> Boolean): Long? {
+        val notification = Notification(owner, url, critical, eligible)
+        if (closed || routeFor(notification) == null) return null
+        return admit("", false, null, notification)
+    }
+
     /** How stream [streamId] ended, once it has. */
     fun streamEnded(streamId: String): VoiceStreamEnd? = factory.streamEnded(streamId)
 
-    private fun admit(url: String, speech: Boolean, stream: String?): Long? {
+    private fun admit(url: String, speech: Boolean, stream: String?, notification: Notification? = null): Long? {
         if (closed) return null
-        val request = Request(++generation, url, speech, stream)
-        snapshot = Snapshot(State.QUEUED, request.generation)
-        if (requests.trySend(request).isSuccess) return request.generation
-        closed = true
-        snapshot = Snapshot(State.CLOSED, generation)
+        val request = Request(++generation, url, speech, stream, notification)
+        if (notification == null) {
+            queued = request
+            snapshot = Snapshot(State.QUEUED, request.generation)
+            pendingNotification = null
+        } else {
+            if (snapshot.state != State.ACTIVE && queued == null) {
+                snapshot = Snapshot(State.QUEUED, request.generation)
+            }
+            pendingNotification = request
+        }
+        if (wake.trySend(Unit).isSuccess) return request.generation
+        closeAdmission()
         return null
     }
 
@@ -129,8 +170,10 @@ internal class AudioPlaybackCoordinator(
     fun closeAdmission() {
         if (closed) return
         closed = true
+        queued = null
+        pendingNotification = null
         snapshot = Snapshot(State.CLOSED, generation)
-        requests.close()
+        wake.close()
     }
 
     /** Trigger current resource cancellation without waiting; used from the Android main thread before teardown blocks it. */
@@ -141,10 +184,14 @@ internal class AudioPlaybackCoordinator(
     /** Cancel only the queued or active announcement that was assigned [expectedGeneration]. */
     @Synchronized
     fun cancelGeneration(expectedGeneration: Long): Boolean {
+        if (pendingNotification?.generation == expectedGeneration) {
+            complete(expectedGeneration)
+            return true
+        }
         if (snapshot.generation != expectedGeneration) return false
         return when (snapshot.state) {
             State.QUEUED -> {
-                snapshot = Snapshot(State.IDLE, expectedGeneration)
+                complete(expectedGeneration)
                 true
             }
             State.ACTIVE -> {
@@ -155,6 +202,16 @@ internal class AudioPlaybackCoordinator(
             }
             State.IDLE, State.FAILED, State.CLOSED -> false
         }
+    }
+
+    /** Release a retired session's queued and active notification audio by identity. */
+    @Synchronized
+    fun cancelNotifications(owner: Any) {
+        pendingNotification?.takeIf { it.notification?.owner === owner }?.let { complete(it.generation) }
+        queued?.takeIf { it.notification?.owner === owner }?.let { complete(it.generation) }
+        val playing = active?.takeIf { it.notificationOwner === owner } ?: return
+        complete(playing.generation)
+        playing.cancel()
     }
 
     /** Cancel the current run and wait up to [timeoutMs] for its owned resources to finish cleanup. */
@@ -174,23 +231,32 @@ internal class AudioPlaybackCoordinator(
 
     private suspend fun consume() {
         try {
-            while (true) {
-                var request = requests.receiveCatching().getOrNull() ?: break
-                while (true) {
-                    val newer = requests.tryReceive().getOrNull() ?: break
-                    request = newer
-                }
+            while (wake.receiveCatching().isSuccess) {
+                if (!hasQualifiedRequest()) continue
                 val previous = active
                 if (previous != null) {
                     previous.cancel()
                     previous.job.cancelAndJoin()
                     clearActive(previous)
                 }
-                if (isClosed()) break
-                if (!isPending(request.generation)) continue
-
+                val request = selectRequest() ?: continue
+                val notification = request.notification
+                var alarm = false
                 val run = try {
                     when {
+                        notification != null -> {
+                            val route = routeFor(notification)
+                            if (route == null) {
+                                complete(request.generation)
+                                continue
+                            }
+                            alarm = route == NotificationAudioRoute.ALARM
+                            factory.createNotification(notification.url, route) {
+                                val currentRoute = routeFor(notification)
+                                currentRoute != null &&
+                                    (route == NotificationAudioRoute.MEDIA || route == currentRoute)
+                            }
+                        }
                         request.stream != null -> factory.createStream(request.stream)
                         request.speech -> factory.createSpeech(request.url)
                         else -> factory.create(request.url)
@@ -201,7 +267,7 @@ internal class AudioPlaybackCoordinator(
                 }
                 val job = scope.launch(start = CoroutineStart.LAZY) {
                     try {
-                        run.execute()
+                        if (alarm) executeAlarm(run) else run.execute()
                         complete(request.generation)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -209,7 +275,7 @@ internal class AudioPlaybackCoordinator(
                         fail(request.generation, error)
                     }
                 }
-                val current = Active(request.generation, run, job)
+                val current = Active(request.generation, notification?.owner, run, job)
                 if (!publishActive(request.generation, current)) {
                     current.cancel()
                     current.job.cancel()
@@ -233,18 +299,62 @@ internal class AudioPlaybackCoordinator(
         }
     }
 
+    private fun routeFor(notification: Notification): NotificationAudioRoute? =
+        if (notification.admit()) notificationRoute(notification.critical) else null
+
+    private suspend fun executeAlarm(run: AudioPlaybackRun) = coroutineScope {
+        val playback = launch { run.execute() }
+        val monitor = launch {
+            while (true) {
+                delay(ALARM_POLICY_POLL_MS)
+                if (!alarmPlaybackAllowed()) {
+                    run.cancel()
+                    playback.cancel()
+                    break
+                }
+            }
+        }
+        try {
+            playback.join()
+        } finally {
+            monitor.cancel()
+        }
+    }
+
+    /** Do not cancel a playing announcement for a queued notification that was since suppressed. */
+    @Synchronized
+    private fun hasQualifiedRequest(): Boolean =
+        !closed && (queued != null || qualifiedNotification() != null)
+
+    @Synchronized
+    private fun selectRequest(): Request? {
+        if (closed) return null
+        qualifiedNotification()?.let { notification ->
+            queued = notification
+            snapshot = Snapshot(State.QUEUED, notification.generation)
+            pendingNotification = null
+        }
+        return queued
+    }
+
+    private fun qualifiedNotification(): Request? {
+        val request = pendingNotification ?: return null
+        if (routeFor(checkNotNull(request.notification)) != null) return request
+        complete(request.generation)
+        return null
+    }
+
     @Synchronized
     private fun isClosed(): Boolean = closed
 
     @Synchronized
-    private fun isPending(requestGeneration: Long): Boolean =
-        !closed && snapshot.generation == requestGeneration && snapshot.state == State.QUEUED
-
-    @Synchronized
     private fun publishActive(requestGeneration: Long, current: Active): Boolean {
-        if (closed || snapshot.generation != requestGeneration || snapshot.state != State.QUEUED) return false
+        if (closed || snapshot.generation != requestGeneration || snapshot.state != State.QUEUED ||
+            pendingNotification != null
+        ) return false
         active = current
         snapshot = Snapshot(State.ACTIVE, requestGeneration)
+        if (queued?.generation == requestGeneration) queued = null
         return true
     }
 
@@ -256,6 +366,8 @@ internal class AudioPlaybackCoordinator(
     @Synchronized
     private fun complete(requestGeneration: Long) {
         if (!closed && snapshot.generation == requestGeneration) snapshot = Snapshot(State.IDLE, requestGeneration)
+        if (pendingNotification?.generation == requestGeneration) pendingNotification = null
+        if (queued?.generation == requestGeneration) queued = null
     }
 
     private fun fail(requestGeneration: Long, error: Throwable) {
@@ -263,10 +375,12 @@ internal class AudioPlaybackCoordinator(
         val detail = error.javaClass.simpleName.takeIf { it.isNotBlank() }?.take(MAX_ERROR_CHARS) ?: "error"
         synchronized(this) {
             if (!closed && snapshot.generation == requestGeneration) snapshot = Snapshot(State.FAILED, requestGeneration, detail)
+            if (queued?.generation == requestGeneration) queued = null
         }
     }
 
     private companion object {
         const val MAX_ERROR_CHARS = 160
+        const val ALARM_POLICY_POLL_MS = 250L
     }
 }

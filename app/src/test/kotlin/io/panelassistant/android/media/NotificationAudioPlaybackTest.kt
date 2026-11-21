@@ -1,0 +1,282 @@
+package io.panelassistant.android.media
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class NotificationAudioPlaybackTest {
+    private class Speaker : AudioPlaybackRunFactory {
+        val played = mutableListOf<Pair<String?, NotificationAudioRoute>>()
+        val stopped = mutableListOf<String?>()
+        var prepared = CompletableDeferred(Unit)
+        var finish: CompletableDeferred<Unit>? = null
+        var cleanup: CompletableDeferred<Unit>? = null
+
+        override fun create(url: String): AudioPlaybackRun =
+            createNotification(url, NotificationAudioRoute.MEDIA) { true }
+
+        override fun createNotification(
+            url: String?,
+            route: NotificationAudioRoute,
+            canStart: () -> Boolean,
+        ): AudioPlaybackRun = object : AudioPlaybackRun {
+            override suspend fun execute() {
+                prepared.await()
+                if (!canStart()) return
+                played += url to route
+                try {
+                    finish?.await() ?: awaitCancellation()
+                } finally {
+                    stopped += url
+                    cleanup?.let { withContext(NonCancellable) { it.await() } }
+                }
+            }
+
+            override fun cancel() = Unit
+        }
+    }
+
+    private class Playback(scope: TestScope) {
+        var uninterrupted = true
+        var mediaLevel = 0.3
+        var alarmLevel = 0.8
+        val speaker = Speaker()
+        val owner = Any()
+        val background = mutableListOf<String>()
+        private lateinit var mediaPrepared: () -> Unit
+        private val media = PanelMediaPlayer(
+            streams = { _, prepared, _ ->
+                mediaPrepared = prepared
+                object : MediaStream {
+                    override val durationMs = 60_000
+                    override fun start() { background += "start" }
+                    override fun pause() { background += "pause" }
+                    override fun release() { background += "release" }
+                }
+            },
+            post = { it() },
+            announce = { _, _ -> error("this fixture only uses the media stream directly") },
+            cancelAnnouncement = {},
+            muted = { mediaLevel == 0.0 },
+            setMuted = {},
+        )
+        private val policy = NotificationAudioPolicy({ uninterrupted }, { mediaLevel }, { alarmLevel })
+        val lane = AudioPlaybackCoordinator(
+            speaker, StandardTestDispatcher(scope.testScheduler),
+            onBusyChanged = { media.hold(PanelMediaPlayer.Hold.ANNOUNCEMENT, it) },
+            notificationRoute = policy::route,
+            alarmPlaybackAllowed = policy::alarmPlaybackAllowed,
+        )
+
+        fun startBackground() {
+            media.command(PanelMediaCommand.Play("http://ha/music", announce = false))
+            mediaPrepared()
+        }
+    }
+
+    @Test fun chimeAndSpeechShareTheAnnouncementLaneAndItsBackgroundMediaHold() = runTest {
+        val playback = Playback(this)
+        playback.startBackground()
+        val lane = playback.lane
+        lane.submit("announcement")
+        runCurrent()
+        val chime = requireNotNull(lane.submitNotification(playback.owner, null, critical = false) { true })
+        runCurrent()
+        val speech = requireNotNull(lane.submitNotification(playback.owner, "speech", critical = true) { true })
+        runCurrent()
+
+        assertEquals(
+            listOf("announcement" to NotificationAudioRoute.MEDIA, null to NotificationAudioRoute.MEDIA, "speech" to NotificationAudioRoute.ALARM),
+            playback.speaker.played,
+        )
+        assertEquals(listOf("announcement", null), playback.speaker.stopped)
+        assertEquals(listOf("start", "pause"), playback.background)
+        assertFalse(lane.cancelGeneration(chime))
+        assertTrue(lane.cancelGeneration(speech))
+        runCurrent()
+        assertEquals(listOf("announcement", null, "speech"), playback.speaker.stopped)
+        assertEquals(listOf("start", "pause", "start"), playback.background)
+        assertTrue(lane.close(1_000))
+    }
+
+    @Test fun backgroundMediaStaysHeldIfAnAnnouncementFinishesBeforeTheQueuedNotificationTakesOver() = runTest {
+        val playback = Playback(this)
+        playback.startBackground()
+        val lane = playback.lane
+        val finishAnnouncement = CompletableDeferred<Unit>()
+        playback.speaker.finish = finishAnnouncement
+        lane.submit("announcement")
+        runCurrent()
+        playback.speaker.finish = null
+        finishAnnouncement.complete(Unit)
+        val chime = requireNotNull(lane.submitNotification(playback.owner, null, critical = false) { true })
+        runCurrent()
+
+        assertEquals(listOf("announcement"), playback.speaker.stopped)
+        assertEquals(listOf("announcement" to NotificationAudioRoute.MEDIA, null to NotificationAudioRoute.MEDIA), playback.speaker.played)
+        assertEquals(listOf("start", "pause"), playback.background)
+        assertTrue(lane.cancelGeneration(chime))
+        runCurrent()
+        assertEquals(listOf("start", "pause", "start"), playback.background)
+        assertTrue(lane.close(1_000))
+    }
+
+    @Test fun retiringASessionStopsItsPlayingAndQueuedAlertsWhileLeavingAnnouncementsAlone() = runTest {
+        val playback = Playback(this)
+        val lane = playback.lane
+        lane.submitNotification(playback.owner, "playing", critical = false) { true }
+        runCurrent()
+        lane.submitNotification(playback.owner, "queued", critical = false) { true }
+        lane.cancelNotifications(playback.owner)
+        runCurrent()
+
+        assertEquals(listOf("playing" to NotificationAudioRoute.MEDIA), playback.speaker.played)
+        assertEquals(listOf("playing"), playback.speaker.stopped)
+        lane.submit("announcement")
+        runCurrent()
+        lane.cancelNotifications(playback.owner)
+        runCurrent()
+        assertEquals("announcement" to NotificationAudioRoute.MEDIA, playback.speaker.played.last())
+        assertEquals(listOf("playing"), playback.speaker.stopped)
+        assertTrue(lane.close(1_000))
+    }
+
+    @Test fun retiringAnOldSessionLeavesTheNewSessionsQueuedAlertAlone() = runTest {
+        val playback = Playback(this)
+        val lane = playback.lane
+        lane.submitNotification(playback.owner, "old", critical = false) { true }
+        runCurrent()
+        lane.submitNotification(Any(), "new", critical = false) { true }
+        lane.cancelNotifications(playback.owner)
+        runCurrent()
+
+        assertEquals(listOf("old", "new"), playback.speaker.played.map { it.first })
+        assertEquals(listOf("old"), playback.speaker.stopped)
+        assertTrue(lane.close(1_000))
+    }
+
+    @Test fun aNotificationSuppressedDuringPriorCleanupLeavesTheQueuedAnnouncementIntact() = runTest {
+        val playback = Playback(this)
+        val lane = playback.lane
+        lane.submit("playing")
+        runCurrent()
+        val cleanup = CompletableDeferred<Unit>()
+        playback.speaker.cleanup = cleanup
+        val queued = requireNotNull(lane.submitForGeneration("queued"))
+        runCurrent()
+        lane.submitNotification(playback.owner, "alert", critical = true) { true }
+        assertEquals(queued, lane.snapshot().generation)
+        playback.mediaLevel = 0.0
+        cleanup.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf("playing", "queued"), playback.speaker.played.map { it.first })
+        assertEquals(listOf("playing"), playback.speaker.stopped)
+        assertTrue(lane.close(1_000))
+    }
+
+    @Test fun anActiveAlarmStopsOnNewMuteOrDndAndLeavesALaterAnnouncementPlaying() = runTest {
+        val playback = Playback(this)
+        val lane = playback.lane
+        lane.submitNotification(playback.owner, "mute", critical = true) { true }
+        runCurrent()
+        assertEquals("mute" to NotificationAudioRoute.ALARM, playback.speaker.played.last())
+        playback.mediaLevel = 0.0
+        advanceTimeBy(251)
+        assertEquals(listOf("mute"), playback.speaker.stopped)
+
+        playback.mediaLevel = 0.3
+        lane.submitNotification(playback.owner, "dnd", critical = true) { true }
+        runCurrent()
+        playback.uninterrupted = false
+        advanceTimeBy(251)
+        assertEquals(listOf("mute", "dnd"), playback.speaker.stopped)
+
+        lane.submit("ordinary")
+        runCurrent()
+        advanceTimeBy(1_000)
+        assertEquals("ordinary" to NotificationAudioRoute.MEDIA, playback.speaker.played.last())
+        assertEquals(listOf("mute", "dnd"), playback.speaker.stopped)
+        assertTrue(lane.close(1_000))
+    }
+
+    @Test fun disallowedNotificationCannotTakeOverAnAnnouncementOrStartWhenPolicyChangesWhileQueued() = runTest {
+        val playback = Playback(this)
+        val lane = playback.lane
+        val playing = requireNotNull(lane.submitForGeneration("announcement"))
+        runCurrent()
+
+        playback.mediaLevel = 0.0
+        assertNull(lane.submitNotification(playback.owner, "muted", critical = true) { true })
+        playback.mediaLevel = 0.3
+        playback.uninterrupted = false
+        assertNull(lane.submitNotification(playback.owner, "DND", critical = true) { true })
+        playback.uninterrupted = true
+        assertNull(lane.submitNotification(playback.owner, null, critical = false) { false })
+
+        val queued = requireNotNull(lane.submitNotification(playback.owner, "cancel while queued", critical = false) { true })
+        assertTrue(lane.cancelGeneration(queued))
+        runCurrent()
+        assertNotNull(lane.submitNotification(playback.owner, "becomes muted", critical = true) { true })
+        assertEquals("the Assist reply still owns its playback", playing, lane.snapshot().generation)
+        playback.mediaLevel = 0.0
+        runCurrent()
+        assertEquals(listOf("announcement" to NotificationAudioRoute.MEDIA), playback.speaker.played)
+        assertEquals(emptyList<String>(), playback.speaker.stopped)
+        assertTrue(lane.cancelGeneration(playing))
+        assertTrue(lane.close(1_000))
+    }
+
+    @Test fun criticalFallsBackToMediaWhenAlarmIsMutedOrNoLouder() = runTest {
+        val playback = Playback(this)
+        val lane = playback.lane
+        playback.alarmLevel = 0.0
+        assertNotNull(lane.submitNotification(playback.owner, "alarm muted", critical = true) { true })
+        runCurrent()
+        playback.alarmLevel = playback.mediaLevel
+        assertNotNull(lane.submitNotification(playback.owner, "alarm equal", critical = true) { true })
+        runCurrent()
+
+        assertEquals(
+            listOf("alarm muted" to NotificationAudioRoute.MEDIA, "alarm equal" to NotificationAudioRoute.MEDIA),
+            playback.speaker.played,
+        )
+        assertTrue(lane.close(1_000))
+    }
+
+    @Test fun preparedSpeechRechecksAdmissionAndPlatformPolicyAtSpeakerStart() = runTest {
+        val playback = Playback(this)
+        val lane = playback.lane
+        var current = true
+        playback.speaker.prepared = CompletableDeferred()
+        assertNotNull(lane.submitNotification(playback.owner, "outdated", critical = true) { current })
+        runCurrent()
+        current = false
+        playback.speaker.prepared.complete(Unit)
+        runCurrent()
+        assertTrue(playback.speaker.played.isEmpty())
+
+        playback.speaker.prepared = CompletableDeferred()
+        assertNotNull(lane.submitNotification(playback.owner, "became quiet", critical = true) { true })
+        runCurrent()
+        playback.uninterrupted = false
+        playback.speaker.prepared.complete(Unit)
+        runCurrent()
+        assertTrue(playback.speaker.played.isEmpty())
+        assertTrue(lane.close(1_000))
+    }
+}

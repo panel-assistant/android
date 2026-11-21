@@ -56,6 +56,8 @@ internal data class PanelAssistantSession(
     val presenceOffer: JSONObject? = null,
     /** True when this session's voice runs can name a pipeline. */
     val voiceRunPipeline: Boolean = false,
+    /** Audio was offered alongside the granted notification capabilities for this hello. */
+    val notificationAudio: Boolean = false,
 ) {
     /** The session token is a bearer for this session's requests; keep it out of logs. */
     override fun toString(): String =
@@ -137,6 +139,7 @@ internal sealed interface PanelAssistantSessionEvent {
         val deadlineMs: Long?,
         val notification: JSONObject?,
         val relayed: Boolean = false,
+        val audio: Any? = null,
     ) : PanelAssistantSessionEvent
 
     /** A command event with no usable `command_id`: there is nothing to answer it with. */
@@ -335,6 +338,7 @@ internal object PanelAssistantTransportProtocol {
     private val KEY_43 = Regex("^[A-Za-z0-9_-]{43}$")
     private const val MAX_SESSION_TOKEN_CHARS = 64
     private const val MAX_CAPABILITIES = 17
+    private val NOTIFICATION_FIELDS = setOf("kind", "command_id", "session", "deadline_ms", "notification")
 
     fun hello(
         id: Long,
@@ -352,6 +356,7 @@ internal object PanelAssistantTransportProtocol {
         bluetooth: JSONObject? = null,
         /** The presence offer (section 28.1, a top-level object), sent while Auto sleep uses Home Assistant presence. */
         presence: JSONObject? = null,
+        notificationAudio: Boolean = false,
     ): String = JSONObject()
         .put("id", id)
         .put("type", COMMAND_HELLO)
@@ -371,6 +376,7 @@ internal object PanelAssistantTransportProtocol {
         .apply { if (CAPABILITY_MANAGEMENT in capabilities) put("managed_profiles", JSONObject().put("version", 1)) }
         .apply { if (bluetooth != null) put("bluetooth", bluetooth) }
         .apply { if (presence != null) put("presence", presence) }
+        .apply { if (notificationAudio && CAPABILITY_NOTIFICATION_RICH in capabilities) put("notification_audio", true) }
         .apply { if (addresses.isNotEmpty()) put("addresses", JSONArray(addresses)) }
         // An explicit statement that these channels cannot be served here, so the integration removes their
         // entities; a channel merely absent from both lists changes nothing. Omitted when empty.
@@ -495,6 +501,7 @@ internal object PanelAssistantTransportProtocol {
         frame: JSONObject,
         helloId: Long,
         offered: List<String> = CAPABILITIES,
+        notificationAudioOffered: Boolean = false,
     ): PanelAssistantHelloOutcome? {
         if (frame.optString("type") != "result" || messageId(frame) != helloId) return null
         if (frame.opt("success") != true) {
@@ -547,7 +554,9 @@ internal object PanelAssistantTransportProtocol {
                 PanelBleWire.granted(result),
                 result.optJSONObject("presence"),
                 result.has("presence"),
-                voiceRunPipeline = CAPABILITY_VOICE in capabilities && result.opt("voice_run_pipeline") == true),
+                voiceRunPipeline = CAPABILITY_VOICE in capabilities && result.opt("voice_run_pipeline") == true,
+                notificationAudio = notificationAudioOffered && CAPABILITY_NOTIFICATIONS in capabilities &&
+                    CAPABILITY_NOTIFICATION_RICH in capabilities),
         )
     }
 
@@ -584,11 +593,16 @@ internal object PanelAssistantTransportProtocol {
         if (kind == "notification") {
             val commandId = (event.opt("command_id") as? String)?.takeIf(COMMAND_ID::matches)
                 ?: return PanelAssistantSessionEvent.MalformedCommand
-            return PanelAssistantSessionEvent.Notification(commandId, event.opt("session") as? String,
-                deadline(event), event.optJSONObject("notification")?.takeIf {
-                    event.toString().toByteArray(Charsets.UTF_8).size <= 16 * 1024 &&
-                        event.keys().asSequence().all { key -> key in setOf("kind", "command_id", "session", "deadline_ms", "notification") }
-                }, event.has("origin"))
+            val withoutAudio = if (event.has("audio")) JSONObject().apply {
+                NOTIFICATION_FIELDS.forEach { key -> putOpt(key, event.opt(key)) }
+            } else event
+            val visual = event.optJSONObject("notification")?.takeIf {
+                event.keys().asSequence().all { it in NOTIFICATION_FIELDS || it == "audio" } &&
+                    withoutAudio.toString().toByteArray(Charsets.UTF_8).size <= 16 * 1024
+            }
+            return PanelAssistantSessionEvent.Notification(
+                commandId, event.opt("session") as? String, deadline(event), visual, event.has("origin"), event.opt("audio"),
+            )
         }
         if (kind == "lifecycle") return lifecycleNotice(event)?.let { PanelAssistantSessionEvent.Lifecycle(it) }
             ?: PanelAssistantSessionEvent.Ignored(kind)

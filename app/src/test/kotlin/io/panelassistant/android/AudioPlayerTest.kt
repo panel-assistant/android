@@ -247,6 +247,21 @@ class AudioPlayerTest {
         assertTrue(undeclared.disconnected)
     }
 
+    @Test fun transferCanRejectARedirectBeforeWritingItsResponseBody() {
+        val redirect = FakeConnection(byteArrayOf(1, 2, 3), 3L, status = 302)
+        val destination = temporary.newFile("redirect")
+        val transfer = HttpAudioTransfer(4L, openConnection = { redirect }, followRedirects = false)
+
+        try {
+            transfer.download("http://example/audio", destination)
+            fail("a redirect is not notification audio")
+        } catch (_: IOException) {
+        }
+        assertFalse(redirect.instanceFollowRedirects)
+        assertTrue(destination.readBytes().isEmpty())
+        assertTrue(redirect.disconnected)
+    }
+
     @Test fun transferLeavesPlatformHttpsVerificationUntouched() {
         val connection = FakeHttpsConnection(byteArrayOf(1, 2, 3), 3L)
         val platformSocketFactory = connection.sslSocketFactory
@@ -325,11 +340,13 @@ class AudioPlayerTest {
         private val bytes: ByteArray,
         private val declaredLength: Long,
         private val suppliedInput: InputStream = ByteArrayInputStream(bytes),
+        private val status: Int = 200,
     ) : HttpURLConnection(URL("http://example/audio")) {
         var disconnected = false
         override fun connect() {}
         override fun usingProxy() = false
         override fun disconnect() { disconnected = true }
+        override fun getResponseCode() = status
         override fun getContentLengthLong() = declaredLength
         override fun getInputStream(): InputStream = suppliedInput
     }

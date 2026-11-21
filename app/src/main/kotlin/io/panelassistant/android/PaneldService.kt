@@ -741,7 +741,9 @@ class PaneldService internal constructor(
             ?.also { proxy -> proxy.bindStatusSink { runtime.observe()?.value?.core?.publishBluetoothProxyState() } }
         haLinks = ServiceHaLinks(
             this, scope, config, teardownBoundary, panelAssistantReporter, panelAssistantCommands,
-            voiceAudio.panelAssistantVoice, voiceAudio.voiceStream, { runtime }, { server },
+            voiceAudio.panelAssistantVoice, voiceAudio.voiceStream,
+            voiceAudio::submitNotificationAudio, voiceAudio::cancelNotificationAudio,
+            { runtime }, { server },
             retryPendingAdbReplacement = { controls.adb.retryPendingReplacement() },
             panelAssistantLogs = io.panelassistant.android.panelassistant.PanelAssistantLogs(config, logCaptureApp, logCaptureSystem, java.io.File(noBackupFilesDir, "panel-log-spool")),
             panelAssistantBluetooth = bluetoothProxy?.sender,

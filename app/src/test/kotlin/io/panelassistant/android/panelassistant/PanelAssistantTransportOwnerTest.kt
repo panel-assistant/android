@@ -51,6 +51,155 @@ import java.util.concurrent.atomic.AtomicInteger
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class PanelAssistantTransportOwnerTest {
 
+    @Test fun `live notification audio reaches the native owner through the granted hello`() = runTest {
+        val capabilities = listOf("notifications_v2", "notification_rich_v1")
+        val connection = FakeConnection(Ha.accepting(capabilities = capabilities))
+        val audio = mutableListOf<Pair<String?, Boolean>>()
+        val guards = mutableListOf<() -> Boolean>()
+        val visual = mutableListOf<String>()
+        val audioOwners = mutableListOf<Any>()
+        val retiredAudioOwners = mutableListOf<Any>()
+        var muted = false
+        val harness = harness(
+            connection,
+            notifications = PanelNotificationSink { notification, _, _ ->
+                visual += notification.id
+                "hardware_unavailable"
+            },
+            notificationAudio = PanelNotificationAudioSink { owner, url, critical, admit ->
+                assertTrue(admit())
+                if (muted) null else {
+                    audio += url to critical
+                    guards += admit
+                    audioOwners += owner
+                    audio.size.toLong()
+                }
+            },
+            retireNotificationAudio = { retiredAudioOwners.add(it) },
+        )
+        val path = "/api/tts_proxy/abcDEF0123456789_-abcd.mp3?authSig=aa.bb.cc"
+        fun send(id: String, message: String?, metadata: JSONObject, token: String = "opaque-session") {
+            val notification = JSONObject().put("id", id).put("prominence", "critical").putOpt("message", message)
+            connection.inbound.trySend(streamEvent(JSONObject().put("kind", "notification").put("command_id", id)
+                .put("session", token).put("deadline_ms", 1_000).put("notification", notification).put("audio", metadata)))
+        }
+        fun result(id: String) = connection.sent.map(::JSONObject).lastOrNull { it.opt("command_id") == id }
+        try {
+            harness.owner.replaceDemand(DEMAND)
+            runCurrent()
+            val hello = JSONObject(connection.sent.first())
+            assertEquals(capabilities, hello.getJSONArray("capabilities").let { array ->
+                (0 until array.length()).map(array::getString)
+            })
+            assertTrue(hello.getBoolean("notification_audio"))
+
+            val chime = JSONObject().put("type", "chime")
+            send("chime", "Laundry ready", chime)
+            runCurrent()
+            assertEquals("applied", result("chime")!!.getString("outcome"))
+            assertEquals(listOf<Pair<String?, Boolean>>(null to true), audio)
+            assertEquals(listOf("chime"), visual)
+            send("chime", "Laundry ready", chime)
+            runCurrent()
+            assertEquals(1, audio.size)
+            assertEquals(1, visual.size)
+
+            val speech = JSONObject().put("type", "speech").put("path", path)
+            send("wrong-session", null, speech, "retired-session")
+            runCurrent()
+            assertNull(result("wrong-session"))
+            val malformed = listOf(
+                "https://ha.example$path", "//other.example$path", "/api/tts_proxy/../secret?authSig=aa.bb.cc",
+                path.replace("authSig", "redirect"), path.substringBefore('?'), "$path&url=https://other.example", "$path#fragment",
+            )
+            malformed.forEachIndexed { index, invalid ->
+                send("bad$index", null, JSONObject().put("type", "speech").put("path", invalid))
+                runCurrent()
+                assertEquals("invalid_value", result("bad$index")!!.getString("code"))
+            }
+            assertEquals(1, audio.size)
+            assertTrue(guards.first()())
+
+            send("speech", null, speech)
+            runCurrent()
+            assertEquals("applied", result("speech")!!.getString("outcome"))
+            assertEquals("https://ha.example$path" to true, audio.last())
+            assertEquals(listOf("chime"), visual)
+            assertFalse("a deferred older receipt cannot take over", guards.first()())
+
+            muted = true
+            send("muted", null, speech)
+            runCurrent()
+            assertEquals("applied", result("muted")!!.getString("outcome"))
+            assertEquals(listOf("chime"), visual)
+            assertEquals(2, audio.size)
+            assertFalse(guards.last()())
+            muted = false
+            send("fresh", null, speech)
+            runCurrent()
+            assertTrue(guards.last()())
+            advanceTimeBy(1_000)
+            assertFalse("the receipt deadline also fences deferred playback", guards.last()())
+            val shortPath = "/api/tts_proxy/generated.mp3?authSig=aa.bb.cc"
+            send("last", null, JSONObject().put("type", "speech").put("path", shortPath))
+            runCurrent()
+            assertEquals("https://ha.example$shortPath" to true, audio.last())
+            assertTrue(guards.last()())
+            harness.owner.replaceDemand(null)
+            assertFalse("route retirement revokes deferred playback immediately", guards.last()())
+            runCurrent()
+            assertEquals(listOf(audioOwners.first()), audioOwners.distinct())
+            assertEquals(listOf(audioOwners.first()), retiredAudioOwners)
+        } finally {
+            harness.owner.close()
+            runCurrent()
+        }
+        assertEquals(listOf(audioOwners.first()), retiredAudioOwners)
+    }
+
+    @Test fun `hello retries without audio before dropping independent optional offers`() = runTest {
+        val capabilities = listOf("notifications_v2", "notification_rich_v1")
+        val accept = Ha.accepting(capabilities = capabilities)
+        val connection = FakeConnection { frame, socket ->
+            if (frame.getString("type") == "panel_assistant/hello" && frame.getLong("id") <= 2) {
+                socket.inbound.trySend(JSONObject().put("id", frame.getLong("id")).put("type", "result")
+                    .put("success", false).put("error", JSONObject().put("code", "invalid_format")).toString())
+            } else {
+                accept(frame, socket)
+            }
+        }
+        val harness = harness(
+            connection,
+            logs = PanelAssistantLogs(emptyMap(), { JSONObject().put("host", "collector.lan") }),
+            notifications = PanelNotificationSink { _, _, _ -> null },
+            notificationAudio = PanelNotificationAudioSink { _, _, _, _ -> 1L },
+            filterReporter = PanelAssistantFilterReporter(),
+        )
+        try {
+            harness.owner.replaceDemand(DEMAND)
+            runCurrent()
+            val hellos = connection.sent.map(::JSONObject).filter { it.getString("type") == "panel_assistant/hello" }
+            assertEquals(listOf(1L, 2L, 3L), hellos.map { it.getLong("id") })
+            val (original, audioFallback, legacyFallback) = hellos
+            assertTrue(original.getBoolean("notification_audio"))
+            assertEquals(1, original.getJSONObject("logs").getInt("reliable"))
+            val originalCapabilities = original.getJSONArray("capabilities")
+            val offered = (0 until originalCapabilities.length()).map(originalCapabilities::getString)
+            assertTrue("entity_filter" in offered)
+            val expected = JSONObject(original.toString()).put("id", 2)
+            expected.remove("notification_audio")
+            assertEquals(expected.toString(), audioFallback.toString())
+            assertFalse(legacyFallback.has("notification_audio"))
+            assertFalse(legacyFallback.getJSONObject("logs").has("reliable"))
+            assertFalse(legacyFallback.getJSONObject("logs").has("stream"))
+            assertEquals(JSONArray(offered - "entity_filter").toString(), legacyFallback.getJSONArray("capabilities").toString())
+            assertEquals(PanelAssistantTransportPhase.CONNECTED, harness.owner.status.phase)
+            assertFalse(harness.owner.status.session!!.notificationAudio)
+        } finally {
+            harness.owner.close()
+        }
+    }
+
     @Test fun `hello reports the current listener port on each connection`() =
         io.panelassistant.android.http.PaneldListenerPortTest.withDefaultPortLock { runTest {
         val first = FakeConnection(Ha.accepting())
@@ -2023,6 +2172,10 @@ class PanelAssistantTransportOwnerTest {
         checkPreferred: suspend () -> Boolean = { false },
         onTransportFailure: (io.panelassistant.android.HaConnectionRoute) -> Unit = {},
         logs: PanelAssistantLogs? = null,
+        notifications: PanelNotificationSink? = null,
+        notificationAudio: PanelNotificationAudioSink? = null,
+        retireNotificationAudio: (Any) -> Unit = {},
+        filterReporter: PanelAssistantFilterReporter? = null,
     ): Harness {
         val connector = FakeConnector(this, script.toMutableList(), repeating, repeatingFailure)
         val forces = mutableListOf<Boolean>()
@@ -2053,6 +2206,10 @@ class PanelAssistantTransportOwnerTest {
             onLifecycleDisconnected = onLifecycleDisconnected,
             onLifecycleRetired = onLifecycleRetired,
             logs = logs,
+            notifications = notifications,
+            notificationAudio = notificationAudio,
+            retireNotificationAudio = retireNotificationAudio,
+            filterReporter = filterReporter,
         )
         harness = Harness(owner, connector, forces)
         return harness

@@ -16,6 +16,7 @@ import io.panelassistant.android.panelassistant.PanelAssistantLogs
 import io.panelassistant.android.panelassistant.PanelAssistantStateReporter
 import io.panelassistant.android.panelassistant.PanelAssistantTransportDemand
 import io.panelassistant.android.panelassistant.PanelAssistantTransportOwner
+import io.panelassistant.android.panelassistant.PanelNotificationAudioSink
 import io.panelassistant.android.panelassistant.PanelAssistantVoice
 import io.panelassistant.android.panelassistant.PanelAssistantVoiceStream
 import io.panelassistant.android.panelassistant.panelAssistantTransportDemand
@@ -88,6 +89,8 @@ internal class ServiceHaLinks(
     panelAssistantCommands: PanelAssistantCommandSink,
     panelAssistantVoice: PanelAssistantVoice,
     voiceStream: PanelAssistantVoiceStream,
+    submitNotificationAudio: (Any, String?, Boolean, () -> Boolean) -> Long?,
+    cancelNotificationAudio: (Any) -> Unit,
     private val runtime: () -> ServiceRuntimeOwner<PaneldService.NetworkRuntime>,
     private val server: () -> PaneldServer,
     retryPendingAdbReplacement: () -> Unit,
@@ -205,6 +208,12 @@ internal class ServiceHaLinks(
             bluetooth = panelAssistantBluetooth,
             requests = panelAssistantRequests,
             notifications = PanelNotificationRuntime,
+            notificationAudio = PanelNotificationAudioSink { owner, url, critical, admit ->
+                if (config.notificationsEnabled) {
+                    submitNotificationAudio(owner, url, critical) { config.notificationsEnabled && admit() }
+                } else null
+            },
+            retireNotificationAudio = cancelNotificationAudio,
             sharedSettings = io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.of(config),
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },
             onConnection = { session, accepted ->
