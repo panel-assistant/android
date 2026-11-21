@@ -126,7 +126,7 @@ run-replacement-lease: $(BUILD)/replacement-lease-old $(BUILD)/replacement-lease
 	@$(call fresh_root,replacement-lease)
 	$(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-new
 run-version: $(BUILD)/hapaneld-helper
-	test "$$($(BUILD)/hapaneld-helper --version)" = "HELPER version=1.18.0 proto=1.18"
+	test "$$($(BUILD)/hapaneld-helper --version)" = "HELPER version=1.19.0 proto=1.19"
 run-replacement-identity: $(BUILD)/hapaneld-helper-old $(BUILD)/hapaneld-helper-new
 	bash ./test/replacement_identity_test.sh $(BUILD)/hapaneld-helper-old $(BUILD)/hapaneld-helper-new
 $(BUILD)/replacement-adb-choice: test/replacement_handoff.py Makefile | $(BUILD)
@@ -232,10 +232,10 @@ request-timeout-test: run-request-timeout
 bounded-exec-test: run-bounded-exec
 $(BUILD)/bounded-exec: test/bounded_exec.c $(SRC_DIR)/sysexec.c | $(BUILD)
 	$(CC) $(CFLAGS) -I$(SRC_DIR) test/bounded_exec.c $(SRC_DIR)/sysexec.c $(LDLIBS) -o $@
-# Real dispatcher + real bounded exec; only Android executable paths are remapped in the fixture.
+# Real dispatcher and bounded exec with host Android command and syscall fixtures.
 actuator-exec-test: run-actuator-exec
 $(BUILD)/actuator-exec: $(CORE_SRCS) $(SRC_DIR)/sysexec.c test/actuator_exec.c | $(BUILD)
-	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_FRAMEWORK_TIMEOUT_MS=200U -DHAPANELD_INSTALL_TIMEOUT_MS=900U -I$(SRC_DIR) -Itest $(CORE_SRCS) $(SRC_DIR)/sysexec.c test/actuator_exec.c $(LDLIBS) -Wl,--wrap=execve -o $@
+	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_FRAMEWORK_TIMEOUT_MS=200U -DHAPANELD_INSTALL_TIMEOUT_MS=900U -I$(SRC_DIR) -Itest $(CORE_SRCS) $(SRC_DIR)/sysexec.c test/actuator_exec.c $(LDLIBS) -Wl,--wrap=execve -Wl,--wrap=statvfs -Wl,--wrap=fsync -Wl,--wrap=poll -o $@
 
 $(BUILD)/logcat-fixture: test/logcat_fixture.c | $(BUILD)
 	$(CC) $(CFLAGS) test/logcat_fixture.c -o $@

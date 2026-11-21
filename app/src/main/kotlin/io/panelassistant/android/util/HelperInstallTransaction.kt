@@ -22,6 +22,7 @@ internal class HelperInstallTransaction(
         apk: File,
         stagingDir: File,
         strictUpgrade: Boolean = false,
+        component: String = if (strictUpgrade) "webview" else "apk",
         beforeSubmit: (() -> InstallOutcome.Failure?)? = null,
     ): InstallOutcome {
         if (!apk.isFile || apk.length() <= 0L) {
@@ -35,13 +36,21 @@ internal class HelperInstallTransaction(
                 refusal == null
             }
         }
-        val streamCommand = "${if (strictUpgrade) "INSTALLSTREAMUPGRADE" else "INSTALLSTREAM"} ${apk.length()}"
-        val streamed = if (submissionAllowed == null) daemon.sendFile(streamCommand, apk, timeoutMs)
-            else daemon.sendFile(streamCommand, apk, timeoutMs, submissionAllowed)
+        val streamVerb = if (strictUpgrade) "INSTALLSTREAMUPGRADE" else "INSTALLSTREAM"
+        val size = apk.length()
+        fun sendStream(verb: String): DaemonStreamResult {
+            val command = "$verb $size"
+            return if (submissionAllowed == null) daemon.sendFile(command, apk, timeoutMs)
+            else daemon.sendFile(command, apk, timeoutMs, submissionAllowed)
+        }
+        val reasoned = sendStream("${streamVerb}2")
+        val readReason = reasoned != DaemonStreamResult.Unsupported
+        // An unsupported verb accepts no bytes. Recheck live admission before the same-policy fallback.
+        val streamed = if (readReason) reasoned else sendStream(streamVerb)
         when (streamed) {
             is DaemonStreamResult.Reply -> {
                 apk.delete()
-                return daemonInstallReply(streamed.value)
+                return daemonInstallReply(streamed.value, component, readReason)
             }
             DaemonStreamResult.NotSubmitted -> {
                 apk.delete()
@@ -49,7 +58,7 @@ internal class HelperInstallTransaction(
             }
             DaemonStreamResult.Indeterminate -> {
                 apk.delete()
-                return InstallOutcome.Retryable("install outcome unknown: streamed input released", mayHaveCommitted = true)
+                return indeterminate(component, "streamed input released")
             }
             DaemonStreamResult.Unsupported -> Unit
         }
@@ -57,7 +66,7 @@ internal class HelperInstallTransaction(
         // Older helpers' verbs permit downgrades. Never negotiate down to them for a provider update.
         if (strictUpgrade) {
             apk.delete()
-            return InstallOutcome.Rejected("install refused: helper does not support upgrade-only installation")
+            return InstallOutcome.Retryable("install refused: helper does not support upgrade-only installation")
         }
 
         val owned = staging.claim(apk, stagingDir)
@@ -70,7 +79,7 @@ internal class HelperInstallTransaction(
         return when (result) {
             is DaemonLongResult.Reply -> {
                 staging.release(owned, delete = true)
-                daemonInstallReply(result.value)
+                daemonInstallReply(result.value, component, readReason = false)
             }
             DaemonLongResult.NotSubmitted -> {
                 staging.release(owned, delete = true)
@@ -78,19 +87,59 @@ internal class HelperInstallTransaction(
             }
             DaemonLongResult.Indeterminate -> {
                 staging.release(owned, delete = false)
-                InstallOutcome.Retryable("install outcome unknown: helper staging retained for safety", mayHaveCommitted = true)
+                indeterminate(component, "helper staging retained for safety")
             }
         }
     }
 
-    /** Preserve retryable helper admission/staging failures ([InstallOutcome.Retryable]) instead of
-     * collapsing them into the durable package-manager rejection ([InstallOutcome.Rejected]) used by
-     * WebView's same-pin loop guard. */
-    private fun daemonInstallReply(reply: String): InstallOutcome = when (reply.trim()) {
-        "OK" -> InstallOutcome.Succeeded
-        "BUSY" -> InstallOutcome.Retryable("install failed: daemon busy")
-        "STREAMERR" -> InstallOutcome.Retryable("install failed: daemon stream staging failed")
-        else -> InstallOutcome.Rejected("install failed: daemon install failed")
+    private fun daemonInstallReply(reply: String, component: String, readReason: Boolean): InstallOutcome {
+        val response = if (readReason) reply else reply.trim()
+        when (response) {
+            "OK" -> return InstallOutcome.Succeeded
+            "BUSY" -> return InstallOutcome.Retryable(
+                "install failed: daemon busy",
+                FailureReason.DAEMON_BUSY.presentation(component),
+            )
+            "STREAMERR" -> return InstallOutcome.Retryable(
+                "install failed: daemon stream staging failed",
+                FailureReason.STAGING_FAILED.presentation(component),
+            )
+        }
+        val reason = if (readReason) FailureReason.fromReply(reply) else null
+        val failure = reason ?: FailureReason.UNKNOWN_REPLY
+        if (reason == null && response != "ERR") return indeterminate(component, failure.description)
+        val presentation = failure.presentation(component)
+        val message = "install failed: ${failure.description}"
+        return if (failure.durable) InstallOutcome.Rejected(message, presentation)
+        else InstallOutcome.Retryable(message, presentation)
+    }
+
+    private fun indeterminate(component: String, detail: String): InstallOutcome.Retryable = InstallOutcome.Retryable(
+        "install outcome unknown: $detail",
+        FailureReason.UNKNOWN_REPLY.presentation(component),
+        mayHaveCommitted = true,
+    )
+
+    private enum class FailureReason(val description: String, val durable: Boolean = false) {
+        NO_SPACE("insufficient free storage on the panel"),
+        STAGING_FAILED("the root helper could not stage the APK"),
+        UPLOAD_FAILED("the APK upload to the root helper did not complete"),
+        SIGNATURE_MISMATCH("Android rejected the APK signature", durable = true),
+        VERSION_DOWNGRADE("Android refused to install an older version"),
+        INVALID_APK("Android rejected the APK as invalid", durable = true),
+        PM_FAILED("Android could not install the APK"),
+        DAEMON_BUSY("daemon busy"),
+        UNKNOWN_REPLY("the root helper did not report why");
+
+        fun presentation(component: String) = InstallPresentation(
+            if (durable) "install-durable-rejection" else "install-retryable-failure",
+            mapOf("component" to component, "install_reason" to name.lowercase()),
+        )
+
+        companion object {
+            fun fromReply(reply: String): FailureReason? =
+                entries.firstOrNull { it != DAEMON_BUSY && it != UNKNOWN_REPLY && reply == "FAIL ${it.name}" }
+        }
     }
 
     companion object {

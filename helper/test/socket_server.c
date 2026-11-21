@@ -85,6 +85,8 @@ int main(int argc, char **argv) {
     if (gfx) sysexec_stub_add_popen("dumpsys gfxinfo io.panelassistant.android", gfx, 0);
     const char *wifi = getenv("HAPANELD_TEST_WIFI_STATUS");
     if (wifi) sysexec_stub_add_popen("cmd wifi status", wifi, 0);
+    const char *pm_failure = getenv("HAPANELD_TEST_PM_FIRST_FAILURE");
+    if (pm_failure) sysexec_stub_add_popen_times("pm install", pm_failure, 1 << 8, 1);
     static const char *const adb_names[] = { "service.adb.listen_addrs", "service.adb.tcp.port",
         "persist.adb.tcp.port", "service.adb.tls.port", "persist.adb.tls_server.enable" };
     for (unsigned i = 0; i < 5; i++) {

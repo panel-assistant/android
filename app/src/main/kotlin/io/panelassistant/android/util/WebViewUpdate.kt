@@ -154,6 +154,7 @@ internal class WebViewUpdate(
         // A finished install that the panel no longer carries (its WebView was rolled back) is history,
         // not a transaction: keeping it would report "installing" for good and hide the next offer.
         val candidateSpec = candidate()?.second?.takeIf { it.apkSha256 == previous.optString("artifact_sha256") }
+        val legacyRefusal = state == "rejected" && previous.optString("reason") == "install_refused"
         // The package readback must agree before durable state goes; it stops at the version on a rolled-back panel.
         if (state == "installed" && candidateSpec != null && providerOlder(observation, candidateSpec) &&
             !io.installedMatches(candidateSpec)
@@ -163,17 +164,20 @@ internal class WebViewUpdate(
             stage(candidateSpec).delete()
             return
         }
-        // Only an uncertain package submission needs evidence for the same candidate.
-        val spec = if (state == "submitted_unknown") {
-            candidate()?.second?.takeIf { it.apkSha256 == previous.optString("artifact_sha256") } ?: return
-        } else null
-        val next = when {
-            state == "submitted_unknown" && spec != null && io.installedMatches(spec) -> "installed"
-            state == "downloading" || state == "verified" -> "deferred"
+        // Old receipts applied the same label to transient failures and actual package rejections.
+        val (next, reason) = when {
+            (legacyRefusal || state == "submitted_unknown") &&
+                candidateSpec != null && io.installedMatches(candidateSpec) -> "installed" to null
+            legacyRefusal -> "deferred" to "install_unavailable"
+            state == "downloading" || state == "verified" -> "deferred" to "interrupted"
             else -> return
         }
-        runCatching { save(JSONObject(previous.toString()).put("state", next).put("reason", if (next == "deferred") "interrupted" else JSONObject.NULL)) }
-        if (next == "installed" && spec != null) stage(spec).delete()
+        runCatching {
+            val reconciled = JSONObject(previous.toString()).put("state", next).put("reason", reason ?: JSONObject.NULL)
+            if (next == "installed") reconciled.remove("cause")
+            save(reconciled)
+        }
+        if (next == "installed" && candidateSpec != null) stage(candidateSpec).delete()
     }
 
     private suspend fun runInstall(requestId: String, spec: WebViewSpec, ticket: InstallProgress.Ticket, blob: Blob?) {
@@ -213,8 +217,8 @@ internal class WebViewUpdate(
                 synchronized(lock) {
                     val latest = io.observe()
                     val refusal = if (candidate()?.second != spec) "candidate_changed" else refusal(latest, spec)
-                    if (refusal != null) InstallOutcome.Rejected(refusal)
-                    else if (!validStage(completed, spec)) InstallOutcome.Rejected("artifact_mismatch")
+                    if (refusal != null) InstallOutcome.Retryable(refusal)
+                    else if (!validStage(completed, spec)) InstallOutcome.Retryable("artifact_mismatch")
                     else try {
                         // Durable before any submission: process/socket loss can never authorize replay.
                         save(transaction(requestId, spec, latest.processId, "submitted_unknown", supplied = supplied))
@@ -229,10 +233,15 @@ internal class WebViewUpdate(
                     result = if (io.installedMatches(spec)) "installed" else "submitted_unknown"
                     reason = if (result == "installed") null else "readback_unavailable"
                 }
-                is InstallOutcome.Rejected -> { result = "rejected"; reason = "install_refused" }
+                is InstallOutcome.Rejected -> {
+                    result = "rejected"
+                    reason = "package_manager_rejected"
+                    cause = outcome.presentation?.params?.get("install_reason")
+                }
                 is InstallOutcome.Retryable -> {
                     result = if (outcome.mayHaveCommitted) "submitted_unknown" else "deferred"
                     reason = if (outcome.mayHaveCommitted) "reply_lost" else "install_unavailable"
+                    cause = outcome.presentation?.params?.get("install_reason")
                 }
             }
         } catch (_: Exception) {

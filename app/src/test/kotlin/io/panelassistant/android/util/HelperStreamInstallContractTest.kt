@@ -23,12 +23,19 @@ import org.junit.Test
 
 class HelperStreamInstallContractTest {
     @Test(timeout = 120_000)
-    fun ordinaryInstallUsesNativeStreamContract() = checkInstall(strictUpgrade = false, verb = "INSTALLSTREAM")
+    fun ordinaryInstallUsesNativeStreamContract() = checkInstall(strictUpgrade = false, verb = "INSTALLSTREAM2")
 
     @Test(timeout = 120_000)
-    fun strictUpgradeUsesNativeUpgradeStreamContract() = checkInstall(strictUpgrade = true, verb = "INSTALLSTREAMUPGRADE")
+    fun strictUpgradeUsesNativeUpgradeStreamContract() = checkInstall(strictUpgrade = true, verb = "INSTALLSTREAMUPGRADE2")
 
-    private fun checkInstall(strictUpgrade: Boolean, verb: String) {
+    @Test(timeout = 120_000)
+    fun nativePackageManagerStorageFailureAllowsTheSameApkToBeRetried() = checkInstall(
+        strictUpgrade = false,
+        verb = "INSTALLSTREAM2",
+        pmFirstFailure = "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]\n",
+    )
+
+    private fun checkInstall(strictUpgrade: Boolean, verb: String, pmFirstFailure: String? = null) {
         val executable = System.getProperty("hapaneld.helper.socketTestServer")
         assumeTrue("native socket contract requires a Linux host", executable != null)
         assertTrue(File(requireNotNull(executable)).isFile, "native socket server was not built")
@@ -45,24 +52,33 @@ class HelperStreamInstallContractTest {
                 var server: Process? = null
                 try {
                     server = ProcessBuilder(executable, socket.toString(), root.toString())
+                        .apply { pmFirstFailure?.let { environment()["HAPANELD_TEST_PM_FIRST_FAILURE"] = it } }
                         .redirectErrorStream(true).start()
                     assertEquals("READY", server.inputStream.bufferedReader().readLine())
-                    val source = root.resolve("input.apk").toFile().apply {
-                        writeBytes(byteArrayOf(0x50, 0x4b, 0, 4, 0x7f))
-                    }
-                    val length = source.length()
+                    val payload = byteArrayOf(0x50, 0x4b, 0, 4, 0x7f)
+                    val source = root.resolve("input.apk").toFile()
                     val staging = root.resolve("caller-staging").toFile().apply { mkdir() }
                     val daemon = StreamDaemon(socket)
+                    val install = HelperInstallTransaction(daemon)
+                    val expectedCommands = mutableListOf<String>()
+                    fun submit(expected: InstallOutcome) {
+                        source.writeBytes(payload)
+                        expectedCommands += "$verb ${source.length()}"
+                        assertEquals(expected, install.install(source, staging, strictUpgrade))
+                        assertEquals(expectedCommands, daemon.streamCommands)
+                        assertEquals(emptyList(), daemon.legacyCommands, "stream submission must not use pathname fallback")
+                        assertFalse(source.exists(), "terminal stream reply releases caller input")
+                        assertEquals(emptyList(), staging.listFiles()?.toList())
+                        assertFalse(File("/tmp/hapaneld-helper-install-stream-test.apk").exists())
+                    }
 
-                    assertEquals(
-                        InstallOutcome.Succeeded,
-                        HelperInstallTransaction(daemon).install(source, staging, strictUpgrade),
-                    )
-                    assertEquals(listOf("$verb $length"), daemon.streamCommands)
-                    assertEquals(emptyList(), daemon.legacyCommands, "stream success must not use pathname fallback")
-                    assertFalse(source.exists(), "terminal stream reply releases caller input")
-                    assertEquals(emptyList(), staging.listFiles()?.toList())
-                    assertFalse(File("/tmp/hapaneld-helper-install-stream-test.apk").exists())
+                    if (pmFirstFailure != null) {
+                        submit(InstallOutcome.Retryable(
+                            "install failed: insufficient free storage on the panel",
+                            InstallPresentation("install-retryable-failure", mapOf("component" to "apk", "install_reason" to "no_space")),
+                        ))
+                    }
+                    submit(InstallOutcome.Succeeded)
                 } finally {
                     server?.let {
                         it.destroy()

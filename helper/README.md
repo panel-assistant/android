@@ -17,7 +17,7 @@ Newline-terminated ASCII on the abstract UNIX socket `@hapaneld-helper`. Ordinar
 
 | Command | Effect | Reply |
 | --- | --- | --- |
-| `VERSION` | read the helper identity without touching hardware | `HELPER version=1.18.0 proto=1.18` / `ERR` when arguments are supplied |
+| `VERSION` | read the helper identity without touching hardware | `HELPER version=1.19.0 proto=1.19` / `ERR` when arguments are supplied |
 | `RGB <r> <g> <b>` | set LED colour (each 0..255) | `OK` / `ERR` |
 | `OFF` | LED off | `OK` / `ERR` |
 | `BTN <0..255>` | button-backlight brightness | `OK` / `ERR` |
@@ -36,6 +36,7 @@ Newline-terminated ASCII on the abstract UNIX socket `@hapaneld-helper`. Ordinar
 | `SETHOME <pkg/cls>` | set the default home (launcher) to a component — re-asserts the dashboard app as home after a HOME-app install clears it | `OK` / `ERR` |
 | `OVERLAY <pkg> [mode]` | read or set the package's `SYSTEM_ALERT_WINDOW` app-op; omit `mode` to query, or use `allow`, `deny`, `ignore`, `default`, or `foreground` to restore an exact prior state | `MODE=<mode>` / `OK` / `ERR` |
 | `APPSTATE <pkg>` | app-watchdog probe: is the package alive and focused? (`pidof` + focused window) | `FG` / `BG` / `DEAD` / `ERR` |
+| `INSTALLSTREAM2 <bytes>` / `INSTALLSTREAMUPGRADE2 <bytes>` | stage one byte-counted APK and invoke PackageManager once. The upgrade-only form omits the downgrade flag (protocol 1.19) | `READY`, then send the declared payload and half-close the socket. Replies are `OK`, a fixed `FAIL <reason>`, or EOF if the result is uncertain. Before upload, the helper can reply `BUSY`, `STREAMERR` for an invalid declaration, or `FAIL <reason>`. |
 | `COMPANIONCAPS` | exact Companion data-protocol compatibility probe | `COMPANIONCAPS 1 BACKUP RESTORE STATUS JOURNAL` |
 | `COMPANIONSTATUS` | report whether the daemon-wide Companion transaction lane is available | `IDLE` / `BUSY` |
 | `COMPANIONBACKUP <pkg>` | recover any interrupted transaction, force-stop a supported HA Companion package, descriptor-open and validate its fixed login files, stream a bounded raw snapshot including optional DB WAL/SHM, then relaunch only from a proven-safe state | `BACKUP <count> <bytes>` + framed `FILE <relative> <bytes>` payloads + `DONE [RELAUNCH_ERR]`, or `BUSY` / `ERR [RELAUNCH_ERR]` |
@@ -80,6 +81,12 @@ Newline-terminated ASCII on the abstract UNIX socket `@hapaneld-helper`. Ordinar
 | `PA_HANDBACK vendor\|component <pkg/class>` | hand HOME to the fixed Shelly splash or to a component that passes the HOME validator, read it back, then observe as `PA_OBSERVE move` (protocol 1.17) | `OK <n>` + identity, `handed=0\|1` and the move keys / `ERR home-unsafe` / `ERR <code>` |
 | `PING` | liveness probe | `OK` |
 | anything else | — | `ERR` |
+
+The reasoned install verbs return `NO_SPACE` for staging or PackageManager storage exhaustion,
+`STAGING_FAILED` for other staging errors, and `UPLOAD_FAILED` for an incomplete or malformed
+payload. A completed PackageManager command can report `SIGNATURE_MISMATCH`, `VERSION_DOWNGRADE`,
+`INVALID_APK`, or the generic `PM_FAILED`. Its raw output stays local. The original
+`INSTALLSTREAM` and `INSTALLSTREAMUPGRADE` verbs retain their legacy replies.
 
 `ADBRECOVERYENSURE` accepts no paths, build IDs or commands. A merged helper proves its shared compatibility endpoint instead of starting a competing lease owner. The fixed secondary executable and `--adb-recovery` entry remain for older bootstrap callers. When no main helper is running, a verified secondary executable can start the merged service; an occupied incompatible main socket is refused. This secondary bootstrap does not acquire canonical Guard replacement authority. The command does not arm or renew a lease.
 

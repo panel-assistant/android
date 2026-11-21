@@ -521,24 +521,31 @@ int sysexec_capture_argv(const char *path, const char *const argv[], char *outpu
 
 static int capture_argv_io(const char *path, const char *const argv[], char *output,
                            size_t capacity, unsigned timeout_ms, int *timed_out,
-                           char *const env[], size_t *output_size, int stdin_fd, int merge_stderr);
+                           char *const env[], size_t *output_size, int stdin_fd, int merge_stderr,
+                           int drain_overflow);
 
 static int capture_argv_timeout_env(const char *path, const char *const argv[], char *output,
                                  size_t capacity, unsigned timeout_ms, int *timed_out,
                                  char *const env[], size_t *output_size) {
-    return capture_argv_io(path, argv, output, capacity, timeout_ms, timed_out, env, output_size, -1, 0);
+    return capture_argv_io(path, argv, output, capacity, timeout_ms, timed_out, env, output_size, -1, 0, 0);
 }
 
 int sysexec_capture_argv_io(const char *path, const char *const argv[], char *output,
                             size_t capacity, unsigned timeout_ms, int *timed_out,
                             int stdin_fd, int merge_stderr) {
     return capture_argv_io(path, argv, output, capacity, timeout_ms, timed_out, clean_env, NULL,
-                           stdin_fd, merge_stderr);
+                           stdin_fd, merge_stderr, 0);
+}
+
+int sysexec_capture_argv_result(const char *path, const char *const argv[], char *output,
+                               size_t capacity, size_t *used, unsigned timeout_ms) {
+    return capture_argv_io(path, argv, output, capacity, timeout_ms, NULL, clean_env, used, -1, 1, 1);
 }
 
 static int capture_argv_io(const char *path, const char *const argv[], char *output,
                            size_t capacity, unsigned timeout_ms, int *timed_out,
-                           char *const env[], size_t *output_size, int stdin_fd, int merge_stderr) {
+                           char *const env[], size_t *output_size, int stdin_fd, int merge_stderr,
+                           int drain_overflow) {
     if (output_size) *output_size = 0;
     if (timed_out) *timed_out = 0;
     if (!path || path[0] != '/' || !argv || !argv[0] || !output || capacity == 0 ||
@@ -576,13 +583,16 @@ static int capture_argv_io(const char *path, const char *const argv[], char *out
     }
     unsigned long long deadline = start + timeout_ms;
     size_t used = 0;
-    int status = 0, reaped = 0, eof = 0, failed = 0;
+    int status = 0, reaped = 0, eof = 0, failed = 0, overflow = 0;
     while (!reaped || !eof) {
-        for (;;) {
+        while (!eof) {
             if (used == capacity - 1) {
-                unsigned char extra;
-                ssize_t more = read(pipefd[0], &extra, 1);
-                if (more > 0) failed = 1;
+                char extra[4096];
+                ssize_t more = read(pipefd[0], extra, drain_overflow ? sizeof extra : 1);
+                if (more > 0) {
+                    overflow = 1;
+                    if (!drain_overflow) failed = 1;
+                }
                 else if (more == 0) eof = 1;
                 else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) failed = 1;
                 break;
@@ -616,9 +626,10 @@ static int capture_argv_io(const char *path, const char *const argv[], char *out
         unsigned long long remaining = deadline - now;
         int wait_ms = (int)(remaining < 20ULL ? remaining : 20ULL);
         struct pollfd event = { .fd = pipefd[0], .events = POLLIN | POLLHUP };
-        int polled;
-        do polled = poll(&event, 1, wait_ms); while (polled < 0 && errno == EINTR);
-        if (polled < 0) { failed = 1; break; }
+        // After pipe EOF only the owning child's status matters. Returning to the outer loop
+        // on EINTR recomputes the remaining time instead of starting a fresh wait.
+        int polled = poll(&event, eof ? 0 : 1, wait_ms);
+        if (polled < 0 && errno != EINTR) { failed = 1; break; }
     }
     if (failed) {
         if (reaped) (void)signal_process_group(pid);
@@ -629,7 +640,8 @@ static int capture_argv_io(const char *path, const char *const argv[], char *out
     }
     close(pipefd[0]);
     output[used] = '\0';
-    if (output_size) *output_size = used;
+    if (overflow) output[0] = '\0';
+    else if (output_size) *output_size = used;
     return status;
 }
 

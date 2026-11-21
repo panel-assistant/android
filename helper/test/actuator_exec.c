@@ -1,5 +1,5 @@
 // Exercise ordinary socket callers with production dispatch, deadlines and child supervision.
-// Only execve's Android destinations are mapped to real host shell fixtures. Their two-second
+// Android execve destinations are mapped to real host shell fixtures. Their two-second
 // self-completion bounds the broken-base proof even if the caller selects an unbounded primitive.
 #define _GNU_SOURCE
 #include "test_tmp.h"
@@ -17,6 +17,7 @@
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -27,16 +28,49 @@ static int failures, checks;
 
 enum fixture { FAST, WEDGE_FIRST, WEDGE_SECOND, SHARED_RELOAD,
     SHARED_BOOTCHIME, SHARED_ACCESSIBILITY, BATTERY_FALLBACK, BATTERY_TIMEOUT,
-    SLOW_INSTALL, FAILED_INSTALL };
+    SLOW_INSTALL, FAILED_INSTALL, SCRIPTED_INSTALL, INSTALL_NO_SPACE, INSTALL_SYNC_NO_SPACE,
+    INSTALL_EARLY_EOF, INSTALL_INTERRUPTED };
 static enum fixture mode;
+static const char *pm_program;
+static unsigned eof_polls;
+static unsigned long interrupt_until_ms;
 static char directory[256];
 struct observations { unsigned calls, invalid; char commands[8][384]; };
 static struct observations *observed;
+
+int __real_statvfs(const char *path, struct statvfs *space);
+int __wrap_statvfs(const char *path, struct statvfs *space) {
+    int rc = __real_statvfs(path, space);
+    if (rc == 0 && mode == INSTALL_NO_SPACE) space->f_bavail = 0;
+    return rc;
+}
+
+int __real_fsync(int fd);
+int __wrap_fsync(int fd) {
+    if (mode != INSTALL_SYNC_NO_SPACE) return __real_fsync(fd);
+    errno = ENOSPC;
+    return -1;
+}
 
 static unsigned long now_ms(void) {
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) exit(2);
     return (unsigned long)now.tv_sec * 1000UL + (unsigned long)now.tv_nsec / 1000000UL;
+}
+
+int __real_poll(struct pollfd *fds, nfds_t count, int timeout);
+int __wrap_poll(struct pollfd *fds, nfds_t count, int timeout) {
+    // Only the bounded capture uses these small poll intervals in this request fixture.
+    if (timeout <= 20 && mode == INSTALL_INTERRUPTED && now_ms() < interrupt_until_ms) {
+        const struct timespec brief = { .tv_nsec = 1000000 };
+        (void)nanosleep(&brief, NULL);
+        errno = EINTR;
+        return -1;
+    }
+    int rc = __real_poll(fds, count, timeout);
+    if (timeout <= 20 && mode == INSTALL_EARLY_EOF && rc > 0 && count == 1 && (fds[0].revents & POLLHUP))
+        eof_polls++;
+    return rc;
 }
 
 int __real_execve(const char *path, char *const argv[], char *const envp[]);
@@ -56,6 +90,11 @@ int __wrap_execve(const char *path, char *const argv[], char *const envp[]) {
             sizeof observed->commands[call] - used, "%s%s", i ? " " : "", argv[i]);
         if (n < 0 || (size_t)n >= sizeof observed->commands[call] - used) _exit(126);
         used += (size_t)n;
+    }
+    if ((mode == SCRIPTED_INSTALL || mode == INSTALL_EARLY_EOF || mode == INSTALL_INTERRUPTED)
+        && !strcmp(path, "/system/bin/pm")) {
+        char *mapped[] = { "sh", "-c", (char *)pm_program, NULL };
+        return __real_execve("/bin/sh", mapped, envp);
     }
     unsigned delay = mode == SLOW_INSTALL ? 400 :
         mode == SHARED_RELOAD ? 140 :
@@ -203,6 +242,8 @@ static unsigned long request(const char *command, char *out, size_t capacity) {
 
 static void reset(enum fixture next) {
     mode = next;
+    eof_polls = 0;
+    interrupt_until_ms = next == INSTALL_INTERRUPTED ? now_ms() + 2200 : 0;
     memset(observed, 0, sizeof *observed);
 }
 
@@ -226,12 +267,13 @@ static void timed_case(enum fixture next, const char *command, const char *expec
     check_cleanup();
 }
 
-static unsigned long install(enum fixture next, const char *expected) {
+static unsigned long install_request(enum fixture next, const char *command, const char *payload,
+                                     const char *expected, unsigned calls, const char *label) {
     reset(next);
     int server_fd;
     pthread_t worker;
     int client = start_request(&server_fd, &worker);
-    send_all(client, "INSTALLSTREAM 4\n");
+    send_all(client, command);
     char ready[32] = "";
     size_t used = 0;
     while (used + 1 < sizeof ready) {
@@ -245,28 +287,99 @@ static unsigned long install(enum fixture next, const char *expected) {
         used += (size_t)n;
         if (ready[used - 1] == '\n') break;
     }
-    CHECK(!strcmp(ready, "READY\n"), "stream install reaches the real upload gate");
-    if (strcmp(ready, "READY\n")) {
-        shutdown(client, SHUT_WR);
-        close(client);
-        pthread_join(worker, NULL);
-        return 0;
-    }
     unsigned long began = now_ms();
-    send_all(client, "APK!");
-    shutdown(client, SHUT_WR);
     char out[128];
-    receive(client, out, sizeof out);
+    if (strcmp(ready, "READY\n")) {
+        snprintf(out, sizeof out, "%s", ready);
+        CHECK(!payload, "stream install reaches the real upload gate");
+    } else {
+        CHECK(payload, "stream install blocks before accepting payload");
+        if (payload) send_all(client, payload);
+        shutdown(client, SHUT_WR);
+        receive(client, out, sizeof out);
+    }
     close(client);
     pthread_join(worker, NULL);
-    CHECK(!strcmp(out, expected) && observed->calls == 1 &&
-        strstr(observed->commands[0], "pm install -r -d ") == observed->commands[0],
-        "stream install reports only its adjudicated result after invoking PackageManager once");
+    CHECK(!strcmp(out, expected) && observed->calls == calls, label);
+    if (calls == 1) {
+        const char *argv_start = !strncmp(command, "INSTALLSTREAMUPGRADE2 ", 22)
+            ? "pm install -r " HAPANELD_TEST_TMP "/.hapaneld-helper-test/hapaneld-install.apk"
+            : "pm install -r -d " HAPANELD_TEST_TMP "/.hapaneld-helper-test/hapaneld-install.apk";
+        CHECK(!strcmp(observed->commands[0], argv_start),
+            "stream install invokes PackageManager once with the selected upgrade policy");
+    }
     CHECK(conn_active() == MAX_CONN - 1, "stream install returns its reserved connection slot");
     CHECK(access(HAPANELD_TEST_TMP "/.hapaneld-helper-test/hapaneld-install.apk", F_OK) != 0 && errno == ENOENT,
         "stream install removes its staged APK after success or timeout");
     check_cleanup();
     return now_ms() - began;
+}
+
+static unsigned long install(enum fixture next, const char *expected) {
+    return install_request(next, "INSTALLSTREAM 4\n", "APK!", expected, 1,
+        "stream install reports only its adjudicated result after invoking PackageManager once");
+}
+
+static void reasoned_install_replies(void) {
+    static const struct { const char *program, *expected, *label; } cases[] = {
+        { "printf 'Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE: details]\n' >&2; exit 1",
+          "FAIL NO_SPACE\n", "reasoned install reports PackageManager storage failure on stderr" },
+        { "printf 'Error: android.os.ParcelableException: java.io.IOException: Not enough space on existing volume null for io.panelassistant.android upgrade\n' >&2; exit 1",
+          "FAIL NO_SPACE\n", "reasoned install recognizes the Android 8.1 existing-volume exception" },
+        { "printf '\nException occurred while executing:\njava.io.IOException: Requested internal only, but not enough space\n\tat com.android.server.pm.PackageInstallerService.createSession\n' >&2; exit 255",
+          "FAIL NO_SPACE\n", "reasoned install recognizes the package shell storage stack trace" },
+        { "printf 'Error: java.io.IOException: No special requests, but no room on allowed volumes.  allow3rdPartyOnInternal? true\n' >&2; exit 1",
+          "FAIL NO_SPACE\n", "reasoned install recognizes storage allocation failure for automatic volume selection" },
+        { "printf 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: private package details]\n'; exit 1",
+          "FAIL SIGNATURE_MISMATCH\n", "reasoned install emits only the signer code for a proven signer conflict" },
+        { "printf 'Failure [INSTALL_FAILED_SHARED_USER_INCOMPATIBLE]\n'; exit 1",
+          "FAIL SIGNATURE_MISMATCH\n", "reasoned install emits the signer code for a conflicting shared-user signature" },
+        { "printf 'Failure [INSTALL_FAILED_VERSION_DOWNGRADE]\n'; exit 1",
+          "FAIL VERSION_DOWNGRADE\n", "reasoned upgrade retains PackageManager downgrade evidence" },
+        { "printf 'Failure [INSTALL_FAILED_INVALID_APK]\n'; exit 1",
+          "FAIL INVALID_APK\n", "reasoned install reports an explicitly invalid APK" },
+        { "printf 'Failure [INSTALL_PARSE_FAILED_NO_CERTIFICATES]\n'; exit 1",
+          "FAIL INVALID_APK\n", "reasoned install reports an unsigned APK as invalid" },
+        { "printf 'Vendor text about INSTALL_FAILED_UPDATE_INCOMPATIBLE\n'; exit 1",
+          "FAIL PM_FAILED\n", "reasoned install requires the PackageManager failure record before classifying a code" },
+        { "printf 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE_SUFFIX]\n'; exit 1",
+          "FAIL PM_FAILED\n", "reasoned install rejects a code with a near-miss suffix" },
+        { "printf 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE] appended]\n'; exit 1",
+          "FAIL PM_FAILED\n", "reasoned install rejects a code outside the final record delimiter" },
+        { "printf 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]\n\\000line\n'; exit 1",
+          "FAIL PM_FAILED\n", "reasoned install rejects embedded NUL instead of accepting a known prefix" },
+        { "printf 'Error: java.io.IOException: Requested internal only, but not enough space so ask vendor\n'; exit 1",
+          "FAIL PM_FAILED\n", "reasoned install rejects a near-match for the Android 8.1 storage exception" },
+        { "printf 'Failure [INSTALL_FAILED_INTERNAL_ERROR]\n'; exit 1",
+          "FAIL PM_FAILED\n", "reasoned install returns only a retryable code for an opaque PackageManager failure" },
+        { "printf 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: %04049d]\n' 0; printf 'extra output\n'; exit 1",
+          "FAIL PM_FAILED\n", "reasoned install rejects an overflowed PackageManager capture containing a known prefix" },
+        { "/bin/dd if=/dev/zero bs=4096 count=64 2>/dev/null; exit 0",
+          "OK\n", "reasoned install drains oversized output and preserves the successful child result" },
+        { "printf 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]\n'; kill -TERM $$",
+          "", "reasoned install shuts down on a lost wrapper even after a complete-looking rejection" },
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        pm_program = cases[i].program;
+        install_request(SCRIPTED_INSTALL, "INSTALLSTREAMUPGRADE2 4\n", "APK!",
+            cases[i].expected, 1, cases[i].label);
+    }
+    pm_program = "exec 1>&- 2>&-; /bin/sleep 0.2; exit 0";
+    install_request(INSTALL_EARLY_EOF, "INSTALLSTREAM2 4\n", "APK!", "OK\n", 1,
+        "reasoned install waits for successful PackageManager exit after its output closes");
+    CHECK(eof_polls <= 1, "reasoned install waits for child status without polling an already-closed output");
+    pm_program = "/bin/sleep 2; exit 0";
+    unsigned long interrupted = install_request(INSTALL_INTERRUPTED, "INSTALLSTREAM2 4\n", "APK!", "", 1,
+        "reasoned install deadline closes under repeatedly interrupted pipe waits");
+    CHECK(interrupted < 1700, "reasoned install recomputes its deadline after interrupted pipe waits");
+    install_request(WEDGE_FIRST, "INSTALLSTREAM2 4\n", "APK!", "", 1,
+        "reasoned install deadline closes without a false PackageManager result");
+    install_request(INSTALL_NO_SPACE, "INSTALLSTREAM2 4\n", NULL, "FAIL NO_SPACE\n", 0,
+        "reasoned install identifies insufficient staging headroom before upload");
+    install_request(INSTALL_SYNC_NO_SPACE, "INSTALLSTREAM2 4\n", "APK!", "FAIL NO_SPACE\n", 0,
+        "reasoned install identifies staging sync ENOSPC before invoking PackageManager");
+    install_request(FAST, "INSTALLSTREAM2 4\n", "APK", "FAIL UPLOAD_FAILED\n", 0,
+        "reasoned install identifies an incomplete upload without invoking PackageManager");
 }
 
 int main(void) {
@@ -317,6 +430,7 @@ int main(void) {
     CHECK(elapsed >= 350 && elapsed < 900,
         "successful slow PackageManager keeps its longer install budget and released install custody");
     install(FAILED_INSTALL, "ERR\n");
+    reasoned_install_replies();
     control("PING\n", "OK\n", 0);
 
     for (unsigned i = 0; i < MAX_CONN - 1; i++) conn_release();

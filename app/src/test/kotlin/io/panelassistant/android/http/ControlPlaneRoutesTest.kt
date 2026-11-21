@@ -7,6 +7,7 @@ import kotlinx.coroutines.runBlocking
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.ByteLimitExceeded
 import io.panelassistant.android.util.BoundedStreams
+import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.InstallProgress
 import io.ktor.client.request.get
 import io.ktor.client.request.post
@@ -1024,6 +1025,28 @@ class ControlPlaneRoutesTest {
         assertEquals(3L, uploadStagingLimit(usableBytes = 3L, maxPayloadBytes = 4L))
         assertEquals(4L, uploadStagingLimit(usableBytes = Long.MAX_VALUE, maxPayloadBytes = 4L))
         assertEquals(0L, uploadStagingLimit(usableBytes = Long.MAX_VALUE, maxPayloadBytes = -1L))
+    }
+
+    @Test fun uploadedApkReturnsItsBoundedFailureReasonForProgressAndReleasesInput() = runBlocking {
+        val pending = PendingUploadStore(monotonicMs = { 0L }).apply { open() }
+        val lease = (pending.begin() as PendingUploadStore.BeginResult.Granted).lease
+        val file = temporary.newFile("failed-upload.apk").apply { writeText("apk") }
+        val token = checkNotNull(pending.stage(lease, file, null)).token
+        val entry = checkNotNull(pending.claim(token))
+        val reason = InstallPresentation(
+            "install-retryable-failure",
+            mapOf("component" to "apk", "install_reason" to "no_space"),
+        )
+        val outcome = InstallOutcome.Retryable("install failed: insufficient free storage on the panel", reason)
+
+        val result = installUploadedApk(entry) { input ->
+            assertEquals("apk", input.readText())
+            outcome
+        }
+
+        assertEquals(outcome.message, result.message)
+        assertEquals(reason, result.presentation)
+        assertFalse(file.exists())
     }
 
     @Test fun apkCommitApprovalNamesTheInspectedPackageVersionAndSigner() = testApplication {

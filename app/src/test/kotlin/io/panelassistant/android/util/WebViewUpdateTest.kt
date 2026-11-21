@@ -178,7 +178,7 @@ class WebViewUpdateTest {
         val owner = fixture.owner(this)
         owner.install("owner", fixture.spec.apkSha256)
         finishWork()
-        assertEquals("rejected", owner.observe().getJSONObject("transaction").getString("state"))
+        assertEquals("deferred", owner.observe().optJSONObject("transaction")?.optString("state"))
         assertEquals(0, fixture.submissions)
     }
 
@@ -226,6 +226,66 @@ class WebViewUpdateTest {
         owner.install("explicit-retry", fixture.spec.apkSha256)
         finishWork()
         assertEquals(1, fixture.submissions)
+    }
+
+    @Test fun legacyOpaqueRejectionIsReconciledBeforeAnExplicitRetry() = runBlocking {
+        val fixture = Fixture()
+        fixture.durable = JSONObject().put("schema", 1).put("request_id", "old").put("artifact_sha256", fixture.spec.apkSha256)
+            .put("state", "rejected").put("reason", "install_refused").put("process_id", "old-process")
+        val owner = fixture.owner(this)
+
+        val reconciled = owner.observe().optJSONObject("transaction")
+        assertEquals("deferred", reconciled?.optString("state"))
+        assertEquals("install_unavailable", reconciled?.optString("reason"))
+        assertEquals("deferred", fixture.durable?.optString("state"))
+        assertEquals(200, owner.install("old", fixture.spec.apkSha256).status)
+        assertEquals(0, fixture.submissions)
+        assertEquals(202, owner.install("explicit-retry", fixture.spec.apkSha256).status)
+        finishWork()
+        assertEquals("installed", owner.observe().optJSONObject("transaction")?.optString("state"))
+        assertEquals(1, fixture.submissions)
+    }
+
+    @Test fun legacyOpaqueRejectionRecognizesAnAlreadyInstalledProvider() = runBlocking {
+        val fixture = Fixture()
+        fixture.durable = JSONObject().put("schema", 1).put("request_id", "old").put("artifact_sha256", fixture.spec.apkSha256)
+            .put("state", "rejected").put("reason", "install_refused").put("process_id", "old-process")
+        fixture.installed = true
+        val owner = fixture.owner(this)
+
+        assertEquals("installed", owner.observe().optJSONObject("transaction")?.optString("state"))
+        assertEquals("installed", fixture.durable?.optString("state"))
+        assertEquals(0, fixture.submissions)
+    }
+
+    @Test fun reportedInstallerReasonsSurviveInTheWebViewReceipt() = runBlocking {
+        val storage = InstallOutcome.Retryable(
+            "install failed: insufficient free storage on the panel",
+            InstallPresentation("install-retryable-failure", mapOf("component" to "webview", "install_reason" to "no_space")),
+        )
+        val signer = InstallOutcome.Rejected(
+            "install failed: Android rejected the APK signature",
+            InstallPresentation("install-durable-rejection", mapOf("component" to "webview", "install_reason" to "signature_mismatch")),
+        )
+        val storageFixture = Fixture().apply { reply = storage }
+        val storageOwner = storageFixture.owner(this)
+        assertEquals(202, storageOwner.install("owner", storageFixture.spec.apkSha256).status)
+        finishWork()
+        val storageReceipt = storageOwner.observe().optJSONObject("transaction")
+        assertEquals("deferred", storageReceipt?.optString("state"))
+        assertEquals("install_unavailable", storageReceipt?.optString("reason"))
+        assertEquals("no_space", storageReceipt?.optString("cause"))
+        assertEquals(1, storageFixture.submissions)
+
+        val signerFixture = Fixture().apply { reply = signer }
+        val signerOwner = signerFixture.owner(this)
+        assertEquals(202, signerOwner.install("owner", signerFixture.spec.apkSha256).status)
+        finishWork()
+        val signerReceipt = signerOwner.observe().optJSONObject("transaction")
+        assertEquals("rejected", signerReceipt?.optString("state"))
+        assertEquals("package_manager_rejected", signerReceipt?.optString("reason"))
+        assertEquals("signature_mismatch", signerReceipt?.optString("cause"))
+        assertEquals(1, signerFixture.submissions)
     }
 
     @Test fun `a cancelled scope cannot strand the shared slot before the worker begins`() = runBlocking {

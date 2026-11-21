@@ -798,6 +798,10 @@ static pthread_mutex_t install_lock = PTHREAD_MUTEX_INITIALIZER;
 #define MAX_INSTALL_STREAM_BYTES (256ULL * 1024ULL * 1024ULL)
 #define INSTALL_HEADROOM_BYTES   (32ULL * 1024ULL * 1024ULL)
 
+static const char *install_stage_error(int error) {
+    return error == ENOSPC ? "FAIL NO_SPACE\n" : "FAIL STAGING_FAILED\n";
+}
+
 /* Build a root-owned 0700 compartment below root-controlled /data/local (production). Opening the
  * directory itself with O_NOFOLLOW rejects a preplanted link. Do not put this below /data/local/tmp:
  * Android's shell user owns that parent and could rename even a root-owned child. Both streaming and
@@ -810,18 +814,29 @@ static int open_install_dir(void) {
         (parent_st.st_uid != 0 && parent_st.st_uid != geteuid()) ||
         ((parent_st.st_mode & (S_IWGRP | S_IWOTH)) != 0 && (parent_st.st_mode & S_ISVTX) == 0)) {
         close(parent);
+        errno = EACCES;
         return -1;
     }
     if (mkdirat(parent, INSTALL_STAGE_NAME, 0700) != 0 && errno != EEXIST) {
+        int error = errno;
         close(parent);
+        errno = error;
         return -1;
     }
     int fd = openat(parent, INSTALL_STAGE_NAME, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int error = errno;
     close(parent);
-    if (fd < 0) return -1;
+    if (fd < 0) { errno = error; return -1; }
     struct stat st;
-    if (fstat(fd, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() || fchmod(fd, 0700) != 0) {
+    if (fstat(fd, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid()) {
         close(fd);
+        errno = EACCES;
+        return -1;
+    }
+    if (fchmod(fd, 0700) != 0) {
+        error = errno;
+        close(fd);
+        errno = error;
         return -1;
     }
     return fd;
@@ -831,7 +846,9 @@ static int open_install_stage(void) {
     int dir = open_install_dir();
     if (dir < 0) return -1;
     if (unlinkat(dir, INSTALL_APK_NAME, 0) != 0 && errno != ENOENT) {
+        int error = errno;
         close(dir);
+        errno = error;
         return -1;
     }
     int fd = openat(
@@ -840,12 +857,14 @@ static int open_install_stage(void) {
         O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
         0644
     );
+    int error = errno;
     close(dir);
-    if (fd < 0) return -1;
+    if (fd < 0) { errno = error; return -1; }
     struct stat st;
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid() || st.st_nlink != 1) {
         close(fd);
         unlink(INSTALL_STREAM_STAGE);
+        errno = EACCES;
         return -1;
     }
     return fd;
@@ -867,24 +886,24 @@ static int parse_install_stream_size(const char *args, uint64_t *size) {
     return 0;
 }
 
-static int copy_exact(int input, int output, uint64_t remaining) {
+static const char *copy_install_payload(int input, int output, uint64_t remaining) {
     char buf[65536];
     while (remaining > 0) {
         size_t wanted = remaining < sizeof buf ? (size_t)remaining : sizeof buf;
         ssize_t n = read(input, buf, wanted);
         if (n < 0) {
             if (errno == EINTR) continue;
-            return -1;
+            return "FAIL UPLOAD_FAILED\n";
         }
-        if (n == 0) return -1;
+        if (n == 0) return "FAIL UPLOAD_FAILED\n";
         size_t offset = 0;
         while (offset < (size_t)n) {
             ssize_t written = write(output, buf + offset, (size_t)n - offset);
             if (written < 0) {
                 if (errno == EINTR) continue;
-                return -1;
+                return install_stage_error(errno);
             }
-            if (written == 0) return -1;
+            if (written == 0) return "FAIL STAGING_FAILED\n";
             offset += (size_t)written;
         }
         remaining -= (uint64_t)n;
@@ -893,14 +912,71 @@ static int copy_exact(int input, int output, uint64_t remaining) {
     for (;;) {
         ssize_t n = read(input, &extra, 1);
         if (n < 0 && errno == EINTR) continue;
-        return n == 0 ? 0 : -1;
+        return n == 0 ? NULL : "FAIL UPLOAD_FAILED\n";
     }
+}
+
+static int starts_with(const char *text, const char *prefix) {
+    return strncmp(text, prefix, strlen(prefix)) == 0;
+}
+
+static int pm_storage_exception(const char *output) {
+    // Older Java pm prints the session-creation exception as a single Error line. The
+    // package shell command prints the same exception first, followed by its stack trace.
+    if (starts_with(output, "Error: ")) output += strlen("Error: ");
+    else if (starts_with(output, "\nException occurred while executing:\n"))
+        output += strlen("\nException occurred while executing:\n");
+    else return 0;
+    if (starts_with(output, "android.os.ParcelableException: "))
+        output += strlen("android.os.ParcelableException: ");
+    const char *prefix = "java.io.IOException: ";
+    if (!starts_with(output, prefix)) return 0;
+    output += strlen(prefix);
+    size_t len = strcspn(output, "\r\n");
+    const char *internal = "Requested internal only, but not enough space";
+    const char *existing = "Not enough space on existing volume ";
+    const char *upgrade = " upgrade";
+    const char *automatic = "No special requests, but no room on allowed volumes. ";
+    return (len == strlen(internal) && starts_with(output, internal)) ||
+        (len > strlen(existing) + strlen(upgrade) && starts_with(output, existing) &&
+         memcmp(output + len - strlen(upgrade), upgrade, strlen(upgrade)) == 0) ||
+        (len >= strlen(automatic) && starts_with(output, automatic));
+}
+
+static const char *pm_install_failure(const char *output, size_t used) {
+    // Exact capture prevents an embedded NUL or a truncated prefix from becoming a reason.
+    if (memchr(output, '\0', used)) return "FAIL PM_FAILED\n";
+    if (pm_storage_exception(output)) return "FAIL NO_SPACE\n";
+
+    const char *prefix = "Failure [";
+    if (used > 0 && output[used - 1] == '\n') used--;
+    if (used > 0 && output[used - 1] == '\r') used--;
+    if (used <= strlen(prefix) || output[used - 1] != ']' ||
+        !starts_with(output, prefix) || memchr(output, '\n', used) || memchr(output, '\r', used))
+        return "FAIL PM_FAILED\n";
+    const char *code = output + strlen(prefix);
+    static const struct { const char *code; const char *reply; } reasons[] = {
+        { "INSTALL_FAILED_INSUFFICIENT_STORAGE", "FAIL NO_SPACE\n" },
+        { "INSTALL_FAILED_UPDATE_INCOMPATIBLE", "FAIL SIGNATURE_MISMATCH\n" },
+        { "INSTALL_FAILED_SHARED_USER_INCOMPATIBLE", "FAIL SIGNATURE_MISMATCH\n" },
+        { "INSTALL_FAILED_VERSION_DOWNGRADE", "FAIL VERSION_DOWNGRADE\n" },
+        { "INSTALL_FAILED_INVALID_APK", "FAIL INVALID_APK\n" },
+        { "INSTALL_PARSE_FAILED_NO_CERTIFICATES", "FAIL INVALID_APK\n" },
+    };
+    for (size_t i = 0; i < sizeof reasons / sizeof reasons[0]; i++) {
+        size_t len = strlen(reasons[i].code);
+        const char *end = output + used - 1;
+        if (starts_with(code, reasons[i].code) && (code + len == end ||
+            (end - (code + len) > 2 && code[len] == ':' && code[len + 1] == ' ')))
+            return reasons[i].reply;
+    }
+    return "FAIL PM_FAILED\n";
 }
 
 // Two-phase upload keeps binary bytes out of server.c's line accumulator: the client sends only this
 // command, waits for READY, then writes exactly <bytes>. The app opened its own private file, while
 // this SELinux domain reads only the authenticated socket and writes the root staging path.
-static void install_stream(conn_ctx *ctx, const char *args, int upgrade_only) {
+static void install_stream(conn_ctx *ctx, const char *args, int upgrade_only, int reasoned) {
     uint64_t size;
     if (parse_install_stream_size(args, &size) != 0) {
         reply(ctx->fd, "STREAMERR\n");
@@ -917,62 +993,73 @@ static void install_stream(conn_ctx *ctx, const char *args, int upgrade_only) {
     }
 
     struct statvfs space;
-    if (statvfs(INSTALL_STAGE_PARENT, &space) != 0 ||
-        space.f_bavail == 0 || space.f_frsize == 0 ||
-        size > UINT64_MAX - INSTALL_HEADROOM_BYTES ||
-        (uint64_t)space.f_bavail > UINT64_MAX / (uint64_t)space.f_frsize ||
-        (uint64_t)space.f_bavail * (uint64_t)space.f_frsize < size + INSTALL_HEADROOM_BYTES) {
-        pthread_mutex_unlock(&install_lock);
-        guard_maintenance_install_end();
-        reply(ctx->fd, "STREAMERR\n");
-        return;
+    const char *result = NULL;
+    if (statvfs(INSTALL_STAGE_PARENT, &space) != 0 || space.f_frsize == 0) {
+        result = "FAIL STAGING_FAILED\n";
+    } else if ((uint64_t)space.f_bavail < (size + INSTALL_HEADROOM_BYTES - 1) / space.f_frsize + 1) {
+        result = "FAIL NO_SPACE\n";
     }
 
-    int output = open_install_stage();
-    if (output < 0 || fchmod(output, 0644) != 0) {
-        if (output >= 0) close(output);
-        unlink(INSTALL_STREAM_STAGE);
+    int output = -1;
+    if (!result) {
+        output = open_install_stage();
+        if (output < 0 || fchmod(output, 0644) != 0) {
+            result = install_stage_error(errno);
+            if (output >= 0) close(output);
+            unlink(INSTALL_STREAM_STAGE);
+        }
+    }
+    if (result) {
         pthread_mutex_unlock(&install_lock);
         guard_maintenance_install_end();
-        reply(ctx->fd, "STREAMERR\n");
+        reply(ctx->fd, reasoned ? result : "STREAMERR\n");
         return;
     }
 
     reply(ctx->fd, "READY\n");
     // EOF is part of the frame: it proves the client sent neither fewer nor more bytes than declared.
-    int copied = copy_exact(ctx->fd, output, size) == 0;
-    int synced = copied && fsync(output) == 0;
-    int closed = close(output) == 0;
-    int installed = 0;
-    int uncertain = 0;
-    if (copied && synced && closed) {
+    result = copy_install_payload(ctx->fd, output, size);
+    if (!result && fsync(output) != 0) result = install_stage_error(errno);
+    if (close(output) != 0 && !result) result = install_stage_error(errno);
+    if (!result) {
         const char *const upgrade_argv[] = { "pm", "install", "-r", INSTALL_STREAM_STAGE, NULL };
         const char *const replace_argv[] = { "pm", "install", "-r", "-d", INSTALL_STREAM_STAGE, NULL };
-        int status = sysexec_run_argv_timeout("/system/bin/pm",
-            upgrade_only ? upgrade_argv : replace_argv, 1, HAPANELD_INSTALL_TIMEOUT_MS, NULL);
-        installed = status == 0;
+        const char *const *argv = upgrade_only ? upgrade_argv : replace_argv;
+        char pm_output[4096];
+        size_t used = 0;
+        int status = reasoned
+            ? sysexec_capture_argv_result("/system/bin/pm", argv, pm_output, sizeof pm_output,
+                                          &used, HAPANELD_INSTALL_TIMEOUT_MS)
+            : sysexec_run_argv_timeout("/system/bin/pm", argv, 1, HAPANELD_INSTALL_TIMEOUT_MS, NULL);
         // A lost wrapper cannot adjudicate PackageManager's work: Binder may already have committed.
         // Final EOF keeps the app's existing may-have-committed recovery rather than a false rejection.
-        uncertain = status < 0;
-    }
+        if (status == 0) result = "OK\n";
+        else if (status >= 0 && (!reasoned || WIFEXITED(status)))
+            result = reasoned ? pm_install_failure(pm_output, used) : "ERR\n";
+    } else if (!reasoned) result = "ERR\n";
     unlink(INSTALL_STREAM_STAGE);
     pthread_mutex_unlock(&install_lock);
     guard_maintenance_install_end();
-    if (uncertain) {
-        shutdown(ctx->fd, SHUT_RDWR);
-        return;
-    }
-    reply(ctx->fd, installed ? "OK\n" : "ERR\n");
+    if (result) reply(ctx->fd, result);
+    else shutdown(ctx->fd, SHUT_RDWR);
 }
 
 void cmd_installstream(conn_ctx *ctx, const char *args) {
-    install_stream(ctx, args, 0);
+    install_stream(ctx, args, 0, 0);
 }
 
 // A provider update must preserve PackageManager's downgrade rejection even if another installer
 // advances the package after the app's last observation. Older helpers refuse this distinct verb.
 void cmd_installstreamupgrade(conn_ctx *ctx, const char *args) {
-    install_stream(ctx, args, 1);
+    install_stream(ctx, args, 1, 0);
+}
+
+void cmd_installstream2(conn_ctx *ctx, const char *args) {
+    install_stream(ctx, args, 0, 1);
+}
+
+void cmd_installstreamupgrade2(conn_ctx *ctx, const char *args) {
+    install_stream(ctx, args, 1, 1);
 }
 
 // Compatibility acknowledgement for clients which clean retained inputs from the removed pathname
