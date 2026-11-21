@@ -336,8 +336,9 @@ internal class WebViewUpdate(
         observed.versionCode > spec.versionCode -> "current"
         compareEngine(observed.engineVersion, spec.version) == null -> "version_unknown"
         compareEngine(observed.engineVersion, spec.version)!! > 0 -> "current"
-        observed.versionCode == spec.versionCode && compareEngine(observed.engineVersion, spec.version) == 0 -> "current"
+        // An equal version can carry different bytes. Exact APK readback clears a durable rejection in reconciliation.
         requestedSha256 == spec.apkSha256 && holdsArtifact(spec.apkSha256) -> PACKAGE_MANAGER_REJECTED
+        observed.versionCode == spec.versionCode && compareEngine(observed.engineVersion, spec.version) == 0 -> "current"
         !storageAdmits(observed, spec) -> "insufficient_storage"
         observed.route == "none" -> "no_install_route"
         else -> null

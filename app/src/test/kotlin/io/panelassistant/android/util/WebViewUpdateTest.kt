@@ -376,17 +376,45 @@ class WebViewUpdateTest {
         assertEquals(202, fixture.owner(this).install("first-request", sha).status)
         finishWork()
         fixture.observed = fixture.observed.copy(
-            processId = "new-process", versionCode = fixture.spec.versionCode, engineVersion = fixture.spec.version,
+            processId = "new-process", versionName = fixture.spec.version,
+            versionCode = fixture.spec.versionCode, engineVersion = fixture.spec.version,
         )
         val replacement = fixture.owner(this)
-        val current = replacement.observe()
-        assertEquals("current", current.getString("reason"))
-        assertEquals("rejected", current.getJSONObject("transaction").getString("state"))
+        val equalVersion = replacement.observe()
+        assertEquals("package_manager_rejected", equalVersion.getString("reason"))
+        assertEquals("rejected", equalVersion.getJSONObject("transaction").getString("state"))
+        val heldRetry = replacement.install("equal-version-retry", sha)
+        assertFalse(heldRetry.body.getBoolean("accepted"))
+        assertEquals("package_manager_rejected", heldRetry.body.getString("reason"))
         fixture.installed = true
         val retry = replacement.install("fresh-retry", sha)
         assertFalse(retry.body.getBoolean("accepted"))
         assertEquals("current", retry.body.getString("reason"))
         assertEquals("installed", retry.body.getJSONObject("transaction").getString("state"))
+        assertEquals(1, fixture.submissions)
+    }
+
+    @Test fun newerProviderTakesPrecedenceOverDurableReceipt() = runBlocking {
+        val fixture = Fixture().apply { reply = InstallOutcome.Rejected("install failed: invalid APK") }
+        val sha = fixture.spec.apkSha256
+        val owner = fixture.owner(this)
+        assertEquals(202, owner.install("first-request", sha).status)
+        finishWork()
+
+        val observed = fixture.observed
+        val newerProvider = listOf(
+            "newer-package" to observed.copy(versionName = "139.0.0.0", versionCode = fixture.spec.versionCode + 1),
+            "newer-engine" to observed.copy(engineVersion = "139.0.0.0"),
+        )
+        for ((id, changed) in newerProvider) {
+            fixture.observed = changed
+            val current = owner.observe()
+            assertEquals("current", current.getString("reason"))
+            assertEquals("rejected", current.getJSONObject("transaction").getString("state"))
+            val retry = owner.install(id, sha)
+            assertFalse(retry.body.getBoolean("accepted"))
+            assertEquals("current", retry.body.getString("reason"))
+        }
         assertEquals(1, fixture.submissions)
     }
 
