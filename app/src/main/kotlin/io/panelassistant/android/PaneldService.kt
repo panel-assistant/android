@@ -502,6 +502,10 @@ class PaneldService internal constructor(
     private val receivers = ServiceReceivers(
         this, teardownBoundary, voiceAudio.microphoneMute,
         { controls.vendorServiceStarter }, { displayPower.screen }, { core }, { webViewRebindRestart },
+        onPackageChanged = { pkg -> vendorSoftware.observe(pkg) },
+    )
+    private val vendorSoftware = ServiceVendorSoftware(
+        this, scope, teardownBoundary, { profile }, { controls.system }, { config },
     )
     private val restartAfterInternalBoundary = AtomicBoolean(false)
     private var upgradeShutdownClaim: UpgradeShutdownClaim? = null
@@ -1837,6 +1841,7 @@ class PaneldService internal constructor(
             receivers.startScreenOnReconciliation()
             controls.startVendorService()
             receivers.startWebViewRebindWatch()
+            vendorSoftware.observe()
             sensors.start(
                 onLux = { lux ->
                     submitIlluminanceIfExposed(

@@ -22,6 +22,8 @@ import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.i18n.Strings as AppStrings
 import io.panelassistant.android.camera.AbsentCameraSurface
 import io.panelassistant.android.camera.CameraSurface
+import io.panelassistant.android.platform.PublicVendorMetadata
+import io.panelassistant.android.platform.AndroidVendorSoftwareStore
 import io.panelassistant.android.platform.PanelPermissionRepair
 import io.panelassistant.android.util.GuardDbProcessAdmission
 import io.panelassistant.android.control.CdpRelay
@@ -528,7 +530,9 @@ class PaneldServer internal constructor(
                         )
                     } ?: unavailableProfileRoutes()
                     healthRoute(config, appContext.packageName, ::buildToken, ::renderConfigConcurrencyHash) { panelAssistantTransport?.restartHealthToken().orEmpty() }
-                    webViewRoutes(webViewUpdate, ::authorizeSensitive)
+                    webViewRoutes(webViewUpdate, {
+                        PublicVendorMetadata.from(AndroidVendorSoftwareStore.readState(appContext), config.profile?.vendorHomePackages.orEmpty())
+                    }, ::authorizeSensitive)
                     configReadRoutes(
                         config = config,
                         values = ::configValues,
@@ -601,7 +605,9 @@ class PaneldServer internal constructor(
                     dashboardHydrationRoute(::requestStrings) { strings -> dashboardPageHandler().json(strings) }
                     managementRoutes(
                         diagnostics = ::diagText,
-                        status = ::statusJson,
+                        status = { storage, nonce, homeProof, setupForeground ->
+                            statusJson(storage, nonce, homeProof, setupForeground)
+                        },
                         admitActiveRead = ::admitActiveRead,
                         refreshUpdates = {
                             UpdateChecker.check(appContext, "stable", profile.companionMaxVersion)
@@ -718,6 +724,7 @@ class PaneldServer internal constructor(
         databaseObservationNonce: String? = null,
         homeProofRequested: Boolean = false,
         setupForegroundRequested: Boolean = false,
+        includeVendorPackages: Boolean = false,
     ): String {
         val management = managementObservations.snapStaleOk()
         val powerAdvisory = pageHealth.powerSafetyAdvisory(management.privilege, { profile.appCanSu }, powerSafety)
@@ -743,8 +750,10 @@ class PaneldServer internal constructor(
                 homeUiProofJson(proof.state, proof.reason, proof.evidence)
             }) else null,
             english = catalogueLoader.strings(AppLocale.ENGLISH),
+            includeVendorPackages = includeVendorPackages,
+            vendorSoftware = AndroidVendorSoftwareStore.readState(appContext),
             profileId = { profile.id },
-            webView = { webViewUpdate.observe().toString() },
+            webView = webViewUpdate::observe,
             screenLockSecure = system::screenLockSecure,
             backupFingerprint = { backupFingerprint() },
         )
@@ -883,11 +892,11 @@ class PaneldServer internal constructor(
         }
     }
 
-    /** What Panel Assistant reads over its session: the same health line and status body HTTP serves. */
+    /** Health and status for the authenticated Panel Assistant session. */
     internal suspend fun managementSnapshot() = withContext(Dispatchers.IO) {
         io.panelassistant.android.panelassistant.PanelAssistantManagementSnapshot(
             healthLine(config, appContext.packageName, ::buildToken, ::renderConfigConcurrencyHash) { panelAssistantTransport?.restartHealthToken().orEmpty() },
-            statusJson(storageHealth()),
+            statusJson(storageHealth(), includeVendorPackages = true),
         )
     }
 
@@ -925,7 +934,9 @@ class PaneldServer internal constructor(
             return PanelAssistantManageReply(mapped.outcome, mapped.code, answer.body)
         }
         if (op == MANAGE_STATUS) {
-            val body = withContext(Dispatchers.IO) { statusJson(storageHealth(), homeProofRequested = args.optBoolean("home_proof")) }
+            val body = withContext(Dispatchers.IO) {
+                statusJson(storageHealth(), homeProofRequested = args.optBoolean("home_proof"), includeVendorPackages = true)
+            }
             return PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, JSONObject(body))
         }
         if (op == PanelAssistantTransportProtocol.MANAGE_BUNDLE) return uploadUiBundle(args, PanelAssistantBlobs(auth), bundleAssets, buildToken(), cacheDir)

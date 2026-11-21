@@ -1,5 +1,10 @@
 package io.panelassistant.android.util
 
+import io.panelassistant.android.platform.PublicVendorMetadata
+import io.panelassistant.android.platform.VendorApp
+import io.panelassistant.android.platform.VendorIdentity
+import io.panelassistant.android.platform.VendorSoftwareLedger
+import io.panelassistant.android.platform.VendorSoftwareState
 import org.json.JSONObject
 
 /**
@@ -72,22 +77,53 @@ object PanelAssistantDevice {
      * number lines. A sibling of the device object, because every integration discards an unknown
      * top-level object, so no release has to learn it first.
      *
-     * The firmware is the vendor's own number (`Build.DISPLAY`), sent verbatim so it can be matched
-     * against the vendor's release history. The serial is the hardware serial where this panel can read
+     * The firmware is the vendor's own number (`Build.DISPLAY`), so it can be matched against the vendor's
+     * release history. The serial is the hardware serial where this panel can read
      * it, else the Android id, which panels cloned from one factory image can share. The network MACs
      * are the hardware addresses another integration's device for this panel also carries, so Home
      * Assistant can list it as a linked device; none is sent when the panel cannot read one.
      */
-    fun hardwareJson(
+    internal fun hardwareJson(
         firmware: String?,
         androidRelease: String?,
         hardwareSerial: String?,
         androidId: String?,
         networkMacs: List<String> = emptyList(),
+        buildFingerprint: String? = null,
+        vendorSoftware: VendorSoftwareState? = null,
+        metadata: PublicVendorMetadata? = PublicVendorMetadata.from(vendorSoftware),
     ): String {
+        fun hardwareField(value: String?): String? = field(if (metadata == null) value else metadata.vendorText(value))
         val entries = buildList {
-            field(firmware)?.let { add("\"firmware\":${JSONObject.quote(it)}") }
-            field(androidRelease)?.let { add("\"android_release\":${JSONObject.quote(it)}") }
+            hardwareField(firmware)?.let { add("\"firmware\":${JSONObject.quote(it)}") }
+            hardwareField(buildFingerprint)?.let { add("\"build_fingerprint\":${JSONObject.quote(it)}") }
+            // The last recorded vendor software and its last change, so a regression after a vendor update
+            // can be traced to it. Released integrations keep only the fields they list here.
+            vendorSoftware?.let { state ->
+                val latest = state.transitions.lastOrNull()
+                fun appJson(app: VendorApp?): Any = app?.let {
+                    VendorSoftwareLedger.appJson(it).apply {
+                        if (metadata != null) {
+                            remove("package")
+                            put("role", metadata.role(it))
+                            put("version_name", metadata.vendorText(it.versionName) ?: JSONObject.NULL)
+                        }
+                    }
+                } ?: JSONObject.NULL
+                fun identityJson(identity: VendorIdentity): JSONObject = JSONObject()
+                    .put("fingerprint", if (metadata == null) identity.fingerprint else metadata.vendorText(identity.fingerprint) ?: "?")
+                    .put("vendor", appJson(identity.app))
+                add("\"vendor_software\":${appJson(state.baseline.app)}")
+                latest?.let { t ->
+                    val change = JSONObject()
+                        .put("at", t.atMs)
+                        .put("from", identityJson(t.from))
+                        .put("to", identityJson(t.to))
+                        .put("checks", t.checks?.let { JSONObject((metadata?.checks(it) ?: it) as Map<*, *>) } ?: JSONObject.NULL)
+                    add("\"vendor_change\":$change")
+                }
+            }
+            hardwareField(androidRelease)?.let { add("\"android_release\":${JSONObject.quote(it)}") }
             (field(hardwareSerial) ?: field(androidId))?.let { add("\"serial_number\":${JSONObject.quote(it)}") }
             if (networkMacs.isNotEmpty()) {
                 add("\"network_macs\":[${networkMacs.joinToString(",") { JSONObject.quote(it) }}]")

@@ -54,6 +54,9 @@ object StateBackupPolicy {
         // Rolling Wi-Fi outage counts describe this panel's mounting position and network
         // environment — meaningful across a reinstall of the same panel, wrong on any other.
         "wifi-stability" to Disposition.DEVICE_LOCAL,
+        // The vendor software baseline and its recorded changes describe this panel's firmware; carried
+        // across a reinstall of the same panel so a vendor update in between is still noticed.
+        "vendor-software" to Disposition.DEVICE_LOCAL,
 
         // Runtime scratch: a manual brightness override in progress, the live-setting journal, and
         // crash-loop counters whose whole purpose is to describe *this* boot.
