@@ -129,12 +129,22 @@ internal class GuardDbMaintenanceClient(
             transport.send(GuardDbMaintenanceProtocol.APP_RETIRE_CAPABILITY_REQUEST),
         )
 
+    fun issueAppRetireTicket(nonce: String, incumbentBuildId: String): GuardDbMaintenanceProtocol.AppRetireTicket? =
+        GuardDbMaintenanceProtocol.parseAppRetireTicket(
+            nonce, transport.send(GuardDbMaintenanceProtocol.appRetireTicket(nonce, incumbentBuildId)),
+        )
+
+    fun fenceAppRetireTicket(ticket: GuardDbMaintenanceProtocol.AppRetireTicket, incumbentBuildId: String): Boolean =
+        GuardDbMaintenanceProtocol.appRetireFenced(
+            ticket, transport.send(GuardDbMaintenanceProtocol.appRetireReconcile(ticket, incumbentBuildId)),
+        )
+
     fun retireAppPreservingAdb(
-        nonce: String,
+        ticket: GuardDbMaintenanceProtocol.AppRetireTicket,
         stagedSha256: String,
         stagedBuildId: String,
     ): GuardDbMaintenanceProtocol.AppRetireResult = when (val result = transport.sendLong(
-        GuardDbMaintenanceProtocol.retireAppPreservingAdb(nonce, stagedSha256, stagedBuildId),
+        GuardDbMaintenanceProtocol.retireAppPreservingAdb(ticket, stagedSha256, stagedBuildId),
         GuardDbMaintenanceProtocol.MUTATION_TIMEOUT_MS,
     )) {
         is DaemonLongResult.Reply -> GuardDbMaintenanceProtocol.parseAppRetireReply(result.value)

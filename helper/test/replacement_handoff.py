@@ -10,6 +10,7 @@ Guard RETIRE and recovery paths with synthetic init properties and listener inve
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -29,15 +30,83 @@ def request(root, command, timeout=3, recovery=False):
             client.settimeout(timeout)
             client.connect('\0' + (root/'socket').read_text() + ('-adb' if recovery else ''))
             client.sendall((command + '\n').encode())
-            reply = b''
-            while not reply.endswith(b'\n'):
-                block = client.recv(4096)
-                if not block:
-                    break
-                reply += block
-            return reply.decode().rstrip('\n')
+            return read_reply(client)
     except (OSError, TimeoutError):
         return None
+
+
+def read_reply(client):
+    reply = b''
+    while not reply.endswith(b'\n'):
+        block = client.recv(4096)
+        if not block:
+            break
+        reply += block
+    return reply.decode().rstrip('\n')
+
+
+def send_without_reply(root, command):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(3)
+        client.connect('\0' + (root/'socket').read_text())
+        client.sendall((command + '\n').encode())
+
+
+INCUMBENT_BUILD = 'b'*64
+SUCCESSOR_BUILD = 'a'*64
+
+
+def replacement_ticket(root, nonce):
+    reply = request(root, f'GUARDRETIRE APP_TICKET {nonce} {INCUMBENT_BUILD}')
+    match = re.fullmatch(rf'OK GUARDRETIRE 3 TICKET {nonce} ([0-9a-f]{{64}})', reply or '')
+    if match is None:
+        raise AssertionError(f'expected incumbent ticket for {nonce}, got {reply}')
+    return match[1]
+
+
+def reconcile_ticket(root, nonce, ticket):
+    reply = request(root, f'GUARDRETIRE APP_RECONCILE {nonce} {ticket} {INCUMBENT_BUILD}')
+    if reply != f'OK GUARDRETIRE 3 FENCED {nonce} {ticket}':
+        raise AssertionError(f'expected exact fence for {nonce}, got {reply}')
+
+
+def test_pre_send_fence(root, sha, setprop):
+    first_nonce, second_nonce = 'd'*64, 'f'*64
+    first = replacement_ticket(root, first_nonce)
+    delayed = f'GUARDRETIRE APP_PRESERVE {first_nonce} {sha} {SUCCESSOR_BUILD} {first}'
+    guard_dir = root/'data/local/.hapaneld-guard-db'
+    for name in ('replacement.v1', '.replacement.v1.tmp'):
+        journal = guard_dir/name
+        journal.touch(mode=0o600, exist_ok=False)
+        reply = request(root, f'GUARDRETIRE APP_RECONCILE {first_nonce} {first} {INCUMBENT_BUILD}')
+        if reply != 'ERR HOLD replacement' or not journal.exists():
+            raise AssertionError(f'fence did not preserve unresolved {name}: {reply}')
+        journal.unlink()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(3)
+        client.connect('\0' + (root/'socket').read_text())
+        client.sendall(delayed.encode())
+        subprocess.run([str(setprop), 'ctl.restart', 'adbd'], check=True)
+        reconcile_ticket(root, first_nonce, first)
+        client.sendall(b'\n')
+        if read_reply(client) != 'ERR STALE replacement':
+            raise AssertionError('a late first request retired after its successful fence')
+    # A lost ticket reply creates no app or replacement journal. Reissue for a fresh attempt.
+    send_without_reply(root, f'GUARDRETIRE APP_TICKET {second_nonce} {INCUMBENT_BUILD}')
+    second = replacement_ticket(root, second_nonce)
+    if first == second:
+        raise AssertionError('fresh native attempt reused a fenced ticket')
+    reconcile_ticket(root, first_nonce, first)
+    if request(root, f'GUARDRETIRE APP_RECONCILE {second_nonce} {second} {SUCCESSOR_BUILD}') != 'ERR STALE replacement':
+        raise AssertionError('reconciliation accepted the wrong incumbent build')
+    # A ticket belonging to one nonce cannot be revoked by a different nonce.
+    reconcile_ticket(root, first_nonce, second)
+    if request(root, delayed) != 'ERR STALE replacement':
+        raise AssertionError('a late first request invalidated a fresh ticket')
+    if (request(root, 'BUILDID') != 'BUILDID ' + INCUMBENT_BUILD or
+            '15B3' not in (root/'tcp').read_text()):
+        raise AssertionError('fencing a presend attempt changed incumbent or independent ADB')
+    return second_nonce, second
 
 
 def wait_build(root, build):
@@ -110,7 +179,7 @@ esac
 """)
     setprop.chmod(0o700)
     (root/'tcp6').touch()
-    initial_action = 'ctl.stop' if adb_choice in ('closed', 'safe-late-arm') else 'ctl.restart'
+    initial_action = 'ctl.stop' if adb_choice in ('closed', 'open', 'safe-late-arm') else 'ctl.restart'
     subprocess.run([str(setprop), initial_action, 'adbd'], check=True)
 
 for role, source, build in [('old', incumbent, 'b'*64), ('new', candidate, 'a'*64)]:
@@ -335,7 +404,7 @@ if adb_choice:
             status_before = request(root, 'GUARDSTATUS')
             caps_before = request(root, 'GUARDCAPS')
             reply = request(root, 'GUARDRETIRE APP_CAPS')
-            if reply != 'OK GUARDRETIRE 2 APP_PRESERVE':
+            if reply != 'OK GUARDRETIRE 3 APP_PRESERVE':
                 raise RuntimeError(f'incumbent did not advertise safe retirement: {reply}')
             if (request(root, 'BUILDID') != 'BUILDID ' + 'b'*64 or
                     request(root, 'GUARDSTATUS') != status_before or
@@ -359,6 +428,9 @@ if adb_choice:
                 f"APP_PRESERVE {'d'*64} {sha} {'A'*64}",
                 f"APP_PRESERVE {'d'*64} {sha}",
                 f"APP_PRESERVE {'d'*64} {sha} {'a'*64} extra",
+                f"APP_TICKET {'d'*63} {'b'*64}",
+                f"APP_RECONCILE {'d'*64} {'A'*64} {'b'*64}",
+                f"APP_RECONCILE {'d'*64} {'e'*64}",
                 f"APP_SAFE {'d'*64} {sha} {'a'*64}",
                 "APP_CAPS extra",
                 f"APP_CAPS {'d'*64} {sha} {'a'*64}",
@@ -376,15 +448,28 @@ if adb_choice:
             (root/'pause-retire').touch()
         if adb_choice == 'safe-delayed-reap':
             (root/'delay-reap').touch()
+        retirement_nonce = 'd'*64
+        ticket = None
+        if adb_choice == 'open':
+            retirement_nonce, ticket = test_pre_send_fence(root, sha, setprop)
+        elif adb_choice in ('safe-armed', 'safe-late-arm'):
+            ticket = replacement_ticket(root, retirement_nonce)
+        retire_command = f'GUARDRETIRE {intent} {retirement_nonce} {sha} {SUCCESSOR_BUILD}'
+        if ticket is not None:
+            retire_command += f' {ticket}'
         restarts = root/'restart-attempts'
         before_retire = restarts.read_bytes() if restarts.exists() else b''
-        reply = request(root, f"GUARDRETIRE {intent} {'d'*64} {sha} {'a'*64}")
+        if adb_choice == 'safe-armed':
+            send_without_reply(root, retire_command)
+        reply = request(root, retire_command)
         if adb_choice in ('safe-armed', 'safe-expiring'):
             if reply != 'ERR BUSY replacement':
                 raise RuntimeError(f'active ADB recovery did not defer before publication: {reply}')
             if (journal.exists() or journal.with_name('.replacement.v1.tmp').exists() or
                     request(root, 'BUILDID') != 'BUILDID ' + 'b'*64 or (root/'tcp').read_text()):
                 raise RuntimeError('deferred replacement changed the incumbent or ADB listener')
+            if adb_choice == 'safe-armed':
+                reconcile_ticket(root, retirement_nonce, ticket)
             if adb_choice == 'safe-expiring':
                 (root/'release-restart').touch()
                 deadline = time.monotonic() + 3
@@ -398,15 +483,32 @@ if adb_choice:
             if not (root/'tcp').read_text() or request(root, 'BUILDID') != 'BUILDID ' + 'b'*64:
                 raise RuntimeError('ordinary recovery failed while the incumbent remained live')
             before_retire = restarts.read_bytes()
+            fresh_command = f"GUARDRETIRE {intent} {'f'*64} {sha} {SUCCESSOR_BUILD}"
+            if adb_choice == 'safe-armed':
+                if request(root, retire_command) != 'ERR STALE replacement':
+                    raise AssertionError('a lost BUSY request survived exact reconciliation')
+                fresh_command += ' ' + replacement_ticket(root, 'f'*64)
             deadline = time.monotonic() + 3
             while time.monotonic() < deadline:
-                reply = request(root, f"GUARDRETIRE {intent} {'f'*64} {sha} {'a'*64}")
+                reply = request(root, fresh_command)
                 if reply != 'ERR BUSY replacement':
                     break
                 time.sleep(0.02)
         if reply != 'OK GUARDRETIRE 1 REQUESTED':
             raise RuntimeError(f'live replacement refused: {reply}')
         if adb_choice == 'safe-late-arm':
+            reconcile = f'GUARDRETIRE APP_RECONCILE {retirement_nonce} {ticket} {INCUMBENT_BUILD}'
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                client.settimeout(0.15)
+                client.connect('\0' + (root/'socket').read_text())
+                client.sendall((reconcile + '\n').encode())
+                try:
+                    if read_reply(client) != 'ERR HOLD replacement':
+                        raise AssertionError('reconcile fenced a durable retirement')
+                except TimeoutError:
+                    # The admitted worker holds guard_lock until it exits.
+                    if not journal.exists():
+                        raise AssertionError('journal absent during the admitted retirement')
             if request(root, 'ARM ' + nonce, recovery=True) != 'OK' or (root/'tcp').read_text():
                 raise RuntimeError('failed to arm via the incumbent between ACK and worker exit')
             (root/'release-retire').touch()
@@ -417,7 +519,12 @@ if adb_choice:
             if (journal.exists() or (root/'tcp').read_text() or
                     request(root, 'BEAT ' + nonce) != 'OK'):
                 raise RuntimeError('rollback disrupted the lease armed after publication')
-            print('PASS: APP_PRESERVE rolls back a late ARM with the same live lease and closed ADB')
+            if request(root, 'RECOVER ' + nonce) != 'OK':
+                raise AssertionError('restarted worker did not resume ordinary recovery')
+            if request(root, retire_command) != 'ERR STALE replacement':
+                raise AssertionError('restarted worker accepted a ticket from its predecessor')
+            reconcile_ticket(root, retirement_nonce, ticket)
+            print('PASS: APP_PRESERVE rolls back a late ARM with its lease intact and fences the old worker ticket')
             sys.exit(0)
         if adb_choice == 'safe-delayed-reap':
             deadline = time.monotonic() + 5

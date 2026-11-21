@@ -126,7 +126,7 @@ run-replacement-lease: $(BUILD)/replacement-lease-old $(BUILD)/replacement-lease
 	@$(call fresh_root,replacement-lease)
 	$(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-new
 run-version: $(BUILD)/hapaneld-helper
-	test "$$($(BUILD)/hapaneld-helper --version)" = "HELPER version=1.17.0 proto=1.17"
+	test "$$($(BUILD)/hapaneld-helper --version)" = "HELPER version=1.18.0 proto=1.18"
 run-replacement-identity: $(BUILD)/hapaneld-helper-old $(BUILD)/hapaneld-helper-new
 	bash ./test/replacement_identity_test.sh $(BUILD)/hapaneld-helper-old $(BUILD)/hapaneld-helper-new
 $(BUILD)/replacement-adb-choice: test/replacement_handoff.py Makefile | $(BUILD)

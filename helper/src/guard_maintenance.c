@@ -17,6 +17,9 @@ static int guard_supervised;
 static int guard_supervisor_owner;
 static pid_t guard_supervisor_pid = -1;
 static _Atomic int *guard_worker_retirement;
+/* The socket worker owns one unsubmitted permit. The supervisor never inherits it. */
+static char replacement_ticket_nonce[65];
+static char replacement_ticket[65];
 int guard_owner_fd = -1;
 
 int known_file_present(int dir, const char *name);
@@ -5655,15 +5658,91 @@ int guard_maintenance_replacement_safe(void) {
     return safe ? 0 : 1;
 }
 
-static void cmd_guardretire_app(conn_ctx *ctx, const char *args) {
-    char storage[513], *tokens[4];
-    int count = split_tokens(args, storage, tokens, 4);
-    if (count == 1 && strcmp(tokens[0], "APP_CAPS") == 0) {
-        reply(ctx->fd, "OK GUARDRETIRE 2 APP_PRESERVE\n");
+static int read_replacement_ticket(char ticket[65]) {
+    int fd = open("/dev/urandom", O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -1;
+    unsigned char random[32];
+    size_t used = 0;
+    while (used < sizeof random) {
+        ssize_t count = read(fd, random + used, sizeof random - used);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) { close(fd); return -1; }
+        used += (size_t)count;
+    }
+    close(fd);
+    hapaneld_sha256_hex(random, ticket);
+    return 0;
+}
+
+/* Called with guard_lock held. A matching permit can be submitted or fenced once. */
+static int consume_replacement_ticket(const char *nonce, const char *ticket) {
+    if (strcmp(replacement_ticket_nonce, nonce) != 0 || strcmp(replacement_ticket, ticket) != 0)
+        return 0;
+    replacement_ticket_nonce[0] = '\0';
+    replacement_ticket[0] = '\0';
+    return 1;
+}
+
+static void cmd_guardretire_ticket(conn_ctx *ctx, const char *nonce, const char *ticket,
+                                   const char *incumbent_build) {
+    if (strcmp(helper_build_id(), incumbent_build) != 0) {
+        error_reply(ctx, "STALE", "replacement");
         return;
     }
-    int preserve_adb = count == 4 && strcmp(tokens[0], "APP_PRESERVE") == 0;
-    if (count != 4 || (!preserve_adb && strcmp(tokens[0], "APP") != 0) ||
+    pthread_mutex_lock(&guard_lock);
+    int dir = open_guard_dir();
+    int ready = guard_initialized && guard_worker_retirement && dir >= 0 &&
+        known_file_present(dir, GUARD_REPLACEMENT) == 0 &&
+        known_file_present(dir, GUARD_REPLACEMENT_TMP) == 0;
+    if (dir >= 0) close(dir);
+    if (!ready) {
+        pthread_mutex_unlock(&guard_lock);
+        error_reply(ctx, "HOLD", "replacement");
+        return;
+    }
+    const char *kind = "FENCED";
+    if (ticket) {
+        /* A mismatching permit is already fenced, including after worker restart. */
+        (void)consume_replacement_ticket(nonce, ticket);
+    } else {
+        if (strcmp(replacement_ticket_nonce, nonce) != 0) {
+            if (read_replacement_ticket(replacement_ticket) != 0) {
+                pthread_mutex_unlock(&guard_lock);
+                error_reply(ctx, "HOLD", "replacement");
+                return;
+            }
+            memcpy(replacement_ticket_nonce, nonce, sizeof replacement_ticket_nonce);
+        }
+        kind = "TICKET";
+        ticket = replacement_ticket;
+    }
+    char line[160];
+    snprintf(line, sizeof line, "OK GUARDRETIRE 3 %s %s %s\n", kind, nonce, ticket);
+    pthread_mutex_unlock(&guard_lock);
+    reply(ctx->fd, line);
+}
+
+static void cmd_guardretire_app(conn_ctx *ctx, const char *args) {
+    char storage[513], *tokens[5];
+    int count = split_tokens(args, storage, tokens, 5);
+    if (count == 1 && strcmp(tokens[0], "APP_CAPS") == 0) {
+        reply(ctx->fd, "OK GUARDRETIRE 3 APP_PRESERVE\n");
+        return;
+    }
+    if (count == 3 && strcmp(tokens[0], "APP_TICKET") == 0 &&
+        lower_hex_64(tokens[1]) && lower_hex_64(tokens[2])) {
+        cmd_guardretire_ticket(ctx, tokens[1], NULL, tokens[2]);
+        return;
+    }
+    if (count == 4 && strcmp(tokens[0], "APP_RECONCILE") == 0 &&
+        lower_hex_64(tokens[1]) && lower_hex_64(tokens[2]) && lower_hex_64(tokens[3])) {
+        cmd_guardretire_ticket(ctx, tokens[1], tokens[2], tokens[3]);
+        return;
+    }
+    int preserve_adb = (count == 4 || count == 5) && strcmp(tokens[0], "APP_PRESERVE") == 0;
+    int ticketed = preserve_adb && count == 5;
+    if ((!preserve_adb && (count != 4 || strcmp(tokens[0], "APP") != 0)) ||
+        (ticketed && !lower_hex_64(tokens[4])) ||
         !lower_hex_64(tokens[1]) || !lower_hex_64(tokens[2]) || !lower_hex_64(tokens[3])) {
         error_reply(ctx, "ARGS", "retire");
         return;
@@ -5692,6 +5771,13 @@ static void cmd_guardretire_app(conn_ctx *ctx, const char *args) {
         return;
     }
     pthread_mutex_lock(&guard_lock);
+    if (ticketed && !consume_replacement_ticket(tokens[1], tokens[4])) {
+        pthread_mutex_unlock(&guard_lock);
+        (void)release_helper_transaction_lock(&transaction_lock);
+        pthread_mutex_unlock(&package_gate);
+        error_reply(ctx, "STALE", "replacement");
+        return;
+    }
     int dir = open_guard_dir();
     int safe = dir >= 0 && replacement_namespace_empty(dir);
     if (!safe) {

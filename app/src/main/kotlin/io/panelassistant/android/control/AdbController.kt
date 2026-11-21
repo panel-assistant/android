@@ -10,6 +10,8 @@ import io.panelassistant.android.Config
 import io.panelassistant.android.kernelBootIdentity
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.HelperAdbState
+import io.panelassistant.android.util.GuardDbMaintenance
+import io.panelassistant.android.util.GuardDbMaintenanceProtocol
 import io.panelassistant.android.util.HelperClient
 import io.panelassistant.android.util.HelperReplacementBuild
 import io.panelassistant.android.util.HelperReplacementProbe
@@ -56,6 +58,8 @@ class AdbController internal constructor(
     private val replacementProbe: (ReplacementBuilds) -> HelperReplacementProbe = {
         HelperClient.replacementProbe(it.successor, it.incumbent)
     },
+    private val reconcileRetirement: (GuardDbMaintenanceProtocol.AppRetireTicket, String) -> Boolean =
+        GuardDbMaintenance.client::fenceAppRetireTicket,
 ) {
     constructor(context: Context, config: Config) : this(
         config = config,
@@ -114,13 +118,15 @@ class AdbController internal constructor(
         val evidence: RetirementEvidence?,
         val boot: String,
         val attempt: String?,
+        val ticket: GuardDbMaintenanceProtocol.AppRetireTicket?,
     ) {
-        fun canSettleOld(): Boolean = evidence == RetirementEvidence.REQUESTED || evidence == RetirementEvidence.HOLD_RESPONSE
+        fun canSettleOld(): Boolean = ticket != null || evidence == RetirementEvidence.REQUESTED ||
+            evidence == RetirementEvidence.HOLD_RESPONSE
 
         fun encode(): String {
             val baseline = "$boot ${builds.successor} ${builds.incumbent} $listener"
             return if (attempt == null) baseline + (evidence?.let { " ${it.token}" } ?: "")
-            else "$baseline ${evidence?.token ?: "pending"} $attempt"
+            else "$baseline ${evidence?.token ?: "pending"} $attempt" + (ticket?.let { " ${it.permit}" } ?: "")
         }
     }
 
@@ -133,16 +139,23 @@ class AdbController internal constructor(
 
     private fun readReplacement(boot: String? = null): ReplacementObservation? {
         val fields = config.networkAdbReplacement?.split(' ') ?: return null
-        if (fields.size !in 4..6 || (boot != null && fields[0] != boot) ||
+        if (fields.size !in 4..7 || (boot != null && fields[0] != boot) ||
             fields[3] !in setOf("closed", "owned", "external", "preserved")
         ) return null
-        val attempt = fields.getOrNull(5)?.also { if (!validUuid(it)) return null }
+        val attempt = fields.getOrNull(5)
+        val ticket = fields.getOrNull(6)?.let { permit ->
+            if (fields[3] != "preserved" || attempt == null ||
+                !listOf(attempt, permit, fields[1], fields[2]).all(GuardDbMaintenanceProtocol::validSha256)
+            ) return null
+            GuardDbMaintenanceProtocol.AppRetireTicket(attempt, permit)
+        }
+        if (ticket == null && attempt != null && !validUuid(attempt)) return null
         if (fields[3] == "preserved" && attempt == null) return null
         val evidence = fields.getOrNull(4)?.takeUnless { it == "pending" && attempt != null }?.let { token ->
             RetirementEvidence.entries.firstOrNull { it.token == token } ?: return null
         }
         if (evidence == RetirementEvidence.HOLD_RESPONSE && fields[3] != "preserved") return null
-        return ReplacementObservation(ReplacementBuilds(fields[1], fields[2]), fields[3], evidence, fields[0], attempt)
+        return ReplacementObservation(ReplacementBuilds(fields[1], fields[2]), fields[3], evidence, fields[0], attempt, ticket)
     }
 
     internal fun pendingReplacement(): ReplacementBuilds? {
@@ -159,11 +172,12 @@ class AdbController internal constructor(
     internal fun beforeReplacement(
         builds: ReplacementBuilds,
         preservesAdb: Boolean = false,
+        ticket: GuardDbMaintenanceProtocol.AppRetireTicket? = null,
     ): String? = RemoteDebugSecurityTransitionGate.withLock {
         val boot = replacementBootIdentity() ?: return@withLock null
         if (readReplacement(boot) != null) return@withLock null
         val state = when {
-            preservesAdb -> "preserved"
+            preservesAdb || ticket != null -> "preserved"
             owned() -> "owned"
             else -> when (replacementListener()) {
                 false -> "closed"
@@ -173,8 +187,8 @@ class AdbController internal constructor(
         }
         // RETIRE may outlive this process or time out locally. Keep the first observation until the
         // exact native outcome is known, and never attribute a new boot's listener to its predecessor.
-        val attempt = UUID.randomUUID().toString()
-        val observation = ReplacementObservation(builds, state, null, boot, attempt)
+        val attempt = ticket?.nonce ?: UUID.randomUUID().toString()
+        val observation = ReplacementObservation(builds, state, null, boot, attempt, ticket)
         attempt.takeIf { config.recordNetworkAdbReplacement(observation.encode()) }
     }
 
@@ -224,22 +238,35 @@ class AdbController internal constructor(
             observed = probe(builds)
         }
         if (observed !is HelperReplacementProbe.Settled) return
-        RemoteDebugSecurityTransitionGate.withLock {
-            if (readReplacement(boot) != observation || disableMarker.isPending()) return@withLock
-            settleRecordedReplacement(observation, incumbentSettled = observed.build == HelperReplacementBuild.OLD)
-        }
+        settleReplacement(observation, incumbentSettled = observed.build == HelperReplacementBuild.OLD, checkDisableMarker = true)
     }
 
     internal fun settleReplacement(
         builds: ReplacementBuilds,
         incumbentSettled: Boolean = false,
         attempt: String? = null,
-    ): Boolean = RemoteDebugSecurityTransitionGate.withLock {
-        if (config.networkAdbReplacement == null) return@withLock true
-        val boot = replacementBootIdentity() ?: return@withLock false
-        val observation = readReplacement(boot) ?: return@withLock true
-        if (observation.builds != builds || (attempt != null && observation.attempt != attempt)) return@withLock true
-        settleRecordedReplacement(observation, incumbentSettled)
+    ): Boolean {
+        if (config.networkAdbReplacement == null) return true
+        val boot = replacementBootIdentity() ?: return false
+        val observation = readReplacement(boot) ?: return true
+        if (observation.builds != builds || (attempt != null && observation.attempt != attempt)) return true
+        return settleReplacement(observation, incumbentSettled)
+    }
+
+    private fun settleReplacement(
+        observation: ReplacementObservation,
+        incumbentSettled: Boolean,
+        checkDisableMarker: Boolean = false,
+    ): Boolean {
+        val ticket = observation.ticket
+        // Exact OLD snapshots alone cannot rule out a request still awaiting delivery. The native
+        // incumbent must prove its replacement journal is empty and invalidate this exact ticket.
+        if (incumbentSettled && ticket != null && !reconcileRetirement(ticket, observation.builds.incumbent)) return false
+        return RemoteDebugSecurityTransitionGate.withLock {
+            val current = readReplacement(observation.boot) ?: return@withLock true
+            if (current != observation || (checkDisableMarker && disableMarker.isPending())) return@withLock false
+            settleRecordedReplacement(observation, incumbentSettled)
+        }
     }
 
     /** Requires the transition gate and an exact, current observation. */

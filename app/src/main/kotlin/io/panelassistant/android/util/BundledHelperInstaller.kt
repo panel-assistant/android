@@ -191,21 +191,20 @@ internal object BundledHelperInstaller {
                 },
                 guardedCapability = GuardDbMaintenance.client::appRetireCapability,
                 guarded = { prepare ->
+                    val incumbent = requireNotNull(incumbentBuildId)
                     executeBundledHelperReplacement(
-                        retire = {
-                            GuardDbMaintenance.client.retireAppPreservingAdb(
-                                freshBundledHelperReplacementNonce(),
-                                expectedSha256,
-                                stagedBuildId,
-                            )
+                        issueTicket = {
+                            GuardDbMaintenance.client.issueAppRetireTicket(freshBundledHelperReplacementNonce(), incumbent)
+                        },
+                        retire = { ticket ->
+                            GuardDbMaintenance.client.retireAppPreservingAdb(requireNotNull(ticket), expectedSha256, stagedBuildId)
                         },
                         probe = { HelperClient.replacementProbe(it.successor, it.incumbent) },
                         pause = { Thread.sleep(HELPER_REPLACEMENT_SETTLEMENT_POLL_MS) },
                         polls = SETTLEMENT_POLLS,
                         prepare = prepare,
                         adb = adb,
-                        adbBuilds = AdbController.ReplacementBuilds(stagedBuildId, requireNotNull(incumbentBuildId)),
-                        preservesAdb = true,
+                        adbBuilds = AdbController.ReplacementBuilds(stagedBuildId, incumbent),
                     )
                 },
                 legacy = {
@@ -1519,7 +1518,7 @@ internal enum class BundledHelperReplacementSettlement {
 
 /** Submit RETIRE exactly once; after possible submission the helper alone owns every filesystem/process mutation. */
 internal fun executeBundledHelperReplacement(
-    retire: () -> GuardDbMaintenanceProtocol.AppRetireResult,
+    retire: (GuardDbMaintenanceProtocol.AppRetireTicket?) -> GuardDbMaintenanceProtocol.AppRetireResult,
     probe: (AdbController.ReplacementBuilds) -> HelperReplacementProbe,
     pause: () -> Unit,
     polls: Int,
@@ -1527,6 +1526,7 @@ internal fun executeBundledHelperReplacement(
     adb: AdbController? = null,
     prepare: () -> BundledHelperReplacementSettlement? = { null },
     preservesAdb: Boolean = false,
+    issueTicket: (() -> GuardDbMaintenanceProtocol.AppRetireTicket?)? = null,
 ): BundledHelperReplacementSettlement {
     require(polls > 0)
     val pending = adb?.pendingReplacement()
@@ -1546,11 +1546,12 @@ internal fun executeBundledHelperReplacement(
         }
     }
     prepare()?.let { return it }
-    val attempt = adb?.beforeReplacement(adbBuilds, preservesAdb = preservesAdb)
+    val ticket = issueTicket?.let { it() ?: return BundledHelperReplacementSettlement.NOT_SUBMITTED }
+    val attempt = adb?.beforeReplacement(adbBuilds, preservesAdb = preservesAdb, ticket = ticket)
     if (adb != null && attempt == null) {
         return BundledHelperReplacementSettlement.NOT_SUBMITTED
     }
-    when (val result = retire()) {
+    when (val result = retire(ticket)) {
         GuardDbMaintenanceProtocol.AppRetireResult.Requested -> if (attempt != null) {
             adb.recordRetirementAcknowledgment(adbBuilds, attempt)
         }
@@ -1562,7 +1563,7 @@ internal fun executeBundledHelperReplacement(
         is GuardDbMaintenanceProtocol.AppRetireResult.Rejected -> {
             val disposition = when ("${result.code} ${result.token}") {
                 "ARGS retire" -> BundledHelperReplacementSettlement.DEFERRED_LEGACY
-                "ARMED replacement", "BUSY replacement", "HOLD startup", "HOLD topology" ->
+                "ARMED replacement", "BUSY replacement", "HOLD startup", "HOLD topology", "STALE replacement" ->
                     BundledHelperReplacementSettlement.BLOCKED_ACTIVE
                 "HOLD replacement" -> {
                     // A retained REQUESTED temporary record can still be promoted. This reply
