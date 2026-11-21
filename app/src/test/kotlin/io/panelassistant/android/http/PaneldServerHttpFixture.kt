@@ -47,6 +47,7 @@ internal class PaneldServerHttpFixture(
     panelFont: Boolean = false,
     /** The panel's own DNS host names the Host guard accepts. */
     ownHostNames: () -> Set<String> = { emptySet() },
+    private val statusProfile: io.panelassistant.android.device.DeviceProfile? = null,
 ) : java.io.Closeable {
     val directory = scratchDirectory("paneld-http-baseline").toFile()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -119,7 +120,7 @@ internal class PaneldServerHttpFixture(
             io.panelassistant.android.util.WebViewUpdate(scope, { null }, object : io.panelassistant.android.util.WebViewUpdateIo {
                 override val directory: File = this@PaneldServerHttpFixture.directory
                 override fun observe() = io.panelassistant.android.util.WebViewObservation(
-                    "generic", 27, emptySet(), "fixture-process", 1, 0, null, null, null, emptySet(), null, null, null, "none",
+                    statusProfile?.id ?: "generic", 27, emptySet(), "fixture-process", 1, 0, null, null, null, emptySet(), null, null, null, "none",
                 )
                 override fun inspect(file: File): io.panelassistant.android.util.WebViewApk? = error("Unexpected WebView inspection")
                 override fun readReceipt(): org.json.JSONObject? = null
@@ -292,9 +293,10 @@ internal class PaneldServerHttpFixture(
         observations.companionServerCache.set(companion)
         server.field("managementObservations", observations)
         val profileType = io.panelassistant.android.device.DeviceProfile::class.java
-        server.field("profile", Proxy.newProxyInstance(profileType.classLoader, arrayOf(profileType)) { _, method, _ ->
+        server.field("profile", statusProfile ?: Proxy.newProxyInstance(profileType.classLoader, arrayOf(profileType)) { _, method, _ ->
             when (method.name) {
                 "getAppCanSu" -> false
+                "getVendorHomePackages" -> emptySet<String>()
                 else -> error("Unexpected profile observation: ${method.name}")
             }
         })

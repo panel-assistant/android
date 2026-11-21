@@ -52,6 +52,7 @@ class VendorSoftwareMonitor(
     private val checks: () -> Map<String, String>,
     private val now: () -> Long = System::currentTimeMillis,
     private val log: (String) -> Unit = { Log.i(TAG, it) },
+    private val vendorHomePackages: () -> Collection<String> = { emptyList() },
 ) {
     private val lock = Any()
 
@@ -63,23 +64,25 @@ class VendorSoftwareMonitor(
     fun observe(): VendorSoftwareState? = synchronized(lock) {
         val current = runCatching(read).getOrNull() ?: return@synchronized null
         val stored = VendorSoftwareLedger.decode(store.load())
+        // Include the pre-write history so a transition can be logged safely even when it purges an older one.
+        val metadata = PublicVendorMetadata.from(stored, vendorHomePackages() + listOfNotNull(current.app?.packageName))
         var state = when (val outcome = VendorSoftwareLedger.observe(stored, current, now())) {
             is VendorSoftwareLedger.Outcome.Recorded -> {
                 if (!save(outcome.state)) return@synchronized null
-                log("vendor baseline recorded: ${current.describe()}")
+                log("vendor baseline recorded: ${current.describe(metadata)}")
                 outcome.state
             }
             is VendorSoftwareLedger.Outcome.Unchanged -> outcome.state
             is VendorSoftwareLedger.Outcome.Changed -> {
                 if (!save(outcome.state)) return@synchronized null
-                log("vendor software changed: ${outcome.transition.describe()}")
+                log("vendor software changed: ${outcome.transition.describe(metadata)}")
                 outcome.state
             }
         }
         state.pendingChecks?.let {
             val results = runCatching(checks).getOrElse { e -> mapOf("checks" to "failed: ${e.javaClass.simpleName}") }
             val checked = VendorSoftwareLedger.withChecks(state, results)
-            val line = results.entries.joinToString(" ") { (k, v) -> "$k=$v" }
+            val line = metadata.checks(results).entries.joinToString(" ") { (k, v) -> "$k=$v" }
             // Unsaved results leave the transition pending, so the next observe runs the checks again.
             if (save(checked)) {
                 state = checked

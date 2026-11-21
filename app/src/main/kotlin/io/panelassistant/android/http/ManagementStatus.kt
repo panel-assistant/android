@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.platform.PublicVendorMetadata
 import io.panelassistant.android.platform.VendorSoftwareMonitor
 import io.panelassistant.android.PanelTokens
 import io.panelassistant.android.Config
@@ -57,11 +58,13 @@ internal fun managementStatusJson(
     english: AppStrings,
     /** The panel profile id, read only to link a WebView-too-old warning to that model's update steps. */
     profileId: () -> String,
-    webView: (() -> String)? = null,
+    webView: (() -> JSONObject)? = null,
     includeVendorPackages: Boolean = false,
     rootLostSinceBoot: () -> Boolean = io.panelassistant.android.control.Su::rootLostSinceBoot,
     screenLockSecure: () -> Boolean? = { null },
 ): String {
+    val vendorSoftware = VendorSoftwareMonitor.latest()
+    val vendorHomePackages = config.profile?.vendorHomePackages.orEmpty()
     // Engine-aware WebView age check (a Cromite swap reports the stale OEM package version). Same finding
     // set as the dashboard banner + Install tab (HealthAudit); the audit lists ALL available updates
     // (not the ignore-filtered view — Ignore only silences the dashboard banner). Plus two warnings not
@@ -179,8 +182,9 @@ internal fun managementStatusJson(
                 config.androidId,
                 NetworkMacs.shared.read(),
                 Build.FINGERPRINT,
-                VendorSoftwareMonitor.latest(),
+                vendorSoftware,
                 includeVendorPackages = includeVendorPackages,
+                vendorHomePackages = vendorHomePackages,
             )
         }," +
         "\"zigbee_gateway\":$zigbee,\"storage_health\":${storage.statusJson()}," +
@@ -194,7 +198,13 @@ internal fun managementStatusJson(
         "\"panel_assistant_transport\":${
             (panelAssistantTransport ?: PanelAssistantTransportFacts(PanelAssistantTransportPhase.STOPPED, null)).statusJson()
         }," +
-        (webView?.let { "\"webview\":${it()}," } ?: "") +
+        (webView?.invoke()?.let { observation ->
+            if (!includeVendorPackages && observation.has("profile_id") && !observation.isNull("profile_id")) {
+                val metadata = PublicVendorMetadata.from(vendorSoftware, vendorHomePackages)
+                observation.put("profile_id", metadata.text(observation.getString("profile_id")) ?: "?")
+            }
+            "\"webview\":$observation,"
+        } ?: "") +
         "\"renderer\":${renderer().statusJson()}," +
         "\"camera\":${camera().statusJson()}," +
         proximityJson +

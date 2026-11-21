@@ -1,5 +1,7 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.control.fakeProfile
+import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.platform.VendorApp
 import io.panelassistant.android.platform.VendorIdentity
 import io.panelassistant.android.platform.VendorSoftwareState
@@ -36,5 +38,37 @@ class DiagVendorSoftwareTest {
         assertTrue(lines[1], lines[1].contains("vendor_home ? (31) -> vendor_home ? (32)"))
         assertEquals("[vendor-app] version=?", DiagReader.vendorAppLine("3.2 $packageName", listOf(packageName)))
         assertEquals("[vendor-app] version=?", DiagReader.vendorAppLine("3.2\n3.3", listOf(packageName)))
+    }
+
+    @Test fun vendorReportKeepsWatchedPackageNamesOutOfVersionsAndChecks() {
+        val retiredPackage = "com.private.retired"
+        val previousPackage = "com.private.previous"
+        val currentPackage = "com.private.launcher"
+        val retired = VendorIdentity("acme/panel:11/$previousPackage", VendorApp(retiredPackage, "vendor_home", "3.0", 30, null))
+        val previous = VendorIdentity("acme/panel:11/1.0", VendorApp(previousPackage, "vendor_home", "3.1 $retiredPackage", 31, null))
+        val current = previous.copy(app = VendorApp(currentPackage, "device_owner", "3.2 $previousPackage", 32, null))
+        val state = VendorSoftwareState(current, 2000, listOf(
+            VendorTransition(1000, retired, previous, mapOf("profile" to "normal-profile")),
+            VendorTransition(2000, previous, current, mapOf("home" to "ok", "profile" to currentPackage)),
+        ))
+
+        val lines = DiagReader.vendorSoftwareLines(state)
+        val dump = lines.joinToString("\n")
+        for (packageName in listOf(retiredPackage, previousPackage, currentPackage)) {
+            assertFalse("Vendor diagnostics disclosed $packageName: $dump", dump.contains(packageName))
+        }
+        assertTrue(lines[0], lines[0].contains("device_owner ? (32)") && lines[0].contains(current.fingerprint))
+        assertTrue(lines[1], lines[1].contains("vendor_home 3.0 (30)") && lines[1].contains("profile=normal-profile"))
+        assertTrue(lines[2], lines[2].contains("vendor_home ? (31) -> device_owner ? (32)") && lines[2].contains("home=ok"))
+    }
+
+    @Test fun profileLineKeepsAProfileIdThatMatchesItsWatchedPackagePrivate() {
+        val packageName = "com.private.launcher"
+        val profile = object : DeviceProfile by fakeProfile(id = packageName) {
+            override val vendorHomePackages = setOf(packageName)
+        }
+        val line = DiagReader.profileLine(profile)
+        assertFalse(line, line.contains(packageName))
+        assertTrue(line, line.contains("revision=${profile.revision.take(12)}"))
     }
 }

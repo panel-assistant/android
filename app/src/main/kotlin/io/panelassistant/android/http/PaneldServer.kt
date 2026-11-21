@@ -737,7 +737,7 @@ class PaneldServer internal constructor(
             english = catalogueLoader.strings(AppLocale.ENGLISH),
             includeVendorPackages = includeVendorPackages,
             profileId = { profile.id },
-            webView = { webViewUpdate.observe().toString() },
+            webView = webViewUpdate::observe,
             screenLockSecure = system::screenLockSecure,
         )
     }

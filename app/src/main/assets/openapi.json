@@ -120,11 +120,11 @@
         "description": "Hardware facts for one Home Assistant device card. Every property is optional: a value the panel cannot state safely is omitted. Readers ignore properties they do not know.",
         "type": "object",
         "properties": {
-          "firmware": { "type": "string", "minLength": 1, "maxLength": 128, "description": "The vendor's own firmware number, Android Build.DISPLAY, verbatim." },
+          "firmware": { "type": "string", "minLength": 1, "maxLength": 128, "description": "The vendor's own firmware number, Android Build.DISPLAY. Omitted when it contains a private package name." },
           "android_release": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Android's release, Build.VERSION.RELEASE." },
           "serial_number": { "type": "string", "minLength": 1, "maxLength": 128, "description": "The hardware serial (ro.serialno) where a root route can read it, else the Android id, which panels cloned from one factory image can share." },
           "network_macs": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "type": "string", "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$" }, "description": "The panel's Wi-Fi and Ethernet hardware addresses, lower case, sorted; randomised, placeholder and multicast addresses are left out. Omitted when the panel cannot read one. Home Assistant links the panel's device to other integrations' devices carrying the same address." },
-          "build_fingerprint": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Android's build fingerprint, Build.FINGERPRINT, verbatim. A full system update changes it; a vendor app update usually does not." },
+          "build_fingerprint": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Android's build fingerprint, Build.FINGERPRINT. A full system update changes it; a vendor app update usually does not. Omitted when it contains a private package name." },
           "vendor_software": { "allOf": [{ "$ref": "#/components/schemas/VendorApp" }], "description": "The vendor's own app the panel watches: the device owner, else the device profile's vendor launcher. null when the panel has neither. Omitted until the panel has read it once since starting." },
           "vendor_change": { "type": "object", "required": ["at", "from", "to", "checks"], "properties": { "at": { "type": "integer", "description": "When the panel noticed the change, epoch milliseconds." }, "from": { "$ref": "#/components/schemas/VendorIdentity" }, "to": { "$ref": "#/components/schemas/VendorIdentity" }, "checks": { "type": "object", "nullable": true, "additionalProperties": { "type": "string" }, "description": "The panel's self-check results after the change (ok, or what failed); null while they have not run." } }, "description": "The latest change of the vendor software the panel has seen, kept so a problem that follows a vendor update can be traced to it. Omitted when there has been none." }
         }
@@ -133,7 +133,7 @@
         "type": "object",
         "required": ["fingerprint", "vendor"],
         "properties": {
-          "fingerprint": { "type": "string" },
+          "fingerprint": { "type": "string", "description": "A single-line build fingerprint, or '?' when unavailable or redacted." },
           "vendor": { "$ref": "#/components/schemas/VendorApp" }
         }
       },
@@ -143,7 +143,7 @@
         "additionalProperties": false,
         "required": ["role", "version_name", "version_code", "updated_at"],
         "properties": {
-          "role": { "type": "string", "enum": ["device_owner", "vendor_home"] },
+          "role": { "type": "string", "enum": ["device_owner", "vendor_home", "?"], "description": "'?' when the stored role is unavailable or redacted." },
           "version_name": { "type": "string", "nullable": true, "description": "A single-line version name. Null when unavailable or when the value contains a private package name." },
           "version_code": { "type": "integer" },
           "updated_at": { "type": "integer", "nullable": true, "description": "The package's last update time, epoch milliseconds. Shown, never compared." }

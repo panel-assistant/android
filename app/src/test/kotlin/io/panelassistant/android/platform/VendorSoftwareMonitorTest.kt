@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.test.mock.MockPackageManager
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -337,18 +338,36 @@ class VendorSoftwareMonitorTest {
         assertNotNull(VendorSoftwareLedger.decode(store.raw)!!.transitions.single().checks)
     }
 
-    @Test fun logLinesNeverNameTheVendorPackage() {
-        val privateApp = VendorApp("com.private.organization.launcher", VendorApp.ROLE_VENDOR_HOME, "3.1", 31, null)
+    @Test fun publicLogsRedactWatchedPackagesWhileTheStoreKeepsRawMetadata() {
+        val retiredPackage = "com.private.retired"
+        val previousPackage = "com.private.previous"
+        val currentPackage = "com.private.current"
+        val retired = VendorIdentity(x2iFingerprint, VendorApp(retiredPackage, VendorApp.ROLE_VENDOR_HOME, "3.0", 30, null))
+        val previous = retired.copy(app = VendorApp(previousPackage, VendorApp.ROLE_VENDOR_HOME, "3.1", 31, null))
+        val current = previous.copy(app = VendorApp(currentPackage, VendorApp.ROLE_DEVICE_OWNER, "3.2 $retiredPackage", 32, null))
         val store = MemoryStore()
-        val h = Harness(store, VendorIdentity("fp", privateApp))
+        val h = Harness(store, retired)
         h.monitor.observe()
-        h.current = VendorIdentity("fp", privateApp.copy(versionName = "3.2", versionCode = 32))
+        h.current = previous
+        h.checkResult = { mapOf("profile" to "normal-profile") }
         h.monitor.observe()
-        h.current = VendorIdentity("fp", stargate(1, "x"))
+        h.current = current
+        h.checkResult = { mapOf("home" to "ok", "profile" to previousPackage) }
         h.monitor.observe()
-        assertTrue(h.logs.isNotEmpty())
-        assertTrue(h.logs.toString(), h.logs.none { "com.private" in it || "cloud.shelly" in it })
-        assertTrue(h.logs.toString(), h.logs.any { "(another package)" in it })
+
+        val log = h.logs.joinToString("\n")
+        for (packageName in listOf(retiredPackage, previousPackage, currentPackage)) {
+            assertFalse("Monitor log disclosed $packageName: $log", log.contains(packageName))
+        }
+        assertTrue(log, log.contains("vendor_home 3.0 (30)"))
+        assertTrue(log, log.contains("vendor_home 3.1 (31) -> device_owner ? (32) (another package)"))
+        assertTrue(log, log.contains("profile=normal-profile"))
+        assertTrue(log, log.contains("home=ok"))
+        val saved = checkNotNull(VendorSoftwareLedger.decode(store.raw))
+        assertEquals(current, saved.baseline)
+        assertEquals(retired, saved.transitions.first().from)
+        assertEquals(previous, saved.transitions.last().from)
+        assertEquals(mapOf("home" to "ok", "profile" to previousPackage), saved.transitions.last().checks)
     }
 
     @Test fun aChangeOverTakingUncheckedWorkSettlesItAsSupersededAndChecksOnlyTheNewOne() {

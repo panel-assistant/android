@@ -19,7 +19,9 @@ import io.panelassistant.android.hardware.NativeLed
 import io.panelassistant.android.input.ButtonCaptureHealth
 import io.panelassistant.android.input.EvdevButtonClient
 import io.panelassistant.android.metrics.PanelMetrics
-import io.panelassistant.android.platform.publicVendorVersionName
+import io.panelassistant.android.platform.PublicVendorMetadata
+import io.panelassistant.android.platform.VendorSoftwareMonitor
+import io.panelassistant.android.platform.VendorSoftwareState
 import io.panelassistant.android.storage.StorageHealthSnapshot
 import io.panelassistant.android.util.CompanionInstaller
 import io.panelassistant.android.util.HelperClient
@@ -308,6 +310,8 @@ object DiagReader {
         voice: String? = null,
     ): String {
         val deadline = MonotonicDeadline(DUMP_TIMEOUT_MS)
+        val vendorSoftware = VendorSoftwareMonitor.latest()
+        val vendorMetadata = PublicVendorMetadata.from(vendorSoftware, profile.vendorHomePackages)
         val routes = privilege
         val su = routes.directSuReady
         val daemon = routes.helperRootReady
@@ -321,13 +325,16 @@ object DiagReader {
         if (facts.isNotEmpty()) {
             appendLine()
             appendLine("[panel]")
-            for ((k, v) in publicPanelFacts(facts, wifiStabilityChronic)) appendLine("$k=$v")
+            for ((k, v) in publicPanelFacts(facts, wifiStabilityChronic)) appendLine("$k=${vendorMetadata.text(v) ?: "?"}")
         }
         appendLine()
-        appendLine("[build] fingerprint=${Build.FINGERPRINT}")
-        appendLine("board=${Build.BOARD} product=${Build.PRODUCT} hardware=${Build.HARDWARE} abis=${Build.SUPPORTED_ABIS.joinToString(",")}")
+        appendLine("[build] fingerprint=${vendorMetadata.text(Build.FINGERPRINT) ?: "?"}")
+        appendLine(
+            "board=${vendorMetadata.text(Build.BOARD) ?: "?"} product=${vendorMetadata.text(Build.PRODUCT) ?: "?"} " +
+                "hardware=${vendorMetadata.text(Build.HARDWARE) ?: "?"} abis=${Build.SUPPORTED_ABIS.joinToString(",")}",
+        )
         appendLine(PanelInfo.webViewSigningLine(ctx))
-        appendLine(profileLine(profile))
+        appendLine(profileLine(profile, vendorMetadata))
         appendLine(bootSecurityLine(SystemProps::get, Build.TYPE))
         val evdev = EvdevButtonClient.snapshot()
         appendLine("[adb lease] ${io.panelassistant.android.panelassistant.LocalAdbLeaseDiagnosticHolder.summary()}")
@@ -393,7 +400,7 @@ object DiagReader {
             appendLine("  value_nodes: ${valueNodes.ifBlank { "(none)" }}")
         }
         appendLine("[packages] " + CompanionInstaller.SUPPORTED_PACKAGES
-            .joinToString(" ") { "${it.substringAfterLast('.')}=${pkgVer(ctx, it)}" })
+            .joinToString(" ") { "${it.substringAfterLast('.')}=${vendorMetadata.text(pkgVer(ctx, it)) ?: "?"}" })
         // Keep profile package identifiers out of the public report: a custom profile can contain a private
         // package namespace. Counts retain the useful "is this candidate present/active?" evidence.
         val tameCandidates = profile.tameVendorCandidates
@@ -402,8 +409,8 @@ object DiagReader {
         }
         vendorService?.let { appendLine(it) }
         // On a Shelly the vendor app's version is the firmware version; Build.DISPLAY does not change.
-        profile.vendorHomePackages.firstOrNull()?.let { appendLine(vendorAppLine(pkgVer(ctx, it), profile.vendorHomePackages)) }
-        io.panelassistant.android.platform.VendorSoftwareMonitor.latest()?.let { vendorSoftwareLines(it).forEach(::appendLine) }
+        profile.vendorHomePackages.firstOrNull()?.let { appendLine(vendorAppLine(pkgVer(ctx, it), vendorMetadata)) }
+        vendorSoftware?.let { vendorSoftwareLines(it, vendorMetadata).forEach(::appendLine) }
         appendLine("[capabilities] " + capabilityRows.joinToString(" | ") { "${it.name(english)}=${it.status}" })
         val updates = UpdateChecker.current(ctx)   // revalidated: no stale entry for an uninstalled Companion
         if (updates.isNotEmpty()) {
@@ -420,8 +427,10 @@ object DiagReader {
             "${java.time.Instant.ofEpochSecond(attempt.atMs / 1000)}: ${attempt.result}"
 
     /** Which profile the panel matched, so a report from an unknown panel shows a generic fallback. */
-    internal fun profileLine(profile: DeviceProfile): String =
-        "[profile] id=${profile.id} revision=${profile.revision.take(12)}"
+    internal fun profileLine(
+        profile: DeviceProfile,
+        metadata: PublicVendorMetadata = PublicVendorMetadata(profile.vendorHomePackages),
+    ): String = "[profile] id=${metadata.text(profile.id) ?: "?"} revision=${metadata.text(profile.revision.take(12)) ?: "?"}"
 
     /** SELinux labels of the LED and backlight nodes. A node this model lacks is dropped; a denied
      *  read is kept, because it says the app cannot see nodes that exist. */
@@ -432,15 +441,22 @@ object DiagReader {
 
     /** Version only: a custom profile's package id stays out of the report. */
     internal fun vendorAppLine(version: String, packageNames: Collection<String>): String =
-        "[vendor-app] version=${publicVendorVersionName(version, packageNames) ?: "?"}"
+        vendorAppLine(version, PublicVendorMetadata(packageNames))
+
+    private fun vendorAppLine(version: String, metadata: PublicVendorMetadata): String =
+        "[vendor-app] version=${metadata.text(version) ?: "?"}"
 
     /** The vendor software baseline and its recorded changes, newest last; see VendorSoftwareMonitor. */
-    internal fun vendorSoftwareLines(state: io.panelassistant.android.platform.VendorSoftwareState): List<String> =
-        listOf("[vendor-baseline] ${state.baseline.describe()} since=${java.time.Instant.ofEpochMilli(state.sinceMs)}") +
+    internal fun vendorSoftwareLines(
+        state: VendorSoftwareState,
+        metadata: PublicVendorMetadata = PublicVendorMetadata.from(state),
+    ): List<String> =
+        listOf("[vendor-baseline] ${state.baseline.describe(metadata)} since=${java.time.Instant.ofEpochMilli(state.sinceMs)}") +
             state.transitions.map { t ->
-                "[vendor-transition] ${java.time.Instant.ofEpochMilli(t.atMs)} ${t.describe()} checks=" +
-                    (t.checks?.entries?.joinToString(",") { (k, v) -> "$k=$v" } ?: "pending")
+                "[vendor-transition] ${java.time.Instant.ofEpochMilli(t.atMs)} ${t.describe(metadata)} checks=" +
+                    (t.checks?.let(metadata::checks)?.entries?.joinToString(",") { (k, v) -> "$k=$v" } ?: "pending")
             }
+
     /** The last Companion servers read's `sqlite3` failure, if it failed. */
     internal fun companionDbLine(observation: io.panelassistant.android.control.CompanionDb.ServerObservation?): String? =
         observation?.failure?.let { "[companion-db] read failed: $it" }

@@ -34,6 +34,7 @@ internal class ServiceVendorSoftware(
             store = AndroidVendorSoftwareStore(context),
             read = { VendorSoftwareMonitor.readIdentity(context, profile().vendorHomePackages) },
             checks = { checks(context, profile, system, config) },
+            vendorHomePackages = { profile().vendorHomePackages },
         )
     })
 
