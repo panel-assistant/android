@@ -5257,6 +5257,19 @@ int replacement_boot_current(const guard_replacement *replacement) {
     return current_boot_nonce(boot) == 0 && strcmp(boot, replacement->boot) == 0;
 }
 
+int guard_maintenance_replacement_parent_requested(void) {
+    if (!guard_maintenance_supervisor_authoritative()) return 0;
+    int dir = open_guard_dir();
+    if (dir < 0) return 0;
+    guard_replacement replacement;
+    /* This only identifies the reaped worker's publication. Do not promote a temporary record. */
+    int requested = load_replacement_at(dir, &replacement) == 1 &&
+        replacement.phase == GUARD_REPLACEMENT_REQUESTED && replacement.generation == 1 &&
+        replacement_boot_current(&replacement);
+    close(dir);
+    return requested;
+}
+
 int replacement_request_topology_exact(const guard_replacement *replacement) {
     int parent = open_app_helper_parent();
     if (parent < 0) return -1;
@@ -5812,7 +5825,15 @@ static void cmd_guardretire_app(conn_ctx *ctx, const char *args) {
     if (valid) valid = seal_app_helper_stage_at(parent, replacement.new_bytes,
         replacement.new_sha, replacement.new_dev, replacement.new_ino) == 0;
     if (parent >= 0) close(parent);
+    /* Let the parent check the final record if the worker dies during publication. */
+    if (valid && preserve_adb)
+        atomic_store(guard_worker_retirement, GUARD_WORKER_PUBLISHING_PRESERVING_ADB);
     int published = valid ? store_replacement_at(dir, &replacement) : GUARD_PUBLISH_FAILED;
+    if (guard_worker_retirement && published == GUARD_PUBLISH_COMMITTED)
+        atomic_store(guard_worker_retirement, preserve_adb
+            ? GUARD_WORKER_RETIRE_PRESERVING_ADB : GUARD_WORKER_RETIRE_LEGACY);
+    else if (valid && preserve_adb && published == GUARD_PUBLISH_FAILED)
+        atomic_store(guard_worker_retirement, 0);
     if (dir >= 0) close(dir);
     if (published != GUARD_PUBLISH_COMMITTED) {
         pthread_mutex_unlock(&guard_lock);
@@ -5824,8 +5845,6 @@ static void cmd_guardretire_app(conn_ctx *ctx, const char *args) {
     }
     (void)release_helper_transaction_lock(&transaction_lock);
     guard_initialized = 0;
-    if (guard_worker_retirement) atomic_store(guard_worker_retirement, preserve_adb
-        ? GUARD_WORKER_RETIRE_PRESERVING_ADB : GUARD_WORKER_RETIRE_LEGACY);
     /* Keep guard_lock held through process death: the durable fence closes admission before reply. */
     (void)reply(ctx->fd, "OK GUARDRETIRE 1 REQUESTED\n");
     _exit(GUARD_REPLACEMENT_EXIT);

@@ -17,6 +17,7 @@
 enum guard_worker_retirement {
     GUARD_WORKER_RETIRE_LEGACY = 1,
     GUARD_WORKER_RETIRE_PRESERVING_ADB,
+    GUARD_WORKER_PUBLISHING_PRESERVING_ADB,
 };
 
 enum guard_replacement_parent_result {
@@ -99,6 +100,7 @@ void guard_maintenance_install_end(void);
 int guard_maintenance_replacement_safe(void);
 // Supervisor only, with its worker/executor reaped. Returns zero only after owned files retire.
 int guard_maintenance_retire_uninstalled(void);
+int guard_maintenance_replacement_parent_requested(void);
 int guard_maintenance_replacement_parent_grant(char nonce[65]);
 int guard_maintenance_replacement_export_lease(void);
 int guard_maintenance_replacement_parent_abort(const char nonce[65]);

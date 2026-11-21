@@ -553,9 +553,13 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
                 worker = -1;
                 if (recovery) worker_reset = WORKER_LOST;
                 int retire_mode = retirement ? atomic_load(retirement) : 0;
-                if (retire_mode && WIFEXITED(status) && WEXITSTATUS(status) == GUARD_REPLACEMENT_EXIT) {
-                    /* The worker recorded a durable RETIRE. Grant still requires exact custody. */
-                    int preserve_adb = retire_mode == GUARD_WORKER_RETIRE_PRESERVING_ADB;
+                int preserve_adb = retire_mode == GUARD_WORKER_RETIRE_PRESERVING_ADB ||
+                    (retire_mode == GUARD_WORKER_PUBLISHING_PRESERVING_ADB &&
+                     guard_maintenance_replacement_parent_requested());
+                int legacy_retirement = retire_mode == GUARD_WORKER_RETIRE_LEGACY &&
+                    WIFEXITED(status) && WEXITSTATUS(status) == GUARD_REPLACEMENT_EXIT;
+                if (preserve_adb || legacy_retirement) {
+                    /* A published preserving request survives worker death. Grant still requires exact custody. */
                     if (recovery) worker_reset = preserve_adb ? WORKER_RETIRED_PRESERVING_ADB : WORKER_RETIRED;
                     char nonce[65];
                     if (executor > 1 || pending_work != GUARD_WORK_NONE ||
