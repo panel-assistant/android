@@ -735,10 +735,10 @@ class PaneldServer internal constructor(
                 homeUiProofJson(proof.state, proof.reason, proof.evidence)
             }) else null,
             english = catalogueLoader.strings(AppLocale.ENGLISH),
+            includeVendorPackages = includeVendorPackages,
             profileId = { profile.id },
             webView = { webViewUpdate.observe().toString() },
             screenLockSecure = system::screenLockSecure,
-            includeVendorPackages = includeVendorPackages,
         )
     }
 
