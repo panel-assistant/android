@@ -203,9 +203,7 @@ internal fun managementStatusJson(
             (panelAssistantTransport ?: PanelAssistantTransportFacts(PanelAssistantTransportPhase.STOPPED, null)).statusJson()
         }," +
         (webView?.invoke()?.let { observation ->
-            if (vendorMetadata != null && observation.has("profile_id") && !observation.isNull("profile_id")) {
-                observation.put("profile_id", vendorMetadata.vendorText(observation.getString("profile_id")) ?: "?")
-            }
+            if (vendorMetadata != null) vendorMetadata.filterWebViewObservation(observation)
             "\"webview\":$observation,"
         } ?: "") +
         "\"renderer\":${renderer().statusJson()}," +

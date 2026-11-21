@@ -10,6 +10,7 @@ import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.sensors.SensorReporter
 import io.panelassistant.android.setDashboardEntityLearningEnabled
 import io.panelassistant.android.setHaConnection
+import io.panelassistant.android.util.WebViewObservation
 import io.panelassistant.android.util.guardDbAppStaging
 import io.ktor.server.application.Application
 import java.io.File
@@ -48,6 +49,7 @@ internal class PaneldServerHttpFixture(
     /** The panel's own DNS host names the Host guard accepts. */
     ownHostNames: () -> Set<String> = { emptySet() },
     private val statusProfile: io.panelassistant.android.device.DeviceProfile? = null,
+    private val webViewObservation: (() -> WebViewObservation)? = null,
 ) : java.io.Closeable {
     val directory = scratchDirectory("paneld-http-baseline").toFile()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -119,7 +121,7 @@ internal class PaneldServerHttpFixture(
         field("webViewUpdate\$delegate", lazy {
             io.panelassistant.android.util.WebViewUpdate(scope, { null }, object : io.panelassistant.android.util.WebViewUpdateIo {
                 override val directory: File = this@PaneldServerHttpFixture.directory
-                override fun observe() = io.panelassistant.android.util.WebViewObservation(
+                override fun observe() = webViewObservation?.invoke() ?: WebViewObservation(
                     statusProfile?.id ?: "generic", 27, emptySet(), "fixture-process", 1, 0, null, null, null, emptySet(), null, null, null, "none",
                 )
                 override fun inspect(file: File): io.panelassistant.android.util.WebViewApk? = error("Unexpected WebView inspection")

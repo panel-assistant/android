@@ -22,6 +22,7 @@ import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.i18n.Strings as AppStrings
 import io.panelassistant.android.camera.AbsentCameraSurface
 import io.panelassistant.android.camera.CameraSurface
+import io.panelassistant.android.platform.PublicVendorMetadata
 import io.panelassistant.android.platform.AndroidVendorSoftwareStore
 import io.panelassistant.android.platform.PanelPermissionRepair
 import io.panelassistant.android.util.GuardDbProcessAdmission
@@ -518,7 +519,9 @@ class PaneldServer internal constructor(
                         )
                     } ?: unavailableProfileRoutes()
                     healthRoute(config, appContext.packageName, ::buildToken, ::renderConfigConcurrencyHash) { panelAssistantTransport?.restartHealthToken().orEmpty() }
-                    webViewRoutes(webViewUpdate, ::authorizeSensitive)
+                    webViewRoutes(webViewUpdate, {
+                        PublicVendorMetadata.from(AndroidVendorSoftwareStore.readState(appContext), config.profile?.vendorHomePackages.orEmpty())
+                    }, ::authorizeSensitive)
                     configReadRoutes(
                         config = config,
                         values = ::configValues,

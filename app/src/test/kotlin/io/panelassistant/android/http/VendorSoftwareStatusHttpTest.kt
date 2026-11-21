@@ -6,7 +6,9 @@ import io.panelassistant.android.platform.VendorApp
 import io.panelassistant.android.platform.VendorIdentity
 import io.panelassistant.android.platform.VendorSoftwareLedger
 import io.panelassistant.android.platform.VendorSoftwareMonitor
+import io.panelassistant.android.platform.VendorSoftwareState
 import io.panelassistant.android.sensors.HaApiSessionProvider
+import io.panelassistant.android.util.WebViewObservation
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
@@ -91,12 +93,7 @@ class VendorSoftwareStatusHttpTest {
                     assertEquals(500L, change.getLong("at"))
                     assertEquals("ok", change.getJSONObject("checks").getString("home"))
 
-                    val reply = checkNotNull(fixture.server.managementRequest("status", JSONObject(), {}, HaApiSessionProvider {
-                        error("Status moves no blobs")
-                    }))
-                    assertEquals("applied", reply.outcome)
-                    val snapshot = JSONObject(fixture.server.managementSnapshot().status)
-                    for (status in listOf(reply.result as JSONObject, snapshot)) {
+                    for (status in authenticatedStatuses(fixture)) {
                         assertEquals(profile.id, status.getJSONObject("webview").getString("profile_id"))
                         val privateHardware = status.getJSONObject("panel_assistant_hardware")
                         val privateChange = privateHardware.getJSONObject("vendor_change")
@@ -115,5 +112,75 @@ class VendorSoftwareStatusHttpTest {
                 }
             }
         }
+    }
+
+    @Test fun `LAN WebView observations redact version names that authenticated observations retain`() {
+        val vendorPackage = "com.private.vendor.owner"
+        val profile = fakeProfile(id = vendorPackage)
+        val baseline = VendorIdentity("vendor/panel:11/build", VendorApp(vendorPackage, "device_owner", "1.0", 1L, null))
+        val record = VendorSoftwareLedger.encode(VendorSoftwareState(baseline, 10L, emptyList()))
+        val numericVersion = "83.0.0.0"
+        var version = numericVersion
+        val providers = mapOf(
+            "provider" to ("com.google.android.webview" to 8300L),
+            "process_provider" to ("com.android.webview" to 8200L),
+        )
+        val (providerPackage, providerCode) = providers.getValue("provider")
+        val (boundPackage, boundCode) = providers.getValue("process_provider")
+
+        fun assertWebView(webView: JSONObject, expectedVersion: Any, expectedProfile: String) {
+            assertEquals(expectedProfile, webView.getString("profile_id"))
+            for ((key, identity) in providers) {
+                val (packageName, versionCode) = identity
+                val provider = webView.getJSONObject(key)
+                assertEquals("$key version_name", expectedVersion, provider.get("version_name"))
+                assertEquals("$key package", packageName, provider.getString("package"))
+                assertEquals("$key version_code", versionCode, provider.getLong("version_code"))
+            }
+        }
+
+        PaneldServerHttpFixture(
+            statusProfile = profile,
+            webViewObservation = {
+                WebViewObservation(
+                    profile.id, 27, emptySet(), "fixture-process", 1, 0, providerPackage, version, providerCode,
+                    emptySet(), null, null, null, "none", boundPackage, version, boundCode,
+                )
+            },
+        ).use { fixture ->
+            fixture.configureVendorStatus(profile)
+            VendorReportStore(fixture, record).use {
+                testApplication {
+                    application { fixture.mount(this) }
+                    suspend fun getJson(path: String): JSONObject {
+                        val response = client.get(path)
+                        assertEquals(path, HttpStatusCode.OK, response.status)
+                        return JSONObject(response.bodyAsText())
+                    }
+
+                    for (versionName in listOf(numericVersion, "$numericVersion $vendorPackage", "$numericVersion com.private.vendor.notyetobserved")) {
+                        version = versionName
+                        val publicVersion = if (versionName == numericVersion) numericVersion else JSONObject.NULL
+                        assertWebView(getJson("/api/v1/status").getJSONObject("webview"), publicVersion, "?")
+                        assertWebView(getJson("/api/v1/webview"), publicVersion, "?")
+                        for (status in authenticatedStatuses(fixture)) {
+                            assertWebView(status.getJSONObject("webview"), versionName, profile.id)
+                        }
+                        assertWebView(authenticatedReply(fixture, "webview.observe"), versionName, profile.id)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun authenticatedStatuses(fixture: PaneldServerHttpFixture): List<JSONObject> =
+        listOf(authenticatedReply(fixture, "status"), JSONObject(fixture.server.managementSnapshot().status))
+
+    private suspend fun authenticatedReply(fixture: PaneldServerHttpFixture, operation: String): JSONObject {
+        val reply = checkNotNull(fixture.server.managementRequest(operation, JSONObject(), {}, HaApiSessionProvider {
+            error("Observation moves no blobs")
+        }))
+        assertEquals(operation, "applied", reply.outcome)
+        return reply.result as JSONObject
     }
 }
