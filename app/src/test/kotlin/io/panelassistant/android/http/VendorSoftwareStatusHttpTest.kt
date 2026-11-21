@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.Config
 import io.panelassistant.android.control.fakeProfile
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.platform.VendorApp
@@ -10,8 +11,12 @@ import io.panelassistant.android.platform.VendorSoftwareState
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.panelassistant.android.util.WebViewObservation
 import io.ktor.client.request.get
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import io.ktor.server.testing.testApplication
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -149,6 +154,7 @@ class VendorSoftwareStatusHttpTest {
             },
         ).use { fixture ->
             fixture.configureVendorStatus(profile)
+            fixture.config.setSecurityMode(Config.SecurityMode.RELAXED)
             VendorReportStore(fixture, record).use {
                 testApplication {
                     application { fixture.mount(this) }
@@ -167,10 +173,34 @@ class VendorSoftwareStatusHttpTest {
                             assertWebView(status.getJSONObject("webview"), versionName, profile.id)
                         }
                         assertWebView(authenticatedReply(fixture, "webview.observe"), versionName, profile.id)
+
+                        val rejected = client.post("/api/v1/webview") {
+                            contentType(ContentType.Application.Json)
+                            setBody("{}")
+                        }
+                        assertEquals(HttpStatusCode.BadRequest, rejected.status)
+                        val publicRejection = JSONObject(rejected.bodyAsText())
+                        assertInvalidWebViewRequest(publicRejection)
+                        assertWebView(publicRejection, publicVersion, "?")
+
+                        val nativeRejection = checkNotNull(fixture.server.managementRequest(
+                            "webview.install", JSONObject(), { error("Relaxed requests do not wait for approval") },
+                            HaApiSessionProvider { error("Invalid requests do not fetch blobs") },
+                        ))
+                        assertEquals("refused", nativeRejection.outcome)
+                        assertEquals("invalid_value", nativeRejection.code)
+                        val nativeBody = nativeRejection.result as JSONObject
+                        assertInvalidWebViewRequest(nativeBody)
+                        assertWebView(nativeBody, versionName, profile.id)
                     }
                 }
             }
         }
+    }
+
+    private fun assertInvalidWebViewRequest(body: JSONObject) {
+        assertEquals("invalid_request", body.getString("reason"))
+        assertFalse(body.getBoolean("accepted"))
     }
 
     private suspend fun authenticatedStatuses(fixture: PaneldServerHttpFixture): List<JSONObject> =
