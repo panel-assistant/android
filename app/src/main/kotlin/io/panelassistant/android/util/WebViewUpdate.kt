@@ -103,11 +103,10 @@ internal class WebViewUpdate(
         if (active) return@synchronized answer(409, observation, false, "busy")
         if (!scope.isActive) return@synchronized answer(503, observation, false, "service_stopping")
         val selected = candidate()
-        val reason = refusal(observation, selected?.second)
+        val reason = refusal(observation, selected?.second, artifactSha256)
         if (reason != null) return@synchronized answer(200, observation, false, reason)
         val spec = requireNotNull(selected).second
         if (artifactSha256 != spec.apkSha256) return@synchronized answer(409, observation, false, "candidate_changed")
-        if (holdsArtifact(artifactSha256)) return@synchronized answer(200, observation, false, PACKAGE_MANAGER_REJECTED)
         val ticket = InstallProgress.start("WebView") ?: return@synchronized answer(409, observation, false, "busy")
         try {
             save(transaction(requestId, spec, observation.processId, "downloading"))
@@ -319,7 +318,11 @@ internal class WebViewUpdate(
         it.optString("artifact_sha256") == sha256 && isPackageManagerRejection(it)
     } == true
 
-    private fun refusal(observed: WebViewObservation, spec: WebViewSpec?): String? = when {
+    private fun refusal(
+        observed: WebViewObservation,
+        spec: WebViewSpec?,
+        requestedSha256: String? = spec?.apkSha256,
+    ): String? = when {
         unreadable -> "receipt_unreadable"
         spec == null -> "no_candidate"
         spec.installClass != "same_package_same_signer" -> "unsupported_install_class"
@@ -334,6 +337,7 @@ internal class WebViewUpdate(
         compareEngine(observed.engineVersion, spec.version) == null -> "version_unknown"
         compareEngine(observed.engineVersion, spec.version)!! > 0 -> "current"
         observed.versionCode == spec.versionCode && compareEngine(observed.engineVersion, spec.version) == 0 -> "current"
+        requestedSha256 == spec.apkSha256 && holdsArtifact(spec.apkSha256) -> PACKAGE_MANAGER_REJECTED
         !storageAdmits(observed, spec) -> "insufficient_storage"
         observed.route == "none" -> "no_install_route"
         else -> null
@@ -358,7 +362,7 @@ internal class WebViewUpdate(
     private fun snapshot(observed: WebViewObservation): JSONObject {
         val selected = candidate()
         val spec = selected?.second
-        val reason = refusal(observed, spec) ?: PACKAGE_MANAGER_REJECTED.takeIf { spec != null && holdsArtifact(spec.apkSha256) }
+        val reason = refusal(observed, spec)
         val transaction = receipt?.let { JSONObject(it.toString()) }
         val progress = InstallProgress.presentationSnapshot()
         // Disk stays uncertain before submission. Only the live shared owner can say it is still working.

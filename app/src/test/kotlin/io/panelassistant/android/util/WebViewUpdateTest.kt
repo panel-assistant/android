@@ -314,6 +314,9 @@ class WebViewUpdateTest {
             assertEquals("package_manager_rejected", retry.body.getString("reason"))
             assertEquals("first-request", retry.body.getJSONObject("transaction").getString("request_id"))
             assertEquals("rejected", replacement.observe().getJSONObject("transaction").getString("state"))
+            val wrongArtifact = replacement.install("wrong-artifact", "b".repeat(64))
+            assertEquals(409, wrongArtifact.status)
+            assertEquals("candidate_changed", wrongArtifact.body.getString("reason"))
             assertEquals(1, fixture.downloads)
             assertEquals(1, fixture.submissions)
         }
@@ -341,16 +344,46 @@ class WebViewUpdateTest {
         assertEquals(2, fixture.submissions)
     }
 
+    @Test fun durablePackageRejectionRemainsVisibleWhenStorageOrRouteChanges() = runBlocking {
+        val fixture = Fixture().apply { reply = InstallOutcome.Rejected("install failed: invalid APK") }
+        val sha = fixture.spec.apkSha256
+        val owner = fixture.owner(this)
+        assertEquals(202, owner.install("first-request", sha).status)
+        finishWork()
+
+        val observed = fixture.observed
+        val temporaryRefusals = listOf(
+            "low-storage" to observed.copy(dataAvailableBytes = 0, dataTotalBytes = 1000),
+            "no-route" to observed.copy(route = "none"),
+        )
+        for ((id, changed) in temporaryRefusals) {
+            fixture.observed = changed
+            val status = owner.observe()
+            val retry = owner.install(id, sha)
+            assertFalse(status.getBoolean("eligible"))
+            assertEquals("package_manager_rejected", status.getString("reason"))
+            assertFalse(retry.body.getBoolean("accepted"))
+            assertEquals("package_manager_rejected", retry.body.getString("reason"))
+            assertEquals("first-request", retry.body.getJSONObject("transaction").getString("request_id"))
+        }
+        assertEquals(1, fixture.downloads)
+        assertEquals(1, fixture.submissions)
+    }
+
     @Test fun durableReceiptYieldsToVerifiedInstalledApk() = runBlocking {
         val fixture = Fixture().apply { reply = InstallOutcome.Rejected("install failed: invalid APK") }
         val sha = fixture.spec.apkSha256
         assertEquals(202, fixture.owner(this).install("first-request", sha).status)
         finishWork()
-        fixture.installed = true
         fixture.observed = fixture.observed.copy(
             processId = "new-process", versionCode = fixture.spec.versionCode, engineVersion = fixture.spec.version,
         )
-        val retry = fixture.owner(this).install("fresh-retry", sha)
+        val replacement = fixture.owner(this)
+        val current = replacement.observe()
+        assertEquals("current", current.getString("reason"))
+        assertEquals("rejected", current.getJSONObject("transaction").getString("state"))
+        fixture.installed = true
+        val retry = replacement.install("fresh-retry", sha)
         assertFalse(retry.body.getBoolean("accepted"))
         assertEquals("current", retry.body.getString("reason"))
         assertEquals("installed", retry.body.getJSONObject("transaction").getString("state"))
