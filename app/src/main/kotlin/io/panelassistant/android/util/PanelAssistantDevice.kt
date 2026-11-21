@@ -1,7 +1,10 @@
 package io.panelassistant.android.util
 
+import io.panelassistant.android.platform.VendorApp
+import io.panelassistant.android.platform.VendorIdentity
 import io.panelassistant.android.platform.VendorSoftwareLedger
 import io.panelassistant.android.platform.VendorSoftwareState
+import io.panelassistant.android.platform.publicVendorVersionName
 import org.json.JSONObject
 
 /**
@@ -88,6 +91,7 @@ object PanelAssistantDevice {
         networkMacs: List<String> = emptyList(),
         buildFingerprint: String? = null,
         vendorSoftware: VendorSoftwareState? = null,
+        includeVendorPackages: Boolean = false,
     ): String {
         val entries = buildList {
             field(firmware)?.let { add("\"firmware\":${JSONObject.quote(it)}") }
@@ -95,12 +99,27 @@ object PanelAssistantDevice {
             // What the vendor software is now and its last change, so a regression after a vendor update
             // can be traced to it. Released integrations keep only the fields they list here.
             vendorSoftware?.let { state ->
-                add("\"vendor_software\":${state.baseline.app?.let { VendorSoftwareLedger.appJson(it) } ?: "null"}")
-                state.transitions.lastOrNull()?.let { t ->
+                val latest = state.transitions.lastOrNull()
+                val packages = listOfNotNull(
+                    state.baseline.app?.packageName, latest?.from?.app?.packageName, latest?.to?.app?.packageName,
+                )
+                fun appJson(app: VendorApp?): Any = app?.let {
+                    VendorSoftwareLedger.appJson(it).apply {
+                        if (!includeVendorPackages) {
+                            remove("package")
+                            put("version_name", publicVendorVersionName(it.versionName, packages) ?: JSONObject.NULL)
+                        }
+                    }
+                } ?: JSONObject.NULL
+                fun identityJson(identity: VendorIdentity): JSONObject = JSONObject()
+                    .put("fingerprint", identity.fingerprint)
+                    .put("vendor", appJson(identity.app))
+                add("\"vendor_software\":${appJson(state.baseline.app)}")
+                latest?.let { t ->
                     val change = JSONObject()
                         .put("at", t.atMs)
-                        .put("from", VendorSoftwareLedger.identityJson(t.from))
-                        .put("to", VendorSoftwareLedger.identityJson(t.to))
+                        .put("from", identityJson(t.from))
+                        .put("to", identityJson(t.to))
                         .put("checks", t.checks?.let { JSONObject(it as Map<*, *>) } ?: JSONObject.NULL)
                     add("\"vendor_change\":$change")
                 }

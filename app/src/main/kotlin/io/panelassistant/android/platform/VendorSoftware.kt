@@ -33,14 +33,21 @@ data class VendorIdentity(val fingerprint: String, val app: VendorApp?) {
 
     /**
      * For the log and the diagnostics download, which owners paste into public issues: no package name,
-     * because a custom profile can name a private vendor namespace. The status keeps the package.
+     * because a custom profile can name a private vendor namespace.
      */
-    fun describe(): String = "fingerprint=$fingerprint vendor=" + publicAppText(app)
+    fun describe(): String = "fingerprint=$fingerprint vendor=" + publicAppText(app, listOfNotNull(app?.packageName))
 }
 
+/** Package metadata can contain a package name or more than one line. */
+internal fun publicVendorVersionName(versionName: String?, packageNames: Collection<String>): String? =
+    versionName?.takeIf { version ->
+        version.isNotBlank() && version.none { it.isISOControl() || it == '\u2028' || it == '\u2029' } &&
+            packageNames.none { it.isNotEmpty() && version.contains(it, ignoreCase = true) }
+    }
+
 /** A vendor app without its package name: role, version name and versionCode. */
-internal fun publicAppText(app: VendorApp?): String =
-    app?.let { "${it.role} ${it.versionName ?: "?"} (${it.versionCode})" } ?: "none"
+private fun publicAppText(app: VendorApp?, packageNames: Collection<String>): String =
+    app?.let { "${it.role} ${publicVendorVersionName(it.versionName, packageNames) ?: "?"} (${it.versionCode})" } ?: "none"
 
 /** One observed change. [checks] is null until the self-checks that follow it have run. */
 data class VendorTransition(
@@ -55,7 +62,8 @@ data class VendorTransition(
             val samePackage = from.app?.packageName == to.app?.packageName
             if (!samePackage || from.app?.versionCode != to.app?.versionCode) {
                 val other = if (samePackage || from.app == null || to.app == null) "" else " (another package)"
-                add("vendor ${publicAppText(from.app)} -> ${publicAppText(to.app)}$other")
+                val packages = listOfNotNull(from.app?.packageName, to.app?.packageName)
+                add("vendor ${publicAppText(from.app, packages)} -> ${publicAppText(to.app, packages)}$other")
             }
         }
         return parts.joinToString("; ")

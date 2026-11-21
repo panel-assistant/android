@@ -7,7 +7,9 @@ import io.panelassistant.android.platform.AndroidScreenPower
 import io.panelassistant.android.platform.AndroidVendorSoftwareStore
 import io.panelassistant.android.platform.VendorSoftwareMonitor
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -16,44 +18,75 @@ import kotlinx.coroutines.launch
  */
 internal class ServiceVendorSoftware(
     private val context: Context,
-    private val scope: CoroutineScope,
+    scope: CoroutineScope,
     private val teardownBoundary: ServiceTeardownBoundary,
-    private val profile: () -> DeviceProfile,
-    private val system: () -> SystemController,
-    private val config: () -> Config,
+    createMonitor: () -> VendorSoftwareMonitor,
 ) {
-    private val monitor by lazy {
+    constructor(
+        context: Context,
+        scope: CoroutineScope,
+        teardownBoundary: ServiceTeardownBoundary,
+        profile: () -> DeviceProfile,
+        system: () -> SystemController,
+        config: () -> Config,
+    ) : this(context, scope, teardownBoundary, {
         VendorSoftwareMonitor(
             store = AndroidVendorSoftwareStore(context),
             read = { VendorSoftwareMonitor.readIdentity(context, profile().vendorHomePackages) },
-            checks = ::checks,
+            checks = { checks(context, profile, system, config) },
         )
+    })
+
+    private val monitor by lazy(createMonitor)
+    private val requests = Channel<Unit>(Channel.CONFLATED)
+    private val worker = scope.launch(start = CoroutineStart.LAZY) {
+        for (request in requests) {
+            if (teardownBoundary.isStopping) break
+            val incomplete = runCatching { monitor.observe() == null }.getOrDefault(false)
+            if (incomplete) {
+                // The final replacement broadcast may arrive while a package query is still failing.
+                // One delayed read also serves requests received before it begins.
+                delay(RETRY_DELAY_MS)
+                requests.tryReceive()
+                if (teardownBoundary.isStopping) break
+                runCatching { monitor.observe() }
+            }
+        }
     }
 
     /** Off the caller's thread; a package event for the app itself is never a vendor change. */
     fun observe(changedPackage: String? = null) {
         if (teardownBoundary.isStopping || changedPackage == context.packageName) return
-        scope.launch(Dispatchers.IO) { runCatching { monitor.observe() } }
+        requests.trySend(Unit)
+        worker.start()
     }
 
-    /**
-     * The existing self-checks a vendor change is followed by, as read-only observations: whether the
-     * panel still answers HOME (the same proof the installer reads), whether its device admin is still
-     * active, and which profile it resolved.
-     */
-    private fun checks(): Map<String, String> = buildMap {
-        put("home", result {
-            val config = config()
-            val proof = system().homeUiProof(
-                config.dashboardPackage, KioskAdminUi.isVisible(),
-                requireOwnedHome = config.requiresOwnedHomeProof(setupForegroundRequested = false),
-            )
-            if (proof.state == "ready") "ok" else "${proof.state}: ${proof.reason}"
-        })
-        put("admin", result { if (AndroidScreenPower(context).isDeviceAdminActive()) "ok" else "inactive" })
-        put("profile", result { profile().id })
-    }
+    private companion object {
+        const val RETRY_DELAY_MS = 1_000L
 
-    private fun result(read: () -> String): String =
-        runCatching(read).getOrElse { "failed: ${it.javaClass.simpleName}" }
+        /**
+         * The read-only self-checks after a change: the installer's HOME proof, active device admin,
+         * and which profile the panel resolved.
+         */
+        fun checks(
+            context: Context,
+            profile: () -> DeviceProfile,
+            system: () -> SystemController,
+            config: () -> Config,
+        ): Map<String, String> = buildMap {
+            put("home", result {
+                val settings = config()
+                val proof = system().homeUiProof(
+                    settings.dashboardPackage, KioskAdminUi.isVisible(),
+                    requireOwnedHome = settings.requiresOwnedHomeProof(setupForegroundRequested = false),
+                )
+                if (proof.state == "ready") "ok" else "${proof.state}: ${proof.reason}"
+            })
+            put("admin", result { if (AndroidScreenPower(context).isDeviceAdminActive()) "ok" else "inactive" })
+            put("profile", result { profile().id })
+        }
+
+        fun result(read: () -> String): String =
+            runCatching(read).getOrElse { "failed: ${it.javaClass.simpleName}" }
+    }
 }

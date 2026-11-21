@@ -140,11 +140,11 @@
       "VendorApp": {
         "type": "object",
         "nullable": true,
-        "required": ["package", "role", "version_name", "version_code", "updated_at"],
+        "additionalProperties": false,
+        "required": ["role", "version_name", "version_code", "updated_at"],
         "properties": {
-          "package": { "type": "string" },
           "role": { "type": "string", "enum": ["device_owner", "vendor_home"] },
-          "version_name": { "type": "string", "nullable": true },
+          "version_name": { "type": "string", "nullable": true, "description": "A single-line version name. Null when unavailable or when the value contains a private package name." },
           "version_code": { "type": "integer" },
           "updated_at": { "type": "integer", "nullable": true, "description": "The package's last update time, epoch milliseconds. Shown, never compared." }
         }

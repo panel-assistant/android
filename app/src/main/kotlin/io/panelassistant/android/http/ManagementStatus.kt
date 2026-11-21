@@ -60,6 +60,7 @@ internal fun managementStatusJson(
     webView: (() -> String)? = null,
     rootLostSinceBoot: () -> Boolean = io.panelassistant.android.control.Su::rootLostSinceBoot,
     screenLockSecure: () -> Boolean? = { null },
+    includeVendorPackages: Boolean = false,
 ): String {
     // Engine-aware WebView age check (a Cromite swap reports the stale OEM package version). Same finding
     // set as the dashboard banner + Install tab (HealthAudit); the audit lists ALL available updates
@@ -179,6 +180,7 @@ internal fun managementStatusJson(
                 NetworkMacs.shared.read(),
                 Build.FINGERPRINT,
                 VendorSoftwareMonitor.latest(),
+                includeVendorPackages = includeVendorPackages,
             )
         }," +
         "\"zigbee_gateway\":$zigbee,\"storage_health\":${storage.statusJson()}," +

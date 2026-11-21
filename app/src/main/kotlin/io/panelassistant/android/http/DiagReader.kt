@@ -19,6 +19,7 @@ import io.panelassistant.android.hardware.NativeLed
 import io.panelassistant.android.input.ButtonCaptureHealth
 import io.panelassistant.android.input.EvdevButtonClient
 import io.panelassistant.android.metrics.PanelMetrics
+import io.panelassistant.android.platform.publicVendorVersionName
 import io.panelassistant.android.storage.StorageHealthSnapshot
 import io.panelassistant.android.util.CompanionInstaller
 import io.panelassistant.android.util.HelperClient
@@ -401,7 +402,7 @@ object DiagReader {
         }
         vendorService?.let { appendLine(it) }
         // On a Shelly the vendor app's version is the firmware version; Build.DISPLAY does not change.
-        profile.vendorHomePackages.firstOrNull()?.let { appendLine(vendorAppLine(pkgVer(ctx, it))) }
+        profile.vendorHomePackages.firstOrNull()?.let { appendLine(vendorAppLine(pkgVer(ctx, it), profile.vendorHomePackages)) }
         io.panelassistant.android.platform.VendorSoftwareMonitor.latest()?.let { vendorSoftwareLines(it).forEach(::appendLine) }
         appendLine("[capabilities] " + capabilityRows.joinToString(" | ") { "${it.name(english)}=${it.status}" })
         val updates = UpdateChecker.current(ctx)   // revalidated: no stale entry for an uninstalled Companion
@@ -430,7 +431,8 @@ object DiagReader {
             .joinToString(" ").ifEmpty { "none" }
 
     /** Version only: a custom profile's package id stays out of the report. */
-    internal fun vendorAppLine(version: String): String = "[vendor-app] version=$version"
+    internal fun vendorAppLine(version: String, packageNames: Collection<String>): String =
+        "[vendor-app] version=${publicVendorVersionName(version, packageNames) ?: "?"}"
 
     /** The vendor software baseline and its recorded changes, newest last; see VendorSoftwareMonitor. */
     internal fun vendorSoftwareLines(state: io.panelassistant.android.platform.VendorSoftwareState): List<String> =

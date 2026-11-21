@@ -79,5 +79,11 @@ class PanelAssistantDeviceStatusContractTest {
             ),
             properties.keys().asSequence().toSet(),
         )
+        val vendorApp = openApi.getJSONObject("components").getJSONObject("schemas").getJSONObject("VendorApp")
+        assertFalse(vendorApp.getBoolean("additionalProperties"))
+        assertEquals(
+            setOf("role", "version_name", "version_code", "updated_at"),
+            vendorApp.getJSONObject("properties").keys().asSequence().toSet(),
+        )
     }
 }
