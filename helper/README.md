@@ -82,6 +82,11 @@ Newline-terminated ASCII on the abstract UNIX socket `@hapaneld-helper`. Ordinar
 | `PING` | liveness probe | `OK` |
 | anything else | — | `ERR` |
 
+Both install stream variants and their legacy forms use a dedicated connection. Send the header
+and wait for `READY` before sending the payload. The helper closes the connection after the final
+reply or admission refusal. If staging fails during upload, the helper drains the declared payload
+with a bounded deadline so a client that writes before reading can receive the staging reason.
+
 The reasoned install verbs return `NO_SPACE` for staging or PackageManager storage exhaustion,
 `STAGING_FAILED` for other staging errors, and `UPLOAD_FAILED` for an incomplete or malformed
 payload. A completed PackageManager command can report `SIGNATURE_MISMATCH`, `VERSION_DOWNGRADE`,

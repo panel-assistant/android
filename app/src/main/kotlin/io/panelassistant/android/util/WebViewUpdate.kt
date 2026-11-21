@@ -107,6 +107,7 @@ internal class WebViewUpdate(
         if (reason != null) return@synchronized answer(200, observation, false, reason)
         val spec = requireNotNull(selected).second
         if (artifactSha256 != spec.apkSha256) return@synchronized answer(409, observation, false, "candidate_changed")
+        if (holdsArtifact(artifactSha256)) return@synchronized answer(200, observation, false, PACKAGE_MANAGER_REJECTED)
         val ticket = InstallProgress.start("WebView") ?: return@synchronized answer(409, observation, false, "busy")
         try {
             save(transaction(requestId, spec, observation.processId, "downloading"))
@@ -166,7 +167,7 @@ internal class WebViewUpdate(
         }
         // Old receipts applied the same label to transient failures and actual package rejections.
         val (next, reason) = when {
-            (legacyRefusal || state == "submitted_unknown") &&
+            (legacyRefusal || state == "submitted_unknown" || isPackageManagerRejection(previous)) &&
                 candidateSpec != null && io.installedMatches(candidateSpec) -> "installed" to null
             legacyRefusal -> "deferred" to "install_unavailable"
             state == "downloading" || state == "verified" -> "deferred" to "interrupted"
@@ -235,7 +236,7 @@ internal class WebViewUpdate(
                 }
                 is InstallOutcome.Rejected -> {
                     result = "rejected"
-                    reason = "package_manager_rejected"
+                    reason = PACKAGE_MANAGER_REJECTED
                     cause = outcome.presentation?.params?.get("install_reason")
                 }
                 is InstallOutcome.Retryable -> {
@@ -309,6 +310,15 @@ internal class WebViewUpdate(
 
     private fun save(value: JSONObject) { io.writeReceipt(value); receipt = value }
 
+    // The su route can prove a package rejection without a structured cause. Opaque legacy refusals and
+    // mismatched downloads use other receipt reasons and must leave a fresh request available.
+    private fun isPackageManagerRejection(value: JSONObject) =
+        value.optString("state") == "rejected" && value.optString("reason") == PACKAGE_MANAGER_REJECTED
+
+    private fun holdsArtifact(sha256: String) = receipt?.let {
+        it.optString("artifact_sha256") == sha256 && isPackageManagerRejection(it)
+    } == true
+
     private fun refusal(observed: WebViewObservation, spec: WebViewSpec?): String? = when {
         unreadable -> "receipt_unreadable"
         spec == null -> "no_candidate"
@@ -348,7 +358,7 @@ internal class WebViewUpdate(
     private fun snapshot(observed: WebViewObservation): JSONObject {
         val selected = candidate()
         val spec = selected?.second
-        val reason = refusal(observed, spec)
+        val reason = refusal(observed, spec) ?: PACKAGE_MANAGER_REJECTED.takeIf { spec != null && holdsArtifact(spec.apkSha256) }
         val transaction = receipt?.let { JSONObject(it.toString()) }
         val progress = InstallProgress.presentationSnapshot()
         // Disk stays uncertain before submission. Only the live shared owner can say it is still working.
@@ -388,6 +398,7 @@ internal class WebViewUpdate(
     companion object {
         private val REQUEST_ID = Regex("^[A-Za-z0-9_-]{1,80}$")
         private val SHA256 = Regex("^[0-9a-f]{64}$")
+        private const val PACKAGE_MANAGER_REJECTED = "package_manager_rejected"
         private const val LOW_STORAGE_RESERVE_MAX = 500L * 1024 * 1024
         private val STATES = setOf("downloading", "verified", "submitted_unknown", "installed", "deferred", "rejected")
         internal fun compareEngine(left: String, right: String): Int? {

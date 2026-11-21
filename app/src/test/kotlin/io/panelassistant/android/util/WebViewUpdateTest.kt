@@ -22,9 +22,9 @@ class WebViewUpdateTest {
 
     internal inner class Fixture : WebViewUpdateIo {
         override val directory = temporary.newFolder()
-        val bytes = byteArrayOf(1, 2, 3, 4)
+        var bytes = byteArrayOf(1, 2, 3, 4)
         val seed = File(directory, "source").apply { writeBytes(bytes) }
-        val spec = WebViewSpec("https://example.invalid/pin.apk", "138.0.7204.63", signer, AppInstaller.sha256(seed),
+        var spec = WebViewSpec("https://example.invalid/pin.apk", "138.0.7204.63", signer, AppInstaller.sha256(seed),
             720406301, 4, setOf("arm64-v8a"), 26, 28)
         var observed = WebViewObservation("nspanel-pro", 27, setOf("arm64-v8a"), "process-1", 10, 100,
             "com.android.webview", "107.0.5304.105", 530410501, setOf(signer), null, false, "107.0.5304.105", "su")
@@ -258,34 +258,103 @@ class WebViewUpdateTest {
         assertEquals(0, fixture.submissions)
     }
 
-    @Test fun reportedInstallerReasonsSurviveInTheWebViewReceipt() = runBlocking {
-        val storage = InstallOutcome.Retryable(
-            "install failed: insufficient free storage on the panel",
-            InstallPresentation("install-retryable-failure", mapOf("component" to "webview", "install_reason" to "no_space")),
-        )
-        val signer = InstallOutcome.Rejected(
-            "install failed: Android rejected the APK signature",
-            InstallPresentation("install-durable-rejection", mapOf("component" to "webview", "install_reason" to "signature_mismatch")),
-        )
-        val storageFixture = Fixture().apply { reply = storage }
-        val storageOwner = storageFixture.owner(this)
-        assertEquals(202, storageOwner.install("owner", storageFixture.spec.apkSha256).status)
+    @Test fun transientPackageFailureAllowsFreshRetryOfTheSameApk() = runBlocking {
+        val fixture = Fixture().apply {
+            reply = InstallOutcome.Retryable(
+                "install failed: insufficient free storage on the panel",
+                InstallPresentation("install-retryable-failure", mapOf("component" to "webview", "install_reason" to "no_space")),
+            )
+        }
+        val sha = fixture.spec.apkSha256
+        assertEquals(202, fixture.owner(this).install("first-request", sha).status)
         finishWork()
-        val storageReceipt = storageOwner.observe().optJSONObject("transaction")
-        assertEquals("deferred", storageReceipt?.optString("state"))
-        assertEquals("install_unavailable", storageReceipt?.optString("reason"))
-        assertEquals("no_space", storageReceipt?.optString("cause"))
-        assertEquals(1, storageFixture.submissions)
+        val replacement = fixture.owner(this)
+        val status = replacement.observe()
+        val receipt = status.getJSONObject("transaction")
+        assertTrue(status.getBoolean("eligible"))
+        assertEquals("deferred", receipt.getString("state"))
+        assertEquals("install_unavailable", receipt.getString("reason"))
+        assertEquals("no_space", receipt.getString("cause"))
+        assertEquals(1, fixture.submissions)
 
-        val signerFixture = Fixture().apply { reply = signer }
-        val signerOwner = signerFixture.owner(this)
-        assertEquals(202, signerOwner.install("owner", signerFixture.spec.apkSha256).status)
+        fixture.reply = InstallOutcome.Succeeded
+        assertEquals(202, replacement.install("fresh-retry", sha).status)
         finishWork()
-        val signerReceipt = signerOwner.observe().optJSONObject("transaction")
-        assertEquals("rejected", signerReceipt?.optString("state"))
-        assertEquals("package_manager_rejected", signerReceipt?.optString("reason"))
-        assertEquals("signature_mismatch", signerReceipt?.optString("cause"))
-        assertEquals(1, signerFixture.submissions)
+        assertEquals("installed", replacement.observe().getJSONObject("transaction").getString("state"))
+        assertEquals(2, fixture.submissions)
+    }
+
+    @Test fun durablePackageRejectionsHoldTheSameApkAcrossFreshRequests() = runBlocking {
+        for (cause in listOf("signature_mismatch", "invalid_apk", null)) {
+            val fixture = Fixture().apply {
+                reply = if (cause == null) AppInstaller.classifyPmInstallReply("Failure [INSTALL_FAILED_INVALID_APK]")
+                else InstallOutcome.Rejected(
+                    "install failed: Android rejected the APK",
+                    InstallPresentation("install-durable-rejection", mapOf("component" to "webview", "install_reason" to cause)),
+                )
+            }
+            val sha = fixture.spec.apkSha256
+            val first = fixture.owner(this)
+            assertEquals(202, first.install("first-request", sha).status)
+            finishWork()
+            val receipt = first.observe().getJSONObject("transaction")
+            assertEquals("rejected", receipt.getString("state"))
+            assertEquals("package_manager_rejected", receipt.getString("reason"))
+            if (cause != null) assertEquals(cause, receipt.getString("cause"))
+            assertEquals(1, fixture.submissions)
+
+            fixture.reply = InstallOutcome.Succeeded
+            fixture.observed = fixture.observed.copy(processId = "new-process")
+            val replacement = fixture.owner(this)
+            val retry = replacement.install("fresh-retry", sha)
+            finishWork()
+            assertEquals(200, retry.status)
+            assertFalse(retry.body.getBoolean("accepted"))
+            assertFalse(replacement.observe().getBoolean("eligible"))
+            assertEquals("package_manager_rejected", retry.body.getString("reason"))
+            assertEquals("first-request", retry.body.getJSONObject("transaction").getString("request_id"))
+            assertEquals("rejected", replacement.observe().getJSONObject("transaction").getString("state"))
+            assertEquals(1, fixture.downloads)
+            assertEquals(1, fixture.submissions)
+        }
+    }
+
+    @Test fun durablePackageRejectionDoesNotHoldADifferentApk() = runBlocking {
+        val fixture = Fixture().apply { reply = InstallOutcome.Rejected("install failed: invalid APK") }
+        val oldSha = fixture.spec.apkSha256
+        val owner = fixture.owner(this)
+        assertEquals(202, owner.install("first-request", oldSha).status)
+        finishWork()
+        fixture.bytes = byteArrayOf(4, 3, 2, 1)
+        fixture.seed.writeBytes(fixture.bytes)
+        fixture.spec = fixture.spec.copy(apkSha256 = AppInstaller.sha256(fixture.seed))
+        fixture.reply = InstallOutcome.Succeeded
+
+        assertTrue(owner.observe().getBoolean("eligible"))
+        assertEquals(409, owner.install("stale-request", oldSha).status)
+        assertEquals(202, owner.install("new-artifact", fixture.spec.apkSha256).status)
+        finishWork()
+        val receipt = owner.observe().getJSONObject("transaction")
+        assertEquals(fixture.spec.apkSha256, receipt.getString("artifact_sha256"))
+        assertEquals("installed", receipt.getString("state"))
+        assertEquals(2, fixture.downloads)
+        assertEquals(2, fixture.submissions)
+    }
+
+    @Test fun durableReceiptYieldsToVerifiedInstalledApk() = runBlocking {
+        val fixture = Fixture().apply { reply = InstallOutcome.Rejected("install failed: invalid APK") }
+        val sha = fixture.spec.apkSha256
+        assertEquals(202, fixture.owner(this).install("first-request", sha).status)
+        finishWork()
+        fixture.installed = true
+        fixture.observed = fixture.observed.copy(
+            processId = "new-process", versionCode = fixture.spec.versionCode, engineVersion = fixture.spec.version,
+        )
+        val retry = fixture.owner(this).install("fresh-retry", sha)
+        assertFalse(retry.body.getBoolean("accepted"))
+        assertEquals("current", retry.body.getString("reason"))
+        assertEquals("installed", retry.body.getJSONObject("transaction").getString("state"))
+        assertEquals(1, fixture.submissions)
     }
 
     @Test fun `a cancelled scope cannot strand the shared slot before the worker begins`() = runBlocking {

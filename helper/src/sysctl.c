@@ -3,12 +3,14 @@
 #include "guard_maintenance.h"
 #include "identity.h"
 #include "pa_commands.h"
+#include "server.h"
 #include "sysexec.h"
 #include "util.h"
 
 #include <errno.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -31,11 +33,15 @@
 #define HAPANELD_INSTALL_TIMEOUT_MS 150000U
 #endif
 
-static uint64_t framework_deadline(void) {
+static uint64_t deadline_after(unsigned timeout_ms) {
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
     return (uint64_t)now.tv_sec * 1000U + (uint64_t)now.tv_nsec / 1000000U +
-        HAPANELD_FRAMEWORK_TIMEOUT_MS;
+        timeout_ms;
+}
+
+static uint64_t framework_deadline(void) {
+    return deadline_after(HAPANELD_FRAMEWORK_TIMEOUT_MS);
 }
 
 static unsigned framework_remaining(uint64_t deadline) {
@@ -797,6 +803,9 @@ static pthread_mutex_t install_lock = PTHREAD_MUTEX_INITIALIZER;
 #define INSTALL_STREAM_STAGE INSTALL_STAGE_DIR "/" INSTALL_APK_NAME
 #define MAX_INSTALL_STREAM_BYTES (256ULL * 1024ULL * 1024ULL)
 #define INSTALL_HEADROOM_BYTES   (32ULL * 1024ULL * 1024ULL)
+#ifndef HAPANELD_INSTALL_DRAIN_TIMEOUT_MS
+#define HAPANELD_INSTALL_DRAIN_TIMEOUT_MS (IDLE_SEC * 1000U)
+#endif
 
 static const char *install_stage_error(int error) {
     return error == ENOSPC ? "FAIL NO_SPACE\n" : "FAIL STAGING_FAILED\n";
@@ -886,33 +895,47 @@ static int parse_install_stream_size(const char *args, uint64_t *size) {
     return 0;
 }
 
+static const char *write_install_chunk(int fd, const char *buf, size_t count) {
+    while (count > 0) {
+        ssize_t written = write(fd, buf, count);
+        if (written < 0) {
+            if (errno == EINTR) continue;
+            return install_stage_error(errno);
+        }
+        if (written == 0) return "FAIL STAGING_FAILED\n";
+        buf += written;
+        count -= (size_t)written;
+    }
+    return NULL;
+}
+
 static const char *copy_install_payload(int input, int output, uint64_t remaining) {
     char buf[65536];
-    while (remaining > 0) {
-        size_t wanted = remaining < sizeof buf ? (size_t)remaining : sizeof buf;
-        ssize_t n = read(input, buf, wanted);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            return "FAIL UPLOAD_FAILED\n";
-        }
-        if (n == 0) return "FAIL UPLOAD_FAILED\n";
-        size_t offset = 0;
-        while (offset < (size_t)n) {
-            ssize_t written = write(output, buf + offset, (size_t)n - offset);
-            if (written < 0) {
-                if (errno == EINTR) continue;
-                return install_stage_error(errno);
-            }
-            if (written == 0) return "FAIL STAGING_FAILED\n";
-            offset += (size_t)written;
-        }
-        remaining -= (uint64_t)n;
-    }
-    char extra;
+    const char *stage_failure = NULL;
+    uint64_t drain_deadline = 0;
     for (;;) {
-        ssize_t n = read(input, &extra, 1);
-        if (n < 0 && errno == EINTR) continue;
-        return n == 0 ? NULL : "FAIL UPLOAD_FAILED\n";
+        if (stage_failure) {
+            // The client reads its reply after writing and half-closing. Discard only the
+            // admitted body within a fixed budget so a stalled sender cannot extend cleanup.
+            unsigned timeout = framework_remaining(drain_deadline);
+            if (!timeout) return stage_failure;
+            struct pollfd event = { .fd = input, .events = POLLIN };
+            int ready = poll(&event, 1, (int)timeout);
+            if (ready < 0 && errno == EINTR) continue;
+            if (ready <= 0) return stage_failure;
+        }
+
+        // EOF after exactly the declared bytes is part of the frame.
+        size_t wanted = remaining == 0 ? 1 : remaining < sizeof buf ? (size_t)remaining : sizeof buf;
+        ssize_t n = stage_failure ? recv(input, buf, wanted, MSG_DONTWAIT) : read(input, buf, wanted);
+        if (n < 0 && (errno == EINTR || (stage_failure && (errno == EAGAIN || errno == EWOULDBLOCK))))
+            continue;
+        if (stage_failure && (n <= 0 || remaining == 0)) return stage_failure;
+        if (n == 0 && remaining == 0) return NULL;
+        if (n <= 0 || remaining == 0) return "FAIL UPLOAD_FAILED\n";
+        remaining -= (uint64_t)n;
+        if (!stage_failure && (stage_failure = write_install_chunk(output, buf, (size_t)n)))
+            drain_deadline = deadline_after(HAPANELD_INSTALL_DRAIN_TIMEOUT_MS);
     }
 }
 
@@ -1001,8 +1024,13 @@ static const char *pm_install_failure(const char *output, size_t used) {
 // command, waits for READY, then writes exactly <bytes>. The app opened its own private file, while
 // this SELinux domain reads only the authenticated socket and writes the root staging path.
 static void install_stream(conn_ctx *ctx, const char *args, int upgrade_only, int reasoned) {
+    ctx->terminal = 1;
     uint64_t size;
-    if (parse_install_stream_size(args, &size) != 0) {
+    // Preserve a CRLF delimiter already read in full. Any other prefetched bytes arrived
+    // before admission and cannot be a valid body.
+    size_t delimiter_tail = ctx->request_terminator == '\r' && ctx->body_prefix_len &&
+        ctx->body_prefix[0] == '\n' ? 1 : 0;
+    if (ctx->body_prefix_len > delimiter_tail || parse_install_stream_size(args, &size) != 0) {
         reply(ctx->fd, "STREAMERR\n");
         return;
     }
@@ -1040,9 +1068,8 @@ static void install_stream(conn_ctx *ctx, const char *args, int upgrade_only, in
         return;
     }
 
-    reply(ctx->fd, "READY\n");
-    // EOF is part of the frame: it proves the client sent neither fewer nor more bytes than declared.
-    result = copy_install_payload(ctx->fd, output, size);
+    if (reply(ctx->fd, "READY\n") == 0) result = copy_install_payload(ctx->fd, output, size);
+    else result = "FAIL UPLOAD_FAILED\n";
     if (!result && fsync(output) != 0) result = install_stage_error(errno);
     if (close(output) != 0 && !result) result = install_stage_error(errno);
     if (!result) {

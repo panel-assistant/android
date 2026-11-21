@@ -17,6 +17,8 @@
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -29,10 +31,11 @@ static int failures, checks;
 enum fixture { FAST, WEDGE_FIRST, WEDGE_SECOND, SHARED_RELOAD,
     SHARED_BOOTCHIME, SHARED_ACCESSIBILITY, BATTERY_FALLBACK, BATTERY_TIMEOUT,
     SLOW_INSTALL, FAILED_INSTALL, SCRIPTED_INSTALL, INSTALL_NO_SPACE, INSTALL_SYNC_NO_SPACE,
-    INSTALL_EARLY_EOF, INSTALL_INTERRUPTED };
+    INSTALL_EARLY_EOF, INSTALL_INTERRUPTED, INSTALL_WRITE_NO_SPACE, INSTALL_WRITE_IO_ERROR };
 static enum fixture mode;
 static const char *pm_program;
 static unsigned eof_polls;
+static size_t install_stage_remaining;
 static unsigned long interrupt_until_ms;
 static char directory[256];
 struct observations { unsigned calls, invalid; char commands[8][384]; };
@@ -50,6 +53,25 @@ int __wrap_fsync(int fd) {
     if (mode != INSTALL_SYNC_NO_SPACE) return __real_fsync(fd);
     errno = ENOSPC;
     return -1;
+}
+
+ssize_t __real_write(int fd, const void *buf, size_t count);
+ssize_t __wrap_write(int fd, const void *buf, size_t count) {
+    if (mode != INSTALL_WRITE_NO_SPACE && mode != INSTALL_WRITE_IO_ERROR)
+        return __real_write(fd, buf, count);
+    struct stat output, stage;
+    if (fstat(fd, &output) != 0 || !S_ISREG(output.st_mode) ||
+        stat(HAPANELD_TEST_TMP "/.hapaneld-helper-test/hapaneld-install.apk", &stage) != 0 ||
+        output.st_dev != stage.st_dev || output.st_ino != stage.st_ino)
+        return __real_write(fd, buf, count);
+    if (!install_stage_remaining) {
+        errno = mode == INSTALL_WRITE_NO_SPACE ? ENOSPC : EIO;
+        return -1;
+    }
+    if (count > install_stage_remaining) count = install_stage_remaining;
+    ssize_t written = __real_write(fd, buf, count);
+    if (written > 0) install_stage_remaining -= (size_t)written;
+    return written;
 }
 
 static unsigned long now_ms(void) {
@@ -139,31 +161,45 @@ static int start_request(int *server_fd, pthread_t *worker) {
     return pair[1];
 }
 
-static void send_all(int fd, const char *text) {
-    size_t remaining = strlen(text);
+static int send_bytes(int fd, const char *text, size_t remaining) {
     while (remaining) {
         ssize_t n = write(fd, text, remaining);
         if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) exit(2);
+        if (n <= 0) return -1;
         text += n;
         remaining -= (size_t)n;
     }
+    return 0;
 }
 
-static void receive(int fd, char *output, size_t capacity) {
+static void send_all(int fd, const char *text) {
+    if (send_bytes(fd, text, strlen(text)) != 0) exit(2);
+}
+
+static int receive_to_eof(int fd, char *output, size_t capacity, int timeout_ms) {
     size_t used = 0;
     while (used + 1 < capacity) {
         struct pollfd event = { .fd = fd, .events = POLLIN | POLLHUP };
         int ready;
-        do { ready = poll(&event, 1, 5000); } while (ready < 0 && errno == EINTR);
-        if (ready <= 0) { fputs("FAIL: fixture did not complete within its watchdog\n", stderr); exit(1); }
+        do { ready = poll(&event, 1, timeout_ms); } while (ready < 0 && errno == EINTR);
+        if (ready <= 0) break;
         ssize_t n = read(fd, output + used, capacity - used - 1);
         if (n < 0 && errno == EINTR) continue;
-        if (n < 0) exit(2);
-        if (n == 0) break;
+        if (n <= 0) {
+            output[used] = '\0';
+            return n == 0;
+        }
         used += (size_t)n;
     }
     output[used] = '\0';
+    return 0;
+}
+
+static void receive(int fd, char *output, size_t capacity) {
+    if (!receive_to_eof(fd, output, capacity, 5000)) {
+        fputs("FAIL: fixture did not complete within its watchdog\n", stderr);
+        exit(1);
+    }
 }
 
 static int process_inactive(pid_t pid) {
@@ -243,6 +279,7 @@ static unsigned long request(const char *command, char *out, size_t capacity) {
 static void reset(enum fixture next) {
     mode = next;
     eof_polls = 0;
+    install_stage_remaining = 4096;
     interrupt_until_ms = next == INSTALL_INTERRUPTED ? now_ms() + 2200 : 0;
     memset(observed, 0, sizeof *observed);
 }
@@ -267,16 +304,9 @@ static void timed_case(enum fixture next, const char *command, const char *expec
     check_cleanup();
 }
 
-static unsigned long install_request(enum fixture next, const char *command, const char *payload,
-                                     const char *expected, unsigned calls, const char *label) {
-    reset(next);
-    int server_fd;
-    pthread_t worker;
-    int client = start_request(&server_fd, &worker);
-    send_all(client, command);
-    char ready[32] = "";
+static void read_install_admission(int client, char ready[32]) {
     size_t used = 0;
-    while (used + 1 < sizeof ready) {
+    while (used + 1 < 32) {
         struct pollfd event = { .fd = client, .events = POLLIN | POLLHUP };
         if (poll(&event, 1, 5000) <= 0) {
             fputs("FAIL: stream install upload admission exceeded its watchdog\n", stderr);
@@ -287,6 +317,18 @@ static unsigned long install_request(enum fixture next, const char *command, con
         used += (size_t)n;
         if (ready[used - 1] == '\n') break;
     }
+    ready[used] = '\0';
+}
+
+static unsigned long install_request(enum fixture next, const char *command, const char *payload,
+                                     const char *expected, unsigned calls, const char *label) {
+    reset(next);
+    int server_fd;
+    pthread_t worker;
+    int client = start_request(&server_fd, &worker);
+    send_all(client, command);
+    char ready[32];
+    read_install_admission(client, ready);
     unsigned long began = now_ms();
     char out[128];
     if (strcmp(ready, "READY\n")) {
@@ -318,6 +360,68 @@ static unsigned long install_request(enum fixture next, const char *command, con
 static unsigned long install(enum fixture next, const char *expected) {
     return install_request(next, "INSTALLSTREAM 4\n", "APK!", expected, 1,
         "stream install reports only its adjudicated result after invoking PackageManager once");
+}
+
+static void failed_install_upload(enum fixture next, const char *command, int finish_upload,
+                                  const char *expected, const char *label) {
+    static const char filler[65536];
+    reset(next);
+    int server_fd;
+    pthread_t worker;
+    int client = start_request(&server_fd, &worker);
+    struct timeval send_timeout = { .tv_sec = 2 };
+    int send_buffer = 4096;
+    if (setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &send_timeout, sizeof send_timeout) != 0 ||
+        setsockopt(client, SOL_SOCKET, SO_SNDBUF, &send_buffer, sizeof send_buffer) != 0) exit(2);
+    send_all(client, command);
+    char ready[32], out[128];
+    read_install_admission(client, ready);
+    CHECK(!strcmp(ready, "READY\n"), "staging write failure fixture enters the real upload gate");
+    unsigned long began = now_ms();
+    CHECK(send_bytes(client, filler, 8192) == 0, "upload sends bytes through the forced stage failure");
+    if (finish_upload) {
+        struct pollfd event = { .fd = client, .events = POLLIN };
+        CHECK(poll(&event, 1, 50) == 0, "failed install drains the complete upload before replying");
+        size_t remaining = 2 * 1024 * 1024 - 8192;
+        while (remaining) {
+            size_t count = remaining < sizeof filler ? remaining : sizeof filler;
+            if (send_bytes(client, filler, count) != 0) break;
+            remaining -= count;
+        }
+        CHECK(!remaining, "client can finish writing the whole upload after a staging error");
+        shutdown(client, SHUT_WR);
+    } else {
+        // Make progress during the drain, then leave the write half open. This must
+        // not renew the original deadline.
+        usleep(700000);
+        CHECK(send_bytes(client, filler, 1) == 0, "client can make progress during the bounded drain");
+    }
+    int eof = receive_to_eof(client, out, sizeof out, 1200);
+    unsigned long elapsed = now_ms() - began;
+    close(client);
+    pthread_join(worker, NULL);
+    CHECK(!strcmp(out, expected) && observed->calls == 0, label);
+    CHECK(eof, "failed install sends only its terminal reply and closes");
+    if (!finish_upload) {
+        CHECK(elapsed >= 900 && elapsed < 1500,
+            "failed install enforces its drain deadline while the client write side stays open");
+    }
+    CHECK(conn_active() == MAX_CONN - 1, "failed install returns its connection slot");
+    CHECK(access(HAPANELD_TEST_TMP "/.hapaneld-helper-test/hapaneld-install.apk", F_OK) != 0 && errno == ENOENT,
+        "failed mid-upload install removes the staged APK");
+}
+
+static void rejected_install_closes(const char *request, size_t size, const char *label) {
+    reset(FAST);
+    int server_fd;
+    pthread_t worker;
+    int client = start_request(&server_fd, &worker);
+    if (send_bytes(client, request, size) != 0) exit(2);
+    char out[128];
+    int eof = receive_to_eof(client, out, sizeof out, 250);
+    close(client);
+    pthread_join(worker, NULL);
+    CHECK(eof && !strcmp(out, "STREAMERR\n") && observed->calls == 0, label);
 }
 
 static void reasoned_install_replies(void) {
@@ -400,6 +504,20 @@ static void reasoned_install_replies(void) {
         "reasoned install identifies staging sync ENOSPC before invoking PackageManager");
     install_request(FAST, "INSTALLSTREAM2 4\n", "APK", "FAIL UPLOAD_FAILED\n", 0,
         "reasoned install identifies an incomplete upload without invoking PackageManager");
+    failed_install_upload(INSTALL_WRITE_NO_SPACE, "INSTALLSTREAM2 2097152\n", 1,
+        "FAIL NO_SPACE\n", "reasoned install preserves mid-upload ENOSPC");
+    failed_install_upload(INSTALL_WRITE_IO_ERROR, "INSTALLSTREAMUPGRADE2 2097152\n", 1,
+        "FAIL STAGING_FAILED\n", "reasoned install preserves other mid-upload staging failures");
+    failed_install_upload(INSTALL_WRITE_NO_SPACE, "INSTALLSTREAM 2097152\n", 1,
+        "ERR\n", "legacy install keeps its generic mid-upload failure");
+    failed_install_upload(INSTALL_WRITE_NO_SPACE, "INSTALLSTREAM2 2097152\n", 0,
+        "FAIL NO_SPACE\n", "staging failure keeps its typed result when draining times out");
+    static const char empty_size[] = "INSTALLSTREAM2 0\n";
+    rejected_install_closes(empty_size, sizeof empty_size - 1,
+        "rejected install declaration also terminates its dedicated connection");
+    static const char prefetched[] = "INSTALLSTREAM2 4\n\0\0\0\0";
+    rejected_install_closes(prefetched, sizeof prefetched - 1,
+        "install refuses prefetched binary data and closes before announcing READY");
 }
 
 int main(void) {
