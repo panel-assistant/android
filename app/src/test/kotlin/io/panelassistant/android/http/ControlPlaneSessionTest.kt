@@ -305,8 +305,9 @@ class ControlPlaneSessionTest {
         val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
 
         checksUntilGuard = 2
-        assertEquals("busy", reclaimRequest("commit", exact).getString("reason"))
-        assertTrue(artifact.isFile)
+        val result = reclaimRequest("commit", exact)
+        assertTrue("New Guard evidence must preserve the local backup", artifact.isFile)
+        assertEquals("busy", result.optString("reason"))
     }
 
     @Test fun reclaimChecksTheFileGenerationAgainAtRemoval() {
@@ -323,8 +324,9 @@ class ControlPlaneSessionTest {
         val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
 
         checksUntilReplacement = 2
-        assertEquals("changed", reclaimRequest("commit", exact).getString("reason"))
-        assertTrue(artifact.isFile)
+        val result = reclaimRequest("commit", exact)
+        assertTrue("The replacement must survive the stale reclaim request", artifact.isFile)
+        assertEquals("changed", result.optString("reason"))
     }
 
     @Test fun reclaimRequiresAnIntactAlternateOfTheNamedSchema() {
