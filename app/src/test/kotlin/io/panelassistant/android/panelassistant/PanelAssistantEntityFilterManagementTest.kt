@@ -268,6 +268,20 @@ class PanelAssistantEntityFilterManagementTest {
         } finally { fixture.manager.close() }
     }
 
+    @Test fun consumptionIsOnlyAcceptedAsABoundedFirstSetGuard() = runTest {
+        val fixture = fixture(backgroundScope)
+        val before = fixture.config.dashboardEntityBackupState()
+        try {
+            for (value in listOf("", "x".repeat(129), "bad/path", true, JSONObject.NULL)) {
+                val invalid = args(IDS).put("consumption", value)
+                assertEquals("invalid_value", fixture.handler.request(APPLY, invalid) { true }!!.code)
+                assertEquals(before, fixture.config.dashboardEntityBackupState())
+            }
+            assertEquals("invalid_value", fixture.handler.request(APPLY, args(IDS).put("consumption", "render-a")) { true }!!.code)
+            assertEquals(before, fixture.config.dashboardEntityBackupState())
+        } finally { fixture.manager.close() }
+    }
+
     private fun fixture(scope: CoroutineScope): Fixture {
         val preferences = fakePreferences(initial = mapOf("panel_id" to "typed-filter", "friendly_name" to "Typed filter", "ha_url" to ORIGIN, "home_dashboard" to "/office-panel", "dashboard_entity_learning" to true))
         val config = Config(preferences.instance)

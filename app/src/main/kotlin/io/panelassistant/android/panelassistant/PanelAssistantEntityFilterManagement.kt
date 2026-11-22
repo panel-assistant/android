@@ -30,6 +30,7 @@ internal class PanelAssistantEntityFilterManagement(
     private val manager: EntityLearningManager,
     private val blobs: PanelAssistantBlobs? = null,
     private val blobDirectory: File? = null,
+    private val withConsumed: ((String, () -> ServedEntityFilterResult) -> ServedEntityFilterResult?)? = null,
 ) {
     /** Called once as the authenticated session opens, before any of its workers are queued. */
     fun captureSession(session: PanelAssistantSession): PanelAssistantEntityFilterBinding? = synchronized(CONFIG_LOCK) {
@@ -73,7 +74,12 @@ internal class PanelAssistantEntityFilterManagement(
         } else {
             null
         }
-        val keys = args.keys().asSequence().toSet() - FIRST_SET_TARGET
+        val consumption = if (args.has(CONSUMPTION)) {
+            (args.opt(CONSUMPTION) as? String)?.takeIf {
+                firstSet != null && CONSUMPTION_ID.matches(it)
+            } ?: return refused(PanelAssistantCommandProcessor.CODE_INVALID_VALUE)
+        } else null
+        val keys = args.keys().asSequence().toSet() - setOf(FIRST_SET_TARGET, CONSUMPTION)
         val ids = try {
             when (keys) {
                 setOf("hash", "entity_ids") -> {
@@ -116,7 +122,8 @@ internal class PanelAssistantEntityFilterManagement(
         }
         return answer(manager.applyServedFilter(
             binding.instanceKey, ids, hash, expectedOrigin = binding.origin,
-            expectedFirstTarget = firstSet?.targetKey, expectedFirstCustodyHash = firstSet?.custodyHash, admit = admit,
+            expectedFirstTarget = firstSet?.targetKey, expectedFirstCustodyHash = firstSet?.custodyHash,
+            expectedConsumption = consumption, withConsumed = withConsumed, admit = admit,
         ))
     }
 
@@ -184,6 +191,8 @@ internal class PanelAssistantEntityFilterManagement(
         const val APPLY = "entity_filter.apply"
         const val RELEASE = "entity_filter.release"
         private const val FIRST_SET_TARGET = "first_set_target"
+        private const val CONSUMPTION = "consumption"
+        private val CONSUMPTION_ID = Regex("^[A-Za-z0-9_-]{1,128}$")
         private val HASH = Regex("^[0-9a-f]{16}$")
         private val CUSTODY_HASH = Regex("^[0-9a-f]{64}$")
         private const val MAX_SCOPE_BYTES = 4096

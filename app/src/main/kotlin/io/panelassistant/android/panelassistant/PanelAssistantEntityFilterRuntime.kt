@@ -22,7 +22,9 @@ internal class PanelAssistantEntityFilterRuntime(
     blobDirectory: File? = null,
 ) {
     val loads = PanelAssistantFilterLoadOwner(PanelAssistantFilterReporter(), monotonicMillis)
-    val management = PanelAssistantEntityFilterManagement(config, manager, blobs, blobDirectory)
+    val management = PanelAssistantEntityFilterManagement(config, manager, blobs, blobDirectory) { id, commit ->
+        loads.withConsumed(id, commit)
+    }
     val recovery = PanelAssistantEntityFilterRecovery(config, { instance, origin, admit ->
         manager.releaseServedFilter(instance, expectedOrigin = origin, admit = admit)
     }, monotonicMillis)

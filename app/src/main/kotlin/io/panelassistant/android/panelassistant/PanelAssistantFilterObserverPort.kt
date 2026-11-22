@@ -9,10 +9,8 @@ import org.json.JSONObject
 import java.util.UUID
 
 /**
- * Disabled, injected native half of the browser observer contract. It exposes opaque local handles,
- * not native session credentials or transport ids. [callback] admits the unchanged collector wrapper
- * under its captured handle; [record] accepts counted typed reads. Neither reconstructs a read owner
- * from the current route or accepts a client-selected native handle.
+ * Exposes a document-local handle for native capture, raw diagnostics and an optional card cohort.
+ * Each operation uses the receipt reserved for that exact handle.
  */
 internal class PanelAssistantFilterObserverPort(
     private val owner: PanelAssistantFilterLoadOwner,
@@ -22,9 +20,10 @@ internal class PanelAssistantFilterObserverPort(
         var waiter: Deferred<PanelAssistantFilterLoadOwner.Receipt?>? = null
         var acquired: PanelAssistantFilterLoadOwner.Receipt? = null
         var entry: Entry? = null
+        var qualificationLost = false
     }
     private data class Entry(val token: String, val receipt: PanelAssistantFilterLoadOwner.Receipt)
-    private data class Refresh(val entry: Entry, val revision: Long)
+    private data class Refresh(val ticket: Ticket, val revision: Long)
 
     private val lock = Any()
     private val prefix = UUID.randomUUID().toString()
@@ -66,6 +65,7 @@ internal class PanelAssistantFilterObserverPort(
                                 // Parent await is promptly cancellable even after the child completed.
                                 // Keep exact custody before publishing completion to that parent.
                                 ticket.acquired = ready
+                                if (ready != null && ticket.qualificationLost) owner.updateApplied(ready.handle, null)
                                 ready
                             }
                         }
@@ -84,6 +84,7 @@ internal class PanelAssistantFilterObserverPort(
                         ticket.entry = Entry(token, ready)
                         JSONObject().put("request", request).put("handle", token).put("nonce", ready.nonce)
                             .put("life", ready.life).put("context", ready.context.token)
+                            .apply { ready.context.readPolicy?.let { put("read_policy", it) } }
                     }
                 } finally {
                     synchronized(lock) {
@@ -110,13 +111,18 @@ internal class PanelAssistantFilterObserverPort(
     /** Local intake only: neither parser success nor accepted=true is a server acknowledgement. */
     fun callback(handle: String, raw: String): JSONObject = synchronized(lock) {
         // A delayed or unknown callback cannot invalidate the successor, even if its raw is malformed.
-        if (entry(handle) == null) return@synchronized result(handle, false)
+        val entry = entry(handle) ?: return@synchronized result(handle, false)
         val batch = PanelAssistantFilterCallback.parse(raw)
-        if (batch == null) {
-            retireLocked()
-            return@synchronized result(handle, false)
-        }
-        record(handle, batch.accessed, batch.missing)
+        val accepted = batch != null && owner.recordCallback(entry.receipt.handle, batch)
+        if (!accepted) retireLocked()
+        result(handle, accepted)
+    }
+
+    /** The returned identity is a local receipt. Server acceptance arrives on the native socket. */
+    fun cohort(handle: String, selection: PanelAssistantFilterLoadOwner.MountedCohort): JSONObject = synchronized(lock) {
+        val entry = entry(handle) ?: return@synchronized result(handle, false)
+        val id = owner.cohort(entry.receipt.handle, selection)
+        result(handle, id != null).apply { id?.let { put("consumption", it) } }
     }
 
     /** Present multiplicities are exact; missing[] provides unique memberships, not repeat counts. */
@@ -143,14 +149,24 @@ internal class PanelAssistantFilterObserverPort(
     /** Resample this port's captured supplier without following a reentrant replacement. */
     fun refreshApplied(): Boolean {
         val retained = synchronized(lock) {
-            val entry = current?.entry?.takeIf { !closed && owner.isCurrent(it.receipt.handle) }
-                ?: return false
-            Refresh(entry, ++refreshRevision)
+            val ticket = current?.takeIf { !closed && it.waiter != null } ?: return false
+            if (ticket.acquired?.let { !owner.isCurrent(it.handle) } == true) return false
+            Refresh(ticket, ++refreshRevision)
         }
-        val status = try { applied() } catch (_: Exception) { null } ?: return false
+        val status = try { applied() } catch (_: Exception) { null }
         return synchronized(lock) {
-            if (entry(retained.entry.token) !== retained.entry || refreshRevision != retained.revision) false
-            else owner.updateApplied(retained.entry.receipt.handle, status)
+            val ticket = retained.ticket
+            if (current !== ticket || closed) return false
+            val lost = status?.qualifiesMountedCohort != true
+            val handle = ticket.acquired?.handle
+            if (handle == null) {
+                if (lost) ticket.qualificationLost = true
+                return false
+            }
+            // A newer sample wins diagnostic status. An incompatible sample still revokes this ticket.
+            if (refreshRevision == retained.revision) owner.updateApplied(handle, status)
+            else if (lost) owner.updateApplied(handle, null)
+            else false
         }
     }
 
