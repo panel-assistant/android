@@ -642,7 +642,7 @@ static void guardian_drain_exec_test(void) {
         if (adb_recovery_owner_init()) _exit(91);
         pid_t previous = guardian; long long until = now_ms() + 3000;
         int result;
-        do { result = adb_recovery_owner_drain(); if (result) adb_recovery_owner_poll(10); } while (result && now_ms() < until);
+        do { result = adb_recovery_owner_drain(1); if (result) adb_recovery_owner_poll(10); } while (result && now_ms() < until);
         if (result || previous <= 1 || kill(previous, 0) == 0) _exit(92);
         for (int i = 0; i < 4; i++) adb_recovery_owner_poll(10);
         if (guardian > 0) _exit(93);

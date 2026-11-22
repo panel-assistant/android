@@ -1,5 +1,6 @@
 package io.panelassistant.android
 
+import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.device.LedMechanism
 import io.panelassistant.android.hardware.LedEffects
 import io.panelassistant.android.http.PaneldServer
@@ -16,6 +17,7 @@ internal fun Config.planOwnerChoices(
     rows: List<ConfigVault.StateRow>,
     samePanel: Boolean,
     profileMatches: Boolean = false,
+    profile: DeviceProfile? = this.profile,
 ): OwnerChoicesPlan {
     val selected = rows.filter { it.namespace == "config" && isOwnerChoice(it.key) }
     require(selected.map { it.key }.distinct().size == selected.size) { "duplicate owner choice" }

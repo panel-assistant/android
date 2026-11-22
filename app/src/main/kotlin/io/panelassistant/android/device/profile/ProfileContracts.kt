@@ -219,6 +219,7 @@ data class ProfilePresentation(
             "backup-restore-reservation-failed",
             "backup-revision-store-failed",
             "backup-post-write-coherency-failed",
+            "backup-catalog-changed-selection-unchanged",
             "backup-import-partial-selection-unchanged",
             "backup-restored-selection-unchanged",
             "backup-restored-selection-staged",
@@ -417,6 +418,8 @@ data class ProfileStatus(
     val issues: List<ProfileIssue> = emptyList(),
     /** Previous proven selection available as an explicit one-step rollback target. */
     val lastKnownGood: ProfileSelection? = null,
+    /** Bundled revision Auto would resolve for this device, or null for the emergency profile. */
+    val automaticRef: ProfileRef? = null,
 )
 
 /** One immutable imported revision carried by a full panel backup. */

@@ -16,6 +16,7 @@
     <string name="dashboard_activity_label">Pulpit Home Assistant</string>
     <string name="admin_launcher_activity_label">Launcher panelu</string>
     <string name="settings">Ustawienia</string>
+    <string name="bluetooth_permissions">Uprawnienia Bluetooth</string>
     <string name="back_to_dashboard">Powrót do pulpitu nawigacyjnego</string>
     <string name="security_mode">Tryb bezpieczeństwa</string>
     <string name="security_mode_hardened_summary">Tryb Hardened jest włączony. Żądania z sieci o dużym wpływie wymagają zatwierdzenia na tym panelu. Oczekujące: %1$d.</string>

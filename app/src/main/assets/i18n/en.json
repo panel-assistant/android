@@ -4150,6 +4150,39 @@
       "softMaxChars": 34,
       "hardMaxChars": 49
     },
+    "configure.panel_assistant_update.body": {
+      "text": "Update the integration to 1.1 or later to use spoken announcements, your panel’s area, presence-based Auto sleep, and light sensor history.",
+      "sourceHash": "3b6ef8245ec49833a76d910240a4995751c62ab3079dc543d8d0eff1fcbe7b75",
+      "surface": "configure",
+      "context": "Settings update notice body shown for Panel Assistant 1.0 with missing Home Assistant facts",
+      "risk": "setup",
+      "siblings": [
+        "configure.panel_assistant_update.title"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "1.1"
+      ],
+      "softMaxChars": 190,
+      "hardMaxChars": 240
+    },
+    "configure.panel_assistant_update.title": {
+      "text": "Update Panel Assistant in Home Assistant",
+      "sourceHash": "9e5baf25006cbe9202151128c4fd93615a382223e4cf5bcecc5f235dac5e6f15",
+      "surface": "configure",
+      "context": "Settings update notice title shown for Panel Assistant 1.0 with missing Home Assistant facts",
+      "risk": "setup",
+      "siblings": [
+        "configure.panel_assistant_update.body"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "Panel Assistant",
+        "Home Assistant"
+      ],
+      "softMaxChars": 70,
+      "hardMaxChars": 100
+    },
     "configure.proximity.action.cancel_teaching": {
       "text": "Cancel teaching",
       "sourceHash": "ad661665ed155a3a035fc1fe7b20240364695b1fbf2ca09fad9f3717050b6813",
@@ -27616,6 +27649,21 @@
       ],
       "placeholders": [],
       "frozen": [
+        "Home Assistant"
+      ],
+      "softMaxChars": 180,
+      "hardMaxChars": 320
+    },
+    "profiles.management.update_integration": {
+      "text": "Update the Panel Assistant integration in Home Assistant to manage profiles.",
+      "sourceHash": "7a780b773b67845e9816ed50ca7cbc04c498613cba6fa67480f2a3ba85b005e2",
+      "surface": "profiles",
+      "context": "Local Profile page guidance when the paired Panel Assistant integration predates central profile management.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [
+        "Panel Assistant",
         "Home Assistant"
       ],
       "softMaxChars": 180,

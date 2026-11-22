@@ -143,9 +143,11 @@ class HaConnectionRoutesTest {
         val (config, _) = config(configured.url)
         assertTrue(learn(config, peer.url))
         val before = HaConnectionRoutes.current(config)
-        val native = native(config, Socket(answerPings = false), Socket())
+        var acceptedConnections = 0
+        val native = native(config, Socket(answerPings = false), Socket()) { acceptedConnections++ }
         native.owner.replaceDemand(PanelAssistantTransportDemand(before.owner, helloIdentity))
         runCurrent()
+        assertEquals(1, acceptedConnections)
         // Home Assistant stops answering the live session: its ping times out and the session drops while the
         // configured address still answers, as on ha-integration #25.
         advanceTimeBy(45_000L)
@@ -154,6 +156,7 @@ class HaConnectionRoutesTest {
         runCurrent()
         val after = HaConnectionRoutes.current(config)
         assertEquals(listOf(configured.url, configured.url), native.connects)
+        assertEquals("the reconnect retries work pending an accepted session", 2, acceptedConnections)
         assertEquals("the reconnect keeps the route and its epoch", before, after)
         assertEquals("nothing the renderer embodies changed", emptyList<RendererRebuildCause>(), rebuildCauses(before, after))
         native.owner.close()
@@ -572,7 +575,7 @@ class HaConnectionRoutesTest {
     private class Native(val owner: PanelAssistantTransportOwner, val connects: List<String>)
 
     /** The native session owner wired to the routes as ServiceHaLinks wires it. */
-    private fun TestScope.native(config: Config, vararg sockets: Socket): Native {
+    private fun TestScope.native(config: Config, vararg sockets: Socket, onBound: () -> Unit = {}): Native {
         val queue = ArrayDeque(sockets.toList())
         val connects = CopyOnWriteArrayList<String>()
         val owner = PanelAssistantTransportOwner(
@@ -584,7 +587,7 @@ class HaConnectionRoutesTest {
             jitter = { bound -> bound },
             log = {},
             observeForHello = { true },
-            onConnection = { session, accepted -> bindAcceptedHello(config, session.route, accepted) },
+            onConnection = { session, accepted -> bindAcceptedHello(config, session.route, accepted, onBound = onBound) },
             onEntryRemoved = { session -> releaseRemovedEntry(config, session.route) },
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },
         )

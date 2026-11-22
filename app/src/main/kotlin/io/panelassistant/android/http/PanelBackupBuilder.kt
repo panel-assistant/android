@@ -5,6 +5,7 @@ import android.util.Log
 import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardEntityBackupState
 import io.panelassistant.android.panelAssistantDiscoveryId
+import io.panelassistant.android.planOwnerChoices
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.config.SettingSpec
 import io.panelassistant.android.config.SettingsRegistry
@@ -116,6 +117,8 @@ internal class PanelBackupBuilder(
         val entity: DashboardEntityBackupState,
         val profileJson: String?,
         val stateRows: List<ConfigVault.StateRow>,
+        /** The values a restore of these rows to the captured panel and profile would apply. */
+        val ownerChoices: Result<Map<String, Any>>,
         /** The validated `ignored_dashboard_issues` manifest member, or empty. */
         val ignoredFragment: String,
         val ignoredRows: List<io.panelassistant.android.persistence.DashboardIgnoredIssue>,
@@ -166,14 +169,19 @@ internal class PanelBackupBuilder(
         // costs nothing else.
         val calibrationCapture = runCatching { calibrations.export() }
             .onFailure { Log.w(TAG, "backup could not read the proximity calibration", it) }
+        val profile = config.profile
+        val stateRows = if (stateFailure == null) stateCapture.getOrThrow() else emptyList()
         return Capture(
             settings = settings,
             persistedSettings = persistedSettings,
             exposures = persistedExposureValues(config),
-            ownerProfile = config.profile?.let { it.id to it.revision },
+            ownerProfile = profile?.let { it.id to it.revision },
             entity = config.dashboardEntityBackupState(),
             profileJson = profileJson,
-            stateRows = if (stateFailure == null) stateCapture.getOrThrow() else emptyList(),
+            stateRows = stateRows,
+            ownerChoices = runCatching {
+                config.planOwnerChoices(stateRows, samePanel = true, profileMatches = profile != null, profile = profile).values
+            },
             ignoredFragment = if (stateFailure == null) ignoredFragment else "",
             ignoredRows = if (stateFailure == null) ignoredRows else emptyList(),
             calibrations = calibrationCapture.getOrDefault(emptyList()),
@@ -282,7 +290,7 @@ internal class PanelBackupBuilder(
 
     /**
      * The fingerprint of what a backup taken now would hold, or null when it cannot be known exactly (a
-     * read failed). [memo] spares the imported wake-word models and the hash when nothing else changed.
+     * read or validation failed). [memo] spares the imported wake-word models and the hash when nothing else changed.
      */
     internal fun fingerprint(memo: BackupFingerprint.Memo): String? = runCatching {
         val capture = capture(withLiveValues = false)

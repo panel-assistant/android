@@ -689,9 +689,35 @@ class Config private constructor(
     // was ha-paneld that turned it on — never disabling adb another mechanism started.
     val networkAdbEnabled: Boolean
         get() = boolPref("network_adb")
-    fun setNetworkAdbEnabled(on: Boolean): Boolean = synchronized(CONFIG_LOCK) {
+    fun setNetworkAdbEnabled(on: Boolean, replacementAfterTakeover: String? = null): Boolean = synchronized(CONFIG_LOCK) {
         if (on && prefs.getBoolean(SECURITY_MODE_PREF, false)) return@synchronized false
-        durableCommit { putBoolean("network_adb", on) }
+        durableCommit {
+            putBoolean("network_adb", on)
+            if (on) {
+                remove(NETWORK_ADB_EXPLICIT_OFF_PREF)
+                if (replacementAfterTakeover != null) putString(NETWORK_ADB_REPLACEMENT_PREF, replacementAfterTakeover)
+            }
+        }
+    }
+
+    // A completed switch request can leave the port closed or externally owned. Only a confirmed
+    // helper replacement reopen uses this device-local choice, so a firmware-open port is untouched.
+    internal val networkAdbExplicitOff: Boolean get() = prefs.getBoolean(NETWORK_ADB_EXPLICIT_OFF_PREF, false)
+    internal fun setNetworkAdbExplicitOff(off: Boolean): Boolean = synchronized(CONFIG_LOCK) {
+        networkAdbExplicitOff == off || durableCommit {
+            if (off) putBoolean(NETWORK_ADB_EXPLICIT_OFF_PREF, true)
+            else remove(NETWORK_ADB_EXPLICIT_OFF_PREF)
+        }
+    }
+
+    internal val networkAdbReplacement: String?
+        get() = prefs.getString(NETWORK_ADB_REPLACEMENT_PREF, null)
+
+    internal fun recordNetworkAdbReplacement(value: String?): Boolean = synchronized(CONFIG_LOCK) {
+        networkAdbReplacement == value || durableCommit {
+            if (value == null) remove(NETWORK_ADB_REPLACEMENT_PREF)
+            else putString(NETWORK_ADB_REPLACEMENT_PREF, value)
+        }
     }
 
     /** This app's root helper reopened ADB on port 5555 (a lease given back, or a recovery Panel Assistant asked
@@ -1811,6 +1837,8 @@ class Config private constructor(
          *  migration never runs after one. */
         internal val adbOwnerChoiceEpoch = java.util.concurrent.atomic.AtomicLong()
         internal const val ADB_OPENED_BY_HELPER_PREF = "device_local_adb_opened_by_helper"
+        private const val NETWORK_ADB_REPLACEMENT_PREF = "device_local_network_adb_replacement"
+        private const val NETWORK_ADB_EXPLICIT_OFF_PREF = "device_local_network_adb_explicit_off"
         /** The minted device identity. `device_local_` and unregistered: never exported, never restored. */
         internal const val DEVICE_UID_PREF = "device_local_device_uid_v1"
         private const val DEVICE_UID_BYTES = 16

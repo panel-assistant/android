@@ -410,7 +410,7 @@ class DiagCapabilityPolicyTest {
     }
 
     @Test fun theVendorAppLineCarriesTheVersionButNotThePackage() {
-        assertEquals("[vendor-app] version=2.8.0", DiagReader.vendorAppLine("2.8.0"))
+        assertEquals("[vendor-app] version=2.8.0", DiagReader.vendorAppLine("2.8.0", listOf("com.private.launcher")))
     }
 
     @Test fun theVoiceLineSaysWhyAPanelDoesNotHear() {

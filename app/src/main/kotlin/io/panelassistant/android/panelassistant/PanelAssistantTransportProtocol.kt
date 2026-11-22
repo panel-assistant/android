@@ -54,6 +54,8 @@ internal data class PanelAssistantSession(
     val presenceReplied: Boolean = false,
     /** The `presence` offer the hello carried, set by the transport owner; null when it made none. */
     val presenceOffer: JSONObject? = null,
+    /** True when this session's voice runs can name a pipeline. */
+    val voiceRunPipeline: Boolean = false,
     /** The address the session's socket connected to (not part of the reply); null when the connector cannot tell. */
     val connectedPeer: java.net.InetAddress? = null,
 ) {
@@ -554,7 +556,8 @@ internal object PanelAssistantTransportProtocol {
                 result.optJSONObject("ha"),
                 PanelBleWire.granted(result),
                 result.optJSONObject("presence"),
-                result.has("presence")),
+                result.has("presence"),
+                voiceRunPipeline = CAPABILITY_VOICE in capabilities && result.opt("voice_run_pipeline") == true),
         )
     }
 

@@ -1898,6 +1898,16 @@
       "sourceHash": "a1fd67a2fad62ffba6c9be55ccfc50d793385a19d23e769f5bb4714175837338",
       "state": "machine-cross-checked"
     },
+    "configure.panel_assistant_update.body": {
+      "text": "Atualize a integração para a versão 1.1 ou mais recente para usar anúncios falados, a área do painel, a suspensão automática por presença e o histórico do sensor de luz.",
+      "sourceHash": "3b6ef8245ec49833a76d910240a4995751c62ab3079dc543d8d0eff1fcbe7b75",
+      "state": "machine-cross-checked"
+    },
+    "configure.panel_assistant_update.title": {
+      "text": "Atualize o Panel Assistant no Home Assistant",
+      "sourceHash": "9e5baf25006cbe9202151128c4fd93615a382223e4cf5bcecc5f235dac5e6f15",
+      "state": "machine-cross-checked"
+    },
     "configure.setup.explanation": {
       "text": "orienta você passo a passo. Esta página mostra todas as configurações de uma vez.",
       "sourceHash": "06f97d616bdc1eb895f8ae22cd297c486eda4a15e5915f73eb92c9d73a71187b",
@@ -9336,6 +9346,11 @@
     "profiles.management.offline": {
       "text": "O painel mantém o perfil ativo e a cópia de recuperação disponíveis enquanto o Home Assistant está offline.",
       "sourceHash": "d287baa4b7dbf6a9cb3c516d5439f34354bf64a19a48151cf6f4b3c81a708dab",
+      "state": "machine-cross-checked"
+    },
+    "profiles.management.update_integration": {
+      "text": "Atualize a integração do Panel Assistant no Home Assistant para gerenciar perfis.",
+      "sourceHash": "7a780b773b67845e9816ed50ca7cbc04c498613cba6fa67480f2a3ba85b005e2",
       "state": "machine-cross-checked"
     },
     "profiles.maturity.draft": {

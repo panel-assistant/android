@@ -3,6 +3,7 @@ package io.panelassistant.android.http
 import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.i18n.AppLocale
 import io.panelassistant.android.i18n.Strings as AppStrings
+import io.panelassistant.android.util.UpdateChecker
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.server.application.ApplicationCall
@@ -114,16 +115,24 @@ internal fun Route.setupPageRoute(
 internal fun Route.profilesPageRoute(
     requestStrings: (OpCall) -> AppStrings,
     pages: () -> PageShell,
+    managementIntegrationVersion: () -> String?,
 ) = ops {
     served("/profiles", name = "page.profiles") {
         val strings = requestStrings(call)
+        // The accepted hello identifies the integration release. The 1.1 release candidate already serves central profiles.
+        val managementGuidance = managementIntegrationVersion()
+            ?.let { UpdateChecker.compareVersions(it, "1.1.0-rc1") }
+            ?.let { strings.get(if (it < 0) "profiles.management.update_integration" else "profiles.management.central") }
         call.response.headers.append(HttpHeaders.Vary, HttpHeaders.AcceptLanguage)
         call.response.headers.append(
             HttpHeaders.ContentLanguage,
             strings.languages(setOf("shell.", "configure.hardened.", "profiles.")).joinToString(", "),
         )
         call.respondText(
-            pages().page("profiles", strings.get("shell.nav.profile"), profilesBody(strings), strings, call.embedMode(), call.origin.peerAddress),
+            pages().page(
+                "profiles", strings.get("shell.nav.profile"), profilesBody(strings, managementGuidance),
+                strings, call.embedMode(), call.origin.peerAddress,
+            ),
             ContentType.Text.Html,
         )
     }

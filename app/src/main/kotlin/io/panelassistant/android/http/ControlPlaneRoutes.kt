@@ -955,6 +955,7 @@ internal suspend fun buildAndDeliverBackup(
 internal suspend fun <T : java.io.Closeable> deliverBackupInLane(
     build: suspend () -> T,
     stateUnavailable: (T) -> Boolean,
+    requireCompleteRestore: Boolean = false,
     deliver: suspend (T, release: () -> Unit) -> Unit,
 ): ControlPlaneAnswer? {
     val delivery = BackupDeliveryGate.acquire()
@@ -982,6 +983,13 @@ internal suspend fun <T : java.io.Closeable> deliverBackupInLane(
         }
     }
     try {
+        // The operation ticket protects the interruption check and the capture from concurrent restores.
+        if (requireCompleteRestore && InstallProgress.hasInterruptedRestore()) {
+            return ControlPlaneAnswer(HttpStatusCode.Conflict, """{"ok":false,"error":"restore-interrupted"}""")
+        }
+        if (requireCompleteRestore && InstallProgress.isRestoreJournalUnavailable()) {
+            return ControlPlaneAnswer(HttpStatusCode.Conflict, """{"ok":false,"error":"restore-custody-unavailable"}""")
+        }
         val built = build()
         artifact = built
         // The archive records its own incompleteness, but the owner is standing here now: a bundle whose

@@ -3,11 +3,11 @@ package io.panelassistant.android.http
 import io.panelassistant.android.i18n.Strings as AppStrings
 
 /** Local status and recovery; profile authoring belongs to Panel Assistant. */
-internal fun profilesBody(strings: AppStrings): String = """
+internal fun profilesBody(strings: AppStrings, managementGuidance: String?): String = """
 <main class="profile-page">
   <section class="card">
     <h2>${esc(strings.get("shell.nav.profile"))}</h2>
-    <p id="profile-management">${esc(strings.get("profiles.management.central"))}</p>
+    ${managementGuidance?.let { "<p id=\"profile-management\">${esc(it)}</p>" }.orEmpty()}
     <p>${esc(strings.get("profiles.management.offline"))}</p>
     <div id="profile-status" role="status" aria-live="polite">${esc(strings.get("profiles.status.loading_catalog"))}</div>
     <dl id="profile-runtime"></dl>

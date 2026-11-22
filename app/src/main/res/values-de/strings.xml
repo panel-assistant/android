@@ -18,6 +18,7 @@
     <string name="admin_launcher_activity_label">Panel-Launcher</string>
 
     <string name="settings">Einstellungen</string>
+    <string name="bluetooth_permissions">Bluetooth-Berechtigungen</string>
     <string name="back_to_dashboard">Zurück zum Dashboard</string>
     <string name="security_mode">Sicherheitsmodus</string>
     <string name="security_mode_hardened_summary">Der Hardened-Modus ist aktiviert. Anfragen mit großen Auswirkungen aus dem Netzwerk müssen auf diesem Panel bestätigt werden. Ausstehend: %1$d.</string>

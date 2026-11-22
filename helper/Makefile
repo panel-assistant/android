@@ -96,7 +96,7 @@ UNIT_RUNS := $(foreach s,$(REPLACEMENT_LONG_SHARDS),run-$(call shard_name,$(s)))
 	run-unit run-lifecycle-reap run-adb-exec run-wifi-exec run-zigbee-role-exec run-actuator-exec \
 	run-logcat-boundary run-bounded-exec run-gfxinfo-exec run-socket-framing run-guard-maintenance-boundary \
 	run-zigbee-boundary run-sysexec-platform-wrapper run-cdprelay-resource-test run-guard-maintenance-gates \
-	run-replacement-lease run-request-timeout run-replacement-identity run-companion-boundary run-version \
+	run-replacement-lease run-replacement-adb-choice run-request-timeout run-replacement-identity run-companion-boundary run-version \
 	run-sysfs-read-boundary run-stale-replacement-cli run-cdp-state-boundary run-peer-auth \
 	run-sysexec-fd-boundary run-wifi-boundary run-gfxinfo-boundary run-adb-ensure-boundary run-adb-state-boundary \
 	run-pa-allowlist run-shared-cc
@@ -126,9 +126,12 @@ run-replacement-lease: $(BUILD)/replacement-lease-old $(BUILD)/replacement-lease
 	@$(call fresh_root,replacement-lease)
 	$(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-new
 run-version: $(BUILD)/hapaneld-helper
-	test "$$($(BUILD)/hapaneld-helper --version)" = "HELPER version=1.17.0 proto=1.17"
+	test "$$($(BUILD)/hapaneld-helper --version)" = "HELPER version=1.18.0 proto=1.18"
 run-replacement-identity: $(BUILD)/hapaneld-helper-old $(BUILD)/hapaneld-helper-new
 	bash ./test/replacement_identity_test.sh $(BUILD)/hapaneld-helper-old $(BUILD)/hapaneld-helper-new
+$(BUILD)/replacement-adb-choice: test/replacement_handoff.py Makefile | $(BUILD)
+	printf '%s\n' '#!/bin/sh' 'exec python3 "$$(dirname "$$0")/../test/replacement_handoff.py" --adb-choices' > $@
+	chmod +x $@
 run-shared-cc:
 	bash ./test/shared_cc_test.sh $(CC)
 run-pa-allowlist: $(BUILD)/pa-allowlist-json

@@ -15,7 +15,7 @@ internal object ExternalBusProtocol {
     const val MAX_MESSAGE_CHARS = 16 * 1024
     private const val MAX_ERROR_CODE_CHARS = 128
     private const val MAX_ERROR_MESSAGE_CHARS = 512
-    private const val MAX_PIPELINE_ID_CHARS = 128
+    private const val MAX_PIPELINE_ID_CHARS = 64
 
     internal sealed interface Incoming {
         data class ConfigGet(val id: Int) : Incoming
@@ -64,8 +64,19 @@ internal object ExternalBusProtocol {
             "theme-update" -> Incoming.ThemeUpdate
             "assist/show" -> {
                 val payload = message.optJSONObject("payload")
+                val pipelineId = when (val value = payload?.opt("pipeline_id")) {
+                    null, JSONObject.NULL -> null
+                    is String -> value.takeIf {
+                        it.isEmpty() || (
+                            it.isNotBlank() && it.length <= MAX_PIPELINE_ID_CHARS &&
+                                it.none { char -> char < ' ' || char == '\u007f' }
+                            )
+                    }
+                        ?: return Incoming.Malformed("invalid-pipeline-id")
+                    else -> return Incoming.Malformed("invalid-pipeline-id")
+                }
                 Incoming.AssistShow(
-                    pipelineId = boundedText(payload?.opt("pipeline_id") as? String, MAX_PIPELINE_ID_CHARS),
+                    pipelineId = pipelineId,
                     startListening = payload?.opt("start_listening") as? Boolean ?: true,
                 )
             }

@@ -8,7 +8,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-/** The `/health` line and the `/api/v1/status` body, exactly as HTTP serves them. */
+/** The `/health` line and the status body for Panel Assistant's authenticated session. */
 internal data class PanelAssistantManagementSnapshot(val health: String, val status: String)
 
 /** What the panel serves when Panel Assistant manages it over its own session. */

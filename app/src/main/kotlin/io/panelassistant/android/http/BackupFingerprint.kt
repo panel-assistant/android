@@ -12,10 +12,10 @@ import java.security.MessageDigest
  *
  * It is computed from a [PanelBackupBuilder.Capture], the same reads the archive is written from, and leaves out
  * what changes without changing what a restore brings back: the manifest's `created` time, row timestamps
- * (`updated_ms`, `ignored_at`, a calibration's `updated_at`), `TRANSIENT` and manifest-owned `app_state`
- * namespaces (the settings projection owns the raw `config` rows), live controller readings (the projection is
- * taken over persisted values, [PanelBackupBuilder.Capture.persistedSettings]), and every secret setting, so a
- * rotated access token or its expiry alone never makes a new backup.
+ * (`updated_ms`, `ignored_at`, a calibration's `updated_at`), self-updating and `TRANSIENT` rows, and raw config
+ * outside the restore's owner-choice selection. The fingerprint uses the selected values after restore
+ * validation, normalization and capability checks. It reads persisted settings instead of live controller values
+ * and omits secret settings, so a rotated access token or its expiry alone never makes a new backup.
  *
  * Canonical form: records `(name, value)` in the order [records] lists them, each written as
  * `<UTF-8 byte length of name>:<name><UTF-8 byte length of value>:<value>`; a value made of several fields
@@ -72,6 +72,9 @@ internal object BackupFingerprint {
             .forEach { row ->
                 records += "state" to fields(row.namespace, row.key, row.type) + (row.valueText?.let { fields(it) } ?: "-")
             }
+        capture.ownerChoices.getOrThrow().toSortedMap().forEach { (key, value) ->
+            records += "owner_choice/$key" to value.toString()
+        }
         return records
     }
 

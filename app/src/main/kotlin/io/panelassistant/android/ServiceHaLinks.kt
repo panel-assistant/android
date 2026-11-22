@@ -36,6 +36,7 @@ import io.panelassistant.android.util.AddressFamilyPolicy
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.ServiceRuntimeOwner
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 /**
  * The service's long-lived links to Home Assistant and their health: the exact-entity stream, the
@@ -54,6 +55,7 @@ internal fun bindAcceptedHello(
     config: Config,
     route: HaConnectionRoute?,
     accepted: io.panelassistant.android.panelassistant.PanelAssistantSession,
+    onBound: () -> Unit = {},
     /** Runs here, on the owner's IO worker, never in the HTTP request path. */
     resolve: (String) -> List<java.net.InetAddress> = { host -> java.net.InetAddress.getAllByName(host).toList() },
 ): Boolean {
@@ -75,6 +77,7 @@ internal fun bindAcceptedHello(
     io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.hello(
         config, accepted.token, accepted.presenceOffer, accepted.presence, accepted.presenceReplied,
     )
+    onBound()
     return true
 }
 
@@ -134,6 +137,7 @@ internal class ServiceHaLinks(
     voiceStream: PanelAssistantVoiceStream,
     private val runtime: () -> ServiceRuntimeOwner<PaneldService.NetworkRuntime>,
     private val server: () -> PaneldServer,
+    retryPendingAdbReplacement: () -> Unit,
     panelAssistantLogs: PanelAssistantLogs? = null,
     panelAssistantBluetooth: io.panelassistant.android.panelassistant.PanelAssistantBluetooth? = null,
     /** Disabled by default. An injected factory creates one fresh owner using the socket clock. */
@@ -250,7 +254,16 @@ internal class ServiceHaLinks(
             notifications = PanelNotificationRuntime,
             sharedSettings = io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.of(config),
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },
-            onConnection = { session, accepted -> bindAcceptedHello(config, session.route, accepted) },
+            onConnection = { session, accepted ->
+                bindAcceptedHello(config, session.route, accepted, onBound = {
+                    scope.launch {
+                        if (teardownBoundary.isStopping) return@launch
+                        runCatching(retryPendingAdbReplacement).onFailure { error ->
+                            Log.w(TAG, "ADB replacement settlement retry failed", error)
+                        }
+                    }
+                })
+            },
             onEntryRemoved = { session -> releaseRemovedEntry(config, session.route) },
             checkPreferred = {
                 val route = HaConnectionRoutes.preferredCandidate(config)

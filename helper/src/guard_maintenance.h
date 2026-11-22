@@ -14,6 +14,12 @@
 #define GUARD_REPLACEMENT_EXIT 75
 #define GUARD_REPLACEMENT_LEASE_FD 3
 
+enum guard_worker_retirement {
+    GUARD_WORKER_RETIRE_LEGACY = 1,
+    GUARD_WORKER_RETIRE_PRESERVING_ADB,
+    GUARD_WORKER_PUBLISHING_PRESERVING_ADB,
+};
+
 enum guard_replacement_parent_result {
     GUARD_REPLACEMENT_HOLD = -1,
     GUARD_REPLACEMENT_NONE = 0,
@@ -48,6 +54,7 @@ const char *guard_phase_name(enum guard_phase phase);
 /* Reconcile durable state and start the deadline worker. Must run before the accept loop. */
 int guard_maintenance_init(void);
 void guard_maintenance_set_supervised(int supervised);
+void guard_maintenance_set_worker_retirement(_Atomic int *retirement);
 int guard_maintenance_supervised(void);
 void guard_maintenance_set_supervisor_owner(void);
 int guard_maintenance_supervisor_authoritative(void);
@@ -93,6 +100,7 @@ void guard_maintenance_install_end(void);
 int guard_maintenance_replacement_safe(void);
 // Supervisor only, with its worker/executor reaped. Returns zero only after owned files retire.
 int guard_maintenance_retire_uninstalled(void);
+int guard_maintenance_replacement_parent_requested(void);
 int guard_maintenance_replacement_parent_grant(char nonce[65]);
 int guard_maintenance_replacement_export_lease(void);
 int guard_maintenance_replacement_parent_abort(const char nonce[65]);

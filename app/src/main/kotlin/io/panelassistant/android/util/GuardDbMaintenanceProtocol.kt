@@ -16,6 +16,7 @@ internal object GuardDbMaintenanceProtocol {
     const val RECOVERY_RESERVE_MS = 480_000L
     const val CAPS_REPLY =
         "OK GUARDCAPS 1 PREPARE DEFINE STREAM ACTION HEALTH REFUSAL STATUS EVIDENCE CANCEL RETIRE JOURNAL"
+    const val APP_RETIRE_CAPABILITY_REQUEST = "GUARDRETIRE APP_CAPS"
 
     private val HEX_64 = Regex("[0-9a-f]{64}")
     private val ERROR_CODE = Regex("[A-Z][A-Z0-9_]{0,63}")
@@ -152,6 +153,20 @@ internal object GuardDbMaintenanceProtocol {
         data object Indeterminate : AppRetireResult
     }
 
+    enum class AppRetireCapability { SAFE, LEGACY, UNKNOWN }
+
+    fun parseAppRetireCapability(raw: String?): AppRetireCapability = when (raw) {
+        "OK GUARDRETIRE 3 APP_PRESERVE" -> AppRetireCapability.SAFE
+        "ERR ARGS retire", "OK GUARDRETIRE 1 APP_SAFE", "OK GUARDRETIRE 2 APP_PRESERVE" -> AppRetireCapability.LEGACY
+        else -> AppRetireCapability.UNKNOWN
+    }
+
+    data class AppRetireTicket(val nonce: String, val permit: String) {
+        init {
+            require(validSha256(nonce) && validSha256(permit))
+        }
+    }
+
     sealed interface TerminalRetireResult {
         data class Accepted(val retirementGeneration: Long) : TerminalRetireResult
         data class Rejected(val code: String, val token: String) : TerminalRetireResult
@@ -279,9 +294,29 @@ internal object GuardDbMaintenanceProtocol {
         return "GUARDCANCEL $session $expectedGeneration"
     }
 
-    fun retireApp(nonce: String, stagedSha256: String, stagedBuildId: String): String {
-        require(validSha256(nonce) && validSha256(stagedSha256) && validSha256(stagedBuildId))
-        return "GUARDRETIRE APP $nonce $stagedSha256 $stagedBuildId"
+    fun appRetireTicket(nonce: String, incumbentBuildId: String): String {
+        require(validSha256(nonce) && validSha256(incumbentBuildId))
+        return "GUARDRETIRE APP_TICKET $nonce $incumbentBuildId"
+    }
+
+    fun parseAppRetireTicket(nonce: String, raw: String?): AppRetireTicket? {
+        val prefix = "OK GUARDRETIRE 3 TICKET $nonce "
+        if (raw == null || raw.length != prefix.length + 64 || !raw.startsWith(prefix)) return null
+        val permit = raw.substring(prefix.length)
+        return if (validSha256(permit)) AppRetireTicket(nonce, permit) else null
+    }
+
+    fun appRetireReconcile(ticket: AppRetireTicket, incumbentBuildId: String): String {
+        require(validSha256(incumbentBuildId))
+        return "GUARDRETIRE APP_RECONCILE ${ticket.nonce} ${ticket.permit} $incumbentBuildId"
+    }
+
+    fun appRetireFenced(ticket: AppRetireTicket, raw: String?): Boolean =
+        raw == "OK GUARDRETIRE 3 FENCED ${ticket.nonce} ${ticket.permit}"
+
+    fun retireAppPreservingAdb(ticket: AppRetireTicket, stagedSha256: String, stagedBuildId: String): String {
+        require(validSha256(stagedSha256) && validSha256(stagedBuildId))
+        return "GUARDRETIRE APP_PRESERVE ${ticket.nonce} $stagedSha256 $stagedBuildId ${ticket.permit}"
     }
 
     fun retireTerminal(session: String, expectedGeneration: Long, evidenceSha256: String): String {
@@ -324,8 +359,11 @@ internal object GuardDbMaintenanceProtocol {
             "OK GUARDRETIRE 1 REQUESTED" -> AppRetireResult.Requested
             "ERR ARGS retire" -> AppRetireResult.Rejected("ARGS", "retire")
             "ERR ARMED replacement" -> AppRetireResult.Rejected("ARMED", "replacement")
+            "ERR BUSY replacement" -> AppRetireResult.Rejected("BUSY", "replacement")
+            "ERR STALE replacement" -> AppRetireResult.Rejected("STALE", "replacement")
             "ERR HOLD replacement" -> AppRetireResult.Rejected("HOLD", "replacement")
-            "ERR INDETERMINATE replacement" -> AppRetireResult.Indeterminate
+            "ERR HOLD startup" -> AppRetireResult.Rejected("HOLD", "startup")
+            "ERR HOLD topology" -> AppRetireResult.Rejected("HOLD", "topology")
             else -> AppRetireResult.Indeterminate
         }
     }

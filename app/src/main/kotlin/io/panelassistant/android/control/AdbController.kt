@@ -4,11 +4,17 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.webkit.WebView
 import io.panelassistant.android.Config
+import io.panelassistant.android.kernelBootIdentity
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.HelperAdbState
+import io.panelassistant.android.util.GuardDbMaintenance
+import io.panelassistant.android.util.GuardDbMaintenanceProtocol
 import io.panelassistant.android.util.HelperClient
+import io.panelassistant.android.util.HelperReplacementBuild
+import io.panelassistant.android.util.HelperReplacementProbe
 import io.panelassistant.android.platform.RootRunOutcome
 import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.util.AccessDenialMemo
@@ -21,6 +27,7 @@ import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -48,6 +55,11 @@ class AdbController internal constructor(
     private val directListenerRead: (String) -> String? = ::readTcpListenerInventoryDirect,
     private val monotonicMs: () -> Long = SystemClock::elapsedRealtime,
     private val waitMs: (Long) -> Boolean = ::waitForNetworkAdb,
+    private val replacementProbe: (ReplacementBuilds) -> HelperReplacementProbe = {
+        HelperClient.replacementProbe(it.successor, it.incumbent)
+    },
+    private val reconcileRetirement: (GuardDbMaintenanceProtocol.AppRetireTicket, String) -> Boolean =
+        GuardDbMaintenance.client::fenceAppRetireTicket,
 ) {
     constructor(context: Context, config: Config) : this(
         config = config,
@@ -88,6 +100,221 @@ class AdbController internal constructor(
     /** Persisted intent reports the listener alone, rather than its own property writes. */
     fun listenerState(): Boolean? = networkAdbListenerActiveState(directListenerRead) { daemon.adbState()?.listener }
 
+    // Released Guard incumbents may predate ADBSTATE, and Android may hide these tables from apps.
+    private fun replacementListener(): Boolean? = listenerState() ?: networkAdbListenerActiveState({ path ->
+        root.runOutputIsolatedBounded("cat $path", MAX_TCP_INVENTORY_BYTES.toLong(), 1_000L)
+    })
+
+    internal data class ReplacementBuilds(val successor: String, val incumbent: String)
+    private enum class RetirementEvidence(val token: String) {
+        REQUESTED("requested"),
+        HOLD_RESPONSE("hold"),
+        INSTALLED("installed"),
+    }
+
+    private data class ReplacementObservation(
+        val builds: ReplacementBuilds,
+        val listener: String,
+        val evidence: RetirementEvidence?,
+        val boot: String,
+        val attempt: String?,
+        val ticket: GuardDbMaintenanceProtocol.AppRetireTicket?,
+    ) {
+        fun canSettleOld(): Boolean = ticket != null || evidence == RetirementEvidence.REQUESTED ||
+            evidence == RetirementEvidence.HOLD_RESPONSE
+
+        fun encode(): String {
+            val baseline = "$boot ${builds.successor} ${builds.incumbent} $listener"
+            return if (attempt == null) baseline + (evidence?.let { " ${it.token}" } ?: "")
+            else "$baseline ${evidence?.token ?: "pending"} $attempt" + (ticket?.let { " ${it.permit}" } ?: "")
+        }
+    }
+
+    private fun replacementBootIdentity(): String? = kernelBootIdentity()
+        ?: root.runOutputIsolatedBounded("cat /proc/sys/kernel/random/boot_id", 64L, 1_000L)?.trim()
+            ?.takeIf(::validUuid)
+
+    private fun validUuid(value: String): Boolean =
+        runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
+
+    private fun readReplacement(boot: String? = null): ReplacementObservation? {
+        val fields = config.networkAdbReplacement?.split(' ') ?: return null
+        if (fields.size !in 4..7 || (boot != null && fields[0] != boot) ||
+            fields[3] !in setOf("closed", "owned", "external", "preserved")
+        ) return null
+        val attempt = fields.getOrNull(5)
+        val ticket = fields.getOrNull(6)?.let { permit ->
+            if (fields[3] != "preserved" || attempt == null ||
+                !listOf(attempt, permit, fields[1], fields[2]).all(GuardDbMaintenanceProtocol::validSha256)
+            ) return null
+            GuardDbMaintenanceProtocol.AppRetireTicket(attempt, permit)
+        }
+        if (ticket == null && attempt != null && !validUuid(attempt)) return null
+        if (fields[3] == "preserved" && attempt == null) return null
+        val evidence = fields.getOrNull(4)?.takeUnless { it == "pending" && attempt != null }?.let { token ->
+            RetirementEvidence.entries.firstOrNull { it.token == token } ?: return null
+        }
+        if (evidence == RetirementEvidence.HOLD_RESPONSE && fields[3] != "preserved") return null
+        return ReplacementObservation(ReplacementBuilds(fields[1], fields[2]), fields[3], evidence, fields[0], attempt, ticket)
+    }
+
+    internal fun pendingReplacement(): ReplacementBuilds? {
+        if (config.networkAdbReplacement == null) return null
+        return replacementBootIdentity()?.let(::readReplacement)?.builds
+    }
+
+    internal fun replacementOwnershipPending(): Boolean {
+        val observation = readReplacement() ?: return false
+        return (observation.listener == "closed" || observation.listener == "owned") &&
+            replacementBootIdentity() == observation.boot
+    }
+
+    internal fun beforeReplacement(
+        builds: ReplacementBuilds,
+        preservesAdb: Boolean = false,
+        ticket: GuardDbMaintenanceProtocol.AppRetireTicket? = null,
+    ): String? = RemoteDebugSecurityTransitionGate.withLock {
+        val boot = replacementBootIdentity() ?: return@withLock null
+        if (readReplacement(boot) != null) return@withLock null
+        val state = when {
+            preservesAdb || ticket != null -> "preserved"
+            owned() -> "owned"
+            else -> when (replacementListener()) {
+                false -> "closed"
+                true -> "external"
+                null -> return@withLock null
+            }
+        }
+        // RETIRE may outlive this process or time out locally. Keep the first observation until the
+        // exact native outcome is known, and never attribute a new boot's listener to its predecessor.
+        val attempt = ticket?.nonce ?: UUID.randomUUID().toString()
+        val observation = ReplacementObservation(builds, state, null, boot, attempt, ticket)
+        attempt.takeIf { config.recordNetworkAdbReplacement(observation.encode()) }
+    }
+
+    internal fun cancelReplacement(builds: ReplacementBuilds, attempt: String): Boolean = RemoteDebugSecurityTransitionGate.withLock {
+        val boot = replacementBootIdentity() ?: return@withLock false
+        val observation = readReplacement(boot) ?: return@withLock true
+        observation.builds != builds || observation.attempt != attempt || observation.evidence != null ||
+            config.recordNetworkAdbReplacement(null)
+    }
+
+    internal fun recordRetirementAcknowledgment(builds: ReplacementBuilds, attempt: String) =
+        recordRetirementEvidence(builds, attempt, RetirementEvidence.REQUESTED)
+
+    internal fun recordRetirementHold(builds: ReplacementBuilds, attempt: String) =
+        recordRetirementEvidence(builds, attempt, RetirementEvidence.HOLD_RESPONSE)
+
+    private fun recordRetirementEvidence(
+        builds: ReplacementBuilds,
+        attempt: String,
+        evidence: RetirementEvidence,
+    ) = RemoteDebugSecurityTransitionGate.withLock {
+        val boot = replacementBootIdentity() ?: return@withLock
+        val observation = readReplacement(boot) ?: return@withLock
+        if (observation.builds != builds || observation.attempt != attempt || observation.evidence != null) return@withLock
+        if (evidence == RetirementEvidence.HOLD_RESPONSE && observation.listener != "preserved") return@withLock
+        if (!config.recordNetworkAdbReplacement(observation.copy(evidence = evidence).encode())) {
+            Log.w("ha-paneld/adb", "Could not persist helper retirement response")
+        }
+    }
+
+    // Either exact helper can settle while its listener remains unreadable.
+    internal fun retryPendingReplacement() = settleReplacement(successor = null, probe = replacementProbe)
+
+    internal fun settleReplacement(
+        successor: String?,
+        probe: (ReplacementBuilds) -> HelperReplacementProbe,
+    ) {
+        if (config.networkAdbReplacement == null || disableMarker.isPending()) return
+        val boot = replacementBootIdentity() ?: return
+        val observation = readReplacement(boot) ?: return
+        val builds = observation.builds
+        if (successor != null && builds.successor != successor) return
+        var observed = probe(builds)
+        if (observed == HelperReplacementProbe.Settled(HelperReplacementBuild.OLD)) {
+            // Match the installer's consecutive OLD observations before acting on a rollback.
+            if (!observation.canSettleOld() || !waitMs(HELPER_REPLACEMENT_SETTLEMENT_POLL_MS)) return
+            observed = probe(builds)
+        }
+        if (observed !is HelperReplacementProbe.Settled) return
+        settleReplacement(observation, incumbentSettled = observed.build == HelperReplacementBuild.OLD, checkDisableMarker = true)
+    }
+
+    internal fun settleReplacement(
+        builds: ReplacementBuilds,
+        incumbentSettled: Boolean = false,
+        attempt: String? = null,
+    ): Boolean {
+        if (config.networkAdbReplacement == null) return true
+        val boot = replacementBootIdentity() ?: return false
+        val observation = readReplacement(boot) ?: return true
+        if (observation.builds != builds || (attempt != null && observation.attempt != attempt)) return true
+        return settleReplacement(observation, incumbentSettled)
+    }
+
+    private fun settleReplacement(
+        observation: ReplacementObservation,
+        incumbentSettled: Boolean,
+        checkDisableMarker: Boolean = false,
+    ): Boolean {
+        val ticket = observation.ticket
+        // Exact OLD snapshots alone cannot rule out a request still awaiting delivery. The native
+        // incumbent must prove its replacement journal is empty and invalidate this exact ticket.
+        if (incumbentSettled && ticket != null && !reconcileRetirement(ticket, observation.builds.incumbent)) return false
+        return RemoteDebugSecurityTransitionGate.withLock {
+            val current = readReplacement(observation.boot) ?: return@withLock true
+            if (current != observation || (checkDisableMarker && disableMarker.isPending())) return@withLock false
+            settleRecordedReplacement(observation, incumbentSettled)
+        }
+    }
+
+    /** Requires the transition gate and an exact, current observation. */
+    private fun settleRecordedReplacement(observation: ReplacementObservation, incumbentSettled: Boolean): Boolean {
+        val (_, state, evidence) = observation
+        if (incumbentSettled && evidence == RetirementEvidence.INSTALLED) return false
+        if (state == "preserved") {
+            // The safe handoff cannot actuate ADB. A lost reply with exact OLD could still be
+            // awaiting delivery. A received HOLD can settle once OLD proves both journals absent.
+            return (!incumbentSettled || observation.canSettleOld()) &&
+                config.recordNetworkAdbReplacement(null)
+        }
+        if (state == "external") return config.recordNetworkAdbReplacement(null)
+        if (incumbentSettled && evidence == null) {
+            // A released incumbent can roll back after a lost reply. Its settled status is also
+            // compatible with no submission and an independent firmware listener. Keep the record
+            // unless a fresh observation proves that no listener remains to attribute.
+            return replacementListener() == false && config.recordNetworkAdbReplacement(null)
+        }
+        val ownerOff = config.networkAdbExplicitOff
+        if (!ownerOff && (state == "owned" || config.networkAdbEnabled)) {
+            return config.recordNetworkAdbReplacement(null)
+        }
+        // Save confirmed installation before a potentially unreadable listener observation so an
+        // incumbent probe can never stand in for this successor after process restart.
+        if (!incumbentSettled && evidence != RetirementEvidence.INSTALLED &&
+            !config.recordNetworkAdbReplacement(observation.copy(evidence = RetirementEvidence.INSTALLED).encode())
+        ) return false
+        // An initially app-owned listener may have been closed by OFF after this snapshot.
+        val listener = replacementListener()
+        if (listener == false) return config.recordNetworkAdbReplacement(null)
+        if (listener != true) return false
+        val recordedOutcome = if (!ownerOff && !config.hardenedSecurityEnabled) config.setAdbOpenedByHelper(true)
+        else RemoteDebugSecurityTransitionGate.mutate {
+            // The old runtime's ManagedNetworkAdb state may still refer to the retired helper.
+            // The normal durable OFF marker keeps an interrupted teardown eligible for recovery.
+            if (disableMarker.arm()) {
+                if (completeDisableTransition()) resealHardenedAuthorityIfExact()
+                else Log.w("ha-paneld/adb", "Network ADB disable remains unsettled after helper replacement")
+                true
+            } else {
+                Log.w("ha-paneld/adb", "Could not persist Network ADB disable after helper replacement")
+                false
+            }
+        }
+        return recordedOutcome && config.recordNetworkAdbReplacement(null)
+    }
+
     fun isActive(): Boolean = activeState() == true
 
     /** Every settled sample acquires fresh helper observations; no management cache can prove OFF. */
@@ -102,7 +329,7 @@ class AdbController internal constructor(
      * intent + brings adb up. OFF clears the intent, and only tears adb down if ha-paneld was the one
      * persisting it — an adb port another mechanism opened is left running.
      */
-    internal fun set(on: Boolean): ControlApplyOutcome = RemoteDebugSecurityTransitionGate.mutate {
+    internal fun set(on: Boolean, recordOwnerOff: Boolean = false): ControlApplyOutcome = RemoteDebugSecurityTransitionGate.mutate {
         if (on) {
             // A held lease is given back before this, outside the gate (openForNetworkAdbOn); one that still
             // holds would close ADB again at its next renewal.
@@ -120,9 +347,12 @@ class AdbController internal constructor(
                 RootRunOutcome.RAN_FAILED -> return@mutate ControlApplyOutcome.FAILED
                 RootRunOutcome.RAN_OK -> Unit
             }
-            if (!config.setNetworkAdbEnabled(true)) return@mutate ControlApplyOutcome.FAILED
+            // Persist ownership of an external listener that the owner takes over during RETIRE.
+            val replacement = readReplacement()?.takeIf { it.listener == "external" }?.copy(listener = "owned")?.encode()
+            if (!config.setNetworkAdbEnabled(true, replacement)) return@mutate ControlApplyOutcome.FAILED
             return@mutate if (apply()) ControlApplyOutcome.APPLIED else ControlApplyOutcome.FAILED
         }
+        if (recordOwnerOff && !config.setNetworkAdbExplicitOff(true)) return@mutate ControlApplyOutcome.FAILED
         if (ManagedNetworkAdb.ownsRuntime()) {
             closeWebViewDebugging()
             return@mutate if (config.setNetworkAdbEnabled(false)) ControlApplyOutcome.APPLIED else ControlApplyOutcome.FAILED
@@ -142,27 +372,30 @@ class AdbController internal constructor(
      * No-op while it listens, when the listener cannot be read (re-asserting restarts adbd and would drop
      * live sessions), when intent is off, or without root.
      */
-    fun reassert(): Unit = RemoteDebugSecurityTransitionGate.mutate {
-        if (disableMarker.isPending()) {
-            // Startup/reconnect recovery always gives an interrupted OFF transition priority over the
-            // stale pre-transition ownership bit. The marker remains armed if root or verification is
-            // unavailable, so a later reconnect retries instead of enabling TCP.
-            closeWebViewDebugging()
-            if (available()) completeDisableTransition()
+    fun reassert() {
+        retryPendingReplacement()
+        RemoteDebugSecurityTransitionGate.mutate {
+            if (disableMarker.isPending()) {
+                // Startup/reconnect recovery always gives an interrupted OFF transition priority over the
+                // stale pre-transition ownership bit. The marker remains armed if root or verification is
+                // unavailable, so a later reconnect retries instead of enabling TCP.
+                closeWebViewDebugging()
+                if (available()) completeDisableTransition()
+                resealHardenedAuthorityIfExact()
+                return@mutate
+            }
+            if (ManagedNetworkAdb.ownsRuntime()) return@mutate
+            val persisted = config.networkAdbEnabled
+            val rootAvailable = available()
+            if (shouldReassertNetworkAdb(
+                    persisted = persisted,
+                    disablePending = false,
+                    rootAvailable = rootAvailable,
+                    listening = if (persisted && rootAvailable) listenerState() else null,
+                )
+            ) apply()
             resealHardenedAuthorityIfExact()
-            return@mutate
         }
-        if (ManagedNetworkAdb.ownsRuntime()) return@mutate
-        val persisted = config.networkAdbEnabled
-        val rootAvailable = available()
-        if (shouldReassertNetworkAdb(
-                persisted = persisted,
-                disablePending = false,
-                rootAvailable = rootAvailable,
-                listening = if (persisted && rootAvailable) listenerState() else null,
-            )
-        ) apply()
-        resealHardenedAuthorityIfExact()
     }
 
     /** Commit Hardened only inside the same process-wide critical section that proves remote ADB
@@ -240,6 +473,7 @@ class AdbController internal constructor(
             disableMarker.isPending() -> "disabling (recovery pending)"
             config.networkAdbEnabled -> "persistent (Panel Assistant)"
             config.adbOpenedByHelper -> "open (Panel Assistant's helper reopened it)"
+            active == true && replacementOwnershipPending() -> "active (helper replacement attribution pending)"
             active == true -> "active (external — not Panel Assistant)"
             active == null -> "unknown"
             else -> "off"
@@ -497,7 +731,11 @@ internal fun liveOwnerDoor(config: Config, key: String, value: String): Boolean 
 internal fun openForKeepAdbOffOff(config: Config): Boolean {
     if (!ManagedNetworkAdb.managed || !ManagedNetworkAdb.ownerSwitchWorks()) return true
     if (!config.setAdbKeepOff(false)) return false
-    if (ManagedNetworkAdb.releaseForOwner()) return true
+    if (ManagedNetworkAdb.releaseForOwner()) {
+        // An explicit successful give-back supersedes a previous switch OFF.
+        if (!config.setNetworkAdbExplicitOff(false)) Log.w("ha-paneld/adb", "Could not record the owner's ADB give-back")
+        return true
+    }
     config.setAdbKeepOff(true)
     return false
 }
@@ -509,12 +747,19 @@ internal fun usbDebuggingDiagnostic(setting: String, managed: Boolean = ManagedN
 /** The diagnostics line. A persisted intent states whether adbd listens, so it never claims a port
  *  that a firmware or an adbd restart has closed. While the owner's Keep ADB off lease holds, adbd is
  *  stopped whatever the saved intent or Android's own USB debugging setting says. */
-internal fun networkAdbDiagnostic(persisted: Boolean, active: Boolean?, managed: Boolean = false, hardened: Boolean = false): String = when {
+internal fun networkAdbDiagnostic(
+    persisted: Boolean,
+    active: Boolean?,
+    managed: Boolean = false,
+    hardened: Boolean = false,
+    replacementOwnershipPending: Boolean = false,
+): String = when {
     managed && hardened -> "off (Hardened mode)"
     managed -> "off (Keep ADB off; the Network ADB switch opens it)"
     persisted && active == true -> "persistent (5555) · listening"
     persisted && active == false -> "persistent (5555) · NOT listening; Panel Assistant re-asserts it when it next starts"
     persisted -> "persistent (5555) · listener unreadable"
+    active == true && replacementOwnershipPending -> "active (5555) · helper replacement attribution pending"
     active == true -> "active (5555) · external — not persisted by Panel Assistant"
     active == null -> "unknown"
     else -> "off"
@@ -679,6 +924,7 @@ private fun readTcpListenerInventoryDirect(path: String): String? {
 
 private const val PROPERTY_AREA_DIR = "/dev/__properties__"
 private val PROPERTY_CONTEXT = Regex("u:object_r:[a-z0-9_]+:s0")
+internal const val HELPER_REPLACEMENT_SETTLEMENT_POLL_MS = 250L
 private const val NETWORK_ADB_DISABLE_MARKER_FILE = "network-adb-disable.v1"
 private const val TCP_LISTEN_STATE = "0A"
 private val NETWORK_ADB_TCP_INVENTORIES = listOf("/proc/net/tcp", "/proc/net/tcp6")

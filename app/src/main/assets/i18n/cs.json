@@ -1443,6 +1443,16 @@
       "sourceHash": "7d6b4370772768097a87613b0af4c0681f124f9c02dbbd5a55b7ce8e982aa34b",
       "state": "machine-cross-checked"
     },
+    "configure.panel_assistant_update.body": {
+      "text": "Chcete-li používat hlasová oznámení, oblast panelu, automatický spánek podle přítomnosti a historii snímače osvětlení, aktualizujte integraci na verzi 1.1 nebo novější.",
+      "sourceHash": "3b6ef8245ec49833a76d910240a4995751c62ab3079dc543d8d0eff1fcbe7b75",
+      "state": "machine-cross-checked"
+    },
+    "configure.panel_assistant_update.title": {
+      "text": "Aktualizujte Panel Assistant v Home Assistant",
+      "sourceHash": "9e5baf25006cbe9202151128c4fd93615a382223e4cf5bcecc5f235dac5e6f15",
+      "state": "machine-cross-checked"
+    },
     "configure.proximity.action.cancel_teaching": {
       "text": "Zrušit učení",
       "sourceHash": "ad661665ed155a3a035fc1fe7b20240364695b1fbf2ca09fad9f3717050b6813",
@@ -9326,6 +9336,11 @@
     "profiles.management.offline": {
       "text": "Aktivní profil a kopie pro obnovení zůstávají na panelu dostupné, i když je Home Assistant offline.",
       "sourceHash": "d287baa4b7dbf6a9cb3c516d5439f34354bf64a19a48151cf6f4b3c81a708dab",
+      "state": "machine-cross-checked"
+    },
+    "profiles.management.update_integration": {
+      "text": "Chcete-li spravovat profily, aktualizujte integraci Panel Assistant v Home Assistant.",
+      "sourceHash": "7a780b773b67845e9816ed50ca7cbc04c498613cba6fa67480f2a3ba85b005e2",
       "state": "machine-cross-checked"
     },
     "profiles.maturity.draft": {

@@ -20,6 +20,7 @@
     <string name="admin_launcher_activity_label">Panel launcher</string>
 
     <string name="settings">Settings</string>
+    <string name="bluetooth_permissions">Bluetooth permissions</string>
     <string name="back_to_dashboard">Back to dashboard</string>
     <string name="security_mode">Security mode</string>
     <string name="security_mode_hardened_summary">Hardened mode is on. High-impact requests from the network need approval on this panel. Pending: %1$d.</string>

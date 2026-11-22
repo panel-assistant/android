@@ -1883,6 +1883,16 @@
       "state": "machine-cross-checked",
       "text": "留空则保持当前值"
     },
+    "configure.panel_assistant_update.body": {
+      "text": "请将集成更新到 1.1 或更高版本，以使用语音播报、面板所在区域、基于人员在场的自动休眠和光照传感器历史记录。",
+      "sourceHash": "3b6ef8245ec49833a76d910240a4995751c62ab3079dc543d8d0eff1fcbe7b75",
+      "state": "machine-cross-checked"
+    },
+    "configure.panel_assistant_update.title": {
+      "text": "在 Home Assistant 中更新 Panel Assistant",
+      "sourceHash": "9e5baf25006cbe9202151128c4fd93615a382223e4cf5bcecc5f235dac5e6f15",
+      "state": "machine-cross-checked"
+    },
     "configure.setup.explanation": {
       "sourceHash": "06f97d616bdc1eb895f8ae22cd297c486eda4a15e5915f73eb92c9d73a71187b",
       "state": "machine-cross-checked",
@@ -9286,6 +9296,11 @@
     "profiles.management.offline": {
       "text": "Home Assistant 离线时，面板仍会保留当前启用的配置文件和恢复副本。",
       "sourceHash": "d287baa4b7dbf6a9cb3c516d5439f34354bf64a19a48151cf6f4b3c81a708dab",
+      "state": "machine-cross-checked"
+    },
+    "profiles.management.update_integration": {
+      "text": "请更新 Home Assistant 中的 Panel Assistant 集成以管理配置文件。",
+      "sourceHash": "7a780b773b67845e9816ed50ca7cbc04c498613cba6fa67480f2a3ba85b005e2",
       "state": "machine-cross-checked"
     },
     "profiles.maturity.draft": {

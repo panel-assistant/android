@@ -1553,6 +1553,16 @@
    "sourceHash": "a1fd67a2fad62ffba6c9be55ccfc50d793385a19d23e769f5bb4714175837338",
    "state": "machine-cross-checked"
   },
+    "configure.panel_assistant_update.body": {
+      "text": "Werk de integratie bij naar versie 1.1 of hoger om gesproken aankondigingen, de ruimte van het paneel, automatisch slapen op basis van aanwezigheid en de geschiedenis van de lichtsensor te gebruiken.",
+      "sourceHash": "3b6ef8245ec49833a76d910240a4995751c62ab3079dc543d8d0eff1fcbe7b75",
+      "state": "machine-cross-checked"
+    },
+    "configure.panel_assistant_update.title": {
+      "text": "Werk Panel Assistant bij in Home Assistant",
+      "sourceHash": "9e5baf25006cbe9202151128c4fd93615a382223e4cf5bcecc5f235dac5e6f15",
+      "state": "machine-cross-checked"
+    },
   "configure.setup.explanation": {
    "text": "leidt je er stap voor stap doorheen. Op deze pagina staan alle instellingen tegelijk.",
    "sourceHash": "06f97d616bdc1eb895f8ae22cd297c486eda4a15e5915f73eb92c9d73a71187b",
@@ -8167,6 +8177,11 @@
     "text": "Het actieve profiel en de herstelkopie blijven op het paneel beschikbaar wanneer Home Assistant offline is.",
     "sourceHash": "d287baa4b7dbf6a9cb3c516d5439f34354bf64a19a48151cf6f4b3c81a708dab",
     "state": "machine-cross-checked"
+  },
+  "profiles.management.update_integration": {
+   "text": "Werk de Panel Assistant-integratie in Home Assistant bij om profielen te beheren.",
+   "sourceHash": "7a780b773b67845e9816ed50ca7cbc04c498613cba6fa67480f2a3ba85b005e2",
+   "state": "machine-cross-checked"
   },
   "profiles.maturity.draft": {
    "text": "concept",

@@ -110,7 +110,7 @@ internal class PanelCommandDispatcher(
     private val helperSend: (String) -> String? = HelperClient::send,
     private val onAutoSleepConfigChanged: (Boolean) -> Unit = {},
     // The Bluetooth proxy follows its persisted switch; told after each committed change.
-    private val onBluetoothProxyChanged: () -> Unit = {},
+    private val onBluetoothProxyChanged: (offerPermissions: Boolean) -> Unit = {},
     // The named operations the HTTP routes register (protocol section 20.3), served by [manage].
     manageTable: ManageTable = ManageTable(),
     manageFamilies: Map<String, ManageFamily> = ManageFamilies.DEFAULT,
@@ -497,7 +497,8 @@ internal class PanelCommandDispatcher(
 
     override fun handleBluetoothProxy(on: Boolean) {
         check(config.commitBluetoothProxy(on)) { "bluetooth proxy intent could not be persisted" }
-        onBluetoothProxyChanged()
+        // Restores and queued settings use the same handler without a live command origin.
+        onBluetoothProxyChanged(on && currentOrigin.get()?.isPanelAssistant == true)
         core.reconcile("bluetooth_proxy")
     }
 
@@ -744,7 +745,7 @@ internal class PanelCommandDispatcher(
             if (on && live && !openForNetworkAdbOn(config)) {
                 requireControlApplied("network_adb", ControlApplyOutcome.FAILED) { "network adb lease release failed" }
             }
-            requireControlApplied("network_adb", adb.set(on)) { "network adb transition failed" }
+            requireControlApplied("network_adb", adb.set(on, recordOwnerOff = !on)) { "network adb transition failed" }
             // An ON that took effect retires a Keep ADB off still queued from before it, as Keep ADB off retires a
             // queued ON: a replay of the older choice must never undo this one.
             if (on) onExternalSettingApplied("adb_keep_off")
