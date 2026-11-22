@@ -2,6 +2,7 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.device.WebViewSpec
 import io.panelassistant.android.security.SensitiveOperation
+import io.panelassistant.android.util.InstalledApkReadback
 import io.panelassistant.android.util.*
 import io.ktor.client.request.*
 import io.ktor.client.statement.bodyAsText
@@ -214,7 +215,7 @@ class WebViewRoutesTest {
             destination.writeBytes(byteArrayOf(1, 2, 3, 4))
             return null
         }
-        override fun installedMatches(spec: WebViewSpec) = false
+        override fun installedReadback(spec: WebViewSpec) = InstalledApkReadback.DIFFERENT
         override suspend fun install(file: File, beforeSubmit: () -> InstallOutcome.Failure?): InstallOutcome {
             beforeSubmit()?.let { return it }
             installs++

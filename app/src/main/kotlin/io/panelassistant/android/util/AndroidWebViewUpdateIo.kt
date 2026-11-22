@@ -79,14 +79,22 @@ internal class AndroidWebViewUpdateIo(private val context: Context, private val 
     override fun download(spec: io.panelassistant.android.device.WebViewSpec, destination: File): String? =
         fetch(spec, destination, directory.usableSpace)
 
-    override fun installedMatches(spec: io.panelassistant.android.device.WebViewSpec): Boolean = runCatching {
-        val installed = packageInfo(AppInstaller.WEBVIEW_PKG) ?: return@runCatching false
-        if (versionCode(installed) != spec.versionCode || installed.versionName != spec.version || signers(installed) != setOf(spec.certSha256)) {
-            return@runCatching false
+    override fun installedReadback(spec: io.panelassistant.android.device.WebViewSpec): InstalledApkReadback = runCatching {
+        val installed = packageInfo(AppInstaller.WEBVIEW_PKG) ?: return@runCatching InstalledApkReadback.UNAVAILABLE
+        val code = versionCode(installed)
+        val version = installed.versionName
+        if ((code > 0 && code != spec.versionCode) || (version != null && version != spec.version)) {
+            return@runCatching InstalledApkReadback.DIFFERENT
         }
-        val source = installed.applicationInfo?.sourceDir?.let(::File) ?: return@runCatching false
-        source.length() == spec.size && AppInstaller.sha256(source) == spec.apkSha256
-    }.getOrDefault(false)
+        val signers = signers(installed)
+        if (signers.isNotEmpty() && signers != setOf(spec.certSha256)) return@runCatching InstalledApkReadback.DIFFERENT
+        if (code <= 0 || version == null || signers.isEmpty()) return@runCatching InstalledApkReadback.UNAVAILABLE
+        val source = installed.applicationInfo?.sourceDir?.let(::File) ?: return@runCatching InstalledApkReadback.UNAVAILABLE
+        source.inputStream().use { input ->
+            if (input.channel.size() == spec.size && AppInstaller.sha256(input) == spec.apkSha256) InstalledApkReadback.EXACT
+            else InstalledApkReadback.DIFFERENT
+        }
+    }.getOrDefault(InstalledApkReadback.UNAVAILABLE)
 
     override suspend fun install(file: File, beforeSubmit: () -> InstallOutcome.Failure?): InstallOutcome =
         AppInstaller.installStrictUpgrade(context, file, beforeSubmit)

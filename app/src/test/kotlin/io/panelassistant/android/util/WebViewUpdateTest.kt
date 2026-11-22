@@ -38,7 +38,7 @@ class WebViewUpdateTest {
         @Volatile var durable: JSONObject? = null
         var downloads = 0
         var submissions = 0
-        var installed = false
+        var installed: Boolean? = false
         var reply: InstallOutcome = InstallOutcome.Succeeded
         var beforeDownload: () -> Unit = {}
         var beforeInstall: () -> Unit = {}
@@ -58,7 +58,11 @@ class WebViewUpdateTest {
             destination.writeBytes(bytes)
             return null
         }
-        override fun installedMatches(spec: WebViewSpec) = installed
+        override fun installedReadback(spec: WebViewSpec) = when (installed) {
+            true -> InstalledApkReadback.EXACT
+            false -> InstalledApkReadback.DIFFERENT
+            null -> InstalledApkReadback.UNAVAILABLE
+        }
         override suspend fun install(file: File, beforeSubmit: () -> InstallOutcome.Failure?): InstallOutcome {
             beforeInstall()
             beforeSubmit()?.let { return it }
@@ -268,10 +272,171 @@ class WebViewUpdateTest {
         assertEquals("installed", fixture.durable?.getString("state"))
     }
 
+    @Test fun legacyErrWithEqualVersionsWaitsForExactApkReadback() = runBlocking {
+        val fixture = Fixture()
+        val uploads = mutableListOf<ByteArray>()
+        val owner = fixture.legacyHelperOwner(this, uploads, exactReadback = false)
+        val sha = fixture.spec.apkSha256
+        assertEquals(202, owner.install("first-request", sha).status)
+        finishWork()
+
+        fixture.observed = fixture.observed.copy(processId = "next-process", engineVersion = fixture.spec.version,
+            boundVersionCode = fixture.spec.versionCode)
+        val restarted = fixture.legacyHelperOwner(this, uploads, exactReadback = false)
+        val different = restarted.observe()
+        assertEquals("Matching versions of different bytes must leave Repair actionable", true, different.getBoolean("eligible"))
+        assertTrue(different.isNull("reason"))
+        assertEquals("first-request", different.getJSONObject("transaction").getString("request_id"))
+        assertEquals("submitted_unknown", different.getJSONObject("transaction").getString("state"))
+
+        fixture.installed = null
+        val unavailable = restarted.observe()
+        assertFalse(unavailable.getBoolean("eligible"))
+        assertEquals("readback_unavailable", unavailable.getString("reason"))
+        assertEquals("submitted_unknown", unavailable.getJSONObject("transaction").getString("state"))
+        assertFalse(restarted.install("blocked-retry", sha).body.getBoolean("accepted"))
+        finishWork()
+        assertEquals(1, uploads.size)
+
+        fixture.installed = false
+        assertEquals(202, restarted.install("explicit-retry", sha).status)
+        finishWork()
+        assertEquals(2, uploads.size)
+        uploads.forEach { assertArrayEquals(fixture.bytes, it) }
+        val current = restarted.observe()
+        assertEquals("current", current.getString("reason"))
+        assertEquals("installed", current.getJSONObject("transaction").getString("state"))
+    }
+
+    @Test fun legacyErrWithOldRendererDoesNotRetryWithoutReadback() = runBlocking {
+        val fixture = Fixture()
+        val uploads = mutableListOf<ByteArray>()
+        var rebinds = 0
+        val owner = fixture.legacyHelperOwner(this, uploads, exactReadback = null) { rebinds++; true }
+        val sha = fixture.spec.apkSha256
+        assertEquals(202, owner.install("first-request", sha).status)
+        finishWork()
+
+        val refused = owner.install("fresh-retry", sha)
+        finishWork()
+        assertEquals("Uncertain installed bytes must prevent a second upload", 1, uploads.size)
+        assertEquals(200, refused.status)
+        assertFalse(refused.body.getBoolean("accepted"))
+        assertEquals("readback_unavailable", refused.body.getString("reason"))
+        assertEquals("submitted_unknown", refused.body.getJSONObject("transaction").getString("state"))
+        assertEquals("first-request", fixture.durable?.getString("request_id"))
+        assertEquals(0, rebinds)
+
+        fixture.installed = true
+        val pendingRebind = owner.observe()
+        assertTrue(pendingRebind.isNull("reason"))
+        assertEquals("installing", pendingRebind.getJSONObject("transaction").getString("state"))
+        assertEquals(1, rebinds)
+        fixture.observed = fixture.observed.copy(processId = "next-process", engineVersion = fixture.spec.version,
+            boundVersionCode = fixture.spec.versionCode)
+        val rebound = owner.observe()
+        assertEquals("current", rebound.getString("reason"))
+        assertEquals("installed", rebound.getJSONObject("transaction").getString("state"))
+        assertEquals(1, uploads.size)
+    }
+
+    @Test fun samePinRetryKeepsOriginalReceiptIfReadbackDisappearsBeforePackageSubmission() = runBlocking {
+        val fixture = Fixture()
+        val uploads = mutableListOf<ByteArray>()
+        val owner = fixture.legacyHelperOwner(this, uploads, exactReadback = false)
+        val sha = fixture.spec.apkSha256
+        assertEquals(202, owner.install("first-request", sha).status)
+        finishWork()
+        val previous = fixture.durable.toString()
+
+        fixture.beforeInstall = { fixture.installed = null }
+        assertEquals(202, owner.install("fresh-retry", sha).status)
+        finishWork()
+        assertEquals(1, uploads.size)
+        assertEquals(previous, fixture.durable.toString())
+        assertEquals("readback_unavailable", owner.observe().getString("reason"))
+    }
+
+    @Test fun samePinRetryKeepsTypedNoSpaceDiagnosisWithoutSettlingReadback() = runBlocking {
+        val fixture = Fixture()
+        val uploads = mutableListOf<ByteArray>()
+        val owner = fixture.legacyHelperOwner(this, uploads, exactReadback = false, retryReply = "FAIL NO_SPACE")
+        val sha = fixture.spec.apkSha256
+        assertEquals(202, owner.install("first-request", sha).status)
+        finishWork()
+        fixture.observed = fixture.observed.copy(engineVersion = fixture.spec.version, boundVersionCode = fixture.spec.versionCode)
+
+        assertEquals(202, owner.install("no-space-retry", sha).status)
+        finishWork()
+        val status = owner.observe()
+        val transaction = status.getJSONObject("transaction")
+        assertTrue(status.isNull("reason"))
+        assertEquals("no-space-retry", transaction.getString("request_id"))
+        assertEquals("deferred", transaction.getString("state"))
+        assertEquals("install_unavailable", transaction.getString("reason"))
+        assertEquals("no_space", transaction.getString("cause"))
+        assertEquals(2, uploads.size)
+        assertEquals(200, owner.install("no-space-retry", sha).status)
+        assertEquals(2, uploads.size)
+
+        val reopened = fixture.legacyHelperOwner(this, uploads, exactReadback = false, retryReply = "FAIL NO_SPACE")
+        assertTrue(reopened.observe().isNull("reason"))
+        fixture.observed = fixture.observed.copy(route = "none")
+        val noRoute = reopened.observe()
+        assertEquals("no_install_route", noRoute.getString("reason"))
+        assertEquals("submitted_unknown", noRoute.getJSONObject("transaction").getString("state"))
+        assertEquals("no_space", noRoute.getJSONObject("transaction").getString("cause"))
+        assertFalse(reopened.install("no-route-retry", sha).body.getBoolean("accepted"))
+        fixture.observed = fixture.observed.copy(route = "helper")
+        fixture.installed = null
+        val unavailable = reopened.observe()
+        assertEquals("readback_unavailable", unavailable.getString("reason"))
+        assertEquals("no_space", unavailable.getJSONObject("transaction").getString("cause"))
+        assertFalse(reopened.install("still-blocked", sha).body.getBoolean("accepted"))
+        assertEquals(2, uploads.size)
+        fixture.installed = true
+        val verified = reopened.observe()
+        assertEquals("current", verified.getString("reason"))
+        assertEquals("installed", verified.getJSONObject("transaction").getString("state"))
+        assertFalse(verified.getJSONObject("transaction").has("cause"))
+    }
+
+    @Test fun unresolvedReadbackDoesNotHideNewerVersionsOrClaimAnUnrelatedPin() = runBlocking {
+        val fixture = Fixture()
+        val uploads = mutableListOf<ByteArray>()
+        val owner = fixture.legacyHelperOwner(this, uploads, exactReadback = null)
+        val sha = fixture.spec.apkSha256
+        assertEquals(202, owner.install("first-request", sha).status)
+        finishWork()
+        val equal = fixture.observed.copy(engineVersion = fixture.spec.version, boundVersionCode = fixture.spec.versionCode)
+        for (newer in listOf(
+            equal.copy(versionCode = fixture.spec.versionCode + 1),
+            equal.copy(engineVersion = "139.0.0.0"),
+        )) {
+            fixture.observed = newer
+            val current = owner.observe()
+            assertEquals("current", current.getString("reason"))
+            assertEquals("submitted_unknown", current.getJSONObject("transaction").getString("state"))
+            assertFalse(owner.install("newer-provider", sha).body.getBoolean("accepted"))
+        }
+
+        fixture.observed = equal
+        fixture.spec = fixture.spec.copy(apkSha256 = "f".repeat(64))
+        val unrelated = owner.observe()
+        assertEquals("current", unrelated.getString("reason"))
+        assertEquals(sha, unrelated.getJSONObject("transaction").getString("artifact_sha256"))
+        fixture.durable = null
+        val noReceipt = owner.observe()
+        assertEquals("current", noReceipt.getString("reason"))
+        assertTrue(noReceipt.isNull("transaction"))
+        assertEquals(1, uploads.size)
+    }
+
     private fun Fixture.legacyHelperOwner(
         scope: CoroutineScope,
         uploads: MutableList<ByteArray>,
-        exactReadback: Boolean,
+        exactReadback: Boolean?,
+        retryReply: String = "OK",
         rebind: () -> Boolean = { false },
     ): WebViewUpdate {
         observed = observed.copy(route = "helper", boundPackage = observed.providerPackage, boundVersionCode = observed.versionCode)
@@ -283,7 +448,8 @@ class WebViewUpdateTest {
                 val size = source.length()
                 val output = ByteArrayOutputStream()
                 val reply = when (cmd) {
-                    "INSTALLSTREAMUPGRADE2 $size" -> "ERR\n"
+                    "INSTALLSTREAMUPGRADE2 $size" ->
+                        if (uploads.isEmpty() || retryReply == "OK") "ERR\n" else "READY\n$retryReply\n"
                     "INSTALLSTREAMUPGRADE $size" -> if (uploads.isEmpty()) "READY\nERR\n" else "READY\nOK\n"
                     else -> throw AssertionError("Unexpected helper command: $cmd")
                 }
@@ -292,7 +458,7 @@ class WebViewUpdateTest {
                     shutdownOutput = {
                         uploads += output.toByteArray().copyOfRange(cmd.length + 1, output.size())
                         observed = observed.copy(versionName = spec.version, versionCode = spec.versionCode)
-                        installed = exactReadback || uploads.size > 1
+                        installed = if (uploads.size > 1) retryReply == "OK" else exactReadback
                     },
                 )
                 if (result == DaemonStreamResult.Unsupported) assertArrayEquals((cmd + "\n").toByteArray(), output.toByteArray())
@@ -303,8 +469,10 @@ class WebViewUpdateTest {
                 throw AssertionError("Legacy WebView must stay on the upgrade-only stream: $cmd")
         }
         val adapter = object : WebViewUpdateIo by this {
-            override suspend fun install(file: File, beforeSubmit: () -> InstallOutcome.Failure?) =
-                HelperInstallTransaction(helper).install(file, directory, strictUpgrade = true, beforeSubmit = beforeSubmit)
+            override suspend fun install(file: File, beforeSubmit: () -> InstallOutcome.Failure?): InstallOutcome {
+                beforeInstall()
+                return HelperInstallTransaction(helper).install(file, directory, strictUpgrade = true, beforeSubmit = beforeSubmit)
+            }
         }
         return WebViewUpdate(scope, { "pin" to spec }, adapter, rebind)
     }

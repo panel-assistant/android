@@ -45,7 +45,10 @@ class WebViewOrphanReceiptTest {
             override fun download(spec: WebViewSpec, destination: File): String? {
                 downloads++; beforeDownload(); destination.writeBytes(bytes); return null
             }
-            override fun installedMatches(spec: WebViewSpec): Boolean { readbacks++; return installed }
+            override fun installedReadback(spec: WebViewSpec): InstalledApkReadback {
+                readbacks++
+                return if (installed) InstalledApkReadback.EXACT else InstalledApkReadback.DIFFERENT
+            }
             override suspend fun install(file: File, beforeSubmit: () -> InstallOutcome.Failure?): InstallOutcome {
                 beforeInstall()
                 beforeSubmit()?.let { return it }

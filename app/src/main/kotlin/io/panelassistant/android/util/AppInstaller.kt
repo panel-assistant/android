@@ -16,6 +16,7 @@ import io.panelassistant.android.persistence.AppState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -638,15 +639,15 @@ object AppInstaller {
         return if (signerSha256s.any { it.equals(pin.certSha256, true) }) null else "signer mismatch"
     }
 
-    internal fun sha256(file: File): String {
+    internal fun sha256(file: File): String = file.inputStream().use(::sha256)
+
+    internal fun sha256(input: InputStream): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (true) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                digest.update(buffer, 0, read)
-            }
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            digest.update(buffer, 0, read)
         }
         return digest.digest().joinToString("") { byte -> "%02x".format(byte) }
     }
