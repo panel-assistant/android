@@ -104,7 +104,7 @@ internal class WebViewUpdate(
             return@synchronized answer(400, false, "invalid_request")
         }
         maybeRebind(observation)
-        receipt?.takeIf { it.optString("request_id") == requestId }?.let {
+        receipt?.takeIf { it.optString("request_id") == requestId || requestId in priorRequestIds(it) }?.let {
             return@synchronized if (it.optString("artifact_sha256") == artifactSha256) answer(200, true)
             else answer(409, false, "request_conflict")
         }
@@ -121,7 +121,7 @@ internal class WebViewUpdate(
         }
         val ticket = InstallProgress.start("WebView") ?: return@synchronized answer(409, false, "busy")
         try {
-            if (unresolved == null) save(transaction(requestId, spec, observation.processId, "downloading"))
+            save(transaction(requestId, spec, observation.processId, "downloading").carryRetry(unresolved, true))
         } catch (_: Exception) {
             InstallProgress.finish(ticket, "WebView receipt could not be saved")
             return@synchronized answer(503, false, "receipt_unavailable")
@@ -134,7 +134,9 @@ internal class WebViewUpdate(
                 if (active === ticket) {
                     val pending = receipt
                     if (pending?.optString("request_id") == requestId && pending.optString("state") in setOf("downloading", "verified")) {
-                        runCatching { save(transaction(requestId, spec, observation.processId, "deferred", "interrupted")) }
+                        runCatching {
+                            save(JSONObject(pending.toString()).put("state", "deferred").put("reason", "interrupted"))
+                        }
                     }
                     active = null
                 }
@@ -194,12 +196,14 @@ internal class WebViewUpdate(
             if (next == "installed") {
                 reconciled.remove("cause")
                 reconciled.remove(AWAITING_READBACK)
+                if (previous.has(READBACK_PROCESS_ID)) reconciled.put("process_id", previous.getString(READBACK_PROCESS_ID))
+                reconciled.remove(READBACK_PROCESS_ID)
             }
             save(reconciled)
         }
         if (receipt === previous) return pendingReadback
         if (next == "installed" && candidateSpec != null) stage(candidateSpec).delete()
-        return null
+        return pendingReadback.takeUnless { next == "installed" }
     }
 
     private suspend fun runInstall(
@@ -211,6 +215,7 @@ internal class WebViewUpdate(
         var reason: String? = "interrupted"
         var cause: String? = null
         var supplied: String? = null
+        var admissionRefusal: String? = null
         try {
             io.directory.mkdirs()
             partial.delete()
@@ -236,19 +241,20 @@ internal class WebViewUpdate(
                 }
                 if (!partial.renameTo(completed)) { reason = "staging_failed"; return }
             }
-            if (unresolved == null) synchronized(lock) {
-                save(transaction(requestId, spec, io.observe().processId, "verified", supplied = supplied))
+            synchronized(lock) {
+                save(transaction(requestId, spec, io.observe().processId, "verified", supplied = supplied).carryRetry(unresolved, true))
             }
             val outcome = io.install(completed) {
                 synchronized(lock) {
                     val latest = io.observe()
                     val refusal = if (candidate()?.second != spec) "candidate_changed"
                     else refusal(latest, spec, pendingReadback = unresolved?.let { io.installedReadback(spec) })
-                    if (refusal != null) InstallOutcome.Retryable(refusal)
-                    else if (!validStage(completed, spec)) InstallOutcome.Retryable("artifact_mismatch")
+                    val blocked = refusal ?: "artifact_mismatch".takeUnless { validStage(completed, spec) }
+                    admissionRefusal = blocked
+                    if (blocked != null) InstallOutcome.Retryable(blocked)
                     else try {
                         // Durable before any submission: process/socket loss can never authorize replay.
-                        save(transaction(requestId, spec, latest.processId, "submitted_unknown", supplied = supplied))
+                        save(transaction(requestId, spec, latest.processId, "submitted_unknown", supplied = supplied).carryRetry(unresolved, false))
                         null
                     } catch (_: Exception) {
                         InstallOutcome.Retryable("receipt_unavailable")
@@ -267,7 +273,12 @@ internal class WebViewUpdate(
                 }
                 is InstallOutcome.Retryable -> {
                     result = if (outcome.mayHaveCommitted) "submitted_unknown" else "deferred"
-                    reason = if (outcome.mayHaveCommitted) "reply_lost" else "install_unavailable"
+                    reason = when {
+                        outcome.mayHaveCommitted -> "reply_lost"
+                        admissionRefusal == "readback_unavailable" -> "readback_unavailable"
+                        unresolved != null && admissionRefusal == "artifact_mismatch" -> "artifact_mismatch"
+                        else -> "install_unavailable"
+                    }
                     cause = outcome.presentation?.params?.get("install_reason")
                 }
             }
@@ -283,11 +294,8 @@ internal class WebViewUpdate(
             synchronized(lock) {
                 runCatching {
                     val next = transaction(requestId, spec, io.observe().processId, result, reason, cause, supplied)
-                    if (unresolved != null && (result == "deferred" || reason == "artifact_mismatch")) {
-                        // Keep verification pending through a failed retry, with its latest actionable diagnosis.
-                        if (reason == "install_unavailable" && cause != null) save(next.put(AWAITING_READBACK, true))
-                        else if (receipt !== unresolved) save(unresolved)
-                    } else save(next)
+                    // A failed retry still consumes its ID and cannot settle a possible earlier commit.
+                    save(next.carryRetry(unresolved, result == "deferred" || reason == "artifact_mismatch"))
                 }
                 active = null
             }
@@ -353,6 +361,20 @@ internal class WebViewUpdate(
     private fun needsReadback(value: JSONObject) =
         value.optString("state") == "submitted_unknown" || value.optBoolean(AWAITING_READBACK)
 
+    private fun priorRequestIds(value: JSONObject): List<String> =
+        value.optJSONArray(PRIOR_REQUEST_IDS)?.let { ids -> List(ids.length()) { ids.optString(it) } }.orEmpty()
+
+    private fun JSONObject.carryRetry(previous: JSONObject?, awaitingReadback: Boolean): JSONObject {
+        if (previous == null) return this
+        val prior = priorRequestIds(previous) + previous.getString("request_id")
+        put(PRIOR_REQUEST_IDS, JSONArray(prior.take(1) + prior.drop(1).takeLast(PRIOR_REQUEST_LIMIT - 1)))
+        if (awaitingReadback) {
+            put(AWAITING_READBACK, true)
+            put(READBACK_PROCESS_ID, previous.optString(READBACK_PROCESS_ID, previous.optString("process_id")))
+        }
+        return this
+    }
+
     private fun holdsArtifact(sha256: String) = receipt?.let {
         it.optString("artifact_sha256") == sha256 && isPackageManagerRejection(it)
     } == true
@@ -407,15 +429,19 @@ internal class WebViewUpdate(
         val transaction = receipt?.let { JSONObject(it.toString()) }
         val progress = InstallProgress.presentationSnapshot()
         // Disk stays uncertain before submission. Only the live shared owner can say it is still working.
-        if (transaction != null && needsReadback(transaction) && progress.running && progress.component == "WebView") {
+        if (transaction?.optString("state") == "submitted_unknown" && progress.running && progress.component == "WebView") {
             transaction.put("state", "installing")
-        } else if (transaction != null && pendingReadback != null && transaction.optBoolean(AWAITING_READBACK) &&
-            reason != null && reason != "readback_unavailable" && reason != "current"
+        } else if (transaction != null && transaction.optString("state") in setOf("deferred", "rejected") &&
+            pendingReadback != null && transaction.optBoolean(AWAITING_READBACK) && reason != "current"
         ) {
-            // A live refusal can block the next upload without settling the outstanding pin.
-            transaction.put("state", "submitted_unknown")
+            val blocked = reason != null && reason != "readback_unavailable"
+            val unpublished = transaction.optString("reason") == "download_failed" && transaction.optString("cause") == "not_found"
+            // A live refusal or a missing download cannot settle earlier PackageManager uncertainty.
+            if (blocked || unpublished) transaction.put("state", "submitted_unknown")
         }
         transaction?.remove(AWAITING_READBACK)
+        transaction?.remove(READBACK_PROCESS_ID)
+        transaction?.remove(PRIOR_REQUEST_IDS)
         // Package readback finishes before a deferred process boundary can bind the new engine.
         if (transaction != null && spec != null && awaitsRebind(observed, spec)) {
             transaction.put("state", "installing")
@@ -450,6 +476,10 @@ internal class WebViewUpdate(
         private val REQUEST_ID = Regex("^[A-Za-z0-9_-]{1,80}$")
         private val SHA256 = Regex("^[0-9a-f]{64}$")
         private const val AWAITING_READBACK = "awaiting_readback"
+        private const val READBACK_PROCESS_ID = "readback_process_id"
+        private const val PRIOR_REQUEST_IDS = "prior_request_ids"
+        // Keep the original and recent IDs within the 4 KiB atomic receipt limit (80-byte request IDs).
+        private const val PRIOR_REQUEST_LIMIT = 32
         private const val PACKAGE_MANAGER_REJECTED = "package_manager_rejected"
         private const val LOW_STORAGE_RESERVE_MAX = 500L * 1024 * 1024
         private val STATES = setOf("downloading", "verified", "submitted_unknown", "installed", "deferred", "rejected")

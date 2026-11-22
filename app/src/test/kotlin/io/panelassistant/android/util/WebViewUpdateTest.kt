@@ -37,6 +37,7 @@ class WebViewUpdateTest {
         var identity = WebViewApk("com.android.webview", spec.version, spec.versionCode, setOf(signer), 26, spec.abis)
         @Volatile var durable: JSONObject? = null
         var downloads = 0
+        var downloadCause: String? = null
         var submissions = 0
         var installed: Boolean? = false
         var reply: InstallOutcome = InstallOutcome.Succeeded
@@ -55,6 +56,7 @@ class WebViewUpdateTest {
         override fun download(spec: WebViewSpec, destination: File): String? {
             downloads++
             beforeDownload()
+            downloadCause?.let { return it }
             destination.writeBytes(bytes)
             return null
         }
@@ -340,21 +342,209 @@ class WebViewUpdateTest {
         assertEquals(1, uploads.size)
     }
 
-    @Test fun samePinRetryKeepsOriginalReceiptIfReadbackDisappearsBeforePackageSubmission() = runBlocking {
+    @Test fun acceptedSamePinRetryWithFailedDownloadCannotReplayAfterRestart() = runBlocking {
         val fixture = Fixture()
         val uploads = mutableListOf<ByteArray>()
         val owner = fixture.legacyHelperOwner(this, uploads, exactReadback = false)
         val sha = fixture.spec.apkSha256
         assertEquals(202, owner.install("first-request", sha).status)
         finishWork()
-        val previous = fixture.durable.toString()
 
+        fixture.downloadCause = "not_found"
+        val accepted = owner.install("accepted-retry", sha)
+        assertEquals(202, accepted.status)
+        finishWork()
+        assertEquals(2, fixture.downloads)
+        assertEquals(1, uploads.size)
+
+        fixture.downloadCause = null
+        fixture.observed = fixture.observed.copy(processId = "next-process", engineVersion = fixture.spec.version)
+        val restarted = fixture.legacyHelperOwner(this, uploads, exactReadback = false)
+        val afterFailure = restarted.observe()
+        val replay = restarted.install("accepted-retry", sha)
+        finishWork()
+        assertEquals("The accepted ID must not download again", 2, fixture.downloads)
+        assertEquals("The accepted ID must not submit again", 1, uploads.size)
+        assertEquals(200, replay.status)
+        assertTrue(replay.body.getBoolean("accepted"))
+        val failed = afterFailure.getJSONObject("transaction")
+        assertEquals("accepted-retry", failed.getString("request_id"))
+        assertEquals("submitted_unknown", failed.getString("state"))
+        assertEquals("download_failed", failed.getString("reason"))
+        assertEquals("not_found", failed.getString("cause"))
+
+        fixture.installed = null
+        val blocked = restarted.install("fresh-retry", sha)
+        assertFalse(blocked.body.getBoolean("accepted"))
+        assertEquals("readback_unavailable", blocked.body.getString("reason"))
+        assertEquals(2, fixture.downloads)
+
+        fixture.installed = false
+        fixture.downloadCause = "timed_out"
+        val fresh = restarted.install("fresh-retry", sha)
+        assertEquals(202, fresh.status)
+        finishWork()
+        assertEquals(3, fixture.downloads)
+        assertEquals(1, uploads.size)
+
+        fixture.downloadCause = null
+        val laterReplay = restarted.install("accepted-retry", sha)
+        assertEquals(200, laterReplay.status)
+        assertEquals("fresh-retry", laterReplay.body.getJSONObject("transaction").getString("request_id"))
+        finishWork()
+        assertEquals(3, fixture.downloads)
+        assertEquals(1, uploads.size)
+        assertEquals(202, restarted.install("last-retry", sha).status)
+        finishWork()
+        assertEquals(4, fixture.downloads)
+        assertEquals(2, uploads.size)
+        uploads.forEach { assertArrayEquals(fixture.bytes, it) }
+        val recovered = restarted.observe()
+        assertEquals("current", recovered.getString("reason"))
+        assertEquals("installed", recovered.getJSONObject("transaction").getString("state"))
+    }
+
+    @Test fun acceptedSamePinRetryWithInvalidStageCannotReplay() = runBlocking {
+        val fixture = Fixture()
+        val uploads = mutableListOf<ByteArray>()
+        val owner = fixture.legacyHelperOwner(this, uploads, exactReadback = false)
+        val sha = fixture.spec.apkSha256
+        assertEquals(202, owner.install("first-request", sha).status)
+        finishWork()
+
+        val correctBytes = fixture.bytes
+        fixture.bytes = byteArrayOf(5, 6, 7, 8)
+        assertEquals(202, owner.install("accepted-retry", sha).status)
+        finishWork()
+        fixture.bytes = correctBytes
+        val retry = owner.install("accepted-retry", sha)
+        finishWork()
+        assertEquals("A malformed stage must not authorize replay of an accepted ID", 2, fixture.downloads)
+        assertEquals(1, uploads.size)
+        assertEquals(200, retry.status)
+        val result = retry.body.getJSONObject("transaction")
+        assertEquals("accepted-retry", result.getString("request_id"))
+        assertEquals("artifact_mismatch", result.getString("reason"))
+        fixture.installed = null
+        assertFalse(owner.install("different-id", sha).body.getBoolean("accepted"))
+
+        fixture.installed = false
+        fixture.beforeInstall = { File(fixture.directory, "$sha.apk").writeBytes(byteArrayOf(5, 6, 7, 8)) }
+        assertEquals(202, owner.install("late-stage-retry", sha).status)
+        finishWork()
+        val lateFailure = owner.observe().getJSONObject("transaction")
+        assertEquals("late-stage-retry", lateFailure.getString("request_id"))
+        assertEquals("artifact_mismatch", lateFailure.getString("reason"))
+        assertEquals(1, uploads.size)
+    }
+
+    @Test fun interruptedSamePinRetryBeforeSubmissionCannotReplay() = runBlocking {
+        val fixture = Fixture()
+        val uploads = mutableListOf<ByteArray>()
+        val owner = fixture.legacyHelperOwner(this, uploads, exactReadback = false)
+        val sha = fixture.spec.apkSha256
+        assertEquals(202, owner.install("first-request", sha).status)
+        finishWork()
+        fixture.observed = fixture.observed.copy(engineVersion = fixture.spec.version)
+
+        val beforeSubmission = mutableListOf<JSONObject>()
+        fixture.beforeDownload = { beforeSubmission += fixture.readReceipt()!! }
+        fixture.beforeInstall = {
+            beforeSubmission += fixture.readReceipt()!!
+            fixture.installed = null
+        }
+        assertEquals(202, owner.install("interrupted-retry", sha).status)
+        finishWork()
+        assertEquals(listOf("downloading", "verified"), beforeSubmission.map { it.getString("state") })
+        assertEquals(1, uploads.size)
+
+        fixture.beforeDownload = {}
+        fixture.beforeInstall = {}
+        fixture.observed = fixture.observed.copy(processId = "next-process")
+        for (interrupted in beforeSubmission) {
+            fixture.durable = interrupted
+            fixture.installed = null
+            val restarted = fixture.legacyHelperOwner(this, uploads, exactReadback = false)
+            val status = restarted.observe()
+            assertEquals("readback_unavailable", status.getString("reason"))
+            val receipt = status.getJSONObject("transaction")
+            assertEquals("interrupted-retry", receipt.getString("request_id"))
+            assertEquals("deferred", receipt.getString("state"))
+            assertEquals("interrupted", receipt.getString("reason"))
+            assertFalse(restarted.install("new-retry", sha).body.getBoolean("accepted"))
+            fixture.installed = false
+            assertTrue(restarted.observe().getBoolean("eligible"))
+            val replay = restarted.install("interrupted-retry", sha)
+            assertEquals(200, replay.status)
+            assertTrue(replay.body.getBoolean("accepted"))
+            finishWork()
+        }
+        assertEquals(1, uploads.size)
+        assertEquals(2, fixture.downloads)
+    }
+
+    @Test fun samePinRetryHistoryKeepsOriginalAndRecentMaximumLengthIdsWithinReceiptLimit() = runBlocking {
+        val fixture = Fixture()
+        val uploads = mutableListOf<ByteArray>()
+        val owner = fixture.legacyHelperOwner(this, uploads, exactReadback = false)
+        val sha = fixture.spec.apkSha256
+        val ids = (0..35).map { "request-${it}".padEnd(80, 'x') }
+        assertEquals(202, owner.install(ids.first(), sha).status)
+        finishWork()
+        fixture.downloadCause = "not_found"
+        for (id in ids.drop(1)) {
+            assertEquals(202, owner.install(id, sha).status)
+            finishWork()
+        }
+        assertTrue(fixture.durable.toString().toByteArray().size <= 4096)
+        assertEquals(ids.size, fixture.downloads)
+
+        val reopened = fixture.legacyHelperOwner(this, uploads, exactReadback = false)
+        for (id in listOf(ids.first(), ids[5], ids.last())) {
+            assertEquals(200, reopened.install(id, sha).status)
+        }
+        finishWork()
+        assertEquals(ids.size, fixture.downloads)
+        assertEquals(202, reopened.install(ids[1], sha).status)
+        finishWork()
+        assertEquals(ids.size + 1, fixture.downloads)
+        assertEquals(1, uploads.size)
+    }
+
+    @Test fun samePinRetryRecordsBlockedAttemptIfReadbackDisappearsBeforePackageSubmission() = runBlocking {
+        val fixture = Fixture()
+        val uploads = mutableListOf<ByteArray>()
+        var rebinds = 0
+        val owner = fixture.legacyHelperOwner(this, uploads, exactReadback = false) { rebinds++; true }
+        val sha = fixture.spec.apkSha256
+        assertEquals(202, owner.install("first-request", sha).status)
+        finishWork()
+        fixture.observed = fixture.observed.copy(processId = "next-process")
         fixture.beforeInstall = { fixture.installed = null }
-        assertEquals(202, owner.install("fresh-retry", sha).status)
+        assertEquals(202, owner.install("accepted-retry", sha).status)
         finishWork()
         assertEquals(1, uploads.size)
-        assertEquals(previous, fixture.durable.toString())
-        assertEquals("readback_unavailable", owner.observe().getString("reason"))
+        val unavailable = owner.observe()
+        assertEquals("readback_unavailable", unavailable.getString("reason"))
+        val blocked = unavailable.getJSONObject("transaction")
+        assertEquals("accepted-retry", blocked.getString("request_id"))
+        assertEquals("deferred", blocked.getString("state"))
+        assertEquals("readback_unavailable", blocked.getString("reason"))
+
+        fixture.beforeInstall = {}
+        fixture.installed = false
+        assertEquals(200, owner.install("accepted-retry", sha).status)
+        assertEquals(200, owner.install("first-request", sha).status)
+        finishWork()
+        assertEquals(1, uploads.size)
+        assertEquals(2, fixture.downloads)
+
+        fixture.installed = true
+        val reconciled = owner.observe().getJSONObject("transaction")
+        assertEquals("accepted-retry", reconciled.getString("request_id"))
+        assertEquals("installed", reconciled.getString("state"))
+        assertEquals("process-1", reconciled.getString("process_id"))
+        assertEquals(0, rebinds)
     }
 
     @Test fun samePinRetryKeepsTypedNoSpaceDiagnosisWithoutSettlingReadback() = runBlocking {
