@@ -168,8 +168,9 @@
           "family": "relay",
           "force_update": false
         }],
-        "contract_digest": "e11ba6239edc5637d7a523bdf17a56cb2d2c9b87c9029a67d332a5ce3068521d",
+        "contract_digest": "1d136c6c67b172e29c096180a6db8d1428b60f0dca931031c8fbf9afdfa28ee8",
         "managed_profiles": {"version": 1},
+        "rest_api_fallback": 1,
         "id": 1,
         "type": "panel_assistant/hello",
         "did": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
@@ -231,7 +232,7 @@
       }
     }
   ],
-  "sourceRevision": "1b04915293b3bd84625c54582928788951e9494d",
+  "sourceRevision": "cd87981e62ae753fe37471d151855d13aeb8a945",
   "channelDescriptors": [
     {
       "entity_category": null,
