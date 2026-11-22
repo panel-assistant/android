@@ -84,6 +84,7 @@ internal data class PanelAssistantTransportDemand(
     val credential: HaAuthOwner,
     val identity: PanelAssistantHelloIdentity,
     val routeEpoch: Long = 0L,
+    val notificationAudioEnabled: Boolean = false,
 )
 
 /**
@@ -207,6 +208,7 @@ internal class PanelAssistantTransportOwner(
     private val logs: PanelAssistantLogs? = null,
     private val notifications: PanelNotificationSink? = null,
     private val notificationAudio: PanelNotificationAudioSink? = null,
+    private val notificationAudioAllowed: () -> Boolean = { true },
     private val retireNotificationAudio: (Any) -> Unit = {},
     /** Where the applied shared-settings revision is kept; null serves no `shared_settings.apply` and makes no offer. */
     private val sharedSettings: PanelAssistantSharedSettingsStore? = null,
@@ -432,7 +434,9 @@ internal class PanelAssistantTransportOwner(
                         val offer = reporter?.offer()
                         val described = offer?.descriptors.orEmpty()
                         val presenceOffer = requests?.helloOffer()
-                        val (outcome, helloId) = handshake(opened, demand.identity, capabilities, described, offer?.unsupported.orEmpty(), streamClientId, presenceOffer)
+                        val (outcome, helloId) = handshake(
+                            opened, demand, capabilities, described, offer?.unsupported.orEmpty(), streamClientId, presenceOffer,
+                        )
                         when (outcome) {
                             is PanelAssistantHelloOutcome.Accepted -> {
                                 if (generation.get() != run ||
@@ -619,7 +623,7 @@ internal class PanelAssistantTransportOwner(
 
     private suspend fun handshake(
         connection: PanelAssistantTransportConnection,
-        identity: PanelAssistantHelloIdentity,
+        demand: PanelAssistantTransportDemand,
         offered: List<String>,
         described: List<PanelAssistantChannelDescriptor>,
         unsupported: List<String>,
@@ -637,11 +641,12 @@ internal class PanelAssistantTransportOwner(
         val sharedSettingsOffer = sharedSettings?.let(PanelAssistantSharedSettings::offer)
         val bluetoothOffer = bluetooth?.hello()
         var helloOffered = offered
-        var notificationAudioOffered = notificationAudio != null &&
-            PanelAssistantTransportProtocol.CAPABILITY_NOTIFICATION_RICH in offered
+        // The setting may have changed while this generation was authenticating.
+        var notificationAudioOffered = demand.notificationAudioEnabled && notificationAudio != null &&
+            PanelAssistantTransportProtocol.CAPABILITY_NOTIFICATION_RICH in offered && notificationAudioAllowed()
         var helloId = HELLO_ID
         fun hello() = PanelAssistantTransportProtocol.hello(
-            helloId, identity, helloOffered, described, unsupported, currentAddresses, voiceStreamClientId, logOffer,
+            helloId, demand.identity, helloOffered, described, unsupported, currentAddresses, voiceStreamClientId, logOffer,
             sharedSettingsOffer, bluetoothOffer, presenceOffer, notificationAudioOffered,
         )
         connection.send(hello())

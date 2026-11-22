@@ -1,8 +1,12 @@
 package io.panelassistant.android.media
 
+import io.panelassistant.android.assist.AnnouncementLanePlayback
+import io.panelassistant.android.assist.AssistPipelineClient
+import io.panelassistant.android.assist.AssistPlaybackException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -167,6 +171,45 @@ class NotificationAudioPlaybackTest {
         assertEquals(listOf("old", "new"), playback.speaker.played.map { it.first })
         assertEquals(listOf("old"), playback.speaker.stopped)
         assertTrue(lane.close(1_000))
+    }
+
+    @Test fun suppressedAlertAfterInterruptingAssistSettlesTheReplyAndReleasesMedia() = runTest {
+        val playback = Playback(this)
+        playback.startBackground()
+        val assist = AnnouncementLanePlayback(playback.lane, pollMs = 1L)
+        val reply = async {
+            try {
+                assist.play("Assist reply")
+                null
+            } catch (error: AssistPlaybackException) {
+                error.code
+            }
+        }
+        runCurrent()
+        assertEquals(listOf("Assist reply" to NotificationAudioRoute.MEDIA), playback.speaker.played)
+        assertEquals(listOf("start", "pause"), playback.background)
+
+        val cleanup = CompletableDeferred<Unit>()
+        playback.speaker.cleanup = cleanup
+        assertNotNull(playback.lane.submitNotification(playback.owner, "new alert", critical = false) { true })
+        runCurrent()
+        assertEquals("replacement has already interrupted Assist", listOf("Assist reply"), playback.speaker.stopped)
+        assertFalse("playback still owns its cleanup", reply.isCompleted)
+        playback.uninterrupted = false
+        cleanup.complete(Unit)
+        runCurrent()
+        advanceTimeBy(2L)
+        val result = try {
+            assertTrue("the interrupted Assist reply must finish watching", reply.isCompleted)
+            assertEquals(listOf("start", "pause", "start"), playback.background)
+            reply.await()
+        } finally {
+            reply.cancel()
+            assertTrue(playback.lane.close(1_000))
+        }
+
+        assertEquals(AssistPipelineClient.CODE_PLAYBACK_FAILED, result)
+        assertEquals(listOf("Assist reply" to NotificationAudioRoute.MEDIA), playback.speaker.played)
     }
 
     @Test fun aNotificationSuppressedDuringPriorCleanupLeavesTheQueuedAnnouncementIntact() = runTest {

@@ -80,6 +80,14 @@ internal fun storeStatedPush(config: Config, op: String, args: org.json.JSONObje
         io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.mergePush(config, op, args, session, admit)
     }
 
+internal fun Config.panelAssistantTransportDemand(identity: PanelAssistantHelloIdentity): PanelAssistantTransportDemand? {
+    val auth = haAuthSnapshot()
+    return panelAssistantTransportDemand(auth.stableOwner(), auth.accessToken.isNotBlank(), identity)?.copy(
+        routeEpoch = haRouteEpoch(),
+        notificationAudioEnabled = notificationsEnabled,
+    )
+}
+
 internal class ServiceHaLinks(
     private val context: Context,
     private val scope: CoroutineScope,
@@ -213,6 +221,7 @@ internal class ServiceHaLinks(
                     submitNotificationAudio(owner, url, critical) { config.notificationsEnabled && admit() }
                 } else null
             },
+            notificationAudioAllowed = { config.notificationsEnabled },
             retireNotificationAudio = cancelNotificationAudio,
             sharedSettings = io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.of(config),
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },
@@ -309,19 +318,13 @@ internal class ServiceHaLinks(
         BuiltinDashboard.onHaLifecycleChanged()
     }
 
-    fun currentPanelAssistantTransportDemand(): PanelAssistantTransportDemand? {
-        val auth = config.haAuthSnapshot()
-        return panelAssistantTransportDemand(
-            credential = auth.stableOwner(),
-            accessTokenPresent = auth.accessToken.isNotBlank(),
-            identity = PanelAssistantHelloIdentity(
-                did = panelAssistantDiscoveryId(config.deviceUid),
-                appVersion = BuildConfig.VERSION_NAME,
-                appVersionCode = BuildConfig.VERSION_CODE,
-                httpPort = config.httpPort,
-            ),
-        )?.copy(routeEpoch = config.haRouteEpoch())
-    }
+    fun currentPanelAssistantTransportDemand(): PanelAssistantTransportDemand? =
+        config.panelAssistantTransportDemand(PanelAssistantHelloIdentity(
+            did = panelAssistantDiscoveryId(config.deviceUid),
+            appVersion = BuildConfig.VERSION_NAME,
+            appVersionCode = BuildConfig.VERSION_CODE,
+            httpPort = config.httpPort,
+        ))
 
     /** Start, keep or stop native transport only on the successfully started, admitted service owner. */
     fun refreshPanelAssistantTransport() {

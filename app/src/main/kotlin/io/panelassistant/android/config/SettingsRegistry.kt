@@ -80,6 +80,7 @@ object SettingsRegistry {
     const val DEFAULT_SILENCE_BOOT_CHIME = true
     const val DEFAULT_ADDRESS_FAMILY = "Automatic"
     const val ADDRESS_FAMILY_KEY = "network_address_family"
+    internal const val PANEL_NOTIFICATIONS_KEY = "notifications_enabled"
     /** The address family key before schema 15, carried forward by migration. */
     const val LEGACY_ADDRESS_FAMILY_KEY = "mqtt_address_family"
     const val DEFAULT_UI_LANGUAGE = "auto"
@@ -489,7 +490,7 @@ object SettingsRegistry {
             },
         ),
         SettingSpec(
-            key = "notifications_enabled", type = SettingType.BOOL, group = "System",
+            key = PANEL_NOTIFICATIONS_KEY, type = SettingType.BOOL, group = "System",
             renderer = RendererApply.REBUILD,
             tier = Tier.ADVANCED, summary = "Show and play panel notification alerts.",
             label = "Panel notifications", default = "false", scope = Scope.DEVICE,

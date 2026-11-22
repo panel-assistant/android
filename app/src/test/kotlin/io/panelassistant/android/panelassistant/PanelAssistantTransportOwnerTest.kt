@@ -6,7 +6,12 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
+import io.panelassistant.android.Config
 import io.panelassistant.android.HaAuthOwner
+import io.panelassistant.android.configOwnerRefreshPlan
+import io.panelassistant.android.fakePreferences
+import io.panelassistant.android.panelAssistantTransportDemand
+import io.panelassistant.android.serviceConfigurationListener
 import io.panelassistant.android.http.PaneldServerHttpFixture
 import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
@@ -85,7 +90,7 @@ class PanelAssistantTransportOwnerTest {
         }
         fun result(id: String) = connection.sent.map(::JSONObject).lastOrNull { it.opt("command_id") == id }
         try {
-            harness.owner.replaceDemand(DEMAND)
+            harness.owner.replaceDemand(DEMAND.copy(notificationAudioEnabled = true))
             runCurrent()
             val hello = JSONObject(connection.sent.first())
             assertEquals(capabilities, hello.getJSONArray("capabilities").let { array ->
@@ -176,7 +181,7 @@ class PanelAssistantTransportOwnerTest {
             filterReporter = PanelAssistantFilterReporter(),
         )
         try {
-            harness.owner.replaceDemand(DEMAND)
+            harness.owner.replaceDemand(DEMAND.copy(notificationAudioEnabled = true))
             runCurrent()
             val hellos = connection.sent.map(::JSONObject).filter { it.getString("type") == "panel_assistant/hello" }
             assertEquals(listOf(1L, 2L, 3L), hellos.map { it.getLong("id") })
@@ -197,6 +202,79 @@ class PanelAssistantTransportOwnerTest {
             assertFalse(harness.owner.status.session!!.notificationAudio)
         } finally {
             harness.owner.close()
+        }
+    }
+
+    @Test fun `panel notification settings grant and withdraw the audio hello on a new socket`() = runTest {
+        val prefs = fakePreferences(mapOf("ha_url" to OWNER.url, "ha_refresh_token" to OWNER.refreshToken))
+        val config = Config(prefs.instance)
+        val capabilities = listOf("notifications_v2", "notification_rich_v1")
+        val sockets = List(3) { FakeConnection(Ha.accepting(capabilities = capabilities)) }
+        val harness = harness(
+            *sockets.toTypedArray(),
+            notifications = PanelNotificationSink { _, _, _ -> null },
+            notificationAudio = PanelNotificationAudioSink { _, _, _, _ -> 1L },
+            notificationAudioAllowed = { config.notificationsEnabled },
+        )
+        fun refreshDemand() = harness.owner.replaceDemand(config.panelAssistantTransportDemand(IDENTITY))
+        val listener = serviceConfigurationListener(reconfigure = { keys ->
+            if (configOwnerRefreshPlan(keys).panelAssistantTransport) refreshDemand()
+        }) { error("unexpected voice restart") }
+        fun savePanelNotifications(enabled: Boolean) {
+            assertTrue(prefs.instance.edit().putBoolean("notifications_enabled", enabled).commit())
+            listener.onSharedPreferenceChanged(prefs.instance, "notifications_enabled")
+            runCurrent()
+        }
+        fun hello(index: Int) = sockets[index].sent.map(::JSONObject).single {
+            it.opt("type") == "panel_assistant/hello"
+        }
+        try {
+            refreshDemand()
+            runCurrent()
+            assertFalse("the default-disabled panel must not offer audio", hello(0).has("notification_audio"))
+            assertFalse(harness.owner.status.session!!.notificationAudio)
+            savePanelNotifications(true)
+            assertTrue(sockets[0].closed)
+            assertTrue(hello(1).getBoolean("notification_audio"))
+            assertTrue(harness.owner.status.session!!.notificationAudio)
+            savePanelNotifications(false)
+            assertTrue(sockets[1].closed)
+            assertFalse(hello(2).has("notification_audio"))
+            assertFalse(harness.owner.status.session!!.notificationAudio)
+            assertEquals(
+                List(3) { JSONArray(capabilities).toString() },
+                sockets.indices.map { hello(it).getJSONArray("capabilities").toString() },
+            )
+            savePanelNotifications(false)
+            assertEquals("an equal effective setting keeps the socket", 3, harness.connector.connects.size)
+            assertFalse(sockets[2].closed)
+        } finally {
+            harness.owner.close()
+            runCurrent()
+        }
+    }
+
+    @Test fun `a pending audio-enabled demand cannot send an offer after the setting turns off`() = runTest {
+        val prefs = fakePreferences(mapOf(
+            "ha_url" to OWNER.url, "ha_refresh_token" to OWNER.refreshToken, "notifications_enabled" to true,
+        ))
+        val config = Config(prefs.instance)
+        val socket = FakeConnection(Ha.accepting(capabilities = listOf("notifications_v2", "notification_rich_v1")))
+        val harness = harness(
+            socket,
+            notifications = PanelNotificationSink { _, _, _ -> null },
+            notificationAudio = PanelNotificationAudioSink { _, _, _, _ -> 1L },
+            notificationAudioAllowed = { config.notificationsEnabled },
+        )
+        try {
+            harness.owner.replaceDemand(config.panelAssistantTransportDemand(IDENTITY))
+            assertTrue(prefs.instance.edit().putBoolean("notifications_enabled", false).commit())
+            runCurrent()
+            assertFalse(JSONObject(socket.sent.first()).has("notification_audio"))
+            assertFalse(harness.owner.status.session!!.notificationAudio)
+        } finally {
+            harness.owner.close()
+            runCurrent()
         }
     }
 
@@ -2174,6 +2252,7 @@ class PanelAssistantTransportOwnerTest {
         logs: PanelAssistantLogs? = null,
         notifications: PanelNotificationSink? = null,
         notificationAudio: PanelNotificationAudioSink? = null,
+        notificationAudioAllowed: () -> Boolean = { true },
         retireNotificationAudio: (Any) -> Unit = {},
         filterReporter: PanelAssistantFilterReporter? = null,
     ): Harness {
@@ -2208,6 +2287,7 @@ class PanelAssistantTransportOwnerTest {
             logs = logs,
             notifications = notifications,
             notificationAudio = notificationAudio,
+            notificationAudioAllowed = notificationAudioAllowed,
             retireNotificationAudio = retireNotificationAudio,
             filterReporter = filterReporter,
         )

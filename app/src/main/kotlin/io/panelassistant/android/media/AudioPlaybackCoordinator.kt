@@ -12,6 +12,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -268,6 +269,7 @@ internal class AudioPlaybackCoordinator(
                 val job = scope.launch(start = CoroutineStart.LAZY) {
                     try {
                         if (alarm) executeAlarm(run) else run.execute()
+                        ensureActive()
                         complete(request.generation)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -360,7 +362,13 @@ internal class AudioPlaybackCoordinator(
 
     @Synchronized
     private fun clearActive(expected: Active) {
-        if (active === expected) active = null
+        if (active !== expected) return
+        active = null
+        // Normal completion and errors have already settled their snapshot. A cancelled job may
+        // still own ACTIVE if its tentative replacement never qualified. Assist must see it fail.
+        if (snapshot.generation == expected.generation && snapshot.state == State.ACTIVE) {
+            snapshot = Snapshot(State.FAILED, expected.generation, "Playback was interrupted")
+        }
     }
 
     @Synchronized
