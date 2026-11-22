@@ -38,7 +38,6 @@ import io.panelassistant.android.panelassistant.PanelAssistantSessionEvent
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.security.LocalApprovalBroker
-import io.panelassistant.android.util.AppInstaller
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -320,7 +319,7 @@ class RestApiOffTest {
         val file = File(fixture.context.cacheDir, "inspected.apk").apply { writeText("fixture APK") }
         val lease = (fixture.pending.begin() as PendingUploadStore.BeginResult.Granted).lease
         val staged = assertNotNull(fixture.pending.stage(
-            lease, file, UploadedApkIdentity(AppInstaller.HA_PANELD.pkg, "1.0.1", null),
+            lease, file, UploadedApkIdentity(fixture.context.packageName, "1.0.1", null),
         ))
         val nonce = challenge()
         val update = "5:5:0:${staged.token}"
