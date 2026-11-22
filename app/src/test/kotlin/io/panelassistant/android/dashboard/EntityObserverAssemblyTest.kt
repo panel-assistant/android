@@ -8,12 +8,17 @@ import org.junit.Test
 
 /** Executes the packaged load module and generated app collector through the opt-in assembly. */
 class EntityObserverAssemblyTest {
-    private fun script(accessOnly: Boolean = false, mountedEntityCardWitness: Boolean = false): String {
+    private fun script(
+        accessOnly: Boolean = false,
+        mountedEntityCardWitness: Boolean = false,
+        autoEntitiesDeviceGrid: Boolean = false,
+    ): String {
         // Source-text reason: execute the real packaged loader through its production assembly builder.
         val loadSource = File("src/main/assets/entity-observer-load.mjs").readText()
         return EntityObserverAssembly.script(
             "https://ha.example", setOf("https://ha.example"), loadSource,
             featureCostsEnabled = false, accessOnly = accessOnly, mountedEntityCardWitness = mountedEntityCardWitness,
+            autoEntitiesDeviceGrid = autoEntitiesDeviceGrid,
         )
     }
 
@@ -144,6 +149,35 @@ class EntityObserverAssemblyTest {
               assert.deepEqual(f.projections.flatMap(row=>Array.from(row.owners[0].rendered)),[target]);
               assert.equal(port.losses.callbacks,0);
               f.listeners.get('pagehide')({});
+            }
+        """.trimIndent())
+    }
+
+    @Test fun theFiniteGridObserverNeedsBothItsExplicitAssemblyOptionAndNativeOperation() {
+        val diagnostic = JSONObject.quote(script(accessOnly = true, mountedEntityCardWitness = true))
+        val admitted = JSONObject.quote(script(accessOnly = true, mountedEntityCardWitness = true, autoEntitiesDeviceGrid = true))
+        node("""
+            for(const [assembly,hasOperation,wantsHook] of [[$diagnostic,true,false],[$admitted,false,false],[$admitted,true,true]]){
+              const f=fixture();
+              class EntityCard{render(){return this.hass.states[this._config.entity]}}
+              class AutoEntities{}
+              const r=function(){return Promise.resolve([])},i=function(){return Promise.resolve()};
+              const original=function(){return r.apply(this,arguments)};
+              Object.assign(AutoEntities.prototype,{
+                setConfig:function(t){var e,n,r,i=this;if(!t)throw new Error("No configuration.");i._config=t;},
+                update_entities:original,
+                update_card:function(t){return i.apply(this,arguments)}
+              });
+              f.host.customElements={get(name){return name==='auto-entities'?AutoEntities:EntityCard}};
+              if(hasOperation)f.native.cohort=()=>{throw Error('no cohort without an actual admitted generation')};
+              vm.runInContext(assembly,f.context);
+              const port=f.host.__panelAssistantStartEntityObserver(f.options);
+              assert.ok(port?.active);
+              assert.equal(AutoEntities.prototype.update_entities!==original,wantsHook);
+              const loaded=await f.panel._fetchConfig();
+              assert.equal(loaded,f.config);
+              f.listeners.get('pagehide')({});
+              assert.equal(AutoEntities.prototype.update_entities,original);
             }
         """.trimIndent())
     }

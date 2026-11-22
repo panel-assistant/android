@@ -15,7 +15,9 @@ internal object EntityObserverAssembly {
         featureCostsEnabled: Boolean = true,
         accessOnly: Boolean = false,
         mountedEntityCardWitness: Boolean = false,
+        autoEntitiesDeviceGrid: Boolean = false,
     ): String {
+        require(!autoEntitiesDeviceGrid || mountedEntityCardWitness)
         require(loadSource.length <= 65_536 && loadSource.indexOf(EXPORT) >= 0 && loadSource.indexOf(EXPORT) == loadSource.lastIndexOf(EXPORT))
         val module = loadSource.replaceFirst(EXPORT, "function installEntityObserverLoad")
         require(!Regex("\\b(?:export|import)\\b").containsMatchIn(module))
@@ -27,7 +29,10 @@ internal object EntityObserverAssembly {
             accessOnly = accessOnly,
             mountedEntityCardWitness = mountedEntityCardWitness,
         )
-        val witnessOption = if (mountedEntityCardWitness) "mountedEntityCardWitness:true," else ""
+        val witnessOptions = buildString {
+            if (mountedEntityCardWitness) append("mountedEntityCardWitness:true,")
+            if (autoEntitiesDeviceGrid) append("autoEntitiesDeviceGrid:true,")
+        }
         return """
             (()=>{
               let load=null,started=false,closed=false,published=false,pagehide=null;
@@ -55,7 +60,7 @@ internal object EntityObserverAssembly {
                     typeof viewForLoad!=='function'||(onProjection!==undefined&&typeof onProjection!=='function'))return null;
                   if(Object.hasOwn(panelPrototype,Symbol.for('panel-assistant.entity-observer-load')))return null;
                   started=true;
-                  load=installEntityObserverLoad({host:window,panelPrototype,codec,native,viewForLoad,$witnessOption
+                  load=installEntityObserverLoad({host:window,panelPrototype,codec,native,viewForLoad,$witnessOptions
                     ...(onProjection===undefined?{}:{onProjection})});
                   if(!load.active)throw Error('observer_load_setup');
                   if('__haPaneldEntityLearning' in window||'$PORT' in window||window.__panelAssistantEntityObserverNative!==native)throw Error('observer_setup_changed');
