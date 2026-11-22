@@ -108,7 +108,8 @@ export function installEntityObserverLoad(options) {
         config.card_param !== 'cards' || !ownKeys(config.card, 'type') || config.card.type !== 'grid' ||
         !ownKeys(config.filter, 'include') || !Array.isArray(config.filter.include) || config.filter.include.length !== 1) return null;
     const rule = config.filter.include[0];
-    return ownKeys(rule, 'device,options') && rule.device === 'Mixed target device' &&
+    return ownKeys(rule, 'device,options') && typeof rule.device === 'string' && rule.device.length > 0 &&
+      Array.from(rule.device).length <= 255 &&
       ownKeys(rule.options, 'type') && rule.options.type === 'entity' ? rule.device : null;
   }
   function outputIds(output) {

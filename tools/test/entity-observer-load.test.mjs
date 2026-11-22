@@ -108,7 +108,8 @@ function mountedFixture(overrides = {}) {
 
 // These method wrappers preserve the registered 1.16.1 transpiled wrapper shape. The
 // disposable-Core caller separately exercises the actual browser methods and components.
-function gridFixture({policy = 'mounted_auto_entities_v1', enabled = true, acknowledgeRaw, acknowledgeCohort, unsupported = false} = {}) {
+function gridFixture({policy = 'mounted_auto_entities_v1', enabled = true, acknowledgeRaw, acknowledgeCohort,
+  unsupported = false, device = 'Mixed target device'} = {}) {
   const cohorts = [], reads = {};
   let output;
   const pending = deferred();
@@ -133,7 +134,7 @@ function gridFixture({policy = 'mounted_auto_entities_v1', enabled = true, ackno
     read(id, present) { if (present) reads[id] = (reads[id] ?? 0) + 1; },
     flush(port) { if (Object.keys(reads).length) { port.flush(raw(reads)); for (const id of Object.keys(reads)) delete reads[id]; } }});
   const config = {title: 'C', views: [{cards: [{type: 'custom:auto-entities', card_param: 'cards', card: {type: 'grid'},
-    filter: {include: [{device: 'Mixed target device', options: {type: 'entity'}}]}}]}]};
+    filter: {include: [{device, options: {type: 'entity'}}]}}]}]};
   const ids = ['sensor.mounted_one', 'sensor.mounted_two'];
   const states = f.stateMap(Object.fromEntries([...ids, 'sensor.registry'].map(id => [id, {entity_id: id, state: id}])));
   const producer = Object.assign(new AutoEntities(), {localName: 'auto-entities', isConnected: false,
@@ -180,7 +181,8 @@ function gridFixture({policy = 'mounted_auto_entities_v1', enabled = true, ackno
 
 test('the settled direct saved grid declares its complete mounted generation after original raw admission', async () => {
   const rawAcknowledgement = deferred(), callbacks = [];
-  const f = gridFixture({acknowledgeRaw: input => { callbacks.push(input); return rawAcknowledgement.promise; }});
+  const f = gridFixture({device: 'Workshop multisensor',
+    acknowledgeRaw: input => { callbacks.push(input); return rawAcknowledgement.promise; }});
   const {result, cards} = await f.attach();
   assert.equal(f.producer.hass.states['sensor.registry'].state, 'sensor.registry');
   assert.equal(cards[0].render(), f.ids[0]);
