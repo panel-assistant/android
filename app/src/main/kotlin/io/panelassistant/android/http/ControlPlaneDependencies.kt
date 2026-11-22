@@ -49,6 +49,7 @@ internal fun controlPlaneDependencies(
     },
     streamableBackup = { withContext(Dispatchers.IO) { streamableBackup() } },
     backupFileStem = { config.panelId },
+    supersededBackups = { io.panelassistant.android.dashboard.SupersededDatabaseBackups(appContext) },
     authorize = authorizeSensitive,
     apkUpload = ApkUploadRouteDependencies(
         enabled = { config.apkUploadAllowed },

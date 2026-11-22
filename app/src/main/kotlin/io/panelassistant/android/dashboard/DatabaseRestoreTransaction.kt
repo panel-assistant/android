@@ -133,6 +133,15 @@ internal class DatabaseRestoreOpenLease {
     private var admissionActive = false
     private var poisoned = false
 
+    fun <T> whileIdle(action: () -> T): T? {
+        if (!lock.tryLock()) return null
+        try {
+            return if (poisoned || admissionActive || establishedGuard != null) null else action()
+        } finally {
+            lock.unlock()
+        }
+    }
+
     fun reconcileAndOpen(
         establishedGuardReceipt: (DatabaseRestoreRecord) -> DatabaseRestoreEstablishedReceipt,
         reconcile: () -> Boolean,
@@ -187,6 +196,11 @@ internal class DatabaseRestoreTransaction(
     private val recordFile = File(directory, ".${target.name}.restore.v1")
     private val recordTemporary = File(directory, ".${target.name}.restore.v1.tmp")
     private val preparedFile = File(directory, ".${target.name}.restore.prepared.v1")
+
+    fun hasRestoreEvidence(): Boolean =
+        listOf(recordFile, recordTemporary, preparedFile).any {
+            !Files.notExists(it.toPath(), LinkOption.NOFOLLOW_LINKS)
+        }
 
     fun reconcile(): DatabaseRestoreResult {
         if (!directory.isDirectory || Files.isSymbolicLink(directory.toPath())) {

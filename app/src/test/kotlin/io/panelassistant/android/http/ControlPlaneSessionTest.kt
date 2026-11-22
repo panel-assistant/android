@@ -10,6 +10,10 @@ import io.ktor.http.contentType
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import io.panelassistant.android.backup.PanelBackup
+import io.panelassistant.android.dashboard.DatabaseRestoreOpenLease
+import io.panelassistant.android.dashboard.EntityCatalogSchema
+import io.panelassistant.android.dashboard.SupersededDatabaseBackups
+import io.panelassistant.android.dashboard.observeDatabaseCompatibility
 import io.panelassistant.android.panelassistant.PanelAssistantBlobs
 import io.panelassistant.android.panelassistant.PanelAssistantManageReply
 import io.panelassistant.android.security.ApprovalBroker
@@ -39,6 +43,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.net.InetSocketAddress
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.security.MessageDigest
 
 /**
@@ -125,6 +131,8 @@ class ControlPlaneSessionTest {
     private var microphone = true
     private var wakeWordsChanged = 0
 
+    private var supersededBackups: SupersededDatabaseBackups? = null
+
     private fun routes() = ControlPlaneRouteDependencies(
         playAudio = { true },
         installComponent = { _, _, _ -> true },
@@ -135,6 +143,7 @@ class ControlPlaneSessionTest {
         },
         streamableBackup = { streamable() },
         backupFileStem = { "test-panel" },
+        supersededBackups = { supersededBackups },
         apkUpload = ApkUploadRouteDependencies(
             enabled = { true },
             rootAvailable = { false },
@@ -189,6 +198,134 @@ class ControlPlaneSessionTest {
             JSONObject().put("url", PanelAssistantBlobs.PATH + token).put("size", size).put("sha256", sha)
                 .put("type", "application/vnd.android.package-archive"),
         ).also { served[token] = bytes }
+
+    private fun prepareReclaim(
+        guardActive: () -> Boolean = { false },
+        unlink: (File) -> Int? = {
+            Files.delete(it.toPath())
+            null
+        },
+    ): File {
+        val database = temporary.newFile("ha-paneld.db").apply { writeText("live database") }
+        val raw = "SQLite format 3\u0000exact database bytes"
+        File(database.parentFile, "${database.name}.v1.premigrate").writeText(raw)
+        supersededBackups = SupersededDatabaseBackups(
+            target = database,
+            unlink = unlink,
+            fileState = { file ->
+                runCatching {
+                    val attrs = Files.readAttributes(file.toPath(), "unix:dev,ino,nlink,size", LinkOption.NOFOLLOW_LINKS)
+                    if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) || attrs["nlink"] != 1) null
+                    else SupersededDatabaseBackups.FileState(
+                        (attrs.getValue("dev") as Number).toLong(),
+                        (attrs.getValue("ino") as Number).toLong(),
+                        file.lastModified(), 0L, file.length()
+                    )
+                }.getOrNull()
+            },
+            observe = {
+                observeDatabaseCompatibility(database) {
+                    io.panelassistant.android.dashboard.DatabaseFileInspection(
+                        EntityCatalogSchema.DATABASE_COMPATIBILITY.maximumSchema, true
+                    )
+                }
+            },
+            guardActive = guardActive,
+            lease = DatabaseRestoreOpenLease(),
+        )
+        return File(database.parentFile, "${database.name}.v2.superseded").apply { writeText(raw) }
+    }
+
+    private fun reclaimRequest(op: String, args: JSONObject = JSONObject()): JSONObject =
+        requireNotNull(request("backup_reclaim_$op", args)?.result as? JSONObject)
+
+    @Test fun exactSupersededDatabaseCanBeOffloadedAndAnAcknowledgmentRetried() {
+        val artifact = prepareReclaim()
+        val bytes = artifact.readBytes()
+        val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+        val token = "raw-db-upload-0001"
+        val receipt = reclaimRequest("read", JSONObject(exact.toString()).put("blob_token", token)).getJSONObject("blob")
+        assertArrayEquals(bytes, received[token])
+        assertEquals(sha256(bytes), receipt.getString("sha256"))
+        assertTrue(artifact.isFile)
+
+        val deleted = reclaimRequest("commit", exact)
+        assertEquals("reclaimed", deleted.getString("status"))
+        assertEquals(bytes.size.toLong(), deleted.getLong("bytes"))
+        assertEquals("absent", reclaimRequest("commit", exact).getString("status"))
+        val fallback = File(artifact.parentFile, "ha-paneld.db.v1.premigrate")
+        assertTrue(fallback.delete())
+        assertEquals("absent", reclaimRequest("commit", exact).getString("status"))
+        val empty = reclaimRequest("inventory")
+        assertEquals(0, empty.getJSONArray("artifacts").length())
+        assertFalse(empty.has("reason"))
+    }
+
+    @Test fun reclaimKeepsAnIdenticalReplacementAndAnyArtifactStillRequiredLocally() {
+        val artifact = prepareReclaim()
+        val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+        val replacement = temporary.newFile("replacement").apply { writeBytes(artifact.readBytes()) }
+        Files.move(replacement.toPath(), artifact.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        assertEquals("changed", reclaimRequest("commit", exact).getString("reason"))
+
+        val latest = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+        val journal = File(artifact.parentFile, ".ha-paneld.db.restore.v1").apply { writeText("pending") }
+        assertEquals("busy", reclaimRequest("commit", latest).getString("reason"))
+        assertTrue(journal.delete())
+        val sidecar = File(artifact.path + "-wal").apply { writeText("retained") }
+        assertEquals("ambiguous", reclaimRequest("commit", latest).getString("reason"))
+        assertTrue(sidecar.delete())
+        val unknown = File(artifact.path + ".unrecognized").apply { writeText("retained") }
+        assertEquals("ambiguous", reclaimRequest("inventory").getString("reason"))
+        assertEquals("ambiguous", reclaimRequest("commit", latest).getString("reason"))
+        assertTrue(unknown.delete())
+        val install = requireNotNull(InstallProgress.start("App update"))
+        try {
+            assertEquals("busy", reclaimRequest("commit", latest).getString("reason"))
+        } finally {
+            InstallProgress.finish(install, "Completed")
+        }
+        assertTrue(File(artifact.parentFile, "ha-paneld.db.v1.premigrate").delete())
+        assertEquals("local-recovery-required", reclaimRequest("commit", latest).getString("reason"))
+        assertTrue(artifact.isFile)
+    }
+
+    @Test fun reclaimChecksForNewGuardEvidenceAtRemoval() {
+        var checksUntilGuard = Int.MAX_VALUE
+        val artifact = prepareReclaim(guardActive = { --checksUntilGuard == 0 })
+        val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+
+        checksUntilGuard = 2
+        assertEquals("busy", reclaimRequest("commit", exact).getString("reason"))
+        assertTrue(artifact.isFile)
+    }
+
+    @Test fun reclaimChecksTheFileGenerationAgainAtRemoval() {
+        lateinit var artifact: File
+        var checksUntilReplacement = Int.MAX_VALUE
+        val replacement = temporary.newFile("replacement-at-removal")
+        artifact = prepareReclaim(guardActive = {
+            if (--checksUntilReplacement == 0) {
+                Files.move(replacement.toPath(), artifact.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            }
+            false
+        })
+        replacement.writeBytes(artifact.readBytes())
+        val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+
+        checksUntilReplacement = 2
+        assertEquals("changed", reclaimRequest("commit", exact).getString("reason"))
+        assertTrue(artifact.isFile)
+    }
+
+    @Test fun reclaimReportsAReadOnlyFilesystemOnlyForTheExactArtifact() {
+        val artifact = prepareReclaim { android.system.OsConstants.EROFS }
+        val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+        val changed = JSONObject(exact.toString()).put("sha256", "0".repeat(64))
+        assertEquals("changed", reclaimRequest("commit", changed).getString("reason"))
+        assertEquals("read-only-storage", reclaimRequest("commit", exact).getString("reason"))
+        assertTrue(artifact.isFile)
+    }
 
     @Test fun anUpdatePulledFromHomeAssistantStagesAndCommitsLikeAnUpload() {
         val apk = "1.0.1".toByteArray()

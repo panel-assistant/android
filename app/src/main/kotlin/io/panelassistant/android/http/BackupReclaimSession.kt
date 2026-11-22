@@ -1,0 +1,67 @@
+package io.panelassistant.android.http
+
+import io.panelassistant.android.dashboard.SupersededDatabaseBackups
+import io.panelassistant.android.panelassistant.PanelAssistantBlobs
+import io.panelassistant.android.panelassistant.PanelAssistantManageReply
+import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
+import io.panelassistant.android.util.ByteLimitExceeded
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal suspend fun reclaimDatabaseBackup(
+    operation: String,
+    args: JSONObject,
+    backups: SupersededDatabaseBackups?,
+    blobs: PanelAssistantBlobs,
+): PanelAssistantManageReply = withContext(Dispatchers.IO) {
+    if (backups == null) return@withContext reclaimRefused("unsupported")
+    if (operation == "backup_reclaim_inventory") {
+        val inventory = backups.inventory()
+        val artifacts = JSONArray()
+        inventory.artifacts.forEach { artifact ->
+            artifacts.put(JSONObject().put("id", artifact.id).put("sha256", artifact.sha256).put("size", artifact.size))
+        }
+        val body = JSONObject().put("artifacts", artifacts)
+        inventory.reason?.let { body.put("reason", it) }
+        return@withContext reclaimApplied(body)
+    }
+
+    val size = args.opt("size")
+    if (size !is Int && size !is Long) return@withContext reclaimRefused("invalid-request")
+    val artifact = SupersededDatabaseBackups.Artifact.checked(
+        args.opt("id") as? String ?: "",
+        args.opt("sha256") as? String ?: "",
+        (size as Number).toLong(),
+    ) ?: return@withContext reclaimRefused("invalid-request")
+    if (operation == "backup_reclaim_commit") {
+        val result = backups.reclaim(artifact)
+        val body = JSONObject().put("status", result.status).put("bytes", result.bytes)
+        result.reason?.let { body.put("reason", it) }
+        return@withContext reclaimApplied(body)
+    }
+
+    val token = PanelAssistantBlobs.validToken(args.opt("blob_token"))
+        ?: return@withContext reclaimRefused("invalid-request")
+    val opened = backups.open(artifact)
+    val input = opened.input ?: return@withContext reclaimRefused(opened.reason ?: "changed")
+    // The open descriptor pins the inode after releasing the writer's lease. The exact stream receipt
+    // must still match, and commit checks the named artifact again before removing it.
+    val uploaded = try {
+        input.use {
+            blobs.uploadStreaming(token, "application/octet-stream", artifact.size) { output -> input.copyTo(output) }
+        }
+    } catch (_: ByteLimitExceeded) {
+        return@withContext reclaimRefused("changed")
+    }
+    val receipt = uploaded?.takeIf { it.size == artifact.size && it.sha256 == artifact.sha256 }
+        ?: return@withContext reclaimRefused("blob-unavailable")
+    reclaimApplied(JSONObject().put("blob", receipt.json()))
+}
+
+private fun reclaimApplied(body: JSONObject) =
+    PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, body)
+
+private fun reclaimRefused(reason: String) =
+    PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_REFUSED, reason, null)

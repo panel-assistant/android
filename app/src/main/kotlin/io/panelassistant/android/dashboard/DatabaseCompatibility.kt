@@ -337,7 +337,7 @@ private fun inspectRecoveryDirectForTests(
     return IsolatedRecoveryInspection(inspected, digestBefore, bytesBefore)
 }
 
-private fun recoveryCompanionsAbsent(source: File): Boolean =
+internal fun recoveryCompanionsAbsent(source: File): Boolean =
     listOf("-wal", "-shm", "-journal", ".tmp").all { suffix ->
         Files.notExists(File(source.path + suffix).toPath(), LinkOption.NOFOLLOW_LINKS)
     }
