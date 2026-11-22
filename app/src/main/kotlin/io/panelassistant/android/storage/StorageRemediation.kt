@@ -256,7 +256,7 @@ internal fun appOwnedDisposableFileRules(
         Regex(
             """panel-backup-[0-9]+\.(zip|hpb)""" +
                 """|panel-restore-[0-9]+\.(upload|plain)""" +
-                """|(entity-filter|entity-overrides|entity-served|profile|app-state)-(backup|restore)-[0-9]+\.payload""" +
+                """|(entity-filter|entity-overrides|entity-served|profile|app-state|wake-word)-(backup|restore)-[0-9]+\.payload""" +
                 """|companion-restore-[0-9]+\.payload""" +
                 """|companion-prepare-[0-9]+\.db(-wal|-shm|-journal)?""" +
                 """|database-recovery-[0-9]+\.db""" +
