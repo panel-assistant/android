@@ -206,7 +206,7 @@ class HelperInstallTransactionTest {
             "FAIL VERSION_DOWNGRADE" to reportedFailure("Android refused to install an older version", "version_downgrade"),
             "FAIL INVALID_APK" to reportedFailure("Android rejected the APK as invalid", "invalid_apk", rejected = true),
             "FAIL PM_FAILED" to reportedFailure("Android could not install the APK", "pm_failed"),
-            "ERR" to reportedFailure("the root helper did not report why", "unknown_reply"),
+            "ERR" to reportedFailure("the root helper did not report why", "unknown_reply", mayHaveCommitted = true),
             "new reply" to reportedFailure("the root helper did not report why", "unknown_reply", mayHaveCommitted = true),
             "FAIL INVALID_APK extra" to reportedFailure("the root helper did not report why", "unknown_reply", mayHaveCommitted = true),
         )
@@ -222,7 +222,7 @@ class HelperInstallTransactionTest {
         }
     }
 
-    @Test fun legacyTerminalErrAllowsAnotherAttemptWithoutPathnameFallback() {
+    @Test fun legacyTerminalErrRetainsUncertaintyWithoutPathnameFallback() {
         val bytes = byteArrayOf(0x50, 0x4b, 3, 4)
         val staging = temporary.newFolder("legacy-retry-staging")
         val sent = mutableListOf<ByteArray>()
@@ -249,8 +249,7 @@ class HelperInstallTransactionTest {
         val transaction = HelperInstallTransaction(daemon)
         val first = apk("legacy-first.apk", bytes)
         val failure = transaction.install(first, staging)
-        assertTrue("terminal legacy ERR should allow retry: $failure", failure is InstallOutcome.Retryable)
-        assertEquals(reportedFailure("the root helper did not report why", "unknown_reply"), failure)
+        assertEquals(reportedFailure("the root helper did not report why", "unknown_reply", mayHaveCommitted = true), failure)
         assertFalse(first.exists())
         val second = apk("legacy-second.apk", bytes)
         assertEquals(InstallOutcome.Succeeded, transaction.install(second, staging))
@@ -318,7 +317,7 @@ class HelperInstallTransactionTest {
 
     @Test fun terminalFailureAndDefiniteNonSubmissionReleaseStaging() {
         listOf<Pair<DaemonLongResult, InstallOutcome>>(
-            DaemonLongResult.Reply("ERR") to reportedFailure("the root helper did not report why", "unknown_reply"),
+            DaemonLongResult.Reply("ERR") to reportedFailure("the root helper did not report why", "unknown_reply", mayHaveCommitted = true),
             DaemonLongResult.NotSubmitted to InstallOutcome.Retryable("install failed: daemon unreachable"),
         ).forEachIndexed { index, (daemonResult, expected) ->
             val source = apk("failed-$index.apk", byteArrayOf(index.toByte(), 7))

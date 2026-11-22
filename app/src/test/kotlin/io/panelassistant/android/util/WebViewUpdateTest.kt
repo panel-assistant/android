@@ -1,6 +1,10 @@
 package io.panelassistant.android.util
 
+import io.panelassistant.android.control.FakeDaemon
 import io.panelassistant.android.device.WebViewSpec
+import io.panelassistant.android.platform.Daemon
+import io.panelassistant.android.platform.DaemonLongResult
+import io.panelassistant.android.platform.DaemonStreamResult
 import io.panelassistant.android.webViewRebindRestartCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -12,6 +16,8 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -213,6 +219,91 @@ class WebViewUpdateTest {
         fixture.installed = true
         assertEquals("installed", resumed.observe().getJSONObject("transaction").getString("state"))
         assertEquals(1, fixture.submissions)
+    }
+
+    @Test fun legacyErrReconcilesExactInstalledApkBeforeFreshRequest() = runBlocking {
+        val fixture = Fixture()
+        val uploads = mutableListOf<ByteArray>()
+        var rebinds = 0
+        val owner = fixture.legacyHelperOwner(this, uploads, exactReadback = true) { rebinds++; true }
+        val sha = fixture.spec.apkSha256
+        assertEquals(202, owner.install("first-request", sha).status)
+        finishWork()
+
+        // A fresh request can arrive before anyone polls status or the old renderer rebinds.
+        val retry = owner.install("fresh-retry", sha)
+        finishWork()
+        assertEquals("Exact installed bytes must prevent a second upload", 1, uploads.size)
+        assertArrayEquals(fixture.bytes, uploads.single())
+        assertFalse(retry.body.getBoolean("accepted"))
+        assertEquals("installing", retry.body.getJSONObject("transaction").getString("state"))
+        assertEquals("first-request", fixture.durable?.getString("request_id"))
+        assertEquals("installed", fixture.durable?.getString("state"))
+        assertEquals(1, rebinds)
+    }
+
+    @Test fun legacyErrAllowsExplicitRetryAfterNegativeReadback() = runBlocking {
+        val fixture = Fixture()
+        val uploads = mutableListOf<ByteArray>()
+        val owner = fixture.legacyHelperOwner(this, uploads, exactReadback = false)
+        val sha = fixture.spec.apkSha256
+        assertEquals(202, owner.install("first-request", sha).status)
+        finishWork()
+
+        val status = owner.observe()
+        assertEquals("An equal package version alone cannot settle the attempt", "submitted_unknown",
+            status.getJSONObject("transaction").getString("state"))
+        assertEquals("unknown_reply", status.getJSONObject("transaction").getString("cause"))
+        assertTrue(status.getBoolean("eligible"))
+        assertEquals(200, owner.install("first-request", sha).status)
+        assertEquals(1, uploads.size)
+
+        assertEquals(202, owner.install("fresh-retry", sha).status)
+        finishWork()
+        assertEquals(2, uploads.size)
+        uploads.forEach { assertArrayEquals(fixture.bytes, it) }
+        assertEquals("installed", fixture.durable?.getString("state"))
+    }
+
+    private fun Fixture.legacyHelperOwner(
+        scope: CoroutineScope,
+        uploads: MutableList<ByteArray>,
+        exactReadback: Boolean,
+        rebind: () -> Boolean = { false },
+    ): WebViewUpdate {
+        observed = observed.copy(route = "helper", boundPackage = observed.providerPackage, boundVersionCode = observed.versionCode)
+        val helper = object : Daemon by FakeDaemon() {
+            override fun sendFile(
+                cmd: String, source: File, timeoutMs: Long, beforeSubmit: () -> Boolean,
+            ): DaemonStreamResult {
+                if (!beforeSubmit()) return DaemonStreamResult.NotSubmitted
+                val size = source.length()
+                val output = ByteArrayOutputStream()
+                val reply = when (cmd) {
+                    "INSTALLSTREAMUPGRADE2 $size" -> "ERR\n"
+                    "INSTALLSTREAMUPGRADE $size" -> if (uploads.isEmpty()) "READY\nERR\n" else "READY\nOK\n"
+                    else -> throw AssertionError("Unexpected helper command: $cmd")
+                }
+                val result = HelperSocketProtocol.sendFile(
+                    cmd, source::inputStream, size, ByteArrayInputStream(reply.toByteArray()), output,
+                    shutdownOutput = {
+                        uploads += output.toByteArray().copyOfRange(cmd.length + 1, output.size())
+                        observed = observed.copy(versionName = spec.version, versionCode = spec.versionCode)
+                        installed = exactReadback || uploads.size > 1
+                    },
+                )
+                if (result == DaemonStreamResult.Unsupported) assertArrayEquals((cmd + "\n").toByteArray(), output.toByteArray())
+                return result
+            }
+
+            override fun sendLong(cmd: String, timeoutMs: Long): DaemonLongResult =
+                throw AssertionError("Legacy WebView must stay on the upgrade-only stream: $cmd")
+        }
+        val adapter = object : WebViewUpdateIo by this {
+            override suspend fun install(file: File, beforeSubmit: () -> InstallOutcome.Failure?) =
+                HelperInstallTransaction(helper).install(file, directory, strictUpgrade = true, beforeSubmit = beforeSubmit)
+        }
+        return WebViewUpdate(scope, { "pin" to spec }, adapter, rebind)
     }
 
     @Test fun `interrupted download becomes deferred without installing until a new owner request`() = runBlocking {

@@ -96,6 +96,7 @@ internal class WebViewUpdate(
         ) {
             return@synchronized answer(400, observation, false, "invalid_request")
         }
+        maybeRebind(observation)
         receipt?.takeIf { it.optString("request_id") == requestId }?.let {
             return@synchronized if (it.optString("artifact_sha256") == artifactSha256) answer(200, observation, true)
             else answer(409, observation, false, "request_conflict")
@@ -338,6 +339,8 @@ internal class WebViewUpdate(
         compareEngine(observed.engineVersion, spec.version)!! > 0 -> "current"
         // An equal version can carry different bytes. Exact APK readback clears a durable rejection in reconciliation.
         requestedSha256 == spec.apkSha256 && holdsArtifact(spec.apkSha256) -> PACKAGE_MANAGER_REJECTED
+        // A verified package replacement can still have an older renderer until the process rebinds.
+        requestedSha256 == spec.apkSha256 && awaitsRebind(observed, spec) -> "current"
         observed.versionCode == spec.versionCode && compareEngine(observed.engineVersion, spec.version) == 0 -> "current"
         !storageAdmits(observed, spec) -> "insufficient_storage"
         observed.route == "none" -> "no_install_route"

@@ -106,11 +106,12 @@ internal class HelperInstallTransaction(
             )
         }
         val reason = if (readReason) FailureReason.fromReply(reply) else null
-        val failure = reason ?: FailureReason.UNKNOWN_REPLY
-        if (reason == null && response != "ERR") return indeterminate(component, failure.description)
-        val presentation = failure.presentation(component)
-        val message = "install failed: ${failure.description}"
-        return if (failure.durable) InstallOutcome.Rejected(message, presentation)
+        // A legacy terminal ERR can follow an indeterminate PackageManager exit. Before READY,
+        // the socket protocol handles ERR separately as an unsupported verb with no uploaded bytes.
+        if (reason == null) return indeterminate(component, FailureReason.UNKNOWN_REPLY.description)
+        val presentation = reason.presentation(component)
+        val message = "install failed: ${reason.description}"
+        return if (reason.durable) InstallOutcome.Rejected(message, presentation)
         else InstallOutcome.Retryable(message, presentation)
     }
 
