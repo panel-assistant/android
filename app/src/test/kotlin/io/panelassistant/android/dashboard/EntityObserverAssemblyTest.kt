@@ -8,10 +8,13 @@ import org.junit.Test
 
 /** Executes the packaged load module and generated app collector through the opt-in assembly. */
 class EntityObserverAssemblyTest {
-    private fun script(): String {
+    private fun script(accessOnly: Boolean = false, mountedEntityCardWitness: Boolean = false): String {
         // Source-text reason: execute the real packaged loader through its production assembly builder.
         val loadSource = File("src/main/assets/entity-observer-load.mjs").readText()
-        return EntityObserverAssembly.script("https://ha.example", setOf("https://ha.example"), loadSource, featureCostsEnabled = false)
+        return EntityObserverAssembly.script(
+            "https://ha.example", setOf("https://ha.example"), loadSource,
+            featureCostsEnabled = false, accessOnly = accessOnly, mountedEntityCardWitness = mountedEntityCardWitness,
+        )
     }
 
     private fun node(body: String) {
@@ -88,6 +91,60 @@ class EntityObserverAssemblyTest {
             assert.equal(projection.owners[0].owner.dashboard,'test');assert.equal(projection.owners[0].owner.view,'main');
             assert.equal(projection.audit_eligible,false);assert.equal(projection.complete,false);
             f.listeners.get('pagehide')({});
+        """.trimIndent())
+    }
+
+    @Test fun optInWitnessKeepsBoundedRawBatchesAndIdentifiesTheMountedReadOnly() {
+        val stock = JSONObject.quote(script(accessOnly = true))
+        val candidate = JSONObject.quote(script(accessOnly = true, mountedEntityCardWitness = true))
+        node("""
+            const ids=Array.from({length:4000},(_,index)=>'sensor.registry_'+index);
+            const target=ids.at(-1);
+            for(const [optIn,assembly] of [[false,$stock],[true,$candidate]]){
+              const f=fixture();
+              for(const id of ids)f.states[id]={entity_id:id,state:id};
+              class EntityCard{
+                render(){return this.hass.states[this._config.entity]?.state}
+              }
+              f.host.customElements={get(){return EntityCard}};
+              vm.runInContext(assembly,f.context);
+              const port=f.host.__panelAssistantStartEntityObserver(f.options);
+              assert.equal(await f.panel._fetchConfig(),f.config);
+              const stateMap=f.root.hass.states;
+              const root={localName:'hui-root',parentElement:f.panel,lovelace:f.panel.lovelace,_curView:0};
+              const container={localName:'hui-view-container',getRootNode:()=>({host:root})};
+              const view={localName:'hui-view',parentElement:container,lovelace:root.lovelace,index:0};
+              container.lastElementChild=view;root._viewRoot=container;
+              const card=Object.assign(new EntityCard(),{isConnected:true,parentElement:view,_config:{entity:target},hass:f.root.hass});
+              for(const id of ids)assert.equal(stateMap[id],f.states[id]);
+              assert.equal(card.render(),target);
+              assert.throws(()=>stateMap['sensor.throw'],error=>error===f.getterError);
+              f.flush();await port.settled();
+              assert.equal(port.active,optIn);
+              assert.deepEqual(f.legacy,[]);
+              if(!optIn){
+                assert.equal(f.callbacks.length,0);
+                assert.deepEqual(f.retired.map(row=>row.error),['collector_loss']);
+                continue;
+              }
+              assert.ok(f.callbacks.length>1);
+              const access=new Map();
+              for(const [index,{handle,raw}] of f.callbacks.entries()){
+                assert.equal(handle,'entity-load-1');
+                assert.ok(Buffer.byteLength(raw)<=65536);
+                assert.equal(raw,f.projections[index].raw);
+                const projection=f.projections[index];
+                assert.equal(projection.audit_eligible,false);
+                assert.equal(projection.complete,false);
+                const entries=Object.entries(JSON.parse(raw).payload.accessed);
+                assert.ok(entries.length<=1024);
+                for(const [id,count] of entries)access.set(id,(access.get(id)??0)+count);
+              }
+              assert.deepEqual(access,new Map(ids.map(id=>[id,id===target?2:1]).concat([['sensor.throw',1]])));
+              assert.deepEqual(f.projections.flatMap(row=>Array.from(row.owners[0].rendered)),[target]);
+              assert.equal(port.losses.callbacks,0);
+              f.listeners.get('pagehide')({});
+            }
         """.trimIndent())
     }
 

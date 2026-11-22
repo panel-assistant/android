@@ -14,6 +14,7 @@ internal object EntityObserverAssembly {
         loadSource: String,
         featureCostsEnabled: Boolean = true,
         accessOnly: Boolean = false,
+        mountedEntityCardWitness: Boolean = false,
     ): String {
         require(loadSource.length <= 65_536 && loadSource.indexOf(EXPORT) >= 0 && loadSource.indexOf(EXPORT) == loadSource.lastIndexOf(EXPORT))
         val module = loadSource.replaceFirst(EXPORT, "function installEntityObserverLoad")
@@ -24,7 +25,9 @@ internal object EntityObserverAssembly {
             featureCostsEnabled,
             observerPortName = PORT,
             accessOnly = accessOnly,
+            mountedEntityCardWitness = mountedEntityCardWitness,
         )
+        val witnessOption = if (mountedEntityCardWitness) "mountedEntityCardWitness:true," else ""
         return """
             (()=>{
               let load=null,started=false,closed=false,published=false,pagehide=null;
@@ -52,7 +55,7 @@ internal object EntityObserverAssembly {
                     typeof viewForLoad!=='function'||(onProjection!==undefined&&typeof onProjection!=='function'))return null;
                   if(Object.hasOwn(panelPrototype,Symbol.for('panel-assistant.entity-observer-load')))return null;
                   started=true;
-                  load=installEntityObserverLoad({host:window,panelPrototype,codec,native,viewForLoad,
+                  load=installEntityObserverLoad({host:window,panelPrototype,codec,native,viewForLoad,$witnessOption
                     ...(onProjection===undefined?{}:{onProjection})});
                   if(!load.active)throw Error('observer_load_setup');
                   if('__haPaneldEntityLearning' in window||'$PORT' in window||window.__panelAssistantEntityObserverNative!==native)throw Error('observer_setup_changed');

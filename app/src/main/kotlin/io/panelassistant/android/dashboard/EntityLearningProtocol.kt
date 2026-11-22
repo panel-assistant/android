@@ -423,6 +423,7 @@ object EntityLearningProtocol {
      * Optional synchronous observer port: bind(arm, stop, flush), owner(root, hass), read(owner, id,
      * present), flush(raw), drop(count, reason), and optional stop(reason). Ownership is captured
      * before accumulation; this port neither creates source identity nor enables transport.
+     * A mountedEntityCardWitness port also receives get/has metadata and splits large callbacks.
      * Access-only mode delivers through that port and can be stopped without affecting page reads.
      */
     fun documentStartScript(
@@ -431,8 +432,10 @@ object EntityLearningProtocol {
         featureCostsEnabled: Boolean = true,
         observerPortName: String? = null,
         accessOnly: Boolean = false,
+        mountedEntityCardWitness: Boolean = false,
     ): String {
         require(!accessOnly || observerPortName != null)
+        require(!mountedEntityCardWitness || accessOnly)
         require(observerPortName == null || observerPortName.matches(Regex("[A-Za-z_$][A-Za-z0-9_$]{0,127}")))
         val (targetWsOrigins, targetWsPath) = InjectionScript.wsTargets(haUrl, documentOrigins)
         val observerSetup = if (featureCostsEnabled) """
@@ -503,14 +506,18 @@ object EntityLearningProtocol {
             maxCountChars=String(maxCount).length;
           let callbackChars=emptyCallbackChars;
         """.trimIndent() else ""
+        val flushAtIdLimit = if (mountedEntityCardWitness) """
+            if(present?!seen.has(entityId)&&seen.size>=maxAccessIds:!missing.has(entityId)&&missing.size>=maxMissingIds)flush();
+        """.trimEnd() else ""
+        val portReadArgs = if (mountedEntityCardWitness) ",operation,states,state" else ""
         val portRead = if (observerPortName != null) """
           if(observerCalling){stopObserverPort('collector_reentrant')}
-          else try{
+          else try{$flushAtIdLimit
             const addition=present?(seen.has(entityId)?0:entityId.length+4+maxCountChars):(missing.has(entityId)?0:entityId.length+3);
             if(addition&&callbackChars+addition>maxCallbackChars)flush();
             if(observerStopped)return;
             callbackChars+=addition;
-            callObserverPort('read',[owner,entityId,present]);
+            callObserverPort('read',[owner,entityId,present$portReadArgs]);
           }catch(e){stopObserverPort('collector_record');return}
         """.trimIndent() else ""
         val accessLimitDrop = if (observerPortName != null) "callObserverPort('drop',[1,'access_limit']);" else ""
@@ -529,7 +536,16 @@ object EntityLearningProtocol {
             """.trimIndent()
         }
         val accessOwner = if (observerPortName != null) ",owner" else ""
-        val recordOwner = if (observerPortName != null) ",owner" else ""
+        val witnessRead = if (mountedEntityCardWitness) """
+                    const present=Reflect.has(t,p);
+                    let state;
+                    try{return state=Reflect.get(t,p,r)}
+                    finally{recordAccess(p,present,owner,'get',proxy,state)}
+        """.trimEnd() else ""
+        val ordinaryRead = if (mountedEntityCardWitness) "" else """
+                    recordAccess(p,Reflect.has(t,p)$accessOwner);
+        """.trimEnd()
+        val witnessHas = if (mountedEntityCardWitness) ",'has',proxy" else ""
         val wrapStart = if (observerPortName != null) """
           function wrapStates(root,h,force=false){
             let s=h&&h.states;
@@ -602,7 +618,7 @@ object EntityLearningProtocol {
           $portSetup
           $observerSetup
           function validId(value){return typeof value==='string'&&value.length<=maxIdChars&&id.test(value)}
-          function recordAccess(entityId,present$recordOwner){
+          function recordAccess(entityId,present$accessOwner$portReadArgs){
             ${if (accessOnly) "if(observerStopped)return;" else ""}
             $portRead
             ${if (accessOnly) "if(observerStopped)return;" else ""}
@@ -637,14 +653,13 @@ object EntityLearningProtocol {
               const proxy=new Proxy(s,{
                 ownKeys(t){enumerating=true;queueMicrotask(()=>enumerating=false);return Reflect.ownKeys(t)},
                 get(t,p,r){
-                  if(validId(p)&&!enumerating){
-                    recordAccess(p,Reflect.has(t,p)$accessOwner);
+                  if(validId(p)&&!enumerating){$witnessRead$ordinaryRead
                   }
                   return Reflect.get(t,p,r)
                 },
                 has(t,p){
                   if(validId(p)&&!enumerating){
-                    recordAccess(p,Reflect.has(t,p)$accessOwner);
+                    recordAccess(p,Reflect.has(t,p)$accessOwner$witnessHas);
                   }
                   return Reflect.has(t,p)
                 }

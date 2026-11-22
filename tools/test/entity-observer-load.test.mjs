@@ -11,7 +11,8 @@ function fixture(overrides = {}) {
   let config = {title: 'C'}, request = 0, stopped = 0;
   const connection = {sendMessagePromise(message) { events.push('core'); request++; return Promise.resolve(config); }};
   const root = {hass: {connection, states: {}}};
-  const host = {location: {pathname: '/test/view'}, document: {querySelector: () => root}, TextEncoder};
+  const host = {location: {pathname: '/test/view'}, document: {querySelector: () => root}, TextEncoder,
+    customElements: overrides.customElements};
   class Panel {
     constructor() { this.hass = root.hass; this.urlPath = 'test'; this.isConnected = true; this.lovelace = {editMode: false}; }
     async _fetchConfig(force = false) {
@@ -53,11 +54,119 @@ test('fresh original Core request is gated, captured before strategy and reporte
   assert.equal(projection.owners[0].owner.source.hash, 'c'.repeat(64));
   assert.equal(projection.owners[0].owner.dashboard, 'test'); assert.equal(projection.owners[0].owner.view, 'view');
   assert.equal(projection.owners[0].owner.complete, false); assert.equal(projection.owners[0].owner.audit_eligible, false);
+  assert.equal(Object.hasOwn(projection.owners[0], 'rendered'), false);
   assert.equal(Object.isFrozen(projection.owners[0].accessed), true);
   f.port.stop();
   assert.equal(Object.getPrototypeOf(f.panel)._fetchConfig, f.originalFetch);
   assert.equal(Object.getPrototypeOf(f.panel)._setLovelaceConfig, f.originalPublish);
   assert.equal(f.stoppedCount, 1);
+});
+
+function mountedFixture() {
+  class EntityCard {
+    render(map = this.hass.states, id = this._config.entity, has = false) {
+      const value = has ? id in map : map[id]?.state;
+      if (this.failure) throw this.failure;
+      return value;
+    }
+  }
+  const originalRender = EntityCard.prototype.render;
+  const f = fixture({customElements: {get: () => EntityCard}, options: {mountedEntityCardWitness: true}});
+  const activeRoot = {localName: 'hui-root', parentElement: f.panel, lovelace: f.panel.lovelace, _curView: 0};
+  const container = {localName: 'hui-view-container', getRootNode: () => ({host: activeRoot})};
+  const view = {localName: 'hui-view', parentElement: container, lovelace: f.panel.lovelace, index: 0};
+  const stack = {parentElement: view};
+  container.lastElementChild = view;
+  activeRoot._viewRoot = container;
+  function stateMap(values) {
+    const proxy = new Proxy(values, {
+      get(target, id) {
+        const value = target[id];
+        f.port.read(f.owners.at(-1), id, id in target, 'get', proxy, value);
+        return value;
+      },
+      has(target, id) {
+        const present = id in target;
+        f.port.read(f.owners.at(-1), id, present, 'has', proxy);
+        return present;
+      },
+    });
+    return proxy;
+  }
+  const dynamic = 'sensor.dynamic';
+  const state = {entity_id: dynamic, state: 'original display'};
+  const registry = {'sensor.registry': {entity_id: 'sensor.registry', state: 'registry only'}, [dynamic]: state};
+  const states = stateMap(registry);
+  const card = Object.assign(new EntityCard(), {localName: 'hui-entity-card', isConnected: true,
+    getRootNode: () => ({host: stack}), _config: {entity: dynamic}, hass: {...f.panel.hass, states}});
+  return {...f, EntityCard, originalRender, activeRoot, card, registry, stateMap, states, dynamic};
+}
+
+test('a connected native card render witnesses its actual state GET in a mixed owned callback', async () => {
+  const f = mountedFixture();
+  await f.panel._fetchConfig();
+  for (const id of Object.keys(f.registry)) assert.equal(f.states[id], f.registry[id]);
+  assert.equal(f.card.render(), 'original display');
+  const message = raw({'sensor.registry': 1, [f.dynamic]: 2});
+  f.port.flush(message); await f.port.settled();
+  assert.deepEqual(f.callbacks, [{handle: 'entity-load-1', raw: message}]);
+  const projection = f.projections[0];
+  assert.equal(projection.audit_eligible, false);
+  assert.equal(projection.complete, false);
+  assert.deepEqual(projection.owners[0].rendered, [f.dynamic]);
+  assert.equal(Object.isFrozen(projection.owners[0].rendered), true);
+  f.port.stop();
+  assert.equal(f.EntityCard.prototype.render, f.originalRender);
+});
+
+test('a configured ID, HAS, other state map, missing state and excluded render lifetime stay diagnostic', async () => {
+  const f = mountedFixture();
+  await f.panel._fetchConfig();
+  assert.equal(f.card.render(f.states, f.dynamic, true), true);
+  assert.equal(f.card.render(f.stateMap(f.registry)), 'original display');
+  assert.equal(f.card.render(f.states, 'sensor.registry'), 'registry only');
+  f.card.isConnected = false;
+  assert.equal(f.card.render(), 'original display');
+  f.card.isConnected = true; f.activeRoot._curView = 1;
+  assert.equal(f.card.render(), 'original display');
+  f.activeRoot._curView = 0;
+  f.card.failure = Error('user-facing render failure');
+  assert.throws(() => f.card.render(), error => error === f.card.failure);
+  delete f.card.failure;
+  f.card.hass.states = f.stateMap({});
+  assert.equal(f.card.render(), undefined);
+  const message = raw({[f.dynamic]: 5, 'sensor.registry': 1}, [f.dynamic]);
+  f.port.flush(message); await f.port.settled();
+  assert.deepEqual(f.callbacks, [{handle: 'entity-load-1', raw: message}]);
+  assert.deepEqual(f.projections[0].owners[0].rendered, []);
+  f.port.stop();
+});
+
+test('entering the editor before a render retires its captured read owner', async () => {
+  const f = mountedFixture();
+  await f.panel._fetchConfig();
+  f.panel.lovelace.editMode = true;
+  assert.equal(f.card.render(), 'original display');
+  const message = raw({[f.dynamic]: 1});
+  f.port.flush(message); await f.port.settled();
+  assert.equal(f.callbacks.length, 0);
+  assert.equal(f.port.losses.last.raw, message);
+  assert.equal(f.port.losses.last.owners[0].lifetime_clean, false);
+  assert.deepEqual(f.port.losses.last.owners[0].rendered, []);
+  assert.deepEqual(f.retired, [{handle: 'entity-load-1', error: 'load_lifetime_changed'}]);
+  f.port.stop();
+});
+
+test('more than the owned read budget stops the opt-in observer and leaves page reads usable', async () => {
+  const f = mountedFixture();
+  await f.panel._fetchConfig();
+  for (let count = 0; count <= 65536; count++) assert.equal(f.states[f.dynamic], f.registry[f.dynamic]);
+  assert.equal(f.port.active, false);
+  assert.equal(f.card.render(), 'original display');
+  f.port.flush(raw({[f.dynamic]: 65537})); await f.port.settled(); await tick();
+  assert.deepEqual(f.callbacks, []);
+  assert.deepEqual(f.projections, []);
+  assert.deepEqual(f.retired, [{handle: 'entity-load-1', error: 'Invalid or excessive reads'}]);
 });
 
 test('a diagnostic native load forwards raw reads without a server context lease', async () => {

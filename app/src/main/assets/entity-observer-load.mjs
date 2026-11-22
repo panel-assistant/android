@@ -6,7 +6,7 @@
  */
 export function installEntityObserverLoad(options) {
   const {host, panelPrototype: proto, codec, native, viewForLoad,
-    onProjection = () => {}, observerTimeoutMs = 2000} = options;
+    onProjection = () => {}, observerTimeoutMs = 2000, mountedEntityCardWitness = false} = options;
   if (!host || !proto || typeof codec !== 'function' || typeof viewForLoad !== 'function' ||
       !['begin', 'capture', 'callback', 'sourceError'].every(key => typeof native?.[key] === 'function') ||
       !Number.isFinite(observerTimeoutMs) || observerTimeoutMs <= 0 || observerTimeoutMs > 2000) {
@@ -25,6 +25,7 @@ export function installEntityObserverLoad(options) {
   const restore = (target, key, descriptor) => descriptor ? Object.defineProperty(target, key, descriptor) : delete target[key];
   let active = true, sequence = 0, current = null, scope = null, arm = null, stopCollector = null, flushCollector = null, queued = 0, drain = Promise.resolve();
   let bins = new Map(), readCount = 0, idCount = 0, signalStop;
+  let rendering = null, restoreEntityRender;
   let loadBoundary = false;
   let losses = Object.freeze({callbacks: 0, accessed: 0, missing: 0, last: null});
   const stopped = new Promise(resolve => { signalStop = resolve; });
@@ -48,6 +49,7 @@ export function installEntityObserverLoad(options) {
     const cleanup = action => { try { action(); } catch {} };
     cleanup(() => { if (proto._fetchConfig === fetchWrapper) restore(proto, '_fetchConfig', fetchDescriptor); });
     cleanup(() => { if (proto._setLovelaceConfig === publishWrapper) restore(proto, '_setLovelaceConfig', publishDescriptor); });
+    cleanup(() => restoreEntityRender?.());
     for (const [connection, entry] of connections) cleanup(() => {
       if (connection.sendMessagePromise === entry.wrapper) restore(connection, 'sendMessagePromise', entry.descriptor);
     });
@@ -76,6 +78,43 @@ export function installEntityObserverLoad(options) {
     }
     return true;
   }
+  const composedParent = node => node.assignedSlot ?? node.parentElement ?? node.getRootNode()?.host;
+  function inActiveView(card, load) {
+    if (!card.isConnected || !load?.published || !clean(load)) return false;
+    let view = composedParent(card);
+    while (view && view !== load.panel && view.localName !== 'hui-view') view = composedParent(view);
+    if (view?.localName !== 'hui-view' || view.lovelace !== load.panel.lovelace) return false;
+    const container = view.parentElement;
+    const root = container?.getRootNode()?.host;
+    if (container?.localName !== 'hui-view-container' || container.lastElementChild !== view ||
+        root?.localName !== 'hui-root' || root.lovelace !== view.lovelace ||
+        root._viewRoot !== container || root._curView !== view.index) return false;
+    for (let node = composedParent(root); node; node = composedParent(node)) if (node === load.panel) return true;
+    return false;
+  }
+  function installEntityRender() {
+    if (!active || restoreEntityRender) return;
+    const cardProto = host.customElements?.get('hui-entity-card')?.prototype;
+    const descriptor = cardProto && Object.getOwnPropertyDescriptor(cardProto, 'render');
+    if (typeof descriptor?.value !== 'function') throw Error('mounted_entity_render_unavailable');
+    function render(...args) {
+      const previous = rendering, load = current, hass = this.hass, id = this._config?.entity;
+      const candidate = validId(id) && hass?.connection === load?.connection && inActiveView(this, load)
+        ? {load, id, states: hass.states, bin: null} : null;
+      rendering = candidate;
+      try {
+        const result = Reflect.apply(descriptor.value, this, args);
+        if (candidate?.bin && bins.get(load.owner) === candidate.bin && !result?.then &&
+            this._config?.entity === id && this.hass?.connection === load.connection &&
+            this.hass.states === candidate.states && inActiveView(this, load)) {
+          candidate.bin.rendered.add(id);
+        }
+        return result;
+      } finally { rendering = previous; }
+    }
+    Object.defineProperty(cardProto, 'render', {...descriptor, value: render});
+    restoreEntityRender = () => { if (cardProto.render === render) restore(cardProto, 'render', descriptor); };
+  }
   function bind(collectorArm, collectorStop, collectorFlush) {
     if (typeof collectorArm !== 'function' || arm) throw Error('Collector already bound or unavailable');
     if (collectorStop !== undefined && typeof collectorStop !== 'function') throw Error('Invalid collector stop');
@@ -89,7 +128,7 @@ export function installEntityObserverLoad(options) {
     if (current && root === current.root && hass?.connection === current.connection && clean(current)) tokens.set(token, current);
     return token;
   }
-  function read(token, id, present) {
+  function read(token, id, present, operation, states, state) {
     if (!active) return;
     try {
       if (!validId(id) || typeof present !== 'boolean' || ++readCount > 65536) throw Error('Invalid or excessive reads');
@@ -101,11 +140,14 @@ export function installEntityObserverLoad(options) {
       if (!bin) {
         if (bins.size >= 16) throw Error('Too many read owners');
         bin = {owner: captured, eligible: true, accessed: Object.create(null), missing: new Set()}; bins.set(captured, bin);
+        if (mountedEntityCardWitness === true && captured !== null) bin.rendered = new Set();
       }
       bin.eligible &&= eligible;
       if (present) {
         if (!Object.hasOwn(bin.accessed, id) && ++idCount > 8192) throw Error('Too many observed ids');
         bin.accessed[id] = (bin.accessed[id] ?? 0) + 1;
+        if (rendering && eligible && operation === 'get' && rendering.load === load &&
+            rendering.id === id && rendering.states === states && state?.entity_id === id) rendering.bin = bin;
       } else {
         if (!bin.missing.has(id) && ++idCount > 8192) throw Error('Too many observed ids');
         bin.missing.add(id);
@@ -136,7 +178,8 @@ export function installEntityObserverLoad(options) {
         throw Error('Read projection differs from callback');
       }
       const projections = Object.freeze(batch.map(bin => Object.freeze({owner: bin.owner,
-        lifetime_clean: bin.eligible, accessed: Object.freeze({...bin.accessed}), missing: Object.freeze([...bin.missing])})));
+        lifetime_clean: bin.eligible, accessed: Object.freeze({...bin.accessed}), missing: Object.freeze([...bin.missing]),
+        ...(bin.rendered ? {rendered: Object.freeze([...bin.rendered])} : {})})));
       const projection = Object.freeze({raw, utf8Bytes: encoder.encode(raw).length, owners: projections,
         audit_eligible: false, complete: false});
       onProjection(projection);
@@ -286,6 +329,10 @@ export function installEntityObserverLoad(options) {
     Object.defineProperty(proto, '_setLovelaceConfig', {configurable: true, writable: true,
       enumerable: publishDescriptor?.enumerable ?? false, value: publishWrapper});
     Object.defineProperty(proto, installation, {configurable: true, value: port});
+    if (mountedEntityCardWitness === true) {
+      if (host.customElements?.get('hui-entity-card')) installEntityRender();
+      else host.customElements.whenDefined('hui-entity-card').then(installEntityRender).catch(fail);
+    }
   } catch (error) { fail(error); }
   return port;
 }
