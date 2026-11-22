@@ -9,7 +9,18 @@ import io.panelassistant.android.DashboardStatusScreens
 import io.panelassistant.android.EntityHoldRig
 import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.PreparedEntityFilter
+import io.panelassistant.android.dashboardEntityDashboardPath
+import io.panelassistant.android.dashboardEntityFilterEnabled
+import io.panelassistant.android.dashboardEntityFilterIds
+import io.panelassistant.android.dashboardEntityInstanceKey
+import io.panelassistant.android.dashboardEntityInstanceUuid
 import io.panelassistant.android.fakePreferences
+import io.panelassistant.android.haUrl
+import io.panelassistant.android.http.JdbcStatePersistence
+import io.panelassistant.android.panelassistant.PanelAssistantEntityFilterRuntime
+import io.panelassistant.android.panelassistant.PanelAssistantManagement
+import io.panelassistant.android.persistence.SqliteStatePreferences
+import io.panelassistant.android.servedEntityFilterState
 import io.panelassistant.android.panelassistant.PanelAssistantFilterLoadOwner
 import io.panelassistant.android.panelassistant.PanelAssistantFilterObserverFactory
 import io.panelassistant.android.panelassistant.PanelAssistantFilterObserverRuntime
@@ -24,6 +35,7 @@ import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.selects.onTimeout
@@ -37,7 +49,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.File
 import java.io.IOException
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class EntityObserverDocumentBridgeTest {
@@ -752,21 +767,150 @@ class EntityObserverDocumentBridgeTest {
         EntityHoldRig.allocate(WebView::class.java), gateConfig(), ORIGINS,
     )
 
+    /** Entered by the cold catalog fixture, inside its Android SQLite adapter class loader. */
+    fun exerciseQueuedFirstSet(
+        directory: File,
+        seed: Map<String, Any>,
+        installConfig: (Any) -> Any,
+        catalogReads: () -> Int,
+        retire: Boolean,
+    ) = runTest {
+        val storage = JdbcStatePersistence(File(directory, "settings.db"))
+        assertTrue(storage.replace(seed))
+        val writer = Executors.newSingleThreadExecutor()
+        try {
+            val config = Config(SqliteStatePreferences(storage, writer))
+            val manager = installConfig(config) as EntityLearningManager
+            val runtime = PanelAssistantEntityFilterRuntime(config, manager, { testScheduler.currentTime })
+            // The socket reader runs on the rig's normal dispatcher. Only its parent's management worker is held.
+            val queued = ArrayDeque<Runnable>()
+            val workers = Executor { queued.addLast(it) }.asCoroutineDispatcher()
+            val rig = rig(
+                readPolicy = READ_POLICY, runtime = runtime, managementScope = CoroutineScope(backgroundScope.coroutineContext + workers),
+                credential = CREDENTIAL.copy(url = config.haUrl), instance = config.dashboardEntityInstanceUuid,
+            )
+            val gate = gate(authority = runtime::appliedAuthority)
+            gate.configureEntityFilter(config, gate.prepareEntityFilter(config))
+            val view = EntityHoldRig.allocate(WebView::class.java)
+            fun document() = requireNotNull(EntityObserverDocumentBridge.create(gate, gate.entityFilterLease, rig.owner::createFilterObserver))
+            val old = document()
+            gate.installDocumentStartFilter(view, config, setOf(config.haUrl))
+            var successor: EntityObserverDocumentBridge? = null
+            val children = listOf("sensor.child_a", "sensor.child_b")
+            val wanted = (children + listOf("light.static", "sensor.pinned_orphan")).sorted()
+            val dashboard = config.dashboardEntityDashboardPath.removePrefix("/")
+            suspend fun open(doc: EntityObserverDocumentBridge): String {
+                val ready = call(doc, 1, "begin", beginParams("request-1", "view").put("dashboard", dashboard)).getJSONObject("result")
+                val handle = ready.getString("handle")
+                assertTrue(call(doc, 2, "capture", capture(handle)).getJSONObject("result").getBoolean("accepted"))
+                return handle
+            }
+            fun custody() = JSONObject(manager.firstSetEvidenceJson()).getJSONObject("custody_cohort").getString("sha256")
+            try {
+                val session = requireNotNull(rig.owner.status.session)
+                val handle = open(old)
+                val raw = JSONObject().put("type", "entityLearningAccesses").put("payload", JSONObject()
+                    .put("accessed", JSONObject().put(children[0], 1).put(children[1], 1)).put("missing", JSONArray()))
+                val callback = JSONObject().put("handle", handle).put("raw", raw.toString())
+                assertTrue(call(old, 3, "callback", callback).getJSONObject("result").getBoolean("accepted"))
+                val id = call(old, 4, "cohort", cohort(handle, 1, *children.toTypedArray())).getJSONObject("result").getString("consumption")
+                runCurrent()
+                advanceTimeBy(10_000)
+                runCurrent()
+                val report = rig.socket.cohorts().single()
+                assertEquals(children, report.getJSONArray("read").strings())
+                assertEquals(id, report.getJSONObject("consumption").getString("id"))
+                rig.socket.inbound.send(filterResult(report, id, true))
+                runCurrent()
+
+                val before = storage.initialize()
+                val custodyHash = custody()
+                val args = JSONObject().put("entity_ids", JSONArray(wanted)).put("hash", EntityFilterProtocol.hash(wanted))
+                    .put("consumption", id).put("first_set_target", JSONObject().put("instance", config.dashboardEntityInstanceKey)
+                        .put("path", config.dashboardEntityDashboardPath).put("custody_hash", custodyHash))
+                val event = JSONObject().put("kind", "manage").put("session", session.token).put("command_id", "first")
+                    .put("op", "entity_filter.apply").put("args", args).put("deadline_ms", 10_000)
+                rig.socket.inbound.send(JSONObject().put("type", "event").put("id", rig.socket.sent.first().getLong("id"))
+                    .put("event", event).toString())
+                runCurrent()
+                assertEquals(1, queued.size)
+                assertNull(config.servedEntityFilterState())
+                if (retire) {
+                    old.close()
+                    assertTrue(gate.prepareObserverDocument(view, gate.entityFilterLease))
+                    val next = document().also { successor = it }
+                    assertNotEquals(handle, open(next))
+                    assertEquals("closed", call(old, 5, "callback", callback).getString("error"))
+                    assertFalse(call(next, 3, "callback", callback).getJSONObject("result").getBoolean("accepted"))
+                }
+                assertEquals(custodyHash, custody())
+                val reads = catalogReads()
+                queued.removeFirst().run()
+                runCurrent()
+                assertTrue("apply reached the final custody read", catalogReads() > reads)
+                val reply = rig.socket.sent.single { it.optString("command_id") == "first" }
+                assertEquals(session.token, reply.getString("session"))
+                assertEquals(session.token, rig.owner.status.session?.token)
+                assertEquals(1, rig.socket.sent.count { it.getString("type") == "panel_assistant/hello" })
+                val after = storage.initialize()
+                val reloaded = Config(SqliteStatePreferences(storage, writer))
+                if (retire) {
+                    assertEquals("refused", reply.getString("outcome"))
+                    assertEquals("not_commandable", reply.getString("code"))
+                    assertEquals(before, after)
+                    assertFalse(reloaded.dashboardEntityFilterEnabled)
+                    assertNull(reloaded.servedEntityFilterState())
+                    advanceTimeBy(10_000)
+                    runCurrent()
+                    assertEquals(listOf(report), rig.socket.cohorts())
+                    assertTrue(rig.socket.reports().all { it.getJSONObject("applied").getString("stream") == "unfiltered" })
+                } else {
+                    assertEquals("applied", reply.getString("outcome"))
+                    assertFalse(reply.getJSONObject("result").getBoolean("pending"))
+                    assertEquals("server", after["dashboard_entity_filter_authority"])
+                    assertEquals(config.dashboardEntityInstanceKey, after["dashboard_entity_server_instance"])
+                    assertEquals(config.haUrl, after["dashboard_entity_server_origin"])
+                    assertEquals(before["dashboard_entity_overrides"], after["dashboard_entity_overrides"])
+                    assertEquals(before["dashboard_entity_override_instance"], after["dashboard_entity_override_instance"])
+                    assertTrue(reloaded.dashboardEntityFilterEnabled)
+                    assertEquals(wanted, reloaded.dashboardEntityFilterIds)
+                    val saved = requireNotNull(reloaded.servedEntityFilterState())
+                    assertEquals(wanted, saved.wantedIds)
+                    assertEquals(wanted, saved.embodiedIds)
+                    assertFalse(saved.pending)
+                }
+            } finally {
+                successor?.close()
+                old.close()
+                gate.stopLease()
+                rig.owner.close()
+                runCurrent()
+            }
+        } finally { writer.shutdownNow() }
+    }
+
     private fun TestScope.rig(
         enabled: Boolean = true,
         connect: Boolean = true,
         answerContexts: Boolean = true,
         readPolicy: String? = null,
         limits: PanelAssistantFilterReporter.Limits = PanelAssistantFilterReporter.Limits(),
+        runtime: PanelAssistantEntityFilterRuntime? = null,
+        managementScope: CoroutineScope = backgroundScope,
+        credential: HaAuthOwner = CREDENTIAL,
+        instance: String? = null,
     ): Rig {
-        val reporter = PanelAssistantFilterReporter(limits)
+        val reporter = runtime?.loads?.reporter ?: PanelAssistantFilterReporter(limits)
         var nonce = 0L
-        val loads = PanelAssistantFilterLoadOwner(reporter, { testScheduler.currentTime }) { "nonce-${++nonce}" }
-        val socket = Socket(answerContexts, if (enabled) listOf("entity_filter") else emptyList(), readPolicy)
+        val loads = runtime?.loads ?: PanelAssistantFilterLoadOwner(reporter, { testScheduler.currentTime }) { "nonce-${++nonce}" }
+        val capabilities = listOfNotNull("entity_filter".takeIf { enabled }, "management".takeIf { runtime != null })
+        val socket = Socket(answerContexts, capabilities, readPolicy, instance)
         var connected = false
         val owner = PanelAssistantTransportOwner(
-            scope = backgroundScope,
-            auth = HaApiSessionProvider { HaApiSession("https://ha.example", "token", owner = CREDENTIAL) },
+            scope = managementScope,
+            auth = HaApiSessionProvider { HaApiSession(credential.url, "token", owner = credential) },
+            management = runtime?.let { PanelAssistantManagement.of({ error("unexpected snapshot") },
+                { _, _ -> error("unexpected settings") }, entityFilters = it.management) },
             connector = PanelAssistantTransportConnector { _, _ ->
                 if (connected) throw IOException("offline")
                 connected = true
@@ -776,7 +920,7 @@ class EntityObserverDocumentBridgeTest {
             jitter = { it }, log = {}, observeForHello = { true },
             filterReporter = reporter.takeIf { enabled }, filterLoads = loads.takeIf { enabled },
         )
-        if (connect) { owner.replaceDemand(DEMAND); runCurrent() }
+        if (connect) { owner.replaceDemand(DEMAND.copy(credential = credential)); runCurrent() }
         return Rig(owner, reporter, loads, socket)
     }
 
@@ -792,7 +936,7 @@ class EntityObserverDocumentBridgeTest {
     private suspend fun call(bridge: EntityObserverDocumentBridge, id: Long, method: String, params: JSONObject): JSONObject =
         JSONObject(bridge.receive(request(bridge, id, method, params))!!)
 
-    private class Socket(val answerContexts: Boolean, val capabilities: List<String>, val readPolicy: String?) : PanelAssistantTransportConnection {
+    private class Socket(val answerContexts: Boolean, val capabilities: List<String>, val readPolicy: String?, val instance: String?) : PanelAssistantTransportConnection {
         var answerReports = true
         val inbound = Channel<String>(Channel.UNLIMITED)
         val sent = mutableListOf<JSONObject>()
@@ -807,6 +951,8 @@ class EntityObserverDocumentBridgeTest {
             when (frame.getString("type")) {
                 "panel_assistant/hello" -> inbound.trySend(result(id, JSONObject().put("protocol", 5)
                     .put("session", "native-session").put("capabilities", JSONArray(capabilities))
+                    .apply { instance?.let { put("connection", JSONObject().put("instance_id", it)
+                        .put("user_id", "a".repeat(32)).put("urls", JSONArray())) } }
                     .put("integration", JSONObject().put("version", "1.1.0"))
                     .put("channels", JSONObject().put("accepted", 0).put("unknown", JSONArray()))))
                 "panel_assistant/filter_context" -> if (answerContexts) inbound.trySend(contextResult(frame, readPolicy))

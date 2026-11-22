@@ -244,6 +244,14 @@ class EntityEvidenceManagerRoutesTest {
         }
     }
 
+    @Test fun queuedFirstSetOnTheAcceptedConnectionRequiresItsAcknowledgedDocumentAtCommit() {
+        for (retire in listOf(true, false)) Harness().use { h ->
+            h.openCatalog(firstSet = true)
+            h.runQueuedFirstSet(retire)
+            assertEquals(if (retire) 0 else 1, h.rendererChanges.get())
+        }
+    }
+
     // Actual manager and SQL path remain unchanged.
     @Test fun mountedReadReturnsSavedSourceAndCompleteScopedStaticSet() = Harness().use { h ->
         testApplication {
@@ -493,6 +501,20 @@ class EntityEvidenceManagerRoutesTest {
             })
             return (reply.javaClass.getMethod("getOutcome").invoke(reply) as String) to
                 (reply.javaClass.getMethod("getCode").invoke(reply) as String?)
+        }
+
+        fun runQueuedFirstSet(retire: Boolean) {
+            // Run the accepted transport and document against the same manager classes as the SQLite adapter.
+            val caller = loader.loadClass("io.panelassistant.android.dashboard.EntityObserverDocumentBridgeTest")
+            val install: (Any) -> Any = { config -> requireNotNull(manager).also { setField(it, "config", config) } }
+            val catalogReads = { cursorCloses.get() }
+            try {
+                caller.getMethod("exerciseQueuedFirstSet", File::class.java, Map::class.java, Function1::class.java,
+                    Function0::class.java, Boolean::class.javaPrimitiveType)
+                    .invoke(caller.getDeclaredConstructor().newInstance(), directory, values.toMap(), install, catalogReads, retire)
+            } catch (failure: java.lang.reflect.InvocationTargetException) {
+                throw failure.targetException
+            }
         }
 
         fun attachUnopenedCatalog() {
