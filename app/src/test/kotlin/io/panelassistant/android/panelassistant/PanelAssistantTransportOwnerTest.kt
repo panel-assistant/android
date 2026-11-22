@@ -1619,6 +1619,26 @@ class PanelAssistantTransportOwnerTest {
         }
     }
 
+    @Test fun aStrictOlderPanelAssistantCanConnectAfterRefusingTheRestFallbackOffer() = runTest {
+        val rest = PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL
+        val legacy = Ha.accepting(capabilities = listOf(rest))
+        val connection = FakeConnection { frame, socket ->
+            if (frame.has("rest_api_fallback")) Ha.refusing("invalid_format")(frame, socket)
+            else legacy(frame, socket)
+        }
+        val harness = harness(connection, management = FakeManagement())
+        harness.owner.replaceDemand(DEMAND)
+        runCurrent()
+
+        val hellos = connection.sent.map(::JSONObject).filter { it.optString("type") == "panel_assistant/hello" }
+        assertEquals(listOf(1L, 2L), hellos.map { it.getLong("id") })
+        assertEquals(1, hellos.first().getInt("rest_api_fallback"))
+        assertFalse(hellos.last().has("rest_api_fallback"))
+        assertEquals(listOf(rest), harness.owner.status.session?.capabilities)
+        assertNull(harness.owner.status.session?.restApiFallbackKey)
+        harness.owner.close()
+    }
+
     /** The panel's Sendspin player: what the session hands it, and a way to send as the library would. */
     private class FakePlayer(private val id: String? = "C".repeat(43)) : PanelAssistantVoiceStreamPeer {
         val events = mutableListOf<String>()

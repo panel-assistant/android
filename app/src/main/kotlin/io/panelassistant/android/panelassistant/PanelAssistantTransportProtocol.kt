@@ -58,6 +58,8 @@ internal data class PanelAssistantSession(
     val voiceRunPipeline: Boolean = false,
     /** The address the session's socket connected to (not part of the reply); null when the connector cannot tell. */
     val connectedPeer: java.net.InetAddress? = null,
+    /** The paired Panel Assistant's ECDSA public verification key, in lowercase hex SPKI form. */
+    val restApiFallbackKey: String? = null,
 ) {
     /** The session token is a bearer for this session's requests; keep it out of logs. */
     override fun toString(): String =
@@ -330,7 +332,7 @@ internal object PanelAssistantTransportProtocol {
      * text, so a change to the handshake vocabulary changes the digest the integration records.
      */
     internal const val CANONICAL_CONTRACT: String =
-        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/ui_update","panel_assistant/report_log","panel_assistant/notification_callback","panel_assistant/report_ble"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_api_optional","unknown_state","logs","notifications_v2","notification_rich_v1"]}"""
+        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/ui_update","panel_assistant/report_log","panel_assistant/notification_callback","panel_assistant/report_ble"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_api_optional","unknown_state","logs","notifications_v2","notification_rich_v1"],"rest_api_fallback":1}"""
 
     val CONTRACT_DIGEST: String = MessageDigest.getInstance("SHA-256")
         .digest(CANONICAL_CONTRACT.toByteArray(Charsets.UTF_8))
@@ -362,6 +364,7 @@ internal object PanelAssistantTransportProtocol {
         bluetooth: JSONObject? = null,
         /** The presence offer (section 28.1, a top-level object), sent while Auto sleep uses Home Assistant presence. */
         presence: JSONObject? = null,
+        restApiFallback: Boolean = true,
     ): String = JSONObject()
         .put("id", id)
         .put("type", COMMAND_HELLO)
@@ -379,6 +382,7 @@ internal object PanelAssistantTransportProtocol {
         .apply { if (logs != null && CAPABILITY_LOGS in capabilities) put("logs", logs) }
         .apply { if (sharedSettings != null && CAPABILITY_MANAGEMENT in capabilities) put("shared_settings", sharedSettings) }
         .apply { if (CAPABILITY_MANAGEMENT in capabilities) put("managed_profiles", JSONObject().put("version", 1)) }
+        .apply { if (restApiFallback && CAPABILITY_REST_API_OPTIONAL in capabilities) put("rest_api_fallback", 1) }
         .apply { if (bluetooth != null) put("bluetooth", bluetooth) }
         .apply { if (presence != null) put("presence", presence) }
         .apply { if (addresses.isNotEmpty()) put("addresses", JSONArray(addresses)) }
@@ -505,6 +509,7 @@ internal object PanelAssistantTransportProtocol {
         frame: JSONObject,
         helloId: Long,
         offered: List<String> = CAPABILITIES,
+        restApiFallback: Boolean = true,
     ): PanelAssistantHelloOutcome? {
         if (frame.optString("type") != "result" || messageId(frame) != helloId) return null
         if (frame.opt("success") != true) {
@@ -557,7 +562,10 @@ internal object PanelAssistantTransportProtocol {
                 PanelBleWire.granted(result),
                 result.optJSONObject("presence"),
                 result.has("presence"),
-                voiceRunPipeline = CAPABILITY_VOICE in capabilities && result.opt("voice_run_pipeline") == true),
+                voiceRunPipeline = CAPABILITY_VOICE in capabilities && result.opt("voice_run_pipeline") == true,
+                restApiFallbackKey = (result.opt("rest_api_fallback_key") as? String)
+                    ?.takeIf { restApiFallback && CAPABILITY_REST_API_OPTIONAL in capabilities }
+                    ?.takeIf(PanelAssistantRestApiFallbackKey::hasWireShape)),
         )
     }
 

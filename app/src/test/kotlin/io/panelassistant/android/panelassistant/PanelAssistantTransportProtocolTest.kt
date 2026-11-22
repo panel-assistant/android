@@ -67,6 +67,7 @@ class PanelAssistantTransportProtocolTest {
     @Test fun `hello requires schema 3 so old integrations cannot bind an installation identity`() {
         val bare = JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY))
         assertFalse(bare.has("managed_profiles"))
+        assertFalse(bare.has("rest_api_fallback"))
         assertEquals(0, bare.getJSONArray("capabilities").length())
         assertEquals(0, bare.getJSONArray("channels").length())
         val hello = JSONObject(
@@ -76,6 +77,7 @@ class PanelAssistantTransportProtocolTest {
             ),
         )
         assertEquals(1, hello.getJSONObject("managed_profiles").getInt("version"))
+        assertEquals(1, hello.getInt("rest_api_fallback"))
         assertEquals(5, hello.getJSONObject("protocol").getInt("min"))
         assertEquals(5, hello.getJSONObject("protocol").getInt("max"))
         assertTrue(Regex("^[0-9a-f]{64}$").matches(hello.getString("contract_digest")))
@@ -96,7 +98,7 @@ class PanelAssistantTransportProtocolTest {
         // Pinned as a literal: a digest derived from JSON serialisation could differ between the
         // device's org.json and the JVM's, and the integration records whatever the panel sends.
         assertEquals(
-            "e11ba6239edc5637d7a523bdf17a56cb2d2c9b87c9029a67d332a5ce3068521d",
+            "1d136c6c67b172e29c096180a6db8d1428b60f0dca931031c8fbf9afdfa28ee8",
             PanelAssistantTransportProtocol.CONTRACT_DIGEST,
         )
     }
