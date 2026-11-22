@@ -182,6 +182,18 @@ internal class AudioPlaybackCoordinator(
         active?.cancel()
     }
 
+    /** Stop everything already admitted by the announcement lane without closing future admission. */
+    @Synchronized
+    fun stopAnnouncements() {
+        queued = null
+        pendingNotification = null
+        if (snapshot.state == State.QUEUED || snapshot.state == State.ACTIVE) {
+            snapshot = Snapshot(State.IDLE, snapshot.generation)
+        }
+        // Keep the cancelled run tracked until it drains, so future requests wait for cleanup.
+        active?.cancel()
+    }
+
     /** Cancel only the queued or active announcement that was assigned [expectedGeneration]. */
     @Synchronized
     fun cancelGeneration(expectedGeneration: Long): Boolean {
@@ -382,7 +394,11 @@ internal class AudioPlaybackCoordinator(
         runCatching { onFailure(error) }
         val detail = error.javaClass.simpleName.takeIf { it.isNotBlank() }?.take(MAX_ERROR_CHARS) ?: "error"
         synchronized(this) {
-            if (!closed && snapshot.generation == requestGeneration) snapshot = Snapshot(State.FAILED, requestGeneration, detail)
+            if (snapshot.generation == requestGeneration &&
+                (snapshot.state == State.QUEUED || snapshot.state == State.ACTIVE)
+            ) {
+                snapshot = Snapshot(State.FAILED, requestGeneration, detail)
+            }
             if (queued?.generation == requestGeneration) queued = null
         }
     }

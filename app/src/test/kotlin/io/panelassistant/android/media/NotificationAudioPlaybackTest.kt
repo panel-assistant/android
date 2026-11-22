@@ -26,6 +26,8 @@ class NotificationAudioPlaybackTest {
     private class Speaker : AudioPlaybackRunFactory {
         val played = mutableListOf<Pair<String?, NotificationAudioRoute>>()
         val stopped = mutableListOf<String?>()
+        val cancelled = mutableListOf<String?>()
+        var beforeFactoryReturns: () -> Unit = {}
         var prepared = CompletableDeferred(Unit)
         var finish: CompletableDeferred<Unit>? = null
         var cleanup: CompletableDeferred<Unit>? = null
@@ -50,8 +52,8 @@ class NotificationAudioPlaybackTest {
                 }
             }
 
-            override fun cancel() = Unit
-        }
+            override fun cancel() { cancelled += url }
+        }.also { beforeFactoryReturns() }
     }
 
     private class Playback(scope: TestScope) {
@@ -74,7 +76,7 @@ class NotificationAudioPlaybackTest {
             },
             post = { it() },
             announce = { _, _ -> error("this fixture only uses the media stream directly") },
-            cancelAnnouncement = {},
+            cancelAnnouncement = ::stopAnnouncements,
             muted = { mediaLevel == 0.0 },
             setMuted = {},
         )
@@ -86,9 +88,91 @@ class NotificationAudioPlaybackTest {
             alarmPlaybackAllowed = policy::alarmPlaybackAllowed,
         )
 
+        private fun stopAnnouncements(): Unit = lane.stopAnnouncements()
+
+        fun stopMedia() = media.command(PanelMediaCommand.Stop)
+
         fun startBackground() {
             media.command(PanelMediaCommand.Play("http://ha/music", announce = false))
             mediaPrepared()
+        }
+    }
+
+    @Test fun nativeMediaStopClearsThePlayingAnnouncementAndItsPendingAlert() = runTest {
+        val playback = Playback(this)
+        playback.startBackground()
+        val lane = playback.lane
+        lane.submit("announcement")
+        runCurrent()
+        val cleanup = CompletableDeferred<Unit>()
+        try {
+            playback.speaker.cleanup = cleanup
+            assertNotNull(lane.submitNotification(playback.owner, "before Stop", critical = true) { true })
+            assertTrue(playback.stopMedia())
+            runCurrent()
+            assertEquals(listOf("announcement"), playback.speaker.stopped)
+            assertEquals(listOf("start", "pause", "release"), playback.background)
+            cleanup.complete(Unit)
+            runCurrent()
+            assertEquals(listOf("announcement"), playback.speaker.played.map { it.first })
+
+            assertNotNull(lane.submitNotification(playback.owner, "after Stop", critical = false) { true })
+            runCurrent()
+            assertEquals(listOf("announcement", "after Stop"), playback.speaker.played.map { it.first })
+        } finally {
+            cleanup.complete(Unit)
+            assertTrue(lane.close(1_000))
+        }
+    }
+
+    @Test fun nativeMediaStopClearsAnOrdinaryQueuedAnnouncementAndTheAlertItWasReplacing() = runTest {
+        val playback = Playback(this)
+        val lane = playback.lane
+        try {
+            assertNotNull(lane.submitNotification(playback.owner, "alert", critical = false) { true })
+            runCurrent()
+            lane.submit("queued announcement")
+            assertTrue(playback.stopMedia())
+            runCurrent()
+
+            assertEquals(listOf("alert"), playback.speaker.played.map { it.first })
+            assertEquals(listOf("alert"), playback.speaker.stopped)
+        } finally {
+            assertTrue(lane.close(1_000))
+        }
+    }
+
+    @Test fun nativeMediaStopCancelsASelectedRunBeforeItCanPublish() = runTest {
+        val playback = Playback(this)
+        val lane = playback.lane
+        try {
+            playback.speaker.beforeFactoryReturns = { assertTrue(playback.stopMedia()) }
+            assertNotNull(lane.submitNotification(playback.owner, "selected", critical = false) { true })
+            runCurrent()
+
+            assertEquals(listOf("selected"), playback.speaker.cancelled)
+            assertTrue(playback.speaker.played.isEmpty())
+            assertEquals(AudioPlaybackCoordinator.State.IDLE, lane.snapshot().state)
+        } finally {
+            assertTrue(lane.close(1_000))
+        }
+    }
+
+    @Test fun nativeMediaStopKeepsTheLaneIdleIfASelectedFactoryFailsAfterStop() = runTest {
+        val playback = Playback(this)
+        val lane = playback.lane
+        try {
+            playback.speaker.beforeFactoryReturns = {
+                assertTrue(playback.stopMedia())
+                throw IllegalStateException("factory failed after Stop")
+            }
+            assertNotNull(lane.submitNotification(playback.owner, "selected", critical = false) { true })
+            runCurrent()
+
+            assertTrue(playback.speaker.played.isEmpty())
+            assertEquals(AudioPlaybackCoordinator.State.IDLE, lane.snapshot().state)
+        } finally {
+            assertTrue(lane.close(1_000))
         }
     }
 

@@ -166,7 +166,7 @@ internal class ServiceVoiceAudio(
             announce = { url, stream ->
                 if (stream != null && ::voice.isInitialized) voice.announceStreamedMedia(url, stream) else (if (stream != null) audio.submitStreamForGeneration(stream) else audio.submitForGeneration(url, speech = true)) != null
             },
-            cancelAnnouncement = { audio.snapshot().let { audio.cancelGeneration(it.generation) } },
+            cancelAnnouncement = { audio.stopAnnouncements() },
             ownerStopped = { if (::voice.isInitialized) voice.ownerStopped() },
             muted = volume()::isMuted,
             setMuted = volume()::setMuted,
