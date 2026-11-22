@@ -16,6 +16,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
@@ -105,7 +106,11 @@ internal class EntityObserverDocumentBridge private constructor(
         }
     }
 
-    private data class Command(val method: String, val params: JSONObject)
+    private data class Command(
+        val method: String,
+        val params: JSONObject,
+        val cohort: PanelAssistantFilterLoadOwner.MountedCohort? = null,
+    )
     private data class NativeResult(val value: JSONObject?)
 
     private suspend fun execute(id: Long, command: Command): String {
@@ -127,6 +132,7 @@ internal class EntityObserverDocumentBridge private constructor(
                     ))
                 }
                 "callback" -> port.callback(params.getString("handle"), params.getString("raw"))
+                "cohort" -> port.cohort(params.getString("handle"), requireNotNull(command.cohort))
                 "sourceError" -> port.sourceError(params.getString("handle"))
                 else -> return error(id, "invalid_request")
             }
@@ -155,6 +161,11 @@ internal class EntityObserverDocumentBridge private constructor(
         val keys = params.keys().asSequence().toSet()
         fun string(key: String, max: Int, empty: Boolean = false): Boolean =
             (params.opt(key) as? String)?.let { it.length in (if (empty) 0 else 1)..max } == true
+        if (method == "cohort") {
+            if (keys != setOf("handle", "slot", "generation", "library", "ids") || !string("handle", 256)) return null
+            val cohort = mountedCohort(params) ?: return null
+            return Command(method, params, cohort)
+        }
         val valid = when (method) {
             "begin" -> keys == setOf("request", "dashboard", "view") && string("request", 128) &&
                 string("dashboard", 64) && string("view", 255, empty = true)
@@ -172,6 +183,20 @@ internal class EntityObserverDocumentBridge private constructor(
             else -> false
         }
         return if (valid) Command(method, params) else null
+    }
+
+    private fun mountedCohort(params: JSONObject): PanelAssistantFilterLoadOwner.MountedCohort? {
+        val slot = params.opt("slot") as? String ?: return null
+        val generation = integer(params.opt("generation")) ?: return null
+        val library = params.opt("library") as? String ?: return null
+        val array = params.opt("ids") as? JSONArray ?: return null
+        if (array.length() !in 1..PanelAssistantFilterLoadOwner.MAX_COHORT_IDS) return null
+        val ids = List(array.length()) { array.opt(it) as? String ?: return null }
+        return try {
+            PanelAssistantFilterLoadOwner.MountedCohort(slot, generation, library, ids)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
     }
 
     private fun parse(raw: String): JSONObject? {

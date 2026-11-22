@@ -3,6 +3,9 @@ export function createEntityObserverNativePort({document, post, timeoutMs = 1900
   const exact = (value, keys) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
     Object.keys(value).sort().join() === [...keys].sort().join();
   const printable = (value, max) => typeof value === 'string' && value.length > 0 && value.length <= max && /^[\x20-\x7e]+$/.test(value);
+  const cohortIds = ids => Array.isArray(ids) && ids.length >= 1 && ids.length <= 250 &&
+    new Set(ids).size === ids.length && Array.from(ids).every(id =>
+      typeof id === 'string' && id.length <= 255 && /^[a-z0-9_]+\.[a-z0-9_]+$/.test(id));
   const scalar = (value, max) => {
     if (typeof value !== 'string' || value.length > max) return false;
     for (let at = 0; at < value.length; at++) {
@@ -38,6 +41,10 @@ export function createEntityObserverNativePort({document, post, timeoutMs = 1900
       exact(params.source, ['version', 'hash']) && params.source.version === 'pa-lovelace-source-v1' &&
       typeof params.source.hash === 'string' && /^[a-f0-9]{64}$/.test(params.source.hash);
     if (method === 'callback') return exact(params, ['handle', 'raw']) && printable(params.handle, 256) && typeof params.raw === 'string';
+    if (method === 'cohort') return exact(params, ['handle', 'slot', 'generation', 'library', 'ids']) &&
+      printable(params.handle, 256) && params.slot === '/views/0/cards/0' &&
+      Number.isSafeInteger(params.generation) && params.generation > 0 &&
+      typeof params.library === 'string' && /^[a-f0-9]{64}$/.test(params.library) && cohortIds(params.ids);
     if (method === 'sourceError') return (exact(params, ['handle']) || exact(params, ['handle', 'error'])) &&
       printable(params.handle, 256) && (!Object.hasOwn(params, 'error') || scalar(params.error, 256));
     return false;
@@ -77,7 +84,8 @@ export function createEntityObserverNativePort({document, post, timeoutMs = 1900
   }
   const native = Object.freeze({
     begin: params => call('begin', params), capture: params => call('capture', params),
-    callback: params => call('callback', params), sourceError: params => call('sourceError', params),
+    callback: params => call('callback', params), cohort: params => call('cohort', params),
+    sourceError: params => call('sourceError', params),
   });
   return Object.freeze({native, receive, close: () => close()});
 }
