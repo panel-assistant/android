@@ -235,11 +235,14 @@ class WebViewUpdateTest {
         finishWork()
         assertEquals("Exact installed bytes must prevent a second upload", 1, uploads.size)
         assertArrayEquals(fixture.bytes, uploads.single())
+        assertEquals(200, retry.status)
         assertFalse(retry.body.getBoolean("accepted"))
         assertEquals("installing", retry.body.getJSONObject("transaction").getString("state"))
+        assertTrue(retry.body.isNull("reason"))
         assertEquals("first-request", fixture.durable?.getString("request_id"))
         assertEquals("installed", fixture.durable?.getString("state"))
         assertEquals(1, rebinds)
+        assertTrue(owner.observe().isNull("reason"))
     }
 
     @Test fun legacyErrAllowsExplicitRetryAfterNegativeReadback() = runBlocking {

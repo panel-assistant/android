@@ -108,6 +108,8 @@ internal class WebViewUpdate(
         if (reason != null) return@synchronized answer(200, observation, false, reason)
         val spec = requireNotNull(selected).second
         if (artifactSha256 != spec.apkSha256) return@synchronized answer(409, observation, false, "candidate_changed")
+        // Keep the installed transaction visible until this process binds the replacement provider.
+        if (awaitsRebind(observation, spec)) return@synchronized answer(200, observation, false)
         val ticket = InstallProgress.start("WebView") ?: return@synchronized answer(409, observation, false, "busy")
         try {
             save(transaction(requestId, spec, observation.processId, "downloading"))
@@ -339,8 +341,6 @@ internal class WebViewUpdate(
         compareEngine(observed.engineVersion, spec.version)!! > 0 -> "current"
         // An equal version can carry different bytes. Exact APK readback clears a durable rejection in reconciliation.
         requestedSha256 == spec.apkSha256 && holdsArtifact(spec.apkSha256) -> PACKAGE_MANAGER_REJECTED
-        // A verified package replacement can still have an older renderer until the process rebinds.
-        requestedSha256 == spec.apkSha256 && awaitsRebind(observed, spec) -> "current"
         observed.versionCode == spec.versionCode && compareEngine(observed.engineVersion, spec.version) == 0 -> "current"
         !storageAdmits(observed, spec) -> "insufficient_storage"
         observed.route == "none" -> "no_install_route"
