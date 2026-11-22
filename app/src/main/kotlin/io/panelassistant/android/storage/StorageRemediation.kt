@@ -2,6 +2,7 @@ package io.panelassistant.android.storage
 
 import io.panelassistant.android.dashboard.RECOVERY_INSPECTION_COPY
 import io.panelassistant.android.dashboard.RECOVERY_INSPECTION_DIRECTORY_PREFIX
+import io.panelassistant.android.http.ApkUploadStaging
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.CompanionHelperProtocol
 import io.panelassistant.android.util.GuardDbMaintenanceProtocol
@@ -119,8 +120,7 @@ internal class DisposableFileSweeper(
         var failures = 0
         candidates.forEach { file ->
             val modified = file.lastModified()
-            // File timestamps can be rounded to seconds. An upload from the process's first
-            // second may still be the current retry, even when its recorded mtime looks earlier.
+            // Keep earlier-upload proof conservative when a filesystem rounds to seconds.
             val canVerifyEarlierUpload = modified / 1_000L < processStartMillis / 1_000L
             if (file.name in retained ||
                 !disposableFileOrphaned(modified, processStartMillis, now, 0L) ||
@@ -244,7 +244,10 @@ internal fun appOwnedDisposableFileRules(
     DisposableFileRule(
         DisposableDataClass.DOWNLOADS,
         cacheDir,
-        Regex("""(hapaneld-dl-|hapaneld-prepared-|apk-upload-)[0-9]+\.apk|hapaneld-helper-[0-9]+\.bin"""),
+        Regex("""(hapaneld-dl-|hapaneld-prepared-)[0-9]+\.apk|hapaneld-helper-[0-9]+\.bin|${ApkUploadStaging.fileName.pattern}"""),
+        retain = { candidates ->
+            candidates.filter(ApkUploadStaging::belongsToCurrentProcess).mapTo(mutableSetOf()) { it.name }
+        },
         matchesInstalledUpload = installedUploadMatch(installedApk),
     ),
     DisposableFileRule(
@@ -288,7 +291,7 @@ private fun installedUploadMatch(installedApk: File?): (File) -> Boolean {
     val installedSize by lazy { installedApk.length() }
     val installedDigest by lazy { runCatching { AppInstaller.sha256(installedApk) }.getOrNull() }
     return { file ->
-        file.name.startsWith("apk-upload-") && installedSize > 0L && file.length() == installedSize &&
+        ApkUploadStaging.fileName.matches(file.name) && installedSize > 0L && file.length() == installedSize &&
             installedDigest?.let { digest -> runCatching { AppInstaller.sha256(file) == digest }.getOrDefault(false) } == true
     }
 }
