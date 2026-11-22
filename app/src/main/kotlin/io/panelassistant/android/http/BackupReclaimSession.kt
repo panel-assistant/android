@@ -15,6 +15,7 @@ internal suspend fun reclaimDatabaseBackup(
     args: JSONObject,
     backups: SupersededDatabaseBackups?,
     blobs: PanelAssistantBlobs,
+    admit: () -> String?,
 ): PanelAssistantManageReply = withContext(Dispatchers.IO) {
     if (backups == null) return@withContext reclaimRefused("unsupported")
     if (operation == "backup_reclaim_inventory") {
@@ -36,7 +37,7 @@ internal suspend fun reclaimDatabaseBackup(
         (size as Number).toLong(),
     ) ?: return@withContext reclaimRefused("invalid-request")
     if (operation == "backup_reclaim_commit") {
-        val result = backups.reclaim(artifact)
+        val result = backups.reclaim(artifact, admit)
         val body = JSONObject().put("status", result.status).put("bytes", result.bytes)
         result.reason?.let { body.put("reason", it) }
         return@withContext reclaimApplied(body)

@@ -252,6 +252,7 @@ internal class ServiceHaLinks(
                 localAdb = io.panelassistant.android.panelassistant.LocalAdbRuntime.create(context, scope, config),
                 blobs = managementBlobs,
                 entityFilters = filterRuntime?.management,
+                reclaim = { op, args, admit -> server().reclaimRequest(op, args, haSessionAuthority, admit) },
             ) { op, args, onPending -> server().managementRequest(op, args, onPending, haSessionAuthority) },
             onConnected = config::markPanelAssistantConnected,
             onLifecycleNotice = { notice -> haLifecycle.onNativeNotice(notice) },

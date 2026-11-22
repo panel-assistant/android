@@ -16,6 +16,10 @@ import io.panelassistant.android.dashboard.SupersededDatabaseBackups
 import io.panelassistant.android.dashboard.observeDatabaseCompatibility
 import io.panelassistant.android.panelassistant.PanelAssistantBlobs
 import io.panelassistant.android.panelassistant.PanelAssistantManageReply
+import io.panelassistant.android.panelassistant.PanelAssistantManagement
+import io.panelassistant.android.panelassistant.PanelAssistantManagementRequests
+import io.panelassistant.android.panelassistant.PanelAssistantSession
+import io.panelassistant.android.panelassistant.PanelAssistantSessionEvent
 import io.panelassistant.android.security.ApprovalBroker
 import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.sensors.HaApiSession
@@ -201,6 +205,9 @@ class ControlPlaneSessionTest {
 
     private fun prepareReclaim(
         guardActive: () -> Boolean = { false },
+        inspectRecovery: (File) -> io.panelassistant.android.dashboard.DatabaseFileInspection? = {
+            io.panelassistant.android.dashboard.DatabaseFileInspection(1, true)
+        },
         unlink: (File) -> Int? = {
             Files.delete(it.toPath())
             null
@@ -223,6 +230,7 @@ class ControlPlaneSessionTest {
                     )
                 }.getOrNull()
             },
+            inspectRecovery = inspectRecovery,
             observe = {
                 observeDatabaseCompatibility(database) {
                     io.panelassistant.android.dashboard.DatabaseFileInspection(
@@ -236,8 +244,9 @@ class ControlPlaneSessionTest {
         return File(database.parentFile, "${database.name}.v2.superseded").apply { writeText(raw) }
     }
 
-    private fun reclaimRequest(op: String, args: JSONObject = JSONObject()): JSONObject =
-        requireNotNull(request("backup_reclaim_$op", args)?.result as? JSONObject)
+    private fun reclaimRequest(op: String, args: JSONObject = JSONObject()): JSONObject = runBlocking {
+        reclaimDatabaseBackup("backup_reclaim_$op", args, routes().supersededBackups(), blobs) { null }.result as JSONObject
+    }
 
     @Test fun exactSupersededDatabaseCanBeOffloadedAndAnAcknowledgmentRetried() {
         val artifact = prepareReclaim()
@@ -316,6 +325,67 @@ class ControlPlaneSessionTest {
         checksUntilReplacement = 2
         assertEquals("changed", reclaimRequest("commit", exact).getString("reason"))
         assertTrue(artifact.isFile)
+    }
+
+    @Test fun reclaimRequiresAnIntactAlternateOfTheNamedSchema() {
+        var inspection = io.panelassistant.android.dashboard.DatabaseFileInspection(1, false)
+        val artifact = prepareReclaim(inspectRecovery = { inspection })
+        val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+
+        assertEquals("local-recovery-required", reclaimRequest("commit", exact).getString("reason"))
+        inspection = io.panelassistant.android.dashboard.DatabaseFileInspection(2, true)
+        assertEquals("local-recovery-required", reclaimRequest("commit", exact).getString("reason"))
+        assertTrue(artifact.isFile)
+        inspection = io.panelassistant.android.dashboard.DatabaseFileInspection(1, true)
+        assertEquals("reclaimed", reclaimRequest("commit", exact).getString("status"))
+    }
+
+    @Test fun reclaimSessionCannotRemoveAfterCloseOrExpiry() = runBlocking {
+        lateinit var requests: PanelAssistantManagementRequests
+        var now = 0L
+        var expire = true
+        val attempted = kotlinx.coroutines.channels.Channel<Unit>(1)
+        val artifact = prepareReclaim(inspectRecovery = {
+            if (expire) now = 101L else requests.close()
+            io.panelassistant.android.dashboard.DatabaseFileInspection(1, true)
+        })
+        val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+        val management = PanelAssistantManagement.of(
+            read = { error("unexpected snapshot") },
+            write = { _, _ -> error("unexpected settings") },
+            reclaim = { op, args, admit ->
+                try {
+                    reclaimDatabaseBackup(op, args, routes().supersededBackups(), blobs, admit)
+                } finally {
+                    attempted.trySend(Unit)
+                }
+            },
+        )
+        requests = PanelAssistantManagementRequests(
+            this, management, PanelAssistantSession(5, "session", listOf("management"), "1"), { now }
+        )
+        try {
+            requests.onRequest(PanelAssistantSessionEvent.Manage("expired", "session", "backup_reclaim_commit", null, 100L, exact))
+            kotlinx.coroutines.withTimeout(5_000L) { attempted.receive() }
+            val answer = kotlinx.coroutines.withTimeout(5_000L) {
+                while (true) {
+                    val next = requests.next(1)
+                    if (next != null) return@withTimeout JSONObject(next)
+                    requests.wake.receive()
+                }
+                error("unreachable")
+            }
+            assertEquals("expired", answer.getJSONObject("result").getString("reason"))
+            assertTrue(artifact.isFile)
+
+            expire = false
+            requests.onRequest(PanelAssistantSessionEvent.Manage("closed", "session", "backup_reclaim_commit", null, 100L, exact))
+            kotlinx.coroutines.withTimeout(5_000L) { attempted.receive() }
+            assertNull(requests.next(1))
+            assertTrue(artifact.isFile)
+        } finally {
+            requests.close()
+        }
     }
 
     @Test fun reclaimReportsAReadOnlyFilesystemOnlyForTheExactArtifact() {

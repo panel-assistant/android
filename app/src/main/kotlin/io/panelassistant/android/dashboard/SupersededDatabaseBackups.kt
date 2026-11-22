@@ -23,12 +23,14 @@ internal class SupersededDatabaseBackups(
     private val target: File,
     private val fileState: (File) -> FileState? = ::ownedFileState,
     private val unlink: (File) -> Int? = ::unlinkFile,
+    private val inspectRecovery: (File) -> DatabaseFileInspection?,
     private val observe: () -> DatabaseCompatibilityObservation,
     private val guardActive: () -> Boolean,
     private val lease: DatabaseRestoreOpenLease,
 ) {
     constructor(context: Context) : this(
         target = context.getDatabasePath(EntityCatalogStore.DATABASE_NAME),
+        inspectRecovery = { inspectRecoveryDatabaseIsolated(it, context.cacheDir)?.inspection },
         observe = { DatabaseCompatibility.observe(context, EntityCatalogSchema.DATABASE_COMPATIBILITY) },
         guardActive = { guardDbPreparedArmStore(context).present() || guardDbSentinelStore(context).present() },
         lease = EntityCatalogStorePreOpen.DATABASE_RESTORE_OPEN_LEASE,
@@ -88,7 +90,7 @@ internal class SupersededDatabaseBackups(
         }
     } ?: Opened(null, "busy")
 
-    fun reclaim(expected: Artifact): Result = lease.whileIdle {
+    fun reclaim(expected: Artifact, admit: () -> String?): Result = lease.whileIdle {
         owned { observation, reason ->
             if (observation == null) return@owned Result("retained", reason = reason)
             val file = supersededFile(target, expected.schema)
@@ -96,13 +98,24 @@ internal class SupersededDatabaseBackups(
                 val incomplete = observation.recoveries.any { it.file == file }
                 return@owned if (incomplete) Result("retained", reason = "ambiguous") else Result("absent")
             }
-            if (!hasOtherRecovery(observation)) return@owned Result("retained", reason = "local-recovery-required")
             val inspected = inspectExact(file, expected.schema)
             if (inspected?.artifact != expected) return@owned Result("retained", reason = "changed")
+            val recovery = recoveryCandidates(observation).firstNotNullOfOrNull { copy ->
+                val before = fileState(copy.file) ?: return@firstNotNullOfOrNull null
+                val inspection = inspectRecovery(copy.file) ?: return@firstNotNullOfOrNull null
+                if (!inspection.integrityValid || inspection.schema != copy.namedSchema ||
+                    fileState(copy.file) != before || !recoveryCompanionsAbsent(copy.file)
+                ) return@firstNotNullOfOrNull null
+                copy.file to before
+            } ?: return@owned Result("retained", reason = "local-recovery-required")
             val removed = RemoteDebugSecurityTransitionGate.withLock {
                 InstallProgress.whileIdle commit@{
                     if (guardActive() || transaction.hasRestoreEvidence()) return@commit "busy"
                     if (fileState(file) != inspected.state || !recoveryCompanionsAbsent(file)) return@commit "changed"
+                    if (fileState(recovery.first) != recovery.second || !recoveryCompanionsAbsent(recovery.first)) {
+                        return@commit "local-recovery-required"
+                    }
+                    admit()?.let { return@commit it }
                     when (unlink(file)) {
                         null -> if (Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) "reclaimed" else "ambiguous"
                         OsConstants.EROFS -> "read-only-storage"
@@ -142,9 +155,14 @@ internal class SupersededDatabaseBackups(
 
     // A missing primary must still look like data loss. This command leaves the other recovery evidence local.
     private fun hasOtherRecovery(observation: DatabaseCompatibilityObservation): Boolean =
-        observation.recoveries.any {
+        recoveryCandidates(observation).any()
+
+    private fun recoveryCandidates(observation: DatabaseCompatibilityObservation) =
+        observation.recoveries.asSequence().filter {
             it.kind == RecoveryDatabaseKind.PREMIGRATE && it.regularFile && it.standalone &&
-                !it.incompleteClaim && it.namedSchema != null
+                !it.incompleteClaim && it.namedSchema != null &&
+                it.namedSchema in 1..EntityCatalogSchema.DATABASE_COMPATIBILITY.maximumSchema &&
+                it.file.name == "${target.name}.v${it.namedSchema}.premigrate"
         }
 
     private fun inspectExact(file: File, schema: Int): Inspected? = runCatching {

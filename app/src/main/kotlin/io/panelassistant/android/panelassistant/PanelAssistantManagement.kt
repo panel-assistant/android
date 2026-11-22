@@ -32,6 +32,8 @@ internal interface PanelAssistantManagement {
      */
     suspend fun request(op: String, args: JSONObject, onPending: () -> Unit): PanelAssistantManageReply?
 
+    suspend fun reclaimRequest(op: String, args: JSONObject, admit: () -> String?): PanelAssistantManageReply? = null
+
     suspend fun managedProfileRequest(op: String, args: JSONObject, admit: () -> Boolean): PanelAssistantManageReply? = null
 
     /**
@@ -57,6 +59,7 @@ internal interface PanelAssistantManagement {
             managedProfiles: suspend (String, JSONObject, () -> Boolean) -> PanelAssistantManageReply? = { _, _, _ -> null },
             haFacts: (String, JSONObject, String, () -> Boolean) -> Set<String> = { _, _, _, _ -> emptySet() },
             entityFilters: PanelAssistantEntityFilterManagement? = null,
+            reclaim: suspend (String, JSONObject, () -> String?) -> PanelAssistantManageReply? = { _, _, _ -> null },
             serve: suspend (String, JSONObject, () -> Unit) -> PanelAssistantManageReply? = { _, _, _ -> null },
         ): PanelAssistantManagement = object : PanelAssistantManagement {
             override val localAdb = localAdb
@@ -66,6 +69,8 @@ internal interface PanelAssistantManagement {
             override suspend fun applySettings(settings: Map<String, String>, admit: () -> Boolean) = write(settings, admit)
 
             override suspend fun request(op: String, args: JSONObject, onPending: () -> Unit) = serve(op, args, onPending)
+
+            override suspend fun reclaimRequest(op: String, args: JSONObject, admit: () -> String?) = reclaim(op, args, admit)
 
             override suspend fun managedProfileRequest(op: String, args: JSONObject, admit: () -> Boolean) = managedProfiles(op, args, admit)
 
@@ -416,6 +421,21 @@ internal class PanelAssistantManagementRequests(
                         }
                     }
                 }
+                Answer(event.commandId, reply.outcome, reply.code, reply.result)
+            }
+            "backup_reclaim_inventory", "backup_reclaim_read", "backup_reclaim_commit" -> {
+                if (PanelAssistantTransportProtocol.CAPABILITY_MANAGEMENT !in session.capabilities) {
+                    return refused(PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE)
+                }
+                if (event.argsMalformed) return refused(PanelAssistantCommandProcessor.CODE_INVALID_VALUE)
+                val reply = management.reclaimRequest(event.op, event.args ?: JSONObject()) {
+                    // Removal calls this under the same security gate that closes this session.
+                    when {
+                        closed -> "session_closed"
+                        monotonicMillis() - receivedAt > deadline -> PanelAssistantCommandProcessor.CODE_EXPIRED
+                        else -> null
+                    }
+                } ?: return refused(PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE)
                 Answer(event.commandId, reply.outcome, reply.code, reply.result)
             }
             else -> {

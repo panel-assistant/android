@@ -924,6 +924,14 @@ class PaneldServer internal constructor(
         )
     }
 
+    internal suspend fun reclaimRequest(
+        op: String,
+        args: JSONObject,
+        auth: HaApiSessionProvider,
+        admit: () -> String?,
+    ): PanelAssistantManageReply =
+        reclaimDatabaseBackup(op, args, controlPlane().supersededBackups(), PanelAssistantBlobs(auth), admit)
+
     /**
      * The named requests Panel Assistant makes over its session (protocol section 20.3): `status`, and the
      * update and backup routes, whose bytes move through Panel Assistant's blob view with [auth]'s credential.

@@ -44,8 +44,6 @@ internal object ControlPlaneSessionOps {
                 ?.let(::refused) ?: reply(startApkCommit(routes, commit))
         }
         BACKUP, AUTOMATIC_BACKUP -> backup(args, routes, blobs, automatic = op == AUTOMATIC_BACKUP)
-        "backup_reclaim_inventory", "backup_reclaim_read", "backup_reclaim_commit" ->
-            reclaimDatabaseBackup(op, args, routes.supersededBackups(), blobs)
         RESTORE -> restore(args, routes, blobs)
         WAKE_WORD_IMPORT -> reply(importWakeWord(routes, args, blobs))
         else -> null
