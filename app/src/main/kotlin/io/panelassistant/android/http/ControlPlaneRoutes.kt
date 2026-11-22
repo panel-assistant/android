@@ -12,6 +12,7 @@ import io.panelassistant.android.util.ReleaseCatalog
 import io.panelassistant.android.util.StreamDeadline
 import io.panelassistant.android.util.UpdateChecker
 import io.panelassistant.android.backup.PanelBackup
+import io.panelassistant.android.panelassistant.PanelAssistantUpdatePolicy
 import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.util.InstallOutcome
 import io.ktor.http.ContentType
@@ -97,7 +98,7 @@ internal data class ApkUploadRouteDependencies(
     val pending: PendingUploadStore,
     val createStagingFile: () -> File,
     val inspect: suspend (File) -> UploadedApkIdentity?,
-    val startInstall: (PendingUploadStore.Entry, InstallProgress.Ticket) -> Unit,
+    val startInstall: (PendingUploadStore.Entry, InstallProgress.Ticket, SignedRestUpdateAuthority?) -> Unit,
     val maxBytes: Long = PaneldServer.MAX_APK_UPLOAD_BYTES,
     val usableSpace: (File) -> Long = { staged -> staged.parentFile?.usableSpace ?: 0L },
     val receiveBody: (InputStream, OutputStream, Long) -> Long = { input, output, maxBytes ->
@@ -165,9 +166,13 @@ internal data class UploadedApkIdentity(
 /** Consumes the ordinary upload claim: installs the staged file, then deletes it. */
 internal suspend fun installUploadedApk(
     entry: PendingUploadStore.Entry,
-    install: suspend (File) -> InstallOutcome,
+    signedAuthority: SignedRestUpdateAuthority?,
+    install: suspend (File, (() -> PanelAssistantUpdatePolicy?)?) -> InstallOutcome,
 ): String = try {
-    when (val outcome = install(entry.file)) {
+    val signedCommitPolicy: (() -> PanelAssistantUpdatePolicy?)? = signedAuthority?.let { signed ->
+        { signed.policy.takeIf { signed.stillCurrent() } }
+    }
+    when (val outcome = install(entry.file, signedCommitPolicy)) {
         InstallOutcome.Succeeded -> "OK"
         is InstallOutcome.Failure -> outcome.message
     }
@@ -350,7 +355,8 @@ internal fun Route.controlPlaneRoutes(dependencies: ControlPlaneRouteDependencie
 
 private suspend fun handleApkCommit(call: OpCall, routes: ControlPlaneRouteDependencies) {
     val parameters = receiveBoundedFormParameters(call) ?: return
-    when (val commit = prepareApkCommit(routes, parameters["token"].orEmpty())) {
+    val authority = call.http?.signedRestUpdateAuthority()
+    when (val commit = prepareApkCommit(routes, parameters["token"].orEmpty(), authority)) {
         is ApkCommit.Answered -> call.respond(commit.answer)
         is ApkCommit.Ready -> {
             if (!routes.authorize(
@@ -368,27 +374,38 @@ private suspend fun handleApkCommit(call: OpCall, routes: ControlPlaneRouteDepen
 /** A commit request checked up to its approval: either already answered, or ready to approve and start. */
 internal sealed interface ApkCommit {
     class Answered(val answer: ControlPlaneAnswer) : ApkCommit
-    class Ready(val token: String, val summary: String) : ApkCommit
+    class Ready(val token: String, val summary: String, val signedAuthority: SignedRestUpdateAuthority?) : ApkCommit
 }
 
 /** Everything a commit checks before it asks for approval, the same for every door. */
-internal fun prepareApkCommit(routes: ControlPlaneRouteDependencies, token: String): ApkCommit {
+internal fun prepareApkCommit(
+    routes: ControlPlaneRouteDependencies,
+    token: String,
+    signedAuthority: SignedRestUpdateAuthority? = null,
+): ApkCommit {
     val dependencies = routes.apkUpload
     fun answered(status: HttpStatusCode, body: String) = ApkCommit.Answered(ControlPlaneAnswer(status, body))
     if (!dependencies.enabled()) {
         return answered(HttpStatusCode.Forbidden, """{"status":"disabled"}""")
     }
+    if (signedAuthority != null && (signedAuthority.stageToken != token || !signedAuthority.stillCurrent())) {
+        return ApkCommit.Answered(INVALID_SIGNED_APK_COMMIT)
+    }
     val inspected = dependencies.pending.peek(token)
         ?: return answered(HttpStatusCode.Conflict, """{"status":"stale-or-missing"}""")
+    if (signedAuthority != null && inspected.identity?.pkg != dependencies.ownPackage) {
+        return ApkCommit.Answered(INVALID_SIGNED_APK_COMMIT)
+    }
     val identitySummary = inspected.identity?.let(::uploadedApkApprovalSummary)
         ?: "Install the inspected uploaded APK"
-    return ApkCommit.Ready(token, identitySummary)
+    return ApkCommit.Ready(token, identitySummary, signedAuthority)
 }
 
 /** Claim the approved commit's staged APK and start installing it. */
 internal fun startApkCommit(routes: ControlPlaneRouteDependencies, commit: ApkCommit.Ready): ControlPlaneAnswer {
     val dependencies = routes.apkUpload
     val token = commit.token
+    if (commit.signedAuthority?.stillCurrent?.invoke() == false) return INVALID_SIGNED_APK_COMMIT
     // The operation lane is taken BEFORE the entry is claimed, so a claim is final: the entry leaves
     // the store only when its install genuinely starts, and there is no "claimed but might come back"
     // window for a discard to be lied to in — the busy answer below leaves the entry pending, visible
@@ -413,7 +430,7 @@ internal fun startApkCommit(routes: ControlPlaneRouteDependencies, commit: ApkCo
             """{"status":"stale-or-missing"}""",
         )
     }
-    dependencies.startInstall(claimed, progress)
+    dependencies.startInstall(claimed, progress, commit.signedAuthority)
     return ControlPlaneAnswer(HttpStatusCode.OK, """{"status":"started"}""")
 }
 
@@ -427,6 +444,10 @@ internal sealed interface StagedBytes {
 
 /** What a control route answers: the HTTP status and JSON body, whichever door the request came through. */
 internal class ControlPlaneAnswer(val status: HttpStatusCode, val body: String)
+
+private val INVALID_SIGNED_APK_COMMIT = ControlPlaneAnswer(
+    HttpStatusCode.Forbidden, """{"status":"signed-authority-invalid"}""",
+)
 
 private suspend fun OpCall.respond(answer: ControlPlaneAnswer) =
     respondText(answer.body, ContentType.Application.Json, answer.status)

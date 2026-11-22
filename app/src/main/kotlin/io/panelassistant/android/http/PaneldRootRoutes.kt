@@ -1,7 +1,9 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.RestApiAuthorization
 import io.panelassistant.android.util.GuardDbProcessAdmission
 import io.panelassistant.android.util.isLocalSource
+import io.panelassistant.android.util.isLoopbackPeer
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
@@ -24,10 +26,9 @@ internal fun Application.paneldRoot(
     setupRedirectLocation: (ApplicationCall) -> String,
     /** Whether only the stub serves (protocol section 20.8); see [StubEndpoints]. */
     uiRoutesClosed: () -> Boolean = { false },
-    /** Panel Assistant granted `rest_api_optional` and the owner's `rest_api` is off; see [RestApiGate]. */
-    restApiOff: () -> Boolean = { false },
-    /** The address the accepted Panel Assistant session connected to, blank when unknown. */
-    haSessionPeer: () -> String = { "" },
+    restApiAuthorization: () -> RestApiAuthorization? = { null },
+    restApiProof: RestApiProof = RestApiProof(),
+    directPeer: (ApplicationCall) -> String = { it.request.local.remoteAddress },
     goneCounts: GoneCounts = GoneCounts(),
     routes: Route.() -> Unit,
 ) {
@@ -73,9 +74,18 @@ internal fun Application.paneldRoot(
             call.respondText(StubEndpoints.GONE_BODY, ContentType.Application.Json, HttpStatusCode.Gone)
             return@intercept finish()
         }
-        if (RestApiGate.refuses(call.request.httpMethod, call.request.path(), call.request.origin.remoteAddress, restApiOff, haSessionPeer)) {
-            call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
-            return@intercept finish()
+        if (!StubEndpoints.admits(call.request.httpMethod, StubEndpoints.normalize(call.request.path()))) {
+            val state = restApiAuthorization()
+            val peer = directPeer(call)
+            val source = RestApiGate.literal(peer)
+            // A valid proof is consumed even if another grant already admits this request.
+            val proved = state != null && restApiProof.accepts(call, source, state, restApiAuthorization)
+            if (state?.off == true && !proved && !isLoopbackPeer(peer) &&
+                (source == null || state.peers.none { RestApiGate.literal(it) == source })
+            ) {
+                call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
+                return@intercept finish()
+            }
         }
     }
     routing(routes)

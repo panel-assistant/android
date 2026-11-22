@@ -22,6 +22,8 @@ import io.panelassistant.android.config.normalizedHaAreaName
 import io.panelassistant.android.config.panelIdSlug
 import io.panelassistant.android.dashboard.HomeDashboardLaunchCache
 import io.panelassistant.android.device.DeviceProfile
+import io.panelassistant.android.panelassistant.PanelAssistantRestApiFallbackKey
+import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.persistence.AppState
 import io.panelassistant.android.persistence.DurableVisibilityPreferences
 import io.panelassistant.android.util.DashboardTheme
@@ -29,10 +31,19 @@ import io.panelassistant.android.util.HaLink
 import io.panelassistant.android.util.SystemProps
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.interfaces.ECPublicKey
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 internal enum class AutoSleepWriteResult { UNCHANGED, COMMITTED, FAILED }
+
+internal class RestApiAuthorization(
+    val off: Boolean,
+    val fallbackKey: ECPublicKey?,
+    val bindingEpoch: Long,
+    val entryId: String?,
+    val peers: List<String>,
+)
 
 internal data class HaAuthSnapshot(
     val url: String,
@@ -779,15 +790,37 @@ class Config private constructor(
         return durableCommit { putBoolean(UI_ROUTES_CLOSED_PREF, closed) }
     }
 
-    /**
-     * Whether the bound Panel Assistant granted `rest_api_optional`: it needs no REST call to this panel, so the
-     * owner's [restApi] setting decides whether a LAN peer may use the HTTP API. Rewritten by every accepted hello
-     * and removed when the Home Assistant binding is forgotten, so setup calls are served until a new grant.
-     */
-    val restApiOptionalGranted: Boolean get() = prefs.getBoolean(REST_API_OPTIONAL_GRANTED_PREF, false)
+    /** Whether the current binding both granted REST fallback and supplied a usable public verifier. */
+    val restApiOptionalGranted: Boolean get() = synchronized(CONFIG_LOCK) { restApiVerifier() != null }
 
     /** The owner's REST API switch (setting `rest_api`); it matters only while [restApiOptionalGranted]. */
     val restApi: Boolean get() = boolPref("rest_api")
+
+    /** Read the owner preference, verifier, and binding together with the fence used by accepted hellos. */
+    internal fun restApiAuthorization(): RestApiAuthorization = synchronized(CONFIG_LOCK) {
+        val verifier = restApiVerifier()
+        RestApiAuthorization(
+            off = verifier != null && !restApi,
+            fallbackKey = verifier,
+            bindingEpoch = haRouteEpoch(),
+            entryId = verifier?.let { HaConnectionRoutes.panelAssistantEntryId(this) },
+            peers = haSessionPeers,
+        )
+    }
+
+    private var decodedRestApiVerifier: Pair<String, ECPublicKey?>? = null
+
+    private fun restApiVerifier(): ECPublicKey? {
+        if (!prefs.getBoolean(REST_API_OPTIONAL_GRANTED_PREF, false)) return null
+        val encoded = prefs.getString(REST_API_FALLBACK_KEY_PREF, null) ?: return null
+        return decodeRestApiVerifier(encoded)
+    }
+
+    private fun decodeRestApiVerifier(encoded: String): ECPublicKey? {
+        val cached = decodedRestApiVerifier
+        if (cached?.first == encoded) return cached.second
+        return PanelAssistantRestApiFallbackKey.decode(encoded).also { decodedRestApiVerifier = encoded to it }
+    }
 
     /**
      * Home Assistant's addresses as IP literals, comma-separated: the one the accepted Panel Assistant session's
@@ -799,33 +832,58 @@ class Config private constructor(
     val haSessionPeers: List<String> get() = haSessionPeer.split(',').filter(String::isNotEmpty)
 
     /**
-     * Record what an accepted hello says about the REST API: its `rest_api_optional` grant and the address its
-     * socket connected to. Every accepted hello rewrites the grant, so a hello without it reopens the API. A hello
-     * whose socket address is unknown keeps the last one: only [forgetRestApiSession] and forgetting the Home
-     * Assistant binding remove it.
+     * An accepted hello replaces the fallback grant and verifier. A hello without a usable verifier opens
+     * the API. An unknown socket address keeps the last recorded peers.
      */
-    fun recordRestApiSession(capabilities: Collection<String>, peer: java.net.InetAddress?): Boolean =
-        recordRestApiSession(capabilities, listOfNotNull(peer))
+    internal fun recordRestApiSession(
+        capabilities: Collection<String>,
+        peer: java.net.InetAddress?,
+        fallbackKey: String? = null,
+    ): Boolean = recordRestApiSession(capabilities, listOfNotNull(peer), fallbackKey)
 
-    /** [peers] empty keeps the last recorded set. */
-    fun recordRestApiSession(capabilities: Collection<String>, peers: Collection<java.net.InetAddress>): Boolean {
-        val granted = io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL in capabilities
+    internal fun recordRestApiSession(
+        capabilities: Collection<String>,
+        peers: Collection<java.net.InetAddress>,
+        fallbackKey: String? = null,
+    ): Boolean = synchronized(CONFIG_LOCK) {
+        val update = restApiSessionUpdate(capabilities, peers, fallbackKey)
+        update == null || durableCommit(update)
+    }
+
+    /** Called with the config lock so a route and its verifier can be written in one transaction. */
+    internal fun restApiSessionUpdate(
+        capabilities: Collection<String>,
+        peers: Collection<java.net.InetAddress>,
+        fallbackKey: String?,
+    ): (SharedPreferences.Editor.() -> Unit)? {
+        val currentKey = prefs.getString(REST_API_FALLBACK_KEY_PREF, null)
+        val key = fallbackKey?.takeIf {
+            PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL in capabilities &&
+                decodeRestApiVerifier(it) != null
+        }
+        val granted = key != null
         val address = peers.map { it.hostAddress.orEmpty().substringBefore('%') }.filter(String::isNotEmpty).distinct()
             .joinToString(",").ifEmpty { haSessionPeer }
-        if (granted == restApiOptionalGranted && address == haSessionPeer) return true
-        return durableCommit {
+        if (granted == prefs.getBoolean(REST_API_OPTIONAL_GRANTED_PREF, false) &&
+            address == haSessionPeer && key == currentKey) return null
+        return {
             putBoolean(REST_API_OPTIONAL_GRANTED_PREF, granted)
+            if (key == null) remove(REST_API_FALLBACK_KEY_PREF) else putString(REST_API_FALLBACK_KEY_PREF, key)
             if (address.isEmpty()) remove(HA_SESSION_PEER_PREF) else putString(HA_SESSION_PEER_PREF, address)
         }
     }
 
     /** Panel Assistant removed this panel (`entry_removed`): the API opens again until a new binding grants it. */
-    fun forgetRestApiSession(): Boolean {
-        if (!prefs.contains(REST_API_OPTIONAL_GRANTED_PREF) && !prefs.contains(HA_SESSION_PEER_PREF)) return true
-        return durableCommit {
-            remove(REST_API_OPTIONAL_GRANTED_PREF)
-            remove(HA_SESSION_PEER_PREF)
-        }
+    internal fun forgetRestApiSession(): Boolean = synchronized(CONFIG_LOCK) {
+        val keys = listOf(REST_API_OPTIONAL_GRANTED_PREF, REST_API_FALLBACK_KEY_PREF, HA_SESSION_PEER_PREF)
+        if (keys.none(prefs::contains)) return@synchronized true
+        durableCommit { clearRestApiSession(this) }
+    }
+
+    internal fun clearRestApiSession(editor: SharedPreferences.Editor) {
+        editor.remove(REST_API_OPTIONAL_GRANTED_PREF)
+        editor.remove(REST_API_FALLBACK_KEY_PREF)
+        editor.remove(HA_SESSION_PEER_PREF)
     }
 
     // Per-panel intended "home" dashboard path (e.g. "/lovelace/0"). When set, a reload keeps the hard
@@ -1824,6 +1882,7 @@ class Config private constructor(
         internal const val PANEL_ASSISTANT_CONNECTION_SEEN_PREF = "migration_notice_connection_seen"
         internal const val UI_ROUTES_CLOSED_PREF = "ui_routes_closed"
         internal const val REST_API_OPTIONAL_GRANTED_PREF = "rest_api_optional_granted"
+        private const val REST_API_FALLBACK_KEY_PREF = "device_local_rest_api_fallback_key"
         internal const val HA_SESSION_PEER_PREF = "ha_session_peer"
         /** Every Config wrapper addresses one process-wide SQLite namespace, so transaction ownership
          * must be process-wide as well. */

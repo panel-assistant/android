@@ -48,7 +48,7 @@ class RegisteredApkFetchCancellationTest {
                 enabled = { true }, rootAvailable = { true }, pending = pending,
                 createStagingFile = { temporary.newFile("fetch-${System.nanoTime()}.apk") },
                 inspect = { inspections.incrementAndGet(); UploadedApkIdentity("example.app", "1", null) },
-                startInstall = { _, _ -> error("fetch must never install") },
+                startInstall = { _, _, _ -> error("fetch must never install") },
                 fetch = { _, file, _, _ ->
                     fetches.incrementAndGet()
                     if (transfer) { entered.countDown(); check(release.await(10, TimeUnit.SECONDS)) }

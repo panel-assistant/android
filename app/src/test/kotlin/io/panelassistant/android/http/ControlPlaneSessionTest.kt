@@ -136,7 +136,7 @@ class ControlPlaneSessionTest {
             pending = pending,
             createStagingFile = { temporary.newFile() },
             inspect = { staged -> UploadedApkIdentity("own.panel", String(staged.readBytes()), null) },
-            startInstall = { claimed, progress ->
+            startInstall = { claimed, progress, _ ->
                 installed += claimed.file.readBytes()
                 InstallProgress.finish(progress, "installed")
             },

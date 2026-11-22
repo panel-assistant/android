@@ -180,12 +180,18 @@ internal fun Config.commitPanelAssistantPresence(value: String): Boolean = synch
     durableCommit { putString(io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.PREF, value) }
 }
 internal fun Config.haRouteEpoch(): Long = prefs.getLong(HaConnectionRoutes.EPOCH_KEY, 0L)
-internal fun Config.commitHaConnectionRecord(expected: HaConnectionRoute, value: String, changedRoute: Boolean): Boolean =
+internal fun Config.commitHaConnectionRecord(
+    expected: HaConnectionRoute,
+    value: String,
+    changedRoute: Boolean,
+    update: (SharedPreferences.Editor.() -> Unit)? = null,
+): Boolean =
     synchronized(CONFIG_LOCK) {
         if (!HaConnectionRoutes.isCurrent(this, expected)) return@synchronized false
         durableCommit {
             putString(HaConnectionRoutes.RECORD_KEY, value)
             if (changedRoute) putLong(HaConnectionRoutes.EPOCH_KEY, expected.epoch + 1)
+            update?.invoke(this)
         }
     }
 
@@ -259,9 +265,7 @@ internal fun Config.forgetHaRoutes(editor: SharedPreferences.Editor) {
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.PREF)
     // A new binding reopens the REST routes until its Panel Assistant grants both UI families (section 20.8).
     editor.remove(Config.UI_ROUTES_CLOSED_PREF)
-    // Likewise the REST API serves setup calls again until the new binding's Panel Assistant grants rest_api_optional.
-    editor.remove(Config.REST_API_OPTIONAL_GRANTED_PREF)
-    editor.remove(Config.HA_SESSION_PEER_PREF)
+    clearRestApiSession(editor)
     // A shared-settings revision belongs to the Home Assistant that sent it (section 25.1).
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.ID_PREF)
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.REVISION_PREF)

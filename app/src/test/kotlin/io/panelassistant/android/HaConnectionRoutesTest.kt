@@ -41,6 +41,10 @@ class HaConnectionRoutesTest {
     private val instance = "a".repeat(32)
     private val user = "b".repeat(32)
     private val helloIdentity = PanelAssistantHelloIdentity(did = "0".repeat(64), appVersion = "1.0.0", appVersionCode = 1)
+    // Standard P-256 generator, encoded as a named-curve SubjectPublicKeyInfo.
+    private val verifierHex = "3059301306072a8648ce3d020106082a8648ce3d03010703420004" +
+        "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296" +
+        "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5"
     private fun server() = Endpoint().also { servers += it }
     @After fun close() { servers.forEach { it.close() }; HaCredentialManager.forgetRefusal() }
 
@@ -188,7 +192,7 @@ class HaConnectionRoutesTest {
 
     @Test fun anAcceptedHelloRecordsItsRestApiGrantAndTheAddressItsSocketReached() = runTest {
         val ha = server()
-        val (config, _) = config(ha.url)
+        val (config, values) = config(ha.url)
         val owner = HaConnectionRoutes.current(config).owner
         val native = native(config, Socket(connectedPeer = java.net.InetAddress.getByName("192.0.2.5")))
         native.owner.replaceDemand(PanelAssistantTransportDemand(owner, helloIdentity))
@@ -201,6 +205,7 @@ class HaConnectionRoutesTest {
             protocol = 5, token = "opaque", integrationVersion = "1.1.0",
             capabilities = listOf(io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL),
             connectedPeer = java.net.InetAddress.getByName("::ffff:192.0.2.6"),
+            restApiFallbackKey = verifierHex,
         )
         // A dual-stack Home Assistant: the route's host resolves to both families, recorded beside the socket's.
         val resolved = mutableListOf<String>()
@@ -210,6 +215,7 @@ class HaConnectionRoutesTest {
         })
         assertEquals(listOf(java.net.URI(HaConnectionRoutes.current(config).url).host), resolved)
         assertTrue(config.restApiOptionalGranted)
+        assertTrue(Config(preferences(values, true)).restApiAuthorization().off)
         assertEquals(listOf("192.0.2.6", "192.168.50.8", "2001:db8:0:0:0:0:0:8"), config.haSessionPeers)
         // A failed lookup keeps the connected peer alone.
         assertTrue(bindAcceptedHello(config, HaConnectionRoutes.current(config), granted) { throw java.net.UnknownHostException(it) })
@@ -220,8 +226,63 @@ class HaConnectionRoutesTest {
         removed.owner.replaceDemand(PanelAssistantTransportDemand(owner, helloIdentity))
         runCurrent()
         assertFalse(config.restApiOptionalGranted)
+        assertNull(Config(preferences(values, true)).restApiAuthorization().fallbackKey)
         assertEquals("", config.haSessionPeer)
         removed.owner.close()
+    }
+
+    @Test fun aLegacyOrMalformedHelloKeepsTheRestApiAvailableUntilAValidGrant() {
+        val (config, values) = config("http://original.invalid:8123")
+        val capability = PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL
+        val route = HaConnectionRoutes.current(config)
+        values[Config.REST_API_OPTIONAL_GRANTED_PREF] = true
+        assertFalse("a persisted capability-only grant predates fallback proof", config.restApiAuthorization().off)
+
+        fun accept(capabilities: List<String>, key: Any?, offeredFallback: Boolean = true) {
+            val result = JSONObject().put("protocol", 5).put("session", "opaque")
+                .put("integration", JSONObject().put("version", "1.1.0"))
+                .put("capabilities", JSONArray(capabilities))
+                .put("rest_api_fallback_key", key)
+            val frame = JSONObject().put("id", 1L).put("type", "result").put("success", true).put("result", result)
+            val hello = PanelAssistantTransportProtocol.helloOutcome(frame, 1L, restApiFallback = offeredFallback)
+                as io.panelassistant.android.panelassistant.PanelAssistantHelloOutcome.Accepted
+            assertTrue(bindAcceptedHello(config, route, hello.session))
+        }
+
+        val malformed = listOf(null, JSONObject(), "0".repeat(182), verifierHex.uppercase(),
+            verifierHex.dropLast(128) + "0".repeat(128))
+        for (key in malformed) {
+            accept(listOf(capability), key)
+            assertFalse(config.restApiAuthorization().off)
+            assertNull(config.restApiAuthorization().fallbackKey)
+        }
+        accept(emptyList(), verifierHex)
+        assertFalse(config.restApiAuthorization().off)
+        accept(listOf(capability), verifierHex, offeredFallback = false)
+        assertFalse(config.restApiAuthorization().off)
+        accept(listOf(capability), verifierHex)
+        assertTrue(config.restApiAuthorization().off)
+        val original = config.restApiAuthorization().fallbackKey
+        assertNotNull(original)
+        val next = java.security.KeyPairGenerator.getInstance("EC")
+            .apply { initialize(java.security.spec.ECGenParameterSpec("secp256r1")) }
+            .generateKeyPair().public
+        accept(listOf(capability), next.encoded.joinToString("") { "%02x".format(it) })
+        assertArrayEquals(next.encoded, config.restApiAuthorization().fallbackKey?.encoded)
+
+        assertTrue(config.commitRaw(config.specOf("rest_api"), "true"))
+        assertFalse(config.restApiAuthorization().off)
+        accept(listOf(capability), null)
+        assertNull(config.restApiAuthorization().fallbackKey)
+        accept(listOf(capability), verifierHex)
+        assertTrue(config.restApi)
+        assertFalse(config.restApiAuthorization().off)
+        assertNotNull(config.restApiAuthorization().fallbackKey)
+
+        assertTrue(config.setHaConnection("http://replacement.invalid:8123", null))
+        val restarted = Config(preferences(values, true)).restApiAuthorization()
+        assertFalse(restarted.off)
+        assertNull(restarted.fallbackKey)
     }
 
     @Test fun onlyTheRouteThatSurvivesAddressLookupMayLearnAndRecordGrants() {
@@ -242,6 +303,7 @@ class HaConnectionRoutesTest {
                     capabilities = listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_RETIRED,
                         PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL),
                     connectedPeer = InetAddress.getByName("192.0.2.6"),
+                    restApiFallbackKey = verifierHex,
                     connection = advertisement().takeIf { advertisesRoutes },
                     entryId = "entry",
                     haFacts = JSONObject().put("device_id", "dev1"),
@@ -282,7 +344,7 @@ class HaConnectionRoutesTest {
         val ha = server()
         val capability = listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL)
         val granted = PanelAssistantSession(protocol = 5, token = "opaque", integrationVersion = "1.1.0",
-            capabilities = capability, connectedPeer = InetAddress.getByName("192.0.2.6"))
+            capabilities = capability, connectedPeer = InetAddress.getByName("192.0.2.6"), restApiFallbackKey = verifierHex)
         for (change in BindingChange.entries) {
             val (config, _) = config(ha.url)
             val route = HaConnectionRoutes.current(config)

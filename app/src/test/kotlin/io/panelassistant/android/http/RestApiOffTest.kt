@@ -6,11 +6,13 @@ import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.plugins.mutableOriginConnectionPoint
@@ -35,6 +37,8 @@ import io.panelassistant.android.panelassistant.PanelAssistantSession
 import io.panelassistant.android.panelassistant.PanelAssistantSessionEvent
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.setHaConnection
+import io.panelassistant.android.security.LocalApprovalBroker
+import io.panelassistant.android.util.AppInstaller
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -44,8 +48,13 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Test
+import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
@@ -54,6 +63,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -65,9 +75,18 @@ class RestApiOffTest {
     private val lan = "192.168.50.20"
     private val session = "192.168.50.9"
 
-    private fun grant(config: Config, peer: String? = session) =
+    private val pairing by lazy { newPairing() }
+    private val capability = listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL)
+
+    private fun newPairing(): KeyPair = KeyPairGenerator.getInstance("EC").apply {
+        initialize(ECGenParameterSpec("secp256r1"))
+    }.generateKeyPair()
+
+    private fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
+
+    private fun grant(config: Config, peer: String? = session, key: KeyPair = pairing) =
         assertTrue(config.recordRestApiSession(
-            listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL), peer?.let(InetAddress::getByName),
+            capability, listOfNotNull(peer?.let(InetAddress::getByName)), fallbackKey = key.public.encoded.hex(),
         ))
 
     /** The full production mount with the request's peer set as the listener would see it. */
@@ -77,7 +96,7 @@ class RestApiOffTest {
             testApplication {
                 application {
                     intercept(ApplicationCallPipeline.Setup) { context.mutableOriginConnectionPoint.remoteAddress = current }
-                    fixture.mount(this)
+                    fixture.server.mount(this) { current }
                 }
                 block(config, fixture) { current = it }
             }
@@ -139,7 +158,7 @@ class RestApiOffTest {
         // A ULA: the listener's LAN guard refuses a global IPv6 source before this gate is reached.
         val v6 = "fd12:3456:789a::8"
         assertTrue(config.recordRestApiSession(
-            listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL), listOf(InetAddress.getByName(v6), InetAddress.getByName(v4)),
+            capability, listOf(InetAddress.getByName(v6), InetAddress.getByName(v4)), fallbackKey = pairing.public.encoded.hex(),
         ))
         peer(v4)
         assertApi(read("/api/v1/config"), "Home Assistant's IPv4 address")
@@ -148,7 +167,7 @@ class RestApiOffTest {
         peer("fd12:3456:789a::9")
         assertOff(read("/api/v1/config"), "a third address")
         // A later hello with no reported address keeps the whole set.
-        assertTrue(config.recordRestApiSession(listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL), null))
+        grant(config, peer = null)
         peer(v4)
         assertApi(read("/api/v1/config"), "the set survives a hello with no address")
     }
@@ -191,6 +210,175 @@ class RestApiOffTest {
         assertFalse(config.restApiOptionalGranted)
         assertEquals("", config.haSessionPeer)
         assertApi(read("/api/v1/config"), "binding forgotten")
+    }
+
+    private val challengeToken = Regex("""(?:^| )rest_api_challenge=([0-9a-f]{64})(?: |\n|$)""")
+    private val installStatus = "/api/v1/install/status"
+    private val discard = "/api/v1/install/apk/discard"
+    private val commit = "/api/v1/install/apk/commit"
+
+    private suspend fun ApplicationTestBuilder.challenge(path: String = "/api/v1/health"): String {
+        val response = read("$path?rest_api_challenge=1")
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
+        return assertNotNull(challengeToken.find(response.bodyAsText())).groupValues[1]
+    }
+
+    private fun proof(
+        nonce: String,
+        method: HttpMethod,
+        target: String,
+        key: KeyPair = pairing,
+        update: String? = null,
+    ): String =
+        Signature.getInstance("SHA256withECDSA").run {
+            initSign(key.private)
+            val message = "rest-api-v1\n$nonce\n${method.value}\n$target" + (update?.let { "\n$it" } ?: "")
+            update(message.toByteArray(Charsets.UTF_8))
+            sign().hex()
+        }
+
+    private suspend fun ApplicationTestBuilder.proved(
+        path: String,
+        nonce: String,
+        proof: String,
+        method: HttpMethod = HttpMethod.Get,
+        form: String? = null,
+        forwardedFor: String? = null,
+        origin: String? = null,
+        update: String? = null,
+    ): HttpResponse = client.request(path) {
+        this.method = method
+        header("X-Panel-REST-Challenge", nonce)
+        header("X-Panel-REST-Proof", proof)
+        update?.let { header("X-Panel-REST-Update", it) }
+        forwardedFor?.let { header("X-Forwarded-For", it) }
+        origin?.let { header(HttpHeaders.Origin, it) }
+        if (form != null) {
+            header(HttpHeaders.ContentType, ContentType.Application.FormUrlEncoded.toString())
+            setBody(form)
+        }
+    }
+
+    @Test fun `paired proof admits one update request from a changed address`() = served { config, _, peer ->
+        assertTrue(config.recordRestApiSession(capability, InetAddress.getByName(session)))
+        assertServed(read(installStatus), "old capability without a verifier leaves REST reachable")
+        assertFalse(read("/api/v1/health?rest_api_challenge=1").bodyAsText().contains("rest_api_challenge="))
+        grant(config)
+        assertOff(read(installStatus), "new address without proof")
+        assertFalse(read("/api/v1/health").bodyAsText().contains("rest_api_challenge="))
+
+        val nonce = challenge("/health")
+        val signed = proof(nonce, HttpMethod.Get, installStatus)
+        peer("192.168.50.21")
+        assertOff(proved(installStatus, nonce, signed, forwardedFor = lan), "other direct peer spoofing forwarded address")
+        peer("::ffff:$lan")
+        assertApi(proved(installStatus, nonce, signed), "normalized direct peer reads install progress")
+        assertOff(proved(installStatus, nonce, signed), "same proof reused")
+
+        val outsider = challenge()
+        assertOff(proved(installStatus, outsider, proof(outsider, HttpMethod.Get, installStatus, newPairing())), "unpaired signer")
+    }
+
+    @Test fun `proof is scoped to the signed method and exact updater paths`() = served { config, _, _ ->
+        grant(config)
+        val wrongPath = challenge()
+        assertOff(proved(installStatus, wrongPath, proof(wrongPath, HttpMethod.Get, "/api/v1/status")), "proof for another updater path")
+        val wrongQuery = challenge()
+        assertOff(proved("$installStatus?poll=2", wrongQuery, proof(wrongQuery, HttpMethod.Get, "$installStatus?poll=1")), "changed query")
+        val withQuery = challenge()
+        assertApi(proved("$installStatus?poll=1", withQuery, proof(withQuery, HttpMethod.Get, "$installStatus?poll=1")), "signed query")
+        val wrongMethod = challenge()
+        assertOff(proved(discard, wrongMethod, proof(wrongMethod, HttpMethod.Get, discard), HttpMethod.Post), "proof for another method")
+        val configPath = "/api/v1/config"
+        val unrelated = challenge()
+        assertOff(proved(configPath, unrelated, proof(unrelated, HttpMethod.Get, configPath)), "valid signature for non-updater route")
+        val alternate = challenge()
+        assertOff(proved("${installStatus}/", alternate, proof(alternate, HttpMethod.Get, "${installStatus}/")), "alternate path")
+        assertFalse(config.restApi)
+    }
+
+    @Test fun `signed update request retains its form body and the origin guard`() = served { config, _, _ ->
+        grant(config)
+        val nonce = challenge()
+        val signed = proof(nonce, HttpMethod.Post, discard)
+        val crossOrigin = proved(discard, nonce, signed, HttpMethod.Post, form = "token=discarded", origin = "https://elsewhere.example")
+        assertEquals(HttpStatusCode.Forbidden, crossOrigin.status)
+        assertTrue(crossOrigin.bodyAsText().contains("cross-origin refused"))
+        val discarded = proved(discard, nonce, signed, HttpMethod.Post, form = "token=discarded")
+        assertApi(discarded, "the original discard operation read the token")
+        assertFalse(JSONObject(discarded.bodyAsText()).getBoolean("discarded"))
+        val missing = challenge()
+        val empty = proved(discard, missing, proof(missing, HttpMethod.Post, discard), HttpMethod.Post, form = "token=")
+        assertEquals(HttpStatusCode.BadRequest, empty.status)
+        assertEquals("invalid-request", JSONObject(empty.bodyAsText()).getString("error"))
+    }
+
+    @Test fun `signed commit still needs Hardened approval for the staged APK`() = served { config, fixture, _ ->
+        assertTrue(config.setSecurityMode(Config.SecurityMode.HARDENED))
+        grant(config)
+        val file = File(fixture.context.cacheDir, "inspected.apk").apply { writeText("fixture APK") }
+        val lease = (fixture.pending.begin() as PendingUploadStore.BeginResult.Granted).lease
+        val staged = assertNotNull(fixture.pending.stage(
+            lease, file, UploadedApkIdentity(AppInstaller.HA_PANELD.pkg, "1.0.1", null),
+        ))
+        val nonce = challenge()
+        val update = "5:5:0:${staged.token}"
+        val response = proved(
+            commit, nonce, proof(nonce, HttpMethod.Post, commit, update = update), HttpMethod.Post,
+            form = "token=${staged.token}", update = update,
+        )
+        assertEquals(HttpStatusCode.Accepted, response.status, response.bodyAsText())
+        val answer = JSONObject(response.bodyAsText())
+        try {
+            assertEquals("approval-required", answer.getString("error"))
+            assertNotNull(fixture.pending.peek(staged.token))
+            assertTrue(file.isFile)
+        } finally {
+            if (answer.has("approval_id")) LocalApprovalBroker.instance.deny(answer.getString("approval_id"))
+        }
+    }
+
+    @Test fun `signed commit requires the exact valid update authority header`() = served { config, _, _ ->
+        grant(config)
+        val missing = challenge()
+        assertOff(proved(commit, missing, proof(missing, HttpMethod.Post, commit), HttpMethod.Post), "omitted update policy")
+
+        val corrupt = challenge()
+        val invalidPolicy = "6:5:0:stage-token"
+        assertOff(proved(
+            commit, corrupt, proof(corrupt, HttpMethod.Post, commit, update = invalidPolicy), HttpMethod.Post,
+            update = invalidPolicy,
+        ), "signed but inverted protocol range")
+
+        val tampered = challenge()
+        val validPolicy = "5:5:0:stage-token"
+        assertOff(proved(
+            commit, tampered, proof(tampered, HttpMethod.Post, commit, update = validPolicy), HttpMethod.Post,
+            update = "5:5:1:stage-token",
+        ), "altered prerelease policy")
+
+        val wrongRoute = challenge()
+        assertOff(proved(
+            discard, wrongRoute, proof(wrongRoute, HttpMethod.Post, discard, update = validPolicy), HttpMethod.Post,
+            update = validPolicy,
+        ), "update authority on a non-commit route")
+    }
+
+    @Test fun `a challenge is invalid after Home Assistant is replaced or its verifier rotates`() = served { config, _, _ ->
+        assertTrue(config.setHaConnection("http://ha.test:8123", "access"))
+        grant(config)
+        val oldBinding = challenge()
+        assertTrue(config.setHaConnection("http://other-ha.test:8123", "other-access"))
+        grant(config)
+        assertOff(proved(installStatus, oldBinding, proof(oldBinding, HttpMethod.Get, installStatus)), "challenge from former binding")
+
+        val oldKey = challenge()
+        val replacement = newPairing()
+        grant(config, key = replacement)
+        assertOff(proved(installStatus, oldKey, proof(oldKey, HttpMethod.Get, installStatus, replacement)), "challenge issued under former verifier")
+        val current = challenge()
+        assertApi(proved(installStatus, current, proof(current, HttpMethod.Get, installStatus, replacement)), "fresh challenge under the new verifier")
     }
 
     // ---- Writers of rest_api ------------------------------------------------------------------------------

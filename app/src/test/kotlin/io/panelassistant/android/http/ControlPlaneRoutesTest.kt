@@ -1,6 +1,9 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.RestApiAuthorization
 import io.panelassistant.android.backup.PanelBackup
+import io.panelassistant.android.panelassistant.PanelAssistantUpdatePolicy
+import io.panelassistant.android.util.DatabaseCompatibilityApkContract
 import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.util.InstallOutcome
 import kotlinx.coroutines.runBlocking
@@ -9,6 +12,7 @@ import io.panelassistant.android.util.ByteLimitExceeded
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.InstallProgress
 import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsBytes
@@ -18,9 +22,11 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.routing.routing
+import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.response.respondText
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.call
 import io.ktor.server.testing.testApplication
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -34,9 +40,158 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
 
 class ControlPlaneRoutesTest {
     @get:Rule val temporary = TemporaryFolder()
+
+    @Test
+    fun signedApkCommitAdmitsOnlyCurrentPolicyForItsClaimedPanelApk() = testApplication {
+        val pairing = KeyPairGenerator.getInstance("EC").apply {
+            initialize(ECGenParameterSpec("secp256r1"))
+        }.generateKeyPair()
+        val peer = "192.168.50.22"
+        val path = "/api/v1/install/apk/commit"
+        var epoch = 0L
+        val authorization = { RestApiAuthorization(true, pairing.public as ECPublicKey, epoch, "ha", emptyList()) }
+        val proofs = RestApiProof()
+        val pending = PendingUploadStore(monotonicMs = { 0 }).apply { open() }
+        val packageName = AppInstaller.HA_PANELD.pkg
+        val signer = AppInstaller.HA_PANELD.certSha256
+        val candidate = AppInstaller.ApkInfo(
+            pkg = packageName,
+            version = "1.1.0-rc1",
+            signerSha256 = signer,
+            databaseCompatibility = DatabaseCompatibilityApkContract.Parsed.Valid(
+                DatabaseCompatibilityApkContract.Boundary(1, "ha-paneld.db", 11, 14),
+            ),
+            versionCode = Long.MAX_VALUE,
+            nativeProtocolRange = 5..5,
+        )
+        var beforeClaim = {}
+        var duringInstalledPackageRead = {}
+        var approvals = 0
+        var submissions = 0
+        var installResult: String? = null
+        val upload = ApkUploadRouteDependencies(
+            enabled = { true },
+            rootAvailable = { false },
+            ownPackage = packageName,
+            pending = pending,
+            createStagingFile = { error("already staged") },
+            inspect = { error("already inspected") },
+            startInstall = { entry, progress, authority ->
+                installResult = runBlocking {
+                    installUploadedApk(entry, authority) { file, signedCommitPolicy ->
+                        assertEquals(entry.token, file.readText())
+                        val refusal = AppInstaller.localInstallAdmissionRefusal(candidate, packageName, signedCommitPolicy) { null }
+                            ?: AppInstaller.currentPanelUpdateRefusal(candidate, signedCommitPolicy) {
+                                duringInstalledPackageRead()
+                                1L
+                            }
+                        if (refusal == null) {
+                            submissions++
+                            InstallOutcome.Succeeded
+                        } else InstallOutcome.Rejected(refusal)
+                    }
+                }
+                InstallProgress.finish(progress, requireNotNull(installResult))
+            },
+        )
+        application {
+            paneldRoot(
+                allowedHosts = { setOf("localhost") },
+                setupNeedsUser = { false },
+                setupRedirectLocation = { error("not setting up") },
+                restApiAuthorization = authorization,
+                restApiProof = proofs,
+                directPeer = { peer },
+            ) {
+                get("/health") {
+                    call.respondText(proofs.healthLineWithChallenge(call, "OK", peer, authorization))
+                }
+                controlPlaneRoutes(dependencies(apkUpload = upload, authorize = { _, _, _, _ ->
+                    approvals++
+                    beforeClaim()
+                    true
+                }))
+            }
+        }
+        fun stage(pkg: String = packageName): PendingUploadStore.Entry {
+            val lease = (pending.begin() as PendingUploadStore.BeginResult.Granted).lease
+            val file = temporary.newFile()
+            return requireNotNull(pending.stage(lease, file, UploadedApkIdentity(pkg, candidate.version, signer)))
+                .also { file.writeText(it.token) }
+        }
+        suspend fun commit(
+            entry: PendingUploadStore.Entry,
+            policy: String = "5:5:1",
+            signedToken: String = entry.token,
+        ): io.ktor.client.statement.HttpResponse {
+            val challenge = client.get("/health?rest_api_challenge=1").bodyAsText()
+                .substringAfter("rest_api_challenge=").trim()
+            val update = "$policy:$signedToken"
+            val signature = Signature.getInstance("SHA256withECDSA").run {
+                initSign(pairing.private)
+                update("rest-api-v1\n$challenge\nPOST\n$path\n$update".toByteArray())
+                sign().joinToString("") { "%02x".format(it) }
+            }
+            return client.post(path) {
+                header("X-Panel-REST-Challenge", challenge)
+                header("X-Panel-REST-Proof", signature)
+                header("X-Panel-REST-Update", update)
+                contentType(ContentType.Application.FormUrlEncoded)
+                setBody("token=${entry.token}")
+            }
+        }
+        val previousLive = AppInstaller.livePanelUpdatePolicy
+        AppInstaller.livePanelUpdatePolicy = null
+        try {
+            val valid = stage()
+            val other = commit(valid, signedToken = "another-stage-token")
+            assertEquals(HttpStatusCode.Forbidden, other.status)
+            assertEquals("""{"status":"signed-authority-invalid"}""", other.bodyAsText())
+            assertEquals(0, approvals)
+            assertTrue(valid.file.isFile)
+            assertEquals(HttpStatusCode.OK, commit(valid).status)
+            assertEquals("OK", installResult)
+            assertEquals(1, submissions)
+            assertFalse(valid.file.exists())
+            assertEquals(HttpStatusCode.Conflict, commit(valid).status)
+
+            val mismatch = stage()
+            assertEquals(HttpStatusCode.OK, commit(mismatch, policy = "6:6:1").status)
+            assertEquals("candidate cannot speak to the running Panel Assistant", installResult)
+
+            AppInstaller.livePanelUpdatePolicy = { PanelAssistantUpdatePolicy(5, 5, prerelease = false) }
+            assertEquals(HttpStatusCode.OK, commit(stage()).status)
+            assertEquals("Panel Assistant update policy permits stable builds only", installResult)
+
+            val revoked = stage()
+            beforeClaim = { epoch++ }
+            assertEquals(HttpStatusCode.Forbidden, commit(revoked).status)
+            assertTrue(revoked.file.isFile)
+            beforeClaim = {}
+
+            // Revoke after initial admission. A newly connected session still cannot submit this job.
+            AppInstaller.livePanelUpdatePolicy = { PanelAssistantUpdatePolicy(5, 5, prerelease = true) }
+            duringInstalledPackageRead = { epoch++ }
+            assertEquals(HttpStatusCode.OK, commit(revoked).status)
+            assertEquals("Panel Assistant must be online with update policy", installResult)
+            assertFalse(revoked.file.exists())
+
+            val unrelated = stage("example.unrelated")
+            assertEquals(HttpStatusCode.Forbidden, commit(unrelated).status)
+            assertTrue(unrelated.file.isFile)
+            assertEquals(1, submissions)
+        } finally {
+            AppInstaller.livePanelUpdatePolicy = previousLive
+            pending.close()
+        }
+    }
 
     @Test
     fun playRoutesParseBoundedBodiesAndReflectAudioAdmission() = testApplication {
@@ -410,7 +565,7 @@ class ControlPlaneRoutesTest {
                 if (closeDuringInspection) pending.close()
                 identity
             },
-            startInstall = { entry, progress ->
+            startInstall = { entry, progress, _ ->
                 installed = entry
                 InstallProgress.finish(progress, "installed")
             },
@@ -517,7 +672,7 @@ class ControlPlaneRoutesTest {
             pending = pending,
             createStagingFile = { temporary.newFile() },
             inspect = { identity },
-            startInstall = { _, progress -> InstallProgress.finish(progress, "installed") },
+            startInstall = { _, progress, _ -> InstallProgress.finish(progress, "installed") },
             maxBytes = 16,
             receiveBody = { input, output, maxBytes -> BoundedStreams.copy(input, output, maxBytes) },
         )
@@ -566,7 +721,7 @@ class ControlPlaneRoutesTest {
                 temporary.newFile("fetch-${++fileId}.apk").also { stagedFiles += it }
             },
             inspect = { identity },
-            startInstall = { entry, progress ->
+            startInstall = { entry, progress, _ ->
                 installed = entry
                 InstallProgress.finish(progress, "installed")
             },
@@ -729,7 +884,7 @@ class ControlPlaneRoutesTest {
             pending = pending,
             createStagingFile = { temporary.newFile("cancel-${++fileId}.apk").also { stagedFiles += it } },
             inspect = { UploadedApkIdentity("example.panel", "1.2.3", null) },
-            startInstall = { _, ticket -> InstallProgress.finish(ticket, "done") },
+            startInstall = { _, ticket, _ -> InstallProgress.finish(ticket, "done") },
             maxBytes = 16,
             usableSpace = { Long.MAX_VALUE },
             fetch = { _, dest, _, abort ->
@@ -791,7 +946,7 @@ class ControlPlaneRoutesTest {
             pending = PendingUploadStore().apply { open() },
             createStagingFile = { error("unused") },
             inspect = { error("unused") },
-            startInstall = { _, _ -> error("unused") },
+            startInstall = { _, _, _ -> error("unused") },
         )
         application { routing { controlPlaneRoutes(dependencies(apkUpload = upload)) } }
 
@@ -819,7 +974,7 @@ class ControlPlaneRoutesTest {
             pending = pending,
             createStagingFile = { temporary.newFile("discard-${++fileId}.apk").also { stagedFiles += it } },
             inspect = { UploadedApkIdentity("example.panel", "1.2.3", null) },
-            startInstall = { entry, progress ->
+            startInstall = { entry, progress, _ ->
                 installed = entry
                 InstallProgress.finish(progress, "installed")
             },
@@ -1038,7 +1193,7 @@ class ControlPlaneRoutesTest {
             pending = pending,
             createStagingFile = { error("unused") },
             inspect = { error("unused") },
-            startInstall = { _, ticket -> InstallProgress.finish(ticket, "done") },
+            startInstall = { _, ticket, _ -> InstallProgress.finish(ticket, "done") },
         )
         application {
             routing {
@@ -1222,7 +1377,7 @@ class ControlPlaneRoutesTest {
         pending = PendingUploadStore(),
         createStagingFile = { error("unused") },
         inspect = { error("unused") },
-        startInstall = { _, _ -> error("unused") },
+        startInstall = { _, _, _ -> error("unused") },
     )
 
     private suspend fun io.ktor.server.testing.ApplicationTestBuilder.assertJsonPost(

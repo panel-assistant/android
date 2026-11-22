@@ -66,11 +66,15 @@ internal fun bindAcceptedHello(
     val bound = config.synchronizedTransaction {
         if (!HaConnectionRoutes.isCurrent(config, route)) return@synchronizedTransaction false
         val connection = accepted.connection
-        if (connection != null && !HaConnectionRoutes.learn(config, route, connection, accepted.entryId)) {
-            return@synchronizedTransaction false
+        val updateRest = config.restApiSessionUpdate(accepted.capabilities, peers, accepted.restApiFallbackKey)
+        val recorded = if (connection != null) {
+            HaConnectionRoutes.learn(config, route, connection, accepted.entryId, update = updateRest)
+        } else {
+            updateRest == null || config.durableCommit(updateRest)
         }
+        if (!recorded) return@synchronizedTransaction false
         config.recordPanelAssistantGrant(accepted.capabilities)
-        config.recordRestApiSession(accepted.capabilities, peers)
+        true
     }
     if (!bound) return false
     io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.replace(config, route, accepted.haFacts, accepted.token)
