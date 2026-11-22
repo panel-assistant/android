@@ -129,7 +129,6 @@ export function installEntityObserverLoad(options) {
       deviceSelector(producer._config) === load.device;
   }
   function selectedView(producer, load) {
-    if (!selectedProducer(producer, load)) return null;
     const wrapper = producer.parentElement;
     if (wrapper?.localName !== 'hui-card' || wrapper.preview || wrapper._element !== producer ||
         wrapper.config !== load.directSlot || wrapper._elementConfig !== load.directSlot) return null;
@@ -137,10 +136,13 @@ export function installEntityObserverLoad(options) {
     return view?.index === 0 && view._cards?.[0] === wrapper && view._config?.cards?.[0] === load.directSlot &&
       load.panel.lovelace.config.views?.[0]?.cards?.[0] === load.directSlot ? view : null;
   }
-  function currentGeneration(load, generation) {
+  function currentOutput(load, generation) {
     const {producer, config, output, ids} = generation;
     return load.generation === generation && producer._config === config && producer._entities === output &&
-      selectedView(producer, load) && sameIds(outputIds(output), ids);
+      selectedProducer(producer, load) && sameIds(outputIds(output), ids);
+  }
+  function currentGeneration(load, generation) {
+    return currentOutput(load, generation) && selectedView(generation.producer, load);
   }
   function gridFor(generation) {
     const {producer, output, ids} = generation;
@@ -255,7 +257,8 @@ export function installEntityObserverLoad(options) {
       load.generation = generation;
       result.then(() => {
         if (load.selection === selection) load.selection = null;
-        if (!generation || !currentGeneration(load, generation)) return;
+        // Auto Entities can finish applying the output before Home Assistant mounts its wrapper.
+        if (!generation || !currentOutput(load, generation)) return;
         generation.applied = true;
         offerGeneration(load, generation);
       }, () => {

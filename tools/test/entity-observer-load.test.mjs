@@ -140,9 +140,9 @@ function gridFixture({policy = 'mounted_auto_entities_v1', enabled = true, ackno
   const producer = Object.assign(new AutoEntities(), {localName: 'auto-entities', isConnected: false,
     hass: {...f.panel.hass, states}});
   const stockRoot = {children: []};
-  const grid = Object.assign(new Grid(), {localName: 'hui-grid-card', isConnected: true, parentElement: producer,
+  const grid = Object.assign(new Grid(), {localName: 'hui-grid-card', isConnected: false, parentElement: producer,
     shadowRoot: {getElementById: id => id === 'root' ? stockRoot : null}});
-  const attach = async ({selector = ids, direct = true, configure = {}, mutate = () => {}} = {}) => {
+  const attach = async ({selector = ids, direct = true, configure = {}, mutate = () => {}, beforeMount} = {}) => {
     Object.assign(config.views[0].cards[0], configure);
     f.config = config;
     await f.panel._fetchConfig();
@@ -154,21 +154,26 @@ function gridFixture({policy = 'mounted_auto_entities_v1', enabled = true, ackno
     mutate(selected);
     const result = producer.update_card(selected);
     assert.equal(result, pending.promise);
-    const wrapper = {localName: 'hui-card', isConnected: true, parentElement: f.view, _element: producer,
+    const masonry = {localName: 'hui-masonry-view', parentElement: f.view, lovelace: f.view.lovelace};
+    const columns = {localName: 'div', getRootNode: () => ({host: masonry})};
+    const column = {localName: 'div', parentElement: columns};
+    const wrapper = {localName: 'hui-card', isConnected: false, parentElement: column, _element: producer,
       _elementConfig: recipe, config: recipe};
     f.view._config = f.panel.lovelace.config.views[0];
-    f.view._cards = [wrapper];
+    f.view._cards = masonry.cards = [wrapper];
     producer.parentElement = wrapper;
-    producer.isConnected = true;
     producer.card = grid;
     grid._config = {type: 'grid', cards: selected};
     grid._cards = stockRoot.children = selected.map(descriptor => {
-      const wrapper = {localName: 'hui-card', isConnected: true, parentElement: stockRoot, config: descriptor, _elementConfig: descriptor};
-      wrapper._element = Object.assign(new f.EntityCard(), {localName: 'hui-entity-card', isConnected: true, parentElement: wrapper,
+      const wrapper = {localName: 'hui-card', isConnected: false, parentElement: stockRoot, config: descriptor, _elementConfig: descriptor};
+      wrapper._element = Object.assign(new f.EntityCard(), {localName: 'hui-entity-card', isConnected: false, parentElement: wrapper,
         _config: {entity: descriptor.entity}, hass: producer.hass});
       return wrapper;
     });
     stockRoot.getRootNode = () => ({host: grid});
+    if (beforeMount) await beforeMount(result, grid._cards.map(wrapper => wrapper._element));
+    for (const child of grid._cards) child._element.isConnected = child.isConnected = true;
+    grid.isConnected = producer.isConnected = wrapper.isConnected = true;
     return {result, cards: grid._cards.map(wrapper => wrapper._element)};
   };
   async function refresh(selected) {
@@ -229,6 +234,24 @@ test('a partial render, failed update, replaced child or departed active view ca
     assert.deepEqual(f.cohorts, [], control);
     f.port.stop();
   }
+});
+
+test('a generation applied before attachment qualifies only after every native child renders in the active saved view', async () => {
+  const f = gridFixture();
+  const {cards} = await f.attach({async beforeMount(result, detachedChildren) {
+    f.resolve();
+    await result;
+    for (const card of detachedChildren) card.render();
+    await tick();
+    assert.deepEqual(f.cohorts, []);
+  }});
+  assert.equal(cards[0].render(), f.ids[0]);
+  await tick();
+  assert.deepEqual(f.cohorts, []);
+  assert.equal(cards[1].render(), f.ids[1]);
+  await tick();
+  assert.deepEqual(f.cohorts.map(({ids}) => ids), [f.ids]);
+  f.port.stop();
 });
 
 test('unsupported enrollment, source slot, plugin API and generated descriptors cannot declare the group', async () => {
