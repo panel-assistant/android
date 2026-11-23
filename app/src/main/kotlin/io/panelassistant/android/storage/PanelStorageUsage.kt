@@ -3,6 +3,7 @@ package io.panelassistant.android.storage
 import android.content.Context
 import android.os.StatFs
 import io.panelassistant.android.dashboard.EntityCatalogStore
+import io.panelassistant.android.http.ApkUploadStaging
 import io.panelassistant.android.util.Cached
 import io.panelassistant.android.util.HelperInstallTransaction
 import java.io.File
@@ -143,9 +144,8 @@ internal fun measurePanelStorage(
         files(paths.files, "webview-install", WEBVIEW_STAGE_NAMES),
     )
     val httpCache = reader.observe {
-        // Modern Chromium places its default profile's HTTP cache inside cache/WebView. Chromium
-        // 77 and earlier use a distinct cache directory. An unrecognized layout is unavailable.
-        val modern = it.tree(paths.cache, "WebView/Default/HTTP Cache", maxEntries)
+        // Chromium stores compiled JavaScript and Wasm in a sibling of Cache_Data.
+        val modern = it.tree(paths.cache, "WebView/Default/HTTP Cache/Cache_Data", maxEntries)
         val legacy = it.tree(paths.cache, "org.chromium.android_webview", maxEntries)
         if (modern == null && legacy == null) null else Math.addExact(modern ?: 0L, legacy ?: 0L)
     }
@@ -174,7 +174,8 @@ private fun sumKnown(vararg components: Long?): Long? {
 private val SCREENSHOT_NAMES = Regex("""[0-9a-f]{64}\.png(\.new)?|current(\.new)?""")
 private val LOG_SPOOL_NAMES = Regex("""journal|compact""")
 private val CACHE_STAGE_NAMES = Regex(
-    """(hapaneld-dl-|hapaneld-prepared-|apk-upload-)[0-9]+\.apk|hapaneld-helper-[0-9]+\.bin""" +
+    ApkUploadStaging.fileName.pattern +
+        """|(hapaneld-dl-|hapaneld-prepared-)[0-9]+\.apk|hapaneld-helper-[0-9]+\.bin""" +
         """|panel-backup-[0-9]+\.(zip|hpb)|panel-restore-[0-9]+\.(upload|plain)""" +
         """|(entity-filter|entity-overrides|entity-served|profile|app-state)-(backup|restore)-[0-9]+\.payload""" +
         """|companion-restore-[0-9]+\.payload|companion-prepare-[0-9]+\.db(-wal|-shm|-journal)?""" +

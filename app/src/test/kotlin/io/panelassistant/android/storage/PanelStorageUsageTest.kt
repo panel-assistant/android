@@ -31,7 +31,8 @@ class PanelStorageUsageTest {
             data.resolve("db/ha-paneld.db-shm").write(113)
             data.resolve("cache/WebView/Default/HTTP Cache/Cache_Data/cache").write(23)
             data.resolve("cache/org.chromium.android_webview/old").write(31)
-            data.resolve("cache/WebView/Default/Code Cache/script").write(101)
+            data.resolve("cache/WebView/Default/HTTP Cache/Code Cache/js/script").write(101)
+            data.resolve("cache/WebView/Default/HTTP Cache/Code Cache/wasm/module").write(127)
             data.resolve("app_webview/Default/Cookies").write(43)
             data.resolve("files/panel-screenshots/" + "a".repeat(64) + ".png").write(37)
             data.resolve("files/last-panel-screenshot.png").write(7)
@@ -40,6 +41,9 @@ class PanelStorageUsageTest {
             data.resolve("cache/Crash Reports/pending/report.dmp").write(3)
             data.resolve("cache/panel-backup-123.zip").write(47)
             data.resolve("cache/apk-upload-456.apk").write(53)
+            data.resolve("cache/apk-upload-" + "c".repeat(32) + "-789.apk").write(67)
+            data.resolve("cache/companion-capture-123-0/databases/main.db").write(131)
+            data.resolve("cache/database-compatibility-123/copy.db").write(137)
             data.resolve("cache/adb-recovery/helper-" + "a".repeat(64)).write(107)
             data.resolve("files/webview-install/" + "b".repeat(64) + ".apk.part").write(61)
             data.resolve("files/webview-install/receipt.json").write(103)
@@ -52,7 +56,7 @@ class PanelStorageUsageTest {
             val expected = mapOf(
                 "apk" to 30L, "compiled_code" to 29L, "sqlite_main" to 17L, "sqlite_wal" to 13L,
                 "webview_http_cache" to 54L, "webview_profile" to 43L, "screenshots" to 44L,
-                "logs" to 49L, "transient_stages" to 220L,
+                "logs" to 49L, "transient_stages" to 287L,
             )
             assertEquals(expected.keys, categories.keys().asSequence().toSet())
             expected.forEach { (name, bytes) -> assertEquals(bytes, categories.getLong(name), name) }
@@ -66,7 +70,7 @@ class PanelStorageUsageTest {
         try {
             val paths = paths(data)
             data.resolve("db/ha-paneld.db").write(7)
-            data.resolve("cache/WebView/Default/Code Cache/script").write(11)
+            data.resolve("cache/WebView/Default/HTTP Cache/Code Cache/js/script").write(11)
             data.resolve("app_webview/Default/subtree/cookies").write(13)
             val sample = measurePanelStorage(paths, 10L, null, null, nowMs = { 0L }, maxEntries = 2)
             val categories = sample.json().getJSONObject("categories")

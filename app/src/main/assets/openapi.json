@@ -255,11 +255,11 @@
               "compiled_code": {"type": "integer", "format": "int64", "minimum": 0, "nullable": true, "description": "Regular files in the installed package oat directory when that directory is visible to the app. Android may store other compiled code outside this scope."},
               "sqlite_main": {"type": "integer", "format": "int64", "minimum": 0, "nullable": true, "description": "Main application SQLite file."},
               "sqlite_wal": {"type": "integer", "format": "int64", "minimum": 0, "nullable": true, "description": "Main application SQLite WAL file."},
-              "webview_http_cache": {"type": "integer", "format": "int64", "minimum": 0, "nullable": true, "description": "Recognized HTTP cache directories of the built-in Chromium WebView."},
+              "webview_http_cache": {"type": "integer", "format": "int64", "minimum": 0, "nullable": true, "description": "Recognized HTTP data caches of the built-in Chromium WebView. The modern scope is Cache_Data, excluding its compiled JavaScript and Wasm cache sibling."},
               "webview_profile": {"type": "integer", "format": "int64", "minimum": 0, "nullable": true, "description": "Built-in WebView profile directory, which includes persistent site data."},
               "screenshots": {"type": "integer", "format": "int64", "minimum": 0, "nullable": true, "description": "Named app screenshot cache files and the legacy saved screenshot."},
               "logs": {"type": "integer", "format": "int64", "minimum": 0, "nullable": true, "description": "Panel Assistant delivery spool and local Chromium crash-report files."},
-              "transient_stages": {"type": "integer", "format": "int64", "minimum": 0, "nullable": true, "description": "Recognized app cache, helper install, and WebView install staging files, including work in progress."}
+              "transient_stages": {"type": "integer", "format": "int64", "minimum": 0, "nullable": true, "description": "Recognized individual app cache, helper install, and WebView install staging files, including work in progress. Companion capture and database compatibility inspection directory contents are outside this scope."}
             }
           }
         }
