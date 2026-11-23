@@ -10,6 +10,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -23,7 +25,8 @@ import java.util.Base64
  * session loop with its next message id ([next]), and each `sendspin` event on the hello subscription goes
  * to the player in session order ([onFrame]). Panel Assistant names the `stream_id` of a streamed
  * announcement or reply. [play] admits that stream to the speaker and holds through wire end and local drain.
- * If the wire end is missing after native END, the stream fails after a short grace period.
+ * If the peer negotiated speaker readiness, PCM is sent only after this admission. An idle
+ * stream fails even if both ends are missing. Native END allows a shorter grace for the wire end.
  * Cancelling [play] silences that stream and sends `panel_assistant/voice_stream_stop` if the server
  * has yet to end it. Frames still reach the player in order.
  */
@@ -49,10 +52,14 @@ internal class PanelAssistantVoiceStream(
         val drain: suspend () -> Unit,
         val revokeOutput: () -> Unit,
         val sender: Any?,
+        val activity: Channel<Unit> = Channel(Channel.CONFLATED),
     )
+
+    private enum class PlaybackSignal { WIRE_END, NATIVE_END, PROGRESS, POLL }
 
     /** Each stream an announcement waits on or Panel Assistant has ended, oldest first. */
     private val ends = LinkedHashMap<String, CompletableDeferred<Completion>>()
+    private val playing = mutableMapOf<String, Playback>()
 
     /** The player's client id for the hello, or null when it cannot run on this panel. */
     fun clientId(): String? = player.clientId()
@@ -134,9 +141,14 @@ internal class PanelAssistantVoiceStream(
                             if (sender == null) return true
                             // Retired streams still reach the player in order for Sendspin framing.
                             player.receive(bytes, text, streamId)
+                            // Older peers do not distinguish committed audio from other Noise traffic.
+                            if (streamId != null && !text && grant?.speakerReady != true) progress(streamId)
                         }
                     }
                     EVENT_CLOSED -> synchronized(lock) { reset() }
+                    EVENT_STREAM_PROGRESS -> synchronized(lock) {
+                        if (grant?.speakerReady == true) streamIdOf(event.opt("stream_id"))?.let(::progress)
+                    }
                     EVENT_STREAM_END -> {
                         val streamId = streamIdOf(event.opt("stream_id"))
                         val outcome = (event.opt("outcome") as? String)?.takeIf { it in OUTCOMES }
@@ -204,7 +216,12 @@ internal class PanelAssistantVoiceStream(
                 {}
             }
             val owner = if (completed != null) completed.sender else mine
-            Playback(waiting, drain, revokeOutput, owner)
+            Playback(waiting, drain, revokeOutput, owner).also {
+                playing[streamId] = it
+                if (mine != null && completed == null && grant?.speakerReady == true) {
+                    enqueue(JSONObject().put("type", COMMAND_READY).put("stream_id", streamId))
+                }
+            }
         }
         try {
             val completion = awaitWireEnd(streamId, playback)
@@ -217,16 +234,24 @@ internal class PanelAssistantVoiceStream(
             withContext(NonCancellable) { playback.drain() }
             throw cancelled
         } finally {
+            synchronized(lock) {
+                if (playing[streamId] === playback) playing.remove(streamId)
+            }
             playback.revokeOutput()
         }
     }
 
     private suspend fun awaitWireEnd(streamId: String, playback: Playback): Completion {
+        var signal: PlaybackSignal?
         do {
-            withTimeoutOrNull(NATIVE_END_POLL_MS) { playback.end.await() }?.let { return it }
-        } while (synchronized(lock) { sender === playback.sender && !player.nativeEnded(streamId) })
+            signal = withTimeoutOrNull(STREAM_IDLE_MS) { nextPlaybackSignal(streamId, playback) }
+        } while (signal == PlaybackSignal.PROGRESS)
 
-        withTimeoutOrNull(WIRE_END_GRACE_MS) { playback.end.await() }?.let { return it }
+        if (signal == PlaybackSignal.WIRE_END) return playback.end.await()
+        if (signal == PlaybackSignal.NATIVE_END) {
+            withTimeoutOrNull(WIRE_END_GRACE_MS) { playback.end.await() }?.let { return it }
+        }
+
         synchronized(lock) {
             if (!playback.end.isCompleted) {
                 if (sender === playback.sender && ends[streamId] === playback.end) {
@@ -239,6 +264,27 @@ internal class PanelAssistantVoiceStream(
             }
         }
         return playback.end.await()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun nextPlaybackSignal(streamId: String, playback: Playback): PlaybackSignal {
+        while (true) {
+            val signal = select {
+                playback.end.onAwait { PlaybackSignal.WIRE_END }
+                playback.activity.onReceive { PlaybackSignal.PROGRESS }
+                onTimeout(NATIVE_END_POLL_MS) { PlaybackSignal.POLL }
+            }
+            if (signal == PlaybackSignal.WIRE_END) return signal
+            if (synchronized(lock) { sender !== playback.sender || player.nativeEnded(streamId) }) {
+                return PlaybackSignal.NATIVE_END
+            }
+            if (signal == PlaybackSignal.PROGRESS) return signal
+        }
+    }
+
+    /** Only the current native sender can advance a stream's idle deadline. Called under lock. */
+    private fun progress(streamId: String) {
+        playing[streamId]?.takeIf { it.sender === sender }?.activity?.trySend(Unit)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -300,14 +346,17 @@ internal class PanelAssistantVoiceStream(
         const val COMMAND_RESET = "panel_assistant/voice_stream_reset"
         const val EVENT_CLOSED = "sendspin_closed"
         const val COMMAND_STOP = "panel_assistant/voice_stream_stop"
+        const val COMMAND_READY = "panel_assistant/voice_stream_ready"
         const val EVENT_SENDSPIN = "sendspin"
         const val EVENT_STREAM_END = "voice_stream_end"
+        const val EVENT_STREAM_PROGRESS = "voice_stream_progress"
         const val OUTCOME_FAILED = "failed"
         private val RETIRED = VoiceStreamEnd("preempted", listenAfter = false)
         private const val OUTCOME_PLAYED = "played"
         private val OUTCOMES = setOf(OUTCOME_PLAYED, "preempted", OUTCOME_FAILED)
         private const val MAX_RECENT = 16
         private const val NATIVE_END_POLL_MS = 100L
+        private const val STREAM_IDLE_MS = 10_000L
         // Panel Assistant can spend up to two seconds awaiting its player-role drain before it sends the receipt.
         private const val WIRE_END_GRACE_MS = 3_000L
 

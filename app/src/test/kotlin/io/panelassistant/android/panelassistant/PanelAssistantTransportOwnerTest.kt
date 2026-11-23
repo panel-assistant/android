@@ -2112,17 +2112,34 @@ class PanelAssistantTransportOwnerTest {
     }
 
     @Test fun mediaAnnouncementReleasesItsHoldWhenNativeEndsWithoutAWireReceipt() = runTest {
+        verifyMissingStreamEnd(withNativeEnd = true)
+    }
+
+    @Test fun mediaAnnouncementReleasesItsHoldWhenBothStreamTerminalsAreMissing() = runTest {
+        verifyMissingStreamEnd(withNativeEnd = false, speakerReady = true)
+    }
+
+    @Test fun mediaAnnouncementReleasesItsHoldWhenTheProducerNeverSendsAudio() = runTest {
+        verifyMissingStreamEnd(withNativeEnd = false, sendAudio = false)
+    }
+
+    private suspend fun TestScope.verifyMissingStreamEnd(
+        withNativeEnd: Boolean,
+        sendAudio: Boolean = true,
+        speakerReady: Boolean = false,
+    ) {
         val fake = FakePlayer()
         val release = CompletableDeferred<Unit>()
-        val nativeEnds = mutableSetOf<String>()
+        var nativeEnd = false
         val player = object : PanelAssistantVoiceStreamPeer by fake {
-            override fun nativeEnded(streamId: String) = streamId in nativeEnds
+            override fun nativeEnded(streamId: String) = streamId == "missing-end" && nativeEnd
             override fun captureDrain(streamId: String): suspend () -> Unit = {
-                if (streamId == "missing-end") release.await()
+                if (streamId == "missing-end" && sendAudio) release.await()
             }
         }
         val stream = PanelAssistantVoiceStream(player)
-        val connection = FakeConnection(Ha.accepting(capabilities = listOf("voice_stream_session"), voiceStream = streamGrant))
+        val grant = JSONObject(streamGrant.toString()).apply { if (speakerReady) put("speaker_ready", true) }
+        val connection = FakeConnection(Ha.accepting(capabilities = listOf("voice_stream_session"), voiceStream = grant))
         val harness = harness(connection, voiceStream = stream)
         val cache = Files.createTempDirectory("voice-missing-end").toFile()
         lateinit var media: PanelMediaPlayer
@@ -2149,23 +2166,46 @@ class PanelAssistantTransportOwnerTest {
             assertTrue(media.command(PanelMediaCommand.Play("https://ha.example/speech", announce = true, stream = "missing-end")))
             runCurrent()
 
-            // A long stream may play as long as it needs before its native EOF.
-            advanceTimeBy(10_000L)
-            runCurrent()
-            assertEquals("playing", observedMediaState())
-            assertTrue(stopCommands().isEmpty())
+            assertEquals("the accepted stream holds media", "playing", observedMediaState())
+            if (sendAudio) {
+                repeat(6) { frame ->
+                    connection.inbound.trySend(sendspin("audio-$frame", text = false, streamId = "missing-end"))
+                    if (speakerReady) {
+                        connection.inbound.trySend(streamEvent(JSONObject().put("kind", "voice_stream_progress").put("stream_id", "missing-end")))
+                    }
+                    advanceTimeBy(2_000L)
+                    runCurrent()
+                    assertEquals("ongoing audio keeps the hold", "playing", observedMediaState())
+                    assertTrue("ongoing audio does not expire", stopCommands().isEmpty())
+                }
+                assertEquals(List(6) { "missing-end" }, fake.receivedStreamIds)
+            }
 
-            nativeEnds += "missing-end"
-            advanceTimeBy(5_000L)
+            if (withNativeEnd) {
+                nativeEnd = true
+                // Give the missing wire receipt time to expire before the inactivity deadline.
+                advanceTimeBy(5_000L)
+            } else {
+                repeat(6) {
+                    connection.inbound.trySend(sendspin("control", text = !speakerReady, streamId = "missing-end"))
+                    connection.inbound.trySend(sendspin("different stream", text = false, streamId = "unrelated"))
+                    if (speakerReady) {
+                        connection.inbound.trySend(streamEvent(JSONObject().put("kind", "voice_stream_progress").put("stream_id", "unrelated")))
+                    }
+                    advanceTimeBy(2_000L)
+                }
+            }
             runCurrent()
             assertFalse("the transport is still connected", connection.closed)
-            assertEquals("only the missing receipt's stream is stopped", listOf("missing-end"), stopCommands())
-            assertEquals("the speaker still has the media hold", "playing", observedMediaState())
+            assertEquals("only the stalled stream is stopped", listOf("missing-end"), stopCommands())
+            assertTrue("the timed-out stream is retired locally", "missing-end" in fake.retired)
+            val stateAfterTimeout = if (sendAudio) "playing" else "idle"
+            assertEquals("media stays held while the speaker drains", stateAfterTimeout, observedMediaState())
 
             // A receipt from the timed-out stream cannot turn its failure into success or a follow-up.
             connection.inbound.trySend(streamEnd("missing-end", "played", listenAfter = true))
             runCurrent()
-            assertEquals("playing", observedMediaState())
+            assertEquals(stateAfterTimeout, observedMediaState())
             release.complete(Unit)
             runCurrent()
             assertEquals("idle", observedMediaState())

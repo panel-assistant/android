@@ -6,6 +6,9 @@ import io.panelassistant.android.AudioTransfer
 import io.panelassistant.android.DownloadedAudioRun
 import io.panelassistant.android.assist.AnnouncementLanePlayback
 import io.panelassistant.android.assist.AssistPlaybackException
+import io.panelassistant.android.panelassistant.PanelAssistantHelloOutcome
+import io.panelassistant.android.panelassistant.PanelAssistantSession
+import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.panelassistant.PanelAssistantVoiceStream
 import io.panelassistant.android.panelassistant.PanelAssistantVoiceStreamGrant
 import kotlinx.coroutines.CompletableDeferred
@@ -21,6 +24,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -449,13 +453,18 @@ class VoiceStreamPlayerTest {
     }
 
     @Test fun streamedMediaAnnouncementWaitsForTheDisplacedUrlSpeaker() =
-        assertStreamedMediaAnnouncement(endBeforeRelease = false)
+        assertStreamedMediaAnnouncement(StreamDelivery.DURING_RELEASE)
 
     @Test fun streamedMediaAnnouncementFailsWhenNativeEndsDuringUrlSpeakerRelease() =
-        assertStreamedMediaAnnouncement(endBeforeRelease = true)
+        assertStreamedMediaAnnouncement(StreamDelivery.ENDS_DURING_RELEASE)
+
+    @Test fun shortStreamPlaysWhenTheServerWaitsForSpeakerReady() =
+        assertStreamedMediaAnnouncement(StreamDelivery.AFTER_READY)
+
+    private enum class StreamDelivery { DURING_RELEASE, ENDS_DURING_RELEASE, AFTER_READY }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun assertStreamedMediaAnnouncement(endBeforeRelease: Boolean) = runTest {
+    private fun assertStreamedMediaAnnouncement(delivery: StreamDelivery) = runTest {
         val library = Library()
         val output = Speaker()
         val urlStarted = CompletableDeferred<Unit>()
@@ -471,7 +480,13 @@ class VoiceStreamPlayerTest {
                 output
             }),
         )
-        speech.open("session", PanelAssistantVoiceStreamGrant(serverId, ByteArray(32)))
+        val waitForReady = delivery == StreamDelivery.AFTER_READY
+        if (waitForReady) {
+            val session = speakerReadySession()
+            speech.open(session.token, checkNotNull(session.voiceStream))
+        } else {
+            speech.open("session", PanelAssistantVoiceStreamGrant(serverId, ByteArray(32)))
+        }
         val dispatcher = StandardTestDispatcher(testScheduler)
         val factory = AudioPlayer.factory(temp.newFolder(), speech)
         val lane = AudioPlaybackCoordinator(
@@ -522,12 +537,32 @@ class VoiceStreamPlayerTest {
             runCurrent()
             assertTrue("the displaced URL speaker entered release", urlClosing.isCompleted)
 
+            if (waitForReady) {
+                advanceTimeBy(1_000)
+                runCurrent()
+                assertFalse("the URL speaker is still releasing", urlReleased.get())
+                assertNull("the server cannot start until the old speaker releases", speech.next(2))
+                assertEquals("the streamed successor has no track yet", 1L, streamOpened.count)
+
+                releaseUrl.complete(Unit)
+                runCurrent()
+                val ready = JSONObject(checkNotNull(speech.next(2)) { "the successor must signal speaker readiness" })
+                assertEquals("panel_assistant/voice_stream_ready", ready.getString("type"))
+                assertEquals("speech", ready.getString("stream_id"))
+                assertEquals("session", ready.getString("session"))
+                assertEquals(2L, ready.getLong("id"))
+                assertTrue("the old speaker released before the remote sender starts", urlReleased.get())
+                assertTrue(speech.onFrame(JSONObject().put("id", 2).put("type", "result").put("success", true), 1))
+            }
+
             val pcm = chunk(2)
             sendSpeechStart(library, speech, "speech", "stream-start", pcm)
-            await("the stream read its first PCM") { library.pcm.isEmpty() }
-            assertFalse("Sendspin must wait to open its track", streamOpened.await(2, TimeUnit.SECONDS))
-            assertFalse("the URL speaker is still releasing", urlReleased.get())
-            if (endBeforeRelease) {
+            if (!waitForReady) {
+                await("the stream read its first PCM") { library.pcm.isEmpty() }
+                assertFalse("Sendspin must wait to open its track", streamOpened.await(2, TimeUnit.SECONDS))
+                assertFalse("the URL speaker is still releasing", urlReleased.get())
+            }
+            if (delivery == StreamDelivery.ENDS_DURING_RELEASE) {
                 library.pcm += chunk(3)
                 library.end()
                 assertTrue("native END discarded the unread suffix", library.endProcessed.await(2, TimeUnit.SECONDS))
@@ -549,20 +584,47 @@ class VoiceStreamPlayerTest {
                 return@runTest
             }
 
-            releaseUrl.complete(Unit)
-            runCurrent()
+            if (!waitForReady) {
+                releaseUrl.complete(Unit)
+                runCurrent()
+            }
             assertTrue("Sendspin starts after URL speaker release", output.started.await(2, TimeUnit.SECONDS))
             assertTrue("URL release preceded opening the native speaker", urlReleasedAtStreamOpen.get())
             await("Sendspin played the first PCM") { library.playedFrames.get() > 0 }
             library.end()
             assertTrue("Sendspin releases after draining", output.released.await(2, TimeUnit.SECONDS))
             output.heardExactly(pcm)
+            if (waitForReady) {
+                val end = JSONObject().put("kind", "voice_stream_end").put("stream_id", "speech").put("outcome", "played")
+                assertTrue(speech.onFrame(JSONObject().put("id", 1).put("type", "event").put("event", end), 1))
+                await("the short announcement completed") {
+                    advanceTimeBy(10)
+                    runCurrent()
+                    lane.snapshot().state == AudioPlaybackCoordinator.State.IDLE
+                }
+                assertEquals(VoiceStreamEnd("played", listenAfter = false), lane.streamEnded("speech"))
+            }
         } finally {
             releaseUrl.complete(Unit)
             lane.close(2_000)
             speech.close()
             assertTrue(library.destroyedLatch.await(10, TimeUnit.SECONDS))
         }
+    }
+
+    private fun speakerReadySession(): PanelAssistantSession {
+        val grant = JSONObject()
+            .put("server_id", serverId)
+            .put("psk", Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32)))
+            .put("speaker_ready", true)
+        val result = JSONObject()
+            .put("protocol", 5)
+            .put("session", "session")
+            .put("capabilities", JSONArray(listOf("voice_stream_session")))
+            .put("integration", JSONObject().put("version", "1.1.0"))
+            .put("voice_stream_session", grant)
+        val hello = JSONObject().put("id", 1).put("type", "result").put("success", true).put("result", result)
+        return (PanelAssistantTransportProtocol.helloOutcome(hello, 1) as PanelAssistantHelloOutcome.Accepted).session
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

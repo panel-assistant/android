@@ -96,7 +96,7 @@ class PanelAssistantTransportProtocolTest {
         // Pinned as a literal: a digest derived from JSON serialisation could differ between the
         // device's org.json and the JVM's, and the integration records whatever the panel sends.
         assertEquals(
-            "b556abce8dd69c0f257a7e3d47a8260ea1d78a019759050bd77baf8969c3a818",
+            "4b215824e35d19c94d946e7d10acb81c3ab43fb09afc530e296fc00b3bc1db78",
             PanelAssistantTransportProtocol.CONTRACT_DIGEST,
         )
     }
@@ -248,6 +248,7 @@ class PanelAssistantTransportProtocolTest {
         val id = "A".repeat(43)
         val offering = JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY, listOf("voice_stream_session"), voiceStreamClientId = id))
         assertEquals(id, offering.getJSONObject("voice_stream_session").getString("client_id"))
+        assertEquals(true, offering.getJSONObject("voice_stream_session").get("speaker_ready"))
         assertFalse(offering.has("voice_stream"))
         assertFalse(JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY, listOf("voice"), voiceStreamClientId = id)).has("voice_stream_session"))
         assertFalse(JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY, listOf("voice_stream_session"))).has("voice_stream_session"))

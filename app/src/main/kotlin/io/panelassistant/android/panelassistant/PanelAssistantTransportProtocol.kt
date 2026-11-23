@@ -69,7 +69,7 @@ internal data class PanelAssistantSession(
  * server's public key the panel must find over the session, and the long-term pairing key the two share.
  * The key is a secret: never logged.
  */
-internal class PanelAssistantVoiceStreamGrant(val serverId: String, psk: ByteArray) {
+internal class PanelAssistantVoiceStreamGrant(val serverId: String, psk: ByteArray, val speakerReady: Boolean = false) {
     private val psk = psk.copyOf()
 
     fun psk(): ByteArray = psk.copyOf()
@@ -323,7 +323,7 @@ internal object PanelAssistantTransportProtocol {
      * text, so a change to the handshake vocabulary changes the digest the integration records.
      */
     internal const val CANONICAL_CONTRACT: String =
-        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/ui_update","panel_assistant/report_log","panel_assistant/notification_callback","panel_assistant/report_ble"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_retired","unknown_state","logs","notifications_v2","notification_rich_v1"]}"""
+        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/voice_stream_ready","panel_assistant/ui_update","panel_assistant/report_log","panel_assistant/notification_callback","panel_assistant/report_ble"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_retired","unknown_state","logs","notifications_v2","notification_rich_v1"]}"""
 
     val CONTRACT_DIGEST: String = MessageDigest.getInstance("SHA-256")
         .digest(CANONICAL_CONTRACT.toByteArray(Charsets.UTF_8))
@@ -383,7 +383,7 @@ internal object PanelAssistantTransportProtocol {
         .apply { if (unsupported.isNotEmpty()) put("unsupported", JSONArray(unsupported)) }
         .apply {
             if (voiceStreamClientId != null && CAPABILITY_VOICE_STREAM_SESSION in capabilities) {
-                put("voice_stream_session", JSONObject().put("client_id", voiceStreamClientId))
+                put("voice_stream_session", JSONObject().put("client_id", voiceStreamClientId).put("speaker_ready", true))
             }
         }
         .toString()
@@ -580,7 +580,7 @@ internal object PanelAssistantTransportProtocol {
         // Forty-three base64url characters are exactly 32 bytes, as a Sendspin key and PSK are.
         val bytes = runCatching { java.util.Base64.getUrlDecoder().decode(psk) }.getOrNull() ?: return null
         if (runCatching { java.util.Base64.getUrlDecoder().decode(serverId) }.isFailure) return null
-        return PanelAssistantVoiceStreamGrant(serverId, bytes)
+        return PanelAssistantVoiceStreamGrant(serverId, bytes, speakerReady = grant.opt("speaker_ready") == true)
     }
 
     /** Interpret an event on the `hello` subscription [helloId]; null for any other frame. */
