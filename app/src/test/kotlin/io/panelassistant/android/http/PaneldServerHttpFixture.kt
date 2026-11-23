@@ -8,6 +8,9 @@ import android.content.SharedPreferences
 import io.panelassistant.android.Config
 import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.sensors.SensorReporter
+import io.panelassistant.android.storage.PanelStorageUsage
+import io.panelassistant.android.storage.StorageUsagePaths
+import io.panelassistant.android.storage.measurePanelStorage
 import io.panelassistant.android.setDashboardEntityLearningEnabled
 import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.util.WebViewObservation
@@ -118,6 +121,7 @@ internal class PaneldServerHttpFixture(
         field("stubBlobs", StubBlobs())
         field("config", config)
         field("scope", scope)
+        field("storageUsage", PanelStorageUsage(scope, { true }, { error("Storage observation was not enabled") }))
         field("webViewUpdate\$delegate", lazy {
             io.panelassistant.android.util.WebViewUpdate(scope, { null }, object : io.panelassistant.android.util.WebViewUpdateIo {
                 override val directory: File = this@PaneldServerHttpFixture.directory
@@ -187,7 +191,7 @@ internal class PaneldServerHttpFixture(
             { CatalogueLoader { name -> File("src/main/assets", name).readText() } },
             { _, _, _ -> error("Unexpected OAuth exchange") },
             AutoBrightnessHttpApi.UNAVAILABLE,
-            { _, _, _ -> error("Unexpected OAuth commit") },
+            { _, _, _, _ -> error("Unexpected OAuth commit") },
             { error("Unexpected setup evaluation") },
         ))
         field("sensors", allocate(SensorReporter::class.java))
@@ -219,6 +223,16 @@ internal class PaneldServerHttpFixture(
         field("refreshStorageHealth", refreshStorage)
         field("stopping", stopping)
         field("inspectLock", Any())
+    }
+
+    fun useStorageUsage() {
+        val data = directory.toPath()
+        val paths = StorageUsagePaths(
+            emptyList(), null, data.resolve("ha-paneld.db"), data, data, data, data,
+        )
+        server.field("storageUsage", PanelStorageUsage(scope, { false }, {
+            measurePanelStorage(paths, 1_900_000_000_000L, 200L, 1_000L)
+        }))
     }
 
     fun mount(application: Application) = server.mount(application)
@@ -277,6 +291,7 @@ internal class PaneldServerHttpFixture(
         companion: io.panelassistant.android.control.CompanionDb.ServerObservation =
             io.panelassistant.android.control.CompanionDb.ServerObservation.EMPTY,
         mdns: () -> Pair<String?, io.panelassistant.android.util.InstallPresentation?> = { null to null },
+        diagnostics: String? = null,
         onRefresh: () -> Unit,
     ) {
         values["friendly_name"] = "Contract panel"
@@ -295,6 +310,7 @@ internal class PaneldServerHttpFixture(
             privilege, null, null, 1f, false,
         ))
         observations.companionServerCache.set(companion)
+        diagnostics?.let(observations.diagCache::set)
         server.field("managementObservations", observations)
         val profileType = io.panelassistant.android.device.DeviceProfile::class.java
         server.field("profile", statusProfile ?: Proxy.newProxyInstance(profileType.classLoader, arrayOf(profileType)) { _, method, _ ->

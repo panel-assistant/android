@@ -37,6 +37,7 @@ internal sealed interface ApplyAcceptedResult {
     data class Applied(val appliedKeys: List<String>, val pendingKeys: List<String>) : ApplyAcceptedResult
     data object Stale : ApplyAcceptedResult
     data object CommitFailed : ApplyAcceptedResult
+    data object HaBindingOwnerRequired : ApplyAcceptedResult
     data class CompatibilityRefused(val message: String) : ApplyAcceptedResult
 }
 
@@ -118,6 +119,7 @@ internal class AcceptedConfigTransaction(
         expectedHaOAuthEpoch: Long? = null,
         entityState: DashboardEntityBackupState? = null,
         existingOperationTicket: InstallProgress.Ticket? = null,
+        haBindingOwnerAuthorized: Boolean = false,
         onDurableRevision: (String, ApplyAcceptedResult.Applied) -> Unit = { _, _ -> },
         afterCommitBeforeRenderer: (RendererConfigEffects, String) -> Unit = { _, _ -> },
         afterApply: () -> Unit = {},
@@ -164,6 +166,10 @@ internal class AcceptedConfigTransaction(
                 }
                 if (expectedHaOAuthEpoch != null && !config.isHaOAuthAttemptCurrent(expectedHaOAuthEpoch)) {
                     earlyResult = ApplyAcceptedResult.Stale
+                    return@synchronizedTransaction
+                }
+                if (!haBindingOwnerAuthorized && config.importRequiresHaBindingOwner(accepted)) {
+                    earlyResult = ApplyAcceptedResult.HaBindingOwnerRequired
                     return@synchronizedTransaction
                 }
                 SettingsRegistry.automaticBrightnessBoundsError(
@@ -376,6 +382,7 @@ internal class AcceptedConfigTransaction(
             onProfileRestartAbort: (String) -> Boolean,
             onDurableStateRestored: () -> Unit,
             onWakeWordsChanged: () -> Unit,
+            haBindingOwnerAuthorized: Boolean = false,
             calibrations: io.panelassistant.android.persistence.ProximityCalibrationCustody =
                 io.panelassistant.android.persistence.CatalogProximityCalibrationCustody(appContext),
             dashboardIssues: io.panelassistant.android.persistence.DashboardIssueCustody =
@@ -394,14 +401,17 @@ internal class AcceptedConfigTransaction(
                     entityState = entityState,
                     existingOperationTicket = existingOperationTicket,
                     restoredManagedRefreshHash = accepted[HaConnectionRoutes.MANAGED_REFRESH_KEY],
+                    haBindingOwnerAuthorized = haBindingOwnerAuthorized,
                     onDurableRevision = onDurableRevision,
                     afterCommitBeforeRenderer = afterCommitBeforeRenderer,
                     afterApply = afterApply,
                 )
                 check(result is ApplyAcceptedResult.Applied) {
-                    if (result is ApplyAcceptedResult.CompatibilityRefused) {
-                        "configuration refused: ${result.message}"
-                    } else "configuration commit failed"
+                    when (result) {
+                        ApplyAcceptedResult.HaBindingOwnerRequired -> "Changing the Home Assistant connection requires the panel owner"
+                        is ApplyAcceptedResult.CompatibilityRefused -> "configuration refused: ${result.message}"
+                        else -> "configuration commit failed"
+                    }
                 }
                 result
             },
@@ -412,6 +422,7 @@ internal class AcceptedConfigTransaction(
                     entityState = entityState,
                     existingOperationTicket = ticket,
                     restoredManagedRefreshHash = before[HaConnectionRoutes.MANAGED_REFRESH_KEY],
+                    haBindingOwnerAuthorized = haBindingOwnerAuthorized,
                 ) is ApplyAcceptedResult.Applied
             },
             restoreCompanion = restoreCompanion,

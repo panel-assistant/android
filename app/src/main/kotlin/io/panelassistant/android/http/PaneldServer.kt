@@ -64,6 +64,7 @@ import io.panelassistant.android.util.guardDbAppStaging
 import io.panelassistant.android.util.HaLink
 import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.Json
+import io.panelassistant.android.storage.PanelStorageUsage
 import io.panelassistant.android.util.GenerationSingleFlight
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.panelassistant.android.util.UpdateChecker
@@ -346,8 +347,13 @@ class PaneldServer internal constructor(
 
     private val haOAuth: HaOAuthRuntime = HaOAuthRuntime(
         config, { catalogueLoader }, haOAuthExchange, autoBrightnessHttpApi,
-        { accepted, owner, epoch ->
-            acceptedConfigTransaction().applyAccepted(accepted, expectedHaAuthOwner = owner, expectedHaOAuthEpoch = epoch)
+        { accepted, owner, epoch, ownerAuthorized ->
+            acceptedConfigTransaction().applyAccepted(
+                accepted,
+                expectedHaAuthOwner = owner,
+                expectedHaOAuthEpoch = epoch,
+                haBindingOwnerAuthorized = ownerAuthorized,
+            )
         },
         { setupState.setupNeedsUser() },
     )
@@ -459,20 +465,33 @@ class PaneldServer internal constructor(
             throw e
         }
     }
-    internal fun mount(application: io.ktor.server.application.Application) {
+    internal fun mount(
+        application: io.ktor.server.application.Application,
+        directPeer: (ApplicationCall) -> String = { it.request.local.remoteAddress },
+    ) {
+        val restApiProof = RestApiProof()
+        val health: (ApplicationCall?) -> String = { call ->
+            val line = healthLine(config, appContext.packageName, ::buildToken, ::renderConfigConcurrencyHash) {
+                panelAssistantTransport?.restartHealthToken().orEmpty()
+            }
+            if (call == null) line else restApiProof.healthLineWithChallenge(call, line, directPeer(call), config::restApiAuthorization)
+        }
         with(application) {
             paneldRoot(
                 allowedHosts = { config.httpAllowedHosts + ownHostNames() },
                 setupNeedsUser = { setupState.setupNeedsUser() },
                 setupRedirectLocation = ::setupRedirectLocation,
                 uiRoutesClosed = { config.uiRoutesClosed },
+                restApiAuthorization = config::restApiAuthorization,
+                restApiProof = restApiProof,
+                directPeer = directPeer,
                 goneCounts = goneCounts,
             ) {
                 serveOperations(manageTable)
                 stubRoutes(
                     door = door,
                     blobs = stubBlobs,
-                    health = { healthLine(config, appContext.packageName, ::buildToken, ::renderConfigConcurrencyHash) { panelAssistantTransport?.restartHealthToken().orEmpty() } },
+                    health = { health(it) },
                     diag = { withContext(Dispatchers.IO) { diagText() } },
                     hardened = { config.hardenedSecurityEnabled },
                 )
@@ -529,7 +548,7 @@ class PaneldServer internal constructor(
                             ),
                         )
                     } ?: unavailableProfileRoutes()
-                    healthRoute(config, appContext.packageName, ::buildToken, ::renderConfigConcurrencyHash) { panelAssistantTransport?.restartHealthToken().orEmpty() }
+                    healthRoute(health)
                     webViewRoutes(webViewUpdate, {
                         PublicVendorMetadata.from(AndroidVendorSoftwareStore.readState(appContext), config.profile?.vendorHomePackages.orEmpty())
                     }, ::authorizeSensitive)
@@ -680,7 +699,10 @@ class PaneldServer internal constructor(
      * Binding the HTTP control plane itself remains free of privileged or hardware probes.
      * The caller supplies the existing IO scope so post-critical work can remain intentionally ordered.
      */
-    internal fun prewarm() = managementObservations.prewarm { config.setHaBaseUrl(it) }
+    internal fun prewarm() {
+        storageUsage.snapshot()
+        managementObservations.prewarm { config.setHaBaseUrl(it) }
+    }
 
     /** True when every directly owned HTTP resource proves terminal. Ktor request jobs are children of
      * the service scope and are proved separately by the service's terminal scope drain. */
@@ -756,10 +778,12 @@ class PaneldServer internal constructor(
             webView = webViewUpdate::observe,
             screenLockSecure = system::screenLockSecure,
             backupFingerprint = { backupFingerprint() },
+            storageUsage = storageUsage.snapshot(),
         )
     }
 
 
+    private val storageUsage = PanelStorageUsage(appContext, scope) { stopping }
     private val screenshots = ScreenshotCache(appContext.filesDir)
 
     // ---- dashboard snapshot (probe results) + hydration ---------------------------------------------
@@ -1137,6 +1161,7 @@ class PaneldServer internal constructor(
             appContext = appContext,
             config = config,
             transaction = ::acceptedConfigTransaction,
+            haBindingOwnerAuthorized = call.origin.canChangeHaBinding,
             capabilities = { liveCapabilities(managementObservations.snapCache.get().caps) },
             restoreCompanion = { companionBackupOperations().restore(it) },
             profileAdmin = profileAdmin,

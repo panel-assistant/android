@@ -24,9 +24,11 @@ class BackupFullArchiveCapacityTest {
     @Test fun completeServedBackupWritesAndReadsEverySupportedPayloadWithinTheEntryCeiling() {
         PaneldServerHttpFixture().use { fixture ->
             val config = fixture.config
+            fixture.values["friendly_name"] = "Backup test fixture"
             fixture.values["ha_url"] = "http://ha.test"
             fixture.values["home_dashboard"] = "/office-panel"
             fixture.values["dashboard_entity_learning"] = true
+            fixture.values["rest_api"] = true
             config.prepareDashboardEntityInstance("http://ha.test", "/office-panel", "ha-instance")
             val ids = listOf("light.office", "sensor.office")
             assertTrue(config.commitDashboardEntitySubscription(true, ids, applied = true))
@@ -41,17 +43,20 @@ class BackupFullArchiveCapacityTest {
             val companionFiles = CompanionRestore.ALLOWED_FILES.mapIndexed { index, path ->
                 CapturedCompanionFile(path, File(fixture.directory, "companion-$index").apply { writeText("payload-$index") })
             }
+            val restApiRow = ConfigVault.StateRow("config", "rest_api", "boolean", "1", 1L)
             val builder = fixture.backupBuilder(
                 words, profileAdmin = profiles,
-                exportState = { listOf(ConfigVault.StateRow("controller-state", "volume", "string", "50", 1L)) },
+                exportState = {
+                    listOf(ConfigVault.StateRow("controller-state", "volume", "string", "50", 1L), restApiRow)
+                },
                 captureCompanion = { CapturedCompanion("io.homeassistant.companion.android.minimal", companionFiles, Closeable {}) },
+                effectiveValue = { spec, live -> effectiveSettingValue(config, spec, live) },
             )
-            val built = runCatching { builder.build(CompanionBackupRequest.REQUIRED, "") }
-            assertTrue("a complete supported backup must build: ${built.exceptionOrNull()}", built.isSuccess)
-            built.getOrThrow().use { artifact ->
+            builder.build(CompanionBackupRequest.REQUIRED, "").use { artifact ->
                 val text = PanelBackup.readManifest(artifact.file, MAX_BACKUP_MANIFEST_BYTES)
                 assertNotNull("the complete archive manifest must remain readable", text)
                 val manifest = JSONObject(text!!)
+                assertFalse(manifest.getJSONObject("config").has("rest_api"))
                 val entity = manifest.getJSONObject("entity_state")
                 val entries = declaredArchiveEntries(
                     entity, manifest.getJSONObject("profiles"), manifest.getJSONObject("companion"),
@@ -65,6 +70,8 @@ class BackupFullArchiveCapacityTest {
                 }
                 assertTrue("a complete archive must be extractable", PanelBackup.extractArchive(artifact.file, targets, entries))
                 assertEquals("payload-2", targets.single { it.entry == "companion/2" }.file.readText())
+                val stateText = targets.single { it.entry == STATE_BACKUP_ENTRY }.file.readText()
+                assertTrue(requireNotNull(ConfigVault.decode(stateText)).rows.contains(restApiRow))
                 val restored = BackupArchiveReader(fixture.directory) { emptySet() }.planEntityArchive(entity, artifact.file, entries)
                 assertEquals(config.dashboardEntityBackupState().copy(initialActivationPending = false), restored)
                 val tooMany = targets.map { PanelBackup.ArchiveSource(it.entry, it.file) } +

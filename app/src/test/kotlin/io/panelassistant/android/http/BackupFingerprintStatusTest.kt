@@ -91,6 +91,14 @@ class BackupFingerprintStatusTest {
         assertEquals(before, fingerprint())
     }
 
+    @Test fun changingTheRestApiSwitchDoesNotChangeTheBackupFingerprint() = withStatus { fixture, fingerprint ->
+        val before = fingerprint()
+        assertTrue("a fingerprint is reported", before != null)
+        fixture.values["rest_api"] = true
+        assertTrue(fixture.config.restApi)
+        assertEquals(before, fingerprint())
+    }
+
     @Test fun eachRestorableOwnerChoiceChangesTheStatusFingerprint() = withStatus { fixture, fingerprint ->
         val config = fixture.config
         val profile = BundledProfileFixtures.profile("tpa10")

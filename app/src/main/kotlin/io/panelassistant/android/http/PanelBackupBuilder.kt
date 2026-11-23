@@ -140,7 +140,8 @@ internal class PanelBackupBuilder(
         fun project(live: Map<String, String>) = projectConfigSnapshot(
             specs = SettingsRegistry.settable(),
             zigbeeRouterConfigured = config.zigbeeRouterConfigured,
-            excludedKeys = ENTITY_STATE_CONFIG_KEYS,
+            // A restore leaves these settings with the receiving owner. The raw state dump still records them.
+            excludedKeys = ENTITY_STATE_CONFIG_KEYS + SettingsRegistry.ownerOnlyKeys,
             effectiveValue = { effectiveValue(it, live) },
         )
         val live = if (withLiveValues) configLiveValues() else emptyMap()

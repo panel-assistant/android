@@ -23,6 +23,7 @@ internal object ProfileValidator {
         val spec = SettingsRegistry.spec(key) ?: return Validation.Bad("$key: unknown setting")
         if (spec.readOnly || spec.transient) return Validation.Bad("$key: setting is not persistent and writable")
         if (key in SettingsRegistry.machineOwnedKeys) return Validation.Bad("$key: setting is machine-owned state")
+        if (key in SettingsRegistry.ownerOnlyKeys) return Validation.Bad("$key: only the panel's owner sets this")
         val typeMatches = when (spec.type) {
             SettingType.BOOL -> value is Boolean
             SettingType.INT, SettingType.LONG -> value is Int || value is Long || value is java.math.BigInteger

@@ -1181,11 +1181,17 @@ class DashboardActivity private constructor(
         }
         showWebCover { cover ->
             val notice = cover.notice
+            val configure = if (phoneUrl == null) notice.actions(
+                notice.action(getString(R.string.configure)) {
+                    startActivity(Intent(this, ConfigActivity::class.java).putExtra("path", "/configure"))
+                },
+            ) else null
             cover.setBody(
                 getString(R.string.notice_pill_action_needed),
                 phoneUrl?.let { notice.qr(it, getString(R.string.config_qr_description, it), getString(R.string.notice_qr_sign_in_again)) },
                 notice.line(getString(R.string.sign_in_rejected_title)),
                 notice.footer(getString(R.string.sign_in_rejected_terminal_detail)),
+                configure,
                 // The fix names the address, so it is offered only with the address it names.
                 phoneUrl?.let { notice.footer(getString(R.string.sign_in_rejected_fix, it.substringBefore('#'))) },
             )

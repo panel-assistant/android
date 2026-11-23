@@ -11,7 +11,6 @@ import io.panelassistant.android.util.CompanionInstaller
 import io.panelassistant.android.util.ConfirmedSelfInstaller
 import io.panelassistant.android.util.HelperClient
 import io.panelassistant.android.util.InstallProgress
-import io.ktor.server.application.ApplicationCall
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -66,10 +65,9 @@ internal fun controlPlaneDependencies(
             val apk = claimed.file
             val job = scope.launch {
                 val result = runCatching {
-                    installUploadedApk(
-                        claimed,
-                        install = { AppInstaller.installLocalApk(appContext, it) },
-                    )
+                    installUploadedApk(claimed) { file ->
+                        AppInstaller.installLocalApk(appContext, file)
+                    }
                 }.getOrElse {
                     apk.delete()
                     "error: ${it.message}"

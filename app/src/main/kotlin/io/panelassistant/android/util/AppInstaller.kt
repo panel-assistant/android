@@ -30,7 +30,7 @@ import java.security.MessageDigest
  * Install path is selected once from currently available authorities: `su` first, then the
  * peer-uid-locked helper `INSTALL` verb. An attempted install is never replayed through a second
  * authority because a timed-out package-manager transaction can still have committed. Panel-app
- * candidates require live Panel Assistant policy and cannot downgrade. Other approved packages retain
+ * candidates require current Panel Assistant policy and cannot downgrade. Other approved packages retain
  * their existing downgrade behavior.
  * Network + package installation — always call OFF the main / command thread.
  */
@@ -38,7 +38,7 @@ object AppInstaller {
     data class Pin(val pkg: String, val certSha256: String, val apkSha256: String? = null)
     // Reads the current transport state rather than remembering a policy from a disconnected session.
     @Volatile internal var livePanelUpdatePolicy: (() -> PanelAssistantUpdatePolicy?)? = null
-    internal fun panelUpdatePolicy(): PanelAssistantUpdatePolicy? =
+    private fun panelUpdatePolicy(): PanelAssistantUpdatePolicy? =
         runCatching { livePanelUpdatePolicy?.invoke() }.getOrNull()
     internal const val PROTOCOL_METADATA_NAME = "io.panelassistant.android.PANEL_ASSISTANT_PROTOCOL"
     internal enum class InstallRoute { SU, DAEMON, CONFIRMED, NONE }
@@ -222,24 +222,33 @@ object AppInstaller {
     }
 
     @Suppress("DEPRECATION")
-    private fun currentPanelUpdateRefusal(context: Context, candidate: ApkInfo): String? {
-        panelUpdateRefusal(panelUpdatePolicy(), candidate.nativeProtocolRange, candidate.version,
-            BuildConfig.VERSION_NAME, candidate.versionCode, BuildConfig.VERSION_CODE.toLong())?.let { return it }
-        // pm may have committed while an old process is finishing. Observe the actual package being
-        // replaced as well.
-        val installed = try {
-            context.packageManager.getPackageInfo(candidate.pkg, 0)
+    private fun currentPanelUpdateRefusal(
+        context: Context,
+        candidate: ApkInfo,
+    ): String? = currentPanelUpdateRefusal(candidate) {
+        try {
+            val installed = context.packageManager.getPackageInfo(candidate.pkg, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) installed.longVersionCode
+            else installed.versionCode.toLong()
         } catch (_: PackageManager.NameNotFoundException) {
             null
-        } catch (_: Exception) {
-            return "installed panel-app version could not be proven"
         }
-        val version = installed?.versionName ?: BuildConfig.VERSION_NAME
-        val code = installed?.let {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) it.longVersionCode else it.versionCode.toLong()
-        } ?: BuildConfig.VERSION_CODE.toLong()
-        return panelUpdateRefusal(panelUpdatePolicy(), candidate.nativeProtocolRange, candidate.version,
-            version, candidate.versionCode, code)
+    }
+
+    private fun currentPanelUpdateRefusal(
+        candidate: ApkInfo,
+        installedPanelCode: () -> Long?,
+    ): String? {
+        fun refusal(currentCode: Long) = panelUpdateRefusal(
+            panelUpdatePolicy(), candidate.nativeProtocolRange, candidate.version,
+            BuildConfig.VERSION_NAME, candidate.versionCode, currentCode,
+        )
+        refusal(BuildConfig.VERSION_CODE.toLong())?.let { return it }
+        // pm may have committed while an old process is finishing. Observe the actual package being
+        // replaced as well, then recheck authority in case it changed during that observation.
+        val code = runCatching { installedPanelCode() }
+            .getOrElse { return "installed panel-app version could not be proven" }
+        return refusal(code ?: BuildConfig.VERSION_CODE.toLong())
     }
 
     /**

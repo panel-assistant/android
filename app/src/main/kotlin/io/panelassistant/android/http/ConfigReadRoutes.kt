@@ -2,8 +2,10 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.Config
 import io.panelassistant.android.DiscoveryResult
+import io.panelassistant.android.canonicalHaOrigin
 import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.dashboard.HomeDashboardCatalog
+import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.haUrl
 import io.panelassistant.android.util.Json
 import kotlinx.coroutines.Dispatchers
@@ -84,7 +86,10 @@ internal fun Route.configReadRoutes(
     rememberDiscovery: (DiscoveryResult) -> Unit,
 ) {
     configReadRoutes(
-        currentConfigJson = { values().configJson() },
+        currentConfigJson = { call ->
+            if (call.http?.request?.local?.uri == SAVED_ACCOUNT_TARGET) config.savedAccountJson()
+            else values().configJson()
+        },
         localizedSchema = { call ->
             val strings = requestStrings(call)
             LocalizedConfigSchema(schemaJson(strings), strings.languages(setOf("settings.")))
@@ -129,12 +134,12 @@ internal fun Route.configReadRoutes(
 
 /** Dynamic Configure reads. Neither response may be reused after settings or locale signals change. */
 internal fun Route.configReadRoutes(
-    currentConfigJson: () -> String,
+    currentConfigJson: (OpCall) -> String,
     localizedSchema: (OpCall) -> LocalizedConfigSchema,
 ) = ops {
     get("/config") {
         call.response.headers.append(HttpHeaders.CacheControl, "no-store")
-        call.respondText(currentConfigJson(), ContentType.Application.Json)
+        call.respondText(currentConfigJson(call), ContentType.Application.Json)
     }
     get("/config/schema") {
         val schema = localizedSchema(call)
@@ -146,4 +151,13 @@ internal fun Route.configReadRoutes(
         )
         call.respondText(schema.json, ContentType.Application.Json)
     }
+}
+
+/** The saved account Repair can diagnose while the panel's native session is down. */
+private fun Config.savedAccountJson(): String {
+    val account = haAuthSnapshot()
+    val configured = account.accessToken.isNotEmpty() || account.refreshToken.isNotEmpty()
+    val origin = if (configured) canonicalHaOrigin(account.url) else null
+    val settings = origin?.let { "{\"ha_url\":${Json.str(it)}}" } ?: "{}"
+    return "{\"ha_auth\":{\"configured\":$configured},\"settings\":$settings}"
 }

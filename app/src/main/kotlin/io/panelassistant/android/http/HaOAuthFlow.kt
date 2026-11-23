@@ -137,6 +137,7 @@ internal data class HaOAuthAttempt(
     val expectedOwner: HaAuthOwner,
     val expectedEpoch: Long,
     val startContext: HaOAuthStartContext,
+    val haBindingOwnerAuthorized: Boolean,
 )
 
 internal data class HaOAuthStart(val authorizationUrl: String)
@@ -182,6 +183,7 @@ internal class HaOAuthFlow(
         panelOrigin: String,
         authority: HaOAuthAttemptAuthority,
         startContext: HaOAuthStartContext = HaOAuthStartContext.LEGACY_ENGLISH_CONFIGURE,
+        haBindingOwnerAuthorized: Boolean = false,
     ): HaOAuthStart {
         purgeExpired()
         // Only the most recently requested login remains usable. The config-owned epoch also blocks
@@ -200,6 +202,7 @@ internal class HaOAuthFlow(
             authority.owner,
             authority.epoch,
             startContext,
+            haBindingOwnerAuthorized,
         )
         pending[state] = Pending(attempt, nowMillis() + ttlMillis)
         android.util.Log.i(TAG, "Home Assistant sign-in started; superseded $superseded pending")
