@@ -653,10 +653,20 @@ internal class VoiceStreamPlayer(
             synchronized(outputStart) { silenced = true }
         }
 
-        private fun reserveOutput(): Boolean = synchronized(outputStart) {
-            if (retired) return@synchronized false
-            outputPending = true
-            true
+        private fun reserveOutput(): Boolean {
+            while (true) {
+                synchronized(streams) {
+                    if (retired) return false
+                    // START and PCM can arrive before the previous announcement has released its track.
+                    // Keep this read buffered while earlier writers can still acquire or hold output.
+                    val earlierOutput = streams.asSequence().takeWhile { it !== this }.any { it.canOwnOutput }
+                    if (!earlierOutput) {
+                        outputPending = true
+                        return true
+                    }
+                }
+                sleep(DRAIN_POLL_MS)
+            }
         }
 
         private fun releaseOutput(output: VoiceOutput?, discard: Boolean) {

@@ -83,6 +83,7 @@ internal fun interface AssistPlayback {
 internal class AssistPlaybackException(
     val code: String = AssistPipelineClient.CODE_PLAYBACK_FAILED,
     message: String,
+    val stopped: Boolean = false,
 ) : RuntimeException(message)
 
 

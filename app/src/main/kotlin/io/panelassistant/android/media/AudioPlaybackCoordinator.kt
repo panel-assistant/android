@@ -63,6 +63,7 @@ internal class AudioPlaybackCoordinator(
         val state: State,
         val generation: Long,
         val error: String? = null,
+        val stopped: Boolean = false,
     ) {
         fun statusText(): String = when (state) {
             State.IDLE -> "idle"
@@ -216,7 +217,7 @@ internal class AudioPlaybackCoordinator(
         replaceQueued(null)
         active?.cancel()
         pendingNotification = null
-        if (stopped != null) snapshot = Snapshot(State.IDLE, stopped.generation)
+        if (stopped != null) snapshot = Snapshot(State.IDLE, stopped.generation, stopped = true)
     }
 
     /** Cancel only the queued or active announcement that was assigned [expectedGeneration]. */
@@ -229,13 +230,13 @@ internal class AudioPlaybackCoordinator(
         if (snapshot.generation != expectedGeneration) return false
         return when (snapshot.state) {
             State.QUEUED -> {
-                complete(expectedGeneration)
+                complete(expectedGeneration, stopped = true)
                 true
             }
             State.ACTIVE -> {
                 val current = active?.takeIf { it.generation == expectedGeneration } ?: return false
                 current.cancel()
-                snapshot = Snapshot(State.IDLE, expectedGeneration)
+                snapshot = Snapshot(State.IDLE, expectedGeneration, stopped = true)
                 true
             }
             State.IDLE, State.FAILED, State.CLOSED -> false
@@ -459,9 +460,11 @@ internal class AudioPlaybackCoordinator(
     }
 
     @Synchronized
-    private fun complete(requestGeneration: Long) {
+    private fun complete(requestGeneration: Long, stopped: Boolean = false) {
         if (queued?.generation == requestGeneration) replaceQueued(null)
-        if (!closed && snapshot.generation == requestGeneration) snapshot = Snapshot(State.IDLE, requestGeneration)
+        if (!closed && snapshot.generation == requestGeneration && !snapshot.stopped) {
+            snapshot = Snapshot(State.IDLE, requestGeneration, stopped = stopped)
+        }
         if (pendingNotification?.generation == requestGeneration) pendingNotification = null
     }
 

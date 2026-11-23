@@ -103,7 +103,12 @@ internal class AnnouncementLanePlayback(
                 AudioPlaybackCoordinator.State.QUEUED,
                 AudioPlaybackCoordinator.State.ACTIVE,
                 -> delay(pollMs)
-                AudioPlaybackCoordinator.State.IDLE -> return
+                AudioPlaybackCoordinator.State.IDLE -> {
+                    if (now.stopped) {
+                        throw AssistPlaybackException(message = "The reply was stopped", stopped = true)
+                    }
+                    return
+                }
                 AudioPlaybackCoordinator.State.FAILED -> throw AssistPlaybackException(
                     AssistPipelineClient.CODE_PLAYBACK_FAILED,
                     now.error ?: "The reply failed to play",

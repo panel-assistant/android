@@ -1,12 +1,21 @@
 package io.panelassistant.android.assist
 
+import io.panelassistant.android.audio.FakeMicrophoneSource
+import io.panelassistant.android.audio.MicPurpose
+import io.panelassistant.android.audio.MicrophonePresence
 import io.panelassistant.android.media.AudioPlaybackCoordinator
 import io.panelassistant.android.media.AudioPlaybackRun
 import io.panelassistant.android.media.AudioPlaybackRunFactory
+import io.panelassistant.android.media.PanelMediaCommand
+import io.panelassistant.android.media.PanelMediaPlayer
+import io.panelassistant.android.panelassistant.PanelAssistantTransportConnection
+import io.panelassistant.android.panelassistant.PanelAssistantVoice
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -45,9 +54,13 @@ class AnnouncementLanePlaybackTest {
         assertTrue(coordinator.close(1_000L))
     }
 
-    /** A streamed lane over the real session-side stream, whose player records the stream it silences. */
-    private class StreamedLane(scope: kotlinx.coroutines.test.TestScope) {
-        val player = mutableListOf<String>()
+    /** A real session-side stream whose speaker can hold its release after the server ended speech. */
+    private class StreamedLane(
+        scope: TestScope,
+        private val release: CompletableDeferred<Unit> = CompletableDeferred(Unit),
+    ) {
+        val player = mutableSetOf<String>()
+        val draining = CompletableDeferred<String>()
         val busy = mutableListOf<Boolean>()
         val stream = io.panelassistant.android.panelassistant.PanelAssistantVoiceStream(
             object : io.panelassistant.android.panelassistant.PanelAssistantVoiceStreamPeer {
@@ -55,6 +68,11 @@ class AnnouncementLanePlaybackTest {
                 override fun open(grant: io.panelassistant.android.panelassistant.PanelAssistantVoiceStreamGrant, closed: () -> Unit, send: (ByteArray, Boolean) -> Unit) = Unit
                 override fun receive(frame: ByteArray, text: Boolean) = Unit
                 override fun retire(streamId: String) { player += streamId }
+                override fun captureDrain(streamId: String): suspend () -> Unit = {
+                    draining.complete(streamId)
+                    release.await()
+                }
+                override suspend fun awaitRetiredOutput() { release.await() }
                 override fun mute() = Unit
                 override fun unmute() = Unit
                 override fun close() = Unit
@@ -65,6 +83,8 @@ class AnnouncementLanePlaybackTest {
                 override fun create(url: String) = error("a streamed reply fetches no URL")
                 override fun createStream(streamId: String): AudioPlaybackRun = io.panelassistant.android.media.StreamedSpeechRun(stream, streamId)
                 override fun streamEnded(streamId: String) = stream.ended(streamId)
+                override fun retireStream(streamId: String) = stream.retire(streamId)
+                override suspend fun awaitRetiredOutput() = stream.awaitRetiredOutput()
             },
             StandardTestDispatcher(scope.testScheduler),
             onBusyChanged = { busy += it },
@@ -114,11 +134,113 @@ class AnnouncementLanePlaybackTest {
         runCurrent()
         assertTrue(lane.coordinator.cancelGeneration(generation))
         runCurrent()
-        assertEquals(listOf("s7"), lane.player)
+        assertEquals(setOf("s7"), lane.player)
         val stop = lane.sent().single()
         assertEquals("panel_assistant/voice_stream_stop", stop.getString("type"))
         assertEquals("s7", stop.getString("stream_id"))
         assertEquals("session", stop.getString("session"))
         assertTrue(lane.coordinator.close(1_000L))
+    }
+
+    @Test fun nativeStopDuringStreamDrainEndsAssistWithoutOpeningTheFollowUpMicrophone() = runTest {
+        val releaseSpeaker = CompletableDeferred<Unit>()
+        val lane = StreamedLane(this, releaseSpeaker)
+        val mic = FakeMicrophoneSource()
+        val state = VoiceStateAuthority()
+        val voice = PanelAssistantVoice(backgroundScope, { null }, {}).also {
+            it.open(
+                object : PanelAssistantTransportConnection {
+                    override suspend fun send(text: String) = Unit
+                    override suspend fun receive(timeoutMs: Long): String? = null
+                    override suspend fun close() = Unit
+                    override suspend fun sendBinary(bytes: ByteArray) = Unit
+                },
+                "session",
+                "https://ha.example",
+            )
+        }
+        val assist = VoiceAssistantCoordinator(
+            scope = backgroundScope,
+            settings = { VoiceSettings(enabled = true, wakeWords = emptyList(), pipelines = emptyMap()) },
+            microphone = { MicrophonePresence.PROVEN },
+            source = { mic },
+            engineFactory = WakeWordEngineFactory.NONE,
+            runnerFactory = { SatelliteTurnRunner(voice) },
+            playback = AnnouncementLanePlayback(lane.coordinator, pollMs = 1L, onStarted = { state.set(VoiceState.RESPONDING) }),
+            foregroundMicrophone = { true },
+            state = state,
+        )
+        val media = PanelMediaPlayer(
+            streams = { _, _, _ -> error("Stop does not open music") },
+            post = { it() },
+            announce = { _, _ -> error("Assist submits its own reply") },
+            cancelAnnouncement = lane.coordinator::stopAnnouncements,
+            ownerStopped = assist::ownerStopped,
+            muted = { false },
+            setMuted = {},
+        )
+        var nextId = 2L
+        val played = mutableListOf<JSONObject>()
+        fun requestedTurns(): List<JSONObject> = buildList {
+            while (true) {
+                val command = voice.next(nextId) ?: break
+                nextId++
+                val json = JSONObject(command)
+                when (json.optString("type")) {
+                    PanelAssistantVoice.COMMAND_VOICE_RUN -> add(json)
+                    PanelAssistantVoice.COMMAND_VOICE_PLAYED -> played += json
+                }
+            }
+        }
+        fun event(runId: Long, event: JSONObject) {
+            voice.onFrame(JSONObject().put("id", runId).put("type", "event").put("event", event), 1L)
+        }
+
+        try {
+            // The test advertises no configuration, so consume the initial configuration slot.
+            voice.next(1L)
+            assist.start()
+            assertEquals(VoiceTestTrigger.Result.Accepted, assist.trigger())
+            runCurrent()
+            val runId = requestedTurns().single().getLong("id")
+            assertEquals("the initial turn opens the microphone", listOf(MicPurpose.ASSIST), mic.activeLeases.map { it.purpose })
+            voice.onFrame(
+                JSONObject().put("id", runId).put("type", "result").put("success", true)
+                    .put("result", JSONObject().put("handler_id", 5)),
+                1L,
+            )
+            event(runId, JSONObject().put("kind", "play").put("url", "/reply.wav")
+                .put("stream", true).put("stream_id", "reply").put("continue_conversation", true))
+            event(runId, JSONObject().put("kind", "end").put("outcome", "replied"))
+            runCurrent()
+
+            lane.end("reply", listenAfter = true)
+            runCurrent()
+            assertTrue("the wire ended while the reply still owns the speaker", lane.draining.isCompleted)
+            assertEquals("reply", lane.draining.getCompleted())
+            assertEquals(VoiceState.RESPONDING, state.current())
+            assertTrue("the first turn already closed its microphone", mic.activeLeases.isEmpty())
+
+            assertTrue(media.command(PanelMediaCommand.Stop))
+            advanceTimeBy(10L)
+            runCurrent()
+            assertTrue("Stop retires the reply even after its wire end", "reply" in lane.player)
+            assertTrue("no continued turn is requested during speaker release", requestedTurns().isEmpty())
+            assertEquals("no follow-up microphone lease during speaker release", 1, mic.leases.count { it.purpose == MicPurpose.ASSIST })
+
+            releaseSpeaker.complete(Unit)
+            advanceTimeBy(10L)
+            runCurrent()
+            assertTrue("no continued turn is requested after speaker release", requestedTurns().isEmpty())
+            assertEquals("no follow-up microphone lease after speaker release", 1, mic.leases.count { it.purpose == MicPurpose.ASSIST })
+            assertEquals("stopped", played.single().optString("outcome"))
+            assertEquals(VoiceTurnRecord.ERROR, assist.diagnostics().lastCommand?.outcome)
+            assertFalse(assist.running)
+        } finally {
+            releaseSpeaker.complete(Unit)
+            assist.close()
+            runCurrent()
+            assertTrue(lane.coordinator.close(1_000L))
+        }
     }
 }
