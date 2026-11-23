@@ -6,15 +6,18 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
+import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.guardDbPreparedArmStore
 import io.panelassistant.android.util.guardDbSentinelStore
 import java.io.DataInputStream
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 
@@ -23,6 +26,7 @@ internal class SupersededDatabaseBackups(
     private val target: File,
     private val fileState: (File) -> FileState? = ::ownedFileState,
     private val unlink: (File) -> Int? = ::unlinkFile,
+    private val syncDirectory: (File) -> Boolean = ::forceDirectory,
     private val inspectRecovery: (File) -> DatabaseFileInspection?,
     private val observe: () -> DatabaseCompatibilityObservation,
     private val guardActive: () -> Boolean,
@@ -62,30 +66,32 @@ internal class SupersededDatabaseBackups(
         if (!Files.isDirectory(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             return@whileIdle Inventory(emptyList(), "ambiguous")
         }
-        val entries = directory.list() ?: return@whileIdle Inventory(emptyList(), "ambiguous")
-        if (entries.none(::looksSuperseded) &&
-            !transaction.hasRestoreEvidence() && !guardActive()
-        ) return@whileIdle Inventory(emptyList())
+        val objects = transaction.supersededObjects() ?: return@whileIdle Inventory(emptyList(), "ambiguous")
+        if (objects.isEmpty() && !transaction.hasRestoreEvidence() && !guardActive()) {
+            return@whileIdle Inventory(emptyList())
+        }
         owned { observation, reason ->
             if (observation == null) return@owned Inventory(emptyList(), reason)
-            val copies = observation.recoveries.filter { it.kind == RecoveryDatabaseKind.SUPERSEDED }
-            if (copies.isEmpty()) return@owned Inventory(emptyList())
-            if (!hasOtherRecovery(observation)) return@owned Inventory(emptyList(), "local-recovery-required")
-            val artifacts = copies.mapNotNull { copy ->
-                val schema = copy.namedSchema ?: return@mapNotNull null
-                if (copy.file != supersededFile(target, schema)) return@mapNotNull null
-                inspectExact(copy.file, schema)?.artifact
+            val copy = objects.singleOrNull() ?: return@owned Inventory(emptyList(), "ambiguous")
+            val proof = settledProof() ?: return@owned Inventory(emptyList(), "ambiguous")
+            if (copy != supersededFile(target.absoluteFile.normalize(), proof.schema) ||
+                inspectExact(copy, proof.schema, fileState)?.artifact != proof
+            ) return@owned Inventory(emptyList(), "ambiguous")
+            if (rollbackCandidate(observation) == null) {
+                return@owned Inventory(emptyList(), "local-recovery-required")
             }
-            Inventory(artifacts, "ambiguous".takeIf { artifacts.size != copies.size })
+            Inventory(listOf(proof))
         }
     } ?: Inventory(emptyList(), "busy")
 
     fun open(expected: Artifact): Opened = lease.whileIdle {
         owned { observation, reason ->
             if (observation == null) return@owned Opened(null, reason)
-            val file = supersededFile(target, expected.schema)
-            if (!hasOtherRecovery(observation)) return@owned Opened(null, "local-recovery-required")
-            if (inspectExact(file, expected.schema)?.artifact != expected) return@owned Opened(null, "changed")
+            val file = supersededFile(target.absoluteFile.normalize(), expected.schema)
+            if (settledProof() != expected || inspectExact(file, expected.schema, fileState)?.artifact != expected) {
+                return@owned Opened(null, "changed")
+            }
+            if (rollbackCandidate(observation) == null) return@owned Opened(null, "local-recovery-required")
             runCatching { Opened(FileInputStream(file)) }.getOrElse { Opened(null, "changed") }
         }
     } ?: Opened(null, "busy")
@@ -93,26 +99,36 @@ internal class SupersededDatabaseBackups(
     fun reclaim(expected: Artifact, admit: () -> String?): Result = lease.whileIdle {
         owned { observation, reason ->
             if (observation == null) return@owned Result("retained", reason = reason)
-            val file = supersededFile(target, expected.schema)
+            val file = supersededFile(target.absoluteFile.normalize(), expected.schema)
+            if (settledProof() != expected) return@owned Result("retained", reason = "changed")
             if (Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                val incomplete = observation.recoveries.any { it.file == file }
-                return@owned if (incomplete) Result("retained", reason = "ambiguous") else Result("absent")
+                return@owned confirmAbsence(file, expected, admit)
             }
-            val inspected = inspectExact(file, expected.schema)
+            val inspected = inspectExact(file, expected.schema, fileState)
             if (inspected?.artifact != expected) return@owned Result("retained", reason = "changed")
-            val recovery = recoveryCandidates(observation).firstNotNullOfOrNull { copy ->
-                val before = fileState(copy.file) ?: return@firstNotNullOfOrNull null
-                val inspection = inspectRecovery(copy.file) ?: return@firstNotNullOfOrNull null
-                if (!inspection.integrityValid || inspection.schema != copy.namedSchema ||
-                    fileState(copy.file) != before || !recoveryCompanionsAbsent(copy.file)
-                ) return@firstNotNullOfOrNull null
-                copy.file to before
-            } ?: return@owned Result("retained", reason = "local-recovery-required")
+            val recovery = rollbackCandidate(observation)
+                ?: return@owned Result("retained", reason = "local-recovery-required")
+            val recoveryState = fileState(recovery.file)
+                ?: return@owned Result("retained", reason = "local-recovery-required")
+            val inspection = inspectRecovery(recovery.file)
+            val validated = DatabaseCompatibility.decideRecovery(
+                EntityCatalogSchema.DATABASE_COMPATIBILITY,
+                recovery.copy(
+                    actualSchema = inspection?.schema,
+                    integrityValid = inspection?.integrityValid == true,
+                    standalone = recoveryCompanionsAbsent(recovery.file),
+                ),
+            )
+            if (validated !is DatabaseCompatibilityDecision.Recover) {
+                return@owned Result("retained", reason = "local-recovery-required")
+            }
             val removed = RemoteDebugSecurityTransitionGate.withLock {
                 InstallProgress.whileIdle commit@{
                     if (guardActive() || transaction.hasRestoreEvidence()) return@commit "busy"
-                    if (fileState(file) != inspected.state || !recoveryCompanionsAbsent(file)) return@commit "changed"
-                    if (fileState(recovery.first) != recovery.second || !recoveryCompanionsAbsent(recovery.first)) {
+                    if (transaction.supersededObjects()?.singleOrNull() != file ||
+                        settledProof() != expected || fileState(file) != inspected.state || !recoveryCompanionsAbsent(file)
+                    ) return@commit "changed"
+                    if (fileState(recovery.file) != recoveryState || !recoveryCompanionsAbsent(recovery.file)) {
                         return@commit "local-recovery-required"
                     }
                     admit()?.let { return@commit it }
@@ -124,20 +140,30 @@ internal class SupersededDatabaseBackups(
                 } ?: "busy"
             }
             if (removed != "reclaimed") return@owned Result("retained", reason = removed)
-            val durable = runCatching {
-                FileChannel.open(file.parentFile!!.toPath(), StandardOpenOption.READ).use { it.force(true) }
-            }.isSuccess
-            if (durable) Result("reclaimed", expected.size) else Result("retained", reason = "ambiguous")
+            if (syncDirectory(file.parentFile!!)) Result("reclaimed", expected.size)
+            else Result("retained", reason = "ambiguous")
         }
     } ?: Result("retained", reason = "busy")
+
+    private fun confirmAbsence(file: File, expected: Artifact, admit: () -> String?): Result =
+        RemoteDebugSecurityTransitionGate.withLock {
+            InstallProgress.whileIdle confirm@{
+                if (guardActive() || transaction.hasRestoreEvidence()) return@confirm Result("retained", reason = "busy")
+                if (transaction.supersededObjects()?.isEmpty() != true || settledProof() != expected ||
+                    !Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+                ) return@confirm Result("retained", reason = "ambiguous")
+                admit()?.let { return@confirm Result("retained", reason = it) }
+                if (syncDirectory(file.parentFile!!)) Result("absent") else Result("retained", reason = "ambiguous")
+            } ?: Result("retained", reason = "busy")
+        }
 
     private fun <T> owned(action: (DatabaseCompatibilityObservation?, String?) -> T): T {
         if (guardActive() || transaction.hasRestoreEvidence()) return action(null, "busy")
         if (!Files.isDirectory(target.parentFile?.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             return action(null, "ambiguous")
         }
-        val entries = target.parentFile?.list() ?: return action(null, "ambiguous")
-        if (entries.any { looksSuperseded(it) && !supersededName.matches(it) }) {
+        val objects = transaction.supersededObjects() ?: return action(null, "ambiguous")
+        if (objects.size > 1 || objects.any { !supersededName.matches(it.name) }) {
             return action(null, "ambiguous")
         }
         val observation = observe()
@@ -150,45 +176,28 @@ internal class SupersededDatabaseBackups(
     }
 
     private val supersededName = Regex(Regex.escape(target.name) + """\.v[1-9][0-9]{0,9}\.superseded""")
-    private fun looksSuperseded(name: String): Boolean =
-        name.startsWith("${target.name}.v") && name.contains(".superseded")
-
-    // A missing primary must still look like data loss. This command leaves the other recovery evidence local.
-    private fun hasOtherRecovery(observation: DatabaseCompatibilityObservation): Boolean =
-        recoveryCandidates(observation).any()
-
-    private fun recoveryCandidates(observation: DatabaseCompatibilityObservation) =
-        observation.recoveries.asSequence().filter {
-            it.kind == RecoveryDatabaseKind.PREMIGRATE && it.regularFile && it.standalone &&
-                !it.incompleteClaim && it.namedSchema != null &&
-                it.namedSchema in 1..EntityCatalogSchema.DATABASE_COMPATIBILITY.maximumSchema &&
-                it.file.name == "${target.name}.v${it.namedSchema}.premigrate"
+    // Preserve the same newest candidate and schema floor that startup uses for rollback.
+    private fun rollbackCandidate(observation: DatabaseCompatibilityObservation): RecoveryDatabaseObservation? {
+        val boundary = EntityCatalogSchema.DATABASE_COMPATIBILITY
+        val recovery = newestEligibleRecovery(observation.recoveries, boundary) ?: return null
+        val schema = recovery.namedSchema ?: return null
+        return recovery.takeIf {
+            boundary.contains(schema) && it.regularFile && it.standalone && !it.incompleteClaim &&
+                it.file.name == "${target.name}.v$schema.premigrate"
         }
+    }
 
-    private fun inspectExact(file: File, schema: Int): Inspected? = runCatching {
+    private fun settledProof(): Artifact? = runCatching {
+        val file = proofFile(target)
         val before = fileState(file) ?: return null
-        if (!recoveryCompanionsAbsent(file)) return null
-        val digest = MessageDigest.getInstance("SHA-256")
-        val size = FileInputStream(file).use { input ->
-            val header = ByteArray(SQLITE_HEADER.size)
-            DataInputStream(input).readFully(header)
-            if (!header.contentEquals(SQLITE_HEADER)) return null
-            digest.update(header)
-            val buffer = ByteArray(64 * 1024)
-            var total = header.size.toLong()
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                total += count
-                if (total > before.size) return null
-                digest.update(buffer, 0, count)
-            }
-            total
-        }
-        if (size != before.size || fileState(file) != before || !recoveryCompanionsAbsent(file)) return null
-        val sha256 = hex(digest.digest())
-        val generation = hex(digest.digest("$before:$sha256".toByteArray(Charsets.UTF_8)))
-        Artifact.checked("$PREFIX$schema-$generation", sha256, size)?.let { Inspected(it, before) }
+        if (before.size !in 1..160) return null
+        val value = FileInputStream(file).use { BoundedStreams.readBytes(it, before.size) }
+            .toString(Charsets.US_ASCII)
+        if (!value.endsWith('\n') || fileState(file) != before) return null
+        val fields = value.dropLast(1).split(' ')
+        if (fields.size != 3) return null
+        val size = fields[2].toLongOrNull()?.takeIf { it.toString() == fields[2] } ?: return null
+        Artifact.checked(fields[0], fields[1], size)
     }.getOrNull()
 
     companion object {
@@ -196,6 +205,69 @@ internal class SupersededDatabaseBackups(
         private val ID = Regex("${PREFIX}([1-9][0-9]{0,9})-[0-9a-f]{64}")
         private val SHA256 = Regex("[0-9a-f]{64}")
         private val SQLITE_HEADER = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
+
+        internal fun recordSettled(
+            target: File,
+            record: DatabaseRestoreRecord,
+            fileState: (File) -> FileState?,
+        ) {
+            val directory = target.parentFile ?: return
+            val file = supersededFile(target, record.sourceSchema)
+            val artifact = inspectExact(file, record.sourceSchema, fileState)?.artifact ?: return
+            if (record.state != DatabaseRestoreState.RESTORED || artifact.sha256 != record.sourceSha256 ||
+                artifact.size != record.sourceBytes
+            ) return
+            runCatching {
+                val temporary = Files.createTempFile(directory.toPath(), ".${target.name}.reclaim-", ".tmp")
+                try {
+                    FileOutputStream(temporary.toFile()).use {
+                        it.write("${artifact.id} ${artifact.sha256} ${artifact.size}\n".toByteArray(Charsets.US_ASCII))
+                        it.fd.sync()
+                    }
+                    Files.move(
+                        temporary, proofFile(target).toPath(),
+                        StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING,
+                    )
+                    forceDirectory(directory)
+                } finally {
+                    Files.deleteIfExists(temporary)
+                }
+            }
+        }
+
+        private fun proofFile(target: File): File =
+            File(target.absoluteFile.parentFile, ".${target.name}.superseded-reclaim.v1")
+
+        private fun forceDirectory(directory: File): Boolean = runCatching {
+            FileChannel.open(directory.toPath(), StandardOpenOption.READ).use { it.force(true) }
+            true
+        }.getOrDefault(false)
+
+        private fun inspectExact(file: File, schema: Int, fileState: (File) -> FileState?): Inspected? = runCatching {
+            val before = fileState(file) ?: return null
+            if (!recoveryCompanionsAbsent(file)) return null
+            val digest = MessageDigest.getInstance("SHA-256")
+            val size = FileInputStream(file).use { input ->
+                val header = ByteArray(SQLITE_HEADER.size)
+                DataInputStream(input).readFully(header)
+                if (!header.contentEquals(SQLITE_HEADER)) return null
+                digest.update(header)
+                val buffer = ByteArray(64 * 1024)
+                var total = header.size.toLong()
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    if (total > before.size) return null
+                    digest.update(buffer, 0, count)
+                }
+                total
+            }
+            if (size != before.size || fileState(file) != before || !recoveryCompanionsAbsent(file)) return null
+            val sha256 = hex(digest.digest())
+            val generation = hex(digest.digest("$before:$sha256".toByteArray(Charsets.UTF_8)))
+            Artifact.checked("$PREFIX$schema-$generation", sha256, size)?.let { Inspected(it, before) }
+        }.getOrNull()
 
         private fun unlinkFile(file: File): Int? = try {
             Os.remove(file.path)
@@ -206,7 +278,7 @@ internal class SupersededDatabaseBackups(
 
         private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 
-        private fun ownedFileState(file: File): FileState? = runCatching {
+        internal fun ownedFileState(file: File): FileState? = runCatching {
             val stat = Os.lstat(file.path)
             val uid = Process.myUid()
             if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_nlink != 1L ||

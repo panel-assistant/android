@@ -188,6 +188,7 @@ internal class DatabaseRestoreTransaction(
     private val target: File,
     private val guard: DatabaseRestoreGuardBinding? = DatabaseRestoreGuardContext.current(),
     private val ownedStableSidecar: (File, Boolean) -> Boolean = ::ownedStableDatabaseSidecar,
+    private val supersededFileState: (File) -> SupersededDatabaseBackups.FileState? = { SupersededDatabaseBackups.ownedFileState(it) },
     private val beforeEstablishedReceiptRead: () -> Unit = {},
     private val cut: (DatabaseRestoreCut) -> Unit = {},
 ) {
@@ -267,6 +268,7 @@ internal class DatabaseRestoreTransaction(
         if (record == null) return !entryExists(recordFile) && !entryExists(recordTemporary) &&
             !entryExists(preparedFile)
         if (!recordBindsTarget(record) || record.guard?.session != expectedGuardSession) return false
+        if (record.state == DatabaseRestoreState.RESTORED) recordSettledSuperseded(record)
         return runCatching {
             Files.deleteIfExists(recordTemporary.toPath())
             Files.delete(recordFile.toPath())
@@ -287,6 +289,7 @@ internal class DatabaseRestoreTransaction(
             !exactOpenCanonicalSidecars()
         ) return DatabaseRestoreOpenedReceipt.Hold
         if (record.guard != null) return DatabaseRestoreOpenedReceipt.GuardRetained(record)
+        recordSettledSuperseded(record)
         val consumed = runCatching {
             Files.deleteIfExists(recordTemporary.toPath())
             Files.delete(recordFile.toPath())
@@ -294,6 +297,11 @@ internal class DatabaseRestoreTransaction(
         }.getOrDefault(false)
         return if (consumed) DatabaseRestoreOpenedReceipt.OrdinaryConsumed
         else DatabaseRestoreOpenedReceipt.Hold
+    }
+
+    private fun recordSettledSuperseded(record: DatabaseRestoreRecord) {
+        // The receipt is only for optional reclamation. Failure to record it keeps the image local.
+        SupersededDatabaseBackups.recordSettled(normalizedTarget, record, supersededFileState)
     }
 
     /** A live in-process Guard owner accepts its exact receipt or its legitimate terminal removal. */
@@ -496,7 +504,7 @@ internal class DatabaseRestoreTransaction(
         }.getOrDefault(false)
     }
 
-    private fun supersededObjects(): List<File>? {
+    fun supersededObjects(): List<File>? {
         val prefix = "${normalizedTarget.name}.v"
         return directory.listFiles()?.filter { file ->
             file.name.startsWith(prefix) && file.name.contains(".superseded")

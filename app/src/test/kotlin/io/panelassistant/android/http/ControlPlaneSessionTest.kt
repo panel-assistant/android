@@ -10,10 +10,16 @@ import io.ktor.http.contentType
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import io.panelassistant.android.backup.PanelBackup
+import io.panelassistant.android.dashboard.DatabaseFileInspection
 import io.panelassistant.android.dashboard.DatabaseRestoreOpenLease
+import io.panelassistant.android.dashboard.DatabaseRestoreOpenedReceipt
+import io.panelassistant.android.dashboard.DatabaseRestoreTransaction
 import io.panelassistant.android.dashboard.EntityCatalogSchema
 import io.panelassistant.android.dashboard.SupersededDatabaseBackups
 import io.panelassistant.android.dashboard.observeDatabaseCompatibility
+import io.panelassistant.android.dashboard.preMigrationBackupFile
+import io.panelassistant.android.dashboard.reconcilePreOpen
+import io.panelassistant.android.dashboard.supersededFile
 import io.panelassistant.android.panelassistant.PanelAssistantBlobs
 import io.panelassistant.android.panelassistant.PanelAssistantManageReply
 import io.panelassistant.android.panelassistant.PanelAssistantManagement
@@ -50,6 +56,7 @@ import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.security.MessageDigest
+import java.sql.DriverManager
 
 /**
  * The update and backup routes Panel Assistant asks for over its session (Epic E slice 5), driven through
@@ -203,46 +210,78 @@ class ControlPlaneSessionTest {
                 .put("type", "application/vnd.android.package-archive"),
         ).also { served[token] = bytes }
 
+    private val boundary = EntityCatalogSchema.DATABASE_COMPATIBILITY
+
     private fun prepareReclaim(
         guardActive: () -> Boolean = { false },
-        inspectRecovery: (File) -> io.panelassistant.android.dashboard.DatabaseFileInspection? = {
-            io.panelassistant.android.dashboard.DatabaseFileInspection(1, true)
-        },
+        inspectRecovery: (File) -> DatabaseFileInspection? = ::inspectRealDatabase,
+        syncDirectory: ((File) -> Boolean)? = null,
         unlink: (File) -> Int? = {
             Files.delete(it.toPath())
             null
         },
     ): File {
-        val database = temporary.newFile("ha-paneld.db").apply { writeText("live database") }
-        val raw = "SQLite format 3\u0000exact database bytes"
-        File(database.parentFile, "${database.name}.v1.premigrate").writeText(raw)
+        val database = File(temporary.root, "ha-paneld.db")
+        writeDatabase(database, boundary.maximumSchema + 1)
+        writeDatabase(preMigrationBackupFile(database, boundary.maximumSchema), boundary.maximumSchema)
+        val observe = { observeDatabaseCompatibility(database, inspectDatabase = ::inspectRealDatabase) }
+        val producer = DatabaseRestoreTransaction(database, supersededFileState = ::fileState)
+        reconcilePreOpen(database, boundary, observe(), restoreTransaction = producer)
+        assertEquals(DatabaseRestoreOpenedReceipt.OrdinaryConsumed, producer.settleRestoredAfterOpen())
         supersededBackups = SupersededDatabaseBackups(
             target = database,
             unlink = unlink,
-            fileState = { file ->
-                runCatching {
-                    val attrs = Files.readAttributes(file.toPath(), "unix:dev,ino,nlink,size", LinkOption.NOFOLLOW_LINKS)
-                    if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) || attrs["nlink"] != 1) null
-                    else SupersededDatabaseBackups.FileState(
-                        (attrs.getValue("dev") as Number).toLong(),
-                        (attrs.getValue("ino") as Number).toLong(),
-                        file.lastModified(), 0L, file.length()
-                    )
-                }.getOrNull()
+            syncDirectory = syncDirectory ?: { directory ->
+                java.nio.channels.FileChannel.open(directory.toPath(), java.nio.file.StandardOpenOption.READ)
+                    .use { it.force(true) }
+                true
             },
+            fileState = ::fileState,
             inspectRecovery = inspectRecovery,
-            observe = {
-                observeDatabaseCompatibility(database) {
-                    io.panelassistant.android.dashboard.DatabaseFileInspection(
-                        EntityCatalogSchema.DATABASE_COMPATIBILITY.maximumSchema, true
-                    )
-                }
-            },
+            observe = observe,
             guardActive = guardActive,
             lease = DatabaseRestoreOpenLease(),
         )
-        return File(database.parentFile, "${database.name}.v2.superseded").apply { writeText(raw) }
+        return supersededFile(database, boundary.maximumSchema + 1)
     }
+
+    private fun fileState(file: File): SupersededDatabaseBackups.FileState? = runCatching {
+        val attrs = Files.readAttributes(file.toPath(), "unix:dev,ino,nlink,size", LinkOption.NOFOLLOW_LINKS)
+        if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) || attrs["nlink"] != 1) return null
+        SupersededDatabaseBackups.FileState(
+            (attrs.getValue("dev") as Number).toLong(),
+            (attrs.getValue("ino") as Number).toLong(),
+            file.lastModified(), 0L, file.length(),
+        )
+    }.getOrNull()
+
+    private fun writeDatabase(file: File, schema: Int) {
+        DriverManager.getConnection("jdbc:sqlite:${file.path}").use { connection ->
+            connection.createStatement().use { statement ->
+                statement.execute("PRAGMA user_version=$schema")
+                statement.execute("CREATE TABLE app_state(value TEXT)")
+                statement.execute("INSERT INTO app_state VALUES ('retained schema $schema')")
+            }
+        }
+    }
+
+    private fun inspectRealDatabase(file: File): DatabaseFileInspection? = runCatching {
+        DriverManager.getConnection("jdbc:sqlite:${file.toURI()}?mode=ro&immutable=1").use { connection ->
+            connection.createStatement().use { statement ->
+                val schema = statement.executeQuery("PRAGMA user_version").use { cursor ->
+                    check(cursor.next())
+                    cursor.getInt(1)
+                }
+                val valid = statement.executeQuery("PRAGMA quick_check").use { cursor ->
+                    cursor.next() && cursor.getString(1) == "ok" && !cursor.next()
+                }
+                DatabaseFileInspection(schema, valid)
+            }
+        }
+    }.getOrNull()
+
+    private fun rollbackFile(aside: File, schema: Int = boundary.maximumSchema): File =
+        preMigrationBackupFile(File(aside.parentFile, "ha-paneld.db"), schema)
 
     private fun reclaimRequest(op: String, args: JSONObject = JSONObject()): JSONObject = runBlocking {
         reclaimDatabaseBackup("backup_reclaim_$op", args, routes().supersededBackups(), blobs) { null }.result as JSONObject
@@ -262,7 +301,7 @@ class ControlPlaneSessionTest {
         assertEquals("reclaimed", deleted.getString("status"))
         assertEquals(bytes.size.toLong(), deleted.getLong("bytes"))
         assertEquals("absent", reclaimRequest("commit", exact).getString("status"))
-        val fallback = File(artifact.parentFile, "ha-paneld.db.v1.premigrate")
+        val fallback = rollbackFile(artifact)
         assertTrue(fallback.delete())
         assertEquals("absent", reclaimRequest("commit", exact).getString("status"))
         val empty = reclaimRequest("inventory")
@@ -273,29 +312,27 @@ class ControlPlaneSessionTest {
     @Test fun reclaimKeepsAnIdenticalReplacementAndAnyArtifactStillRequiredLocally() {
         val artifact = prepareReclaim()
         val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
-        val replacement = temporary.newFile("replacement").apply { writeBytes(artifact.readBytes()) }
-        Files.move(replacement.toPath(), artifact.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-        assertEquals("changed", reclaimRequest("commit", exact).getString("reason"))
-
-        val latest = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
         val journal = File(artifact.parentFile, ".ha-paneld.db.restore.v1").apply { writeText("pending") }
-        assertEquals("busy", reclaimRequest("commit", latest).getString("reason"))
+        assertEquals("busy", reclaimRequest("commit", exact).getString("reason"))
         assertTrue(journal.delete())
         val sidecar = File(artifact.path + "-wal").apply { writeText("retained") }
-        assertEquals("ambiguous", reclaimRequest("commit", latest).getString("reason"))
+        assertEquals("ambiguous", reclaimRequest("commit", exact).getString("reason"))
         assertTrue(sidecar.delete())
         val unknown = File(artifact.path + ".unrecognized").apply { writeText("retained") }
         assertEquals("ambiguous", reclaimRequest("inventory").getString("reason"))
-        assertEquals("ambiguous", reclaimRequest("commit", latest).getString("reason"))
+        assertEquals("ambiguous", reclaimRequest("commit", exact).getString("reason"))
         assertTrue(unknown.delete())
         val install = requireNotNull(InstallProgress.start("App update"))
         try {
-            assertEquals("busy", reclaimRequest("commit", latest).getString("reason"))
+            assertEquals("busy", reclaimRequest("commit", exact).getString("reason"))
         } finally {
             InstallProgress.finish(install, "Completed")
         }
-        assertTrue(File(artifact.parentFile, "ha-paneld.db.v1.premigrate").delete())
-        assertEquals("local-recovery-required", reclaimRequest("commit", latest).getString("reason"))
+        assertTrue(rollbackFile(artifact).delete())
+        assertEquals("local-recovery-required", reclaimRequest("commit", exact).getString("reason"))
+        val replacement = temporary.newFile("replacement").apply { writeBytes(artifact.readBytes()) }
+        Files.move(replacement.toPath(), artifact.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        assertEquals("changed", reclaimRequest("commit", exact).getString("reason"))
         assertTrue(artifact.isFile)
     }
 
@@ -329,17 +366,64 @@ class ControlPlaneSessionTest {
         assertEquals("changed", result.optString("reason"))
     }
 
-    @Test fun reclaimRequiresAnIntactAlternateOfTheNamedSchema() {
-        var inspection = io.panelassistant.android.dashboard.DatabaseFileInspection(1, false)
-        val artifact = prepareReclaim(inspectRecovery = { inspection })
+    @Test fun reclaimRequiresTheNewestCompatibleRollbackCopy() {
+        val artifact = prepareReclaim()
         val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+        val newest = rollbackFile(artifact)
+        val original = newest.readBytes()
+        writeDatabase(rollbackFile(artifact, boundary.maximumSchema - 1), boundary.maximumSchema - 1)
 
-        assertEquals("local-recovery-required", reclaimRequest("commit", exact).getString("reason"))
-        inspection = io.panelassistant.android.dashboard.DatabaseFileInspection(2, true)
+        newest.writeText("corrupt")
         assertEquals("local-recovery-required", reclaimRequest("commit", exact).getString("reason"))
         assertTrue(artifact.isFile)
-        inspection = io.panelassistant.android.dashboard.DatabaseFileInspection(1, true)
+        assertTrue(newest.delete())
+        writeDatabase(newest, boundary.maximumSchema - 1)
+        assertEquals("local-recovery-required", reclaimRequest("commit", exact).getString("reason"))
+
+        assertTrue(newest.delete())
+        assertTrue(rollbackFile(artifact, boundary.maximumSchema - 1).delete())
+        writeDatabase(rollbackFile(artifact, boundary.minimumSchema - 1), boundary.minimumSchema - 1)
+        assertEquals("local-recovery-required", reclaimRequest("inventory").getString("reason"))
+        assertEquals("local-recovery-required", reclaimRequest("commit", exact).getString("reason"))
+        assertTrue(artifact.isFile)
+        newest.writeBytes(original)
         assertEquals("reclaimed", reclaimRequest("commit", exact).getString("status"))
+    }
+
+    @Test fun reclaimPreservesAnUnstampedOrAmbiguousSupersededImage() {
+        val artifact = prepareReclaim()
+        val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+        val other = supersededFile(File(artifact.parentFile, "ha-paneld.db"), boundary.maximumSchema + 2)
+        writeDatabase(other, boundary.maximumSchema + 2)
+        assertEquals("ambiguous", reclaimRequest("inventory").getString("reason"))
+        assertEquals("ambiguous", reclaimRequest("commit", exact).getString("reason"))
+        assertTrue(other.isFile)
+        assertTrue(artifact.isFile)
+        assertTrue(other.delete())
+
+        val proof = File(artifact.parentFile, ".ha-paneld.db.superseded-reclaim.v1")
+        assertTrue(proof.delete())
+        assertEquals("ambiguous", reclaimRequest("inventory").getString("reason"))
+        assertEquals("retained", reclaimRequest("commit", exact).getString("status"))
+        assertTrue(artifact.isFile)
+    }
+
+    @Test fun reclaimRetriesDirectorySyncBeforeAcknowledgingAbsence() {
+        var synced = false
+        var syncAttempts = 0
+        val artifact = prepareReclaim(syncDirectory = {
+            syncAttempts++
+            synced
+        })
+        val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+
+        assertEquals("retained", reclaimRequest("commit", exact).getString("status"))
+        assertFalse(artifact.exists())
+        assertEquals("retained", reclaimRequest("commit", exact).getString("status"))
+        assertEquals(2, syncAttempts)
+        synced = true
+        assertEquals("absent", reclaimRequest("commit", exact).getString("status"))
+        assertEquals(3, syncAttempts)
     }
 
     @Test fun reclaimSessionCannotRemoveAfterCloseOrExpiry() = runBlocking {
@@ -347,9 +431,9 @@ class ControlPlaneSessionTest {
         var now = 0L
         var expire = true
         val attempted = kotlinx.coroutines.channels.Channel<Unit>(1)
-        val artifact = prepareReclaim(inspectRecovery = {
+        val artifact = prepareReclaim(inspectRecovery = { recovery ->
             if (expire) now = 101L else requests.close()
-            io.panelassistant.android.dashboard.DatabaseFileInspection(1, true)
+            inspectRealDatabase(recovery)
         })
         val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
         val management = PanelAssistantManagement.of(
