@@ -461,11 +461,22 @@ class VoiceStreamPlayerTest {
     @Test fun shortStreamPlaysWhenTheServerWaitsForSpeakerReady() =
         assertStreamedMediaAnnouncement(StreamDelivery.AFTER_READY)
 
-    private enum class StreamDelivery { DURING_RELEASE, ENDS_DURING_RELEASE, AFTER_READY }
+    @Test fun stoppingAnAnnouncementWithdrawsItsUnsentReadyAndRetainsItsStop() =
+        assertStreamedMediaAnnouncement(StreamDelivery.STOP_BEFORE_READY_DEQUEUE)
+
+    @Test fun queuedAnnouncementCannotClaimSpeakerReadinessOnAReplacementCarrier() =
+        assertStreamedMediaAnnouncement(StreamDelivery.RECONNECT_DURING_RELEASE)
+
+    private enum class StreamDelivery {
+        DURING_RELEASE, ENDS_DURING_RELEASE, AFTER_READY, STOP_BEFORE_READY_DEQUEUE, RECONNECT_DURING_RELEASE
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun assertStreamedMediaAnnouncement(delivery: StreamDelivery) = runTest {
-        val library = Library()
+        val reconnect = delivery == StreamDelivery.RECONNECT_DURING_RELEASE
+        val stop = delivery == StreamDelivery.STOP_BEFORE_READY_DEQUEUE
+        val waitForReady = delivery == StreamDelivery.AFTER_READY || reconnect || stop
+        val library = Library(expectedClients = if (reconnect) 2 else 1)
         val output = Speaker()
         val urlStarted = CompletableDeferred<Unit>()
         val urlClosing = CompletableDeferred<Unit>()
@@ -480,7 +491,6 @@ class VoiceStreamPlayerTest {
                 output
             }),
         )
-        val waitForReady = delivery == StreamDelivery.AFTER_READY
         if (waitForReady) {
             val session = speakerReadySession()
             speech.open(session.token, checkNotNull(session.voiceStream))
@@ -489,6 +499,7 @@ class VoiceStreamPlayerTest {
         }
         val dispatcher = StandardTestDispatcher(testScheduler)
         val factory = AudioPlayer.factory(temp.newFolder(), speech)
+        var announcementHoldsSpeaker = false
         val lane = AudioPlaybackCoordinator(
             object : AudioPlaybackRunFactory by factory {
                 override fun createSpeech(url: String) = DownloadedAudioRun(
@@ -515,12 +526,17 @@ class VoiceStreamPlayerTest {
                 )
             },
             dispatcher,
+            onBusyChanged = { announcementHoldsSpeaker = it },
         )
         val media = PanelMediaPlayer(
             streams = { _, _, _ -> error("an announcement uses the shared playback lane") },
             post = { it() },
             announce = { url, stream ->
-                (if (stream != null) lane.submitStreamForGeneration(stream) else lane.submitForGeneration(url, speech = true)) != null
+                if (stream != null) {
+                    speech.accept(stream) && lane.submitStreamForGeneration(stream) != null
+                } else {
+                    lane.submitForGeneration(url, speech = true) != null
+                }
             },
             cancelAnnouncement = { lane.stopAnnouncements() },
             muted = { false },
@@ -544,8 +560,43 @@ class VoiceStreamPlayerTest {
                 assertNull("the server cannot start until the old speaker releases", speech.next(2))
                 assertEquals("the streamed successor has no track yet", 1L, streamOpened.count)
 
+                if (reconnect) {
+                    speech.close()
+                    await("the original carrier player closed") { library.destroyedLatch.count == 1L }
+                    val session = speakerReadySession("replacement")
+                    speech.open(session.token, checkNotNull(session.voiceStream))
+                    library.request(SendspinNative.OPEN, 6)
+                    await("the replacement carrier is connected") {
+                        library.delivered.any { it.first == 6 && it.second == SendspinNative.OPEN }
+                    }
+                }
                 releaseUrl.complete(Unit)
                 runCurrent()
+                if (reconnect) {
+                    assertNull("the new carrier must not receive readiness for the old announcement", speech.next(2))
+                    assertFalse("the old announcement released its local speaker hold", announcementHoldsSpeaker)
+                    assertEquals("the old announcement never opened a track", 1L, streamOpened.count)
+
+                    assertTrue(media.command(PanelMediaCommand.Play("https://example.test/new", announce = true, stream = "new")))
+                    runCurrent()
+                    val current = JSONObject(checkNotNull(speech.next(2)) { "the new carrier accepts a current announcement" })
+                    assertEquals("panel_assistant/voice_stream_ready", current.getString("type"))
+                    assertEquals("new", current.getString("stream_id"))
+                    assertEquals("replacement", current.getString("session"))
+                    return@runTest
+                }
+                if (stop) {
+                    assertTrue("the waiting transport was signalled without dequeuing readiness", speech.wake.tryReceive().isSuccess)
+                    assertTrue(media.command(PanelMediaCommand.Stop))
+                    runCurrent()
+                    val command = JSONObject(checkNotNull(speech.next(2)) { "the cancelled announcement still requires a remote Stop" })
+                    assertEquals("panel_assistant/voice_stream_stop", command.getString("type"))
+                    assertEquals("speech", command.getString("stream_id"))
+                    assertEquals("session", command.getString("session"))
+                    assertNull("the retired announcement cannot send readiness", speech.next(3))
+                    assertFalse("Stop releases the local speaker hold", announcementHoldsSpeaker)
+                    return@runTest
+                }
                 val ready = JSONObject(checkNotNull(speech.next(2)) { "the successor must signal speaker readiness" })
                 assertEquals("panel_assistant/voice_stream_ready", ready.getString("type"))
                 assertEquals("speech", ready.getString("stream_id"))
@@ -612,14 +663,14 @@ class VoiceStreamPlayerTest {
         }
     }
 
-    private fun speakerReadySession(): PanelAssistantSession {
+    private fun speakerReadySession(token: String = "session"): PanelAssistantSession {
         val grant = JSONObject()
             .put("server_id", serverId)
             .put("psk", Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32)))
             .put("speaker_ready", true)
         val result = JSONObject()
             .put("protocol", 5)
-            .put("session", "session")
+            .put("session", token)
             .put("capabilities", JSONArray(listOf("voice_stream_session")))
             .put("integration", JSONObject().put("version", "1.1.0"))
             .put("voice_stream_session", grant)

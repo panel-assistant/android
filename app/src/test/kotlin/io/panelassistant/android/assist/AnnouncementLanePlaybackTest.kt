@@ -111,9 +111,9 @@ class AnnouncementLanePlaybackTest {
         val playback = AnnouncementLanePlayback(lane.coordinator)
         val reply = async { playback.playStream("s1") }
         runCurrent()
-        advanceTimeBy(60_000L)
+        advanceTimeBy(9_000L)
         runCurrent()
-        assertFalse("no download, no timeout: the run waits for Panel Assistant's end", reply.isCompleted)
+        assertFalse("before the idle watchdog, the run waits for Panel Assistant's end", reply.isCompleted)
         assertEquals("the lane, and so the panel's media, is held", listOf(true), lane.busy)
         lane.end("s1", listenAfter = true)
         runCurrent()

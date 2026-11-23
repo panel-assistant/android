@@ -114,6 +114,7 @@ internal class PanelAssistantVoice(
     private val log: (String) -> Unit = {},
     /** Home Assistant's colour for each wake word's pipeline, as opaque ARGB; the same on every panel. */
     private val onColors: (Map<String, Int>) -> Unit = {},
+    private val acceptVoiceStream: (String) -> Unit = {},
 ) {
     /** Signalled whenever a request is waiting for the session loop. */
     val wake = Channel<Unit>(Channel.CONFLATED)
@@ -312,7 +313,7 @@ internal class PanelAssistantVoice(
             url = resolve(url),
             preannounceUrl = (event.opt("preannounce_url") as? String)?.takeIf { it.isNotBlank() }?.let(::resolve),
             listenAfter = event.opt("listen_after") == true,
-            stream = streamedId(event),
+            stream = streamedId(event)?.also(acceptVoiceStream),
             message = (event.opt("message") as? String)?.takeIf { it.isNotBlank() },
         )
     }
@@ -334,7 +335,9 @@ internal class PanelAssistantVoice(
     private fun turnEvent(event: JSONObject?): VoiceTurnEvent? = when (event?.optString("kind")) {
         "listen_end" -> VoiceTurnEvent.ListenEnd
         "play" -> (event.opt("url") as? String)?.takeIf { it.isNotBlank() }?.let { url ->
-            VoiceTurnEvent.Play(resolve(url), event.opt("continue_conversation") == true, streamedId(event))
+            VoiceTurnEvent.Play(
+                resolve(url), event.opt("continue_conversation") == true, streamedId(event)?.also(acceptVoiceStream),
+            )
         }
         "error" -> VoiceTurnEvent.Failed((event.opt("code") as? String).orEmpty().ifEmpty { "error" })
         // Only Panel Assistant releases that show the conversation send these; earlier ones never do.

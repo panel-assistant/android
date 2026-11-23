@@ -503,6 +503,9 @@ internal class PanelAssistantTransportOwner(
                                         approvalTtlMs = approvalTtlMs,
                                         baseUrl = session.baseUrl,
                                         log = log,
+                                        acceptVoiceStream = { streamId ->
+                                            outcome.session.voiceStream != null && voiceStream?.accept(streamId) == true
+                                        },
                                     )
                                 }
                                 val speaking = voice?.takeIf {
@@ -674,13 +677,14 @@ internal class PanelAssistantTransportOwner(
         var notificationAudioOffered = demand.notificationAudioEnabled && notificationAudio != null &&
             PanelAssistantTransportProtocol.CAPABILITY_NOTIFICATION_RICH in offered && notificationAudioAllowed()
         var offerRestFallback = PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL in helloOffered
+        fun hasLegacyExtensions() = logOffer?.opt("reliable") == 1 || CAPABILITY_ENTITY_FILTER in helloOffered
         val fallbackOffers = buildList {
             if (notificationAudioOffered && offerRestFallback) {
                 // Peers can support either extension independently.
                 add(false to true)
                 add(true to false)
             }
-            if (notificationAudioOffered || offerRestFallback) add(false to false)
+            if (notificationAudioOffered || (offerRestFallback && !hasLegacyExtensions())) add(false to false)
         }.iterator()
         var helloId = HELLO_ID
         fun hello() = PanelAssistantTransportProtocol.hello(
@@ -711,7 +715,8 @@ internal class PanelAssistantTransportOwner(
                     offerRestFallback = rest
                     notificationAudioOffered = audio
                 }
-                logOffer?.opt("reliable") == 1 || CAPABILITY_ENTITY_FILTER in helloOffered -> {
+                hasLegacyExtensions() -> {
+                    offerRestFallback = false
                     helloOffered = helloOffered - CAPABILITY_ENTITY_FILTER
                     logOffer?.remove("reliable")
                     logOffer?.remove("stream")

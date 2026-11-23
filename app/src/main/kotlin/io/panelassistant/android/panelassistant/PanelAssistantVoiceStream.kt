@@ -32,6 +32,7 @@ import java.util.Base64
  */
 internal class PanelAssistantVoiceStream(
     private val player: PanelAssistantVoiceStreamPeer,
+    private val requireAcceptance: Boolean = false,
     private val log: (String) -> Unit = {},
 ) : VoiceStreamPlayback {
     /** Signalled whenever a command is waiting for the session loop. */
@@ -52,6 +53,7 @@ internal class PanelAssistantVoiceStream(
         val drain: suspend () -> Unit,
         val revokeOutput: () -> Unit,
         val sender: Any?,
+        val accepted: Boolean,
         val activity: Channel<Unit> = Channel(Channel.CONFLATED),
     )
 
@@ -60,6 +62,8 @@ internal class PanelAssistantVoiceStream(
     /** Each stream an announcement waits on or Panel Assistant has ended, oldest first. */
     private val ends = LinkedHashMap<String, CompletableDeferred<Completion>>()
     private val playing = mutableMapOf<String, Playback>()
+    // Retain recent senders across reconnect so queued requests cannot attach themselves to a new sender.
+    private val accepted = LinkedHashMap<String, Any>()
 
     /** The player's client id for the hello, or null when it cannot run on this panel. */
     fun clientId(): String? = player.clientId()
@@ -191,6 +195,21 @@ internal class PanelAssistantVoiceStream(
         }
     }
 
+    /** Remember the sender that supplied an announcement before its playback can be queued. */
+    fun accept(streamId: String): Boolean = synchronized(lock) {
+        val mine = sender ?: return false
+        if (streamIdOf(streamId) == null) return false
+        val previous = accepted.putIfAbsent(streamId, mine)
+        if (accepted.size > MAX_RECENT) accepted.remove(accepted.keys.first())
+        previous == null || previous === mine
+    }
+
+    /** Called under lock. A retirement for an old sender must not affect the replacement session. */
+    private fun canPlay(streamId: String): Boolean {
+        val owner = accepted[streamId]
+        return if (owner != null) owner === sender else !requireAcceptance && grant?.speakerReady != true
+    }
+
     // --- The playback side. ---
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -201,7 +220,8 @@ internal class PanelAssistantVoiceStream(
             val end = ends[streamId]
             val completed = end?.takeIf { it.isCompleted }?.getCompleted()
             val mine = sender
-            if (token == null || streamIdOf(streamId) == null || (mine == null && completed == null)) {
+            val accepted = canPlay(streamId)
+            if (token == null || streamIdOf(streamId) == null || (completed == null && (mine == null || !accepted))) {
                 return VoiceStreamEnd(OUTCOME_FAILED, listenAfter = false)
             }
             val waiting = end ?: CompletableDeferred<Completion>().also {
@@ -209,14 +229,15 @@ internal class PanelAssistantVoiceStream(
                 trim()
             }
             val drain = completed?.drain ?: player.captureDrain(streamId)
-            val playable = completed == null || (completed.sender === mine && completed.end.outcome == OUTCOME_PLAYED)
+            val playable = accepted && (completed == null ||
+                (completed.sender === mine && completed.end.outcome == OUTCOME_PLAYED))
             val revokeOutput = if (mine != null && playable) {
                 player.permitOutput(streamId)
             } else {
                 {}
             }
             val owner = if (completed != null) completed.sender else mine
-            Playback(waiting, drain, revokeOutput, owner).also {
+            Playback(waiting, drain, revokeOutput, owner, accepted).also {
                 playing[streamId] = it
                 if (mine != null && completed == null && grant?.speakerReady == true) {
                     enqueue(JSONObject().put("type", COMMAND_READY).put("stream_id", streamId))
@@ -226,6 +247,7 @@ internal class PanelAssistantVoiceStream(
         try {
             val completion = awaitWireEnd(streamId, playback)
             completion.drain()
+            if (!playback.accepted) return VoiceStreamEnd(OUTCOME_FAILED, listenAfter = false)
             return synchronized(lock) { playbackOutcome(streamId, completion) }
         } catch (cancelled: CancellationException) {
             synchronized(lock) {
@@ -255,6 +277,7 @@ internal class PanelAssistantVoiceStream(
         synchronized(lock) {
             if (!playback.end.isCompleted) {
                 if (sender === playback.sender && ends[streamId] === playback.end) {
+                    removeQueuedReady(streamId)
                     player.retire(streamId)
                     enqueue(JSONObject().put("type", COMMAND_STOP).put("stream_id", streamId))
                 }
@@ -303,6 +326,7 @@ internal class PanelAssistantVoiceStream(
         synchronized(lock) {
             val waiting = ends.getOrPut(streamId) { CompletableDeferred() }
             if (waiting.isCompleted) return
+            removeQueuedReady(streamId)
             if (end.outcome != OUTCOME_PLAYED) player.retire(streamId)
             waiting.complete(Completion(end, player.captureDrain(streamId), sender))
             trim()
@@ -311,7 +335,9 @@ internal class PanelAssistantVoiceStream(
 
     override fun retire(streamId: String) {
         synchronized(lock) {
-            if (streamIdOf(streamId) == null) return
+            if (streamIdOf(streamId) == null || sender == null) return
+            if (!canPlay(streamId) && playing[streamId]?.sender !== sender) return
+            removeQueuedReady(streamId)
             // The server result can arrive before the local native queue and speaker have drained.
             player.retire(streamId)
             if (token == null) return
@@ -324,6 +350,11 @@ internal class PanelAssistantVoiceStream(
     }
 
     override suspend fun awaitRetiredOutput() = player.awaitRetiredOutput()
+
+    /** A retired stream may still have a readiness command that the session loop has yet to take. */
+    private fun removeQueuedReady(streamId: String) {
+        outbound.removeAll { it.optString("type") == COMMAND_READY && it.optString("stream_id") == streamId }
+    }
 
     private fun enqueue(command: JSONObject) {
         synchronized(lock) {

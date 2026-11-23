@@ -48,7 +48,13 @@ internal class ServiceVoiceAudio(
     lateinit var audio: AudioPlaybackCoordinator
         private set
     /** Panel Assistant's synchronised voice stream, offered whenever the library loads. */
-    val voiceStream by lazy { io.panelassistant.android.panelassistant.PanelAssistantVoiceStream(io.panelassistant.android.media.VoiceStreamPlayer.forService(service, BuildConfig.VERSION_NAME), log = { Log.i(TAG, it) }) }
+    val voiceStream by lazy {
+        io.panelassistant.android.panelassistant.PanelAssistantVoiceStream(
+            io.panelassistant.android.media.VoiceStreamPlayer.forService(service, BuildConfig.VERSION_NAME),
+            requireAcceptance = true,
+            log = { Log.i(TAG, it) },
+        )
+    }
     lateinit var media: io.panelassistant.android.media.PanelMediaPlayer
         private set
     lateinit var voice: io.panelassistant.android.assist.VoiceAssistantCoordinator
@@ -138,6 +144,7 @@ internal class ServiceVoiceAudio(
             },
             log = { message -> Log.i(TAG, message) },
             onColors = { colors -> io.panelassistant.android.assist.VoiceAttention.colors = colors },
+            acceptVoiceStream = { voiceStream.accept(it) },
         )
     }
 
