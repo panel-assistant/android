@@ -346,8 +346,13 @@ class PaneldServer internal constructor(
 
     private val haOAuth: HaOAuthRuntime = HaOAuthRuntime(
         config, { catalogueLoader }, haOAuthExchange, autoBrightnessHttpApi,
-        { accepted, owner, epoch ->
-            acceptedConfigTransaction().applyAccepted(accepted, expectedHaAuthOwner = owner, expectedHaOAuthEpoch = epoch)
+        { accepted, owner, epoch, ownerAuthorized ->
+            acceptedConfigTransaction().applyAccepted(
+                accepted,
+                expectedHaAuthOwner = owner,
+                expectedHaOAuthEpoch = epoch,
+                haBindingOwnerAuthorized = ownerAuthorized,
+            )
         },
         { setupState.setupNeedsUser() },
     )
@@ -1142,6 +1147,7 @@ class PaneldServer internal constructor(
             appContext = appContext,
             config = config,
             transaction = ::acceptedConfigTransaction,
+            haBindingOwnerAuthorized = call.origin.canChangeHaBinding,
             capabilities = { liveCapabilities(managementObservations.snapCache.get().caps) },
             restoreCompanion = { companionBackupOperations().restore(it) },
             profileAdmin = profileAdmin,

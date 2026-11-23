@@ -334,6 +334,23 @@ class Config private constructor(
         if (changed) clearHaDeviceLink(editor)
     }
 
+    /** Check the effective import values under the same lock that protects the binding. */
+    internal fun importRequiresHaBindingOwner(requested: Map<String, String>): Boolean = synchronized(CONFIG_LOCK) {
+        restApiAuthorization().off &&
+            importChangesHaBinding(haAuthSnapshot(), withoutUnpairedSignInProvenance(requested))
+    }
+
+    private fun importChangesHaBinding(old: HaAuthSnapshot, accepted: Map<String, String>): Boolean =
+        accepted.any { (key, value) -> when (key) {
+            "ha_url" -> value.trim().trimEnd('/') != old.url.trim().trimEnd('/')
+            "ha_refresh_token" -> value != old.refreshToken
+            "ha_client_id" -> value != old.clientId
+            "ha_token" -> value != old.accessToken
+            else -> false
+        } } || (accepted["ha_url"] == "" &&
+            (old.accessToken.isNotEmpty() || old.refreshToken.isNotEmpty() || old.clientId.isNotEmpty())) ||
+            (!accepted["ha_token"].isNullOrEmpty() && "ha_refresh_token" !in accepted && old.refreshToken.isNotEmpty())
+
     /** Apply secondary-key semantics for a validated bundle import using the SAME transaction as its
      *  primary values. These mirror the config form: clearing an identity also clears its credential,
      *  and a replacement HA access token supersedes an old refresh session unless a new refresh token
@@ -350,13 +367,7 @@ class Config private constructor(
         }
 
         val oldAuth = haAuthSnapshot()
-        if (accepted.any { (key, value) -> when (key) {
-                "ha_url" -> value.trim().trimEnd('/') != oldAuth.url.trim().trimEnd('/')
-                "ha_refresh_token" -> value != oldAuth.refreshToken
-                "ha_client_id" -> value != oldAuth.clientId
-                "ha_token" -> value != oldAuth.accessToken
-                else -> false
-            } }) forgetHaRoutes(editor)
+        if (importChangesHaBinding(oldAuth, accepted)) forgetHaRoutes(editor)
         val haUrl = accepted["ha_url"]
         if (haUrl != null) {
             val normalized = haUrl.trimEnd('/')
@@ -793,18 +804,25 @@ class Config private constructor(
     /** Whether the current binding both granted REST fallback and supplied a usable public verifier. */
     val restApiOptionalGranted: Boolean get() = synchronized(CONFIG_LOCK) { restApiVerifier() != null }
 
-    /** The owner's REST API switch (setting `rest_api`); it matters only while [restApiOptionalGranted]. */
+    /** Whether a verified grant activated the owner's policy on this device. */
+    internal val restApiManaged: Boolean get() = synchronized(CONFIG_LOCK) {
+        hasManagedRestApiPolicy() || restApiVerifier() != null
+    }
+
+    private fun hasManagedRestApiPolicy(): Boolean = prefs.getBoolean(REST_API_MANAGED_PREF, false)
+
+    /** The owner's REST API switch (setting `rest_api`); it takes effect after [restApiManaged]. */
     val restApi: Boolean get() = boolPref("rest_api")
 
     /** Read the owner preference, verifier, and binding together with the fence used by accepted hellos. */
     internal fun restApiAuthorization(): RestApiAuthorization = synchronized(CONFIG_LOCK) {
         val verifier = restApiVerifier()
         RestApiAuthorization(
-            off = verifier != null && !restApi,
+            off = (hasManagedRestApiPolicy() || verifier != null) && !restApi,
             fallbackKey = verifier,
             bindingEpoch = haRouteEpoch(),
             entryId = verifier?.let { HaConnectionRoutes.panelAssistantEntryId(this) },
-            peers = haSessionPeers,
+            peers = if (verifier != null) haSessionPeers else emptyList(),
         )
     }
 
@@ -832,8 +850,8 @@ class Config private constructor(
     val haSessionPeers: List<String> get() = haSessionPeer.split(',').filter(String::isNotEmpty)
 
     /**
-     * An accepted hello replaces the fallback grant and verifier. A hello without a usable verifier opens
-     * the API. An unknown socket address keeps the last recorded peers.
+     * An accepted hello replaces the fallback grant and verifier. The first usable verifier also
+     * activates the device's REST policy. An unknown socket address keeps previously verified peers.
      */
     internal fun recordRestApiSession(
         capabilities: Collection<String>,
@@ -857,30 +875,43 @@ class Config private constructor(
         fallbackKey: String?,
     ): (SharedPreferences.Editor.() -> Unit)? {
         val currentKey = prefs.getString(REST_API_FALLBACK_KEY_PREF, null)
+        val previousGrant = restApiVerifier() != null
         val key = fallbackKey?.takeIf {
             PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL in capabilities &&
                 decodeRestApiVerifier(it) != null
         }
         val granted = key != null
+        val activate = !hasManagedRestApiPolicy() && (granted || previousGrant)
         val address = peers.map { it.hostAddress.orEmpty().substringBefore('%') }.filter(String::isNotEmpty).distinct()
-            .joinToString(",").ifEmpty { haSessionPeer }
+            .joinToString(",").ifEmpty { haSessionPeer.takeIf { previousGrant }.orEmpty() }
         if (granted == prefs.getBoolean(REST_API_OPTIONAL_GRANTED_PREF, false) &&
-            address == haSessionPeer && key == currentKey) return null
+            address == haSessionPeer && key == currentKey && !activate) return null
         return {
+            if (activate) putBoolean(REST_API_MANAGED_PREF, true)
             putBoolean(REST_API_OPTIONAL_GRANTED_PREF, granted)
             if (key == null) remove(REST_API_FALLBACK_KEY_PREF) else putString(REST_API_FALLBACK_KEY_PREF, key)
             if (address.isEmpty()) remove(HA_SESSION_PEER_PREF) else putString(HA_SESSION_PEER_PREF, address)
         }
     }
 
-    /** Panel Assistant removed this panel (`entry_removed`): the API opens again until a new binding grants it. */
+    /** After the caller fences `entry_removed` to the current binding, its verified grant can release setup. */
     internal fun forgetRestApiSession(): Boolean = synchronized(CONFIG_LOCK) {
+        if (hasManagedRestApiPolicy() && restApiVerifier() == null) return@synchronized false
         val keys = listOf(REST_API_OPTIONAL_GRANTED_PREF, REST_API_FALLBACK_KEY_PREF, HA_SESSION_PEER_PREF)
         if (keys.none(prefs::contains)) return@synchronized true
-        durableCommit { clearRestApiSession(this) }
+        durableCommit {
+            remove(REST_API_MANAGED_PREF)
+            eraseRestApiFallback(this)
+        }
     }
 
-    internal fun clearRestApiSession(editor: SharedPreferences.Editor) {
+    internal fun forgetRestApiFallback(editor: SharedPreferences.Editor) {
+        // Upgrade a valid old-format grant in the same transaction that discards its verifier.
+        if (!hasManagedRestApiPolicy() && restApiVerifier() != null) editor.putBoolean(REST_API_MANAGED_PREF, true)
+        eraseRestApiFallback(editor)
+    }
+
+    private fun eraseRestApiFallback(editor: SharedPreferences.Editor) {
         editor.remove(REST_API_OPTIONAL_GRANTED_PREF)
         editor.remove(REST_API_FALLBACK_KEY_PREF)
         editor.remove(HA_SESSION_PEER_PREF)
@@ -1768,10 +1799,12 @@ class Config private constructor(
         canonicalizeStoredHomeDashboard()
         val from = storedSchema
         val retired = prefs.all.keys.filter(SettingsRegistry::isRetired)
+        val activateRestPolicy = !hasManagedRestApiPolicy() && restApiVerifier() != null
         if (from == SettingsRegistry.SCHEMA) {
-            if (retired.isEmpty()) return@synchronized true
+            if (retired.isEmpty() && !activateRestPolicy) return@synchronized true
             return@synchronized durableCommit {
                 retireStoredKeys(retired)
+                if (activateRestPolicy) putBoolean(REST_API_MANAGED_PREF, true)
                 putInt("config_schema", SettingsRegistry.SCHEMA)
             }
         }
@@ -1835,6 +1868,7 @@ class Config private constructor(
         // Also clean a current-schema store dirtied by a raw legacy restore. Removal and the marker
         // share one commit, so a failed migration leaves everything available for the next retry.
         ed.retireStoredKeys(retired)
+        if (activateRestPolicy) ed.putBoolean(REST_API_MANAGED_PREF, true)
         ed.putInt("config_schema", SettingsRegistry.SCHEMA)
         // The schema marker moves in the SAME transaction as the values it describes, so a failed commit
         // leaves the store wholly at its old schema and the migration is simply retried at the next
@@ -1882,6 +1916,7 @@ class Config private constructor(
         internal const val PANEL_ASSISTANT_CONNECTION_SEEN_PREF = "migration_notice_connection_seen"
         internal const val UI_ROUTES_CLOSED_PREF = "ui_routes_closed"
         internal const val REST_API_OPTIONAL_GRANTED_PREF = "rest_api_optional_granted"
+        private const val REST_API_MANAGED_PREF = "device_local_rest_api_managed"
         private const val REST_API_FALLBACK_KEY_PREF = "device_local_rest_api_fallback_key"
         internal const val HA_SESSION_PEER_PREF = "ha_session_peer"
         /** Every Config wrapper addresses one process-wide SQLite namespace, so transaction ownership

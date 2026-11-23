@@ -91,12 +91,20 @@ internal class DirectConfigPost(
         // taken before the handover probe, which waits on the network: a save that lands during the
         // probe (an address typed while the handover was checking its own) must refuse this commit
         // rather than become its baseline and be overwritten.
-        val admissionBaseline = directMutationValues()
+        val (admissionBaseline, currentHaUrl, requiresBindingAuthority) = config.synchronizedTransaction {
+            Triple(directMutationValues(), config.haUrl, requiresHaBindingAuthority(call))
+        }
         val admissionBaselineHash = io.panelassistant.android.config.ConfigHash.of(admissionBaseline)
+        // With no stored address, verifying a handover could adopt a new Home Assistant. Refuse
+        // that path before contacting any of the offered addresses.
+        if (requiresBindingAuthority && currentHaUrl.isBlank() && !normalizedPost["ha_url_handover"].isNullOrBlank()) {
+            respondHaBindingRefused(call)
+            return
+        }
         // Settle a handed-over Home Assistant URL before anything else looks at `ha_url`: every
         // admission decision below reads the posted parameters, and a handover that verified is an
         // ordinary `ha_url` write from here on.
-        val handoverPost = onboarding.augmentPostWithVerifiedHandover(normalizedPost)
+        val handoverPost = onboarding.augmentPostWithVerifiedHandover(normalizedPost, currentHaUrl)
         val p = handoverPost.parameters
         val postedValues = p.names().associateWith { p[it].orEmpty() }
         SettingsRegistry.automaticBrightnessBoundsError(
@@ -302,6 +310,7 @@ internal class DirectConfigPost(
         var ambientSourceValidationStale = false
         var autoSleepPrerequisiteStale = false
         var directAdmissionStale = false
+        var haBindingRefused = false
         var previous: ConfigBundle? = null
         val committed = withContext(Dispatchers.IO) {
             synchronized(directConfigMutationLock) {
@@ -330,6 +339,11 @@ internal class DirectConfigPost(
                         },
                     )
                     if (mutationPlan.isNoOp) return@synchronizedTransaction true
+                    val credentials = planDirectCredentialSettings(config.haAuthSnapshot(), postedValues)
+                    if (credentials.changesAuth && requiresHaBindingAuthority(call)) {
+                        haBindingRefused = true
+                        return@synchronizedTransaction false
+                    }
                     if (ambientSourceOwner != null &&
                         (config.haAuthSnapshot().stableOwner() != ambientSourceOwner || config.autoBrightnessHaEntity != previousAmbientSource)
                     ) {
@@ -387,7 +401,7 @@ internal class DirectConfigPost(
                     // Credential groups carry dependent-clear semantics which cannot be represented as
                     // independent generic keys. Keep their actual owner in one production-used helper so
                     // the behavioural contract can prove the HA session transitions.
-                    credentialsChanged = stageDirectCredentialSettings(config, postedValues).haChanged
+                    credentialsChanged = stageDirectCredentialSettings(config, postedValues, credentials).haChanged
 
                     // Per-row "expose to HA" toggles (ha_expose_<key>=true|false); a sensor's pip withholds its
                     // reading, and the reconfigure re-reports that channel.
@@ -518,6 +532,10 @@ internal class DirectConfigPost(
                 saved
             }
         }
+        if (haBindingRefused) {
+            respondHaBindingRefused(call)
+            return
+        }
         if (ambientSourceValidationStale) {
             call.respondText(
                 """{"ok":false,"error":"ha-source-validation-stale","message":"Home Assistant settings changed during the check. Try again."}""",
@@ -634,6 +652,17 @@ internal class DirectConfigPost(
         } finally {
             InstallProgress.finishConfigMutation(configMutationTicket)
         }
+    }
+
+    private fun requiresHaBindingAuthority(call: OpCall): Boolean =
+        !call.origin.isLoopback && !call.origin.isUser && config.restApiAuthorization().off
+
+    private suspend fun respondHaBindingRefused(call: OpCall) {
+        call.respondText(
+            """{"ok":false,"error":"ha-binding-owner-required","message":"Home Assistant connection settings can be changed on the panel or from Home Assistant's sidebar."}""",
+            ContentType.Application.Json,
+            HttpStatusCode.Forbidden,
+        )
     }
 
     /**

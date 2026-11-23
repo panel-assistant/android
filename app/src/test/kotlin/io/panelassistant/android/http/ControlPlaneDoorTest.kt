@@ -85,7 +85,7 @@ class ControlPlaneDoorTest {
             inspections.incrementAndGet()
             UploadedApkIdentity("com.example.panel", "2.4.1", "abcdef0123456789")
         },
-        startInstall = { entry, progress, _ ->
+        startInstall = { entry, progress ->
             installed.put(entry.file.readBytes())
             InstallProgress.finish(progress, "installed")
         },

@@ -10,6 +10,8 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.panelassistant.android.HaAuthSnapshot
@@ -23,11 +25,13 @@ import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.setHaRefreshToken
 import io.panelassistant.android.setHaTokenExpiry
 import io.panelassistant.android.config.Capabilities
+import io.panelassistant.android.Config
 import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.platform.ActivityRef
 import io.panelassistant.android.platform.SystemEnv
+import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.util.BorrowedRendererSettings
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.panelassistant.android.util.RendererPreparationState
@@ -38,8 +42,84 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.security.KeyPairGenerator
+import java.security.spec.ECGenParameterSpec
 
 class ConfigBundleRoutesTest {
+    @Test fun `managed config import requires owner authority for connection changes`() {
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            assertTrue(config.setHaConnection("http://a.test:8123", "a-access"))
+            activateManagedRestPolicy(config)
+            var peer = "192.0.2.10"
+            val bundle = ConfigBundle.fromValues(mapOf("ha_url" to "http://b.test:8123", "friendly_name" to "New panel name"))
+            testApplication {
+                application { mountConfigBundleRoutes(fixture, peer = { peer }) }
+                val denied = client.post("/api/v1/config/import") { setBody(bundle.serialize()) }
+                assertEquals(denied.bodyAsText(), HttpStatusCode.Forbidden, denied.status)
+                assertEquals("http://a.test:8123", config.haAuthSnapshot().url)
+                assertEquals("Contract panel", config.friendlyName)
+
+                val ordinary = client.post("/api/v1/config/import") {
+                    setBody(ConfigBundle.fromValues(mapOf(
+                        "ha_url" to "http://a.test:8123", "friendly_name" to "New panel name",
+                    )).serialize())
+                }
+                assertEquals(ordinary.bodyAsText(), HttpStatusCode.OK, ordinary.status)
+                assertEquals("New panel name", config.friendlyName)
+                assertTrue(config.restApiOptionalGranted)
+
+                peer = "127.0.0.1"
+                val local = client.post("/api/v1/config/import") { setBody(bundle.serialize()) }
+                assertEquals(local.bodyAsText(), HttpStatusCode.OK, local.status)
+                assertEquals("http://b.test:8123", config.haAuthSnapshot().url)
+            }
+        }
+    }
+
+    @Test fun `import rechecks owner authority if REST policy activates before commit`() {
+        PaneldServerHttpFixture().use { fixture ->
+            assertTrue(fixture.config.setHaConnection("http://a.test:8123", "a-access"))
+            testApplication {
+                application {
+                    mountConfigBundleRoutes(fixture, peer = { "192.0.2.10" }) {
+                        activateManagedRestPolicy(fixture.config)
+                    }
+                }
+                val denied = client.post("/api/v1/config/import") {
+                    setBody(ConfigBundle.fromValues(mapOf("ha_url" to "http://b.test:8123")).serialize())
+                }
+                assertEquals(denied.bodyAsText(), HttpStatusCode.Forbidden, denied.status)
+                assertEquals("http://a.test:8123", fixture.config.haAuthSnapshot().url)
+                assertTrue(fixture.config.restApiOptionalGranted)
+            }
+        }
+    }
+
+    @Test fun `a stored revision can change the managed connection only for the owner`() {
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            assertTrue(config.setHaConnection("http://a.test:8123", "a-access"))
+            val revision = RevisionStore(fixture.directory).snapshot(ConfigBundle.fromValues(
+                mapOf("ha_url" to "http://b.test:8123"), kind = ConfigBundle.KIND_REVISION,
+            ))
+            activateManagedRestPolicy(config)
+            var peer = "192.0.2.10"
+            testApplication {
+                application { mountConfigBundleRoutes(fixture, peer = { peer }) }
+                val path = "/api/v1/config/revisions/$revision/restore"
+                val denied = client.post(path)
+                assertEquals(denied.bodyAsText(), HttpStatusCode.Forbidden, denied.status)
+                assertEquals("http://a.test:8123", config.haAuthSnapshot().url)
+
+                peer = "127.0.0.1"
+                val local = client.post(path)
+                assertEquals(local.bodyAsText(), HttpStatusCode.OK, local.status)
+                assertEquals("http://b.test:8123", config.haAuthSnapshot().url)
+            }
+        }
+    }
+
     @Test fun malformedStoredIntegersExportAndStrictlyReimportWithoutWriting() {
         for (stored in listOf(-50, 50, 23)) PaneldServerHttpFixture().use { fixture ->
             fixture.values["panel_id"] = "contract_panel"
@@ -235,7 +315,12 @@ class ConfigBundleRoutesTest {
     }
 
     /** The production route owner over the fixture's real Config, with sensitive admission granted. */
-    private fun Application.mountConfigBundleRoutes(fixture: PaneldServerHttpFixture) {
+    private fun Application.mountConfigBundleRoutes(
+        fixture: PaneldServerHttpFixture,
+        peer: () -> String = { "127.0.0.1" },
+        onSensitiveAdmission: () -> Unit = {},
+    ) {
+        intercept(ApplicationCallPipeline.Setup) { context.mutableOriginConnectionPoint.remoteAddress = peer() }
         val config = fixture.config
         // This fixture has no device model to name the panel from.
         config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Contract panel")
@@ -284,7 +369,7 @@ class ConfigBundleRoutesTest {
                         revisions = revisions,
                         values = values,
                         transaction = transaction,
-                        authorizeSensitive = { _, _, _, _ -> true },
+                        authorizeSensitive = { _, _, _, _ -> onSensitiveAdmission(); true },
                         rejectHardenedNetworkAdb = { _, _ -> false },
                         planEntityBackup = { error("No entity state") },
                         capabilities = { Capabilities(networkAdb = true) },
@@ -293,4 +378,13 @@ class ConfigBundleRoutesTest {
             }
         }
     }
+}
+
+internal fun activateManagedRestPolicy(config: Config) {
+    val key = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }
+        .generateKeyPair().public.encoded.joinToString("") { "%02x".format(it) }
+    assertTrue(config.recordRestApiSession(
+        listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL), emptyList(), fallbackKey = key,
+    ))
+    assertTrue(config.restApiAuthorization().off)
 }

@@ -226,9 +226,16 @@ class HaConnectionRoutesTest {
         removed.owner.replaceDemand(PanelAssistantTransportDemand(owner, helloIdentity))
         runCurrent()
         assertFalse(config.restApiOptionalGranted)
-        assertNull(Config(preferences(values, true)).restApiAuthorization().fallbackKey)
+        val reopened = Config(preferences(values, true)).restApiAuthorization()
+        assertFalse(reopened.off)
+        assertNull(reopened.fallbackKey)
         assertEquals("", config.haSessionPeer)
         removed.owner.close()
+
+        assertTrue(config.setHaConnection("http://replacement.invalid:8123", "replacement"))
+        assertFalse(config.restApiAuthorization().off)
+        assertTrue(bindAcceptedHello(config, HaConnectionRoutes.current(config), granted) { emptyList() })
+        assertTrue(Config(preferences(values, true)).restApiAuthorization().off)
     }
 
     @Test fun aLegacyOrMalformedHelloKeepsTheRestApiAvailableUntilAValidGrant() {
@@ -283,6 +290,43 @@ class HaConnectionRoutesTest {
         val restarted = Config(preferences(values, true)).restApiAuthorization()
         assertFalse(restarted.off)
         assertNull(restarted.fallbackKey)
+        assertTrue(config.commitRaw(config.specOf("rest_api"), "false"))
+        assertTrue(Config(preferences(values, true)).restApiAuthorization().off)
+    }
+
+    @Test fun previouslyVerifiedPolicySurvivesLegacyMigrationAndFallbackLoss() {
+        val capability = listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL)
+        val legacyCases: List<Pair<String, (Config) -> Boolean>> = listOf(
+            "binding replacement" to { config: Config -> config.setHaConnection("http://replacement.invalid:8123", "replacement") },
+            "legacy hello" to { config: Config ->
+                bindAcceptedHello(config, HaConnectionRoutes.current(config), PanelAssistantSession(
+                    protocol = 5, token = "opaque", integrationVersion = "1.1.0",
+                    capabilities = emptyList(), connectedPeer = InetAddress.getByName("192.0.2.8"),
+                )) { emptyList() }
+            },
+        )
+        for ((scenario, loseFallback) in legacyCases) {
+            val (config, values) = config("http://original.invalid:8123")
+            // Stored by builds before activation became separate from the verifier.
+            values[Config.REST_API_OPTIONAL_GRANTED_PREF] = true
+            values["device_local_rest_api_fallback_key"] = verifierHex
+            values[Config.HA_SESSION_PEER_PREF] = "192.0.2.6"
+            assertTrue(scenario, config.restApiAuthorization().off)
+            assertTrue(scenario, loseFallback(config))
+
+            val restarted = Config(preferences(values, true))
+            val state = restarted.restApiAuthorization()
+            assertTrue(scenario, state.off)
+            assertNull(scenario, state.fallbackKey)
+            assertTrue(scenario, state.peers.isEmpty())
+            assertFalse(scenario, releaseRemovedEntry(restarted, HaConnectionRoutes.current(restarted)))
+            assertTrue(scenario, restarted.restApiAuthorization().off)
+
+            assertTrue(scenario, restarted.recordRestApiSession(capability, peer = null, fallbackKey = verifierHex))
+            assertTrue(scenario, restarted.restApiAuthorization().peers.isEmpty())
+            assertTrue(scenario, releaseRemovedEntry(restarted, HaConnectionRoutes.current(restarted)))
+            assertFalse(scenario, Config(preferences(values, true)).restApiAuthorization().off)
+        }
     }
 
     @Test fun onlyTheRouteThatSurvivesAddressLookupMayLearnAndRecordGrants() {
@@ -360,6 +404,7 @@ class HaConnectionRoutesTest {
             runCurrent()
             assertEquals(change.name, PanelAssistantTransportProtocol.CODE_ENTRY_REMOVED, removed.owner.status.refusal)
             assertEquals(change.name, change != BindingChange.NONE, config.restApiOptionalGranted)
+            assertEquals(change.name, change != BindingChange.NONE, config.restApiAuthorization().off)
             assertEquals(change.name, if (change == BindingChange.NONE) "" else "192.0.2.7", config.haSessionPeer)
             removed.owner.close()
         }

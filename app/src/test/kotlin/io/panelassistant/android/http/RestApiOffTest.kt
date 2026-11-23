@@ -37,7 +37,6 @@ import io.panelassistant.android.panelassistant.PanelAssistantSession
 import io.panelassistant.android.panelassistant.PanelAssistantSessionEvent
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.setHaConnection
-import io.panelassistant.android.security.LocalApprovalBroker
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -66,9 +65,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * The REST API off by default: once Panel Assistant grants `rest_api_optional` and the owner's `rest_api` is off,
- * a LAN peer reaches only the stub, while the panel itself and the session's own address keep the whole API. Only
- * the owner changes the switch. Everything runs through the production root, its guards and its writers.
+ * After a verified Panel Assistant grant, the owner's REST API setting applies across binding changes.
+ * Loopback keeps access. The recorded session addresses and paired proofs allow remote reads.
  */
 class RestApiOffTest {
     private val lan = "192.168.50.20"
@@ -123,10 +121,10 @@ class RestApiOffTest {
         assertFalse(text.contains("rest_api_off"), "$what: $text")
     }
 
-    @Test fun `granted and off a LAN peer reaches only the stub while the panel and the session address keep the API`() =
+    @Test fun `granted and off a LAN peer reaches only the stub while the session address retains reads`() =
         served { config, _, peer ->
-            assertApi(read("/api/v1/config"), "not granted: served as today")
-            assertServed(read("/api/v1/setup"), "not granted: setup served")
+            assertApi(read("/api/v1/config"), "configuration is available before the first grant")
+            assertServed(read("/api/v1/setup"), "setup is available before the first grant")
             grant(config)
 
             peer(lan)
@@ -154,7 +152,7 @@ class RestApiOffTest {
             assertApi(read("/api/v1/config"), "the owner turned the REST API on")
         }
 
-    @Test fun `a dual-stack Home Assistant is served from either family and nothing else`() = served { config, _, peer ->
+    @Test fun `a dual-stack Home Assistant can read from either family`() = served { config, _, peer ->
         val v4 = "192.168.50.8"
         // A ULA: the listener's LAN guard refuses a global IPv6 source before this gate is reached.
         val v6 = "fd12:3456:789a::8"
@@ -183,7 +181,7 @@ class RestApiOffTest {
         assertOff(read("/api/v1/config"), "a LAN peer")
     }
 
-    @Test fun `a panel Panel Assistant removed serves another Home Assistant's Add panel`() = served { config, _, peer ->
+    @Test fun `authenticated removal lets Home Assistant add the panel again`() = served { config, _, peer ->
         assertTrue(config.setHaConnection("http://ha.test:8123", "access"))
         grant(config)
         peer(lan)
@@ -195,22 +193,51 @@ class RestApiOffTest {
         val handover = post(mapOf("friendly_name" to "Added again"))
         assertEquals(HttpStatusCode.OK, handover.status, handover.bodyAsText())
         assertEquals("Added again", config.friendlyName)
+        assertFalse(config.restApi)
+        grant(config, peer = "192.168.50.10", key = newPairing())
+        assertOff(read("/api/v1/config"), "REST is off after re-enrollment")
     }
 
-    @Test fun `a hello without the grant reopens the API and forgetting the binding clears it`() = served { config, _, peer ->
-        peer(lan)
+    @Test fun `the API stays off while a verified grant is unavailable`() = served { config, _, peer ->
+        val configPath = "/api/v1/config"
+        assertTrue(config.setHaConnection("http://ha.test:8123", "access"))
         grant(config)
-        assertOff(read("/api/v1/config"), "granted")
         assertTrue(config.recordRestApiSession(listOf(PanelAssistantTransportProtocol.CAPABILITY_MANAGEMENT), InetAddress.getByName(session)))
-        assertApi(read("/api/v1/config"), "a later hello that does not grant it")
+        assertOff(read(configPath), "hello without the capability")
+        assertFalse(read("/api/v1/health?rest_api_challenge=1").bodyAsText().contains("rest_api_challenge="))
+        peer(session)
+        assertOff(read(configPath), "former session peer without a grant")
 
         grant(config)
-        assertOff(read("/api/v1/config"), "granted again")
-        // Moving to another Home Assistant forgets the binding: setup calls are served until a new grant.
-        assertTrue(config.setHaConnection("http://other-ha.test:8123", "other-access"))
+        assertTrue(config.recordRestApiSession(capability, InetAddress.getByName(session)))
+        peer(lan)
+        assertOff(read(configPath), "hello without a verifier after enrollment")
+        assertFalse(read("/api/v1/health?rest_api_challenge=1").bodyAsText().contains("rest_api_challenge="))
+        io.panelassistant.android.releaseRemovedEntry(config, io.panelassistant.android.HaConnectionRoutes.current(config))
+        assertOff(read(configPath), "removal reported without a verified grant")
+        peer("127.0.0.1")
+        assertApi(read(configPath), "loopback remains available")
+    }
+
+    @Test fun `an owner binding change keeps the API off and clears the old session's access`() = served { config, _, peer ->
+        val configPath = "/api/v1/config"
+        assertTrue(config.setHaConnection("http://ha.test:8123", "access"))
+        grant(config)
+        peer(session)
+        assertApi(read(configPath), "original Home Assistant access")
+
+        peer("127.0.0.1")
+        val newUrl = "http://other-ha.test:8123"
+        val saved = post(mapOf("ha_url" to newUrl))
+        assertApi(saved, "owner saves a different Home Assistant address")
+        assertEquals(newUrl, config.haUrl)
+        assertFalse(config.restApi)
         assertFalse(config.restApiOptionalGranted)
-        assertEquals("", config.haSessionPeer)
-        assertApi(read("/api/v1/config"), "binding forgotten")
+        assertServed(read("/api/v1/setup"), "panel can complete setup")
+        peer(session)
+        assertOff(read(configPath), "former Home Assistant address")
+        peer(lan)
+        assertOff(read(configPath), "LAN access while setup is pending")
     }
 
     private val challengeToken = Regex("""(?:^| )rest_api_challenge=([0-9a-f]{64})(?: |\n|$)""")
@@ -246,7 +273,6 @@ class RestApiOffTest {
         method: HttpMethod = HttpMethod.Get,
         form: String? = null,
         forwardedFor: String? = null,
-        origin: String? = null,
         update: String? = null,
     ): HttpResponse = client.request(path) {
         this.method = method
@@ -254,14 +280,13 @@ class RestApiOffTest {
         header("X-Panel-REST-Proof", proof)
         update?.let { header("X-Panel-REST-Update", it) }
         forwardedFor?.let { header("X-Forwarded-For", it) }
-        origin?.let { header(HttpHeaders.Origin, it) }
         if (form != null) {
             header(HttpHeaders.ContentType, ContentType.Application.FormUrlEncoded.toString())
             setBody(form)
         }
     }
 
-    @Test fun `paired proof admits one update request from a changed address`() = served { config, _, peer ->
+    @Test fun `paired proof admits one install status read from a changed address`() = served { config, _, peer ->
         assertTrue(config.recordRestApiSession(capability, InetAddress.getByName(session)))
         assertServed(read(installStatus), "old capability without a verifier leaves REST reachable")
         assertFalse(read("/api/v1/health?rest_api_challenge=1").bodyAsText().contains("rest_api_challenge="))
@@ -299,46 +324,48 @@ class RestApiOffTest {
         assertFalse(config.restApi)
     }
 
-    @Test fun `signed update request retains its form body and the origin guard`() = served { config, _, _ ->
+    @Test fun `managed REST off refuses writes from both recorded and signed peers`() = served { config, fixture, peer ->
         grant(config)
-        val nonce = challenge()
-        val signed = proof(nonce, HttpMethod.Post, discard)
-        val crossOrigin = proved(discard, nonce, signed, HttpMethod.Post, form = "token=discarded", origin = "https://elsewhere.example")
-        assertEquals(HttpStatusCode.Forbidden, crossOrigin.status)
-        assertTrue(crossOrigin.bodyAsText().contains("cross-origin refused"))
-        val discarded = proved(discard, nonce, signed, HttpMethod.Post, form = "token=discarded")
-        assertApi(discarded, "the original discard operation read the token")
-        assertFalse(JSONObject(discarded.bodyAsText()).getBoolean("discarded"))
-        val missing = challenge()
-        val empty = proved(discard, missing, proof(missing, HttpMethod.Post, discard), HttpMethod.Post, form = "token=")
-        assertEquals(HttpStatusCode.BadRequest, empty.status)
-        assertEquals("invalid-request", JSONObject(empty.bodyAsText()).getString("error"))
-    }
+        val originalName = config.friendlyName
+        peer(session)
+        assertOff(post(mapOf("friendly_name" to "Remote change")), "config write from the recorded address")
+        assertEquals(originalName, config.friendlyName)
 
-    @Test fun `signed hand-back from a changed address still requires Hardened approval`() = served { config, _, peer ->
-        val handBack = "/api/v1/hand-back-home"
-        assertTrue(config.setSecurityMode(Config.SecurityMode.HARDENED))
-        grant(config)
-        assertOff(client.post(handBack), "unsigned hand-back")
-
-        val forged = challenge()
-        assertOff(proved(handBack, forged, proof(forged, HttpMethod.Post, handBack, newPairing()), HttpMethod.Post), "unpaired signer")
-
-        val nonce = challenge()
-        val signed = proof(nonce, HttpMethod.Post, handBack)
-        peer("192.168.50.21")
-        assertOff(proved(handBack, nonce, signed, HttpMethod.Post, forwardedFor = lan), "proof from another direct source")
-        peer(lan)
-        val pending = proved(handBack, nonce, signed, HttpMethod.Post)
-        val body = pending.bodyAsText()
-        assertEquals(HttpStatusCode.Accepted, pending.status, body)
-        val answer = JSONObject(body)
-        try {
-            assertEquals("approval-required", answer.getString("error"))
-            assertOff(proved(handBack, nonce, signed, HttpMethod.Post), "replayed hand-back")
-        } finally {
-            LocalApprovalBroker.instance.deny(answer.getString("approval_id"))
+        val file = File(fixture.context.cacheDir, "inspected.apk").apply { writeText("fixture APK") }
+        val lease = (fixture.pending.begin() as PendingUploadStore.BeginResult.Granted).lease
+        val staged = assertNotNull(fixture.pending.stage(
+            lease, file, UploadedApkIdentity(fixture.context.packageName, "1.0.1", null),
+        ))
+        val writes = listOf("/api/v1/backup", "/api/v1/install/apk", commit, discard, "/api/v1/hand-back-home")
+        for (address in listOf(session, lan)) {
+            peer(address)
+            for (path in writes) {
+                val nonce = challenge()
+                val update = "5:5:0:${staged.token}".takeIf { path == commit }
+                val signed = proof(nonce, HttpMethod.Post, path, update = update)
+                assertOff(
+                    proved(path, nonce, signed, HttpMethod.Post, form = "token=${staged.token}", update = update),
+                    "signed write to $path from $address",
+                )
+            }
         }
+        assertNotNull(fixture.pending.peek(staged.token))
+        assertTrue(file.isFile)
+
+        peer("127.0.0.1")
+        assertApi(post(mapOf("rest_api" to true)), "owner explicitly turns on REST")
+        for (address in listOf(session, lan)) {
+            peer(address)
+            assertApi(post(mapOf("friendly_name" to address)), "config write from $address with REST on")
+            assertEquals(address, config.friendlyName)
+        }
+        val response = client.post(discard) {
+            header(HttpHeaders.ContentType, ContentType.Application.FormUrlEncoded.toString())
+            setBody("token=${staged.token}")
+        }
+        assertApi(response, "discard with REST on")
+        assertTrue(JSONObject(response.bodyAsText()).getBoolean("discarded"))
+        assertFalse(file.exists())
     }
 
     @Test fun `signed info from a changed address returns the production dashboard payload`() {
@@ -411,57 +438,6 @@ class RestApiOffTest {
         val document = JSONObject(full.bodyAsText())
         assertTrue(document.getJSONObject("ha_auth").getBoolean("configured"))
         assertEquals(config.friendlyName, document.getString("friendly_name"))
-    }
-
-    @Test fun `signed commit still needs Hardened approval for the staged APK`() = served { config, fixture, _ ->
-        assertTrue(config.setSecurityMode(Config.SecurityMode.HARDENED))
-        grant(config)
-        val file = File(fixture.context.cacheDir, "inspected.apk").apply { writeText("fixture APK") }
-        val lease = (fixture.pending.begin() as PendingUploadStore.BeginResult.Granted).lease
-        val staged = assertNotNull(fixture.pending.stage(
-            lease, file, UploadedApkIdentity(fixture.context.packageName, "1.0.1", null),
-        ))
-        val nonce = challenge()
-        val update = "5:5:0:${staged.token}"
-        val response = proved(
-            commit, nonce, proof(nonce, HttpMethod.Post, commit, update = update), HttpMethod.Post,
-            form = "token=${staged.token}", update = update,
-        )
-        assertEquals(HttpStatusCode.Accepted, response.status, response.bodyAsText())
-        val answer = JSONObject(response.bodyAsText())
-        try {
-            assertEquals("approval-required", answer.getString("error"))
-            assertNotNull(fixture.pending.peek(staged.token))
-            assertTrue(file.isFile)
-        } finally {
-            if (answer.has("approval_id")) LocalApprovalBroker.instance.deny(answer.getString("approval_id"))
-        }
-    }
-
-    @Test fun `signed commit requires the exact valid update authority header`() = served { config, _, _ ->
-        grant(config)
-        val missing = challenge()
-        assertOff(proved(commit, missing, proof(missing, HttpMethod.Post, commit), HttpMethod.Post), "omitted update policy")
-
-        val corrupt = challenge()
-        val invalidPolicy = "6:5:0:stage-token"
-        assertOff(proved(
-            commit, corrupt, proof(corrupt, HttpMethod.Post, commit, update = invalidPolicy), HttpMethod.Post,
-            update = invalidPolicy,
-        ), "signed but inverted protocol range")
-
-        val tampered = challenge()
-        val validPolicy = "5:5:0:stage-token"
-        assertOff(proved(
-            commit, tampered, proof(tampered, HttpMethod.Post, commit, update = validPolicy), HttpMethod.Post,
-            update = "5:5:1:stage-token",
-        ), "altered prerelease policy")
-
-        val wrongRoute = challenge()
-        assertOff(proved(
-            discard, wrongRoute, proof(wrongRoute, HttpMethod.Post, discard, update = validPolicy), HttpMethod.Post,
-            update = validPolicy,
-        ), "update authority on a non-commit route")
     }
 
     @Test fun `a challenge is invalid after Home Assistant is replaced or its verifier rotates`() = served { config, _, _ ->
@@ -552,12 +528,14 @@ class RestApiOffTest {
                 assertEquals(HttpStatusCode.Forbidden, response.status, response.bodyAsText())
                 JSONObject(response.bodyAsText()).getString("error")
             },
-            Row("HTTP from Home Assistant's address", "owner-only-setting") { values ->
+            Row("HTTP from Home Assistant's address", "forbidden") { values ->
                 grant(config); peer(session)
                 try {
                     val response = post(values)
                     assertEquals(HttpStatusCode.Forbidden, response.status, response.bodyAsText())
-                    JSONObject(response.bodyAsText()).getString("error")
+                    val error = JSONObject(response.bodyAsText()).getString("error")
+                    assertEquals(if (config.restApi) "owner-only-setting" else "rest_api_off", error)
+                    "forbidden"
                 } finally {
                     assertTrue(config.recordRestApiSession(emptyList(), null))
                 }
@@ -601,17 +579,32 @@ class RestApiOffTest {
         }
     }
 
-    @Test fun `LAN settings requests that leave rest_api unchanged still save`() = served { config, _, peer ->
+    @Test fun `ordinary settings saves preserve the owner's REST API setting`() = served { config, fixture, peer ->
+        grant(config)
+        val configPath = "/api/v1/config"
         peer(lan)
+        assertOff(read(configPath), "before Configure saves")
+        val originalName = config.friendlyName
+        assertOff(post(mapOf("friendly_name" to "LAN configuration")), "direct LAN Configure write")
+        assertEquals(originalName, config.friendlyName)
         for (enabled in listOf(false, true)) {
             restSetting(config, enabled)
             val saved = post(mapOf("rest_api" to enabled, "friendly_name" to "HTTP $enabled"))
-            assertEquals(HttpStatusCode.OK, saved.status, saved.bodyAsText())
-            assertEquals("HTTP $enabled", config.friendlyName)
+            if (enabled) {
+                assertApi(saved, "direct REST write with REST on")
+                assertEquals("HTTP $enabled", config.friendlyName)
+            } else {
+                assertOff(saved, "direct REST write with REST off")
+            }
             val answer = socketSettings(mapOf("rest_api" to enabled, "friendly_name" to "Socket $enabled"))
             assertEquals("applied", answer.getString("outcome"), answer.toString())
             assertEquals("Socket $enabled", config.friendlyName)
+            val relay = relaySettings(fixture, mapOf("friendly_name" to "Sidebar $enabled"))
+            assertEquals("applied", relay.getString("outcome"), relay.toString())
+            assertEquals("Sidebar $enabled", config.friendlyName)
             assertEquals(enabled, config.restApi)
+            if (enabled) assertApi(read(configPath), "after the settings saves")
+            else assertOff(read(configPath), "after the settings saves")
         }
     }
 

@@ -6,11 +6,9 @@ import java.net.Inet6Address
 import java.net.InetAddress
 
 /**
- * The owner's REST API switch on the `:8888` listener. A request for a path outside the stub
- * ([StubEndpoints.admits]) is refused exactly when the bound Panel Assistant granted `rest_api_optional`, the owner's
- * `rest_api` setting is off, and the request comes neither from the panel itself (loopback) nor from Home Assistant's
- * recorded addresses (the session's connected peer and its host's resolved addresses) and has no valid
- * paired updater proof.
+ * The owner's REST API switch on the `:8888` listener. With managed REST off, the stub
+ * ([StubEndpoints.admits]) and loopback remain available. Recorded Home Assistant addresses
+ * allow remote reads, and a paired proof allows specific recovery reads from a changed address.
  */
 internal object RestApiGate {
     val OFF_BODY: String = JSONObject()

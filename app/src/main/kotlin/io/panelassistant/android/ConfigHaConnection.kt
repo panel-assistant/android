@@ -263,9 +263,9 @@ internal fun Config.forgetHaRoutes(editor: SharedPreferences.Editor) {
     // Facts Panel Assistant stated belong to the account that learned them.
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.PREF)
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.PREF)
-    // A new binding reopens the REST routes until its Panel Assistant grants both UI families (section 20.8).
+    // The retired UI route negotiation belongs to this binding. The owner's REST policy stays on the panel.
     editor.remove(Config.UI_ROUTES_CLOSED_PREF)
-    clearRestApiSession(editor)
+    forgetRestApiFallback(editor)
     // A shared-settings revision belongs to the Home Assistant that sent it (section 25.1).
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.ID_PREF)
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.REVISION_PREF)

@@ -38,14 +38,8 @@ object AppInstaller {
     data class Pin(val pkg: String, val certSha256: String, val apkSha256: String? = null)
     // Reads the current transport state rather than remembering a policy from a disconnected session.
     @Volatile internal var livePanelUpdatePolicy: (() -> PanelAssistantUpdatePolicy?)? = null
-    internal fun panelUpdatePolicy(
-        signedCommitPolicy: (() -> PanelAssistantUpdatePolicy?)? = null,
-    ): PanelAssistantUpdatePolicy? {
-        val live = runCatching { livePanelUpdatePolicy?.invoke() }.getOrNull()
-        // A signed request has to remain authorized even if the session reconnects during install.
-        if (signedCommitPolicy == null) return live
-        return signedCommitPolicy()?.let { live ?: it }
-    }
+    private fun panelUpdatePolicy(): PanelAssistantUpdatePolicy? =
+        runCatching { livePanelUpdatePolicy?.invoke() }.getOrNull()
     internal const val PROTOCOL_METADATA_NAME = "io.panelassistant.android.PANEL_ASSISTANT_PROTOCOL"
     internal enum class InstallRoute { SU, DAEMON, CONFIRMED, NONE }
 
@@ -231,8 +225,7 @@ object AppInstaller {
     private fun currentPanelUpdateRefusal(
         context: Context,
         candidate: ApkInfo,
-        signedCommitPolicy: (() -> PanelAssistantUpdatePolicy?)?,
-    ): String? = currentPanelUpdateRefusal(candidate, signedCommitPolicy) {
+    ): String? = currentPanelUpdateRefusal(candidate) {
         try {
             val installed = context.packageManager.getPackageInfo(candidate.pkg, 0)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) installed.longVersionCode
@@ -242,13 +235,12 @@ object AppInstaller {
         }
     }
 
-    internal fun currentPanelUpdateRefusal(
+    private fun currentPanelUpdateRefusal(
         candidate: ApkInfo,
-        signedCommitPolicy: (() -> PanelAssistantUpdatePolicy?)?,
         installedPanelCode: () -> Long?,
     ): String? {
         fun refusal(currentCode: Long) = panelUpdateRefusal(
-            panelUpdatePolicy(signedCommitPolicy), candidate.nativeProtocolRange, candidate.version,
+            panelUpdatePolicy(), candidate.nativeProtocolRange, candidate.version,
             BuildConfig.VERSION_NAME, candidate.versionCode, currentCode,
         )
         refusal(BuildConfig.VERSION_CODE.toLong())?.let { return it }
@@ -305,16 +297,6 @@ object AppInstaller {
         return selfReplacementRefusal(info, decideCurrentCompatibility)
     }
 
-    internal fun localInstallAdmissionRefusal(
-        info: ApkInfo?,
-        runningPackage: String,
-        signedCommitPolicy: (() -> PanelAssistantUpdatePolicy?)?,
-        decideCurrentCompatibility: (DatabaseCompatibilityApkContract.Boundary) -> String?,
-    ): String? = localInstallCandidateRefusal(
-        info, runningPackage, panelUpdatePolicy(signedCommitPolicy),
-        decideCurrentCompatibility = decideCurrentCompatibility,
-    )
-
     private fun compatibilityRefusal(
         context: Context,
         boundary: DatabaseCompatibilityApkContract.Boundary,
@@ -358,14 +340,8 @@ object AppInstaller {
     suspend fun installLocalApk(
         context: Context,
         apk: File,
-    ): InstallOutcome = installLocalApk(context, apk, signedCommitPolicy = null)
-
-    internal suspend fun installLocalApk(
-        context: Context,
-        apk: File,
-        signedCommitPolicy: (() -> PanelAssistantUpdatePolicy?)?,
     ): InstallOutcome = if (GuardDbProcessAdmission.ordinaryMutationsAllowed()) {
-        installLocalApkAdmitted(context, apk, component = "apk", signedCommitPolicy = signedCommitPolicy)
+        installLocalApkAdmitted(context, apk, component = "apk")
     } else {
         guardDbInstallBlocked("apk")
     }
@@ -386,17 +362,16 @@ object AppInstaller {
         beforeInstall: (() -> Boolean)? = null,
         strictUpgrade: Boolean = false,
         beforeStrictSubmit: (() -> InstallOutcome.Failure?)? = null,
-        signedCommitPolicy: (() -> PanelAssistantUpdatePolicy?)? = null,
     ): InstallOutcome = withContext(Dispatchers.IO) {
         if (!GuardDbProcessAdmission.ordinaryMutationsAllowed()) {
             return@withContext guardDbInstallBlocked(component)
         }
         val info = inspect(context, apk.absolutePath)
         // DB_COMPAT_MUTATION_ANCHOR: IN_APP_GATE
-        val refusal = localInstallAdmissionRefusal(
+        val refusal = localInstallCandidateRefusal(
             info = info,
             runningPackage = context.packageName,
-            signedCommitPolicy = signedCommitPolicy,
+            updatePolicy = panelUpdatePolicy(),
         ) { exactBoundary ->
             // Database/recovery state can change while an APK is staged. Re-observe
             // before the first self-replacement mutation; matching APK bytes are not current DB proof.
@@ -423,7 +398,7 @@ object AppInstaller {
         }
         // Re-read live authority after installer probing, immediately before our first mutation.
         if (info.pkg == AppIdentity.OWN) {
-            currentPanelUpdateRefusal(context, info, signedCommitPolicy)?.let { why ->
+            currentPanelUpdateRefusal(context, info)?.let { why ->
                 apk.delete()
                 return@withContext policyFailure(why)
             }
@@ -431,7 +406,7 @@ object AppInstaller {
         val submissionRefusal: (() -> InstallOutcome.Failure?)? = if (strictUpgrade) {
             beforeStrictSubmit ?: { InstallOutcome.Rejected("upgrade admission unavailable") }
         } else if (info.pkg == AppIdentity.OWN) {
-            { currentPanelUpdateRefusal(context, info, signedCommitPolicy)?.let(::policyFailure) }
+            { currentPanelUpdateRefusal(context, info)?.let(::policyFailure) }
         } else null
         // DB_COMPAT_MUTATION_ANCHOR: IN_APP_FIRST_MUTATION
         installWithStateQuiescence(

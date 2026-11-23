@@ -61,12 +61,12 @@ internal fun controlPlaneDependencies(
                 UploadedApkIdentity(it.pkg, it.version, it.signerSha256, it.signerSha256s, it.versionCode)
             }
         },
-        startInstall = { claimed, progress, authority ->
+        startInstall = { claimed, progress ->
             val apk = claimed.file
             val job = scope.launch {
                 val result = runCatching {
-                    installUploadedApk(claimed, authority) { file, signedCommitPolicy ->
-                        AppInstaller.installLocalApk(appContext, file, signedCommitPolicy)
+                    installUploadedApk(claimed) { file ->
+                        AppInstaller.installLocalApk(appContext, file)
                     }
                 }.getOrElse {
                     apk.delete()

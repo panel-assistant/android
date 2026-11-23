@@ -187,7 +187,7 @@ internal class PaneldServerHttpFixture(
             { CatalogueLoader { name -> File("src/main/assets", name).readText() } },
             { _, _, _ -> error("Unexpected OAuth exchange") },
             AutoBrightnessHttpApi.UNAVAILABLE,
-            { _, _, _ -> error("Unexpected OAuth commit") },
+            { _, _, _, _ -> error("Unexpected OAuth commit") },
             { error("Unexpected setup evaluation") },
         ))
         field("sensors", allocate(SensorReporter::class.java))

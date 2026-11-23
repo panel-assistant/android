@@ -146,7 +146,7 @@ class ControlPlaneSessionTest {
                 beforeApkInspection(staged)
                 UploadedApkIdentity("own.panel", String(staged.readBytes()), null)
             },
-            startInstall = { claimed, progress, _ ->
+            startInstall = { claimed, progress ->
                 try {
                     beforeApkInstall()
                     installed += claimed.file.readBytes()

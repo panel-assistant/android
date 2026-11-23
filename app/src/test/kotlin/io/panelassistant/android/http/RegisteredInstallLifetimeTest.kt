@@ -53,7 +53,7 @@ class RegisteredInstallLifetimeTest {
             apkUpload = ApkUploadRouteDependencies(
                 enabled = { true }, rootAvailable = { true }, pending = pending,
                 createStagingFile = { error("already staged") }, inspect = { error("already inspected") },
-                startInstall = { entry, ticket, _ ->
+                startInstall = { entry, ticket ->
                     assertEquals("stage-token", entry.token)
                     effects.incrementAndGet()
                     entered.countDown()
