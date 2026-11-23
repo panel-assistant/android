@@ -316,7 +316,7 @@ internal class VoiceStreamPlayer(
         }
 
         fun endedOrRetired(streamId: String): Boolean =
-            owners.lastOrNull { it.streamId == streamId }?.let { it.ended || it.retired } == true
+            streamId in pendingRetirements || owners.lastOrNull { it.streamId == streamId }?.let { it.ended || it.retired } == true
 
         fun retire(streamId: String) {
             var known = false
@@ -387,29 +387,37 @@ internal class VoiceStreamPlayer(
 
     override fun retire(streamId: String) = retire(streamId, expected = null)
 
-    private fun retire(streamId: String, expected: InboundSession?) {
+    private fun retire(streamId: String, expected: Long?) {
         val owned = synchronized(streams) {
-            if (expected != null && expected !== inbound) return
-            inbound?.retire(streamId)
-            streams.filter { it.streamId == streamId }
+            if (expected == null || session.get() == expected) inbound?.retire(streamId)
+            streams.filter { it.streamId == streamId && (expected == null || it.sessionId == expected) }
         }
         owned.forEach { it.silence() }
     }
 
-    override suspend fun awaitDrained(streamId: String) {
-        val incoming = synchronized(streams) { inbound } ?: return
-        val drained = withTimeoutOrNull(LOCAL_END_LIMIT_MS) {
-            while (!synchronized(streams) {
-                inbound !== incoming ||
-                    (incoming.endedOrRetired(streamId) && streams.none { it.streamId == streamId })
-            }) {
-                delay(DRAIN_POLL_MS)
-            }
-            true
+    override fun captureDrain(streamId: String): suspend () -> Unit {
+        val mine = synchronized(streams) {
+            streams.lastOrNull { it.streamId == streamId }?.sessionId ?: session.get()
         }
-        // A terminal event can be lost on native failure. Do not let its delayed writer outlive
-        // the announcement if that happens, and do not retire a stream in a replacement session.
-        if (drained == null) retire(streamId, incoming)
+        return {
+            val drained = withTimeoutOrNull(LOCAL_END_LIMIT_MS) {
+                while (!synchronized(streams) {
+                    (session.get() != mine || inbound?.endedOrRetired(streamId) != false) &&
+                        streams.none { it.sessionId == mine && it.streamId == streamId }
+                }) {
+                    delay(DRAIN_POLL_MS)
+                }
+                true
+            }
+            if (drained == null) {
+                // A lost native END can leave a delayed START or live writer. Fence both before
+                // yielding the announcement lane. A newer native session has different ownership.
+                retire(streamId, mine)
+                while (synchronized(streams) { streams.any { it.sessionId == mine && it.streamId == streamId } }) {
+                    delay(DRAIN_POLL_MS)
+                }
+            }
+        }
     }
 
     override fun mute() {
@@ -468,9 +476,11 @@ internal class VoiceStreamPlayer(
                             val receivedUs = native.lastEventReceivedUs(raw)
                             val writer = synchronized(streams) {
                                 val owner = incoming.owner(receivedUs)
-                                StreamWriter(handle, streamRate, channels, owner?.streamId).also {
+                                StreamWriter(handle, streamRate, channels, mine, owner?.streamId).also {
                                     val unidentified = incoming.attributed && owner?.streamId == null
-                                    if (muted || unidentified || owner?.retired == true || session.get() != mine) it.silence()
+                                    if (muted || unidentified || owner?.retired == true || owner?.ended == true ||
+                                        session.get() != mine
+                                    ) it.silence()
                                     current = it
                                     streams += it
                                 }
@@ -497,7 +507,6 @@ internal class VoiceStreamPlayer(
                         Log.i(TAG, "voice stream connected")
                     }
                 }
-                synchronized(streams) { streams.removeAll { !it.isAlive } }
                 Thread.sleep(if (current != null) STREAMING_LOOP_MS else IDLE_LOOP_MS)
             }
         } catch (error: Throwable) {
@@ -505,10 +514,8 @@ internal class VoiceStreamPlayer(
         } finally {
             val writers = synchronized(streams) {
                 current = null
-                streams.toList().also { owned ->
-                    owned.forEach { it.abort() }
-                    streams.clear()
-                }
+                if (session.get() == mine) inbound = null
+                streams.filter { it.sessionId == mine }.onEach { it.abort() }
             }
             // Writers never block on the speaker, so once aborted they leave within a buffer. One that has
             // not left by the deadline is not assumed gone: the handle waits for any native call it is in,
@@ -605,6 +612,7 @@ internal class VoiceStreamPlayer(
         private val handle: SendspinHandle,
         private val rate: Int,
         private val channels: Int,
+        val sessionId: Long,
         val streamId: String?,
     ) : Thread("sendspin-audio") {
         @Volatile private var finishing = false
@@ -708,6 +716,7 @@ internal class VoiceStreamPlayer(
                     }
                     runCatching { it.release() }
                 }
+                synchronized(streams) { streams.remove(this) }
             }
         }
 

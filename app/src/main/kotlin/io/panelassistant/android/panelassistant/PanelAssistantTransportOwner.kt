@@ -67,8 +67,8 @@ internal interface PanelAssistantVoiceStreamPeer {
     /** Silence this stream even if its writer has not started yet. */
     fun retire(streamId: String) = Unit
 
-    /** Keep local playback ownership until the native output for this stream is drained. */
-    suspend fun awaitDrained(streamId: String) = Unit
+    /** Capture this native session's output so playback can await its release even after reconnect. */
+    fun captureDrain(streamId: String): suspend () -> Unit = {}
 
     /** Silence the stream playing now, and any that starts, until [unmute]. */
     fun mute()

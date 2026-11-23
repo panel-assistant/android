@@ -3,8 +3,14 @@ package io.panelassistant.android.media
 import io.panelassistant.android.panelassistant.PanelAssistantVoiceStream
 import io.panelassistant.android.panelassistant.PanelAssistantVoiceStreamGrant
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
@@ -17,6 +23,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
+import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
@@ -133,6 +140,66 @@ class VoiceStreamPlayerTest {
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun reopeningSendspinBeforePlaybackWaitsStillHoldsTheOriginalSpeaker() = runTest {
+        val library = Library(expectedClients = 2)
+        val releaseGate = CountDownLatch(1)
+        val output = Speaker(releaseGate)
+        val player = VoiceStreamPlayer(
+            temp.newFolder(), { "Panel" }, "test", library, { _, _ -> output }, writerJoinMs = 50L,
+        )
+        val speech = PanelAssistantVoiceStream(player)
+        val helloId = 1L
+        val resetId = 2L
+        val streamId = "speech"
+
+        fun event(kind: String) = JSONObject().put("kind", kind).put("stream_id", streamId)
+        fun deliver(event: JSONObject) = speech.onFrame(
+            JSONObject().put("id", helloId).put("type", "event").put("event", event), helloId,
+        )
+
+        speech.open("session", PanelAssistantVoiceStreamGrant(serverId, ByteArray(32)))
+        try {
+            library.request(SendspinNative.OPEN, 5)
+            await("original transport open") { library.delivered.any { it.first == 5 && it.second == SendspinNative.OPEN } }
+            assertTrue(deliver(event("sendspin")
+                .put("text", true)
+                .put("frame", Base64.getEncoder().encodeToString("start".toByteArray()))))
+            await("original START delivered") { "start" in library.receivedAt.keys }
+            library.pcm += chunk(1)
+            library.start(library.receivedAt.getValue("start"))
+            await("original speech reached the speaker") { library.playedFrames.get() > 0 }
+            assertTrue(deliver(event("voice_stream_end").put("outcome", "played").put("listen_after", true)))
+
+            library.request(SendspinNative.CLOSE, 5)
+            var reset: String? = null
+            await("native close requested a reset") {
+                reset = speech.next(resetId)
+                reset != null
+            }
+            assertEquals("panel_assistant/voice_stream_reset", JSONObject(checkNotNull(reset)).getString("type"))
+            assertTrue("the old speaker is inside release", output.releaseEntered.await(2, TimeUnit.SECONDS))
+            assertTrue(speech.onFrame(JSONObject().put("id", resetId).put("type", "result").put("success", true), helloId))
+            library.request(SendspinNative.OPEN, 6)
+            await("replacement transport open") { library.delivered.any { it.first == 6 && it.second == SendspinNative.OPEN } }
+
+            val announcement = async(start = CoroutineStart.UNDISPATCHED) { speech.play(streamId) }
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertEquals("the original speaker remains in release", 1L, output.released.count)
+            assertFalse("a replacement transport cannot release the announcement owner", announcement.isCompleted)
+
+            releaseGate.countDown()
+            val result = withContext(Dispatchers.Default) { withTimeout(2_000) { announcement.await() } }
+            assertEquals(VoiceStreamEnd("played", listenAfter = true), result)
+            assertEquals("release precedes completion", 0L, output.released.count)
+        } finally {
+            releaseGate.countDown()
+            speech.close()
+            assertTrue(library.destroyedLatch.await(10, TimeUnit.SECONDS))
+        }
+    }
+
     @Test fun stopAfterEndSilencesTheFinalPendingPcmAndReleasesTheOutputPromptly() {
         val library = Library()
         val output = object : VoiceOutput {
@@ -222,7 +289,10 @@ class VoiceStreamPlayerTest {
     }
 
     /** The library: events and PCM the test queues, and every call the player makes. */
-    private class Library(private val now: () -> Long = { System.nanoTime() / 1_000L }) : SendspinApi {
+    private class Library(
+        private val now: () -> Long = { System.nanoTime() / 1_000L },
+        expectedClients: Int = 1,
+    ) : SendspinApi {
         private val events = ConcurrentLinkedQueue<Pair<Int, Long>>()
         val receivedAt = ConcurrentHashMap<String, Long>()
 
@@ -241,7 +311,7 @@ class VoiceStreamPlayerTest {
         @Volatile var callsAfterDestroy = 0
 
         @Volatile var destroyed = false
-        val destroyedLatch = CountDownLatch(1)
+        val destroyedLatch = CountDownLatch(expectedClients)
 
         /**
          * When set, the library primes as the real one does until it is first told a time: silence into
@@ -262,7 +332,10 @@ class VoiceStreamPlayerTest {
         }
 
         override val available = true
-        override fun create(stateDir: String, name: String, softwareVersion: String, requiredLeadMs: Int) = 7L
+        override fun create(stateDir: String, name: String, softwareVersion: String, requiredLeadMs: Int): Long {
+            destroyed = false
+            return 7L
+        }
         override fun clientId(handle: Long) = "c".repeat(43)
         override fun connect(handle: Long, url: String) {}
         override fun loop(handle: Long) {}
@@ -356,8 +429,9 @@ class VoiceStreamPlayerTest {
     }
 
     /** The speaker: everything written to it, and how it was opened and closed. */
-    private class Speaker : VoiceOutput {
+    private class Speaker(private val releaseGate: CountDownLatch? = null) : VoiceOutput {
         val bytes = ByteArrayOutputStream()
+        val releaseEntered = CountDownLatch(1)
         val released = CountDownLatch(1)
 
         /** When set, every write of audio (not silence) blocks until this opens, as a stalled device would. */
@@ -384,7 +458,11 @@ class VoiceStreamPlayerTest {
             stoppedBeforeDrain = !drained
             stopped = true
         }
-        override fun release() = released.countDown()
+        override fun release() {
+            releaseEntered.countDown()
+            releaseGate?.await(10, TimeUnit.SECONDS)
+            released.countDown()
+        }
         override fun playedFrames(): Long {
             drainPoll.countDown()
             return if (drained && !stopped) Long.MAX_VALUE else 0L

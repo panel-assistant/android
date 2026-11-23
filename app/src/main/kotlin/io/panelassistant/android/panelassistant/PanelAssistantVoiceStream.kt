@@ -36,8 +36,10 @@ internal class PanelAssistantVoiceStream(
     private val outbound = ArrayDeque<JSONObject>()
     private val requests = HashSet<Long>()
 
+    private data class Completion(val end: VoiceStreamEnd, val drain: suspend () -> Unit)
+
     /** Each stream an announcement waits on or Panel Assistant has ended, oldest first. */
-    private val ends = LinkedHashMap<String, CompletableDeferred<VoiceStreamEnd>>()
+    private val ends = LinkedHashMap<String, CompletableDeferred<Completion>>()
 
     /** The player's client id for the hello, or null when it cannot run on this panel. */
     fun clientId(): String? = player.clientId()
@@ -75,9 +77,18 @@ internal class PanelAssistantVoiceStream(
         sender = null
         outbound.clear()
         resetRequest = null
-        player.close()
-        ends.values.filter { !it.isCompleted }.forEach { it.complete(VoiceStreamEnd(OUTCOME_FAILED, listenAfter = false)) }
+        closePlayer()
         enqueue(JSONObject().put("type", COMMAND_RESET))
+    }
+
+    /** Called under lock. Waiters keep the speaker they own even when the connection ends. */
+    private fun closePlayer() {
+        val failed = VoiceStreamEnd(OUTCOME_FAILED, listenAfter = false)
+        val pending = ends.mapNotNull { (streamId, end) ->
+            if (end.isCompleted) null else end to Completion(failed, player.captureDrain(streamId))
+        }
+        player.close()
+        pending.forEach { (end, completion) -> end.complete(completion) }
     }
 
     /** The next command to send as message [id], or null when none is waiting. */
@@ -143,18 +154,16 @@ internal class PanelAssistantVoiceStream(
 
     /** The session ended: the player disconnects and every stream still held is over. */
     fun close() {
-        val held = synchronized(lock) {
+        synchronized(lock) {
             token = null
             grant = null
             sender = null
             resetRequest = null
             outbound.clear()
             requests.clear()
-            ends.values.filter { !it.isCompleted }.also { ends.clear() }
+            closePlayer()
+            ends.clear()
         }
-        player.close()
-        // Without its session no end can arrive, so nothing may keep the wake word paused for it.
-        held.forEach { it.complete(VoiceStreamEnd(OUTCOME_FAILED, listenAfter = false)) }
     }
 
     // --- The playback side. ---
@@ -165,9 +174,9 @@ internal class PanelAssistantVoiceStream(
             ends.getOrPut(streamId) { CompletableDeferred() }.also { trim() }
         }
         try {
-            val result = end.await()
-            if (result.outcome == OUTCOME_PLAYED) player.awaitDrained(streamId)
-            return result
+            val completion = end.await()
+            completion.drain()
+            return completion.end
         } catch (cancelled: CancellationException) {
             synchronized(lock) {
                 if (ends[streamId] === end) retire(streamId)
@@ -178,14 +187,15 @@ internal class PanelAssistantVoiceStream(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun ended(streamId: String): VoiceStreamEnd? = synchronized(lock) {
-        ends[streamId]?.takeIf { it.isCompleted }?.getCompleted()
+        ends[streamId]?.takeIf { it.isCompleted }?.getCompleted()?.end
     }
 
     private fun ended(streamId: String, end: VoiceStreamEnd) {
         synchronized(lock) {
             val waiting = ends.getOrPut(streamId) { CompletableDeferred() }
-            if (!waiting.isCompleted && end.outcome != OUTCOME_PLAYED) player.retire(streamId)
-            waiting.complete(end)
+            if (waiting.isCompleted) return
+            if (end.outcome != OUTCOME_PLAYED) player.retire(streamId)
+            waiting.complete(Completion(end, player.captureDrain(streamId)))
             trim()
         }
     }
@@ -198,7 +208,7 @@ internal class PanelAssistantVoiceStream(
             player.retire(streamId)
             if (end.isCompleted) return
             enqueue(JSONObject().put("type", COMMAND_STOP).put("stream_id", streamId))
-            end.complete(RETIRED)
+            end.complete(Completion(RETIRED, player.captureDrain(streamId)))
             trim()
         }
     }
