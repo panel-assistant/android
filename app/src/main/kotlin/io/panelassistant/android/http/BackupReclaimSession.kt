@@ -1,22 +1,27 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.dashboard.SupersededDatabaseBackups
+import io.panelassistant.android.panelassistant.BackupReclaimAdmission
 import io.panelassistant.android.panelassistant.PanelAssistantBlobs
 import io.panelassistant.android.panelassistant.PanelAssistantManageReply
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
+import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.util.ByteLimitExceeded
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 
 internal suspend fun reclaimDatabaseBackup(
     operation: String,
     args: JSONObject,
     backups: SupersededDatabaseBackups?,
     blobs: PanelAssistantBlobs,
-    admit: () -> String?,
+    authenticated: HaApiSession,
+    admit: BackupReclaimAdmission,
 ): PanelAssistantManageReply = withContext(Dispatchers.IO) {
+    admit.run { null }?.let { return@withContext reclaimRefused(it) }
     if (backups == null) return@withContext reclaimRefused("unsupported")
     if (operation == "backup_reclaim_inventory") {
         val inventory = backups.inventory()
@@ -51,7 +56,13 @@ internal suspend fun reclaimDatabaseBackup(
     // must still match, and commit checks the named artifact again before removing it.
     val uploaded = try {
         input.use {
-            blobs.uploadStreaming(token, "application/octet-stream", artifact.size) { output -> input.copyTo(output) }
+            admit.run { null }?.let { return@withContext reclaimRefused(it) }
+            val carrier = blobs.forSession(authenticated) { admit.run { null } == null }
+            carrier.uploadStreaming(token, "application/octet-stream", artifact.size) { output ->
+                // Opening the HTTP stream can block. Recheck before sending any SQLite bytes.
+                if (admit.run { null } != null) throw IOException("Backup reclaim session ended")
+                input.copyTo(output)
+            }
         }
     } catch (_: ByteLimitExceeded) {
         return@withContext reclaimRefused("changed")

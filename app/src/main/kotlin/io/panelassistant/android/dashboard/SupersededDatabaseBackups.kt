@@ -6,6 +6,7 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
+import io.panelassistant.android.panelassistant.BackupReclaimAdmission
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.guardDbPreparedArmStore
@@ -96,7 +97,7 @@ internal class SupersededDatabaseBackups(
         }
     } ?: Opened(null, "busy")
 
-    fun reclaim(expected: Artifact, admit: () -> String?): Result = lease.whileIdle {
+    fun reclaim(expected: Artifact, admit: BackupReclaimAdmission): Result = lease.whileIdle {
         owned { observation, reason ->
             if (observation == null) return@owned Result("retained", reason = reason)
             val file = supersededFile(target.absoluteFile.normalize(), expected.schema)
@@ -131,12 +132,14 @@ internal class SupersededDatabaseBackups(
                     if (fileState(recovery.file) != recoveryState || !recoveryCompanionsAbsent(recovery.file)) {
                         return@commit "local-recovery-required"
                     }
-                    admit()?.let { return@commit it }
-                    when (unlink(file)) {
-                        null -> if (Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) "reclaimed" else "ambiguous"
-                        OsConstants.EROFS -> "read-only-storage"
-                        else -> "delete-failed"
-                    }
+                    // Only the still-live managing session that requested this exact generation may unlink it.
+                    checkNotNull(admit.run {
+                        when (unlink(file)) {
+                            null -> if (Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) "reclaimed" else "ambiguous"
+                            OsConstants.EROFS -> "read-only-storage"
+                            else -> "delete-failed"
+                        }
+                    })
                 } ?: "busy"
             }
             if (removed != "reclaimed") return@owned Result("retained", reason = removed)
@@ -145,15 +148,16 @@ internal class SupersededDatabaseBackups(
         }
     } ?: Result("retained", reason = "busy")
 
-    private fun confirmAbsence(file: File, expected: Artifact, admit: () -> String?): Result =
+    private fun confirmAbsence(file: File, expected: Artifact, admit: BackupReclaimAdmission): Result =
         RemoteDebugSecurityTransitionGate.withLock {
             InstallProgress.whileIdle confirm@{
                 if (guardActive() || transaction.hasRestoreEvidence()) return@confirm Result("retained", reason = "busy")
                 if (transaction.supersededObjects()?.isEmpty() != true || settledProof() != expected ||
                     !Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS)
                 ) return@confirm Result("retained", reason = "ambiguous")
-                admit()?.let { return@confirm Result("retained", reason = it) }
-                if (syncDirectory(file.parentFile!!)) Result("absent") else Result("retained", reason = "ambiguous")
+                val result = if (syncDirectory(file.parentFile!!)) Result("absent") else Result("retained", reason = "ambiguous")
+                val refusal = admit.run { null }
+                if (refusal == null) result else Result("retained", reason = refusal)
             } ?: Result("retained", reason = "busy")
         }
 

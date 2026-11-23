@@ -1,5 +1,6 @@
 package io.panelassistant.android.panelassistant
 
+import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.ByteLimitExceeded
@@ -31,6 +32,17 @@ internal class PanelAssistantBlobs(
         fun json(): JSONObject = JSONObject()
             .put("url", path).put("size", size).put("sha256", sha256).put("type", type)
     }
+
+    /** Only this accepted socket's route and credential can resolve its one-use blob slots. */
+    fun forSession(authenticated: HaApiSession, admitted: () -> Boolean): PanelAssistantBlobs =
+        PanelAssistantBlobs({ force ->
+            // An access token can be refreshed during a long-lived WebSocket. Check the resolved
+            // credential and route before either is used to open the requesting session's slot.
+            val current = auth.resolve(force).takeIf {
+                it.owner == authenticated.owner && it.baseUrl.trimEnd('/') == authenticated.baseUrl.trimEnd('/')
+            }
+            if (current != null && admitted()) current else authenticated.copy(accessToken = null)
+        }, openConnection)
 
     enum class Fetched { WRITTEN, MISMATCH, UNAVAILABLE }
 
