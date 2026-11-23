@@ -47,7 +47,38 @@ class LocalAdbAssetTest {
         }
     }
 
-    @Test fun firstLeasedPrepareAllowsExplicitFallbackToTheExistingLegacyAsset() = runTest {
+    @Test fun verifiedLeasedHandoverRetiresAnOlderReleasedAssetWhenALegacyExportExists() = runTest {
+        val cache = Files.createTempDirectory("adb-asset-").toFile()
+        try {
+            val old = backgroundScope.recoveryRuntime(cache, "older payload", OLD_BUILD)
+            val prior = old.prepareLeased()
+            old.release(prior).assertReleased()
+
+            val payload = "newer payload"
+            val upgraded = backgroundScope.recoveryRuntime(cache, payload)
+            val legacy = upgraded.prepareAsset()
+            assertEquals("applied", legacy.outcome)
+            val legacyMetadata = legacy.result as JSONObject
+            val legacyPath = File(legacyMetadata.getString("path"))
+            val digest = legacyMetadata.getString("sha256")
+
+            val restarted = backgroundScope.recoveryRuntime(cache, payload)
+            val current = restarted.prepareLeased()
+            assertNotEquals(legacyPath, current.path)
+            assertEquals(digest, current.sha256)
+            assertEquals(payload, current.path.readText())
+            assertEquals("older payload", prior.path.readText())
+
+            restarted.release(current).assertReleased()
+            assertFalse(prior.path.exists())
+            assertEquals(payload, current.path.readText())
+            assertLegacyAsset(legacyMetadata, legacyPath, payload.toByteArray(), digest)
+        } finally {
+            cache.deleteRecursively()
+        }
+    }
+
+    @Test fun blockedManagedStageAllowsExplicitLegacyFallbackAndManagedRetry() = runTest {
         val cache = Files.createTempDirectory("adb-asset-").toFile()
         try {
             val payload = "helper payload retained by a legacy reader"
@@ -56,6 +87,8 @@ class LocalAdbAssetTest {
             val metadata = original.result as JSONObject
             val path = File(metadata.getString("path"))
             val digest = metadata.getString("sha256")
+            Files.setLastModifiedTime(path.toPath(), FileTime.fromMillis(1_000))
+            val issuedTimestamp = Files.getLastModifiedTime(path.toPath())
             val directory = path.parentFile!!
             val blockedStage = directory.resolve(LOCAL_ADB_PUBLICATION_STAGE)
             assertTrue(blockedStage.mkdir())
@@ -69,8 +102,16 @@ class LocalAdbAssetTest {
             val fallback = restarted.prepareAsset()
             assertEquals("applied", fallback.outcome)
             assertLegacyAsset(fallback.result as JSONObject, path, payload.toByteArray(), digest)
+            assertEquals(issuedTimestamp, Files.getLastModifiedTime(path.toPath()))
             assertEquals(setOf(path.name, blockedStage.name), directory.list()!!.toSet())
             assertEquals(setOf(directory.name), cache.list()!!.toSet())
+
+            assertTrue(blockedStage.delete())
+            val retried = restarted.prepareLeased()
+            assertNotEquals(path, retried.path)
+            assertEquals(digest, retried.sha256)
+            assertEquals(payload, retried.path.readText())
+            restarted.release(retried).assertReleased()
         } finally {
             cache.deleteRecursively()
         }

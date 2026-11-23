@@ -7,6 +7,7 @@ import io.panelassistant.android.util.helperAssetName
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -24,7 +25,7 @@ private val helperDigest = Regex("[0-9a-f]{64}")
 private val leaseToken = Regex("[0-9a-f]{32}")
 internal val managedHelperName = Regex("managed-[0-9a-f]{64}")
 
-internal data class LocalAdbAssetRelease private constructor(val sha256: String, val lease: String) {
+internal class LocalAdbAssetRelease private constructor(val sha256: String, val lease: String) {
     companion object {
         fun parse(args: JSONObject): LocalAdbAssetRelease? {
             if (args.length() != 2) return null
@@ -83,29 +84,39 @@ internal class LocalAdbAsset(
         val published = attributes(path.toPath())
         if (published != null) {
             check(previous != null && reusable(path, published, digest))
-        } else if (previous == null) {
-            // Bootstrap requires a single link. Negotiate the existing legacy export
-            // before creating managed state so earlier readers can keep using its path.
-            val legacy = File(directory, "helper-$digest")
-            if (reusable(legacy, attributes(legacy.toPath()), digest)) return@synchronized null
         }
         check(previous == null || previous.buildId == buildId)
-        // Keep the ledger outside the evictable cache, including across app updates.
-        Files.createDirectories(store)
-        syncDirectory(store.parent)
 
         val leases = previous?.leases.orEmpty()
         val lease = generateSequence { UUID.randomUUID().toString().replace("-", "") }.first { it !in leases }
-        if (published == null) {
-            if (previous == null) writeOwnership(record, Ownership(buildId, emptySet()))
-            val asset = initialAsset ?: readBundled()
-            check(asset.digest == digest)
-            publish(directory, path, asset.bytes)
+        try {
+            if (published == null) {
+                val asset = initialAsset ?: readBundled()
+                check(asset.digest == digest)
+                publish(directory, path, asset.bytes) {
+                    if (previous == null) {
+                        // Establish durable custody before the staged helper gets its managed name.
+                        Files.createDirectories(store)
+                        syncDirectory(store.parent)
+                        writeOwnership(record, Ownership(buildId, emptySet()))
+                    } else {
+                        // A previous prepare may have failed to sync the newly installed record.
+                        syncDirectory(store)
+                    }
+                }
+            }
+            // A previous prepare may have installed the name but failed to sync it.
             syncDirectory(directory.toPath())
+            // No path is returned until its reference and the published bytes are durable.
+            writeOwnership(record, Ownership(buildId, leases + lease))
+            prepared(path, digest).put("lease", lease)
+        } catch (failure: IOException) {
+            // Panel Assistant retries the legacy prepare on an explicit refusal. Existing
+            // managed receipts still protect their path while the legacy file serves this caller.
+            val legacy = File(directory, "helper-$digest")
+            if (!reusable(legacy, attributes(legacy.toPath()), digest)) throw failure
+            null
         }
-        // No path is returned until its reference and the published bytes are durable.
-        writeOwnership(record, Ownership(buildId, leases + lease))
-        prepared(path, digest).put("lease", lease)
     }
 
     fun release(request: LocalAdbAssetRelease, runningBuild: () -> String?) = synchronized(publicationLock) {
@@ -164,9 +175,9 @@ internal class LocalAdbAsset(
     private fun prepared(path: File, digest: String): JSONObject =
         JSONObject().put("path", path.absolutePath).put("sha256", digest).put("build_id", buildId)
 
-    private fun publish(directory: File, path: File, bytes: ByteArray) {
+    private fun publish(directory: File, path: File, bytes: ByteArray, beforeMove: () -> Unit = {}) {
         val staged = File(directory, LOCAL_ADB_PUBLICATION_STAGE)
-        replace(staged.toPath(), path.toPath()) { output ->
+        replace(staged.toPath(), path.toPath(), beforeMove) { output ->
             output.write(bytes)
             chmod(staged, 0x180)
         }
@@ -233,9 +244,14 @@ internal class LocalAdbAsset(
             syncDirectory(path.parent)
         }
 
-        private fun replace(staged: Path, target: Path, write: (FileOutputStream) -> Unit) {
+        private fun replace(
+            staged: Path,
+            target: Path,
+            beforeMove: () -> Unit = {},
+            write: (FileOutputStream) -> Unit,
+        ) {
             attributes(staged)?.let {
-                check(it.isRegularFile)
+                if (!it.isRegularFile) throw IOException("Publication stage is unavailable")
                 Files.delete(staged)
             }
             Files.createFile(staged)
@@ -244,6 +260,7 @@ internal class LocalAdbAsset(
                     write(output)
                     output.fd.sync()
                 }
+                beforeMove()
                 Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             } finally {
                 staged.toFile().delete()
