@@ -8,7 +8,6 @@ import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
 import io.panelassistant.android.control.Su
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.util.HelperClient
-import io.panelassistant.android.util.helperAssetName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -18,7 +17,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.File
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
@@ -88,6 +86,7 @@ internal class LocalAdbRuntime(
     private val migrationDue: () -> Boolean = { true },
     // How long an owner's press made while the helper is answering waits for its own result.
     private val pressWaitMs: Long = 5_000L,
+    private val recoveryAsset: LocalAdbAsset? = null,
 ) : PanelAssistantLocalAdb, ManagedNetworkAdb.Owner {
     private val generation = AtomicLong()
     // One queue for everything that changes ADB: the lease's own requests and the owner's presses. Nothing decides
@@ -412,7 +411,9 @@ internal class LocalAdbRuntime(
         val typed = if (op == "adb.cmd") typedCommand(args) ?: return refused() else null
         fun currentRequest() = granted && generation.get() == current && nonce == requestNonce && admit()
         if (!currentRequest()) return refused("expired")
-        if (op != "adb.shell" && op != "adb.cmd" && args.length() != 0 &&
+        val release = if (op == "adb.release") LocalAdbAssetRelease.parse(args) ?: return refused() else null
+        val leasedPrepare = op == "adb.prepare" && args.length() == 1 && args.opt("leased") == true
+        if (op != "adb.shell" && op != "adb.cmd" && args.length() != 0 && !leasedPrepare && release == null &&
             !(op == "adb.ready" && args.length() == 1 && args.opt("include_build_id") is Boolean)) return refused()
         return withContext(dispatcher) {
             if (op == "adb.shell" || op == "adb.recover" || typed != null) {
@@ -495,7 +496,17 @@ internal class LocalAdbRuntime(
                 if (!currentRequest()) return@withEffects refused("expired")
                 try {
                     val result = when (op) {
-                        "adb.prepare" -> prepare()
+                        "adb.prepare" -> if (leasedPrepare) {
+                            val asset = recoveryAsset ?: return@withEffects refused("unknown_command")
+                            asset.prepareLeased() ?: return@withEffects refused()
+                        } else prepare()
+                        "adb.release" -> {
+                            val asset = recoveryAsset ?: return@withEffects refused("unknown_command")
+                            asset.release(requireNotNull(release)) {
+                                endpoint.state()?.buildId?.takeIf { currentRequest() }
+                            }
+                            JSONObject().put("released", true)
+                        }
                         "adb.ready" -> {
                             val state = publish()
                             JSONObject().put("ready", state != null).put("managed", state?.managed == true).put("recovery_hold", state?.recoveryHold == true).put("security_unverified", state?.securityUnverified == true).also {
@@ -506,7 +517,8 @@ internal class LocalAdbRuntime(
                     }
                     PanelAssistantManageReply("applied", null, result)
                 } catch (_: Exception) {
-                    PanelAssistantManageReply("failed", "local_adb_unavailable", null)
+                    val code = if (leasedPrepare || release != null) "failed" else "local_adb_unavailable"
+                    PanelAssistantManageReply("failed", code, null)
                 }
             }
         }
@@ -579,36 +591,9 @@ internal class LocalAdbRuntime(
                 keepOff = { config.adbKeepOff },
                 helperOpened = { open -> io.panelassistant.android.control.adbOpenedByHelper(config, open) },
                 ownerChoices = { Config.adbOwnerChoiceEpoch.get() },
-                migrationDue = { config.takeAdbLeaseMigration() })
+                migrationDue = { config.takeAdbLeaseMigration() }, recoveryAsset = staging)
                 .also { ManagedNetworkAdb.owner = it }
         }
-    }
-}
-
-internal class LocalAdbAsset(
-    private val cacheDirectory: () -> File,
-    private val readAsset: () -> ByteArray,
-    private val chmod: (File, Int) -> Unit,
-) {
-    constructor(context: Context) : this({ context.cacheDir }, {
-        val name = requireNotNull(helperAssetName(android.os.Build.SUPPORTED_ABIS.asIterable()))
-        context.assets.open(name).use { it.readBytes() }
-    }, { file, mode -> android.system.Os.chmod(file.absolutePath, mode) })
-
-    @Synchronized fun prepare(): JSONObject {
-        val bytes = readAsset()
-        require(bytes.isNotEmpty() && bytes.size <= 8 * 1024 * 1024)
-        val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-        val directory = File(cacheDirectory(), "adb-recovery")
-        check(directory.mkdirs() || directory.isDirectory)
-        check(!java.nio.file.Files.isSymbolicLink(directory.toPath()))
-        // cache directories may inherit setgid; the bootstrap contract requires exact 0700.
-        chmod(directory, 0x1c0)
-        val path = File(directory, "helper-$hash")
-        check(!java.nio.file.Files.isSymbolicLink(path.toPath()))
-        java.io.FileOutputStream(path).use { it.write(bytes); it.fd.sync() }
-        chmod(path, 0x180)
-        return JSONObject().put("path", path.absolutePath).put("sha256", hash).put("build_id", BuildConfig.HELPER_BUILD_ID)
     }
 }
 
