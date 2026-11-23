@@ -374,6 +374,7 @@ internal class PanelAssistantManagementRequests(
             else refused(PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE)
         }
         if (event.op.startsWith("adb.")) {
+            if (event.argsMalformed) return refused(PanelAssistantCommandProcessor.CODE_INVALID_VALUE)
             if (PanelAssistantTransportProtocol.CAPABILITY_LOCAL_ADB !in session.capabilities) return refused("not_commandable")
             if (event.op == "adb.cmd" && PanelAssistantTransportProtocol.CAPABILITY_LOCAL_ADB_COMMANDS !in session.capabilities) return refused("not_commandable")
             val channel = management.localAdb ?: return refused("not_commandable")
