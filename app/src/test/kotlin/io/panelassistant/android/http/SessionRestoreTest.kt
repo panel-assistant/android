@@ -72,12 +72,13 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
         dryRun: String,
         served: ByteArray = backup,
         token: String = "restore-token-${System.nanoTime()}",
+        operation: String = "restore",
     ): PanelAssistantManageReply {
         this.served[token] = served
         val blob = JSONObject().put("url", PanelAssistantBlobs.PATH + token).put("size", backup.size)
             .put("sha256", sha256(backup)).put("type", "application/octet-stream")
         return runBlocking {
-            fixture.server.managementRequest("restore", JSONObject().put("blob", blob).put("dry_run", dryRun), {}) {
+            fixture.server.managementRequest(operation, JSONObject().put("blob", blob).put("dry_run", dryRun), {}) {
                 HaApiSession("http://127.0.0.1:${homeAssistant.address.port}", "panel-token")
             }
         }!!
@@ -97,6 +98,32 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
         assertEquals("Before", config.friendlyName)
         assertFalse(InstallProgress.running)
         assertEquals("the fetched archive was deleted", emptyList<String>(), stagedRestoreFiles(fixture))
+    }
+
+    @Test fun reclaimPreviewsTheVerifiedArchiveWhileAnUpdateOwnsAdmission() = withFullReadServer { config, fixture ->
+        config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Before")
+        val held = requireNotNull(InstallProgress.start("active update"))
+        try {
+            fun preview(vararg settings: Pair<String, String>): PanelAssistantManageReply {
+                val bytes = java.io.ByteArrayOutputStream()
+                io.panelassistant.android.backup.PanelBackup.writeArchiveBytes(
+                    bytes, String(backup(*settings), Charsets.UTF_8), emptyList(),
+                )
+                // The maintenance operation always previews, even when the caller asks to apply.
+                return restore(fixture, bytes.toByteArray(), dryRun = "0", operation = "backup_reclaim_preview")
+            }
+            val accepted = preview("friendly_name" to "After")
+            assertEquals(accepted.toString(), "applied", accepted.outcome)
+            assertTrue((accepted.result as JSONObject).getBoolean("dry_run"))
+            val rejected = preview("auto_brightness_minimum_percent" to "70", "auto_brightness_maximum_percent" to "60")
+            assertEquals(rejected.toString(), "refused", rejected.outcome)
+            assertEquals("invalid backup config", (rejected.result as JSONObject).getString("error"))
+            assertEquals("Before", config.friendlyName)
+            assertTrue("the update retains its admission", InstallProgress.running)
+            assertEquals(emptyList<String>(), stagedRestoreFiles(fixture))
+        } finally {
+            InstallProgress.finish(held, "released")
+        }
     }
 
     @Test fun anApplyRestoresAChangedSetting() = withFullReadServer { config, fixture ->

@@ -86,6 +86,7 @@ internal data class ControlPlaneRouteDependencies(
     val wakeWords: () -> io.panelassistant.android.assist.wakeword.WakeWordCatalog? = { null },
     /** Rearms the listener and tells Home Assistant after a model is installed. */
     val wakeWordsChanged: () -> Unit = {},
+    val supersededBackups: () -> io.panelassistant.android.dashboard.SupersededDatabaseBackups? = { null },
 )
 
 internal data class ApkUploadRouteDependencies(

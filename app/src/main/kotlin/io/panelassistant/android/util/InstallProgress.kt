@@ -112,6 +112,11 @@ object InstallProgress {
         if (activeConfigMutation == ticket) activeConfigMutation = null
     }
 
+    /** Keep a short filesystem commit outside any install, restore, or Configure mutation. */
+    @Synchronized
+    internal fun <T> whileIdle(action: () -> T): T? =
+        if (running || activeConfigMutation != null) null else action()
+
     /** Verify an explicitly threaded operation ticket without exposing the current owner. */
     @Synchronized
     fun owns(ticket: Ticket): Boolean = running && active == ticket

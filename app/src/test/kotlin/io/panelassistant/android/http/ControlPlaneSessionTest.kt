@@ -9,9 +9,33 @@ import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import io.panelassistant.android.Config
+import io.panelassistant.android.ServiceTeardownBoundary
+import io.panelassistant.android.fakePreferences
+import io.panelassistant.android.panelAssistantTransportDemand
+import io.panelassistant.android.setHaConnection
+import io.panelassistant.android.withBackupReclaimOwner
 import io.panelassistant.android.backup.PanelBackup
+import io.panelassistant.android.dashboard.DatabaseFileInspection
+import io.panelassistant.android.dashboard.DatabaseRestoreOpenLease
+import io.panelassistant.android.dashboard.DatabaseRestoreOpenedReceipt
+import io.panelassistant.android.dashboard.DatabaseRestoreTransaction
+import io.panelassistant.android.dashboard.EntityCatalogSchema
+import io.panelassistant.android.dashboard.SupersededDatabaseBackups
+import io.panelassistant.android.dashboard.observeDatabaseCompatibility
+import io.panelassistant.android.dashboard.preMigrationBackupFile
+import io.panelassistant.android.dashboard.reconcilePreOpen
+import io.panelassistant.android.dashboard.supersededFile
 import io.panelassistant.android.panelassistant.PanelAssistantBlobs
+import io.panelassistant.android.panelassistant.PanelAssistantHelloIdentity
+import io.panelassistant.android.panelassistant.PanelAssistantTransportConnection
+import io.panelassistant.android.panelassistant.PanelAssistantTransportOwner
+import io.panelassistant.android.panelassistant.PanelAssistantTransportPhase
 import io.panelassistant.android.panelassistant.PanelAssistantManageReply
+import io.panelassistant.android.panelassistant.PanelAssistantManagement
+import io.panelassistant.android.panelassistant.PanelAssistantManagementRequests
+import io.panelassistant.android.panelassistant.PanelAssistantSession
+import io.panelassistant.android.panelassistant.PanelAssistantSessionEvent
 import io.panelassistant.android.security.ApprovalBroker
 import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.sensors.HaApiSession
@@ -23,6 +47,10 @@ import io.panelassistant.android.util.InstallProgress
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -39,7 +67,10 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.net.InetSocketAddress
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.security.MessageDigest
+import java.sql.DriverManager
 
 /**
  * The update and backup routes Panel Assistant asks for over its session (Epic E slice 5), driven through
@@ -91,9 +122,9 @@ class ControlPlaneSessionTest {
 
     @After fun stopHomeAssistant() = homeAssistant.stop(0)
 
-    private val blobs by lazy {
-        PanelAssistantBlobs({ HaApiSession("http://127.0.0.1:${homeAssistant.address.port}", "panel-token") })
-    }
+    private fun authenticatedHa() = HaApiSession("http://127.0.0.1:${homeAssistant.address.port}", "panel-token")
+
+    private val blobs by lazy { PanelAssistantBlobs({ authenticatedHa() }) }
 
     private var streamable: suspend () -> PanelBackupBuilder.Streamable = { error("unexpected streamed backup") }
     private var fixture: PaneldServerHttpFixture? = null
@@ -125,6 +156,8 @@ class ControlPlaneSessionTest {
     private var microphone = true
     private var wakeWordsChanged = 0
 
+    private var supersededBackups: SupersededDatabaseBackups? = null
+
     private fun routes() = ControlPlaneRouteDependencies(
         playAudio = { true },
         installComponent = { _, _, _ -> true },
@@ -135,6 +168,7 @@ class ControlPlaneSessionTest {
         },
         streamableBackup = { streamable() },
         backupFileStem = { "test-panel" },
+        supersededBackups = { supersededBackups },
         apkUpload = ApkUploadRouteDependencies(
             enabled = { true },
             rootAvailable = { false },
@@ -189,6 +223,479 @@ class ControlPlaneSessionTest {
             JSONObject().put("url", PanelAssistantBlobs.PATH + token).put("size", size).put("sha256", sha)
                 .put("type", "application/vnd.android.package-archive"),
         ).also { served[token] = bytes }
+
+    private val boundary = EntityCatalogSchema.DATABASE_COMPATIBILITY
+
+    private fun prepareReclaim(
+        guardActive: () -> Boolean = { false },
+        inspectRecovery: (File) -> DatabaseFileInspection? = ::inspectRealDatabase,
+        syncDirectory: ((File) -> Boolean)? = null,
+        directory: File = temporary.root,
+        state: (File) -> SupersededDatabaseBackups.FileState? = ::fileState,
+        unlink: (File) -> Int? = {
+            Files.delete(it.toPath())
+            null
+        },
+    ): File {
+        val database = File(directory, "ha-paneld.db")
+        writeDatabase(database, boundary.maximumSchema + 1)
+        writeDatabase(preMigrationBackupFile(database, boundary.maximumSchema), boundary.maximumSchema)
+        val observe = { observeDatabaseCompatibility(database, inspectDatabase = ::inspectRealDatabase) }
+        val producer = DatabaseRestoreTransaction(database, supersededFileState = ::fileState)
+        reconcilePreOpen(database, boundary, observe(), restoreTransaction = producer)
+        assertEquals(DatabaseRestoreOpenedReceipt.OrdinaryConsumed, producer.settleRestoredAfterOpen())
+        supersededBackups = SupersededDatabaseBackups(
+            target = database,
+            unlink = unlink,
+            syncDirectory = syncDirectory ?: { directory ->
+                java.nio.channels.FileChannel.open(directory.toPath(), java.nio.file.StandardOpenOption.READ)
+                    .use { it.force(true) }
+                true
+            },
+            fileState = state,
+            inspectRecovery = inspectRecovery,
+            observe = observe,
+            guardActive = guardActive,
+            lease = DatabaseRestoreOpenLease(),
+        )
+        return supersededFile(database, boundary.maximumSchema + 1)
+    }
+
+    private fun fileState(file: File): SupersededDatabaseBackups.FileState? = runCatching {
+        val attrs = Files.readAttributes(file.toPath(), "unix:dev,ino,nlink,size", LinkOption.NOFOLLOW_LINKS)
+        if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) || attrs["nlink"] != 1) return null
+        SupersededDatabaseBackups.FileState(
+            (attrs.getValue("dev") as Number).toLong(),
+            (attrs.getValue("ino") as Number).toLong(),
+            file.lastModified(), 0L, file.length(),
+        )
+    }.getOrNull()
+
+    private fun writeDatabase(file: File, schema: Int) {
+        DriverManager.getConnection("jdbc:sqlite:${file.path}").use { connection ->
+            connection.createStatement().use { statement ->
+                statement.execute("PRAGMA user_version=$schema")
+                statement.execute("CREATE TABLE app_state(value TEXT)")
+                statement.execute("INSERT INTO app_state VALUES ('retained schema $schema')")
+            }
+        }
+    }
+
+    private fun inspectRealDatabase(file: File): DatabaseFileInspection? = runCatching {
+        DriverManager.getConnection("jdbc:sqlite:${file.toURI()}?mode=ro&immutable=1").use { connection ->
+            connection.createStatement().use { statement ->
+                val schema = statement.executeQuery("PRAGMA user_version").use { cursor ->
+                    check(cursor.next())
+                    cursor.getInt(1)
+                }
+                val valid = statement.executeQuery("PRAGMA quick_check").use { cursor ->
+                    cursor.next() && cursor.getString(1) == "ok" && !cursor.next()
+                }
+                DatabaseFileInspection(schema, valid)
+            }
+        }
+    }.getOrNull()
+
+    private fun rollbackFile(aside: File, schema: Int = boundary.maximumSchema): File =
+        preMigrationBackupFile(aside.parentFile!!.resolve("ha-paneld.db"), schema)
+
+    private fun reclaimRequest(op: String, args: JSONObject = JSONObject()): JSONObject = runBlocking {
+        reclaimDatabaseBackup("backup_reclaim_$op", args, routes().supersededBackups(), blobs, authenticatedHa()) { it() }
+            .result as JSONObject
+    }
+
+    @Test fun exactSupersededDatabaseCanBeOffloadedAndAnAcknowledgmentRetried() {
+        val artifact = prepareReclaim()
+        val bytes = artifact.readBytes()
+        val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+        val token = "raw-db-upload-0001"
+        val receipt = reclaimRequest("read", JSONObject(exact.toString()).put("blob_token", token)).getJSONObject("blob")
+        assertArrayEquals(bytes, received[token])
+        assertEquals(sha256(bytes), receipt.getString("sha256"))
+        assertTrue(artifact.isFile)
+
+        val deleted = reclaimRequest("commit", exact)
+        assertEquals("reclaimed", deleted.getString("status"))
+        assertEquals(bytes.size.toLong(), deleted.getLong("bytes"))
+        assertEquals("absent", reclaimRequest("commit", exact).getString("status"))
+        val fallback = rollbackFile(artifact)
+        assertTrue(fallback.delete())
+        assertEquals("absent", reclaimRequest("commit", exact).getString("status"))
+        val empty = reclaimRequest("inventory")
+        assertEquals(0, empty.getJSONArray("artifacts").length())
+        assertFalse(empty.has("reason"))
+    }
+
+    @Test fun reclaimKeepsAnIdenticalReplacementAndAnyArtifactStillRequiredLocally() {
+        val artifact = prepareReclaim()
+        val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+        val journal = artifact.parentFile!!.resolve(".ha-paneld.db.restore.v1").apply { writeText("pending") }
+        assertEquals("busy", reclaimRequest("commit", exact).getString("reason"))
+        assertTrue(journal.delete())
+        val sidecar = File(artifact.path + "-wal").apply { writeText("retained") }
+        assertEquals("ambiguous", reclaimRequest("commit", exact).getString("reason"))
+        assertTrue(sidecar.delete())
+        val unknown = File(artifact.path + ".unrecognized").apply { writeText("retained") }
+        assertEquals("ambiguous", reclaimRequest("inventory").getString("reason"))
+        assertEquals("ambiguous", reclaimRequest("commit", exact).getString("reason"))
+        assertTrue(unknown.delete())
+        val install = requireNotNull(InstallProgress.start("App update"))
+        try {
+            assertEquals("busy", reclaimRequest("commit", exact).getString("reason"))
+        } finally {
+            InstallProgress.finish(install, "Completed")
+        }
+        assertTrue(rollbackFile(artifact).delete())
+        assertEquals("local-recovery-required", reclaimRequest("commit", exact).getString("reason"))
+        val replacement = temporary.newFile("replacement").apply { writeBytes(artifact.readBytes()) }
+        Files.move(replacement.toPath(), artifact.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        assertEquals("changed", reclaimRequest("commit", exact).getString("reason"))
+        assertTrue(artifact.isFile)
+    }
+
+    @Test fun reclaimChecksForNewGuardEvidenceAtRemoval() {
+        var checksUntilGuard = Int.MAX_VALUE
+        val artifact = prepareReclaim(guardActive = { --checksUntilGuard == 0 })
+        val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+
+        checksUntilGuard = 2
+        val result = reclaimRequest("commit", exact)
+        assertTrue("New Guard evidence must preserve the local backup", artifact.isFile)
+        assertEquals("busy", result.optString("reason"))
+    }
+
+    @Test fun reclaimChecksTheFileGenerationAgainAtRemoval() {
+        lateinit var artifact: File
+        var checksUntilReplacement = Int.MAX_VALUE
+        val replacement = temporary.newFile("replacement-at-removal")
+        artifact = prepareReclaim(guardActive = {
+            if (--checksUntilReplacement == 0) {
+                Files.move(replacement.toPath(), artifact.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            }
+            false
+        })
+        replacement.writeBytes(artifact.readBytes())
+        val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+
+        checksUntilReplacement = 2
+        val result = reclaimRequest("commit", exact)
+        assertTrue("The replacement must survive the stale reclaim request", artifact.isFile)
+        assertEquals("changed", result.optString("reason"))
+    }
+
+    @Test fun reclaimRequiresTheNewestCompatibleRollbackCopy() {
+        val artifact = prepareReclaim()
+        val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+        val newest = rollbackFile(artifact)
+        val original = newest.readBytes()
+        writeDatabase(rollbackFile(artifact, boundary.maximumSchema - 1), boundary.maximumSchema - 1)
+
+        newest.writeText("corrupt")
+        val result = reclaimRequest("commit", exact)
+        assertTrue("A corrupt newest rollback must preserve the superseded backup", artifact.isFile)
+        assertEquals("local-recovery-required", result.optString("reason"))
+        assertTrue(newest.delete())
+        writeDatabase(newest, boundary.maximumSchema - 1)
+        assertEquals("local-recovery-required", reclaimRequest("commit", exact).getString("reason"))
+
+        assertTrue(newest.delete())
+        assertTrue(rollbackFile(artifact, boundary.maximumSchema - 1).delete())
+        writeDatabase(rollbackFile(artifact, boundary.minimumSchema - 1), boundary.minimumSchema - 1)
+        assertEquals("local-recovery-required", reclaimRequest("inventory").getString("reason"))
+        assertEquals("local-recovery-required", reclaimRequest("commit", exact).getString("reason"))
+        assertTrue(artifact.isFile)
+        newest.writeBytes(original)
+        assertEquals("reclaimed", reclaimRequest("commit", exact).getString("status"))
+    }
+
+    @Test fun reclaimPreservesAnUnstampedOrAmbiguousSupersededImage() {
+        val artifact = prepareReclaim()
+        val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+        val other = supersededFile(artifact.parentFile!!.resolve("ha-paneld.db"), boundary.maximumSchema + 2)
+        writeDatabase(other, boundary.maximumSchema + 2)
+        assertEquals("ambiguous", reclaimRequest("inventory").getString("reason"))
+        assertEquals("ambiguous", reclaimRequest("commit", exact).getString("reason"))
+        assertTrue(other.isFile)
+        assertTrue(artifact.isFile)
+        assertTrue(other.delete())
+
+        val proof = artifact.parentFile!!.resolve(".ha-paneld.db.superseded-reclaim.v1")
+        assertTrue(proof.delete())
+        assertEquals("ambiguous", reclaimRequest("inventory").getString("reason"))
+        assertEquals("retained", reclaimRequest("commit", exact).getString("status"))
+        assertTrue(artifact.isFile)
+    }
+
+    @Test fun reclaimRetriesDirectorySyncBeforeAcknowledgingAbsence() {
+        var synced = false
+        var syncAttempts = 0
+        val artifact = prepareReclaim(syncDirectory = {
+            syncAttempts++
+            synced
+        })
+        val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+
+        assertEquals("retained", reclaimRequest("commit", exact).getString("status"))
+        assertFalse(artifact.exists())
+        assertEquals("retained", reclaimRequest("commit", exact).getString("status"))
+        assertEquals(2, syncAttempts)
+        synced = true
+        assertEquals("absent", reclaimRequest("commit", exact).getString("status"))
+        assertEquals(3, syncAttempts)
+    }
+
+    @Test fun reclaimSessionCannotRemoveAfterCloseOrExpiry() = runBlocking {
+        lateinit var requests: PanelAssistantManagementRequests
+        var now = 0L
+        var expire = true
+        val attempted = kotlinx.coroutines.channels.Channel<Unit>(1)
+        val artifact = prepareReclaim(inspectRecovery = { recovery ->
+            if (expire) now = 101L else requests.close()
+            inspectRealDatabase(recovery)
+        })
+        val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+        val management = PanelAssistantManagement.of(
+            read = { error("unexpected snapshot") },
+            write = { _, _ -> error("unexpected settings") },
+            reclaim = { op, args, authenticated, admit ->
+                try {
+                    reclaimDatabaseBackup(op, args, routes().supersededBackups(), blobs, authenticated, admit)
+                } finally {
+                    attempted.trySend(Unit)
+                }
+            },
+        )
+        requests = PanelAssistantManagementRequests(
+            this, management, PanelAssistantSession(5, "session", listOf("management"), "1"), { now },
+            reclaimSession = authenticatedHa(),
+        )
+        try {
+            requests.onRequest(PanelAssistantSessionEvent.Manage("expired", "session", "backup_reclaim_commit", null, 100L, exact))
+            kotlinx.coroutines.withTimeout(5_000L) { attempted.receive() }
+            val answer = kotlinx.coroutines.withTimeout(5_000L) {
+                while (true) {
+                    val next = requests.next(1)
+                    if (next != null) return@withTimeout JSONObject(next)
+                    requests.wake.receive()
+                }
+                error("unreachable")
+            }
+            assertEquals("expired", answer.getJSONObject("result").getString("reason"))
+            assertTrue(artifact.isFile)
+
+            expire = false
+            requests.onRequest(PanelAssistantSessionEvent.Manage("closed", "session", "backup_reclaim_commit", null, 100L, exact))
+            kotlinx.coroutines.withTimeout(5_000L) { attempted.receive() }
+            assertNull(requests.next(1))
+            assertTrue(artifact.isFile)
+        } finally {
+            requests.close()
+        }
+    }
+
+    @Test fun pendingReclaimCannotUnlinkAfterAnyManagingOwnerRetirement() = runBlocking {
+        val cases = listOf("live", "unpair", "HA replacement", "owner retirement", "replaceDemand",
+            "service stop", "process boundary", "unpair then re-pair")
+        for (trigger in cases) {
+            var beforeRemoval: () -> Unit = {}
+            val artifact = prepareReclaim(
+                directory = temporary.newFolder(),
+                inspectRecovery = { recovery ->
+                    beforeRemoval()
+                    inspectRealDatabase(recovery)
+                },
+            )
+            val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+            val original = authenticatedHa()
+            val config = reclaimConfig(original)
+            val teardown = ServiceTeardownBoundary()
+            val initial = requireNotNull(config.panelAssistantTransportDemand(reclaimIdentity))
+            val socket = ReclaimSocket()
+            val scheduler = TestCoroutineScheduler()
+            val completed = CompletableDeferred<PanelAssistantManageReply>()
+            val owner = PanelAssistantTransportOwner(
+                scope = this,
+                auth = { original.copy(owner = initial.credential) },
+                connector = { _, _ -> socket },
+                management = reclaimManagement(blobs) { completed.complete(it) },
+                withReclaimBinding = { demand, action -> config.withBackupReclaimOwner(teardown, demand, action) },
+                workerDispatcher = StandardTestDispatcher(scheduler),
+                log = {},
+                observeForHello = { true },
+            )
+            val pendingReached = CompletableDeferred<Unit>()
+            beforeRemoval = {
+                when (trigger) {
+                    "unpair" -> check(config.setHaConnection("", ""))
+                    "HA replacement" -> check(config.setHaConnection("https://replacement.example", "replacement"))
+                    "owner retirement" -> owner.close()
+                    "replaceDemand" -> owner.replaceDemand(initial.copy(routeEpoch = initial.routeEpoch + 1))
+                    "service stop" -> teardown.markStopping()
+                    "process boundary" -> check(teardown.requestExplicitBoundary())
+                    "unpair then re-pair" -> {
+                        check(config.setHaConnection("", ""))
+                        check(config.setHaConnection(original.baseUrl, original.accessToken))
+                    }
+                }
+                pendingReached.complete(Unit)
+            }
+            try {
+                owner.replaceDemand(initial)
+                scheduler.runCurrent()
+                assertEquals(trigger, PanelAssistantTransportPhase.CONNECTED, owner.status.phase)
+                socket.manage("backup_reclaim_commit", exact)
+                scheduler.runCurrent()
+                val reply = withTimeout(5_000) { completed.await() }.result as JSONObject
+                assertTrue("$trigger reached the final rollback inspection", pendingReached.isCompleted)
+                assertFalse("$trigger still has its socket awaiting teardown", socket.closed)
+                assertEquals("$trigger local SQLite", trigger != "live", artifact.isFile)
+                assertEquals(trigger, if (trigger == "live") "reclaimed" else "retained", reply.getString("status"))
+                if (trigger != "live") assertEquals(trigger, "session_closed", reply.getString("reason"))
+            } finally {
+                owner.close()
+                scheduler.runCurrent()
+            }
+        }
+    }
+
+    @Test fun rawReclaimReadStaysOnTheAcceptedOwnerAndAbandonsAReadPendingDuringReplacement() = runBlocking {
+        val original = authenticatedHa().copy(accessToken = "socket-token")
+        val replacement = HaApiSession("http://127.0.0.1:1", "replacement-token")
+        val config = reclaimConfig(original, refreshToken = "refresh-token")
+        val initial = requireNotNull(config.panelAssistantTransportDemand(reclaimIdentity))
+        val serviceBoundary = ServiceTeardownBoundary()
+        val socket = ReclaimSocket()
+        val scheduler = TestCoroutineScheduler()
+        val replies = Channel<PanelAssistantManageReply>(Channel.UNLIMITED)
+        var afterOpening = {}
+        val artifact = prepareReclaim(state = { file ->
+            afterOpening()
+            fileState(file)
+        })
+        val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+        var globalResolutions = 0
+        var globalSession = authenticatedHa().copy(owner = initial.credential)
+        val destinations = mutableListOf<String>()
+        val movingBlobs = PanelAssistantBlobs(
+            auth = { globalResolutions++; globalSession },
+            openConnection = { url ->
+                destinations += url.authority
+                url.openConnection() as java.net.HttpURLConnection
+            },
+        )
+        val owner = PanelAssistantTransportOwner(
+            scope = this,
+            auth = { original.copy(owner = initial.credential) },
+            connector = { _, _ -> socket },
+            management = reclaimManagement(movingBlobs) { replies.trySend(it).getOrThrow() },
+            withReclaimBinding = { demand, action -> config.withBackupReclaimOwner(serviceBoundary, demand, action) },
+            workerDispatcher = StandardTestDispatcher(scheduler),
+            log = {},
+            observeForHello = { true },
+        )
+        try {
+            owner.replaceDemand(initial)
+            scheduler.runCurrent()
+            val liveToken = "raw-owner-live-0001"
+            socket.manage("backup_reclaim_read", JSONObject(exact.toString()).put("blob_token", liveToken))
+            scheduler.runCurrent()
+            assertEquals("applied", withTimeout(5_000) { replies.receive() }.outcome)
+            assertArrayEquals(artifact.readBytes(), received[liveToken])
+
+            globalSession = replacement.copy(owner = initial.credential)
+            val wrongRouteToken = "raw-wrong-route-0002"
+            socket.manage("backup_reclaim_read", JSONObject(exact.toString()).put("blob_token", wrongRouteToken))
+            scheduler.runCurrent()
+            assertEquals("blob-unavailable", withTimeout(5_000) { replies.receive() }.code)
+            assertEquals(listOf("127.0.0.1:${homeAssistant.address.port}"), destinations)
+
+            val replacedToken = "raw-owner-late-0003"
+            val pendingReached = CompletableDeferred<Unit>()
+            afterOpening = {
+                if (!pendingReached.isCompleted) {
+                    check(config.setHaConnection(replacement.baseUrl, replacement.accessToken))
+                    pendingReached.complete(Unit)
+                }
+            }
+            socket.manage("backup_reclaim_read", JSONObject(exact.toString()).put("blob_token", replacedToken))
+            scheduler.runCurrent()
+            val refused = withTimeout(5_000) { replies.receive() }
+            assertTrue(pendingReached.isCompleted)
+            assertFalse(socket.closed)
+            assertEquals("refused", refused.outcome)
+            assertEquals("session_closed", refused.code)
+            assertEquals("a retired read never resolves a carrier", 2, globalResolutions)
+            assertEquals(listOf("127.0.0.1:${homeAssistant.address.port}"), destinations)
+            assertNull(received[replacedToken])
+            assertTrue(artifact.isFile)
+        } finally {
+            owner.close()
+            scheduler.runCurrent()
+        }
+    }
+
+    private val reclaimIdentity = PanelAssistantHelloIdentity(
+        did = "00000000000000000000000000000001", appVersion = "1.1.0", appVersionCode = 1, httpPort = 8765,
+    )
+
+    private fun reclaimConfig(authenticated: HaApiSession, refreshToken: String = "") = Config(fakePreferences(mapOf(
+        "ha_url" to authenticated.baseUrl,
+        "ha_token" to requireNotNull(authenticated.accessToken),
+        "ha_refresh_token" to refreshToken,
+    )).instance)
+
+    private fun reclaimManagement(carrier: PanelAssistantBlobs, completed: (PanelAssistantManageReply) -> Unit) =
+        PanelAssistantManagement.of(
+            read = { error("unexpected snapshot") },
+            write = { _, _ -> error("unexpected settings") },
+            reclaim = { op, args, authenticated, admit ->
+                reclaimDatabaseBackup(op, args, routes().supersededBackups(), carrier, authenticated, admit).also(completed)
+            },
+        )
+
+    private class ReclaimSocket : PanelAssistantTransportConnection {
+        private val inbound = Channel<String>(Channel.UNLIMITED)
+        private var command = 0
+        var closed = false
+            private set
+
+        override suspend fun send(text: String) {
+            val frame = JSONObject(text)
+            val type = frame.getString("type")
+            val response = JSONObject().put("type", "result").put("id", frame.getLong("id")).put("success", true)
+            if (type == "panel_assistant/hello") {
+                response.put("result", JSONObject()
+                    .put("protocol", 5).put("session", "reclaim-session")
+                    .put("capabilities", org.json.JSONArray(listOf("management")))
+                    .put("integration", JSONObject().put("version", "1.1.0"))
+                    .put("channels", JSONObject().put("accepted", 0).put("unknown", org.json.JSONArray())))
+            }
+            inbound.send(response.toString())
+        }
+
+        override suspend fun receive(timeoutMs: Long): String? = inbound.receive()
+
+        override suspend fun close() {
+            closed = true
+            inbound.close()
+        }
+
+        fun manage(op: String, args: JSONObject) {
+            val event = JSONObject()
+                .put("kind", "manage").put("command_id", "reclaim-${++command}").put("session", "reclaim-session")
+                .put("op", op).put("deadline_ms", 10_000).put("args", args)
+            inbound.trySend(JSONObject().put("id", 1).put("type", "event").put("event", event).toString()).getOrThrow()
+        }
+    }
+
+    @Test fun reclaimReportsAReadOnlyFilesystemOnlyForTheExactArtifact() {
+        val artifact = prepareReclaim { android.system.OsConstants.EROFS }
+        val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+        val changed = JSONObject(exact.toString()).put("sha256", "0".repeat(64))
+        assertEquals("changed", reclaimRequest("commit", changed).getString("reason"))
+        assertEquals("read-only-storage", reclaimRequest("commit", exact).getString("reason"))
+        assertTrue(artifact.isFile)
+    }
 
     @Test fun anUpdatePulledFromHomeAssistantStagesAndCommitsLikeAnUpload() {
         val apk = "1.0.1".toByteArray()

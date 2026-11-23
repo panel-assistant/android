@@ -105,6 +105,19 @@ internal fun Config.panelAssistantTransportDemand(identity: PanelAssistantHelloI
     )
 }
 
+/** Retire the binding at its configuration write, even before the service publishes new demand. */
+internal fun Config.withBackupReclaimOwner(
+    teardown: ServiceTeardownBoundary,
+    demand: PanelAssistantTransportDemand,
+    action: () -> String?,
+): String? = synchronizedTransaction {
+    if (haRouteEpoch() != demand.routeEpoch || haAuthSnapshot().stableOwner() != demand.credential) {
+        "session_closed"
+    } else {
+        teardown.whileRunning("session_closed", action)
+    }
+}
+
 /**
  * The current route's Panel Assistant refused the hello `entry_removed`: it removed this panel, so its
  * `rest_api_optional` grant no longer holds and the REST API serves again, which the next Home Assistant's Add
@@ -252,7 +265,11 @@ internal class ServiceHaLinks(
                 localAdb = io.panelassistant.android.panelassistant.LocalAdbRuntime.create(context, scope, config),
                 blobs = managementBlobs,
                 entityFilters = filterRuntime?.management,
+                reclaim = { op, args, authenticated, admit ->
+                    server().reclaimRequest(op, args, authenticated, managementBlobs, admit)
+                },
             ) { op, args, onPending -> server().managementRequest(op, args, onPending, haSessionAuthority) },
+            withReclaimBinding = { demand, action -> config.withBackupReclaimOwner(teardownBoundary, demand, action) },
             onConnected = config::markPanelAssistantConnected,
             onLifecycleNotice = { notice -> haLifecycle.onNativeNotice(notice) },
             onLifecycleAuthenticated = { haLifecycle.onNativeAuthenticated() },
