@@ -352,7 +352,7 @@ object DiagReader {
         appendLine(bootSecurityLine(SystemProps::get, Build.TYPE))
         val evdev = EvdevButtonClient.snapshot()
         appendLine("[adb lease] ${io.panelassistant.android.panelassistant.LocalAdbLeaseDiagnosticHolder.summary()}")
-        appendLine(localAdbRecoveryCacheLine { ctx.cacheDir })
+        appendLine(localAdbRecoveryCacheLine({ ctx.cacheDir }, { ctx.noBackupFilesDir }))
         appendLine("[helper install] ${io.panelassistant.android.util.BundledHelperInstaller.diagnostics.summary()}")
         io.panelassistant.android.util.BundledHelperInstaller.diagnostics.detailLines().forEach(::appendLine)
         appendLine("[env] selinux=${PanelMetrics.shared.selinuxEnforce() ?: "?"} su=$su write_settings=${Settings.System.canWrite(ctx)} ${io.panelassistant.android.platform.AndroidDeviceName.of(ctx).diagnostic()} a11y=${a11yEnabled(ctx)} daemon=$daemon evdev=${evdev.state.name.lowercase()}/${evdev.mode?.name?.lowercase() ?: "none"} ledjni=${NativeLed.available()}")

@@ -8,7 +8,6 @@ import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
 import io.panelassistant.android.control.Su
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.util.HelperClient
-import io.panelassistant.android.util.helperAssetName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -18,9 +17,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
@@ -90,6 +86,7 @@ internal class LocalAdbRuntime(
     private val migrationDue: () -> Boolean = { true },
     // How long an owner's press made while the helper is answering waits for its own result.
     private val pressWaitMs: Long = 5_000L,
+    private val recoveryAsset: LocalAdbAsset? = null,
 ) : PanelAssistantLocalAdb, ManagedNetworkAdb.Owner {
     private val generation = AtomicLong()
     // One queue for everything that changes ADB: the lease's own requests and the owner's presses. Nothing decides
@@ -414,7 +411,9 @@ internal class LocalAdbRuntime(
         val typed = if (op == "adb.cmd") typedCommand(args) ?: return refused() else null
         fun currentRequest() = granted && generation.get() == current && nonce == requestNonce && admit()
         if (!currentRequest()) return refused("expired")
-        if (op != "adb.shell" && op != "adb.cmd" && args.length() != 0 &&
+        val release = if (op == "adb.release") LocalAdbAssetRelease.parse(args) ?: return refused() else null
+        val leasedPrepare = op == "adb.prepare" && args.length() == 1 && args.opt("leased") == true
+        if (op != "adb.shell" && op != "adb.cmd" && args.length() != 0 && !leasedPrepare && release == null &&
             !(op == "adb.ready" && args.length() == 1 && args.opt("include_build_id") is Boolean)) return refused()
         return withContext(dispatcher) {
             if (op == "adb.shell" || op == "adb.recover" || typed != null) {
@@ -497,7 +496,17 @@ internal class LocalAdbRuntime(
                 if (!currentRequest()) return@withEffects refused("expired")
                 try {
                     val result = when (op) {
-                        "adb.prepare" -> prepare()
+                        "adb.prepare" -> if (leasedPrepare) {
+                            val asset = recoveryAsset ?: return@withEffects refused("unknown_command")
+                            asset.prepareLeased()
+                        } else prepare()
+                        "adb.release" -> {
+                            val asset = recoveryAsset ?: return@withEffects refused("unknown_command")
+                            asset.release(requireNotNull(release)) {
+                                endpoint.state()?.buildId?.takeIf { currentRequest() }
+                            }
+                            JSONObject().put("released", true)
+                        }
                         "adb.ready" -> {
                             val state = publish()
                             JSONObject().put("ready", state != null).put("managed", state?.managed == true).put("recovery_hold", state?.recoveryHold == true).put("security_unverified", state?.securityUnverified == true).also {
@@ -508,7 +517,8 @@ internal class LocalAdbRuntime(
                     }
                     PanelAssistantManageReply("applied", null, result)
                 } catch (_: Exception) {
-                    PanelAssistantManageReply("failed", "local_adb_unavailable", null)
+                    val code = if (leasedPrepare || release != null) "failed" else "local_adb_unavailable"
+                    PanelAssistantManageReply("failed", code, null)
                 }
             }
         }
@@ -581,60 +591,9 @@ internal class LocalAdbRuntime(
                 keepOff = { config.adbKeepOff },
                 helperOpened = { open -> io.panelassistant.android.control.adbOpenedByHelper(config, open) },
                 ownerChoices = { Config.adbOwnerChoiceEpoch.get() },
-                migrationDue = { config.takeAdbLeaseMigration() })
+                migrationDue = { config.takeAdbLeaseMigration() }, recoveryAsset = staging)
                 .also { ManagedNetworkAdb.owner = it }
         }
-    }
-}
-
-internal const val LOCAL_ADB_CACHE_DIRECTORY = "adb-recovery"
-internal const val LOCAL_ADB_PUBLICATION_STAGE = ".helper-publish.tmp"
-
-internal class LocalAdbAsset(
-    private val cacheDirectory: () -> File,
-    private val readAsset: () -> ByteArray,
-    private val chmod: (File, Int) -> Unit,
-) {
-    constructor(context: Context) : this({ context.cacheDir }, {
-        val name = requireNotNull(helperAssetName(android.os.Build.SUPPORTED_ABIS.asIterable()))
-        context.assets.open(name).use { it.readBytes() }
-    }, { file, mode -> android.system.Os.chmod(file.absolutePath, mode) })
-
-    // Service restarts can leave more than one runtime instance in the app process.
-    private companion object {
-        val publicationLock = Any()
-    }
-
-    fun prepare(): JSONObject = synchronized(publicationLock) {
-        val bytes = readAsset()
-        require(bytes.isNotEmpty() && bytes.size <= 8 * 1024 * 1024)
-        val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-        val directory = File(cacheDirectory(), LOCAL_ADB_CACHE_DIRECTORY)
-        check(directory.mkdirs() || directory.isDirectory)
-        check(!Files.isSymbolicLink(directory.toPath()))
-        // cache directories may inherit setgid; the bootstrap contract requires exact 0700.
-        chmod(directory, 0x1c0)
-        val path = File(directory, "helper-$hash")
-        check(!Files.isSymbolicLink(path.toPath()))
-        // A killed publisher can leave at most one unpublished file. No caller receives this name.
-        val staged = File(directory, LOCAL_ADB_PUBLICATION_STAGE)
-        if (Files.exists(staged.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-            check(Files.isRegularFile(staged.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
-            Files.delete(staged.toPath())
-        }
-        Files.createFile(staged.toPath())
-        try {
-            java.io.FileOutputStream(staged).use { output ->
-                output.write(bytes)
-                chmod(staged, 0x180)
-                output.fd.sync()
-            }
-            // A caller may still be reading a path returned by an earlier prepare.
-            Files.move(staged.toPath(), path.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } finally {
-            staged.delete()
-        }
-        JSONObject().put("path", path.absolutePath).put("sha256", hash).put("build_id", BuildConfig.HELPER_BUILD_ID)
     }
 }
 

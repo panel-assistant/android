@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.panelassistant.LocalAdbAsset
 import android.content.ContentResolver
 import android.content.Context
 import android.content.ContextWrapper
@@ -61,10 +62,15 @@ class VendorStartupReportingTest {
                     ).lineSequence().single { it.startsWith("[adb recovery cache]") }
 
                     assertEquals(
-                        "[adb recovery cache] state=absent retained_count=0 retained_bytes=0 staging_count=0 staging_bytes=0",
+                        "[adb recovery cache] state=absent retained_count=0 retained_bytes=0 staging_count=0 staging_bytes=0 " +
+                            "managed_count=0 managed_bytes=0 outstanding_leases=0",
                         inventory(),
                     )
-                    val recovery = File(fixture.directory, "adb-recovery").apply { mkdir() }
+                    val asset = LocalAdbAsset({ fixture.directory }, { "managed".toByteArray() }) { file, mode ->
+                        Files.setAttribute(file.toPath(), "unix:mode", mode)
+                    }
+                    repeat(2) { asset.prepareLeased() }
+                    val recovery = File(fixture.directory, "adb-recovery")
                     val retained = File(recovery, "helper-${"a".repeat(64)}").apply { writeText("four") }
                     File(recovery, "helper-${"b".repeat(64)}").writeText("five!")
                     File(recovery, ".helper-publish.tmp").writeText("abc")
@@ -73,7 +79,8 @@ class VendorStartupReportingTest {
                     File(recovery, "helper-${"c".repeat(64)}").mkdir()
                     Files.createSymbolicLink(File(recovery, "helper-${"d".repeat(64)}").toPath(), retained.toPath())
                     assertEquals(
-                        "[adb recovery cache] state=present retained_count=2 retained_bytes=9 staging_count=1 staging_bytes=3",
+                        "[adb recovery cache] state=present retained_count=2 retained_bytes=9 staging_count=1 staging_bytes=3 " +
+                            "managed_count=1 managed_bytes=7 outstanding_leases=2",
                         inventory(),
                     )
 

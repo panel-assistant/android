@@ -127,7 +127,7 @@ internal sealed interface PanelAssistantSessionEvent {
         val args: JSONObject? = null,
         /** Present when Panel Assistant relays this request from the sidebar; absent for its own. */
         val origin: PanelAssistantRelayOrigin? = null,
-        /** Typed entity-filter operations distinguish missing arguments from a malformed supplied value. */
+        /** Some operations distinguish missing arguments from a malformed supplied value. */
         val argsMalformed: Boolean = false,
     ) : PanelAssistantSessionEvent
 
@@ -671,7 +671,7 @@ internal object PanelAssistantTransportProtocol {
             deadlineMs = deadline(event),
             args = if (op == "webview.install") webViewInstallArgs(event) else event.optJSONObject("args"),
             origin = relayOrigin(event),
-            argsMalformed = (op == "entity_filter.apply" || op == "entity_filter.release") &&
+            argsMalformed = (op in setOf("entity_filter.apply", "entity_filter.release", "adb.prepare", "adb.release")) &&
                 event.has("args") && event.opt("args") !is JSONObject,
         )
     }

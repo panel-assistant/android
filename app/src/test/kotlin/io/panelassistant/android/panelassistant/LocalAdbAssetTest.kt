@@ -12,7 +12,9 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -30,6 +32,7 @@ class LocalAdbAssetTest {
             }
             repeat(2) {
                 val prepared = asset.prepare()
+                assertEquals(setOf("path", "sha256", "build_id"), prepared.keys().asSequence().toSet())
                 val path = java.io.File(prepared.getString("path"))
                 assertEquals(0x1c0, (Files.getAttribute(directory.toPath(), "unix:mode") as Int) and 0xfff)
                 assertEquals(0x180, (Files.getAttribute(path.toPath(), "unix:mode") as Int) and 0xfff)
@@ -112,6 +115,216 @@ class LocalAdbAssetTest {
         } finally {
             cache.deleteRecursively()
         }
+    }
+
+    @Test fun lastReleaseFromAnOlderBundleRetiresOnlyKnownInactiveArtifacts() = runTest {
+        val cache = Files.createTempDirectory("adb-asset-").toFile()
+        try {
+            val old = backgroundScope.recoveryRuntime(cache, "older payload", OLD_BUILD)
+            val oldOther = backgroundScope.recoveryRuntime(cache, "older payload", OLD_BUILD)
+            val (first, overlapping) = coroutineScope {
+                val a = async { old.prepareLeased() }
+                val b = async { oldOther.prepareLeased() }
+                a.await() to b.await()
+            }
+            assertEquals(first.path, overlapping.path)
+            assertTrue(first.lease.matches(Regex("[0-9a-f]{32}")))
+            assertTrue(overlapping.lease.matches(Regex("[0-9a-f]{32}")))
+            assertNotEquals(first.lease, overlapping.lease)
+            assertEquals("managed-${first.sha256}", first.path.name)
+
+            val legacy = File((old.prepareAsset().result as JSONObject).getString("path"))
+            val unknown = "untracked bytes".toByteArray()
+            val unknownDigest = MessageDigest.getInstance("SHA-256").digest(unknown).joinToString("") { "%02x".format(it) }
+            val unowned = first.path.parentFile!!.resolve("managed-$unknownDigest").apply { writeBytes(unknown) }
+            val upgraded = backgroundScope.recoveryRuntime(cache, "newer payload")
+            val current = upgraded.prepareLeased()
+            upgraded.release(current).assertReleased()
+            assertTrue(first.path.isFile)
+            assertEquals("older payload", first.path.readText())
+
+            val restarted = backgroundScope.recoveryRuntime(cache, "newer payload")
+            restarted.release(first).assertReleased()
+            restarted.release(first).assertReleased()
+            assertTrue(first.path.isFile)
+            assertEquals("older payload", first.path.readText())
+            restarted.release(overlapping).assertReleased()
+            restarted.release(overlapping).assertReleased()
+
+            assertFalse(first.path.exists())
+            assertTrue(current.path.isFile)
+            assertEquals("newer payload", current.path.readText())
+            assertTrue(legacy.isFile)
+            assertEquals("older payload", legacy.readText())
+            assertTrue(unowned.isFile)
+            assertArrayEquals(unknown, unowned.readBytes())
+        } finally {
+            cache.deleteRecursively()
+        }
+    }
+
+    @Test fun unverifiedHandoverAndUnknownReceiptsCannotRetireAnArtifact() = runTest {
+        val cache = Files.createTempDirectory("adb-asset-").toFile()
+        try {
+            val wire = MainRecoveryWireFixture()
+            val old = backgroundScope.recoveryRuntime(cache, "older payload", OLD_BUILD)
+            val prior = old.prepareLeased()
+            old.release(prior).assertReleased()
+            val upgraded = backgroundScope.recoveryRuntime(cache, "newer payload", wire = wire)
+            val current = upgraded.prepareLeased()
+
+            upgraded.release(current.copy(lease = "0".repeat(32))).assertReleased()
+            upgraded.release(current.copy(sha256 = prior.sha256)).assertReleased()
+            assertTrue(prior.path.exists())
+
+            wire.reply = { "READY 1 $OLD_BUILD 0 0 0\n".toByteArray() }
+            val refused = upgraded.release(current)
+            assertEquals("failed", refused.outcome)
+            assertEquals("failed", refused.code)
+            assertTrue(prior.path.exists())
+
+            wire.reply = null
+            upgraded.release(current).assertReleased()
+            assertFalse(prior.path.exists())
+            assertTrue(current.path.exists())
+        } finally {
+            cache.deleteRecursively()
+        }
+    }
+
+    @Test fun aRollbackPreservesItsBundleAndAnUncertainFileAtAnOwnedPath() = runTest {
+        val cache = Files.createTempDirectory("adb-asset-").toFile()
+        try {
+            val old = backgroundScope.recoveryRuntime(cache, "older payload", OLD_BUILD)
+            val prior = old.prepareLeased()
+            val upgraded = backgroundScope.recoveryRuntime(cache, "newer payload")
+            val current = upgraded.prepareLeased()
+            upgraded.release(current).assertReleased()
+            assertTrue(prior.path.exists())
+
+            current.path.writeText("uncertain file")
+            val rolledBack = backgroundScope.recoveryRuntime(cache, "older payload", OLD_BUILD)
+            rolledBack.release(prior).assertReleased()
+            assertEquals("older payload", prior.path.readText())
+            assertTrue(current.path.isFile)
+            assertEquals("uncertain file", current.path.readText())
+        } finally {
+            cache.deleteRecursively()
+        }
+    }
+
+    @Test fun failedManagedPublicationCanBeRetriedWithoutLeavingAReference() = runTest {
+        val cache = Files.createTempDirectory("adb-asset-").toFile()
+        try {
+            var failPublication = true
+            val asset = LocalAdbAsset({ cache }, { "older payload".toByteArray() }, buildId = OLD_BUILD) { file, mode ->
+                if (mode == 0x180 && failPublication) throw IOException("interrupted publication")
+                Files.setAttribute(file.toPath(), "unix:mode", mode)
+            }
+            val old = backgroundScope.recoveryRuntime(cache, "older payload", OLD_BUILD, asset = asset)
+            val failed = old.request("adb.prepare", JSONObject().put("leased", true), { true })
+            assertEquals("failed", failed.outcome)
+            assertEquals("failed", failed.code)
+            assertEquals(emptyList<String>(), cache.resolve("adb-recovery").list()!!.toList())
+
+            failPublication = false
+            val issued = old.prepareLeased()
+            val upgraded = backgroundScope.recoveryRuntime(cache, "newer payload")
+            upgraded.release(issued).assertReleased()
+            assertFalse(issued.path.exists())
+        } finally {
+            cache.deleteRecursively()
+        }
+    }
+
+    @Test fun corruptOwnershipRetainsAPotentialReaderWithoutBlockingIndependentRetirement() = runTest {
+        val cache = Files.createTempDirectory("adb-asset-").toFile()
+        try {
+            val ancestor = backgroundScope.recoveryRuntime(cache, "oldest payload", "b".repeat(64))
+            val retired = ancestor.prepareLeased()
+            ancestor.release(retired).assertReleased()
+
+            val old = backgroundScope.recoveryRuntime(cache, "older payload", OLD_BUILD)
+            val uncertain = old.prepareLeased()
+            val ownership = cache.walkTopDown().single { it.isFile && it.name == uncertain.path.name && it != uncertain.path }
+            // Simulate an ownership file that lost its last full receipt, retaining the recorded count.
+            ownership.writeText(ownership.readLines().dropLast(1).joinToString("\n", postfix = "\n"))
+
+            val upgraded = backgroundScope.recoveryRuntime(cache, "newer payload")
+            val current = upgraded.prepareLeased()
+            upgraded.release(current).assertReleased()
+            assertFalse(retired.path.exists())
+            assertTrue(uncertain.path.isFile)
+            assertEquals("failed", upgraded.release(uncertain).outcome)
+            assertTrue(uncertain.path.isFile)
+        } finally {
+            cache.deleteRecursively()
+        }
+    }
+
+    @Test fun malformedManagedArgumentsDoNotEnterLegacyPrepare() = runTest {
+        val cache = Files.createTempDirectory("adb-asset-").toFile()
+        val runtime = backgroundScope.recoveryRuntime(cache, "payload")
+        val management = PanelAssistantManagement.of(
+            read = { error("unexpected snapshot") }, write = { _, _ -> error("unexpected settings") }, localAdb = runtime,
+        )
+        val requests = PanelAssistantManagementRequests(backgroundScope, management,
+            PanelAssistantSession(5, "granted", listOf("management", "local_adb"), "1"), { 0L })
+        try {
+            for ((index, args) in listOf(JSONArray(), "true", JSONObject.NULL, JSONObject().put("leased", false),
+                JSONObject().put("leased", true).put("extra", true)).withIndex()) {
+                val body = JSONObject().put("kind", "manage").put("command_id", "prepare-$index")
+                    .put("session", "granted").put("op", "adb.prepare").put("deadline_ms", 10_000).put("args", args)
+                val event = PanelAssistantTransportProtocol.sessionEvent(
+                    JSONObject().put("type", "event").put("id", 1).put("event", body), 1L,
+                ) as PanelAssistantSessionEvent.Manage
+                requests.onRequest(event)
+                runCurrent()
+
+                val answer = JSONObject(requireNotNull(requests.next(1)))
+                assertEquals("refused", answer.getString("outcome"))
+                assertEquals("invalid_value", answer.getString("code"))
+            }
+            assertFalse(cache.resolve("adb-recovery").exists())
+        } finally {
+            requests.close()
+            cache.deleteRecursively()
+        }
+    }
+
+    private data class ManagedHelper(val path: File, val sha256: String, val lease: String)
+
+    private fun CoroutineScope.recoveryRuntime(
+        cache: File, payload: String, buildId: String = BuildConfig.HELPER_BUILD_ID,
+        wire: MainRecoveryWireFixture = MainRecoveryWireFixture(),
+        asset: LocalAdbAsset = LocalAdbAsset({ cache }, { payload.toByteArray() }, buildId = buildId) { file, mode ->
+            Files.setAttribute(file.toPath(), "unix:mode", mode)
+        },
+    ): LocalAdbRuntime {
+        if (buildId != BuildConfig.HELPER_BUILD_ID) {
+            wire.reply = { "READY 1 $buildId 0 0 0\n".toByteArray() }
+        }
+        return LocalAdbRuntime(this, RootLocalAdbEndpoint(wire.client), { false }, asset::prepare, { false },
+            migrationDue = { false }, recoveryAsset = asset).apply { session("granted", true) }
+    }
+
+    private suspend fun LocalAdbRuntime.prepareLeased(): ManagedHelper {
+        val answer = request("adb.prepare", JSONObject().put("leased", true), { true })
+        assertEquals("applied", answer.outcome)
+        val result = answer.result as JSONObject
+        return ManagedHelper(File(result.getString("path")), result.getString("sha256"), result.getString("lease"))
+    }
+
+    private suspend fun LocalAdbRuntime.release(receipt: ManagedHelper): PanelAssistantManageReply =
+        request("adb.release", JSONObject().put("sha256", receipt.sha256).put("lease", receipt.lease), { true })
+
+    private fun PanelAssistantManageReply.assertReleased() {
+        assertEquals("applied", outcome)
+        assertTrue((result as JSONObject).getBoolean("released"))
+    }
+
+    private companion object {
+        val OLD_BUILD = "a".repeat(64)
     }
 
     private fun CoroutineScope.runtime(asset: LocalAdbAsset) = LocalAdbRuntime(
