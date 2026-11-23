@@ -56,18 +56,21 @@ internal class ServiceTeardownBoundary {
     private var completed = true
 
     // Sticky "am I stopping?" signal, read from many threads on hot paths as a fast self-check. It is
-    // deliberately a lock-free volatile independent of the synchronized decision above (as it was when it
-    // lived on the service): the reads must not take this monitor, and the flag becomes true at exactly
-    // the writer's program point, never as a side effect of a boundary decision.
+    // deliberately a lock-free volatile for ordinary readers; guarded work can serialize with the
+    // writes that begin teardown or accept a process-boundary request.
     @Volatile private var stopping = false
 
     /** True once teardown or an explicit process boundary has begun. Set once, never cleared. */
     val isStopping: Boolean get() = stopping
 
     /** Latch the sticky stop signal. Idempotent; safe to call from any thread. */
+    @Synchronized
     fun markStopping() {
         stopping = true
     }
+
+    @Synchronized
+    fun <T> whileRunning(orElse: T, action: () -> T): T = if (stopping) orElse else action()
 
     @Synchronized
     fun requestExplicitBoundary(): Boolean {

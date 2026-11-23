@@ -227,6 +227,8 @@ class InstallPresentation(
         )
 
         private val OPTIONAL_PARAMS_BY_CODE: Map<String, Set<String>> = mapOf(
+            "install-durable-rejection" to setOf("install_reason"),
+            "install-retryable-failure" to setOf("install_reason"),
             "status-storage-warning" to STORAGE_PARAMS,
             "status-storage-critical" to STORAGE_PARAMS,
             "status-storage-database-failure" to STORAGE_PARAMS,
@@ -245,6 +247,10 @@ class InstallPresentation(
             "guard-db",
         )
         private val COMPONENTS = setOf("paneld", "companion", "webview", "apk")
+        private val INSTALL_REASONS = setOf(
+            "no_space", "staging_failed", "upload_failed", "signature_mismatch",
+            "version_downgrade", "invalid_apk", "pm_failed", "unknown_reply", "daemon_busy",
+        )
         private val CHANNELS = setOf("stable", "prerelease")
         private val FAILURES = setOf("storage-full", "io", "corruption", "busy")
         internal val OPERATIONS = setOf(
@@ -291,6 +297,7 @@ class InstallPresentation(
         private fun validParameter(name: String, value: String): Boolean = when (name) {
             "owner" -> value in OWNERS
             "component" -> value in COMPONENTS
+            "install_reason" -> value in INSTALL_REASONS
             "channel" -> value in CHANNELS
             "count", "from_schema", "to_schema", "attempts" -> COUNT.matches(value)
             "package" -> value.length <= 255 && PACKAGE.matches(value)

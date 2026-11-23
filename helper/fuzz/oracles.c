@@ -67,6 +67,7 @@ static int line_reply(void) {
     static const char *const streams[] = {
         "SCREENCAP", "LOGCAT", "LOGCATDUMP", "PERFDUMP", "COMPANIONBACKUP",
         "COMPANIONRESTORE", "INSTALLSTREAM", "INSTALLSTREAMUPGRADE", "GUARDSTREAM",
+        "INSTALLSTREAM2", "INSTALLSTREAMUPGRADE2",
         "ARM", "BEAT", "RECOVER", "STATUS", "SHELL",
         // Typed Panel Assistant commands frame a key=value body behind "OK <bytes>".
         "PA_IDENTITY", "PA_REPAIR", "PA_HOME", "PA_ADMIN", "PA_VENDOR", "PA_RESTORE", "PA_OBSERVE",
@@ -138,6 +139,10 @@ int __wrap_sysexec_run_argv_deadline(const char *p, const char *const a[], int q
 int __real_sysexec_capture_argv(const char *, const char *const [], char *, size_t);
 int __wrap_sysexec_capture_argv(const char *p, const char *const a[], char *o, size_t n) {
     check_argv(p, a); return __real_sysexec_capture_argv(p, a, o, n);
+}
+int __real_sysexec_capture_argv_result(const char *, const char *const [], char *, size_t, size_t *, unsigned);
+int __wrap_sysexec_capture_argv_result(const char *p, const char *const a[], char *o, size_t n, size_t *s, unsigned t) {
+    check_argv(p, a); return __real_sysexec_capture_argv_result(p, a, o, n, s, t);
 }
 int __real_sysexec_capture_argv_timeout(const char *, const char *const [], char *, size_t, unsigned, int *);
 int __wrap_sysexec_capture_argv_timeout(const char *p, const char *const a[], char *o, size_t n, unsigned t, int *x) {

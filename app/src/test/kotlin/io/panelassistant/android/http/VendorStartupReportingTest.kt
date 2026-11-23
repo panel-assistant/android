@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.panelassistant.LocalAdbAsset
 import android.content.ContentResolver
 import android.content.Context
 import android.content.ContextWrapper
@@ -32,6 +33,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
@@ -48,6 +50,58 @@ import sun.misc.Unsafe
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class VendorStartupReportingTest {
+    @Test fun diagnosticsInventoryReportsOnlyRegularCacheFilesAndFailsSoft() {
+        PaneldServerHttpFixture().use { fixture ->
+            var cacheDirectory = { fixture.directory }
+            VendorReportStore(fixture, cacheDirectory = { cacheDirectory() }).use { vendorStore ->
+                withBuildFields(LIVE_FINGERPRINT, LIVE_DISPLAY) {
+                    fun inventory(): String = DiagReader.dump(
+                        vendorStore.context, fakeProfile(),
+                        privilege = PrivilegedRouteObservation(false, false),
+                        capabilityRows = emptyList(), english = catalogue.strings(AppLocale.ENGLISH),
+                    ).lineSequence().single { it.startsWith("[adb recovery cache]") }
+
+                    assertEquals(
+                        "[adb recovery cache] state=absent retained_count=0 retained_bytes=0 staging_count=0 staging_bytes=0 " +
+                            "managed_count=0 managed_bytes=0 outstanding_leases=0",
+                        inventory(),
+                    )
+                    val asset = LocalAdbAsset({ fixture.directory }, { "managed".toByteArray() }) { file, mode ->
+                        Files.setAttribute(file.toPath(), "unix:mode", mode)
+                    }
+                    repeat(2) { asset.prepareLeased() }
+                    val recovery = File(fixture.directory, "adb-recovery")
+                    val retained = File(recovery, "helper-${"a".repeat(64)}").apply { writeText("four") }
+                    File(recovery, "helper-${"b".repeat(64)}").writeText("five!")
+                    File(recovery, ".helper-publish.tmp").writeText("abc")
+                    File(recovery, "helper-partial").writeText("unrelated")
+                    File(recovery, ".helper-unrelated.tmp").writeText("unrelated")
+                    File(recovery, "helper-${"c".repeat(64)}").mkdir()
+                    Files.createSymbolicLink(File(recovery, "helper-${"d".repeat(64)}").toPath(), retained.toPath())
+                    assertEquals(
+                        "[adb recovery cache] state=present retained_count=2 retained_bytes=9 staging_count=1 staging_bytes=3 " +
+                            "managed_count=1 managed_bytes=7 outstanding_leases=2",
+                        inventory(),
+                    )
+
+                    val moved = File(fixture.directory, "replacement")
+                    Files.move(recovery.toPath(), moved.toPath())
+                    Files.createSymbolicLink(recovery.toPath(), moved.toPath())
+                    try {
+                        assertEquals("[adb recovery cache] state=unknown", inventory())
+                    } finally {
+                        Files.delete(recovery.toPath())
+                    }
+
+                    cacheDirectory = { throw SecurityException() }
+                    assertEquals("[adb recovery cache] state=inaccessible", inventory())
+                    cacheDirectory = { error("Unavailable") }
+                    assertEquals("[adb recovery cache] state=unknown", inventory())
+                }
+            }
+        }
+    }
+
     @Test fun newUnlistedOwnerStaysPrivateBeforeObservationThroughFailedReadsAndRecovery() {
         val profile = object : DeviceProfile by fakeProfile(id = LIVE_OWNER) {
             override val vendorHomePackages = setOf("com.vendor.current.home")
@@ -322,13 +376,17 @@ internal fun PaneldServerHttpFixture.configureVendorStatus(profile: DeviceProfil
 }
 
 /** Backs the real AppState namespace preferences with pre-existing test data instead of Android SQLite. */
-internal class VendorReportStore(fixture: PaneldServerHttpFixture, record: String? = null) : AutoCloseable {
+internal class VendorReportStore(
+    fixture: PaneldServerHttpFixture,
+    record: String? = null,
+    cacheDirectory: () -> File = { fixture.directory },
+) : AutoCloseable {
     val context = object : ContextWrapper(fixture.context) {
         override fun getApplicationContext(): Context = this
         override fun getPackageName(): String = fixture.directory.name
         override fun getDatabasePath(name: String): File = File(fixture.directory, name)
         override fun getFilesDir(): File = fixture.directory
-        override fun getCacheDir(): File = fixture.directory
+        override fun getCacheDir(): File = cacheDirectory()
         override fun getNoBackupFilesDir(): File = fixture.directory
         override fun getContentResolver(): ContentResolver = object : ContentResolver(null) {}
         override fun getPackageManager(): PackageManager = error("Android package roster unavailable")

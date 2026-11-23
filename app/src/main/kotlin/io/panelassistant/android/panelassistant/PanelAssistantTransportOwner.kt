@@ -3,6 +3,7 @@ package io.panelassistant.android.panelassistant
 import android.util.Log
 import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.haOriginChanges
+import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.panelassistant.android.sensors.HaAuthenticationException
 import io.panelassistant.android.util.HaTransportFault
@@ -213,6 +214,7 @@ internal class PanelAssistantTransportOwner(
     private val commands: PanelAssistantCommandSink? = null,
     /** Null offers no `management`, so Panel Assistant reads and writes this panel over HTTP. */
     private val management: PanelAssistantManagement? = null,
+    private val withReclaimBinding: (PanelAssistantTransportDemand, () -> String?) -> String? = { _, action -> action() },
     private val approvalTtlMs: Long = io.panelassistant.android.security.ApprovalBroker.DEFAULT_TTL_MS,
     /** Evidence that a Panel Assistant answers this panel: an accepted hello, or an enrollment refusal only it sends. */
     private val onConnected: () -> Unit = {},
@@ -256,6 +258,9 @@ internal class PanelAssistantTransportOwner(
     }
     private val lock = Any()
     private val generation = AtomicLong()
+    // Reclaim takes this only around final admission and unlink. Retirement never takes it around
+    // cancellation, lifecycle callbacks, configuration access or network I/O.
+    private val reclaimLock = Any()
     private val nudges = Channel<Unit>(Channel.CONFLATED)
     private data class RestartRequest(
         val scope: String,
@@ -299,6 +304,7 @@ internal class PanelAssistantTransportOwner(
         synchronized(lock) {
             if (stopped) return
             if (next == demand && (next == null || job?.isActive == true)) return
+            run = synchronized(reclaimLock) { generation.incrementAndGet() }
             filterRecovery?.pause()
             filterLoads?.close()
             filterReporter?.close()
@@ -313,7 +319,6 @@ internal class PanelAssistantTransportOwner(
                 !haOriginChanges(previous.credential.url, next.credential.url)
             logs?.authority(next?.credential)
             demand = next
-            run = generation.incrementAndGet()
             if (!sameHomeAssistant) onLifecycleRetired()
             // Replacement cancels this session immediately, even while its socket teardown keeps the
             // next generation behind the run mutex. No retired hello may authorize an update meanwhile.
@@ -372,8 +377,8 @@ internal class PanelAssistantTransportOwner(
         synchronized(lock) {
             if (stopped) return
             stopped = true
+            synchronized(reclaimLock) { generation.incrementAndGet() }
             filterRecovery?.pause()
-            generation.incrementAndGet()
             onLifecycleRetired()
             job?.cancel()
             job = null
@@ -545,7 +550,7 @@ internal class PanelAssistantTransportOwner(
                                     )
                                     // Start the handshake only once initial sampling can no longer block its carrier.
                                     if (streaming != null && streamGrant != null) streaming.open(outcome.session.token, streamGrant)
-                                    holdSession(run, opened, outcome.session, reporting, filtering, loading, commanding, speaking, streaming, demand.credential, session.baseUrl, helloId)
+                                    holdSession(run, opened, outcome.session, reporting, filtering, loading, commanding, speaking, streaming, demand, session, helloId)
                                 } finally {
                                     filterLoads?.close()
                                     filterReporter?.close()
@@ -771,8 +776,8 @@ internal class PanelAssistantTransportOwner(
         commanding: PanelAssistantCommandProcessor?,
         speaking: PanelAssistantVoice?,
         streaming: PanelAssistantVoiceStream?,
-        credential: io.panelassistant.android.HaAuthOwner,
-        baseUrl: String,
+        demand: PanelAssistantTransportDemand,
+        authenticated: HaApiSession,
         helloId: Long,
     ): String = coroutineScope {
         // Local filter-port receive bound only: suspend the reader rather than drop ACKs.
@@ -786,13 +791,21 @@ internal class PanelAssistantTransportOwner(
             PanelAssistantManagementRequests(
                 scope, it, session, monotonicMillis, sharedSettings = sharedSettings, logs = logs,
                 onEntityFilterApplied = onFilterApplied,
+                reclaimSession = authenticated,
+                reclaimOwner = BackupReclaimAdmission { action ->
+                    withReclaimBinding(demand) {
+                        synchronized(reclaimLock) {
+                            if (generation.get() == run) action() else "session_closed"
+                        }
+                    }
+                },
             )
         }
         val notifying = notifications?.takeIf {
             PanelAssistantTransportProtocol.CAPABILITY_NOTIFICATIONS in session.capabilities
         }?.let { sink ->
             PanelAssistantNotifications(
-                this, sink, session, credential, baseUrl, notificationAudio,
+                this, sink, session, demand.credential, authenticated.baseUrl, notificationAudio,
                 sessionCurrent = { generation.get() == run },
                 retireAudio = retireNotificationAudio,
                 monotonicMillis = monotonicMillis,

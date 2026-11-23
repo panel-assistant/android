@@ -13,6 +13,7 @@ import io.panelassistant.android.storage.StorageUsagePaths
 import io.panelassistant.android.storage.measurePanelStorage
 import io.panelassistant.android.setDashboardEntityLearningEnabled
 import io.panelassistant.android.setHaConnection
+import io.panelassistant.android.util.InstalledApkReadback
 import io.panelassistant.android.util.WebViewObservation
 import io.panelassistant.android.util.guardDbAppStaging
 import io.ktor.server.application.Application
@@ -133,7 +134,7 @@ internal class PaneldServerHttpFixture(
                 override fun writeReceipt(receipt: org.json.JSONObject) = error("Unexpected WebView mutation")
                 override fun deleteReceipt() = error("Unexpected WebView mutation")
                 override fun download(spec: io.panelassistant.android.device.WebViewSpec, destination: File): String? = error("Unexpected WebView download")
-                override fun installedMatches(spec: io.panelassistant.android.device.WebViewSpec): Boolean = false
+                override fun installedReadback(spec: io.panelassistant.android.device.WebViewSpec) = InstalledApkReadback.DIFFERENT
                 override suspend fun install(file: File, beforeSubmit: () -> io.panelassistant.android.util.InstallOutcome.Failure?): io.panelassistant.android.util.InstallOutcome = error("Unexpected WebView installation")
             })
         })

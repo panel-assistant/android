@@ -4,8 +4,9 @@ import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.ByteLimitExceeded
 import io.panelassistant.android.util.DownloadAbort
-import io.panelassistant.android.util.InstallProgress
+import io.panelassistant.android.util.InstallOperationResult
 import io.panelassistant.android.util.InstallPresentation
+import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.Json
 import io.panelassistant.android.util.MonotonicDeadline
 import io.panelassistant.android.util.ReleaseCatalog
@@ -85,6 +86,7 @@ internal data class ControlPlaneRouteDependencies(
     val wakeWords: () -> io.panelassistant.android.assist.wakeword.WakeWordCatalog? = { null },
     /** Rearms the listener and tells Home Assistant after a model is installed. */
     val wakeWordsChanged: () -> Unit = {},
+    val supersededBackups: () -> io.panelassistant.android.dashboard.SupersededDatabaseBackups? = { null },
 )
 
 internal data class ApkUploadRouteDependencies(
@@ -166,10 +168,13 @@ internal data class UploadedApkIdentity(
 internal suspend fun installUploadedApk(
     entry: PendingUploadStore.Entry,
     install: suspend (File) -> InstallOutcome,
-): String = try {
+): InstallOperationResult = try {
     when (val outcome = install(entry.file)) {
-        InstallOutcome.Succeeded -> "OK"
-        is InstallOutcome.Failure -> outcome.message
+        InstallOutcome.Succeeded -> InstallOperationResult("OK")
+        is InstallOutcome.Failure -> InstallOperationResult(
+            outcome.message,
+            outcome.presentation?.takeIf { "install_reason" in it.params },
+        )
     }
 } finally {
     entry.file.delete()

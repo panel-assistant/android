@@ -86,19 +86,22 @@ class AndroidWebViewUpdateIoTest {
             else info.signatures = arrayOf(Signature(byteArrayOf(9)))
             fixture.pm.installed = info
             val spec = spec(source, code)
-            assertTrue("SDK $sdk must read the installed package", fixture.io.installedMatches(spec))
+            assertEquals("SDK $sdk must read the installed package", InstalledApkReadback.EXACT, fixture.io.installedReadback(spec))
             assertEquals(listOf(if (sdk >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES), fixture.pm.installedFlags)
-            assertFalse(fixture.io.installedMatches(spec.copy(version = "wrong")))
-            assertFalse(fixture.io.installedMatches(spec.copy(versionCode = code + 1)))
-            assertFalse(fixture.io.installedMatches(spec.copy(certSha256 = "f".repeat(64))))
-            assertFalse(fixture.io.installedMatches(spec.copy(size = spec.size + 1)))
+            assertEquals(InstalledApkReadback.DIFFERENT, fixture.io.installedReadback(spec.copy(version = "wrong")))
+            assertEquals(InstalledApkReadback.DIFFERENT, fixture.io.installedReadback(spec.copy(versionCode = code + 1)))
+            assertEquals(InstalledApkReadback.DIFFERENT, fixture.io.installedReadback(spec.copy(certSha256 = "f".repeat(64))))
+            assertEquals(InstalledApkReadback.DIFFERENT, fixture.io.installedReadback(spec.copy(size = spec.size + 1)))
             source.writeBytes(byteArrayOf(8, 6, 4, 2))
             assertEquals(spec.size, source.length())
-            assertFalse("Equal size cannot replace installed SHA-256 readback", fixture.io.installedMatches(spec))
+            assertEquals("Equal size cannot replace installed SHA-256 readback", InstalledApkReadback.DIFFERENT, fixture.io.installedReadback(spec))
+            assertTrue(source.delete())
+            assertEquals(InstalledApkReadback.UNAVAILABLE, fixture.io.installedReadback(spec))
+            assertEquals(InstalledApkReadback.DIFFERENT, fixture.io.installedReadback(spec.copy(versionCode = code + 1)))
             fixture.pm.installed = null
-            assertFalse(fixture.io.installedMatches(spec))
+            assertEquals(InstalledApkReadback.UNAVAILABLE, fixture.io.installedReadback(spec))
             fixture.pm.installed = info.apply { applicationInfo = null }
-            assertFalse(fixture.io.installedMatches(spec))
+            assertEquals(InstalledApkReadback.UNAVAILABLE, fixture.io.installedReadback(spec))
         }
     }
 

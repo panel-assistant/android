@@ -142,10 +142,17 @@ internal object DatabaseCompatibility {
             )
         }
 
-        val newest = newestEligibleRecovery(observation.recoveries, boundary)
-            ?: return DatabaseCompatibilityDecision.Refuse(
-                DatabaseCompatibilityRefusal.PRIMARY_ABOVE_MAXIMUM_WITHOUT_PREMIGRATE,
-            )
+        return decideRecovery(boundary, newestEligibleRecovery(observation.recoveries, boundary))
+    }
+
+    /** The selected rollback snapshot must independently qualify as recoverable. */
+    fun decideRecovery(
+        boundary: DatabaseCompatibilityBoundary,
+        newest: RecoveryDatabaseObservation?,
+    ): DatabaseCompatibilityDecision {
+        if (newest == null) return DatabaseCompatibilityDecision.Refuse(
+            DatabaseCompatibilityRefusal.PRIMARY_ABOVE_MAXIMUM_WITHOUT_PREMIGRATE,
+        )
         val refusal = when {
             // DB_COMPAT_MUTATION_ANCHOR: RECOVERY_INCOMPLETE
             newest.incompleteClaim -> DatabaseCompatibilityRefusal.NEWEST_PREMIGRATE_INCOMPLETE
@@ -337,7 +344,7 @@ private fun inspectRecoveryDirectForTests(
     return IsolatedRecoveryInspection(inspected, digestBefore, bytesBefore)
 }
 
-private fun recoveryCompanionsAbsent(source: File): Boolean =
+internal fun recoveryCompanionsAbsent(source: File): Boolean =
     listOf("-wal", "-shm", "-journal", ".tmp").all { suffix ->
         Files.notExists(File(source.path + suffix).toPath(), LinkOption.NOFOLLOW_LINKS)
     }
@@ -392,7 +399,7 @@ private data class RecoveryInventory(
     val complete: Boolean,
 )
 
-private fun newestEligibleRecovery(
+internal fun newestEligibleRecovery(
     recoveries: List<RecoveryDatabaseObservation>,
     boundary: DatabaseCompatibilityBoundary,
 ): RecoveryDatabaseObservation? = recoveries.asSequence()
