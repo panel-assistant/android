@@ -3,19 +3,25 @@ package io.panelassistant.android.http
 import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardEntityBackupState
 import io.panelassistant.android.HA_SIGN_IN_KEYS
-import io.panelassistant.android.haAuthSnapshot
-import io.panelassistant.android.managedHaRefreshFingerprint
-import io.panelassistant.android.restoredSignIn
-import io.panelassistant.android.restoredSignInHasCredential
-import io.panelassistant.android.stableOwner
+import io.panelassistant.android.HaConnectionRoute
 import io.panelassistant.android.HaConnectionRoutes
-import io.panelassistant.android.persistence.ConfigVault
-import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.backup.CompanionRestore
+import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.config.Migrations
 import io.panelassistant.android.dashboard.EntityFilterProtocol
-import io.panelassistant.android.util.Json
+import io.panelassistant.android.haAuthSnapshot
+import io.panelassistant.android.haSignInAfterOriginChange
+import io.panelassistant.android.managedHaRefreshFingerprint
+import io.panelassistant.android.persistence.ConfigVault
+import io.panelassistant.android.restoredSignIn
+import io.panelassistant.android.restoredSignInHasCredential
+import io.panelassistant.android.sensors.HaAuthenticationException
+import io.panelassistant.android.sensors.haRestGet
+import io.panelassistant.android.stableOwner
+import io.panelassistant.android.util.HaLink
 import io.panelassistant.android.util.InstallPresentation
+import io.panelassistant.android.util.Json
+import kotlinx.coroutines.CancellationException
 
 internal const val MAX_RESTORE_BYTES = 64L * 1024L * 1024L
 internal const val MAX_COMPANION_BACKUP_BYTES = CompanionRestore.MAX_AGGREGATE_BYTES
@@ -201,16 +207,117 @@ internal fun RestoreConfigPlan.admitSignIn(config: Config, nowEpochSec: Long): R
     if (managedHash.isNotEmpty() && archivedRefresh.isNotEmpty() &&
         managedHash == HaConnectionRoutes.refreshFingerprint(archivedRefresh)
     ) return withoutArchivedManagedSignIn()
-    val admitted = restoredSignIn(values, current, nowEpochSec)
+    val archivedUrl = values["ha_url"]
+    val ordinary = if (archivedUrl != null && HaConnectionRoutes.isKnownOrigin(config, owner, archivedUrl)) {
+        // A known alias names this Core. Keep the current canonical route, but keep the client
+        // derived from the archive URL if it was implicit on the panel that made the backup.
+        val canonical = values + ("ha_url" to current.url)
+        if (archivedRefresh.isNotBlank() && values["ha_client_id"].isNullOrBlank() &&
+            archivedUrl.trimEnd('/') != owner.url
+        ) canonical + ("ha_client_id" to "${archivedUrl.trimEnd('/')}/") else canonical
+    } else values
+    val admitted = restoredSignIn(ordinary, current, nowEpochSec)
     val hasArchivedCredential = !values["ha_token"].isNullOrBlank() || archivedRefresh.isNotBlank()
     val warning = when {
-        admitted != values && hasArchivedCredential ->
+        admitted != ordinary && hasArchivedCredential ->
             "The backup's Home Assistant access token had expired. The panel's existing sign-in was kept."
         hasArchivedCredential && !restoredSignInHasCredential(values, nowEpochSec) ->
             "The backup's Home Assistant access token had expired. Sign in to Home Assistant again."
         else -> return copy(values = admitted)
     }
     return copy(values = admitted, warnings = warnings + warning)
+}
+
+/**
+ * At execution, a competing ordinary sign-in must work before it replaces the panel's sign-in.
+ * The new owner starts on the configured route. Prove the Core instance there when one has been
+ * learned. On plain HTTP, check the installed sign-in only.
+ */
+internal suspend fun RestoreConfigPlan.verifyRestoredSignIn(
+    config: Config,
+    route: HaConnectionRoute,
+    nowEpochSec: () -> Long,
+): RestoreConfigPlan {
+    val refresh = values["ha_refresh_token"].orEmpty()
+    val access = values["ha_token"].orEmpty()
+    if (refresh.isBlank() && access.isBlank()) return this
+    val current = route.owner
+    if (current.refreshToken.isBlank() && current.staticAccessToken.isBlank()) return this
+    if (haSignInAfterOriginChange(current.url, values) != null) return this
+    val kept = copy(values = values - HA_SIGN_IN_KEYS - "ha_url")
+    val clientId = values["ha_client_id"].orEmpty()
+    if (refresh.isNotBlank() && refresh == current.refreshToken && clientId == current.clientId ||
+        refresh.isBlank() && access == current.staticAccessToken
+    ) return kept
+
+    val unverified = "The backup's Home Assistant sign-in could not be verified. The panel's existing sign-in was kept."
+    val unknown = kept.copy(warnings = warnings + unverified)
+    val origin = HaConnectionRoutes.verifiedCanonicalOrigin(config, route) ?: return unknown
+    if (HaConnectionRoutes.httpsOrigin(origin) == null) {
+        // Preserve ordinary HTTP recovery after positive refusal of the live sign-in, while
+        // leaving disclosure of the archived grant to normal authentication after the commit.
+        return if (origin == HaConnectionRoutes.normalize(route.url) &&
+            liveSignInRefused(config, route, origin, nowEpochSec())
+        ) this else unknown
+    }
+    if (refresh.isBlank()) {
+        val verdict = probeAccessToken(origin, access)
+        if (!HaConnectionRoutes.isCurrent(config, route)) return unknown
+        return when (verdict) {
+            AccessTokenVerdict.ACCEPTED -> this
+            AccessTokenVerdict.REFUSED -> kept.copy(
+                warnings = warnings + "Home Assistant refused the backup's access token. The panel's existing sign-in was kept.",
+            )
+            AccessTokenVerdict.UNKNOWN -> unknown
+        }
+    }
+    val result = HaLink.refreshAccessToken(origin, refresh, clientId.ifBlank { "${current.url}/" })
+    if (!HaConnectionRoutes.isCurrent(config, route)) return unknown
+    return when (result) {
+        is HaLink.Refresh.Success -> copy(values = values + mapOf(
+            "ha_token" to result.tokens.accessToken,
+            "ha_token_expiry" to (nowEpochSec() + result.tokens.expiresInSec).toString(),
+            "ha_client_id" to clientId,
+        ))
+        HaLink.Refresh.Rejected -> kept.copy(
+            warnings = warnings + "Home Assistant refused the backup's refresh token. The panel's existing sign-in was kept.",
+        )
+        is HaLink.Refresh.Transient -> unknown
+    }
+}
+
+private suspend fun liveSignInRefused(
+    config: Config,
+    route: HaConnectionRoute,
+    origin: String,
+    nowEpochSec: Long,
+): Boolean {
+    val live = config.synchronizedTransaction {
+        config.haAuthSnapshot().takeIf { HaConnectionRoutes.isCurrent(config, route) }
+    } ?: return false
+    if (live.accessToken.isNotBlank() && (live.refreshToken.isBlank() || live.tokenExpiry > nowEpochSec)) {
+        // A working refresh grant can still recover a refused cached access token.
+        if (probeAccessToken(origin, live.accessToken) != AccessTokenVerdict.REFUSED) return false
+    }
+    if (!HaConnectionRoutes.isCurrent(config, route)) return false
+    if (live.refreshToken.isBlank()) return live.accessToken.isNotBlank()
+    // A probe must not update the live access cache or invalidate the restore's revision snapshot.
+    val refusal = HaLink.refreshAccessToken(origin, live.refreshToken, live.clientId.ifBlank { "${route.owner.url}/" })
+    return refusal == HaLink.Refresh.Rejected && HaConnectionRoutes.isCurrent(config, route)
+}
+
+private enum class AccessTokenVerdict { ACCEPTED, REFUSED, UNKNOWN }
+
+private suspend fun probeAccessToken(origin: String, access: String): AccessTokenVerdict = try {
+    val body = haRestGet(origin, access, "/api/", 4_096, 5_000, 5_000)
+    if (body != null && org.json.JSONObject(body).opt("message") == "API running.") AccessTokenVerdict.ACCEPTED
+    else AccessTokenVerdict.UNKNOWN
+} catch (_: HaAuthenticationException) {
+    AccessTokenVerdict.REFUSED
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    AccessTokenVerdict.UNKNOWN
 }
 
 internal fun entityBackupArchiveJson(

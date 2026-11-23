@@ -141,17 +141,24 @@ object HaLink {
             post(
                 "${base.trimEnd('/')}/auth/token", null,
                 "grant_type=refresh_token&refresh_token=${enc(refreshToken)}&client_id=${enc(cid)}", FORM,
+                MAX_TOKEN_RESPONSE_BYTES,
                 tls = tls,
             ),
         )
-        val access = json.optString("access_token").takeIf { it.isNotBlank() }
-        // A 200 without a token is a server oddity, not a revocation — treat as transient.
-        if (access == null) {
+        val access = json.opt("access_token") as? String
+        val expires = if (json.has("expires_in")) json.opt("expires_in") as? Number else 1800L
+        val seconds = expires?.toDouble()
+        val type = json.opt("token_type")
+        if (access.isNullOrBlank() || access.length > MAX_OAUTH_TOKEN_CHARS ||
+            seconds == null || !seconds.isFinite() || seconds % 1.0 != 0.0 ||
+            seconds.toLong() !in 1..MAX_OAUTH_EXPIRES_IN_SEC ||
+            (type != null && (type !is String || !type.equals("Bearer", ignoreCase = true)))
+        ) {
             Refresh.Transient(
-                "token refresh returned no access token",
-                HaTransportEvidence(HaTransportFault.PROTOCOL, "MissingAccessToken"),
+                "token refresh returned an invalid token response",
+                HaTransportEvidence(HaTransportFault.PROTOCOL, "InvalidRefreshResponse"),
             )
-        } else Refresh.Success(TokenSet(access, json.optLong("expires_in", 1800L)))
+        } else Refresh.Success(TokenSet(access, seconds.toLong()))
     } catch (e: HttpError) {
         Log.i(TAG, "refresh failed: HTTP ${e.code}")
         // Home Assistant uses 400 for invalid refresh requests, including a wrong required client id,

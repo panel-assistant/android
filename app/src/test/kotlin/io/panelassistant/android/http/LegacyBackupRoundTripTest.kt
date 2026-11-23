@@ -128,10 +128,11 @@ class LegacyBackupRoundTripTest {
         signInRoundTrip(managedSource = true, keepLiveSignIn = true, rollback = true)
 
     @Test fun failedOrdinaryBackupRestoresPriorSignIn() =
-        signInRoundTrip(managedSource = false, keepLiveSignIn = false, rollback = true)
+        signInRoundTrip(managedSource = false, keepLiveSignIn = false, rollback = true, targetOrigin = "https://previous-ha.test")
 
     @Test fun failedOrdinaryBackupDoesNotUndoANewerManagedSignIn() =
-        signInRoundTrip(managedSource = false, keepLiveSignIn = false, rollback = true, cutoverDuringRestore = true)
+        signInRoundTrip(managedSource = false, keepLiveSignIn = false, rollback = true, targetOrigin = "https://previous-ha.test",
+            cutoverDuringRestore = true)
 
     private val companionPackage = "io.homeassistant.companion.android.minimal"
     private val companionPath = "databases/HomeAssistantDB"

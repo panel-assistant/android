@@ -237,16 +237,14 @@ internal fun withoutUnpairedSignInProvenance(incoming: Map<String, String>): Map
 internal val HA_SIGN_IN_KEYS = setOf("ha_token", "ha_refresh_token", "ha_token_expiry", "ha_client_id")
 
 /**
- * [restored] with the backup's sign-in kept only when it can still sign the panel in (maintainer, 2026-11-18: "if
- * the token is expired on restore then the one that was valid just before the restore should be used", and "a
- * restore should provide a running panel where nothing else has changed"). The group moves whole, never mixed:
+ * Plans sign-in admission from stored fields for preview and restore. The group moves whole, never mixed:
  * - The backup moves the panel to another Home Assistant: the panel's own sign-in belongs to the old address and
  *   the address rule ([haSignInAfterOriginChange]) clears it, so the backup's group is the only one that can sign
  *   in there and is applied whatever its expiry.
  * - The panel holds no sign-in: the backup's group is its only chance and is applied.
- * - Otherwise the backup's group is applied when it holds a refresh grant or an access token that
- *   has not expired. The access token's expiry says nothing about the separate refresh grant.
- * The choice is made from stored fields without exchanging or sending either credential.
+ * - Otherwise the backup's group is eligible when it holds a refresh grant or an access token that
+ *   has not expired. Restore execution checks whether the competing sign-in can actually be used.
+ *   The stored expiry says nothing about the separate refresh grant or current revocation.
  */
 internal fun restoredSignIn(restored: Map<String, String>, current: HaAuthSnapshot, nowEpochSec: Long): Map<String, String> {
     if (HA_SIGN_IN_KEYS.none(restored::containsKey)) return restored

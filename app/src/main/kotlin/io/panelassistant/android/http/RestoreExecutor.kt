@@ -1,30 +1,31 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.haAuthSnapshot
-import io.panelassistant.android.stableOwner
-import io.panelassistant.android.HaAuthOwner
 import android.content.Context
 import android.util.Log
 import io.panelassistant.android.Config
+import io.panelassistant.android.DashboardEntityBackupState
 import io.panelassistant.android.HA_SIGN_IN_KEYS
+import io.panelassistant.android.HaAuthOwner
+import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.OwnerChoicesPlan
 import io.panelassistant.android.applyOwnerChoices
+import io.panelassistant.android.backup.CompanionRestore
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
-import io.panelassistant.android.DashboardEntityBackupState
-import io.panelassistant.android.backup.CompanionRestore
+import io.panelassistant.android.dashboard.EntityCatalogStore
 import io.panelassistant.android.device.profile.ProfileAdmin
 import io.panelassistant.android.device.profile.ProfileBackupRestoreOutcome
 import io.panelassistant.android.device.profile.ProfileBackupRestorePlan
 import io.panelassistant.android.device.profile.ProfileBackupRestoreResult
-import io.panelassistant.android.dashboard.EntityCatalogStore
 import io.panelassistant.android.persistence.AppState
 import io.panelassistant.android.persistence.CatalogProximityCalibrationCustody
+import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.persistence.ProximityCalibrationCustody
 import io.panelassistant.android.persistence.ProximityCalibrationRestore
-import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.InstallProgress
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal fun interface RestoreConfigCommit {
     suspend fun apply(
@@ -77,8 +78,8 @@ internal class RestoreExecutor(
         restorableIssues: List<io.panelassistant.android.persistence.DashboardIgnoredIssue> = emptyList(),
         stateSkipped: Int = 0,
     ) {
-        val (before, currentOwner) = config.synchronizedTransaction {
-            currentValues() to config.haAuthSnapshot().stableOwner()
+        val (before, initialRoute) = config.synchronizedTransaction {
+            currentValues() to HaConnectionRoutes.current(config)
         }
         val beforeEntityState = config.dashboardEntityBackupState()
         val beforeRevisionHash = io.panelassistant.android.config.ConfigHash.of(
@@ -86,9 +87,12 @@ internal class RestoreExecutor(
         )
         // Recheck live capabilities and the owner's current choice at execution.
         val executionCapabilities = capabilities()
-        val admittedPlan = config.synchronizedTransaction {
+        val admitted = config.synchronizedTransaction {
             configPlan.withAvailableLiveSettings(executionCapabilities, before["adb_keep_off"] == "true")
                 .admitSignIn(config, nowEpochSec())
+        }
+        val admittedPlan = withContext(Dispatchers.IO) {
+            admitted.verifyRestoredSignIn(config, initialRoute, nowEpochSec)
         }
         val acceptedValues = admittedPlan.values
         // Roll back sign-in only if this restore wrote it. In particular, a settings-only
@@ -209,7 +213,7 @@ internal class RestoreExecutor(
                         )?.let { throw ProfileApplyFailed(it) }
                     }
                 },
-                expectedHaAuthOwner = currentOwner,
+                expectedHaAuthOwner = initialRoute.owner,
             )
             RestoreOperationResult(
                 // An archive that marked itself incomplete restored everything it held, and still

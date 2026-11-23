@@ -110,16 +110,30 @@ internal object HaConnectionRoutes {
 
     fun hasLearned(config: Config): Boolean = record(config, config.haAuthSnapshot().stableOwner()) != null
 
+    /** Only the current account's learned addresses can make another origin an alias. */
+    fun isKnownOrigin(config: Config, owner: HaAuthOwner, url: String): Boolean {
+        val origin = normalize(url) ?: return false
+        if (origin == normalize(owner.url)) return true
+        return origin in HaConnectionAdvertisement.parse(record(config, owner)?.optJSONObject("connection"))?.urls.orEmpty()
+    }
+
     fun managedAccountConnection(config: Config, owner: HaAuthOwner): HaConnectionAdvertisement? =
         if (isManaged(config, owner)) {
             HaConnectionAdvertisement.parse(record(config, owner)?.optJSONObject("connection"))
         } else null
 
-    fun verify(config: Config, route: HaConnectionRoute, tls: HaWebSocketClients.TlsTrust? = null): Boolean {
-        if (route.url.isEmpty() || !isCurrent(config, route)) return false
+    fun verify(config: Config, route: HaConnectionRoute, tls: HaWebSocketClients.TlsTrust? = null): Boolean =
+        verify(config, route, route.url, tls)
+
+    /** A new account clears learned routes and starts on the configured address. */
+    fun verifiedCanonicalOrigin(config: Config, route: HaConnectionRoute): String? =
+        normalize(route.owner.url)?.takeIf { verify(config, route, it, null) }
+
+    private fun verify(config: Config, route: HaConnectionRoute, url: String, tls: HaWebSocketClients.TlsTrust?): Boolean {
+        if (url.isEmpty() || !isCurrent(config, route)) return false
         val known = HaConnectionAdvertisement.parse(record(config, route.owner)?.optJSONObject("connection"))
             ?: return !isManaged(config, route.owner)
-        return proves(route.url, known.instanceId, proofClient(tls)) && isCurrent(config, route)
+        return proves(url, known.instanceId, proofClient(tls)) && isCurrent(config, route)
     }
 
     /**
