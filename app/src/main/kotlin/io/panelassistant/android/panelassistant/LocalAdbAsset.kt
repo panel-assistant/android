@@ -105,8 +105,9 @@ internal class LocalAdbAsset(
                     }
                 }
             }
-            // A previous prepare may have installed the name but failed to sync it.
+            // Persist the managed entry and the cache subdirectory, including on first use.
             syncDirectory(directory.toPath())
+            syncDirectory(directory.toPath().parent)
             // No path is returned until its reference and the published bytes are durable.
             writeOwnership(record, Ownership(buildId, leases + lease))
             prepared(path, digest).put("lease", lease)
