@@ -67,6 +67,7 @@ class PanelAssistantTransportProtocolTest {
     @Test fun `hello requires schema 3 so old integrations cannot bind an installation identity`() {
         val bare = JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY))
         assertFalse(bare.has("managed_profiles"))
+        assertFalse(bare.has("rest_api_fallback"))
         assertEquals(0, bare.getJSONArray("capabilities").length())
         assertEquals(0, bare.getJSONArray("channels").length())
         val hello = JSONObject(
@@ -76,10 +77,11 @@ class PanelAssistantTransportProtocolTest {
             ),
         )
         assertEquals(1, hello.getJSONObject("managed_profiles").getInt("version"))
+        assertEquals(1, hello.getInt("rest_api_fallback"))
         assertEquals(5, hello.getJSONObject("protocol").getInt("min"))
         assertEquals(5, hello.getJSONObject("protocol").getInt("max"))
         assertTrue(Regex("^[0-9a-f]{64}$").matches(hello.getString("contract_digest")))
-        assertEquals(listOf("state", "commands", "approval", "voice", "media", "voice_stream_session", "management", "local_adb", "local_adb_commands_v1", "ui_subscribe", "ui_bundle", "rest_retired", "unknown_state", "logs", "notifications_v2", "notification_rich_v1"), hello.getJSONArray("capabilities").let { (0 until it.length()).map(it::getString) })
+        assertEquals(listOf("state", "commands", "approval", "voice", "media", "voice_stream_session", "management", "local_adb", "local_adb_commands_v1", "ui_subscribe", "ui_bundle", "rest_api_optional", "unknown_state", "logs", "notifications_v2", "notification_rich_v1"), hello.getJSONArray("capabilities").let { (0 until it.length()).map(it::getString) })
         val relay = hello.getJSONArray("channels").getJSONObject(0)
         assertEquals(listOf("relay3", "switch", "relay", "relay3", "relay", "3"), listOf("channel", "platform", "translation_key", "unique_suffix", "family", "index").map { relay.get(it).toString() })
     }
@@ -96,7 +98,7 @@ class PanelAssistantTransportProtocolTest {
         // Pinned as a literal: a digest derived from JSON serialisation could differ between the
         // device's org.json and the JVM's, and the integration records whatever the panel sends.
         assertEquals(
-            "4b215824e35d19c94d946e7d10acb81c3ab43fb09afc530e296fc00b3bc1db78",
+            "eb810633796151f43a5893c556b94b9ce1c8efefb1e31d3823ad540202bd4eed",
             PanelAssistantTransportProtocol.CONTRACT_DIGEST,
         )
     }

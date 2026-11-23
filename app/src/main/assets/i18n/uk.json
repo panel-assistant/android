@@ -12747,6 +12747,21 @@
    "text": "Keep ADB off is on. ADB closes when the panel connects to Home Assistant.",
    "sourceHash": "76c5109c004ee295ef3e8e2cbb64680b385ca8b237c73ba1201045ea5f50ae1c",
    "state": "english-fallback"
+  },
+  "settings.rest_api.help": {
+   "text": "**What it is:** the panel's HTTP API, which your own scripts and tools can call on port 8888. Panel Assistant does not need it: it manages the panel over its own connection to Home Assistant.\n\n**When it is off:** it stays available while Panel Assistant sets the panel up, and switches off once Panel Assistant 1.1 or later manages the panel.\n\n**Turning it on:** anyone on your network can then call it, with no password.",
+   "sourceHash": "60b612de0b7098198d8a6241f1e55172069eafa328d42ed5886079b0ec6ffb00",
+   "state": "english-fallback"
+  },
+  "settings.rest_api.label": {
+   "text": "REST API",
+   "sourceHash": "41a52587276c392bfdf0c5086b78662e089895fe2bf22e3d413af8e75f98bc3d",
+   "state": "english-fallback"
+  },
+  "settings.rest_api.summary": {
+   "text": "The panel's HTTP API for your own scripts. Panel Assistant does not need it.",
+   "sourceHash": "ba06a9e1c26c2b602898682603ee714db1a9d0bc87e7a84e3bbf2aac290cb451",
+   "state": "english-fallback"
   }
  }
 }

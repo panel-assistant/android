@@ -2,13 +2,12 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.security.SensitiveOperation
-import io.panelassistant.android.util.InstallOutcome
-import kotlinx.coroutines.runBlocking
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.ByteLimitExceeded
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.InstallProgress
 import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsBytes
@@ -20,7 +19,7 @@ import io.ktor.http.contentType
 import io.ktor.server.routing.routing
 import io.ktor.server.routing.post
 import io.ktor.server.response.respondText
-import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.call
 import io.ktor.server.testing.testApplication
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals

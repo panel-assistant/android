@@ -2,7 +2,9 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.canonicalHaOrigin
 import io.panelassistant.android.Config
+import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.planOwnerChoices
+import io.panelassistant.android.restoredSignIn
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.haUrl
@@ -507,6 +509,13 @@ internal class RestoreRoutes(
                         """"config_keys":${preview.values.size},"config_warnings":${jarr(preview.warnings)},"config_skipped":${jarr(preview.skipped)},"profile_revisions":${profilePlan?.toImport?.size ?: 0},"profile_restart_required":${profilePlan?.restartRequired ?: false},"companion_pkg":${Json.str(companionPlan?.packageName ?: "")},"companion_files":$compFiles,"wake_words":${restoreWakeWords.size},"state_unavailable":$stateUnavailable}""",
                     ContentType.Application.Json,
                 )
+            }
+            if (!call.origin.canChangeHaBinding) {
+                val requiresOwner = config.synchronizedTransaction {
+                    val restored = restoredSignIn(configPlan.values, config.haAuthSnapshot(), System.currentTimeMillis() / 1000)
+                    config.importRequiresHaBindingOwner(restored)
+                }
+                if (requiresOwner) return call.respondHaBindingOwnerRequired()
             }
             val restoreDigest = withContext(Dispatchers.IO) {
                 val digest = MessageDigest.getInstance("SHA-256")

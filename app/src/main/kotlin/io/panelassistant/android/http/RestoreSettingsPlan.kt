@@ -73,6 +73,8 @@ internal fun planRestoreSettings(
     for ((key, value) in migrated) {
         val spec = SettingsRegistry.spec(key)
         when {
+            // The owner's REST API switch is left as it is: a restore never turns it on.
+            key in SettingsRegistry.ownerOnlyKeys -> Unit
             SettingsRegistry.isPersistedExposure(key) -> {
                 val normalized = SettingValue.parseBool(value)?.toString()
                 if (normalized == null) errors += "$key: expected a boolean" else accepted[key] = normalized

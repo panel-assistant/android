@@ -48,6 +48,9 @@ internal interface PanelAssistantTransportConnection {
 
     /** One binary frame: a voice turn's handler byte and its PCM. Safe beside [send] from another coroutine. */
     suspend fun sendBinary(bytes: ByteArray): Unit = throw UnsupportedOperationException("binary frames")
+
+    /** The address this socket connected to, or null when it is not known; recorded when the hello is accepted. */
+    val connectedPeer: java.net.InetAddress? get() = null
 }
 
 /** The panel's synchronised voice player, which Panel Assistant streams to over Sendspin inside the session. */
@@ -226,6 +229,8 @@ internal class PanelAssistantTransportOwner(
     private val onConnection: (io.panelassistant.android.sensors.HaApiSession, PanelAssistantSession) -> Boolean = { _, _ -> true },
     private val checkPreferred: suspend () -> Boolean = { false },
     private val onTransportFailure: (io.panelassistant.android.HaConnectionRoute) -> Unit = {},
+    /** The current session's Home Assistant refused the hello `entry_removed`: its Panel Assistant removed this panel. */
+    private val onEntryRemoved: (io.panelassistant.android.sensors.HaApiSession) -> Unit = {},
     private val logs: PanelAssistantLogs? = null,
     private val notifications: PanelNotificationSink? = null,
     private val notificationAudio: PanelNotificationAudioSink? = null,
@@ -446,7 +451,7 @@ internal class PanelAssistantTransportOwner(
                                 PanelAssistantTransportProtocol.CAPABILITY_MANAGEMENT,
                                 PanelAssistantTransportProtocol.CAPABILITY_UI_SUBSCRIBE,
                                 PanelAssistantTransportProtocol.CAPABILITY_UI_BUNDLE,
-                                PanelAssistantTransportProtocol.CAPABILITY_REST_RETIRED,
+                                PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL,
                                 -> management != null
                                 else -> commands != null
                             }
@@ -461,7 +466,7 @@ internal class PanelAssistantTransportOwner(
                         when (outcome) {
                             is PanelAssistantHelloOutcome.Accepted -> {
                                 if (generation.get() != run ||
-                                    !onConnection(session, outcome.session.copy(presenceOffer = presenceOffer))
+                                    !onConnection(session, outcome.session.copy(presenceOffer = presenceOffer, connectedPeer = opened.connectedPeer))
                                 ) {
                                     throw PanelAssistantProtocolException("Home Assistant connection owner changed")
                                 }
@@ -560,6 +565,9 @@ internal class PanelAssistantTransportOwner(
                                 lifecycleCurrent(run, onLifecycleAuthenticated)
                                 // A panel awaiting its owner's confirmation is managed by Panel Assistant, not missing it.
                                 if (outcome.code in ENROLLMENT_REFUSALS) onConnected()
+                                if (outcome.code == PanelAssistantTransportProtocol.CODE_ENTRY_REMOVED && generation.get() == run) {
+                                    onEntryRemoved(session)
+                                }
                                 refusalRetry(outcome.code, monotonicMillis() < warmUntil)
                             }
                         }
@@ -665,10 +673,20 @@ internal class PanelAssistantTransportOwner(
         // The setting may have changed while this generation was authenticating.
         var notificationAudioOffered = demand.notificationAudioEnabled && notificationAudio != null &&
             PanelAssistantTransportProtocol.CAPABILITY_NOTIFICATION_RICH in offered && notificationAudioAllowed()
+        var offerRestFallback = PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL in helloOffered
+        val fallbackOffers = buildList {
+            if (notificationAudioOffered && offerRestFallback) {
+                // Peers can support either extension independently.
+                add(false to true)
+                add(true to false)
+            }
+            if (notificationAudioOffered || offerRestFallback) add(false to false)
+        }.iterator()
         var helloId = HELLO_ID
         fun hello() = PanelAssistantTransportProtocol.hello(
             helloId, demand.identity, helloOffered, described, unsupported, currentAddresses, voiceStreamClientId, logOffer,
-            sharedSettingsOffer, bluetoothOffer, presenceOffer, notificationAudioOffered,
+            sharedSettingsOffer, bluetoothOffer, presenceOffer,
+            restApiFallback = offerRestFallback, notificationAudio = notificationAudioOffered,
         )
         connection.send(hello())
         val deadline = monotonicMillis() + helloTimeoutMs
@@ -678,15 +696,21 @@ internal class PanelAssistantTransportOwner(
             val text = connection.receive(remaining)
                 ?: throw PanelAssistantProtocolException("hello was not answered")
             val frame = parse(text)
-            val outcome = PanelAssistantTransportProtocol.helloOutcome(frame, helloId, helloOffered, notificationAudioOffered)
-                ?: continue
+            val outcome = PanelAssistantTransportProtocol.helloOutcome(
+                frame, helloId, helloOffered,
+                restApiFallback = offerRestFallback, notificationAudioOffered = notificationAudioOffered,
+            ) ?: continue
             if (outcome !is PanelAssistantHelloOutcome.Refused ||
                 frame.optJSONObject("error")?.opt("code") != PanelAssistantTransportProtocol.CODE_INVALID_FORMAT
             ) {
                 return outcome to helloId
             }
             when {
-                notificationAudioOffered -> notificationAudioOffered = false
+                fallbackOffers.hasNext() -> {
+                    val (rest, audio) = fallbackOffers.next()
+                    offerRestFallback = rest
+                    notificationAudioOffered = audio
+                }
                 logOffer?.opt("reliable") == 1 || CAPABILITY_ENTITY_FILTER in helloOffered -> {
                     helloOffered = helloOffered - CAPABILITY_ENTITY_FILTER
                     logOffer?.remove("reliable")

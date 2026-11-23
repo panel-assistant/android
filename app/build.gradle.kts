@@ -700,6 +700,13 @@ afterEvaluate {
             (it.startsWith("--tests=") && it.substringAfter('=') in requestedTests)
     }
     val callerOnlySelection = singleOrdinaryTask && requestedTests.isNotEmpty() && requestedTests.all(::callerSelector)
+    // The Gradle filter belongs to the requested Test task; dependency workers do not inherit it.
+    // Only omit the worker for exact ordinary class names. Keep it for ambiguous filters and aggregates.
+    val qualifiedTestClass = Regex("""io\.panelassistant\.android\.(?:[a-z][A-Za-z0-9_]*\.)*[A-Z][A-Za-z0-9_]*""")
+    val ordinaryOnlySelection = singleOrdinaryTask && requestedTests.isNotEmpty() && requestedTests.all {
+        qualifiedTestClass.matches(it) && it !in callerClasses
+    }
+    val webViewCallerInShard = unitTestShard == null || unitTestShard.first == 1
     val webViewCallerTests = tasks.register<Test>("testWebViewCaller") {
         description = "Exercises native WebView admission and host-executable Android adapter paths."
         group = "verification"
@@ -708,7 +715,7 @@ afterEvaluate {
         classpath = files(providerAndroidRuntimeJar) + debugTests.get().classpath
         useJUnit()
         // A sharded run (hapaneld.testShard) runs these two classes once, in shard 1.
-        enabled = unitTestShard == null || unitTestShard.first == 1
+        enabled = webViewCallerInShard
         if (callerOnlySelection) {
             requestedTests.forEach { filter.includeTestsMatching(it) }
         } else {
@@ -716,7 +723,7 @@ afterEvaluate {
         }
     }
     tasks.withType<Test>().matching { it.name.endsWith("UnitTest") }.configureEach {
-        dependsOn(webViewCallerTests)
+        if (webViewCallerInShard && !ordinaryOnlySelection) dependsOn(webViewCallerTests)
         callerClasses.forEach { filter.excludeTestsMatching(it) }
         onlyIf("Caller-only selections execute in the isolated worker") { !callerOnlySelection }
     }

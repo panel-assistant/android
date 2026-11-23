@@ -697,6 +697,17 @@ class PanelAssistantTransportOwnerTest {
         } finally { harness.owner.close() }
     }
 
+    @Test fun `the accepted session carries the address its socket connected to into the binding`() = runTest {
+        val connection = FakeConnection(Ha.accepting()).apply { peer = java.net.InetAddress.getByName("192.0.2.5") }
+        val bound = mutableListOf<java.net.InetAddress?>()
+        val harness = harness(connection, onConnection = { _, accepted -> bound += accepted.connectedPeer; true })
+        try {
+            harness.owner.replaceDemand(DEMAND)
+            runCurrent()
+            assertEquals(listOf<java.net.InetAddress?>(java.net.InetAddress.getByName("192.0.2.5")), bound)
+        } finally { harness.owner.close() }
+    }
+
     @Test fun `preferred route only retires a working session after check succeeds at ping cadence`() = runTest {
         val connection = FakeConnection(Ha.accepting())
         var preferredReady = false
@@ -1838,7 +1849,7 @@ class PanelAssistantTransportOwnerTest {
     @Test fun theSidebarCapabilitiesAreOfferedExactlyWhenManagementIsWired() = runTest {
         for ((management, expected) in listOf(
             null to emptyList(),
-            FakeManagement() to listOf("management", "ui_subscribe", "ui_bundle", "rest_retired"),
+            FakeManagement() to listOf("management", "ui_subscribe", "ui_bundle", "rest_api_optional"),
         )) {
             val connection = FakeConnection(Ha.accepting())
             val harness = harness(connection, management = management)
@@ -1847,6 +1858,77 @@ class PanelAssistantTransportOwnerTest {
             val offered = JSONObject(connection.sent.first()).getJSONArray("capabilities")
             assertEquals(expected, (0 until offered.length()).map(offered::getString))
             harness.owner.close()
+        }
+    }
+
+    @Test fun aStrictOlderPanelAssistantCanConnectAfterRefusingTheRestFallbackOffer() = runTest {
+        val rest = PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL
+        val legacy = Ha.accepting(capabilities = listOf(rest))
+        val connection = FakeConnection { frame, socket ->
+            if (frame.has("rest_api_fallback")) Ha.refusing("invalid_format")(frame, socket)
+            else legacy(frame, socket)
+        }
+        val harness = harness(connection, management = FakeManagement())
+        harness.owner.replaceDemand(DEMAND)
+        runCurrent()
+
+        val hellos = connection.sent.map(::JSONObject).filter { it.optString("type") == "panel_assistant/hello" }
+        assertEquals(listOf(1L, 2L), hellos.map { it.getLong("id") })
+        assertEquals(1, hellos.first().getInt("rest_api_fallback"))
+        assertFalse(hellos.last().has("rest_api_fallback"))
+        assertEquals(listOf(rest), harness.owner.status.session?.capabilities)
+        assertNull(harness.owner.status.session?.restApiFallbackKey)
+        harness.owner.close()
+    }
+
+    @Test fun helloRetainsTheExtensionAcceptedByAStrictMixedVersionPeer() = runTest {
+        val both = true to true
+        val audioOnly = false to true
+        val restOnly = true to false
+        val neither = false to false
+        val restKey = java.security.KeyPairGenerator.getInstance("EC").apply {
+            initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
+        }.generateKeyPair().public.encoded.joinToString("") { "%02x".format(it) }
+        fun offers(frame: JSONObject) = frame.has("rest_api_fallback") to frame.has("notification_audio")
+
+        for ((supported, expectedOffers) in listOf(
+            both to listOf(both),
+            audioOnly to listOf(both, audioOnly),
+            restOnly to listOf(both, audioOnly, restOnly),
+            neither to listOf(both, audioOnly, restOnly, neither),
+        )) {
+            val (supportsRest, supportsAudio) = supported
+            val grantedKey = restKey.takeIf { supportsRest }
+            val accept = Ha.accepting(
+                capabilities = listOf("rest_api_optional", "notifications_v2", "notification_rich_v1"),
+                restApiFallbackKey = grantedKey,
+            )
+            val refuse = Ha.refusing("invalid_format")
+            val connection = FakeConnection { frame, socket ->
+                val (offersRest, offersAudio) = offers(frame)
+                if ((offersRest && !supportsRest) || (offersAudio && !supportsAudio)) refuse(frame, socket)
+                else accept(frame, socket)
+            }
+            val harness = harness(
+                connection,
+                management = FakeManagement(),
+                notifications = PanelNotificationSink { _, _, _ -> null },
+                notificationAudio = PanelNotificationAudioSink { _, _, _, _, _ -> 1L },
+            )
+            try {
+                harness.owner.replaceDemand(DEMAND.copy(notificationAudioEnabled = true))
+                runCurrent()
+                val hellos = connection.sent.map(::JSONObject).filter { it.optString("type") == "panel_assistant/hello" }
+                assertEquals(expectedOffers, hellos.map(::offers))
+                assertEquals((1L..expectedOffers.size.toLong()).toList(), hellos.map { it.getLong("id") })
+                assertEquals(PanelAssistantTransportPhase.CONNECTED, harness.owner.status.phase)
+                val session = checkNotNull(harness.owner.status.session)
+                assertEquals(grantedKey, session.restApiFallbackKey)
+                assertEquals(supportsAudio, session.notificationAudio)
+            } finally {
+                harness.owner.close()
+                runCurrent()
+            }
         }
     }
 
@@ -2333,6 +2415,17 @@ class PanelAssistantTransportOwnerTest {
         harness.owner.close()
     }
 
+    @Test fun onlyAnEntryRemovedRefusalReportsThePanelRemoved() = runTest {
+        for ((code, expected) in listOf("entry_removed" to 1, "unknown_panel" to 0, "panel_user_mismatch" to 0, "protocol_unsupported" to 0)) {
+            var removed = 0
+            val harness = harness(repeating = { FakeConnection(Ha.refusing(code)) }, onEntryRemoved = { removed++ })
+            harness.owner.replaceDemand(DEMAND)
+            runCurrent()
+            assertEquals(code, expected, removed)
+            harness.owner.close()
+        }
+    }
+
     @Test fun anEntryRemovedRefusalRetriesSlowlyUntilThePanelIsAddedAgain() = runTest {
         val harness = harness(repeating = { FakeConnection(Ha.refusing("entry_removed")) })
         harness.owner.replaceDemand(DEMAND)
@@ -2481,6 +2574,7 @@ class PanelAssistantTransportOwnerTest {
         notificationAudioAllowed: () -> Boolean = { true },
         retireNotificationAudio: (Any) -> Unit = {},
         filterReporter: PanelAssistantFilterReporter? = null,
+        onEntryRemoved: (HaApiSession) -> Unit = {},
     ): Harness {
         val connector = FakeConnector(this, script.toMutableList(), repeating, repeatingFailure)
         val forces = mutableListOf<Boolean>()
@@ -2505,6 +2599,7 @@ class PanelAssistantTransportOwnerTest {
             onConnection = onConnection,
             checkPreferred = checkPreferred,
             onTransportFailure = onTransportFailure,
+            onEntryRemoved = onEntryRemoved,
             onConnected = onConnected,
             onLifecycleNotice = onLifecycleNotice,
             onLifecycleAuthenticated = onLifecycleAuthenticated,
@@ -2549,6 +2644,8 @@ class PanelAssistantTransportOwnerTest {
         val sent = mutableListOf<String>()
         var closed = false
         var closeStarted = false
+        var peer: java.net.InetAddress? = null
+        override val connectedPeer: java.net.InetAddress? get() = peer
         var holdClose: CompletableDeferred<Unit>? = null
         var onSend: (JSONObject) -> Unit = {}
 
@@ -2597,6 +2694,7 @@ class PanelAssistantTransportOwnerTest {
             logs: JSONObject? = null,
             integrationVersion: String = "0.3.0",
             haFacts: JSONObject? = null,
+            restApiFallbackKey: String? = null,
         ): (JSONObject, FakeConnection) -> Unit = { frame, connection ->
             when (frame.getString("type")) {
                 "panel_assistant/hello" -> connection.inbound.trySend(
@@ -2612,6 +2710,7 @@ class PanelAssistantTransportOwnerTest {
                                 .put("capabilities", JSONArray(capabilities))
                                 .put("integration", JSONObject().put("version", integrationVersion))
                                 .putOpt("ha", haFacts)
+                                .putOpt("rest_api_fallback_key", restApiFallbackKey)
                                 .put("channels", JSONObject().put("accepted", 0).put("unknown", JSONArray()))
                                 .apply { if (voiceStream != null) put("voice_stream_session", voiceStream) }
                                 .apply { if (logs != null) put("logs", JSONObject().put("sources", logs)) }

@@ -8,9 +8,8 @@ import org.json.JSONObject
 import java.util.UUID
 
 /**
- * The native side of a prospective fresh Core load. The frontend still supplies the original config;
- * this owner only asks for context on its accepted native connection and seals independent capture.
- * No production caller installs this port. Reports remain unbound diagnostic evidence, not audits.
+ * Owns a prospective fresh Core load on the accepted native connection and seals its source capture.
+ * A server-selected read policy can bind a mounted-card cohort to that same capture.
  */
 internal class PanelAssistantFilterLoadOwner(
     val reporter: PanelAssistantFilterReporter,
@@ -32,7 +31,18 @@ internal class PanelAssistantFilterLoadOwner(
         val revision: Long,
         val generation: Long,
         val auditEligible: Boolean,
+        val readPolicy: String? = null,
     )
+
+    class MountedCohort(val slot: String, val generation: Long, val library: String, ids: List<String>) {
+        val ids: List<String> = ids.toList()
+
+        init {
+            require(slot == MOUNTED_CARD_SLOT && generation in 1..MAX_SAFE && SOURCE_HASH.matches(library))
+            require(this.ids.size in 1..MAX_COHORT_IDS && this.ids.toSet().size == this.ids.size &&
+                this.ids.all { it.length <= 255 && ENTITY.matches(it) })
+        }
+    }
 
     data class Receipt(val handle: Handle, val nonce: String, val context: Context, val life: String)
     data class Snapshot(val active: Boolean, val waiting: Boolean, val bound: Boolean, val lost: Long, val ready: Boolean)
@@ -63,6 +73,7 @@ internal class PanelAssistantFilterLoadOwner(
         var context: Context? = null
         var load: PanelAssistantFilterReporter.Load? = null
         var captured = false
+        var qualificationLost = false
     }
 
     /** Called only by the transport owner after an accepted hello grants entity_filter. */
@@ -183,7 +194,10 @@ internal class PanelAssistantFilterLoadOwner(
             return false
         }
         attempt.captured = true
-        val load = reporter.beginObservedLoad(attempt.dashboard, attempt.view, attempt.applied)
+        val qualifiedSource = context.readPolicy?.takeUnless { attempt.qualificationLost }?.let {
+            PanelAssistantFilterReporter.QualifiedSource(context.token, source, attempt.nonce, it)
+        }
+        val load = reporter.beginObservedLoad(attempt.dashboard, attempt.view, attempt.applied, qualifiedSource)
         if (load == null) {
             invalidate(attempt)
             return false
@@ -192,11 +206,12 @@ internal class PanelAssistantFilterLoadOwner(
         true
     }
 
-    /** A status refresh retains the exact captured load and never starts a new read scope. */
-    fun updateApplied(handle: Handle, applied: PanelAssistantFilterReporter.Applied): Boolean = synchronized(lock) {
-        val attempt = current?.takeIf { it.handle === handle && it.valid } ?: return false
+    /** Remember incompatible status even before capture, while retaining the original diagnostic snapshot. */
+    fun updateApplied(handle: Handle, applied: PanelAssistantFilterReporter.Applied?): Boolean = synchronized(lock) {
+        val attempt = current?.takeIf { it.handle === handle && it.valid && session != null } ?: return false
+        if (applied?.qualifiesMountedCohort != true) attempt.qualificationLost = true
         val load = attempt.load ?: return false
-        session != null && reporter.updateApplied(load, applied)
+        reporter.updateApplied(load, applied)
     }
 
     /** Typed ingress preserves the owner captured at each read; there is no latest-route fallback. */
@@ -213,6 +228,23 @@ internal class PanelAssistantFilterLoadOwner(
         }
         withLoad(handle, activity, dropped) { reporter.recordCounts(it, accessed, missing, dropped) }
     }
+
+    /** Preserve the distinct source of mounted prerequisites alongside ordinary raw diagnostics. */
+    fun recordCallback(handle: Handle, batch: PanelAssistantFilterCallback.Batch): Boolean = synchronized(lock) {
+        val activity = batch.missing.size + batch.accessed.values.sum()
+        withLoad(handle, activity, 0) {
+            reporter.recordCounts(it, batch.accessed, batch.missing, fromCallback = true)
+        }
+    }
+
+    fun cohort(handle: Handle, selection: MountedCohort): String? = synchronized(lock) {
+        val attempt = current?.takeIf { it.handle === handle && it.valid && session != null } ?: return null
+        val load = attempt.load ?: return null
+        reporter.queueCohort(load, selection)
+    }
+
+    /** Invoke only the final bounded commit while holding this cohort's retirement boundary. */
+    fun <T : Any> withConsumed(id: String, action: () -> T): T? = reporter.withConsumed(id, action)
 
     private fun withLoad(handle: Handle, activity: Long, dropped: Long, record: (PanelAssistantFilterReporter.Load) -> Boolean): Boolean {
         require(dropped in 0..MAX_SAFE)
@@ -272,16 +304,23 @@ internal class PanelAssistantFilterLoadOwner(
         val revision = integer(source.opt("revision")) ?: return null
         val generation = integer(value.opt("generation")) ?: return null
         val eligible = value.opt("audit_eligible") as? Boolean ?: return null
-        return Context(token, attempt.dashboard, attempt.view, incarnation, SourceIdentity(SOURCE_VERSION, hash), revision, generation, eligible)
+        val readPolicy = if (value.has("read_policy")) {
+            (value.opt("read_policy") as? String)?.takeIf { it == MOUNTED_READ_POLICY } ?: return null
+        } else null
+        return Context(token, attempt.dashboard, attempt.view, incarnation, SourceIdentity(SOURCE_VERSION, hash), revision, generation, eligible, readPolicy)
     }
 
     companion object {
         const val BEGIN_TIMEOUT_MS = 15_000L
         const val SOURCE_VERSION = "pa-lovelace-source-v1"
+        const val MOUNTED_READ_POLICY = "mounted_auto_entities_v1"
+        const val MOUNTED_CARD_SLOT = "/views/0/cards/0"
+        const val MAX_COHORT_IDS = 250
         private const val MAX_SAFE = 9_007_199_254_740_991L
         private val DASHBOARD = Regex("^[a-z0-9_-]{1,64}$")
         private val NONCE = Regex("^[A-Za-z0-9_-]{1,128}$")
         private val SOURCE_HASH = Regex("^[a-f0-9]{64}$")
+        private val ENTITY = Regex("^[a-z0-9_]+\\.[a-z0-9_]+$")
         private fun opaque(value: String): Boolean = value.length in 1..128 && value.all { it.code <= 127 }
         private fun integer(value: Any?): Long? = when (value) {
             is Int -> value.toLong().takeIf { it >= 0 }

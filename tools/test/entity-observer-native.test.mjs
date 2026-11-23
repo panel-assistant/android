@@ -31,6 +31,25 @@ test('explicit construction installs nothing and each method preserves its captu
   f.close();
 });
 
+test('mounted cohort has its own RPC and accepts only a whole finite membership', async () => {
+  const f = fixture();
+  const cohort = {handle, slot: '/views/0/cards/0', generation: 1, library: 'c'.repeat(64), ids: ['sensor.mounted']};
+  const intake = {handle, accepted: true, consumption: '00000000-0000-0000-0000-000000000001'};
+  const pending = f.native.cohort(cohort);
+  const request = f.request(0);
+  assert.deepEqual(request, {v: 1, document, id: 1, method: 'cohort', params: cohort});
+  assert.equal(f.receive(result(request, intake)), true);
+  assert.deepEqual(await pending, intake);
+  for (const params of [
+    {...cohort, nonce: 'invented'}, {...cohort, slot: '/views/0/cards/1'}, {...cohort, generation: 0},
+    {...cohort, generation: Number.MAX_SAFE_INTEGER + 1}, {...cohort, library: 'x'.repeat(64)},
+    {...cohort, ids: []}, {...cohort, ids: ['sensor.mounted', 'sensor.mounted']}, {...cohort, ids: ['Sensor.mounted']},
+    {...cohort, ids: Array.from({length: 251}, (_, i) => `sensor.entity_${i}`)},
+  ]) await assert.rejects(f.native.cohort(params), /entity_observer_invalid_request/);
+  assert.equal(f.sent.length, 1);
+  f.close();
+});
+
 test('wrong document, unknown id and delayed replies cannot consume or close current calls', async () => {
   const f = fixture(), pending = f.native.begin(begin), request = f.request(0);
   assert.equal(f.receive(result({...request, document: 'retired-document'}, {handle})), false);

@@ -27,6 +27,20 @@ class ConfigureQrTest {
         assertEquals("/configure#cfg-ha-oauth", configureQrPath(AdmissionOutcome.CREDENTIAL_REFUSED))
     }
 
+    @Test fun `phone sign-in is offered for fresh setup and while the owner enables REST`() {
+        val prefs = fakePreferences()
+        val config = Config(prefs.instance)
+        val path = requireNotNull(configureQrPath(AdmissionOutcome.CREDENTIAL_REFUSED))
+        val url = "http://192.168.1.40:${config.httpPort}$path"
+        fun address() = phoneSignInAddress(config, path) { "192.168.1.40" to null }
+
+        assertEquals(url, address())
+        prefs.values["device_local_rest_api_managed"] = true
+        assertNull(address())
+        prefs.values["rest_api"] = true
+        assertEquals(url, address())
+    }
+
     // --- and whether the address behind it is worth printing ---
 
     @Test fun `an address nobody could reach is not offered as one`() {

@@ -10,13 +10,18 @@ internal object EntityObserverHostSource {
         loadSource: String,
         codecSource: String,
         featureCostsEnabled: Boolean = true,
+        mountedAutoEntities: Boolean = false,
     ): String {
         val export = "export function createSourceCodec"
         require(codecSource.length <= 65_536 && codecSource.indexOf(export) >= 0 && codecSource.indexOf(export) == codecSource.lastIndexOf(export))
         val codec = codecSource.replaceFirst(export, "function createSourceCodec")
         require(!Regex("\\b(?:export|import)\\b").containsMatchIn(codec))
         return EntityObserverBootstrap.script(document, nativeSource) + "\n" +
-            EntityObserverAssembly.script(haUrl, origins, loadSource, featureCostsEnabled, accessOnly = true) + "\n" + """
+            EntityObserverAssembly.script(
+                haUrl, origins, loadSource, featureCostsEnabled, accessOnly = true,
+                mountedEntityCardWitness = mountedAutoEntities,
+                autoEntitiesDeviceGrid = mountedAutoEntities,
+            ) + "\n" + """
             (()=>{
               let closed=false,load=null,native=null,discovery=null,observedRoute=null;
               const events=['location-changed','popstate','pagehide'];

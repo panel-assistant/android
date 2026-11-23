@@ -6,9 +6,11 @@
  */
 export function installEntityObserverLoad(options) {
   const {host, panelPrototype: proto, codec, native, viewForLoad,
-    onProjection = () => {}, observerTimeoutMs = 2000} = options;
+    onProjection = () => {}, observerTimeoutMs = 2000, mountedEntityCardWitness = false,
+    autoEntitiesDeviceGrid = false} = options;
   if (!host || !proto || typeof codec !== 'function' || typeof viewForLoad !== 'function' ||
       !['begin', 'capture', 'callback', 'sourceError'].every(key => typeof native?.[key] === 'function') ||
+      (autoEntitiesDeviceGrid === true && mountedEntityCardWitness !== true) ||
       !Number.isFinite(observerTimeoutMs) || observerTimeoutMs <= 0 || observerTimeoutMs > 2000) {
     throw Error('Invalid entity observer dependencies');
   }
@@ -25,6 +27,7 @@ export function installEntityObserverLoad(options) {
   const restore = (target, key, descriptor) => descriptor ? Object.defineProperty(target, key, descriptor) : delete target[key];
   let active = true, sequence = 0, current = null, scope = null, arm = null, stopCollector = null, flushCollector = null, queued = 0, drain = Promise.resolve();
   let bins = new Map(), readCount = 0, idCount = 0, signalStop;
+  let rendering = null, restoreEntityRender, restoreAutoEntities;
   let loadBoundary = false;
   let losses = Object.freeze({callbacks: 0, accessed: 0, missing: 0, last: null});
   const stopped = new Promise(resolve => { signalStop = resolve; });
@@ -48,6 +51,8 @@ export function installEntityObserverLoad(options) {
     const cleanup = action => { try { action(); } catch {} };
     cleanup(() => { if (proto._fetchConfig === fetchWrapper) restore(proto, '_fetchConfig', fetchDescriptor); });
     cleanup(() => { if (proto._setLovelaceConfig === publishWrapper) restore(proto, '_setLovelaceConfig', publishDescriptor); });
+    cleanup(() => restoreEntityRender?.());
+    cleanup(() => restoreAutoEntities?.());
     for (const [connection, entry] of connections) cleanup(() => {
       if (connection.sendMessagePromise === entry.wrapper) restore(connection, 'sendMessagePromise', entry.descriptor);
     });
@@ -76,6 +81,227 @@ export function installEntityObserverLoad(options) {
     }
     return true;
   }
+  const composedParent = node => node.assignedSlot ?? node.parentElement ?? node.getRootNode()?.host;
+  function activeView(card, load) {
+    if (!card.isConnected || !load?.published || !clean(load)) return null;
+    let view = composedParent(card);
+    while (view && view !== load.panel && view.localName !== 'hui-view') view = composedParent(view);
+    if (view?.localName !== 'hui-view' || view.lovelace !== load.panel.lovelace) return null;
+    const container = view.parentElement;
+    const root = container?.getRootNode()?.host;
+    if (container?.localName !== 'hui-view-container' || container.lastElementChild !== view ||
+        root?.localName !== 'hui-root' || root.lovelace !== view.lovelace ||
+        root._viewRoot !== container || root._curView !== view.index) return null;
+    for (let node = composedParent(root); node; node = composedParent(node)) if (node === load.panel) return view;
+    return null;
+  }
+  // The release digest is an admission precondition. These prototype checks detect incompatible
+  // runtime shapes; the transpiled wrappers do not authenticate the loaded resource bytes.
+  const readPolicy = 'mounted_auto_entities_v1';
+  const library = 'b7327b2fcd39f1fb859b60b53c869760d1d762ab4d4e4617b748971f528bd407';
+  const slot = '/views/0/cards/0';
+  const configured = new WeakMap();
+  const ownKeys = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).sort().join() === keys;
+  function deviceSelector(config) {
+    if (!ownKeys(config, 'card,card_param,filter,type') || config.type !== 'custom:auto-entities' ||
+        config.card_param !== 'cards' || !ownKeys(config.card, 'type') || config.card.type !== 'grid' ||
+        !ownKeys(config.filter, 'include') || !Array.isArray(config.filter.include) || config.filter.include.length !== 1) return null;
+    const rule = config.filter.include[0];
+    return ownKeys(rule, 'device,options') && typeof rule.device === 'string' && rule.device.length > 0 &&
+      Array.from(rule.device).length <= 255 &&
+      ownKeys(rule.options, 'type') && rule.options.type === 'entity' ? rule.device : null;
+  }
+  function outputIds(output) {
+    if (!Array.isArray(output) || !output.length || output.length > 250) return null;
+    const ids = [];
+    for (const entry of output) {
+      if (!ownKeys(entry, 'entity,type') || entry.type !== 'entity' || !validId(entry.entity)) return null;
+      ids.push(entry.entity);
+    }
+    return new Set(ids).size === ids.length ? Object.freeze(ids) : null;
+  }
+  const sameIds = (left, right) => !!right && left?.length === right.length && right.every((id, index) => left[index] === id);
+  function selectedProducer(producer, load) {
+    const config = configured.get(producer);
+    return config?.load === load && config.config === producer._config && clean(load) &&
+      producer.localName === 'auto-entities' && producer.hass?.connection === load.connection &&
+      deviceSelector(producer._config) === load.device;
+  }
+  function selectedView(producer, load) {
+    const wrapper = producer.parentElement;
+    if (wrapper?.localName !== 'hui-card' || wrapper.preview || wrapper._element !== producer ||
+        wrapper.config !== load.directSlot || wrapper._elementConfig !== load.directSlot) return null;
+    const view = activeView(producer, load);
+    return view?.index === 0 && view._cards?.[0] === wrapper && view._config?.cards?.[0] === load.directSlot &&
+      load.panel.lovelace.config.views?.[0]?.cards?.[0] === load.directSlot ? view : null;
+  }
+  function currentOutput(load, generation) {
+    const {producer, config, output, ids} = generation;
+    return load.generation === generation && producer._config === config && producer._entities === output &&
+      selectedProducer(producer, load) && sameIds(outputIds(output), ids);
+  }
+  function currentGeneration(load, generation) {
+    return currentOutput(load, generation) && selectedView(generation.producer, load);
+  }
+  function gridFor(generation) {
+    const {producer, output, ids} = generation;
+    const grid = producer.card;
+    if (grid?.localName !== 'hui-grid-card' || !grid.isConnected || grid.parentElement !== producer ||
+        Object.getPrototypeOf(grid) !== host.customElements.get('hui-grid-card')?.prototype ||
+        !ownKeys(grid._config, 'cards,type') || grid._config.type !== 'grid' || grid._config.cards !== output ||
+        !Array.isArray(grid._cards) || grid._cards.length !== ids.length || (generation.grid && generation.grid !== grid)) return null;
+    return grid;
+  }
+  function matchesGridChild(card, wrapper, grid, root, generation, index) {
+    return root?.children[index] === wrapper && wrapper?.localName === 'hui-card' && wrapper.isConnected &&
+      wrapper.parentElement === root && !wrapper.preview && wrapper.config === generation.output[index] &&
+      wrapper._elementConfig === wrapper.config && wrapper._element === card && card?.isConnected &&
+      card.localName === 'hui-entity-card' && card.parentElement === wrapper &&
+      card._config?.entity === generation.ids[index] && card.hass?.connection === generation.producer.hass.connection &&
+      grid._cards[index] === wrapper;
+  }
+  function completeGeneration(load, generation) {
+    if (!generation.applied || !currentGeneration(load, generation)) return false;
+    const grid = gridFor(generation);
+    const root = grid?.shadowRoot?.getElementById('root');
+    return root?.children.length === generation.ids.length && grid._cards.every((wrapper, index) => {
+      const witness = generation.cards[index];
+      return witness && witness.card.hass.states === witness.states && generation.producer.hass.states === witness.states &&
+        matchesGridChild(witness.card, wrapper, grid, root, generation, index);
+    });
+  }
+  const canOffer = (load, generation) => !load.selection && completeGeneration(load, generation);
+  function offerGeneration(load, generation) {
+    if (generation.offered || generation.queued || !flushCollector || !canOffer(load, generation)) return;
+    generation.queued = true;
+    // Finish the actual raw callback(s) before making a declaration of the mounted group.
+    Promise.resolve().then(async () => {
+      if (!canOffer(load, generation)) return;
+      const flushed = flushCollector();
+      if (flushed?.then) return;
+      await drain;
+      if (!canOffer(load, generation)) return;
+      generation.offered = true;
+      const result = await bounded(native.cohort({handle: load.ready.handle, slot, generation: generation.number,
+        library, ids: generation.ids}));
+      if (result?.accepted !== true || !completeGeneration(load, generation)) retire(load, 'mounted_generation_refused');
+    }).catch(() => retire(load, 'mounted_generation_failed')).finally(() => { generation.queued = false; });
+  }
+  function invalidateGeneration(load, generation) {
+    if (!generation || load.generation !== generation) return;
+    load.generation = null;
+    if (generation.offered) retire(load, 'mounted_generation_changed');
+  }
+  function recordGridRender(card, candidate) {
+    const {load, id} = candidate;
+    const generation = candidate.generation;
+    if (!generation || !currentGeneration(load, generation)) return;
+    const grid = gridFor(generation), index = generation.ids.indexOf(id);
+    if (!grid || index < 0 || generation.producer.hass.states !== candidate.states || !matchesGridChild(card, card.parentElement, grid,
+        grid.shadowRoot?.getElementById('root'), generation, index)) return;
+    generation.grid = grid;
+    generation.cards[index] = {card, states: candidate.states};
+    offerGeneration(load, generation);
+  }
+  function installAutoEntities() {
+    if (!active || restoreAutoEntities) return;
+    const producerProto = host.customElements.get('auto-entities')?.prototype;
+    if (!producerProto) return;
+    const configure = Object.getOwnPropertyDescriptor(producerProto, 'setConfig');
+    const select = Object.getOwnPropertyDescriptor(producerProto, 'update_entities');
+    const apply = Object.getOwnPropertyDescriptor(producerProto, 'update_card');
+    const methodSource = method => typeof method?.value === 'function' ? Function.prototype.toString.call(method.value) : '';
+    if (!methodSource(configure).startsWith('function(t){var e,n,r,i=this;if(!t)throw new Error("No configuration.");') ||
+        methodSource(select) !== 'function(){return r.apply(this,arguments)}' ||
+        methodSource(apply) !== 'function(t){return i.apply(this,arguments)}') return;
+    function configureWrapper(config, ...args) {
+      const load = current;
+      configured.delete(this);
+      if (load?.generation?.producer === this) invalidateGeneration(load, load.generation);
+      const result = Reflect.apply(configure.value, this, [config, ...args]);
+      if (load?.directSlot === config && load.device && clean(load) && Object.getPrototypeOf(this) === producerProto &&
+          deviceSelector(this._config) === load.device) configured.set(this, {load, config: this._config});
+      return result;
+    }
+    function selectWrapper(...args) {
+      const load = current;
+      const eligible = this.update_card === applyWrapper && selectedProducer(this, load);
+      const result = Reflect.apply(select.value, this, args);
+      if (!eligible || !result?.then) return result;
+      const selection = {producer: this, config: this._config, states: this.hass.states, output: null, ids: null};
+      load.selection = selection;
+      result.then(output => { selection.output = output; selection.ids = outputIds(output); }, () => {
+        if (load.selection === selection) { load.selection = null; invalidateGeneration(load, load.generation); }
+      });
+      return result;
+    }
+    function applyWrapper(output, ...args) {
+      const load = current, selection = load?.selection, previous = load?.generation, before = this._entities;
+      const selected = selection?.producer === this && selection.output === output && selection.config === this._config &&
+        this.update_entities === selectWrapper && selectedProducer(this, load) && selection.states === this.hass.states;
+      const ids = selected ? outputIds(output) : null;
+      const result = Reflect.apply(apply.value, this, [output, ...args]);
+      if (!ids || !sameIds(ids, selection.ids) || !result?.then) {
+        if (selection?.producer === this) load.selection = null;
+        if (previous?.producer === this) invalidateGeneration(load, previous);
+        return result;
+      }
+      const noChange = previous?.producer === this && previous.applied && previous.output === before &&
+        this._entities === before && sameIds(ids, previous.ids);
+      if (!noChange) invalidateGeneration(load, previous);
+      const sequence = (load.generationNumber ?? 0) + 1;
+      const generation = noChange ? previous : clean(load) && this._entities === output && Number.isSafeInteger(sequence)
+        ? {producer: this, config: selection.config, output, ids, cards: [], number: sequence} : null;
+      if (generation && !noChange) load.generationNumber = sequence;
+      load.generation = generation;
+      result.then(() => {
+        if (load.selection === selection) load.selection = null;
+        // Auto Entities can finish applying the output before Home Assistant mounts its wrapper.
+        if (!generation || !currentOutput(load, generation)) return;
+        generation.applied = true;
+        offerGeneration(load, generation);
+      }, () => {
+        if (load.selection === selection) load.selection = null;
+        invalidateGeneration(load, generation);
+      });
+      return result;
+    }
+    restoreAutoEntities = () => {
+      if (producerProto.setConfig === configureWrapper) restore(producerProto, 'setConfig', configure);
+      if (producerProto.update_entities === selectWrapper) restore(producerProto, 'update_entities', select);
+      if (producerProto.update_card === applyWrapper) restore(producerProto, 'update_card', apply);
+    };
+    try {
+      Object.defineProperty(producerProto, 'setConfig', {...configure, value: configureWrapper});
+      Object.defineProperty(producerProto, 'update_entities', {...select, value: selectWrapper});
+      Object.defineProperty(producerProto, 'update_card', {...apply, value: applyWrapper});
+    } catch { restoreAutoEntities(); }
+  }
+  function installEntityRender() {
+    if (!active || restoreEntityRender) return;
+    const cardProto = host.customElements?.get('hui-entity-card')?.prototype;
+    const descriptor = cardProto && Object.getOwnPropertyDescriptor(cardProto, 'render');
+    if (typeof descriptor?.value !== 'function') throw Error('mounted_entity_render_unavailable');
+    function render(...args) {
+      const previous = rendering, load = current, hass = this.hass, id = this._config?.entity;
+      const view = validId(id) && hass?.connection === load?.connection && activeView(this, load);
+      const candidate = view ? {load, id, states: hass.states, bin: null, generation: load.generation} : null;
+      rendering = candidate;
+      try {
+        const result = Reflect.apply(descriptor.value, this, args);
+        if (candidate?.bin && bins.get(load.owner) === candidate.bin && !result?.then &&
+            this._config?.entity === id && this.hass?.connection === load.connection &&
+            this.hass.states === candidate.states && activeView(this, load) === view) {
+          candidate.bin.rendered.add(id);
+          if (candidate.generation) recordGridRender(this, candidate);
+        }
+        return result;
+      } finally { rendering = previous; }
+    }
+    Object.defineProperty(cardProto, 'render', {...descriptor, value: render});
+    restoreEntityRender = () => { if (cardProto.render === render) restore(cardProto, 'render', descriptor); };
+  }
   function bind(collectorArm, collectorStop, collectorFlush) {
     if (typeof collectorArm !== 'function' || arm) throw Error('Collector already bound or unavailable');
     if (collectorStop !== undefined && typeof collectorStop !== 'function') throw Error('Invalid collector stop');
@@ -89,7 +315,7 @@ export function installEntityObserverLoad(options) {
     if (current && root === current.root && hass?.connection === current.connection && clean(current)) tokens.set(token, current);
     return token;
   }
-  function read(token, id, present) {
+  function read(token, id, present, operation, states, state) {
     if (!active) return;
     try {
       if (!validId(id) || typeof present !== 'boolean' || ++readCount > 65536) throw Error('Invalid or excessive reads');
@@ -101,11 +327,14 @@ export function installEntityObserverLoad(options) {
       if (!bin) {
         if (bins.size >= 16) throw Error('Too many read owners');
         bin = {owner: captured, eligible: true, accessed: Object.create(null), missing: new Set()}; bins.set(captured, bin);
+        if (mountedEntityCardWitness === true && captured !== null) bin.rendered = new Set();
       }
       bin.eligible &&= eligible;
       if (present) {
         if (!Object.hasOwn(bin.accessed, id) && ++idCount > 8192) throw Error('Too many observed ids');
         bin.accessed[id] = (bin.accessed[id] ?? 0) + 1;
+        if (rendering && eligible && operation === 'get' && rendering.load === load &&
+            rendering.id === id && rendering.states === states && state?.entity_id === id) rendering.bin = bin;
       } else {
         if (!bin.missing.has(id) && ++idCount > 8192) throw Error('Too many observed ids');
         bin.missing.add(id);
@@ -136,7 +365,8 @@ export function installEntityObserverLoad(options) {
         throw Error('Read projection differs from callback');
       }
       const projections = Object.freeze(batch.map(bin => Object.freeze({owner: bin.owner,
-        lifetime_clean: bin.eligible, accessed: Object.freeze({...bin.accessed}), missing: Object.freeze([...bin.missing])})));
+        lifetime_clean: bin.eligible, accessed: Object.freeze({...bin.accessed}), missing: Object.freeze([...bin.missing]),
+        ...(bin.rendered ? {rendered: Object.freeze([...bin.rendered])} : {})})));
       const projection = Object.freeze({raw, utf8Bytes: encoder.encode(raw).length, owners: projections,
         audit_eligible: false, complete: false});
       onProjection(projection);
@@ -196,7 +426,8 @@ export function installEntityObserverLoad(options) {
                 throw Error('Invalid begin result');
               }
               load.ready = Object.freeze({handle: ready.handle, nonce: ready.nonce, life: ready.life,
-                ...(ready.context === undefined ? {} : {context: ready.context})});
+                ...(ready.context === undefined ? {} : {context: ready.context}),
+                ...(autoEntitiesDeviceGrid === true && ready.read_policy === readPolicy ? {readPolicy} : {})});
               return load.ready;
             });
             await bounded(begin);
@@ -211,6 +442,11 @@ export function installEntityObserverLoad(options) {
             await bounded((async () => {
               if (!clean(load) || !load.ready) throw Error('Source capture without ownership');
               load.raw = raw;
+              if (load.ready.readPolicy === readPolicy && typeof native.cohort === 'function') {
+                const rawSlot = raw?.views?.[0]?.cards?.[0];
+                const device = deviceSelector(rawSlot);
+                if (device) { load.rawSlot = rawSlot; load.device = device; }
+              }
               // The injected codec snapshots the actual response before its first await.
               const identity = await codec(raw);
               if (!sourceValid(identity) || !clean(load)) throw Error('Invalid or late captured source');
@@ -274,7 +510,13 @@ export function installEntityObserverLoad(options) {
     if (active && load) {
       inflight.delete(load);
       if (load.panel !== this || this.lovelace?.rawConfig !== raw || load.published || !clean(load)) retire(load, 'config_publication_changed');
-      else load.published = true;
+      else {
+        load.published = true;
+        if (load.rawSlot && args[0] === raw && raw.views?.[0]?.cards?.[0] === load.rawSlot) {
+          const normalizedSlot = this.lovelace.config?.views?.[0]?.cards?.[0];
+          if (deviceSelector(load.rawSlot) === load.device && deviceSelector(normalizedSlot) === load.device) load.directSlot = normalizedSlot;
+        }
+      }
     }
     return result;
   }
@@ -286,6 +528,14 @@ export function installEntityObserverLoad(options) {
     Object.defineProperty(proto, '_setLovelaceConfig', {configurable: true, writable: true,
       enumerable: publishDescriptor?.enumerable ?? false, value: publishWrapper});
     Object.defineProperty(proto, installation, {configurable: true, value: port});
+    if (mountedEntityCardWitness === true) {
+      if (host.customElements?.get('hui-entity-card')) installEntityRender();
+      else host.customElements.whenDefined('hui-entity-card').then(installEntityRender).catch(fail);
+    }
+    if (autoEntitiesDeviceGrid === true && typeof native.cohort === 'function') {
+      if (host.customElements?.get('auto-entities')) installAutoEntities();
+      else host.customElements?.whenDefined('auto-entities').then(installAutoEntities).catch(() => {});
+    }
   } catch (error) { fail(error); }
   return port;
 }
