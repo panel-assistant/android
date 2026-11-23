@@ -491,9 +491,7 @@ AppInstaller.download("https://cdn.example/app.apk", destination, 1024L, abort) 
     }
 
     @Test fun packageManagerRejectionIsDurableWhileOtherOutputStaysRetryable() {
-        // A `pm install` `Failure [...]` line is a durable rejection of THIS artifact — retrying the same
-        // pin cannot help — so it is Rejected; anything else is a transient Retryable. The message
-        // preserves the historical "install failed: <output>" text exactly.
+        // Only a known permanent rejection classifies the artifact itself as rejected.
         assertEquals(
             InstallOutcome.Rejected("install failed: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]"),
             AppInstaller.installFailure("Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]"),
@@ -506,6 +504,17 @@ AppInstaller.download("https://cdn.example/app.apk", destination, 1024L, abort) 
             InstallOutcome.Retryable("install failed: "),
             AppInstaller.installFailure(""),
         )
+    }
+
+    @Test fun mutablePackageManagerFailuresAndSuccessInDiagnosticTextAreRetryable() {
+        val failures = listOf(
+            "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]",
+            "Failure [INSTALL_FAILED_VERSION_DOWNGRADE]",
+            "Failure [INSTALL_FAILED_INTERNAL_ERROR: Previous release named Success]",
+        )
+        for (reply in failures) {
+            assertEquals(InstallOutcome.Retryable("install failed: $reply"), AppInstaller.classifyPmInstallReply(reply))
+        }
     }
 
     @Test fun aMissingPackageManagerReplyDoesNotCertifyThatTheInstallFailed() {

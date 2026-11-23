@@ -339,7 +339,7 @@ int main(int argc, char **argv) {
         "OVERLAY com.foo allow\n", "OVERLAY com.foo default\n", "OVERLAY com.foo ignore\n",
         "OVERLAY com.foo foreground\n", "OVERLAY com.foo wipe\n", "OVERLAY\n", "OVERLAY com.foo\n",
         "INSTALL /data/user/0/io.panelassistant.android/files/helper-install-staging/update.apk\n",
-        "INSTALLSTREAM 3\n",
+        "INSTALLSTREAM 3\n", "INSTALLSTREAM2 3\n", "INSTALLSTREAMUPGRADE2 3\n",
         "INSTALLGC /data/user/0/io.panelassistant.android/files/helper-install-staging/update.apk\n",
         "COMPANIONBACKUP io.homeassistant.companion.android.minimal\n",
         "COMPANIONBACKUP com.attacker.fake\n",

@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -17,6 +18,7 @@
 #include "screen.h"
 #include "server.h"
 #include "sysexec_stub.h"
+#include "test_tmp.h"
 
 // Host-only redirection keeps production GOVREAD paths fixed while socket clients supply files.
 int __real_open(const char *path, int flags, ...);
@@ -60,6 +62,29 @@ int __wrap_open(const char *path, int flags, ...) {
     return __real_open(path, flags, mode);
 }
 
+// Inject ENOSPC into only the first staged APK write after the configured byte count.
+static _Thread_local int install_stage_fault;
+static _Thread_local size_t install_stage_remaining;
+
+ssize_t __real_write(int fd, const void *buf, size_t count);
+ssize_t __wrap_write(int fd, const void *buf, size_t count) {
+    if (!install_stage_fault) return __real_write(fd, buf, count);
+    struct stat output, stage;
+    if (fstat(fd, &output) != 0 || !S_ISREG(output.st_mode) ||
+        stat(HAPANELD_TEST_TMP "/.hapaneld-helper-test/hapaneld-install.apk", &stage) != 0 ||
+        output.st_dev != stage.st_dev || output.st_ino != stage.st_ino)
+        return __real_write(fd, buf, count);
+    if (!install_stage_remaining) {
+        install_stage_fault = 0;
+        errno = ENOSPC;
+        return -1;
+    }
+    if (count > install_stage_remaining) count = install_stage_remaining;
+    ssize_t written = __real_write(fd, buf, count);
+    if (written > 0) install_stage_remaining -= (size_t)written;
+    return written;
+}
+
 static volatile sig_atomic_t running = 1;
 static int listener = -1;
 
@@ -85,6 +110,18 @@ int main(int argc, char **argv) {
     if (gfx) sysexec_stub_add_popen("dumpsys gfxinfo io.panelassistant.android", gfx, 0);
     const char *wifi = getenv("HAPANELD_TEST_WIFI_STATUS");
     if (wifi) sysexec_stub_add_popen("cmd wifi status", wifi, 0);
+    const char *stage_bytes = getenv("HAPANELD_TEST_STREAM_STAGE_ENOSPC_AFTER");
+    if (stage_bytes) {
+        char *end;
+        errno = 0;
+        unsigned long bytes = strtoul(stage_bytes, &end, 10);
+        if (errno != 0 || end == stage_bytes || *end || bytes == 0 || bytes > 256UL * 1024 * 1024)
+            return 2;
+        install_stage_remaining = bytes;
+        install_stage_fault = 1;
+    }
+    const char *pm_failure = getenv("HAPANELD_TEST_PM_FIRST_FAILURE");
+    if (pm_failure) sysexec_stub_add_popen_times("pm install", pm_failure, 1 << 8, 1);
     static const char *const adb_names[] = { "service.adb.listen_addrs", "service.adb.tcp.port",
         "persist.adb.tcp.port", "service.adb.tls.port", "persist.adb.tls_server.enable" };
     for (unsigned i = 0; i < 5; i++) {
