@@ -336,10 +336,15 @@ class PanelAssistantFilterTransportOwnerTest {
     @Test fun `older schema retries full prototype offer without filter and reconnect restores it`() = runTest {
         val reporter = PanelAssistantFilterReporter()
         val loads = PanelAssistantFilterLoadOwner(reporter, monotonicMillis = { testScheduler.currentTime })
-        val first = Socket("legacy", listOf("management"))
+        val legacyCapabilities = listOf("management", PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL)
+        val first = Socket("legacy", legacyCapabilities)
         first.helloReply = { frame ->
-            if (frame.getLong("id") == 1L) refusal(1, "invalid_format")
-            else accepted(frame.getLong("id"), "legacy", listOf("management"))
+            val id = frame.getLong("id")
+            val logs = frame.optJSONObject("logs")
+            val unsupported = frame.getJSONArray("capabilities").length() > 16 ||
+                frame.has("rest_api_fallback") || logs?.has("reliable") == true || logs?.has("stream") == true
+            if (unsupported) refusal(id, "invalid_format")
+            else accepted(id, "legacy", legacyCapabilities)
         }
         val second = Socket("fresh", listOf("management", "entity_filter"))
         val logs = PanelAssistantLogs(emptyMap(), { JSONObject().put("host", "collector.lan") })
@@ -355,6 +360,7 @@ class PanelAssistantFilterTransportOwnerTest {
             val original = hellos[0]
             val fallback = hellos[1]
             assertEquals(presence.toString(), original.getJSONObject("presence").toString())
+            assertEquals(1, original.getInt("rest_api_fallback"))
             assertEquals(17, original.getJSONArray("capabilities").length())
             assertEquals(original.getJSONArray("capabilities").strings().filterNot { it == "entity_filter" },
                 fallback.getJSONArray("capabilities").strings())
@@ -362,11 +368,13 @@ class PanelAssistantFilterTransportOwnerTest {
             assertEquals(listOf(1L, 2L), hellos.map { it.getLong("id") })
             val expected = JSONObject(original.toString()).put("id", 2)
                 .put("capabilities", JSONArray(original.getJSONArray("capabilities").strings().filterNot { it == "entity_filter" }))
+            expected.remove("rest_api_fallback")
             expected.getJSONObject("logs").remove("reliable")
             expected.getJSONObject("logs").remove("stream")
             assertEquals(expected.toString(), fallback.toString())
             assertEquals(PanelAssistantTransportPhase.CONNECTED, owner.status.phase)
-            assertEquals(listOf("management"), owner.status.session!!.capabilities)
+            assertEquals(legacyCapabilities, owner.status.session!!.capabilities)
+            assertNull(owner.status.session!!.restApiFallbackKey)
             assertFalse(reporter.snapshot().active)
             assertFalse(loads.snapshot().active)
             assertNull(owner.createFilterObserver { PanelAssistantFilterReporter.Applied() }!!.begin("request", "lovelace", "main"))
@@ -379,6 +387,7 @@ class PanelAssistantFilterTransportOwnerTest {
             val fresh = second.sent.first()
             assertEquals(1L, fresh.getLong("id"))
             assertEquals(original.getJSONArray("capabilities").strings(), fresh.getJSONArray("capabilities").strings())
+            assertEquals(1, fresh.getInt("rest_api_fallback"))
             assertEquals(1, fresh.getJSONObject("logs").getInt("reliable"))
             assertTrue(reporter.snapshot().active)
         } finally { owner.close(); runCurrent() }

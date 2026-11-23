@@ -225,9 +225,10 @@ internal class StubTest : PanelRuntimeRig() {
     }
 
     @Test fun theGatePersistsAcrossARestartAndALaterHelloWithoutRestRetiredReopensIt() {
-        val closing = hello(PanelAssistantTransportProtocol.CAPABILITY_REST_RETIRED, "management")
+        // The app no longer offers rest_retired (rest_api_optional took its slot), so no hello can grant it; the
+        // stored grant still drives the gate it always did.
         val persisted = PaneldServerHttpFixture().use { first ->
-            assertTrue(first.config.recordPanelAssistantGrant(closing.capabilities))
+            assertTrue(first.config.recordPanelAssistantGrant(listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_RETIRED, "management")))
             first.values.toMap()
         }
         PaneldServerHttpFixture().use { restarted ->

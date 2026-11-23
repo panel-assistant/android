@@ -372,7 +372,10 @@ internal sealed interface ApkCommit {
 }
 
 /** Everything a commit checks before it asks for approval, the same for every door. */
-internal fun prepareApkCommit(routes: ControlPlaneRouteDependencies, token: String): ApkCommit {
+internal fun prepareApkCommit(
+    routes: ControlPlaneRouteDependencies,
+    token: String,
+): ApkCommit {
     val dependencies = routes.apkUpload
     fun answered(status: HttpStatusCode, body: String) = ApkCommit.Answered(ControlPlaneAnswer(status, body))
     if (!dependencies.enabled()) {

@@ -2,19 +2,24 @@ package io.panelassistant.android
 
 import android.content.SharedPreferences
 import com.sun.net.httpserver.HttpServer
+import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
 import io.panelassistant.android.sensors.DashboardHaApiSessionProvider
 import io.panelassistant.android.panelassistant.PanelAssistantHelloIdentity
+import io.panelassistant.android.panelassistant.PanelAssistantSession
 import io.panelassistant.android.panelassistant.PanelAssistantTransportConnection
 import io.panelassistant.android.panelassistant.PanelAssistantTransportDemand
 import io.panelassistant.android.panelassistant.PanelAssistantTransportOwner
+import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import java.io.IOException
 import java.lang.reflect.Proxy
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.selects.onTimeout
@@ -36,6 +41,10 @@ class HaConnectionRoutesTest {
     private val instance = "a".repeat(32)
     private val user = "b".repeat(32)
     private val helloIdentity = PanelAssistantHelloIdentity(did = "0".repeat(64), appVersion = "1.0.0", appVersionCode = 1)
+    // Standard P-256 generator, encoded as a named-curve SubjectPublicKeyInfo.
+    private val verifierHex = "3059301306072a8648ce3d020106082a8648ce3d03010703420004" +
+        "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296" +
+        "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5"
     private fun server() = Endpoint().also { servers += it }
     @After fun close() { servers.forEach { it.close() }; HaCredentialManager.forgetRefusal() }
 
@@ -179,6 +188,245 @@ class HaConnectionRoutesTest {
         assertEquals(emptySet<String>(), push("another"))
         assertEquals(setOf("device_id"), push("opaque"))
         native.owner.close()
+    }
+
+    @Test fun anAcceptedHelloRecordsItsRestApiGrantAndTheAddressItsSocketReached() = runTest {
+        val ha = server()
+        val (config, values) = config(ha.url)
+        val owner = HaConnectionRoutes.current(config).owner
+        val native = native(config, Socket(connectedPeer = java.net.InetAddress.getByName("192.0.2.5")))
+        native.owner.replaceDemand(PanelAssistantTransportDemand(owner, helloIdentity))
+        runCurrent()
+        assertEquals("the session's socket address, recorded first at bind", "192.0.2.5", config.haSessionPeers.first())
+        assertFalse("no grant in this hello", config.restApiOptionalGranted)
+        native.owner.close()
+
+        val granted = io.panelassistant.android.panelassistant.PanelAssistantSession(
+            protocol = 5, token = "opaque", integrationVersion = "1.1.0",
+            capabilities = listOf(io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL),
+            connectedPeer = java.net.InetAddress.getByName("::ffff:192.0.2.6"),
+            restApiFallbackKey = verifierHex,
+        )
+        // A dual-stack Home Assistant: the route's host resolves to both families, recorded beside the socket's.
+        val resolved = mutableListOf<String>()
+        assertTrue(bindAcceptedHello(config, HaConnectionRoutes.current(config), granted) { host ->
+            resolved += host
+            listOf(java.net.InetAddress.getByName("192.168.50.8"), java.net.InetAddress.getByName("2001:db8:0:0:0:0:0:8"))
+        })
+        assertEquals(listOf(java.net.URI(HaConnectionRoutes.current(config).url).host), resolved)
+        assertTrue(config.restApiOptionalGranted)
+        assertTrue(Config(preferences(values, true)).restApiAuthorization().off)
+        assertEquals(listOf("192.0.2.6", "192.168.50.8", "2001:db8:0:0:0:0:0:8"), config.haSessionPeers)
+        // A failed lookup keeps the connected peer alone.
+        assertTrue(bindAcceptedHello(config, HaConnectionRoutes.current(config), granted) { throw java.net.UnknownHostException(it) })
+        assertEquals(listOf("192.0.2.6"), config.haSessionPeers)
+
+        // Panel Assistant removed the panel: its next hello is refused entry_removed, and the grant goes with it.
+        val removed = native(config, Socket(refuse = io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol.CODE_ENTRY_REMOVED))
+        removed.owner.replaceDemand(PanelAssistantTransportDemand(owner, helloIdentity))
+        runCurrent()
+        assertFalse(config.restApiOptionalGranted)
+        val reopened = Config(preferences(values, true)).restApiAuthorization()
+        assertFalse(reopened.off)
+        assertNull(reopened.fallbackKey)
+        assertEquals("", config.haSessionPeer)
+        removed.owner.close()
+
+        assertTrue(config.setHaConnection("http://replacement.invalid:8123", "replacement"))
+        assertFalse(config.restApiAuthorization().off)
+        assertTrue(bindAcceptedHello(config, HaConnectionRoutes.current(config), granted) { emptyList() })
+        assertTrue(Config(preferences(values, true)).restApiAuthorization().off)
+    }
+
+    @Test fun aLegacyOrMalformedHelloKeepsTheRestApiAvailableUntilAValidGrant() {
+        val (config, values) = config("http://original.invalid:8123")
+        val capability = PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL
+        val route = HaConnectionRoutes.current(config)
+        values[Config.REST_API_OPTIONAL_GRANTED_PREF] = true
+        assertFalse("a persisted capability-only grant predates fallback proof", config.restApiAuthorization().off)
+
+        fun accept(capabilities: List<String>, key: Any?, offeredFallback: Boolean = true) {
+            val result = JSONObject().put("protocol", 5).put("session", "opaque")
+                .put("integration", JSONObject().put("version", "1.1.0"))
+                .put("capabilities", JSONArray(capabilities))
+                .put("rest_api_fallback_key", key)
+            val frame = JSONObject().put("id", 1L).put("type", "result").put("success", true).put("result", result)
+            val hello = PanelAssistantTransportProtocol.helloOutcome(frame, 1L, restApiFallback = offeredFallback)
+                as io.panelassistant.android.panelassistant.PanelAssistantHelloOutcome.Accepted
+            assertTrue(bindAcceptedHello(config, route, hello.session))
+        }
+
+        val malformed = listOf(null, JSONObject(), "0".repeat(182), verifierHex.uppercase(),
+            verifierHex.dropLast(128) + "0".repeat(128))
+        for (key in malformed) {
+            accept(listOf(capability), key)
+            assertFalse(config.restApiAuthorization().off)
+            assertNull(config.restApiAuthorization().fallbackKey)
+        }
+        accept(emptyList(), verifierHex)
+        assertFalse(config.restApiAuthorization().off)
+        accept(listOf(capability), verifierHex, offeredFallback = false)
+        assertFalse(config.restApiAuthorization().off)
+        accept(listOf(capability), verifierHex)
+        assertTrue(config.restApiAuthorization().off)
+        val original = config.restApiAuthorization().fallbackKey
+        assertNotNull(original)
+        val next = java.security.KeyPairGenerator.getInstance("EC")
+            .apply { initialize(java.security.spec.ECGenParameterSpec("secp256r1")) }
+            .generateKeyPair().public
+        accept(listOf(capability), next.encoded.joinToString("") { "%02x".format(it) })
+        assertArrayEquals(next.encoded, config.restApiAuthorization().fallbackKey?.encoded)
+
+        assertTrue(config.commitRaw(config.specOf("rest_api"), "true"))
+        assertFalse(config.restApiAuthorization().off)
+        accept(listOf(capability), null)
+        assertNull(config.restApiAuthorization().fallbackKey)
+        accept(listOf(capability), verifierHex)
+        assertTrue(config.restApi)
+        assertFalse(config.restApiAuthorization().off)
+        assertNotNull(config.restApiAuthorization().fallbackKey)
+
+        assertTrue(config.setHaConnection("http://replacement.invalid:8123", null))
+        val restarted = Config(preferences(values, true)).restApiAuthorization()
+        assertFalse(restarted.off)
+        assertNull(restarted.fallbackKey)
+        assertTrue(config.commitRaw(config.specOf("rest_api"), "false"))
+        assertTrue(Config(preferences(values, true)).restApiAuthorization().off)
+    }
+
+    @Test fun previouslyVerifiedPolicySurvivesLegacyMigrationAndFallbackLoss() {
+        val capability = listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL)
+        val legacyCases: List<Pair<String, (Config) -> Boolean>> = listOf(
+            "binding replacement" to { config: Config -> config.setHaConnection("http://replacement.invalid:8123", "replacement") },
+            "legacy hello" to { config: Config ->
+                bindAcceptedHello(config, HaConnectionRoutes.current(config), PanelAssistantSession(
+                    protocol = 5, token = "opaque", integrationVersion = "1.1.0",
+                    capabilities = emptyList(), connectedPeer = InetAddress.getByName("192.0.2.8"),
+                )) { emptyList() }
+            },
+        )
+        for ((scenario, loseFallback) in legacyCases) {
+            val (config, values) = config("http://original.invalid:8123")
+            // Stored by builds before activation became separate from the verifier.
+            values[Config.REST_API_OPTIONAL_GRANTED_PREF] = true
+            values["device_local_rest_api_fallback_key"] = verifierHex
+            values[Config.HA_SESSION_PEER_PREF] = "192.0.2.6"
+            assertTrue(scenario, config.restApiAuthorization().off)
+            assertTrue(scenario, loseFallback(config))
+
+            val restarted = Config(preferences(values, true))
+            val state = restarted.restApiAuthorization()
+            assertTrue(scenario, state.off)
+            assertNull(scenario, state.fallbackKey)
+            assertTrue(scenario, state.peers.isEmpty())
+            assertFalse(scenario, releaseRemovedEntry(restarted, HaConnectionRoutes.current(restarted)))
+            assertTrue(scenario, restarted.restApiAuthorization().off)
+
+            assertTrue(scenario, restarted.recordRestApiSession(capability, peer = null, fallbackKey = verifierHex))
+            assertTrue(scenario, restarted.restApiAuthorization().peers.isEmpty())
+            assertTrue(scenario, releaseRemovedEntry(restarted, HaConnectionRoutes.current(restarted)))
+            assertFalse(scenario, Config(preferences(values, true)).restApiAuthorization().off)
+        }
+    }
+
+    @Test fun onlyTheRouteThatSurvivesAddressLookupMayLearnAndRecordGrants() {
+        val interleavings = listOf(
+            BindingChange.NONE to false,
+            BindingChange.SAME_OWNER to false,
+            BindingChange.SAME_OWNER to true,
+            BindingChange.DIFFERENT_OWNER to false,
+            BindingChange.DIFFERENT_OWNER to true,
+        )
+        for ((change, duringLookup) in interleavings) {
+            for (advertisesRoutes in listOf(false, true)) {
+                val case = "$change, duringLookup=$duringLookup, advertisesRoutes=$advertisesRoutes"
+                val (config, _) = config("http://original.invalid:8123")
+                val route = HaConnectionRoutes.current(config)
+                val hello = PanelAssistantSession(
+                    protocol = 5, token = "hello-token", integrationVersion = "1.1.0",
+                    capabilities = listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_RETIRED,
+                        PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL),
+                    connectedPeer = InetAddress.getByName("192.0.2.6"),
+                    restApiFallbackKey = verifierHex,
+                    connection = advertisement().takeIf { advertisesRoutes },
+                    entryId = "entry",
+                    haFacts = JSONObject().put("device_id", "dev1"),
+                )
+                val rebind = FutureTask { changeBinding(config, route, change) }
+                if (!duringLookup) rebind.run()
+                var lookedUp = false
+                var completedDuringLookup = false
+                var wroteBeforeLookup = false
+                val accepted = bindAcceptedHello(config, route, hello) {
+                    lookedUp = true
+                    wroteBeforeLookup = config.restApiOptionalGranted || config.uiRoutesClosed ||
+                        HaConnectionRoutes.panelAssistantEntryId(config) != null
+                    if (duringLookup) {
+                        Thread(rebind).start()
+                        rebind.get(5, TimeUnit.SECONDS)
+                        completedDuringLookup = true
+                    }
+                    listOf(InetAddress.getByName("192.168.50.8"))
+                }
+
+                if (!duringLookup || lookedUp) rebind.get(5, TimeUnit.SECONDS)
+                val current = change == BindingChange.NONE
+                assertEquals(case, current || duringLookup, lookedUp)
+                assertFalse(case, wroteBeforeLookup)
+                assertEquals(case, duringLookup, completedDuringLookup)
+                assertEquals(case, current, accepted)
+                assertEquals(case, current, config.restApiOptionalGranted)
+                assertEquals(case, current, config.uiRoutesClosed)
+                assertEquals(case, if (current) listOf("192.0.2.6", "192.168.50.8") else emptyList<String>(), config.haSessionPeers)
+                assertEquals(case, if (current && advertisesRoutes) "entry" else null, HaConnectionRoutes.panelAssistantEntryId(config))
+                assertEquals(case, if (current) "dev1" else null, PanelAssistantHaFactsStore.read(config)?.deviceId)
+            }
+        }
+    }
+
+    @Test fun onlyTheCurrentBindingCanClearTheRestApiGrantOnEntryRemoved() = runTest {
+        val ha = server()
+        val capability = listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL)
+        val granted = PanelAssistantSession(protocol = 5, token = "opaque", integrationVersion = "1.1.0",
+            capabilities = capability, connectedPeer = InetAddress.getByName("192.0.2.6"), restApiFallbackKey = verifierHex)
+        for (change in BindingChange.entries) {
+            val (config, _) = config(ha.url)
+            val route = HaConnectionRoutes.current(config)
+            assertTrue(bindAcceptedHello(config, route, granted) { emptyList() })
+            val removed = native(config, Socket(refuse = PanelAssistantTransportProtocol.CODE_ENTRY_REMOVED, beforeRefusal = {
+                if (change != BindingChange.NONE) {
+                    changeBinding(config, route, change)
+                    val replacement = granted.copy(connectedPeer = InetAddress.getByName("192.0.2.7"))
+                    assertTrue(bindAcceptedHello(config, HaConnectionRoutes.current(config), replacement) { emptyList() })
+                }
+            }))
+            removed.owner.replaceDemand(PanelAssistantTransportDemand(route.owner, helloIdentity))
+            runCurrent()
+            assertEquals(change.name, PanelAssistantTransportProtocol.CODE_ENTRY_REMOVED, removed.owner.status.refusal)
+            assertEquals(change.name, change != BindingChange.NONE, config.restApiOptionalGranted)
+            assertEquals(change.name, change != BindingChange.NONE, config.restApiAuthorization().off)
+            assertEquals(change.name, if (change == BindingChange.NONE) "" else "192.0.2.7", config.haSessionPeer)
+            removed.owner.close()
+        }
+    }
+
+    private enum class BindingChange { NONE, SAME_OWNER, DIFFERENT_OWNER }
+
+    private fun changeBinding(config: Config, route: HaConnectionRoute, change: BindingChange) {
+        when (change) {
+            BindingChange.NONE -> assertEquals(route, HaConnectionRoutes.current(config))
+            BindingChange.SAME_OWNER -> {
+                // Provisioning replaces the access token. This owner is still identified by its refresh token.
+                assertTrue(config.setHaConnection(route.owner.url, "replacement-access"))
+                val replacement = HaConnectionRoutes.current(config)
+                assertEquals(route.owner, replacement.owner)
+                assertNotEquals(route.epoch, replacement.epoch)
+            }
+            BindingChange.DIFFERENT_OWNER -> {
+                assertTrue(config.setHaConnection("http://replacement.invalid:8123", null))
+                assertNotEquals(route.owner, HaConnectionRoutes.current(config).owner)
+            }
+        }
     }
 
     @Test fun aRouteThatStopsAnsweringStillMovesTheRendererToItsPeer() = runTest {
@@ -446,7 +694,8 @@ class HaConnectionRoutesTest {
             jitter = { bound -> bound },
             log = {},
             observeForHello = { true },
-            onConnection = { session, accepted -> bindAcceptedHello(config, session.route, accepted, onBound) },
+            onConnection = { session, accepted -> bindAcceptedHello(config, session.route, accepted, onBound = onBound) },
+            onEntryRemoved = { session -> releaseRemovedEntry(config, session.route) },
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },
         )
         return Native(owner, connects)
@@ -455,6 +704,9 @@ class HaConnectionRoutesTest {
     /** Panel Assistant's side of one native socket: accepts the hello and, unless told not to, answers pings. */
     private class Socket(
         private val answerPings: Boolean = true,
+        override val connectedPeer: java.net.InetAddress? = null,
+        private val refuse: String? = null,
+        private val beforeRefusal: () -> Unit = {},
         private val hello: (JSONObject) -> Unit = {},
     ) : PanelAssistantTransportConnection {
         private val inbound = Channel<String>(Channel.UNLIMITED)
@@ -463,7 +715,12 @@ class HaConnectionRoutesTest {
             val frame = JSONObject(text)
             val id = frame.getLong("id")
             when (frame.getString("type")) {
-                "panel_assistant/hello" -> inbound.trySend(JSONObject().put("id", id).put("type", "result")
+                "panel_assistant/hello" -> if (refuse != null) {
+                    beforeRefusal()
+                    inbound.trySend(JSONObject().put("id", id).put("type", "result").put("success", false)
+                        .put("error", JSONObject().put("code", refuse).put("message", "refused")).toString())
+                }
+                else inbound.trySend(JSONObject().put("id", id).put("type", "result")
                     .put("success", true).put("result", JSONObject().put("protocol", 5).put("session", "opaque")
                         .put("capabilities", JSONArray()).put("integration", JSONObject().put("version", "1.0.0"))
                         .put("channels", JSONObject().put("accepted", 0).put("unknown", JSONArray())).also(hello)).toString())

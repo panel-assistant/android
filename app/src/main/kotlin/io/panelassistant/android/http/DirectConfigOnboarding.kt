@@ -34,8 +34,11 @@ internal class DirectConfigOnboarding(private val config: Config) {
      * key and is stored whatever this decides, because a handed-over address that did not answer still
      * means Home Assistant deployed this panel.
      */
-    suspend fun augmentPostWithVerifiedHandover(posted: Parameters): HandoverConfigPost =
-        rewritePostForHandover(posted, config.haUrl) { offered ->
+    suspend fun augmentPostWithVerifiedHandover(
+        posted: Parameters,
+        currentHaUrl: String = config.haUrl,
+    ): HandoverConfigPost =
+        rewritePostForHandover(posted, currentHaUrl) { offered ->
             (withTimeoutOrNull(HaUrlHandover.PROBE_DEADLINE_MS) { verifyHandedOverHaUrl(offered) }
                 ?: HaUrlHandover.Outcome.TIMEOUT)
                 .also { Log.i(TAG, "config: handed-over Home Assistant URL verification ${it.name.lowercase()}") }

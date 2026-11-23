@@ -56,10 +56,27 @@ internal fun bindAcceptedHello(
     route: HaConnectionRoute?,
     accepted: io.panelassistant.android.panelassistant.PanelAssistantSession,
     onBound: () -> Unit = {},
+    /** Runs here, on the owner's IO worker, never in the HTTP request path. */
+    resolve: (String) -> List<java.net.InetAddress> = { host -> java.net.InetAddress.getAllByName(host).toList() },
 ): Boolean {
     if (route == null || !HaConnectionRoutes.isCurrent(config, route)) return false
-    if (accepted.connection?.let { HaConnectionRoutes.learn(config, route, it, accepted.entryId) } == false) return false
-    config.recordPanelAssistantGrant(accepted.capabilities)
+    // The route carries the epoch from before this lookup. Learning the first binding can advance it,
+    // so validate that original route and hold the configuration lock through learning and the grants.
+    val peers = sessionPeers(accepted.connectedPeer, route.url, resolve)
+    val bound = config.synchronizedTransaction {
+        if (!HaConnectionRoutes.isCurrent(config, route)) return@synchronizedTransaction false
+        val connection = accepted.connection
+        val updateRest = config.restApiSessionUpdate(accepted.capabilities, peers, accepted.restApiFallbackKey)
+        val recorded = if (connection != null) {
+            HaConnectionRoutes.learn(config, route, connection, accepted.entryId, update = updateRest)
+        } else {
+            updateRest == null || config.durableCommit(updateRest)
+        }
+        if (!recorded) return@synchronizedTransaction false
+        config.recordPanelAssistantGrant(accepted.capabilities)
+        true
+    }
+    if (!bound) return false
     io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.replace(config, route, accepted.haFacts, accepted.token)
     io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.hello(
         config, accepted.token, accepted.presenceOffer, accepted.presence, accepted.presenceReplied,
@@ -78,6 +95,40 @@ internal fun storeStatedPush(config: Config, op: String, args: org.json.JSONObje
     } else {
         io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.mergePush(config, op, args, session, admit)
     }
+
+/**
+ * The current route's Panel Assistant refused the hello `entry_removed`: it removed this panel, so its
+ * `rest_api_optional` grant no longer holds and the REST API serves again, which the next Home Assistant's Add
+ * panel needs (its setup read and handover come from an address that is not the old session's).
+ */
+internal fun releaseRemovedEntry(config: Config, route: HaConnectionRoute?): Boolean {
+    if (route == null) return false
+    return config.synchronizedTransaction { sameBinding(config, route) && config.forgetRestApiSession() }
+}
+
+/**
+ * Whether [route]'s binding is still the panel's: the same account and route epoch. The selected URL may move with
+ * reachability, so whole-route equality is too strict; a binding change moves the owner or the epoch
+ * ([forgetHaRoutes]). Callers hold the config lock, the fence binding changes take.
+ */
+private fun sameBinding(config: Config, route: HaConnectionRoute): Boolean =
+    HaConnectionRoutes.current(config).let { it.owner == route.owner && it.epoch == route.epoch }
+
+/**
+ * The addresses Home Assistant may call the panel from: the session's connected peer, then every address the route
+ * URL's host resolves to (a literal is itself). A failed lookup keeps the connected peer alone; with no connected
+ * peer the result is empty, which keeps the last recorded set.
+ */
+internal fun sessionPeers(
+    connected: java.net.InetAddress?,
+    routeUrl: String,
+    resolve: (String) -> List<java.net.InetAddress>,
+): List<java.net.InetAddress> {
+    connected ?: return emptyList()
+    val host = runCatching { java.net.URI(routeUrl).host }.getOrNull()?.removePrefix("[")?.removeSuffix("]")
+    val resolved = host?.takeIf(String::isNotEmpty)?.let { runCatching { resolve(it) }.getOrNull() }.orEmpty()
+    return (listOf(connected) + resolved).distinct()
+}
 
 internal class ServiceHaLinks(
     private val context: Context,
@@ -208,15 +259,16 @@ internal class ServiceHaLinks(
             sharedSettings = io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.of(config),
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },
             onConnection = { session, accepted ->
-                bindAcceptedHello(config, session.route, accepted) {
+                bindAcceptedHello(config, session.route, accepted, onBound = {
                     scope.launch {
                         if (teardownBoundary.isStopping) return@launch
                         runCatching(retryPendingAdbReplacement).onFailure { error ->
                             Log.w(TAG, "ADB replacement settlement retry failed", error)
                         }
                     }
-                }
+                })
             },
+            onEntryRemoved = { session -> releaseRemovedEntry(config, session.route) },
             checkPreferred = {
                 val route = HaConnectionRoutes.preferredCandidate(config)
                 if (route == null) false else {

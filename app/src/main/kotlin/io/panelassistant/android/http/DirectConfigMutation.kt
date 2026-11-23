@@ -1,17 +1,14 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.PanelTokens
 import io.panelassistant.android.Config
+import io.panelassistant.android.HaAuthSnapshot
+import io.panelassistant.android.PanelTokens
 import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.Validation
-import io.panelassistant.android.haClientId
-import io.panelassistant.android.haRefreshToken
+import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.haSetupHandover
 import io.panelassistant.android.haSignInAfterOriginChange
-import io.panelassistant.android.haToken
-import io.panelassistant.android.haTokenExpiry
-import io.panelassistant.android.haUrl
 import io.panelassistant.android.haUrlHandover
 import io.panelassistant.android.haUrlHandoverReason
 import io.panelassistant.android.setHaClientId
@@ -67,57 +64,72 @@ internal fun applyDirectConfigDelegatedSettings(
 
 internal data class DirectCredentialEffects(val haChanged: Boolean)
 
-/** Stage the direct form's coupled Home Assistant credentials through their real Config owners. Blank
- * secret placeholders preserve existing credentials except where the URL is explicitly cleared or the
- * Home Assistant origin changes. Kept production-used so mutations to those dependent clears reach the JVM
- * contract instead of surviving behind a per-key writer test. */
-internal fun stageDirectCredentialSettings(
-    config: Config,
+/** The writes staged together by Configure. Null leaves a field alone, while blank clears it. */
+internal class DirectCredentialMutation(
+    private val url: String?,
+    private val accessToken: String?,
+    private val refreshToken: String?,
+    private val tokenExpiry: Long?,
+    private val clientId: String?,
+    val changesAuth: Boolean,
+) {
+    fun stage(config: Config) {
+        // A posted URL was admitted by the same spec. An inadmissible stored URL refuses this whole
+        // transaction rather than storing a token alongside it.
+        if (url != null) {
+            check(config.setHaConnection(url, accessToken)) { "ha_url: the stored address is not admissible" }
+        }
+        refreshToken?.let(config::setHaRefreshToken)
+        tokenExpiry?.let(config::setHaTokenExpiry)
+        clientId?.let(config::setHaClientId)
+    }
+}
+
+/** Plan admission and staging from the same coupled credentials, including dependent clears. */
+internal fun planDirectCredentialSettings(
+    before: HaAuthSnapshot,
     posted: Map<String, String>,
-): DirectCredentialEffects {
-    val previousUrl = config.haUrl
-    val previousToken = config.haToken
-    val previousRefresh = config.haRefreshToken
-    val previousExpiry = config.haTokenExpiry
-    val previousClientId = config.haClientId
+): DirectCredentialMutation {
     val url = posted["ha_url"]
-    val moved = haSignInAfterOriginChange(previousUrl, posted)
+    val moved = haSignInAfterOriginChange(before.url, posted)
+    val clearingHa = url != null && url.isEmpty()
     val token = when {
-        url != null && url.isEmpty() -> ""
+        clearingHa -> ""
         moved != null -> moved.accessToken
         else -> posted["ha_token"]?.takeIf(String::isNotEmpty)
     }
-    // A posted URL was admitted by the same spec; only a stored address an older writer let through can
-    // be refused here, and then the whole post is refused rather than storing a token beside it.
-    if (url != null || token != null) {
-        check(config.setHaConnection(url ?: previousUrl, token)) { "ha_url: the stored address is not admissible" }
-    }
-
-    val clearingHa = url != null && url.isEmpty()
+    val stagedUrl = (url ?: before.url).takeIf { url != null || token != null }
     val refresh = when {
         clearingHa -> ""
         moved != null -> moved.refreshToken
         else -> posted["ha_refresh_token"]?.takeIf(String::isNotEmpty)
     }
-    refresh?.let(config::setHaRefreshToken)
-    val expiry = posted["ha_token_expiry"]?.toLongOrNull() ?: moved?.tokenExpiry
+    val replacingAccess = token != null && token.isNotEmpty() && token != before.accessToken
+    val clearRefresh = replacingAccess && refresh == null && before.refreshToken.isNotEmpty()
+    val stagedRefresh = if (clearRefresh) "" else refresh
+    val expiry = if (clearRefresh) 0L else posted["ha_token_expiry"]?.toLongOrNull() ?: moved?.tokenExpiry
     val clientId = posted["ha_client_id"]?.let { if (clearingHa) "" else it } ?: moved?.clientId
-    expiry?.let(config::setHaTokenExpiry)
-    clientId?.let(config::setHaClientId)
-    if (clearingHa) config.setHaRefreshToken("")
-
-    val refreshCleared = token != null && token.isNotEmpty() && refresh == null && previousRefresh.isNotEmpty()
-    if (refreshCleared) {
-        config.setHaRefreshToken("")
-        config.setHaTokenExpiry(0L)
+    val normalizedUrl = stagedUrl?.let {
+        val spec = requireNotNull(SettingsRegistry.spec("ha_url"))
+        (SettingValue.validate(spec, it) as? Validation.Ok)?.normalized
     }
-    return DirectCredentialEffects(
-        haChanged = (url != null && url != previousUrl) ||
-            (token != null && token != previousToken) ||
-            (refresh != null && refresh != previousRefresh) || refreshCleared ||
-            (expiry != null && expiry != previousExpiry) ||
-            (clientId != null && clientId != previousClientId),
+    val after = HaAuthSnapshot(
+        normalizedUrl ?: before.url,
+        token ?: before.accessToken,
+        stagedRefresh ?: before.refreshToken,
+        expiry ?: before.tokenExpiry,
+        clientId ?: before.clientId,
     )
+    return DirectCredentialMutation(stagedUrl, token, stagedRefresh, expiry, clientId, after != before)
+}
+
+internal fun stageDirectCredentialSettings(
+    config: Config,
+    posted: Map<String, String>,
+    mutation: DirectCredentialMutation = planDirectCredentialSettings(config.haAuthSnapshot(), posted),
+): DirectCredentialEffects {
+    mutation.stage(config)
+    return DirectCredentialEffects(haChanged = mutation.changesAuth)
 }
 
 /** Production-used iteration seam between HTTP planning and the shared service dispatcher. */

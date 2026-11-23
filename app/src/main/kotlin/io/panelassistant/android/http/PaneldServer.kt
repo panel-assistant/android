@@ -347,8 +347,13 @@ class PaneldServer internal constructor(
 
     private val haOAuth: HaOAuthRuntime = HaOAuthRuntime(
         config, { catalogueLoader }, haOAuthExchange, autoBrightnessHttpApi,
-        { accepted, owner, epoch ->
-            acceptedConfigTransaction().applyAccepted(accepted, expectedHaAuthOwner = owner, expectedHaOAuthEpoch = epoch)
+        { accepted, owner, epoch, ownerAuthorized ->
+            acceptedConfigTransaction().applyAccepted(
+                accepted,
+                expectedHaAuthOwner = owner,
+                expectedHaOAuthEpoch = epoch,
+                haBindingOwnerAuthorized = ownerAuthorized,
+            )
         },
         { setupState.setupNeedsUser() },
     )
@@ -460,20 +465,33 @@ class PaneldServer internal constructor(
             throw e
         }
     }
-    internal fun mount(application: io.ktor.server.application.Application) {
+    internal fun mount(
+        application: io.ktor.server.application.Application,
+        directPeer: (ApplicationCall) -> String = { it.request.local.remoteAddress },
+    ) {
+        val restApiProof = RestApiProof()
+        val health: (ApplicationCall?) -> String = { call ->
+            val line = healthLine(config, appContext.packageName, ::buildToken, ::renderConfigConcurrencyHash) {
+                panelAssistantTransport?.restartHealthToken().orEmpty()
+            }
+            if (call == null) line else restApiProof.healthLineWithChallenge(call, line, directPeer(call), config::restApiAuthorization)
+        }
         with(application) {
             paneldRoot(
                 allowedHosts = { config.httpAllowedHosts + ownHostNames() },
                 setupNeedsUser = { setupState.setupNeedsUser() },
                 setupRedirectLocation = ::setupRedirectLocation,
                 uiRoutesClosed = { config.uiRoutesClosed },
+                restApiAuthorization = config::restApiAuthorization,
+                restApiProof = restApiProof,
+                directPeer = directPeer,
                 goneCounts = goneCounts,
             ) {
                 serveOperations(manageTable)
                 stubRoutes(
                     door = door,
                     blobs = stubBlobs,
-                    health = { healthLine(config, appContext.packageName, ::buildToken, ::renderConfigConcurrencyHash) { panelAssistantTransport?.restartHealthToken().orEmpty() } },
+                    health = { health(it) },
                     diag = { withContext(Dispatchers.IO) { diagText() } },
                     hardened = { config.hardenedSecurityEnabled },
                 )
@@ -530,7 +548,7 @@ class PaneldServer internal constructor(
                             ),
                         )
                     } ?: unavailableProfileRoutes()
-                    healthRoute(config, appContext.packageName, ::buildToken, ::renderConfigConcurrencyHash) { panelAssistantTransport?.restartHealthToken().orEmpty() }
+                    healthRoute(health)
                     webViewRoutes(webViewUpdate, {
                         PublicVendorMetadata.from(AndroidVendorSoftwareStore.readState(appContext), config.profile?.vendorHomePackages.orEmpty())
                     }, ::authorizeSensitive)
@@ -1135,6 +1153,7 @@ class PaneldServer internal constructor(
             appContext = appContext,
             config = config,
             transaction = ::acceptedConfigTransaction,
+            haBindingOwnerAuthorized = call.origin.canChangeHaBinding,
             capabilities = { liveCapabilities(managementObservations.snapCache.get().caps) },
             restoreCompanion = { companionBackupOperations().restore(it) },
             profileAdmin = profileAdmin,

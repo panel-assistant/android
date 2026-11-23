@@ -1,8 +1,11 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.RestApiAuthorization
 import io.panelassistant.android.util.GuardDbProcessAdmission
 import io.panelassistant.android.util.isLocalSource
+import io.panelassistant.android.util.isLoopbackPeer
 import io.ktor.http.ContentType
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
@@ -24,6 +27,9 @@ internal fun Application.paneldRoot(
     setupRedirectLocation: (ApplicationCall) -> String,
     /** Whether only the stub serves (protocol section 20.8); see [StubEndpoints]. */
     uiRoutesClosed: () -> Boolean = { false },
+    restApiAuthorization: () -> RestApiAuthorization? = { null },
+    restApiProof: RestApiProof = RestApiProof(),
+    directPeer: (ApplicationCall) -> String = { it.request.local.remoteAddress },
     goneCounts: GoneCounts = GoneCounts(),
     routes: Route.() -> Unit,
 ) {
@@ -68,6 +74,20 @@ internal fun Application.paneldRoot(
             goneCounts.count(call.request.httpMethod, StubEndpoints.normalize(call.request.path()))
             call.respondText(StubEndpoints.GONE_BODY, ContentType.Application.Json, HttpStatusCode.Gone)
             return@intercept finish()
+        }
+        if (!StubEndpoints.admits(call.request.httpMethod, StubEndpoints.normalize(call.request.path()))) {
+            val state = restApiAuthorization()
+            val peer = directPeer(call)
+            val source = RestApiGate.literal(peer)
+            // A valid read proof is single-use even if another grant already admits the request.
+            val proved = state != null && restApiProof.accepts(call, source, state, restApiAuthorization)
+            if (state?.off == true && !proved && !isLoopbackPeer(peer)) {
+                val method = call.request.httpMethod
+                val read = method == HttpMethod.Get || method == HttpMethod.Head
+                if (read && source != null && state.peers.any { RestApiGate.literal(it) == source }) return@intercept
+                call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
+                return@intercept finish()
+            }
         }
     }
     routing(routes)

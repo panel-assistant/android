@@ -859,6 +859,16 @@ object SettingsRegistry {
             help = "Backup-only storage for package selections managed by the Vendor packages card.",
             validate = TamePackagePolicy::normalize,
         ),
+        // Read by the HTTP listener on every request (RestApiGate), so it needs no live handler. Only the owner
+        // sets it: Panel Assistant, profiles and a LAN HTTP client cannot, and an import or restore ignores it.
+        SettingSpec(
+            key = "rest_api", type = SettingType.BOOL, group = "System",
+            tier = Tier.ADVANCED, summary = "The panel's HTTP API for your own scripts. Panel Assistant does not need it.",
+            label = "REST API", default = "false", scope = Scope.DEVICE,
+            help = "**What it is:** the panel's HTTP API, which your own scripts and tools can call on port 8888. Panel Assistant does not need it: it manages the panel over its own connection to Home Assistant.\n\n" +
+                "**When it is off:** it stays available while Panel Assistant sets the panel up, and switches off once Panel Assistant 1.1 or later manages the panel.\n\n" +
+                "**Turning it on:** anyone on your network can then call it, with no password.",
+        ),
         SettingSpec(
             key = "network_adb", type = SettingType.BOOL, group = "System",
             tier = Tier.ADVANCED, summary = "Security risk. Keep ADB listening on port 5555 across boots.",
@@ -1239,6 +1249,13 @@ object SettingsRegistry {
     /** Derived subsystem state which no user route accepts as a desired value. It remains settable only
      * so a validated private backup can restore the owning entity-learning state atomically. */
     val machineOwnedKeys: Set<String> = setOf("dashboard_entity_learning_applied")
+
+    /**
+     * Settings only the owner may change: from the settings page on the panel, over its `/ui` socket or through the
+     * sidebar. A LAN HTTP client, Panel Assistant and a profile cannot set them, and an import, restore or rollback
+     * leaves them as they are.
+     */
+    val ownerOnlyKeys: Set<String> = setOf("rest_api")
 
     /** User-controlled registry values whose public writer is the specialized Entities API rather than
      * the generic `/config` form. The behavioural contract exercises those owners separately. */

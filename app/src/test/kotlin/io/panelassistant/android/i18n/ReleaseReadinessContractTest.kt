@@ -26,6 +26,8 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
             key in PENDING_DASHBOARD_MICROPHONE_KEYS ||
             // Keep ADB off has explicit English fallback records pending its translation pass.
             key in KEEP_ADB_OFF_PENDING_TRANSLATION ||
+            // The REST API setting has explicit English fallback records pending its translation pass.
+            key in REST_API_PENDING_TRANSLATION ||
             EarlyAccessReviewHold.holds(locale, key, translated)
 }
 
@@ -43,6 +45,11 @@ internal val KEEP_ADB_OFF_PENDING_TRANSLATION = setOf(
     "configure.adb_keep_off.hardened", "configure.adb_keep_off.waiting", "configure.network_adb.external", "configure.network_adb.hardened",
     "configure.network_adb.kept_off", "settings.adb_keep_off.help", "settings.adb_keep_off.label",
     "settings.adb_keep_off.summary",
+)
+
+/** English records the REST API setting added; the translation pass that reviews them removes this set. */
+internal val REST_API_PENDING_TRANSLATION = setOf(
+    "settings.rest_api.help", "settings.rest_api.label", "settings.rest_api.summary",
 )
 
 class ReleaseReadinessContractTest {
