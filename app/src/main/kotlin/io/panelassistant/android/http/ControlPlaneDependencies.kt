@@ -10,6 +10,7 @@ import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.CompanionInstaller
 import io.panelassistant.android.util.ConfirmedSelfInstaller
 import io.panelassistant.android.util.HelperClient
+import io.panelassistant.android.util.InstallOperationResult
 import io.panelassistant.android.util.InstallProgress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -70,10 +71,10 @@ internal fun controlPlaneDependencies(
                     }
                 }.getOrElse {
                     apk.delete()
-                    "error: ${it.message}"
+                    InstallOperationResult("error: ${it.message}")
                 }
-                Log.i("ha-paneld/http", "APK upload install: $result")
-                InstallProgress.finish(progress, result)
+                Log.i("ha-paneld/http", "APK upload install: ${result.message}")
+                InstallProgress.finish(progress, result.message, presentation = result.presentation)
             }
             job.invokeOnCompletion { cause -> if (cause != null) apk.delete() }
             InstallProgress.finishOnFailure(progress, job)

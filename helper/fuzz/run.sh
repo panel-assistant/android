@@ -35,7 +35,7 @@ if [[ "$MODE" == libfuzzer && -z "$REPLAY" && "$LIMIT" == 0 && " $* " != *" -mer
     echo 'A coverage-guided run needs at least 1 second (0 would be unbounded)' >&2; exit 2
 fi
 read -r -a CORE_SRCS <<< "$(cd "$HELPER" && make --no-print-directory -s print-core)"
-WRAPS=(dispatch reply sysexec_run_constant sysexec_run_argv sysexec_run_argv_timeout sysexec_run_argv_deadline sysexec_capture_argv sysexec_capture_argv_timeout sysexec_stream_argv sysexec_start_argv sysexec_start_stdout_argv open openat fopen opendir mkdir mkdirat unlink unlinkat rmdir rename renameat chmod fchmod fchown fstatat stat lstat access faccessat ioctl kill fork pthread_create connect execve linkat fsetxattr socket bind waitpid setpgid setsid _exit adb_recovery_ensure sendmsg)
+WRAPS=(dispatch reply sysexec_run_constant sysexec_run_argv sysexec_run_argv_timeout sysexec_run_argv_deadline sysexec_capture_argv sysexec_capture_argv_timeout sysexec_capture_argv_result sysexec_stream_argv sysexec_start_argv sysexec_start_stdout_argv open openat fopen opendir mkdir mkdirat unlink unlinkat rmdir rename renameat chmod fchmod fchown fstatat stat lstat access faccessat ioctl kill fork pthread_create connect execve linkat fsetxattr socket bind waitpid setpgid setsid _exit adb_recovery_ensure sendmsg)
 LINK=()
 for symbol in "${WRAPS[@]}"; do LINK+=("-Wl,--wrap=$symbol"); done
 FLAGS=(-O1 -g -Wall -Wextra -Werror -DHAPANELD_TEST -DHAPANELD_TEST_SKIP_SELF_BINDING

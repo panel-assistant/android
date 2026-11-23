@@ -44,6 +44,8 @@ internal data class WebViewApk(
     val abis: Set<String>,
 )
 
+internal enum class InstalledApkReadback { EXACT, DIFFERENT, UNAVAILABLE }
+
 /** Production IO is injected into the same owner the HTTP and native requests call. */
 internal interface WebViewUpdateIo {
     val directory: File
@@ -54,7 +56,7 @@ internal interface WebViewUpdateIo {
     fun deleteReceipt()
     /** Null when [destination] holds the response; otherwise why not (`transaction.cause`). */
     fun download(spec: WebViewSpec, destination: File): String?
-    fun installedMatches(spec: WebViewSpec): Boolean
+    fun installedReadback(spec: WebViewSpec): InstalledApkReadback
     suspend fun install(file: File, beforeSubmit: () -> InstallOutcome.Failure?): InstallOutcome
 }
 
@@ -69,7 +71,7 @@ internal class WebViewUpdate(
     private var loaded = false
     private var unreadable = false
     private var receipt: JSONObject? = null
-    private var active = false
+    private var active: InstallProgress.Ticket? = null
     private var rebindRequested = false
 
     data class Reply(val status: Int, val body: JSONObject)
@@ -83,58 +85,70 @@ internal class WebViewUpdate(
 
     fun observe(): JSONObject = synchronized(lock) {
         val observation = io.observe()
-        loadAndReconcile(observation)
+        val selected = candidate()
+        val pendingReadback = loadAndReconcile(observation, selected?.second)
         maybeRebind(observation)
-        snapshot(observation)
+        snapshot(observation, selected, pendingReadback)
     }
 
     fun install(requestId: String?, artifactSha256: String?, blob: Blob? = null): Reply = synchronized(lock) {
         val observation = io.observe()
-        loadAndReconcile(observation)
+        val selected = candidate()
+        val pendingReadback = loadAndReconcile(observation, selected?.second)
+        fun answer(status: Int, accepted: Boolean, reason: String? = null) =
+            Reply(status, snapshot(observation, selected, pendingReadback).put("accepted", accepted)
+                .also { if (reason != null) it.put("reason", reason) })
         if (requestId == null || !REQUEST_ID.matches(requestId) || artifactSha256 == null || !SHA256.matches(artifactSha256) ||
             (blob != null && blob.sha256 != artifactSha256)
         ) {
-            return@synchronized answer(400, observation, false, "invalid_request")
+            return@synchronized answer(400, false, "invalid_request")
         }
-        receipt?.takeIf { it.optString("request_id") == requestId }?.let {
-            return@synchronized if (it.optString("artifact_sha256") == artifactSha256) answer(200, observation, true)
-            else answer(409, observation, false, "request_conflict")
+        maybeRebind(observation)
+        receipt?.takeIf { it.optString("request_id") == requestId || requestId in priorRequestIds(it) }?.let {
+            return@synchronized if (it.optString("artifact_sha256") == artifactSha256) answer(200, true)
+            else answer(409, false, "request_conflict")
         }
-        if (active) return@synchronized answer(409, observation, false, "busy")
-        if (!scope.isActive) return@synchronized answer(503, observation, false, "service_stopping")
-        val selected = candidate()
-        val reason = refusal(observation, selected?.second)
-        if (reason != null) return@synchronized answer(200, observation, false, reason)
+        if (active != null) return@synchronized answer(409, false, "busy")
+        if (!scope.isActive) return@synchronized answer(503, false, "service_stopping")
+        val reason = refusal(observation, selected?.second, artifactSha256, pendingReadback)
+        if (reason != null) return@synchronized answer(200, false, reason)
         val spec = requireNotNull(selected).second
-        if (artifactSha256 != spec.apkSha256) return@synchronized answer(409, observation, false, "candidate_changed")
-        val ticket = InstallProgress.start("WebView") ?: return@synchronized answer(409, observation, false, "busy")
+        if (artifactSha256 != spec.apkSha256) return@synchronized answer(409, false, "candidate_changed")
+        // Keep the installed transaction visible until this process binds the replacement provider.
+        if (awaitsRebind(observation, spec)) return@synchronized answer(200, false)
+        val unresolved = receipt?.takeIf {
+            pendingReadback == InstalledApkReadback.DIFFERENT && it.optString("artifact_sha256") == spec.apkSha256
+        }
+        val ticket = InstallProgress.start("WebView") ?: return@synchronized answer(409, false, "busy")
         try {
-            save(transaction(requestId, spec, observation.processId, "downloading"))
+            save(transaction(requestId, spec, observation.processId, "downloading").carryRetry(unresolved, true))
         } catch (_: Exception) {
             InstallProgress.finish(ticket, "WebView receipt could not be saved")
-            return@synchronized answer(503, observation, false, "receipt_unavailable")
+            return@synchronized answer(503, false, "receipt_unavailable")
         }
-        active = true
-        val job = scope.launch(Dispatchers.IO) { runInstall(requestId, spec, ticket, blob) }
+        active = ticket
+        val job = scope.launch(Dispatchers.IO) { runInstall(requestId, spec, ticket, blob, unresolved) }
         // Completion also runs when a cancelled parent prevents the coroutine body from starting.
         job.invokeOnCompletion {
             synchronized(lock) {
-                if (active && receipt?.optString("request_id") == requestId) {
+                if (active === ticket) {
                     val pending = receipt
-                    if (pending?.optString("state") in setOf("downloading", "verified")) {
-                        runCatching { save(transaction(requestId, spec, observation.processId, "deferred", "interrupted")) }
+                    if (pending?.optString("request_id") == requestId && pending.optString("state") in setOf("downloading", "verified")) {
+                        runCatching {
+                            save(JSONObject(pending.toString()).put("state", "deferred").put("reason", "interrupted"))
+                        }
                     }
-                    active = false
+                    active = null
                 }
             }
         }
         InstallProgress.finishOnFailure(ticket, job)
-        answer(202, observation, true)
+        answer(202, true)
     }
 
-    private fun loadAndReconcile(observation: WebViewObservation) {
+    private fun loadAndReconcile(observation: WebViewObservation, spec: WebViewSpec?): InstalledApkReadback? {
         // A replacement HTTP owner in the same process must see the running owner's final receipt.
-        if (!loaded || !active) {
+        if (!loaded || active == null) {
             loaded = true
             try {
                 receipt = io.readReceipt()
@@ -148,41 +162,60 @@ internal class WebViewUpdate(
                 receipt = null
             }
         }
-        if (active || (InstallProgress.running && InstallProgress.component == "WebView")) return
-        val previous = receipt ?: return
+        val previous = receipt ?: return null
         val state = previous.optString("state")
         // A finished install that the panel no longer carries (its WebView was rolled back) is history,
         // not a transaction: keeping it would report "installing" for good and hide the next offer.
-        val candidateSpec = candidate()?.second?.takeIf { it.apkSha256 == previous.optString("artifact_sha256") }
+        val candidateSpec = spec?.takeIf { it.apkSha256 == previous.optString("artifact_sha256") }
+        if (active != null || (InstallProgress.running && InstallProgress.component == "WebView")) {
+            return InstalledApkReadback.UNAVAILABLE.takeIf { candidateSpec != null && needsReadback(previous) }
+        }
+        val legacyRefusal = state == "rejected" && previous.optString("reason") == "install_refused"
         // The package readback must agree before durable state goes; it stops at the version on a rolled-back panel.
         if (state == "installed" && candidateSpec != null && providerOlder(observation, candidateSpec) &&
-            !io.installedMatches(candidateSpec)
+            io.installedReadback(candidateSpec) == InstalledApkReadback.DIFFERENT
         ) {
             runCatching { io.deleteReceipt() }
             receipt = null
             stage(candidateSpec).delete()
-            return
+            return null
         }
-        // Only an uncertain package submission needs evidence for the same candidate.
-        val spec = if (state == "submitted_unknown") {
-            candidate()?.second?.takeIf { it.apkSha256 == previous.optString("artifact_sha256") } ?: return
-        } else null
-        val next = when {
-            state == "submitted_unknown" && spec != null && io.installedMatches(spec) -> "installed"
-            state == "downloading" || state == "verified" -> "deferred"
-            else -> return
+        // Old receipts applied the same label to transient failures and actual package rejections.
+        val readback = candidateSpec?.takeIf {
+            legacyRefusal || needsReadback(previous) || isPackageManagerRejection(previous)
+        }?.let(io::installedReadback)
+        val pendingReadback = readback.takeIf { needsReadback(previous) }
+        val (next, reason) = when {
+            readback == InstalledApkReadback.EXACT -> "installed" to null
+            legacyRefusal -> "deferred" to "install_unavailable"
+            state == "downloading" || state == "verified" -> "deferred" to "interrupted"
+            else -> return pendingReadback
         }
-        runCatching { save(JSONObject(previous.toString()).put("state", next).put("reason", if (next == "deferred") "interrupted" else JSONObject.NULL)) }
-        if (next == "installed" && spec != null) stage(spec).delete()
+        runCatching {
+            val reconciled = JSONObject(previous.toString()).put("state", next).put("reason", reason ?: JSONObject.NULL)
+            if (next == "installed") {
+                reconciled.remove("cause")
+                reconciled.remove(AWAITING_READBACK)
+                if (previous.has(READBACK_PROCESS_ID)) reconciled.put("process_id", previous.getString(READBACK_PROCESS_ID))
+                reconciled.remove(READBACK_PROCESS_ID)
+            }
+            save(reconciled)
+        }
+        if (receipt === previous) return pendingReadback
+        if (next == "installed" && candidateSpec != null) stage(candidateSpec).delete()
+        return pendingReadback.takeUnless { next == "installed" }
     }
 
-    private suspend fun runInstall(requestId: String, spec: WebViewSpec, ticket: InstallProgress.Ticket, blob: Blob?) {
+    private suspend fun runInstall(
+        requestId: String, spec: WebViewSpec, ticket: InstallProgress.Ticket, blob: Blob?, unresolved: JSONObject?,
+    ) {
         val completed = stage(spec)
         val partial = File(completed.path + ".part")
         var result = "deferred"
         var reason: String? = "interrupted"
         var cause: String? = null
         var supplied: String? = null
+        var admissionRefusal: String? = null
         try {
             io.directory.mkdirs()
             partial.delete()
@@ -208,16 +241,20 @@ internal class WebViewUpdate(
                 }
                 if (!partial.renameTo(completed)) { reason = "staging_failed"; return }
             }
-            synchronized(lock) { save(transaction(requestId, spec, io.observe().processId, "verified", supplied = supplied)) }
+            synchronized(lock) {
+                save(transaction(requestId, spec, io.observe().processId, "verified", supplied = supplied).carryRetry(unresolved, true))
+            }
             val outcome = io.install(completed) {
                 synchronized(lock) {
                     val latest = io.observe()
-                    val refusal = if (candidate()?.second != spec) "candidate_changed" else refusal(latest, spec)
-                    if (refusal != null) InstallOutcome.Rejected(refusal)
-                    else if (!validStage(completed, spec)) InstallOutcome.Rejected("artifact_mismatch")
+                    val refusal = if (candidate()?.second != spec) "candidate_changed"
+                    else refusal(latest, spec, pendingReadback = unresolved?.let { io.installedReadback(spec) })
+                    val blocked = refusal ?: "artifact_mismatch".takeUnless { validStage(completed, spec) }
+                    admissionRefusal = blocked
+                    if (blocked != null) InstallOutcome.Retryable(blocked)
                     else try {
                         // Durable before any submission: process/socket loss can never authorize replay.
-                        save(transaction(requestId, spec, latest.processId, "submitted_unknown", supplied = supplied))
+                        save(transaction(requestId, spec, latest.processId, "submitted_unknown", supplied = supplied).carryRetry(unresolved, false))
                         null
                     } catch (_: Exception) {
                         InstallOutcome.Retryable("receipt_unavailable")
@@ -226,25 +263,41 @@ internal class WebViewUpdate(
             }
             when (outcome) {
                 InstallOutcome.Succeeded -> {
-                    result = if (io.installedMatches(spec)) "installed" else "submitted_unknown"
+                    result = if (io.installedReadback(spec) == InstalledApkReadback.EXACT) "installed" else "submitted_unknown"
                     reason = if (result == "installed") null else "readback_unavailable"
                 }
-                is InstallOutcome.Rejected -> { result = "rejected"; reason = "install_refused" }
+                is InstallOutcome.Rejected -> {
+                    result = "rejected"
+                    reason = PACKAGE_MANAGER_REJECTED
+                    cause = outcome.presentation?.params?.get("install_reason")
+                }
                 is InstallOutcome.Retryable -> {
                     result = if (outcome.mayHaveCommitted) "submitted_unknown" else "deferred"
-                    reason = if (outcome.mayHaveCommitted) "reply_lost" else "install_unavailable"
+                    reason = when {
+                        outcome.mayHaveCommitted -> "reply_lost"
+                        admissionRefusal == "readback_unavailable" -> "readback_unavailable"
+                        unresolved != null && admissionRefusal == "artifact_mismatch" -> "artifact_mismatch"
+                        else -> "install_unavailable"
+                    }
+                    cause = outcome.presentation?.params?.get("install_reason")
                 }
             }
         } catch (_: Exception) {
             synchronized(lock) {
-                if (receipt?.optString("state") == "submitted_unknown") { result = "submitted_unknown"; reason = "reply_lost" }
+                if (receipt?.optString("request_id") == requestId && receipt?.optString("state") == "submitted_unknown") {
+                    result = "submitted_unknown"; reason = "reply_lost"
+                }
                 else reason = "operation_failed"
             }
         } finally {
             partial.delete()
             synchronized(lock) {
-                runCatching { save(transaction(requestId, spec, io.observe().processId, result, reason, cause, supplied)) }
-                active = false
+                runCatching {
+                    val next = transaction(requestId, spec, io.observe().processId, result, reason, cause, supplied)
+                    // A failed retry still consumes its ID and cannot settle a possible earlier commit.
+                    save(next.carryRetry(unresolved, result == "deferred" || reason == "artifact_mismatch"))
+                }
+                active = null
             }
             if (result == "installed" || result == "rejected") completed.delete()
             InstallProgress.finish(ticket, if (result == "installed") "WebView installed" else "WebView update deferred: ${reason ?: result}")
@@ -262,7 +315,7 @@ internal class WebViewUpdate(
 
     /** Only a durably verified package replacement can request the existing deferred process boundary. */
     private fun maybeRebind(observed: WebViewObservation) {
-        if (active || InstallProgress.running || rebindRequested) return
+        if (active != null || InstallProgress.running || rebindRequested) return
         val spec = candidate()?.second ?: return
         if (awaitsRebind(observed, spec)) rebindRequested = requestRebind()
     }
@@ -300,7 +353,38 @@ internal class WebViewUpdate(
 
     private fun save(value: JSONObject) { io.writeReceipt(value); receipt = value }
 
-    private fun refusal(observed: WebViewObservation, spec: WebViewSpec?): String? = when {
+    // The su route can prove a package rejection without a structured cause. Opaque legacy refusals and
+    // mismatched downloads use other receipt reasons and must leave a fresh request available.
+    private fun isPackageManagerRejection(value: JSONObject) =
+        value.optString("state") == "rejected" && value.optString("reason") == PACKAGE_MANAGER_REJECTED
+
+    private fun needsReadback(value: JSONObject) =
+        value.optString("state") == "submitted_unknown" || value.optBoolean(AWAITING_READBACK)
+
+    private fun priorRequestIds(value: JSONObject): List<String> =
+        value.optJSONArray(PRIOR_REQUEST_IDS)?.let { ids -> List(ids.length()) { ids.optString(it) } }.orEmpty()
+
+    private fun JSONObject.carryRetry(previous: JSONObject?, awaitingReadback: Boolean): JSONObject {
+        if (previous == null) return this
+        val prior = priorRequestIds(previous) + previous.getString("request_id")
+        put(PRIOR_REQUEST_IDS, JSONArray(prior.take(1) + prior.drop(1).takeLast(PRIOR_REQUEST_LIMIT - 1)))
+        if (awaitingReadback) {
+            put(AWAITING_READBACK, true)
+            put(READBACK_PROCESS_ID, previous.optString(READBACK_PROCESS_ID, previous.optString("process_id")))
+        }
+        return this
+    }
+
+    private fun holdsArtifact(sha256: String) = receipt?.let {
+        it.optString("artifact_sha256") == sha256 && isPackageManagerRejection(it)
+    } == true
+
+    private fun refusal(
+        observed: WebViewObservation,
+        spec: WebViewSpec?,
+        requestedSha256: String? = spec?.apkSha256,
+        pendingReadback: InstalledApkReadback? = null,
+    ): String? = when {
         unreadable -> "receipt_unreadable"
         spec == null -> "no_candidate"
         spec.installClass != "same_package_same_signer" -> "unsupported_install_class"
@@ -314,7 +398,11 @@ internal class WebViewUpdate(
         observed.versionCode > spec.versionCode -> "current"
         compareEngine(observed.engineVersion, spec.version) == null -> "version_unknown"
         compareEngine(observed.engineVersion, spec.version)!! > 0 -> "current"
-        observed.versionCode == spec.versionCode && compareEngine(observed.engineVersion, spec.version) == 0 -> "current"
+        // An equal version can carry different bytes. Exact APK readback clears a durable rejection in reconciliation.
+        requestedSha256 == spec.apkSha256 && holdsArtifact(spec.apkSha256) -> PACKAGE_MANAGER_REJECTED
+        pendingReadback != null && pendingReadback != InstalledApkReadback.DIFFERENT -> "readback_unavailable"
+        pendingReadback == null && observed.versionCode == spec.versionCode &&
+            compareEngine(observed.engineVersion, spec.version) == 0 -> "current"
         !storageAdmits(observed, spec) -> "insufficient_storage"
         observed.route == "none" -> "no_install_route"
         else -> null
@@ -333,19 +421,27 @@ internal class WebViewUpdate(
         return available >= required
     }
 
-    private fun answer(status: Int, observed: WebViewObservation, accepted: Boolean, reason: String? = null) =
-        Reply(status, snapshot(observed).put("accepted", accepted).also { if (reason != null) it.put("reason", reason) })
-
-    private fun snapshot(observed: WebViewObservation): JSONObject {
-        val selected = candidate()
+    private fun snapshot(
+        observed: WebViewObservation, selected: Pair<String, WebViewSpec>?, pendingReadback: InstalledApkReadback?,
+    ): JSONObject {
         val spec = selected?.second
-        val reason = refusal(observed, spec)
+        val reason = refusal(observed, spec, pendingReadback = pendingReadback)
         val transaction = receipt?.let { JSONObject(it.toString()) }
         val progress = InstallProgress.presentationSnapshot()
         // Disk stays uncertain before submission. Only the live shared owner can say it is still working.
         if (transaction?.optString("state") == "submitted_unknown" && progress.running && progress.component == "WebView") {
             transaction.put("state", "installing")
+        } else if (transaction != null && transaction.optString("state") in setOf("deferred", "rejected") &&
+            pendingReadback != null && transaction.optBoolean(AWAITING_READBACK) && reason != "current"
+        ) {
+            val blocked = reason != null && reason != "readback_unavailable"
+            val unpublished = transaction.optString("reason") == "download_failed" && transaction.optString("cause") == "not_found"
+            // A live refusal or a missing download cannot settle earlier PackageManager uncertainty.
+            if (blocked || unpublished) transaction.put("state", "submitted_unknown")
         }
+        transaction?.remove(AWAITING_READBACK)
+        transaction?.remove(READBACK_PROCESS_ID)
+        transaction?.remove(PRIOR_REQUEST_IDS)
         // Package readback finishes before a deferred process boundary can bind the new engine.
         if (transaction != null && spec != null && awaitsRebind(observed, spec)) {
             transaction.put("state", "installing")
@@ -379,6 +475,12 @@ internal class WebViewUpdate(
     companion object {
         private val REQUEST_ID = Regex("^[A-Za-z0-9_-]{1,80}$")
         private val SHA256 = Regex("^[0-9a-f]{64}$")
+        private const val AWAITING_READBACK = "awaiting_readback"
+        private const val READBACK_PROCESS_ID = "readback_process_id"
+        private const val PRIOR_REQUEST_IDS = "prior_request_ids"
+        // Keep the original and recent IDs within the 4 KiB atomic receipt limit (80-byte request IDs).
+        private const val PRIOR_REQUEST_LIMIT = 32
+        private const val PACKAGE_MANAGER_REJECTED = "package_manager_rejected"
         private const val LOW_STORAGE_RESERVE_MAX = 500L * 1024 * 1024
         private val STATES = setOf("downloading", "verified", "submitted_unknown", "installed", "deferred", "rejected")
         internal fun compareEngine(left: String, right: String): Int? {

@@ -16,6 +16,7 @@ import io.panelassistant.android.persistence.AppState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -380,7 +381,8 @@ object AppInstaller {
         if (refusal != null) {
             apk.delete()
             Log.w(TAG, "refused local install: $refusal")
-            return@withContext InstallOutcome.Rejected("refused ($refusal)")
+            val message = "refused ($refusal)"
+            return@withContext if (strictUpgrade) InstallOutcome.Retryable(message) else InstallOutcome.Rejected(message)
         }
         val replacingSelf = requireNotNull(info).pkg == context.packageName
         val hasSu = Su.available()
@@ -404,7 +406,7 @@ object AppInstaller {
             }
         }
         val submissionRefusal: (() -> InstallOutcome.Failure?)? = if (strictUpgrade) {
-            beforeStrictSubmit ?: { InstallOutcome.Rejected("upgrade admission unavailable") }
+            beforeStrictSubmit ?: { InstallOutcome.Retryable("upgrade admission unavailable") }
         } else if (info.pkg == AppIdentity.OWN) {
             { currentPanelUpdateRefusal(context, info)?.let(::policyFailure) }
         } else null
@@ -467,6 +469,7 @@ object AppInstaller {
                     File(context.filesDir, HelperInstallTransaction.STAGING_DIR),
                     beforeSubmit = submissionRefusal,
                     strictUpgrade = strictUpgrade,
+                    component = component,
                 )
             } else {
                 apk.delete()
@@ -513,22 +516,25 @@ object AppInstaller {
         )
     }
 
-    /**
-     * Classify a `pm install` failure [output] line into a typed [InstallOutcome.Failure]. A
-     * package-manager `Failure [...]` rejection is durable — retrying the same APK cannot help — so it
-     * is [InstallOutcome.Rejected]; anything else (empty output, an installer-unavailable note, other
-     * text) is [InstallOutcome.Retryable]. The message preserves the historical
-     * `"install failed: <trimmed output>"` text exactly.
-     */
+    private val PM_FAILURE = Regex("""Failure \[([A-Z_]+)(?:: [^\r\n]*)?\]""")
+    private val DURABLE_PM_FAILURES = setOf(
+        "INSTALL_FAILED_UPDATE_INCOMPATIBLE",
+        "INSTALL_FAILED_SHARED_USER_INCOMPATIBLE",
+        "INSTALL_FAILED_INVALID_APK",
+        "INSTALL_PARSE_FAILED_NO_CERTIFICATES",
+    )
+
+    /** Only explicit signer or artifact failures are durable. Keep the legacy status prose. */
     internal fun installFailure(output: String): InstallOutcome {
         val message = "install failed: ${output.take(120)}"
-        return if (output.startsWith("Failure [")) InstallOutcome.Rejected(message)
+        val status = PM_FAILURE.matchEntire(output)?.groupValues?.get(1)
+        return if (status != null && status in DURABLE_PM_FAILURES) InstallOutcome.Rejected(message)
         else InstallOutcome.Retryable(message)
     }
 
     /** A missing `su`/`pm` reply is not proof that the package mutation never happened. */
     internal fun classifyPmInstallReply(output: String?): InstallOutcome = when {
-        output?.contains("Success", ignoreCase = true) == true -> InstallOutcome.Succeeded
+        output?.lineSequence()?.lastOrNull() == "Success" -> InstallOutcome.Succeeded
         output.isNullOrBlank() -> InstallOutcome.Retryable(
             "install outcome unknown: pm reply lost", mayHaveCommitted = true,
         )
@@ -642,15 +648,15 @@ object AppInstaller {
         return if (signerSha256s.any { it.equals(pin.certSha256, true) }) null else "signer mismatch"
     }
 
-    internal fun sha256(file: File): String {
+    internal fun sha256(file: File): String = file.inputStream().use(::sha256)
+
+    internal fun sha256(input: InputStream): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (true) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                digest.update(buffer, 0, read)
-            }
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            digest.update(buffer, 0, read)
         }
         return digest.digest().joinToString("") { byte -> "%02x".format(byte) }
     }

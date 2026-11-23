@@ -28,6 +28,7 @@ args = {
     'GRANT': 'io.panelassistant.android WRITESETTINGS',
     'INSTALL': '/data/user/0/io.panelassistant.android/files/helper-install-staging/update.apk',
     'INSTALLSTREAM': '3', 'INSTALLSTREAMUPGRADE': '3',
+    'INSTALLSTREAM2': '3', 'INSTALLSTREAMUPGRADE2': '3',
     'INSTALLGC': '/data/user/0/io.panelassistant.android/files/helper-install-staging/update.apk',
     'COMPANIONBACKUP': pkg,
     'COMPANIONRESTORE': f'{pkg} 3 0 0',

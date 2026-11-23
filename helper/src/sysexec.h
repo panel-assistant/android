@@ -79,6 +79,11 @@ int   sysexec_capture_argv_io(const char *path, const char *const argv[], char *
                               size_t capacity, unsigned timeout_ms, int *timed_out,
                               int stdin_fd, int merge_stderr);
 
+/* Capture merged stdout/stderr under the same deadline. Reports the exact byte count, or zero
+ * if output exceeds the buffer. Excess output is drained without aborting the command. */
+int   sysexec_capture_argv_result(const char *path, const char *const argv[], char *output,
+                                  size_t capacity, size_t *used, unsigned timeout_ms);
+
 // Fixed one-topic vendor broker read, child-only fixed LD_LIBRARY_PATH and 3500ms deadline.
 // Successful capture reports its exact byte count, so embedded NUL cannot hide trailing data.
 int sysexec_capture_zigbee_role(char *output, size_t capacity, size_t *used);
