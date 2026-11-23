@@ -141,6 +141,8 @@ internal class LocalAdbRuntime(
                     publish()
                     return@withEffects
                 }
+                // A compatible session can retry closure once the helper and network are ready.
+                certificateRecoveryOpen = false
                 val state = currentDaemon()
                 // Taken only when it can run: an owner choice first leaves it for the next process.
                 val migration = state != null && ownerChoices() == 0L && migrationDue()
@@ -148,7 +150,6 @@ internal class LocalAdbRuntime(
                     if (migration) giveBackLocked { generation.get() == current && ownerChoices() == 0L }
                     publish()
                 } else if (generation.get() == current && state != null && healthy()) {
-                    certificateRecoveryOpen = false
                     leaseOperation = "arm"
                     endpoint.arm(fresh) { write ->
                         RemoteDebugSecurityTransitionGate.withLock {

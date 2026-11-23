@@ -1635,7 +1635,8 @@ class PanelAssistantTransportOwnerTest {
     @Test fun aCertificateRefusalReopensTheLeaseAtFiveMinutesAndAnAcceptedSessionClosesIt() = runTest {
         for (routeProofFails in listOf(true, false)) {
             val lease = RecoveryLeaseEndpoint()
-            val (management, connection) = certificateRecoveryRig(lease)
+            var healthy = true
+            val (management, connection) = certificateRecoveryRig(lease, healthy = { healthy })
             var blocked = false
             val harness = harness(connection, management = management, repeating = {
                 if (blocked) throw SSLHandshakeException("trust refused").apply {
@@ -1670,9 +1671,16 @@ class PanelAssistantTransportOwnerTest {
                 assertTrue("background renewal leaves the recovery hold open", lease.state().recoveryHold)
 
                 blocked = false
+                healthy = !routeProofFails
                 harness.owner.nudge()
                 runCurrent()
                 assertEquals(PanelAssistantTransportPhase.CONNECTED, harness.owner.status.phase)
+                if (!healthy) {
+                    assertTrue("the hold stays open while the lease route is unhealthy", lease.state().recoveryHold)
+                    healthy = true
+                    advanceTimeBy(30_000)
+                    runCurrent()
+                }
                 assertEquals(LocalAdbState(true, false), lease.state())
             } finally {
                 harness.owner.close()
@@ -1719,12 +1727,15 @@ class PanelAssistantTransportOwnerTest {
         }
     }
 
-    private fun TestScope.certificateRecoveryRig(lease: RecoveryLeaseEndpoint, hardened: () -> Boolean = { false }):
-        Pair<PanelAssistantManagement, FakeConnection> {
+    private fun TestScope.certificateRecoveryRig(
+        lease: RecoveryLeaseEndpoint,
+        healthy: suspend () -> Boolean = { true },
+        hardened: () -> Boolean = { false },
+    ): Pair<PanelAssistantManagement, FakeConnection> {
         val runtime = LocalAdbRuntime(
             backgroundScope, lease, hardened, { JSONObject() }, { false },
             StandardTestDispatcher(testScheduler), { it() }, monotonicMs = { testScheduler.currentTime },
-            keepOff = { true },
+            keepOff = { true }, healthy = healthy,
         )
         val management = object : PanelAssistantManagement by FakeManagement() {
             override val localAdb: PanelAssistantLocalAdb = runtime
