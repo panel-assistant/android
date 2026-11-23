@@ -42,6 +42,7 @@ internal class AndroidWebViewUpdateIo(private val context: Context, private val 
             engine, when { Su.observedUsable() -> "su"; HelperClient.available() -> "helper"; else -> "none" },
             bound?.packageName, bound?.versionName, bound?.let(::versionCode),
             data?.availableBytes, data?.totalBytes,
+            providerLastUpdateMs = installed?.lastUpdateTime, providerSourcePath = installed?.applicationInfo?.sourceDir,
         )
     }
 
@@ -72,6 +73,8 @@ internal class AndroidWebViewUpdateIo(private val context: Context, private val 
             this.receipt.failWrite(stream)
             throw failure
         }
+        // AtomicFile can log a failed replacement without throwing. Custody changes require readback.
+        check(readReceipt()?.toString() == receipt.toString()) { "WebView receipt was not published" }
     }
 
     override fun deleteReceipt() = receipt.delete()

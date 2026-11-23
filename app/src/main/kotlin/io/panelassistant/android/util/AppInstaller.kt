@@ -347,7 +347,7 @@ object AppInstaller {
         guardDbInstallBlocked("apk")
     }
 
-    /** Provider caller owns the pinned identity and fresh no-downgrade admission at submission. */
+    /** The provider caller owns the pinned stage and fresh no-downgrade admission at submission. */
     internal suspend fun installStrictUpgrade(
         context: Context,
         apk: File,
@@ -364,6 +364,10 @@ object AppInstaller {
         strictUpgrade: Boolean = false,
         beforeStrictSubmit: (() -> InstallOutcome.Failure?)? = null,
     ): InstallOutcome = withContext(Dispatchers.IO) {
+        fun deleteInput() {
+            if (!strictUpgrade) apk.delete()
+        }
+
         if (!GuardDbProcessAdmission.ordinaryMutationsAllowed()) {
             return@withContext guardDbInstallBlocked(component)
         }
@@ -379,7 +383,7 @@ object AppInstaller {
             compatibilityRefusal(context, exactBoundary)
         }
         if (refusal != null) {
-            apk.delete()
+            deleteInput()
             Log.w(TAG, "refused local install: $refusal")
             val message = "refused ($refusal)"
             return@withContext if (strictUpgrade) InstallOutcome.Retryable(message) else InstallOutcome.Rejected(message)
@@ -389,11 +393,11 @@ object AppInstaller {
         val hasDaemon = HelperClient.available()
         val route = selectInstallRoute(hasSu, hasDaemon, replacingSelf && ConfirmedSelfInstaller.available(context))
         if (route == InstallRoute.NONE) {
-            apk.delete()
+            deleteInput()
             return@withContext retryable("skipped: no permitted installer", "install-no-permitted-route", component)
         }
         if (!mayCommitPinnedInstall(beforeInstall)) {
-            apk.delete()
+            deleteInput()
             return@withContext retryable(
                 "skipped: dashboard changed before WebView install", "install-precondition-changed", component,
             )
@@ -401,7 +405,7 @@ object AppInstaller {
         // Re-read live authority after installer probing, immediately before our first mutation.
         if (info.pkg == AppIdentity.OWN) {
             currentPanelUpdateRefusal(context, info)?.let { why ->
-                apk.delete()
+                deleteInput()
                 return@withContext policyFailure(why)
             }
         }
@@ -423,14 +427,14 @@ object AppInstaller {
                 }
             } else null,
             onDeferred = {
-                apk.delete()
+                deleteInput()
                 retryable(
                     "install deferred: application state is still being saved",
                     "install-deferred-saving-state",
                     component,
                 )
             },
-            beforeSubmit = { submissionRefusal?.invoke()?.also { apk.delete() } },
+            beforeSubmit = { submissionRefusal?.invoke()?.also { deleteInput() } },
         ) { submit ->
             if (route == InstallRoute.SU) {
                 val out = try {
@@ -442,7 +446,7 @@ object AppInstaller {
                         HelperInstallTransaction.INSTALL_TIMEOUT_MS,
                     )?.trim()
                 } finally {
-                    apk.delete()
+                    deleteInput()
                 }
                 val result = classifyPmInstallReply(out)
                 if (result == InstallOutcome.Succeeded) {
@@ -461,7 +465,7 @@ object AppInstaller {
                         )
                     }
                 } finally {
-                    apk.delete()
+                    deleteInput()
                 }
             } else if (route == InstallRoute.DAEMON) {
                 HelperInstallTransaction(HelperClient).install(
@@ -470,9 +474,10 @@ object AppInstaller {
                     beforeSubmit = submissionRefusal,
                     strictUpgrade = strictUpgrade,
                     component = component,
+                    retainSource = strictUpgrade,
                 )
             } else {
-                apk.delete()
+                deleteInput()
                 retryable("skipped: no permitted installer", "install-no-permitted-route", component)
             }
             val presentedOutcome = outcome.withFailurePresentation(component)

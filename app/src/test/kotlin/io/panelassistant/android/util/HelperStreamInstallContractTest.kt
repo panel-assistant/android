@@ -88,10 +88,16 @@ class HelperStreamInstallContractTest {
                     fun submit(expected: InstallOutcome) {
                         source.writeBytes(payload)
                         expectedCommands += "$verb ${source.length()}"
-                        val outcome = install.install(source, staging, strictUpgrade)
+                        val outcome = install.install(
+                            source, staging, strictUpgrade = strictUpgrade, retainSource = strictUpgrade,
+                        )
                         assertEquals(expectedCommands, daemon.streamCommands)
                         assertEquals(emptyList(), daemon.legacyCommands, "stream submission must not use pathname fallback")
-                        assertFalse(source.exists(), "terminal stream reply releases caller input")
+                        if (strictUpgrade) {
+                            assertTrue(source.readBytes().contentEquals(payload), "upgrade caller still owns the staged APK")
+                        } else {
+                            assertFalse(source.exists(), "terminal stream reply releases installer-owned input")
+                        }
                         assertEquals(emptyList(), staging.listFiles()?.toList())
                         assertFalse(Files.exists(nativeStage), "terminal stream reply releases native staging")
                         assertEquals(expected, outcome)

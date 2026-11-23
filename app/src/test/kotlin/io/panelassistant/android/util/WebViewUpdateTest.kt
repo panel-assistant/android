@@ -39,8 +39,12 @@ class WebViewUpdateTest {
         var downloads = 0
         var downloadCause: String? = null
         var submissions = 0
-        var installed: Boolean? = false
+        var installedReadbacks = 0
+        var installedDigest: String? = null
+        private var installedReadbackAvailable = true
         var reply: InstallOutcome = InstallOutcome.Succeeded
+        var downloadBytes: ByteArray? = null
+        var candidate: WebViewSpec? = null
         var beforeDownload: () -> Unit = {}
         var beforeInstall: () -> Unit = {}
         var afterInstall: () -> Unit = {}
@@ -57,13 +61,21 @@ class WebViewUpdateTest {
             downloads++
             beforeDownload()
             downloadCause?.let { return it }
-            destination.writeBytes(bytes)
+            destination.writeBytes(downloadBytes ?: bytes)
             return null
         }
-        override fun installedReadback(spec: WebViewSpec) = when (installed) {
-            true -> InstalledApkReadback.EXACT
-            false -> InstalledApkReadback.DIFFERENT
-            null -> InstalledApkReadback.UNAVAILABLE
+        override fun installedReadback(spec: WebViewSpec): InstalledApkReadback {
+            installedReadbacks++
+            return when {
+                !installedReadbackAvailable -> InstalledApkReadback.UNAVAILABLE
+                installedDigest == spec.apkSha256 -> InstalledApkReadback.EXACT
+                else -> InstalledApkReadback.DIFFERENT
+            }
+        }
+
+        fun setInstalledReadback(matches: Boolean?) {
+            installedReadbackAvailable = matches != null
+            installedDigest = spec.apkSha256.takeIf { matches == true }
         }
         override suspend fun install(file: File, beforeSubmit: () -> InstallOutcome.Failure?): InstallOutcome {
             beforeInstall()
@@ -71,11 +83,23 @@ class WebViewUpdateTest {
             // A durable unknown state must already exist when the package manager can receive bytes.
             assertEquals("submitted_unknown", durable!!.getString("state"))
             submissions++
-            installed = reply == InstallOutcome.Succeeded
+            installedReadbackAvailable = true
+            installedDigest = if (reply == InstallOutcome.Succeeded) AppInstaller.sha256(file) else null
             afterInstall()
             return reply
         }
-        fun owner(scope: CoroutineScope, rebind: () -> Boolean = { false }) = WebViewUpdate(scope, { "pin" to spec }, this, rebind)
+        fun owner(scope: CoroutineScope, rebind: () -> Boolean = { false }) = WebViewUpdate(scope, { "pin" to (candidate ?: spec) }, this, rebind)
+
+        fun selectNextRelease(): WebViewSpec {
+            val nextBytes = byteArrayOf(5, 6, 7, 8, 9, 10)
+            val source = File(temporary.newFolder(), "source-b").apply { writeBytes(nextBytes) }
+            val next = spec.copy(apkSha256 = AppInstaller.sha256(source), size = source.length(),
+                version = "138.0.7204.64", versionCode = 720406401)
+            downloadBytes = nextBytes
+            candidate = next
+            identity = identity.copy(versionName = next.version, versionCode = next.versionCode)
+            return next
+        }
     }
 
     private suspend fun CoroutineScope.finishWork() { coroutineContext[Job]!!.children.toList().joinAll() }
@@ -184,6 +208,238 @@ class WebViewUpdateTest {
         assertEquals(1, fixture.submissions)
     }
 
+    @Test fun `next release retires a deferred stage after restart while the same digest can still resume`() = runBlocking {
+        val fixture = Fixture()
+        val a = fixture.spec
+        val aStage = File(fixture.directory, "${a.apkSha256}.apk")
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        fixture.reply = InstallOutcome.Retryable("package route unavailable", mayHaveCommitted = false)
+        fixture.afterInstall = {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+        }
+        val first = fixture.owner(this)
+        assertEquals(202, first.install("release-a", a.apkSha256).status)
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val peer = fixture.owner(this)
+            assertEquals("installing", peer.observe().getJSONObject("transaction").getString("state"))
+            assertEquals(409, peer.install("competing-owner", a.apkSha256).status)
+            assertEquals(a.size, aStage.length())
+            assertEquals(a.apkSha256, AppInstaller.sha256(aStage))
+        } finally {
+            release.countDown()
+        }
+        finishWork()
+        assertEquals("deferred", first.observe().getJSONObject("transaction").getString("state"))
+
+        fixture.afterInstall = {}
+        fixture.observed = fixture.observed.copy(processId = "process-2")
+        val resumed = fixture.owner(this)
+        assertEquals(202, resumed.install("release-a-retry", a.apkSha256).status)
+        finishWork()
+        assertEquals(1, fixture.downloads)
+        assertEquals(2, fixture.submissions)
+        assertEquals(a.size, aStage.length())
+        assertEquals(a.apkSha256, AppInstaller.sha256(aStage))
+
+        // Partial bytes left by an interrupted transfer belong to the same digest.
+        val aPartial = File(aStage.path + ".part").apply { writeBytes(byteArrayOf(1)) }
+        val b = fixture.selectNextRelease()
+        val bStage = File(fixture.directory, "${b.apkSha256}.apk")
+        fixture.reply = InstallOutcome.Succeeded
+        fixture.afterInstall = {
+            assertEquals(b.size, bStage.length())
+            assertEquals(b.apkSha256, AppInstaller.sha256(bStage))
+        }
+        fixture.observed = fixture.observed.copy(processId = "process-3")
+        val nextRelease = fixture.owner(this)
+        assertEquals(202, nextRelease.install("release-b", b.apkSha256).status)
+        finishWork()
+        val transaction = nextRelease.observe().getJSONObject("transaction")
+        assertEquals("installed", transaction.getString("state"))
+        assertEquals(b.apkSha256, transaction.getString("artifact_sha256"))
+        assertEquals(2, fixture.downloads)
+        assertEquals(3, fixture.submissions)
+        assertFalse(bStage.exists())
+        assertFalse(aStage.exists())
+        assertFalse(aPartial.exists())
+        assertArrayEquals(fixture.bytes, fixture.seed.readBytes())
+    }
+
+    @Test fun `failed replacement receipt preserves the earlier deferred stage for retry`() = runBlocking {
+        val fixture = Fixture()
+        val a = fixture.spec
+        val aStage = File(fixture.directory, "${a.apkSha256}.apk")
+        val aIdentity = fixture.identity
+        fixture.reply = InstallOutcome.Retryable("package route unavailable", mayHaveCommitted = false)
+        val owner = fixture.owner(this)
+        assertEquals(202, owner.install("release-a", a.apkSha256).status)
+        finishWork()
+
+        val b = fixture.selectNextRelease()
+        fixture.failReceipt = true
+        assertEquals(503, owner.install("release-b", b.apkSha256).status)
+        assertTrue(aStage.isFile)
+        assertArrayEquals(fixture.bytes, aStage.readBytes())
+        assertFalse(InstallProgress.running)
+
+        fixture.failReceipt = false
+        fixture.candidate = a
+        fixture.identity = aIdentity
+        fixture.observed = fixture.observed.copy(processId = "process-2")
+        val restarted = fixture.owner(this)
+        val retry = restarted.observe().getJSONObject("transaction")
+        assertEquals("release-a", retry.getString("request_id"))
+        assertEquals("deferred", retry.getString("state"))
+        assertEquals(202, restarted.install("release-a-retry", a.apkSha256).status)
+        finishWork()
+        assertEquals(1, fixture.downloads)
+        assertEquals(2, fixture.submissions)
+    }
+
+    @Test fun `replacement succeeds while stage cleanup is blocked and restart retries cleanup`() = runBlocking {
+        val fixture = Fixture()
+        val a = fixture.spec
+        val aStage = File(fixture.directory, "${a.apkSha256}.apk")
+        fixture.reply = InstallOutcome.Retryable("package route unavailable", mayHaveCommitted = false)
+        val owner = fixture.owner(this)
+        assertEquals(202, owner.install("release-a", a.apkSha256).status)
+        finishWork()
+
+        val aPartial = File(aStage.path + ".part")
+        assertTrue(aPartial.mkdir())
+        val blocker = File(aPartial, "blocker").apply { writeText("keep") }
+        val b = fixture.selectNextRelease()
+        fixture.reply = InstallOutcome.Succeeded
+        assertEquals(202, owner.install("release-b", b.apkSha256).status)
+        finishWork()
+        assertEquals("keep", blocker.readText())
+        val installed = owner.observe().getJSONObject("transaction")
+        assertEquals("installed", installed.getString("state"))
+        assertEquals("release-b", installed.getString("request_id"))
+
+        assertTrue(blocker.delete())
+        assertTrue(aPartial.delete())
+        aPartial.writeBytes(byteArrayOf(1))
+        fixture.observed = fixture.observed.copy(processId = "process-2")
+        val restarted = fixture.owner(this)
+        assertEquals("installed", restarted.observe().getJSONObject("transaction").getString("state"))
+        assertFalse(aStage.exists())
+        assertFalse(aPartial.exists())
+        assertEquals(2, fixture.downloads)
+        assertEquals(2, fixture.submissions)
+    }
+
+    @Test fun `a superseded unknown submission survives restart and prevents replay without installed readback`() = runBlocking {
+        val fixture = Fixture()
+        val a = fixture.spec
+        val aStage = File(fixture.directory, "${a.apkSha256}.apk")
+        fixture.reply = InstallOutcome.Retryable("reply lost", mayHaveCommitted = true)
+        assertEquals(202, fixture.owner(this).install("release-a", a.apkSha256).status)
+        finishWork()
+
+        fixture.observed = fixture.observed.copy(processId = "process-2")
+        val restarted = fixture.owner(this)
+        assertEquals("submitted_unknown", restarted.observe().getJSONObject("transaction").getString("state"))
+        assertEquals(200, restarted.install("release-a", a.apkSha256).status)
+        assertEquals(1, fixture.submissions)
+
+        val b = fixture.selectNextRelease()
+        fixture.reply = InstallOutcome.Succeeded
+        assertEquals(202, fixture.owner(this).install("release-b", b.apkSha256).status)
+        finishWork()
+        val oldReply = restarted.install("release-a", a.apkSha256)
+        assertEquals(200, oldReply.status)
+        assertEquals("release-a", oldReply.body.getJSONObject("transaction").getString("request_id"))
+        val bTransaction = restarted.observe().getJSONObject("transaction")
+        assertEquals("installed", bTransaction.getString("state"))
+        assertEquals(b.apkSha256, bTransaction.getString("artifact_sha256"))
+        assertEquals(2, fixture.submissions)
+        assertEquals(a.size, aStage.length())
+        assertEquals(a.apkSha256, AppInstaller.sha256(aStage))
+
+        fixture.candidate = a
+        fixture.observed = fixture.observed.copy(processId = "process-3")
+        val returnedToA = fixture.owner(this)
+        val unresolved = returnedToA.observe()
+        assertEquals("submitted_unknown", unresolved.getString("reason"))
+        val uncertainty = unresolved.getJSONObject("transaction")
+        assertEquals("submitted_unknown", uncertainty.getString("state"))
+        assertEquals("release-a", uncertainty.getString("request_id"))
+        assertEquals(a.apkSha256, uncertainty.getString("artifact_sha256"))
+        val repeated = returnedToA.install("release-a", a.apkSha256)
+        assertEquals(200, repeated.status)
+        assertTrue(repeated.body.getBoolean("accepted"))
+        assertFalse(returnedToA.install("release-a-fresh-id", a.apkSha256).body.getBoolean("accepted"))
+
+        fixture.observed = fixture.observed.copy(
+            versionName = b.version, versionCode = b.versionCode,
+            boundPackage = "com.android.webview", boundVersionName = fixture.observed.engineVersion,
+            boundVersionCode = 530410501,
+        )
+        assertEquals("submitted_unknown", returnedToA.observe().getString("reason"))
+
+        fixture.observed = fixture.observed.copy(
+            engineVersion = b.version, boundVersionName = b.version, boundVersionCode = b.versionCode,
+        )
+        val current = returnedToA.observe()
+        assertEquals("current", current.getString("reason"))
+        assertFalse(current.getBoolean("eligible"))
+        assertEquals(uncertainty.toString(), current.getJSONObject("transaction").toString())
+        val currentReplay = returnedToA.install("release-a", a.apkSha256)
+        assertEquals(200, currentReplay.status)
+        assertEquals("current", currentReplay.body.getString("reason"))
+        assertTrue(currentReplay.body.getBoolean("accepted"))
+        assertEquals(uncertainty.toString(), currentReplay.body.getJSONObject("transaction").toString())
+        val fresh = returnedToA.install("release-a-fresh-id", a.apkSha256)
+        assertEquals(200, fresh.status)
+        assertFalse(fresh.body.getBoolean("accepted"))
+        finishWork()
+        assertEquals(2, fixture.downloads)
+        assertEquals(2, fixture.submissions)
+        assertArrayEquals(fixture.bytes, aStage.readBytes())
+
+        fixture.installedDigest = a.apkSha256
+        fixture.observed = fixture.observed.copy(
+            versionName = a.version, versionCode = a.versionCode, engineVersion = a.version,
+            boundVersionName = a.version, boundVersionCode = a.versionCode,
+            providerLastUpdateMs = 100L, providerSourcePath = "/data/app/webview/base.apk",
+        )
+        val readbacksBeforeReconciliation = fixture.installedReadbacks
+        val reconciled = returnedToA.observe().getJSONObject("transaction")
+        assertEquals("installed", reconciled.getString("state"))
+        assertEquals("release-a", reconciled.getString("request_id"))
+        assertFalse(aStage.exists())
+        assertEquals(2, fixture.submissions)
+        assertEquals(readbacksBeforeReconciliation + 1, fixture.installedReadbacks)
+
+        val readbacksAfterReconciliation = fixture.installedReadbacks
+        repeat(3) {
+            assertEquals("release-a", returnedToA.observe().getJSONObject("transaction").getString("request_id"))
+        }
+        assertEquals("Stable provider status should reuse the exact APK proof", readbacksAfterReconciliation, fixture.installedReadbacks)
+
+        fixture.installedDigest = "0".repeat(64)
+        fixture.observed = fixture.observed.copy(providerLastUpdateMs = 101L)
+        val replaced = returnedToA.observe()
+        assertEquals("current", replaced.getString("reason"))
+        assertEquals("release-b", replaced.getJSONObject("transaction").getString("request_id"))
+        assertEquals(readbacksAfterReconciliation + 1, fixture.installedReadbacks)
+
+        fixture.installedDigest = null
+        fixture.observed = fixture.observed.copy(
+            versionName = "107.0.5304.105", versionCode = 530410501, engineVersion = "107.0.5304.105",
+            boundVersionName = "107.0.5304.105", boundVersionCode = 530410501,
+            providerLastUpdateMs = 102L,
+        )
+        val rolledBack = returnedToA.observe()
+        assertTrue(rolledBack.getBoolean("eligible"))
+        assertEquals("release-b", rolledBack.getJSONObject("transaction").getString("request_id"))
+        assertEquals(readbacksAfterReconciliation + 2, fixture.installedReadbacks)
+    }
+
     @Test fun `new Play ownership during download prevents submission`() = runBlocking {
         val fixture = Fixture()
         fixture.beforeDownload = { fixture.observed = fixture.observed.copy(playManaged = true) }
@@ -222,7 +478,7 @@ class WebViewUpdateTest {
         resumed.observe()
         resumed.install("owner", fixture.spec.apkSha256)
         assertEquals(1, fixture.submissions)
-        fixture.installed = true
+        fixture.installedDigest = fixture.spec.apkSha256
         assertEquals("installed", resumed.observe().getJSONObject("transaction").getString("state"))
         assertEquals(1, fixture.submissions)
     }
@@ -291,7 +547,7 @@ class WebViewUpdateTest {
         assertEquals("first-request", different.getJSONObject("transaction").getString("request_id"))
         assertEquals("submitted_unknown", different.getJSONObject("transaction").getString("state"))
 
-        fixture.installed = null
+        fixture.setInstalledReadback(null)
         val unavailable = restarted.observe()
         assertFalse(unavailable.getBoolean("eligible"))
         assertEquals("readback_unavailable", unavailable.getString("reason"))
@@ -300,7 +556,7 @@ class WebViewUpdateTest {
         finishWork()
         assertEquals(1, uploads.size)
 
-        fixture.installed = false
+        fixture.setInstalledReadback(false)
         assertEquals(202, restarted.install("explicit-retry", sha).status)
         finishWork()
         assertEquals(2, uploads.size)
@@ -329,7 +585,7 @@ class WebViewUpdateTest {
         assertEquals("first-request", fixture.durable?.getString("request_id"))
         assertEquals(0, rebinds)
 
-        fixture.installed = true
+        fixture.setInstalledReadback(true)
         val pendingRebind = owner.observe()
         assertTrue(pendingRebind.isNull("reason"))
         assertEquals("installing", pendingRebind.getJSONObject("transaction").getString("state"))
@@ -373,13 +629,13 @@ class WebViewUpdateTest {
         assertEquals("download_failed", failed.getString("reason"))
         assertEquals("not_found", failed.getString("cause"))
 
-        fixture.installed = null
+        fixture.setInstalledReadback(null)
         val blocked = restarted.install("fresh-retry", sha)
         assertFalse(blocked.body.getBoolean("accepted"))
         assertEquals("readback_unavailable", blocked.body.getString("reason"))
         assertEquals(2, fixture.downloads)
 
-        fixture.installed = false
+        fixture.setInstalledReadback(false)
         fixture.downloadCause = "timed_out"
         val fresh = restarted.install("fresh-retry", sha)
         assertEquals(202, fresh.status)
@@ -425,10 +681,10 @@ class WebViewUpdateTest {
         val result = retry.body.getJSONObject("transaction")
         assertEquals("accepted-retry", result.getString("request_id"))
         assertEquals("artifact_mismatch", result.getString("reason"))
-        fixture.installed = null
+        fixture.setInstalledReadback(null)
         assertFalse(owner.install("different-id", sha).body.getBoolean("accepted"))
 
-        fixture.installed = false
+        fixture.setInstalledReadback(false)
         fixture.beforeInstall = { File(fixture.directory, "$sha.apk").writeBytes(byteArrayOf(5, 6, 7, 8)) }
         assertEquals(202, owner.install("late-stage-retry", sha).status)
         finishWork()
@@ -451,7 +707,7 @@ class WebViewUpdateTest {
         fixture.beforeDownload = { beforeSubmission += fixture.readReceipt()!! }
         fixture.beforeInstall = {
             beforeSubmission += fixture.readReceipt()!!
-            fixture.installed = null
+            fixture.setInstalledReadback(null)
         }
         assertEquals(202, owner.install("interrupted-retry", sha).status)
         finishWork()
@@ -463,7 +719,7 @@ class WebViewUpdateTest {
         fixture.observed = fixture.observed.copy(processId = "next-process")
         for (interrupted in beforeSubmission) {
             fixture.durable = interrupted
-            fixture.installed = null
+            fixture.setInstalledReadback(null)
             val restarted = fixture.legacyHelperOwner(this, uploads, exactReadback = false)
             val status = restarted.observe()
             assertEquals("readback_unavailable", status.getString("reason"))
@@ -472,7 +728,7 @@ class WebViewUpdateTest {
             assertEquals("deferred", receipt.getString("state"))
             assertEquals("interrupted", receipt.getString("reason"))
             assertFalse(restarted.install("new-retry", sha).body.getBoolean("accepted"))
-            fixture.installed = false
+            fixture.setInstalledReadback(false)
             assertTrue(restarted.observe().getBoolean("eligible"))
             val replay = restarted.install("interrupted-retry", sha)
             assertEquals(200, replay.status)
@@ -520,7 +776,7 @@ class WebViewUpdateTest {
         assertEquals(202, owner.install("first-request", sha).status)
         finishWork()
         fixture.observed = fixture.observed.copy(processId = "next-process")
-        fixture.beforeInstall = { fixture.installed = null }
+        fixture.beforeInstall = { fixture.setInstalledReadback(null) }
         assertEquals(202, owner.install("accepted-retry", sha).status)
         finishWork()
         assertEquals(1, uploads.size)
@@ -532,19 +788,69 @@ class WebViewUpdateTest {
         assertEquals("readback_unavailable", blocked.getString("reason"))
 
         fixture.beforeInstall = {}
-        fixture.installed = false
+        fixture.setInstalledReadback(false)
         assertEquals(200, owner.install("accepted-retry", sha).status)
         assertEquals(200, owner.install("first-request", sha).status)
         finishWork()
         assertEquals(1, uploads.size)
         assertEquals(2, fixture.downloads)
 
-        fixture.installed = true
+        fixture.setInstalledReadback(true)
         val reconciled = owner.observe().getJSONObject("transaction")
         assertEquals("accepted-retry", reconciled.getString("request_id"))
         assertEquals("installed", reconciled.getString("state"))
         assertEquals("process-1", reconciled.getString("process_id"))
         assertEquals(0, rebinds)
+    }
+
+    @Test fun deferredRetryAwaitingReadbackSurvivesAnotherDigestAndRestart() = runBlocking {
+        val fixture = Fixture()
+        val uploads = mutableListOf<ByteArray>()
+        val owner = fixture.legacyHelperOwner(this, uploads, exactReadback = false)
+        val a = fixture.spec
+        val stage = File(fixture.directory, "${a.apkSha256}.apk")
+        assertEquals(202, owner.install("first-a", a.apkSha256).status)
+        finishWork()
+
+        fixture.observed = fixture.observed.copy(processId = "next-process")
+        fixture.beforeInstall = { fixture.setInstalledReadback(null) }
+        assertEquals(202, owner.install("retry-a", a.apkSha256).status)
+        finishWork()
+        val deferred = owner.observe().getJSONObject("transaction")
+        assertEquals("deferred", deferred.getString("state"))
+        assertEquals("readback_unavailable", deferred.getString("reason"))
+        assertEquals("retry-a", deferred.getString("request_id"))
+        assertEquals(1, uploads.size)
+        assertArrayEquals(fixture.bytes, stage.readBytes())
+
+        fixture.beforeInstall = {}
+        val b = fixture.selectNextRelease()
+        assertEquals(202, fixture.owner(this).install("release-b", b.apkSha256).status)
+        finishWork()
+
+        fixture.candidate = a
+        fixture.observed = fixture.observed.copy(processId = "restarted-process")
+        fixture.setInstalledReadback(null)
+        val reopened = fixture.owner(this)
+        val returned = reopened.observe()
+        assertFalse(returned.getBoolean("eligible"))
+        assertEquals("retry-a", returned.getJSONObject("transaction").getString("request_id"))
+        for (id in listOf("first-a", "retry-a")) {
+            val replay = reopened.install(id, a.apkSha256)
+            assertEquals(200, replay.status)
+            assertTrue(replay.body.getBoolean("accepted"))
+        }
+        assertFalse(reopened.install("fresh-a", a.apkSha256).body.getBoolean("accepted"))
+        finishWork()
+        assertEquals(1, fixture.submissions)
+        assertEquals(1, uploads.size)
+        assertArrayEquals(fixture.bytes, stage.readBytes())
+
+        fixture.setInstalledReadback(true)
+        val reconciled = reopened.observe().getJSONObject("transaction")
+        assertEquals("installed", reconciled.getString("state"))
+        assertEquals("retry-a", reconciled.getString("request_id"))
+        assertFalse(stage.exists())
     }
 
     @Test fun samePinRetryKeepsTypedNoSpaceDiagnosisWithoutSettlingReadback() = runBlocking {
@@ -578,13 +884,13 @@ class WebViewUpdateTest {
         assertEquals("no_space", noRoute.getJSONObject("transaction").getString("cause"))
         assertFalse(reopened.install("no-route-retry", sha).body.getBoolean("accepted"))
         fixture.observed = fixture.observed.copy(route = "helper")
-        fixture.installed = null
+        fixture.setInstalledReadback(null)
         val unavailable = reopened.observe()
         assertEquals("readback_unavailable", unavailable.getString("reason"))
         assertEquals("no_space", unavailable.getJSONObject("transaction").getString("cause"))
         assertFalse(reopened.install("still-blocked", sha).body.getBoolean("accepted"))
         assertEquals(2, uploads.size)
-        fixture.installed = true
+        fixture.setInstalledReadback(true)
         val verified = reopened.observe()
         assertEquals("current", verified.getString("reason"))
         assertEquals("installed", verified.getJSONObject("transaction").getString("state"))
@@ -648,7 +954,7 @@ class WebViewUpdateTest {
                     shutdownOutput = {
                         uploads += output.toByteArray().copyOfRange(cmd.length + 1, output.size())
                         observed = observed.copy(versionName = spec.version, versionCode = spec.versionCode)
-                        installed = if (uploads.size > 1) retryReply == "OK" else exactReadback
+                        setInstalledReadback(if (uploads.size > 1) retryReply == "OK" else exactReadback)
                     },
                 )
                 if (result == DaemonStreamResult.Unsupported) assertArrayEquals((cmd + "\n").toByteArray(), output.toByteArray())
@@ -702,7 +1008,7 @@ class WebViewUpdateTest {
         val fixture = Fixture()
         fixture.durable = JSONObject().put("schema", 1).put("request_id", "old").put("artifact_sha256", fixture.spec.apkSha256)
             .put("state", "rejected").put("reason", "install_refused").put("process_id", "old-process")
-        fixture.installed = true
+        fixture.setInstalledReadback(true)
         val owner = fixture.owner(this)
 
         assertEquals("installed", owner.observe().optJSONObject("transaction")?.optString("state"))
@@ -838,7 +1144,7 @@ class WebViewUpdateTest {
         val heldRetry = replacement.install("equal-version-retry", sha)
         assertFalse(heldRetry.body.getBoolean("accepted"))
         assertEquals("package_manager_rejected", heldRetry.body.getString("reason"))
-        fixture.installed = true
+        fixture.setInstalledReadback(true)
         val retry = replacement.install("fresh-retry", sha)
         assertFalse(retry.body.getBoolean("accepted"))
         assertEquals("current", retry.body.getString("reason"))
@@ -944,7 +1250,7 @@ class WebViewUpdateTest {
         val fixture = Fixture()
         fixture.durable = JSONObject().put("schema", 1).put("request_id", "owner").put("artifact_sha256", fixture.spec.apkSha256)
             .put("state", "submitted_unknown").put("process_id", "old-process")
-        fixture.installed = true
+        fixture.installedDigest = fixture.spec.apkSha256
         fixture.observed = fixture.observed.copy(processId = "new-process", versionCode = fixture.spec.versionCode,
             engineVersion = fixture.spec.version, boundPackage = "com.android.webview", boundVersionCode = fixture.spec.versionCode)
         var rebinds = 0

@@ -35,6 +35,49 @@ class HelperInstallTransactionTest {
         assertFalse(source.exists())
     }
 
+    @Test fun callerOwnedUpgradeStageSurvivesDefiniteAndUncertainReturns() {
+        val bytes = byteArrayOf(1, 2, 3)
+        listOf(
+            DaemonStreamResult.Reply("OK") to InstallOutcome.Succeeded,
+            DaemonStreamResult.Reply("FAIL SIGNATURE_MISMATCH") to InstallOutcome.Rejected(
+                "install failed: Android rejected the APK signature",
+                InstallPresentation(
+                    "install-durable-rejection", mapOf("component" to "webview", "install_reason" to "signature_mismatch"),
+                ),
+            ),
+            DaemonStreamResult.NotSubmitted to InstallOutcome.Retryable("install failed: daemon unreachable"),
+            DaemonStreamResult.Indeterminate to InstallOutcome.Retryable(
+                "install outcome unknown: caller retains source",
+                InstallPresentation(
+                    "install-retryable-failure", mapOf("component" to "webview", "install_reason" to "unknown_reply"),
+                ),
+                mayHaveCommitted = true,
+            ),
+            DaemonStreamResult.Unsupported to InstallOutcome.Retryable(
+                "install refused: helper does not support upgrade-only installation",
+            ),
+        ).forEachIndexed { index, (reply, expected) ->
+            val source = apk("retained-upgrade-$index.apk", bytes)
+            val staging = temporary.newFolder("retained-upgrade-$index")
+            val daemon = LongDaemon(DaemonLongResult.Reply("OK"), reply)
+
+            val outcome = HelperInstallTransaction(daemon).install(
+                source, staging, strictUpgrade = true, retainSource = true,
+            )
+
+            assertEquals(expected, outcome)
+            assertArrayEquals(bytes, source.readBytes())
+            val commands = if (reply == DaemonStreamResult.Unsupported) {
+                listOf("INSTALLSTREAMUPGRADE2 3", "INSTALLSTREAMUPGRADE 3")
+            } else {
+                listOf("INSTALLSTREAMUPGRADE2 3")
+            }
+            assertEquals(commands, daemon.streamCalls.map { it.first })
+            assertTrue(daemon.calls.isEmpty())
+            assertTrue(staging.listFiles().orEmpty().isEmpty())
+        }
+    }
+
     private class LongDaemon(
         var result: DaemonLongResult,
         var streamResult: DaemonStreamResult = DaemonStreamResult.Unsupported,

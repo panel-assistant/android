@@ -23,10 +23,16 @@ internal class HelperInstallTransaction(
         stagingDir: File,
         strictUpgrade: Boolean = false,
         component: String = if (strictUpgrade) "webview" else "apk",
+        retainSource: Boolean = false,
         beforeSubmit: (() -> InstallOutcome.Failure?)? = null,
     ): InstallOutcome {
+        require(!retainSource || strictUpgrade) { "Only upgrade-only streams can retain the source" }
+        fun deleteInput() {
+            if (!retainSource) apk.delete()
+        }
+
         if (!apk.isFile || apk.length() <= 0L) {
-            apk.delete()
+            deleteInput()
             return InstallOutcome.Retryable("install failed: invalid APK input")
         }
         var refusal: InstallOutcome.Failure? = null
@@ -49,23 +55,24 @@ internal class HelperInstallTransaction(
         val streamed = if (readReason) reasoned else sendStream(streamVerb)
         when (streamed) {
             is DaemonStreamResult.Reply -> {
-                apk.delete()
+                deleteInput()
                 return daemonInstallReply(streamed.value, component, readReason)
             }
             DaemonStreamResult.NotSubmitted -> {
-                apk.delete()
+                deleteInput()
                 return refusal ?: InstallOutcome.Retryable("install failed: daemon unreachable")
             }
             DaemonStreamResult.Indeterminate -> {
-                apk.delete()
-                return indeterminate(component, "streamed input released")
+                deleteInput()
+                val detail = if (retainSource) "caller retains source" else "streamed input released"
+                return indeterminate(component, detail)
             }
             DaemonStreamResult.Unsupported -> Unit
         }
 
         // Older helpers' verbs permit downgrades. Never negotiate down to them for a provider update.
         if (strictUpgrade) {
-            apk.delete()
+            deleteInput()
             return InstallOutcome.Retryable("install refused: helper does not support upgrade-only installation")
         }
 
