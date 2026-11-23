@@ -256,7 +256,7 @@ internal class AudioTrackOutput(rate: Int, channels: Int) : VoiceOutput {
  * reached is the one granted; the session's end disconnects it. Its keypair is generated and kept by the
  * library in the same store.
  *
- * Whatever the library renders plays: the speaker opens when a stream has audio, `stream/end` lets what
+ * The speaker opens when the admitted stream has audio. `stream/end` lets what
  * was written play out, and the speaker is released. While it plays, the presentation time of every
  * buffer goes back to the library, which aligns the audio to Panel Assistant's clock. [retire] silences
  * the writers of a particular announcement, including a START still queued inside the library.
@@ -277,7 +277,7 @@ internal class VoiceStreamPlayer(
     /** Bumped by every [open] and [close]; a session's loop runs while the value it started with is current. */
     private val session = AtomicLong()
 
-    /** The frame queue and ownership history for the current native client, guarded by [streams]. */
+    /** The current native client's frame queue, output permission, and ownership history, guarded by [streams]. */
     private var inbound: InboundSession? = null
 
     @Volatile private var muted = false
@@ -289,10 +289,15 @@ internal class VoiceStreamPlayer(
 
     private class Inbound(val text: Boolean, val data: ByteArray, val receiveUs: Long)
 
+    private class OutputPermission(val streamId: String)
+
     private class InboundSession {
         val frames = LinkedBlockingQueue<Inbound>()
         private val owners = ArrayDeque<FrameOwner>()
         private val pendingRetirements = LinkedHashSet<String>()
+        private val declinedOutputs = LinkedHashSet<String>()
+        var pendingPermission: OutputPermission? = null
+        var outputPermission: OutputPermission? = null
         private var lastReceiveUs = 0L
         var attributed = false
             private set
@@ -311,14 +316,23 @@ internal class VoiceStreamPlayer(
 
         fun owner(receivedUs: Long): FrameOwner? = owners.lastOrNull { it.sinceUs <= receivedUs }
 
-        fun ended(streamId: String) {
+        fun ended(streamId: String, declined: Boolean) {
             owners.lastOrNull { it.streamId == streamId }?.ended = true
+            if (declined) {
+                declinedOutputs.add(streamId)
+                if (declinedOutputs.size > STREAM_HISTORY_SIZE) declinedOutputs.remove(declinedOutputs.first())
+                retire(streamId)
+            }
         }
+
+        fun outputDeclined(streamId: String): Boolean = streamId in declinedOutputs
 
         fun endedOrRetired(streamId: String): Boolean =
             streamId in pendingRetirements || owners.lastOrNull { it.streamId == streamId }?.let { it.ended || it.retired } == true
 
         fun retire(streamId: String) {
+            if (pendingPermission?.streamId == streamId) pendingPermission = null
+            if (outputPermission?.streamId == streamId) outputPermission = null
             var known = false
             owners.forEach {
                 if (it.streamId == streamId) {
@@ -386,6 +400,25 @@ internal class VoiceStreamPlayer(
         synchronized(streams) { inbound?.receive(text, frame, native.nowUs(), streamId, attributed) }
     }
 
+    override fun permitOutput(streamId: String): () -> Unit {
+        val permission = OutputPermission(streamId)
+        synchronized(streams) {
+            val incoming = inbound
+            if (incoming != null && !incoming.outputDeclined(streamId)) incoming.pendingPermission = permission
+        }
+        return {
+            synchronized(streams) {
+                inbound?.let {
+                    if (it.pendingPermission === permission) it.pendingPermission = null
+                    if (it.outputPermission === permission) it.outputPermission = null
+                }
+            }
+        }
+    }
+
+    override fun outputDeclined(streamId: String): Boolean =
+        synchronized(streams) { inbound?.outputDeclined(streamId) != false }
+
     override fun retire(streamId: String) = retire(streamId, expected = null)
 
     private fun retire(streamId: String, expected: Long?) {
@@ -404,9 +437,7 @@ internal class VoiceStreamPlayer(
     }
 
     override fun captureDrain(streamId: String): suspend () -> Unit {
-        val mine = synchronized(streams) {
-            streams.lastOrNull { it.streamId == streamId }?.sessionId ?: session.get()
-        }
+        val mine = synchronized(streams) { session.get() }
         return {
             val drained = withTimeoutOrNull(LOCAL_END_LIMIT_MS) {
                 while (!synchronized(streams) {
@@ -420,7 +451,10 @@ internal class VoiceStreamPlayer(
             if (drained == null) {
                 // A lost native END can leave a delayed START or live writer. Fence both before
                 // yielding the announcement lane. A newer native session has different ownership.
-                retire(streamId, mine)
+                synchronized(streams) {
+                    if (session.get() == mine) inbound?.ended(streamId, declined = true)
+                    retire(streamId, mine)
+                }
                 while (synchronized(streams) {
                     streams.any { it.sessionId == mine && it.streamId == streamId && it.canOwnOutput }
                 }) {
@@ -474,23 +508,40 @@ internal class VoiceStreamPlayer(
             native.connect(raw, SESSION_URL)
             Log.i(TAG, "voice stream connecting to Panel Assistant over the session")
             while (session.get() == mine) {
+                // Activate admission between native event batches. Native EOF clears its PCM ring
+                // before we see the event, so a grant arriving during this batch cannot salvage it.
+                synchronized(streams) { incoming.outputPermission = incoming.pendingPermission }
                 native.loop(raw)
                 while (true) {
                     val event = native.nextEvent(raw)
                     if (event == 0) break
                     when (event and 0xF) {
                         SendspinNative.EVENT_STREAM_START -> {
-                            current?.finish()
                             val streamRate = (event ushr 8).takeIf { it > 0 } ?: DEFAULT_RATE
                             val channels = ((event ushr 4) and 0xF).takeIf { it > 0 } ?: CHANNELS
                             val receivedUs = native.lastEventReceivedUs(raw)
                             val writer = synchronized(streams) {
                                 val owner = incoming.owner(receivedUs)
-                                StreamWriter(handle, streamRate, channels, mine, owner?.streamId).also {
-                                    val unidentified = incoming.attributed && owner?.streamId == null
-                                    if (muted || unidentified || owner?.retired == true || owner?.ended == true ||
-                                        session.get() != mine
-                                    ) it.silence()
+                                val streamId = owner?.streamId
+                                val live = session.get() == mine
+                                val stale = owner?.retired == true || owner?.ended == true
+                                if (live && streamId != null && !stale) {
+                                    // An unadmitted predecessor may have buffered its first PCM even after END.
+                                    // A distinct native stream supersedes it and needs its own PCM reader.
+                                    streams.forEach { earlier ->
+                                        val earlierId = earlier.streamId
+                                        if (earlier.sessionId == mine && earlierId != null && earlierId != streamId &&
+                                            !earlier.outputPermitted
+                                        ) {
+                                            incoming.retire(earlierId)
+                                            earlier.abort()
+                                        }
+                                    }
+                                }
+                                current?.finish()
+                                StreamWriter(handle, streamRate, channels, mine, streamId).also {
+                                    val unidentified = incoming.attributed && streamId == null
+                                    if (muted || unidentified || stale || !live) it.silence()
                                     current = it
                                     streams += it
                                 }
@@ -498,8 +549,16 @@ internal class VoiceStreamPlayer(
                             writer.start()
                         }
                         SendspinNative.EVENT_STREAM_END -> synchronized(streams) {
-                            current?.finish()
-                            current?.streamId?.let(incoming::ended)
+                            current?.let { writer ->
+                                val streamId = writer.streamId
+                                if (streamId != null && !writer.outputPermitted) {
+                                    incoming.ended(streamId, declined = true)
+                                    writer.abort()
+                                } else {
+                                    streamId?.let { incoming.ended(it, declined = false) }
+                                    writer.finish()
+                                }
+                            }
                             current = null
                         }
                         SendspinNative.EVENT_TRUST_USER -> Log.i(TAG, "voice stream paired with Panel Assistant")
@@ -634,7 +693,10 @@ internal class VoiceStreamPlayer(
         @Volatile private var outputPending = false
 
         private val retired get() = silenced || aborted
-        val canOwnOutput get() = !retired || outputPending
+        // Read under streams so permission, reservation and retirement are ordered together.
+        val outputPermitted get() = streamId == null ||
+            (session.get() == sessionId && inbound?.outputPermission?.streamId == streamId)
+        val canOwnOutput get() = outputPending || (!retired && outputPermitted)
         val retiredOutputPending get() = retired && outputPending
 
         fun finish() {
@@ -657,10 +719,9 @@ internal class VoiceStreamPlayer(
             while (true) {
                 synchronized(streams) {
                     if (retired) return false
-                    // START and PCM can arrive before the previous announcement has released its track.
-                    // Keep this read buffered while earlier writers can still acquire or hold output.
+                    // Keep this read buffered until the lane permits this stream and earlier writers release output.
                     val earlierOutput = streams.asSequence().takeWhile { it !== this }.any { it.canOwnOutput }
-                    if (!earlierOutput) {
+                    if (outputPermitted && !earlierOutput) {
                         outputPending = true
                         return true
                     }
@@ -686,6 +747,7 @@ internal class VoiceStreamPlayer(
         override fun run() {
             val frameBytes = channels * BYTES_PER_SAMPLE
             var output: VoiceOutput? = null
+            var wroteSpeech = false
             try {
                 val buffer = ByteBuffer.allocateDirect(rate / 50 * frameBytes) // up to 20 ms
                 val bytes = ByteArray(buffer.capacity())
@@ -721,9 +783,11 @@ internal class VoiceStreamPlayer(
                     val speaker = output ?: break
                     buffer.get(bytes, 0, read)
                     buffer.clear()
-                    if (timed || !silent(bytes, read)) {
-                        writeFully(speaker, bytes, read)
-                        written += frames
+                    val audible = !silent(bytes, read)
+                    if (timed || audible) {
+                        val count = writeFully(speaker, bytes, read)
+                        if (audible && count >= frameBytes) wroteSpeech = true
+                        written += count / frameBytes
                     } else {
                         // Until it is told a time, the library sends only priming silence, faster than
                         // real time and for as long as it waits; what the output cannot take at once is
@@ -756,7 +820,12 @@ internal class VoiceStreamPlayer(
                 Log.w(TAG, "voice stream output failed: ${error.javaClass.simpleName}")
             } finally {
                 releaseOutput(output, discard = retired)
-                synchronized(streams) { streams.remove(this) }
+                synchronized(streams) {
+                    if (streamId != null && session.get() == sessionId && !wroteSpeech) {
+                        inbound?.ended(streamId, declined = true)
+                    }
+                    streams.remove(this)
+                }
             }
         }
 
@@ -766,13 +835,14 @@ internal class VoiceStreamPlayer(
         }
 
         /** Writes without blocking, waiting a moment while the output is full, so [abort] is seen at once. */
-        private fun writeFully(output: VoiceOutput, data: ByteArray, length: Int) {
+        private fun writeFully(output: VoiceOutput, data: ByteArray, length: Int): Int {
             var offset = 0
             while (offset < length && !aborted && !silenced) {
                 val count = output.write(data, offset, length - offset)
-                if (count < 0) return
+                if (count < 0) break
                 if (count == 0) sleep(WRITE_POLL_MS) else offset += count
             }
+            return offset
         }
     }
 

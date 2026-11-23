@@ -69,9 +69,11 @@ internal fun interface AssistPlayback {
     suspend fun playStream(streamId: String): Boolean =
         throw AssistPlaybackException(AssistPipelineClient.CODE_PLAYBACK_FAILED, "This panel has no voice stream")
 
+    /** Retire accepted streamed speech whose announcement has not submitted its playback yet. */
+    fun retireStream(streamId: String) {}
+
     /**
-     * Silence what this playback last started, if it is still the panel's current sound: the owner said
-     * stop. Cancelling the run alone leaves its sound playing to the end.
+     * Silence what this playback last started if it is still the panel's current sound.
      */
     fun silence() {}
 }

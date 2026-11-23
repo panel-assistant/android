@@ -64,6 +64,12 @@ internal interface PanelAssistantVoiceStreamPeer {
     /** A frame's stream identity stays with it through native playback. */
     fun receive(frame: ByteArray, text: Boolean, streamId: String?) = receive(frame, text)
 
+    /** Permit this stream to open the speaker in the current native session. Returns an exact revoker. */
+    fun permitOutput(streamId: String): () -> Unit = {}
+
+    /** Native EOF overtook this stream before it could render. */
+    fun outputDeclined(streamId: String): Boolean = false
+
     /** Silence this stream even if its writer has not started yet. */
     fun retire(streamId: String) = Unit
 

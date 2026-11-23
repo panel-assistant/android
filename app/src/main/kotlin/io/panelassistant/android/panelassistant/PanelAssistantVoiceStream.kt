@@ -8,6 +8,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.util.Base64
@@ -18,8 +20,8 @@ import java.util.Base64
  * The panel's Sendspin player ([PanelAssistantVoiceStreamPeer]) talks to Panel Assistant through this:
  * each message the player sends becomes a `panel_assistant/voice_stream_frame` command, taken by the
  * session loop with its next message id ([next]), and each `sendspin` event on the hello subscription goes
- * to the player in session order ([onFrame]). Panel Assistant alone decides what plays: an announcement or
- * reply it streams names its `stream_id`, and [play] holds through the wire end and local speaker drain.
+ * to the player in session order ([onFrame]). Panel Assistant names the `stream_id` of a streamed
+ * announcement or reply. [play] admits that stream to the speaker and holds through wire end and local drain.
  * Cancelling [play] silences that stream and sends `panel_assistant/voice_stream_stop` if the server
  * has yet to end it. Frames still reach the player in order.
  */
@@ -38,7 +40,14 @@ internal class PanelAssistantVoiceStream(
     private val outbound = ArrayDeque<JSONObject>()
     private val requests = HashSet<Long>()
 
-    private data class Completion(val end: VoiceStreamEnd, val drain: suspend () -> Unit)
+    private data class Completion(val end: VoiceStreamEnd, val drain: suspend () -> Unit, val sender: Any?)
+
+    private data class Playback(
+        val end: CompletableDeferred<Completion>,
+        val drainOnCancel: suspend () -> Unit,
+        val revokeOutput: () -> Unit,
+        val sender: Any?,
+    )
 
     /** Each stream an announcement waits on or Panel Assistant has ended, oldest first. */
     private val ends = LinkedHashMap<String, CompletableDeferred<Completion>>()
@@ -87,7 +96,7 @@ internal class PanelAssistantVoiceStream(
     private fun closePlayer() {
         val failed = VoiceStreamEnd(OUTCOME_FAILED, listenAfter = false)
         val pending = ends.mapNotNull { (streamId, end) ->
-            if (end.isCompleted) null else end to Completion(failed, player.captureDrain(streamId))
+            if (end.isCompleted) null else end to Completion(failed, player.captureDrain(streamId), sender)
         }
         player.close()
         pending.forEach { (end, completion) -> end.complete(completion) }
@@ -170,28 +179,56 @@ internal class PanelAssistantVoiceStream(
 
     // --- The playback side. ---
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     override suspend fun play(streamId: String): VoiceStreamEnd {
-        val (end, drainOnCancel) = synchronized(lock) {
-            if (token == null || streamIdOf(streamId) == null) return VoiceStreamEnd(OUTCOME_FAILED, listenAfter = false)
-            val end = ends.getOrPut(streamId) { CompletableDeferred() }.also { trim() }
-            end to player.captureDrain(streamId)
+        val context = currentCoroutineContext()
+        val playback = synchronized(lock) {
+            context.ensureActive()
+            val end = ends[streamId]
+            val completed = end?.takeIf { it.isCompleted }?.getCompleted()
+            val mine = sender
+            if (token == null || streamIdOf(streamId) == null || (mine == null && completed == null)) {
+                return VoiceStreamEnd(OUTCOME_FAILED, listenAfter = false)
+            }
+            val waiting = end ?: CompletableDeferred<Completion>().also {
+                ends[streamId] = it
+                trim()
+            }
+            val drain = completed?.drain ?: player.captureDrain(streamId)
+            val playable = completed == null || (completed.sender === mine && completed.end.outcome == OUTCOME_PLAYED)
+            val revokeOutput = if (mine != null && playable) {
+                player.permitOutput(streamId)
+            } else {
+                {}
+            }
+            val owner = if (completed != null) completed.sender else mine
+            Playback(waiting, drain, revokeOutput, owner)
         }
         try {
-            val completion = end.await()
+            val completion = playback.end.await()
             completion.drain()
-            return completion.end
+            return synchronized(lock) { playbackOutcome(streamId, completion) }
         } catch (cancelled: CancellationException) {
             synchronized(lock) {
-                if (ends[streamId] === end) retire(streamId)
+                if (sender === playback.sender && ends[streamId] === playback.end) retire(streamId)
             }
-            withContext(NonCancellable) { drainOnCancel() }
+            withContext(NonCancellable) { playback.drainOnCancel() }
             throw cancelled
+        } finally {
+            playback.revokeOutput()
         }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun ended(streamId: String): VoiceStreamEnd? = synchronized(lock) {
-        ends[streamId]?.takeIf { it.isCompleted }?.getCompleted()?.end
+        ends[streamId]?.takeIf { it.isCompleted }?.getCompleted()?.let { playbackOutcome(streamId, it) }
+    }
+
+    private fun playbackOutcome(streamId: String, completion: Completion): VoiceStreamEnd {
+        if (completion.end.outcome == OUTCOME_PLAYED &&
+            (sender == null || sender !== completion.sender || player.outputDeclined(streamId))
+        ) return VoiceStreamEnd(OUTCOME_FAILED, listenAfter = false)
+        return completion.end
     }
 
     private fun ended(streamId: String, end: VoiceStreamEnd) {
@@ -199,7 +236,7 @@ internal class PanelAssistantVoiceStream(
             val waiting = ends.getOrPut(streamId) { CompletableDeferred() }
             if (waiting.isCompleted) return
             if (end.outcome != OUTCOME_PLAYED) player.retire(streamId)
-            waiting.complete(Completion(end, player.captureDrain(streamId)))
+            waiting.complete(Completion(end, player.captureDrain(streamId), sender))
             trim()
         }
     }
@@ -213,7 +250,7 @@ internal class PanelAssistantVoiceStream(
             val end = ends.getOrPut(streamId) { CompletableDeferred() }
             if (end.isCompleted) return
             enqueue(JSONObject().put("type", COMMAND_STOP).put("stream_id", streamId))
-            end.complete(Completion(RETIRED, player.captureDrain(streamId)))
+            end.complete(Completion(RETIRED, player.captureDrain(streamId), sender))
             trim()
         }
     }

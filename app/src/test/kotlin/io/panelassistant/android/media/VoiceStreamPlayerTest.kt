@@ -1,12 +1,17 @@
 package io.panelassistant.android.media
 
+import io.panelassistant.android.AudioClip
 import io.panelassistant.android.AudioPlayer
+import io.panelassistant.android.AudioTransfer
+import io.panelassistant.android.DownloadedAudioRun
 import io.panelassistant.android.panelassistant.PanelAssistantVoiceStream
 import io.panelassistant.android.panelassistant.PanelAssistantVoiceStreamGrant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -24,6 +29,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.nio.ByteBuffer
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
@@ -80,12 +86,14 @@ class VoiceStreamPlayerTest {
         }
     }
 
-    @Test fun aRetiredStartQueuedBehindTheSuccessorsArrivalNeverStartsTheSpeaker() {
+    @Test fun aRetiredStartQueuedBehindTheSuccessorsArrivalNeverStartsTheSpeaker() = runBlocking {
         // Both frames arrive in the same clock tick. Native reports the exact receive stamp of START
         // only after E2 has arrived, so neither the raw clock tick nor the latest id can identify E1.
         val library = Library(now = { 100L })
         val speakers = Speakers()
-        val player = player(library, speakers)
+        val player = VoiceStreamPlayer(temp.newFolder(), { "Panel" }, "test", library, speakers.factory)
+        val speech = PanelAssistantVoiceStream(player)
+        speech.open("session", PanelAssistantVoiceStreamGrant(serverId, ByteArray(32)))
         try {
             library.request(SendspinNative.OPEN, 5)
             await("the native transport opened") { library.delivered.isNotEmpty() }
@@ -94,13 +102,17 @@ class VoiceStreamPlayerTest {
             player.receive("second-start".toByteArray(), true, "E2")
             await("both START frames reached native") { library.delivered.size == 3 }
 
+            val announcement = async(start = CoroutineStart.UNDISPATCHED) { speech.play("E2") }
             library.stream(listOf(chunk(1)), library.receivedAt.getValue("first-start"))
             library.stream(listOf(chunk(2)), library.receivedAt.getValue("second-start"))
 
             speakers.awaitReleased(1)
             speakers.only().heardExactly(chunk(2))
+            val played = JSONObject().put("kind", "voice_stream_end").put("stream_id", "E2").put("outcome", "played")
+            assertTrue(speech.onFrame(JSONObject().put("id", 1).put("type", "event").put("event", played), 1))
+            assertEquals(VoiceStreamEnd("played", false), withTimeout(2_000) { announcement.await() })
         } finally {
-            player.close()
+            speech.close()
             assertTrue(library.destroyedLatch.await(10, TimeUnit.SECONDS))
         }
     }
@@ -143,6 +155,55 @@ class VoiceStreamPlayerTest {
         }
     }
 
+    @Test fun wirePlayedDoesNotAuthorizeFollowUpWhenNativeEndDiscardedAllPcm() =
+        assertDiscardedPcmCannotAuthorizeFollowUp(playBeforeStart = false)
+
+    @Test fun admittedPlaybackCannotAuthorizeFollowUpWhenNativeEndDiscardedAllPcm() =
+        assertDiscardedPcmCannotAuthorizeFollowUp(playBeforeStart = true)
+
+    private fun assertDiscardedPcmCannotAuthorizeFollowUp(playBeforeStart: Boolean) = runBlocking {
+        val readGate = CountDownLatch(1)
+        val library = Library().also { it.readGate = readGate }
+        val speakers = Speakers()
+        val speech = PanelAssistantVoiceStream(
+            VoiceStreamPlayer(temp.newFolder(), { "Panel" }, "test", library, speakers.factory),
+        )
+        speech.open("session", PanelAssistantVoiceStreamGrant(serverId, ByteArray(32)))
+        try {
+            library.request(SendspinNative.OPEN, 5)
+            await("native transport open") { library.delivered.any { it.first == 5 && it.second == SendspinNative.OPEN } }
+            val announcement = if (playBeforeStart) {
+                val waiting = async(start = CoroutineStart.UNDISPATCHED) { speech.play("speech") }
+                val before = library.loops.get()
+                await("the native loop observed playback admission") { library.loops.get() >= before + 2 }
+                waiting
+            } else {
+                null
+            }
+            sendSpeechStart(library, speech, "speech", "undrained-start", chunk(1))
+            assertTrue("the first native read has stalled before taking PCM", library.readBlocked.await(2, TimeUnit.SECONDS))
+            assertFalse("the native queue still contains the speech", library.pcm.isEmpty())
+
+            val played = JSONObject().put("kind", "voice_stream_end").put("stream_id", "speech")
+                .put("outcome", "played").put("listen_after", true)
+            assertTrue(speech.onFrame(JSONObject().put("id", 1).put("type", "event").put("event", played), 1))
+            library.end()
+            assertTrue("native processed END and flushed unread PCM", library.endProcessed.await(2, TimeUnit.SECONDS))
+            assertTrue(library.pcm.isEmpty())
+            readGate.countDown()
+
+            val result = withTimeout(2_000) { announcement?.await() ?: speech.play("speech") }
+            assertTrue("without PCM, the track never opened", speakers.opened.isEmpty())
+            val failed = VoiceStreamEnd("failed", listenAfter = false)
+            assertEquals("wire played cannot stand in for audio at the speaker", failed, result)
+            assertEquals("the recorded stream outcome cannot authorize follow-up", failed, speech.ended("speech"))
+        } finally {
+            readGate.countDown()
+            speech.close()
+            assertTrue(library.destroyedLatch.await(10, TimeUnit.SECONDS))
+        }
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun reopeningSendspinBeforePlaybackWaitsStillHoldsTheOriginalSpeaker() = runTest {
         val library = Library(expectedClients = 2)
@@ -165,6 +226,7 @@ class VoiceStreamPlayerTest {
         try {
             library.request(SendspinNative.OPEN, 5)
             await("original transport open") { library.delivered.any { it.first == 5 && it.second == SendspinNative.OPEN } }
+            val originalAnnouncement = async(start = CoroutineStart.UNDISPATCHED) { speech.play(streamId) }
             assertTrue(deliver(event("sendspin")
                 .put("text", true)
                 .put("frame", Base64.getEncoder().encodeToString("start".toByteArray()))))
@@ -191,10 +253,12 @@ class VoiceStreamPlayerTest {
             runCurrent()
             assertEquals("the original speaker remains in release", 1L, output.released.count)
             assertFalse("a replacement transport cannot release the announcement owner", announcement.isCompleted)
+            assertFalse("the original owner also waits for release", originalAnnouncement.isCompleted)
 
             releaseGate.countDown()
             val result = withContext(Dispatchers.Default) { withTimeout(2_000) { announcement.await() } }
-            assertEquals(VoiceStreamEnd("played", listenAfter = true), result)
+            assertEquals("the old session cannot authorize follow-up", VoiceStreamEnd("failed", listenAfter = false), result)
+            assertEquals(result, originalAnnouncement.await())
             assertEquals("release precedes completion", 0L, output.released.count)
         } finally {
             releaseGate.countDown()
@@ -287,21 +351,116 @@ class VoiceStreamPlayerTest {
             assertTrue("the displaced speaker entered release", original.releaseEntered.await(2, TimeUnit.SECONDS))
 
             val successorPcm = chunk(2)
+            val originalFrames = library.playedFrames.get()
             sendSpeechStart(library, speech, "successor", "successor-start", successorPcm)
             await("the successor read its first PCM") { library.pcm.isEmpty() }
             assertFalse("the successor must wait to open its track", successorOpened.await(2, TimeUnit.SECONDS))
             assertEquals("the original speaker is still inside release", 1L, original.released.count)
 
-            library.end()
-            assertTrue("native processed the successor's END", library.endProcessed.await(2, TimeUnit.SECONDS))
             releaseGate.countDown()
-            assertTrue("the successor starts after release returns", successor.started.await(2, TimeUnit.SECONDS))
+            await("the successor started after the original released") {
+                advanceTimeBy(10)
+                runCurrent()
+                successor.started.count == 0L
+            }
             assertTrue("the original release returned before the successor opened", originalReleasedAtSuccessorOpen.get())
+            await("the successor played its staged PCM") { library.playedFrames.get() > originalFrames }
+            library.end()
             assertTrue("the successor releases after draining", successor.released.await(2, TimeUnit.SECONDS))
             assertEquals(2, outputCount.get())
             successor.heardExactly(successorPcm)
         } finally {
             releaseGate.countDown()
+            lane.close(2_000)
+            speech.close()
+            assertTrue(library.destroyedLatch.await(10, TimeUnit.SECONDS))
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun streamedMediaAnnouncementWaitsForTheDisplacedUrlSpeaker() = runTest {
+        val library = Library()
+        val output = Speaker()
+        val urlStarted = CompletableDeferred<Unit>()
+        val urlClosing = CompletableDeferred<Unit>()
+        val releaseUrl = CompletableDeferred<Unit>()
+        val urlReleased = AtomicBoolean()
+        val streamOpened = CountDownLatch(1)
+        val urlReleasedAtStreamOpen = AtomicBoolean()
+        val speech = PanelAssistantVoiceStream(
+            VoiceStreamPlayer(temp.newFolder(), { "Panel" }, "test", library, { _, _ ->
+                urlReleasedAtStreamOpen.set(urlReleased.get())
+                streamOpened.countDown()
+                output
+            }),
+        )
+        speech.open("session", PanelAssistantVoiceStreamGrant(serverId, ByteArray(32)))
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val factory = AudioPlayer.factory(temp.newFolder(), speech)
+        val lane = AudioPlaybackCoordinator(
+            object : AudioPlaybackRunFactory by factory {
+                override fun createSpeech(url: String) = DownloadedAudioRun(
+                    url,
+                    createTemp = { temp.newFile() },
+                    transfer = object : AudioTransfer {
+                        override fun download(url: String, destination: File) = Unit
+                        override fun cancel() = Unit
+                        override fun close() = Unit
+                    },
+                    clip = object : AudioClip {
+                        override suspend fun play(file: File) {
+                            urlStarted.complete(Unit)
+                            awaitCancellation()
+                        }
+                        override fun cancel() = Unit
+                        override suspend fun close() {
+                            urlClosing.complete(Unit)
+                            releaseUrl.await()
+                            urlReleased.set(true)
+                        }
+                    },
+                    dispatcher = dispatcher,
+                )
+            },
+            dispatcher,
+        )
+        val media = PanelMediaPlayer(
+            streams = { _, _, _ -> error("an announcement uses the shared playback lane") },
+            post = { it() },
+            announce = { url, stream ->
+                (if (stream != null) lane.submitStreamForGeneration(stream) else lane.submitForGeneration(url, speech = true)) != null
+            },
+            cancelAnnouncement = { lane.stopAnnouncements() },
+            muted = { false },
+            setMuted = {},
+        )
+        try {
+            library.request(SendspinNative.OPEN, 5)
+            await("native transport open") { library.delivered.any { it.first == 5 && it.second == SendspinNative.OPEN } }
+            assertTrue(media.command(PanelMediaCommand.Play("https://example.test/reply", announce = true)))
+            runCurrent()
+            assertTrue("the URL speaker started", urlStarted.isCompleted)
+
+            assertTrue(media.command(PanelMediaCommand.Play("https://example.test/speech", announce = true, stream = "speech")))
+            runCurrent()
+            assertTrue("the displaced URL speaker entered release", urlClosing.isCompleted)
+
+            val pcm = chunk(2)
+            sendSpeechStart(library, speech, "speech", "stream-start", pcm)
+            await("the stream read its first PCM") { library.pcm.isEmpty() }
+            assertFalse("Sendspin must wait to open its track", streamOpened.await(2, TimeUnit.SECONDS))
+            assertFalse("the URL speaker is still releasing", urlReleased.get())
+
+            releaseUrl.complete(Unit)
+            runCurrent()
+            assertTrue("Sendspin starts after URL speaker release", output.started.await(2, TimeUnit.SECONDS))
+            assertTrue("URL release preceded opening the native speaker", urlReleasedAtStreamOpen.get())
+            await("Sendspin played the first PCM") { library.playedFrames.get() > 0 }
+            library.end()
+            assertTrue("Sendspin releases after draining", output.released.await(2, TimeUnit.SECONDS))
+            output.heardExactly(pcm)
+        } finally {
+            releaseUrl.complete(Unit)
             lane.close(2_000)
             speech.close()
             assertTrue(library.destroyedLatch.await(10, TimeUnit.SECONDS))
@@ -551,6 +710,7 @@ class VoiceStreamPlayerTest {
         val delivered = ConcurrentLinkedQueue<Triple<Int, Int, String>>()
         val pcm = ConcurrentLinkedQueue<ByteArray>()
         val inFlight = AtomicInteger()
+        val loops = AtomicInteger()
         val reads = AtomicInteger()
         val playedFrames = AtomicInteger()
 
@@ -586,7 +746,7 @@ class VoiceStreamPlayerTest {
         }
         override fun clientId(handle: Long) = "c".repeat(43)
         override fun connect(handle: Long, url: String) {}
-        override fun loop(handle: Long) {}
+        override fun loop(handle: Long) { loops.incrementAndGet() }
         val endProcessed = CountDownLatch(1)
         private var endReturned = false
         private var lastEventUs = 0L

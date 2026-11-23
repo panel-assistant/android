@@ -267,7 +267,7 @@ class NotificationAudioPlaybackTest {
     @Test fun suppressedAlertAfterInterruptingAssistSettlesTheReplyAndReleasesMedia() = runTest {
         val playback = Playback(this)
         playback.startBackground()
-        val assist = AnnouncementLanePlayback(playback.lane, pollMs = 1L)
+        val assist = AnnouncementLanePlayback(playback.lane)
         val reply = async {
             try {
                 assist.play("Assist reply")

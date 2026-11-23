@@ -14,14 +14,15 @@ import io.panelassistant.android.builtInRendererReady
 import io.panelassistant.android.media.AudioPlaybackCoordinator
 import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
 import io.panelassistant.android.panelassistant.PanelAssistantVoice
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 
 /** The Home Assistant pipeline catalogue as Panel Assistant last stated it; the panel reads none itself. */
 internal class HaAssistPipelineDirectory(private val config: Config) : AssistPipelineDirectory {
@@ -50,79 +51,63 @@ internal class HaAssistPipelineDirectory(private val config: Config) : AssistPip
  */
 internal class AnnouncementLanePlayback(
     private val audio: AudioPlaybackCoordinator,
-    private val pollMs: Long = POLL_MS,
     /** Called once the reply has been accepted for playback, so the panel can report that it is speaking. */
     private val onStarted: () -> Unit = {},
     /** Reports the exact accepted generation to callers that may later cancel only their own audio. */
     private val onGeneration: (Long) -> Unit = {},
 ) : AssistPlayback {
     override suspend fun play(url: String) {
-        // The generation comes back from the submission itself. Reading the snapshot afterwards can
-        // return a later announcement's generation, which would leave this run watching, and
-        // reporting on, playback that is not its own.
-        watch(audio.submitForGeneration(url, speech = true))
+        await(audio.submitTrackedSpeech(url))
     }
 
     override suspend fun playStream(streamId: String): Boolean {
-        watch(audio.submitStreamForGeneration(streamId))
+        await(audio.submitTrackedSpeech("", streamId))
         return audio.streamEnded(streamId)?.listenAfter == true
     }
 
+    override fun retireStream(streamId: String) = audio.retireStream(streamId)
+
     // The coordinator refuses to cancel any generation but the current one, so a later sound is safe.
-    // Set before [watch] checks for cancellation, which [silence]'s caller sets before reading it.
+    // Set before [await] checks for cancellation, which [silence]'s caller sets before reading it.
     @Volatile private var last: Long? = null
 
     override fun silence() {
         last?.let(audio::cancelGeneration)
     }
 
-    private suspend fun watch(submitted: Long?) {
-        val generation = submitted
+    private suspend fun await(submitted: AudioPlaybackCoordinator.Playback?) {
+        val playback = submitted
             ?: throw AssistPlaybackException(
                 AssistPipelineClient.CODE_PLAYBACK_FAILED,
                 "The announcement coordinator is no longer accepting playback",
             )
+        val generation = playback.generation
         last = generation
-        // A run stopped while this sound was being submitted was silenced by the generation before this
-        // one, so it silences its own. Named first and checked after, one of the two always sees it.
-        if (!currentCoroutineContext().isActive) {
-            audio.cancelGeneration(generation)
+        val completion = try {
             currentCoroutineContext().ensureActive()
+            onGeneration(generation)
+            onStarted()
+            playback.completion.await()
+        } catch (cancelled: CancellationException) {
+            // The voice run owns the receipt even when Stop or replacement cancels it.
+            audio.cancelGeneration(generation)
+            withContext(NonCancellable) { playback.completion.await() }
+            throw cancelled
         }
-        onGeneration(generation)
-        onStarted()
-        while (true) {
-            val now = audio.snapshot()
-            if (now.generation != generation) {
-                throw AssistPlaybackException(
-                    AssistPipelineClient.CODE_PLAYBACK_SUPERSEDED,
-                    "A later announcement replaced the reply before it finished",
-                )
-            }
-            when (now.state) {
-                AudioPlaybackCoordinator.State.QUEUED,
-                AudioPlaybackCoordinator.State.ACTIVE,
-                -> delay(pollMs)
-                AudioPlaybackCoordinator.State.IDLE -> {
-                    if (now.stopped) {
-                        throw AssistPlaybackException(message = "The reply was stopped", stopped = true)
-                    }
-                    return
-                }
-                AudioPlaybackCoordinator.State.FAILED -> throw AssistPlaybackException(
-                    AssistPipelineClient.CODE_PLAYBACK_FAILED,
-                    now.error ?: "The reply failed to play",
-                )
-                AudioPlaybackCoordinator.State.CLOSED -> throw AssistPlaybackException(
-                    AssistPipelineClient.CODE_PLAYBACK_FAILED,
-                    "The announcement coordinator closed while the reply was playing",
-                )
-            }
+        when (completion.outcome) {
+            AudioPlaybackCoordinator.Outcome.PLAYED -> Unit
+            AudioPlaybackCoordinator.Outcome.STOPPED -> throw AssistPlaybackException(
+                message = "The reply was stopped",
+                stopped = true,
+            )
+            AudioPlaybackCoordinator.Outcome.SUPERSEDED -> throw AssistPlaybackException(
+                AssistPipelineClient.CODE_PLAYBACK_SUPERSEDED,
+                "A later announcement replaced the reply before it finished",
+            )
+            AudioPlaybackCoordinator.Outcome.FAILED -> throw AssistPlaybackException(
+                message = completion.error ?: "The reply failed to play",
+            )
         }
-    }
-
-    private companion object {
-        const val POLL_MS = 100L
     }
 }
 

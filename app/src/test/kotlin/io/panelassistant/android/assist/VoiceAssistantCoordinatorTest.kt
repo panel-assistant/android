@@ -9,15 +9,19 @@ import io.panelassistant.android.audio.MicrophoneStatus
 import io.panelassistant.android.audio.MicrophoneSource
 import io.panelassistant.android.audio.PcmConsumer
 import io.panelassistant.android.audio.PcmFrame
+import io.panelassistant.android.media.PanelMediaCommand
+import io.panelassistant.android.media.PanelMediaPlayer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import io.panelassistant.android.panelassistant.PanelAssistantTransportConnection
@@ -118,12 +122,27 @@ class VoiceAssistantCoordinatorTest {
 
     /** When set, each sound plays until it completes, as the media player's Stop would end it. */
     @Volatile private var sounding: CompletableDeferred<Unit>? = null
+
+    private class SpeakerRelease {
+        val releasing = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+    }
+
+    private var speakerRelease: SpeakerRelease? = null
     private val playback = object : AssistPlayback {
         override suspend fun play(url: String) {
             played += url
             mic.leases.firstOrNull()?.let { pausedWhilePlaying += it.paused }
             state.set(VoiceState.RESPONDING)
-            sounding?.await()
+            val cleanup = speakerRelease
+            try {
+                sounding?.await()
+            } finally {
+                if (cleanup != null) withContext(NonCancellable) {
+                    cleanup.releasing.complete(Unit)
+                    cleanup.release.await()
+                }
+            }
         }
 
         override suspend fun playStream(streamId: String): Boolean {
@@ -1439,6 +1458,70 @@ class VoiceAssistantCoordinatorTest {
         val done = CompletableDeferred<Boolean>()
         c.announce(VoiceAnnouncement("message.mp3", null, listenAfter = false) { done.complete(it) })
         assertFalse(runBlocking { withTimeout(2_000) { done.await() } })
+    }
+
+    private fun coordinatorWithPlayingAnnouncement(): Pair<VoiceAssistantCoordinator, SpeakerRelease> {
+        val c = coordinator(on = parkedScope())
+        val cleanup = SpeakerRelease()
+        sounding = CompletableDeferred()
+        speakerRelease = cleanup
+        c.start()
+        c.announce(VoiceAnnouncement("old.mp3", null, listenAfter = false) {})
+        drainParked()
+        assertEquals(listOf("old.mp3"), played)
+        sounding = null
+        speakerRelease = null
+        return c to cleanup
+    }
+
+    private fun mediaPlayer(c: VoiceAssistantCoordinator) = PanelMediaPlayer(
+        streams = { _, _, _ -> error("an announcement should not use the media output") },
+        post = { it() },
+        announce = { url, stream -> c.announceStreamedMedia(url, requireNotNull(stream)) },
+        cancelAnnouncement = {},
+        ownerStopped = c::ownerStopped,
+        muted = { false },
+        setMuted = {},
+    )
+
+    @Test
+    fun `native Stop silences an accepted streamed media announcement waiting for speaker release`() {
+        val (c, oldSpeaker) = coordinatorWithPlayingAnnouncement()
+        val media = mediaPlayer(c)
+        assertTrue(media.command(PanelMediaCommand.Play("https://example.test/new.mp3", announce = true, stream = "next")))
+        drainParked()
+        assertTrue("the old speaker is still releasing", oldSpeaker.releasing.isCompleted)
+
+        media.command(PanelMediaCommand.Stop)
+        oldSpeaker.release.complete(Unit)
+        drainParked()
+
+        assertEquals(listOf("old.mp3"), played)
+        assertFalse(c.running)
+    }
+
+    @Test
+    fun `native Stop reports the newest waiting satellite announcement stopped once`() {
+        val (c, oldSpeaker) = coordinatorWithPlayingAnnouncement()
+        val media = mediaPlayer(c)
+        val superseded = mutableListOf<Boolean>()
+        val stopped = mutableListOf<Boolean>()
+        c.announce(VoiceAnnouncement("first.mp3", null, listenAfter = false, stream = "first", done = { superseded += it }))
+        drainParked()
+        assertTrue("the old speaker is still releasing", oldSpeaker.releasing.isCompleted)
+        c.announce(VoiceAnnouncement("new.mp3", null, listenAfter = true, stream = "new", done = { stopped += it }))
+        drainParked()
+
+        media.command(PanelMediaCommand.Stop)
+        media.command(PanelMediaCommand.Stop)
+        assertEquals("the latest request is stopped while the old output is still releasing", listOf(true), stopped)
+        oldSpeaker.release.complete(Unit)
+        drainParked()
+
+        assertEquals(listOf("old.mp3"), played)
+        assertEquals(listOf(false), superseded)
+        assertEquals(listOf(true), stopped)
+        assertTrue(runners.isEmpty())
     }
 
     @Test

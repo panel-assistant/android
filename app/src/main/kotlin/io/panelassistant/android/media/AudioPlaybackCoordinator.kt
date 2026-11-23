@@ -1,9 +1,11 @@
 package io.panelassistant.android.media
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -16,7 +18,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.concurrent.atomic.AtomicBoolean
 
 internal interface AudioPlaybackRun {
     suspend fun execute()
@@ -59,11 +60,16 @@ internal class AudioPlaybackCoordinator(
 ) {
     enum class State { IDLE, QUEUED, ACTIVE, FAILED, CLOSED }
 
+    enum class Outcome { PLAYED, STOPPED, SUPERSEDED, FAILED }
+
+    data class Completion(val outcome: Outcome, val error: String? = null)
+
+    data class Playback(val generation: Long, val completion: Deferred<Completion>)
+
     data class Snapshot(
         val state: State,
         val generation: Long,
         val error: String? = null,
-        val stopped: Boolean = false,
     ) {
         fun statusText(): String = when (state) {
             State.IDLE -> "idle"
@@ -80,6 +86,7 @@ internal class AudioPlaybackCoordinator(
         val speech: Boolean,
         val stream: String? = null,
         val notification: Notification? = null,
+        val completion: CompletableDeferred<Completion>? = null,
     )
 
     private data class Notification(
@@ -91,17 +98,21 @@ internal class AudioPlaybackCoordinator(
     )
 
     private class Active(
-        val generation: Long,
-        val notificationOwner: Any?,
+        val request: Request,
         val job: Job,
         private val cancelPlayback: () -> Unit,
     ) {
-        private val cancelled = AtomicBoolean(false)
-        fun cancel() {
-            if (cancelled.compareAndSet(false, true)) {
-                cancelPlayback()
-                job.cancel()
-            }
+        // Accessed under the coordinator's monitor. Resolve the caller only when the job has released output.
+        var completion: Completion? = null
+        val generation get() = request.generation
+
+        fun cancel(reason: Completion) {
+            val previous = completion
+            if (previous?.outcome == Outcome.SUPERSEDED && reason.outcome == Outcome.STOPPED) completion = reason
+            if (previous != null) return
+            completion = reason
+            cancelPlayback()
+            job.cancel()
         }
     }
 
@@ -118,7 +129,7 @@ internal class AudioPlaybackCoordinator(
         }
     private var closed = false
     private var busy = false
-    // Include queued streams that can reach the speaker before their playback job runs.
+    // Keep the hold during an asynchronous native retirement, even after the UI reports Stop.
     private var streamRetirement: Any? = null
     private var snapshot = Snapshot(State.IDLE, 0L)
         set(next) {
@@ -127,14 +138,14 @@ internal class AudioPlaybackCoordinator(
         }
 
     private fun updateBusy() {
-        val next = streamRetirement != null || pendingNotification != null ||
+        val next = streamRetirement != null || pendingNotification != null || active != null ||
             snapshot.state == State.QUEUED || snapshot.state == State.ACTIVE
         if (next == busy) return
         busy = next
         runCatching { onBusyChanged(next) }
     }
 
-    @Volatile private var active: Active? = null
+    private var active: Active? = null
     private val worker = scope.launch { consume() }
 
     /** Accept an announcement for this service lifetime. A newer accepted request replaces older work. */
@@ -148,7 +159,7 @@ internal class AudioPlaybackCoordinator(
      * later announcement's generation and leave the caller watching work that is not its own.
      */
     @Synchronized
-    fun submitForGeneration(url: String, speech: Boolean = false): Long? = admit(url, speech, null)
+    fun submitForGeneration(url: String, speech: Boolean = false): Long? = admit(url, speech, null)?.generation
 
     /**
      * As [submitForGeneration], for speech Panel Assistant streams as [streamId]: the run holds the lane, and
@@ -156,7 +167,18 @@ internal class AudioPlaybackCoordinator(
      * cancelling it stops the stream on this panel.
      */
     @Synchronized
-    fun submitStreamForGeneration(streamId: String): Long? = admit("", true, streamId)
+    fun submitStreamForGeneration(streamId: String): Long? = admit("", true, streamId)?.generation
+
+    /** Assist waits for this request's own result, even if newer audio changes the visible snapshot. */
+    @Synchronized
+    fun submitTrackedSpeech(url: String, streamId: String? = null): Playback? {
+        val completion = CompletableDeferred<Completion>()
+        val request = admit(url, true, streamId, completion = completion) ?: return null
+        return Playback(request.generation, completion)
+    }
+
+    /** Withdraw a server stream even if its announcement has yet to enter the playback lane. */
+    fun retireStream(streamId: String) = factory.retireStream(streamId)
 
     /** A notification must be fresh at start and remain eligible throughout playback. */
     @Synchronized
@@ -169,15 +191,21 @@ internal class AudioPlaybackCoordinator(
     ): Long? {
         val notification = Notification(owner, url, critical, fresh, eligible)
         if (closed || routeForStart(notification) == null) return null
-        return admit("", false, null, notification)
+        return admit("", false, null, notification)?.generation
     }
 
     /** How stream [streamId] ended, once it has. */
     fun streamEnded(streamId: String): VoiceStreamEnd? = factory.streamEnded(streamId)
 
-    private fun admit(url: String, speech: Boolean, stream: String?, notification: Notification? = null): Long? {
+    private fun admit(
+        url: String,
+        speech: Boolean,
+        stream: String?,
+        notification: Notification? = null,
+        completion: CompletableDeferred<Completion>? = null,
+    ): Request? {
         if (closed) return null
-        val request = Request(++generation, url, speech, stream, notification)
+        val request = Request(++generation, url, speech, stream, notification, completion)
         if (notification == null) {
             replaceQueued(request)
             snapshot = Snapshot(State.QUEUED, request.generation)
@@ -188,7 +216,7 @@ internal class AudioPlaybackCoordinator(
             }
             pendingNotification = request
         }
-        if (wake.trySend(Unit).isSuccess) return request.generation
+        if (wake.trySend(Unit).isSuccess) return request
         closeAdmission()
         return null
     }
@@ -198,7 +226,7 @@ internal class AudioPlaybackCoordinator(
     fun closeAdmission() {
         if (closed) return
         closed = true
-        replaceQueued(null)
+        replaceQueued(null, CLOSED)
         pendingNotification = null
         snapshot = Snapshot(State.CLOSED, generation)
         wake.close()
@@ -207,17 +235,17 @@ internal class AudioPlaybackCoordinator(
     /** Trigger current resource cancellation without waiting; used from the Android main thread before teardown blocks it. */
     @Synchronized
     fun cancelCurrent() {
-        active?.cancel()
+        active?.cancel(INTERRUPTED)
     }
 
     /** Stop everything already admitted by the announcement lane without closing future admission. */
     @Synchronized
     fun stopAnnouncements() {
         val stopped = snapshot.takeIf { it.state == State.QUEUED || it.state == State.ACTIVE }
-        replaceQueued(null)
-        active?.cancel()
+        replaceQueued(null, STOPPED)
         pendingNotification = null
-        if (stopped != null) snapshot = Snapshot(State.IDLE, stopped.generation, stopped = true)
+        if (stopped != null) snapshot = Snapshot(State.IDLE, stopped.generation)
+        active?.cancel(STOPPED)
     }
 
     /** Cancel only the queued or active announcement that was assigned [expectedGeneration]. */
@@ -230,13 +258,13 @@ internal class AudioPlaybackCoordinator(
         if (snapshot.generation != expectedGeneration) return false
         return when (snapshot.state) {
             State.QUEUED -> {
-                complete(expectedGeneration, stopped = true)
+                complete(expectedGeneration, STOPPED)
                 true
             }
             State.ACTIVE -> {
                 val current = active?.takeIf { it.generation == expectedGeneration } ?: return false
-                current.cancel()
-                snapshot = Snapshot(State.IDLE, expectedGeneration, stopped = true)
+                snapshot = Snapshot(State.IDLE, expectedGeneration)
+                current.cancel(STOPPED)
                 true
             }
             State.IDLE, State.FAILED, State.CLOSED -> false
@@ -248,9 +276,9 @@ internal class AudioPlaybackCoordinator(
     fun cancelNotifications(owner: Any) {
         pendingNotification?.takeIf { it.notification?.owner === owner }?.let { complete(it.generation) }
         queued?.takeIf { it.notification?.owner === owner }?.let { complete(it.generation) }
-        val playing = active?.takeIf { it.notificationOwner === owner } ?: return
+        val playing = active?.takeIf { it.request.notification?.owner === owner } ?: return
+        playing.cancel(INTERRUPTED)
         complete(playing.generation)
-        playing.cancel()
     }
 
     /** Cancel the current run and wait up to [timeoutMs] for its owned resources to finish cleanup. */
@@ -272,7 +300,7 @@ internal class AudioPlaybackCoordinator(
         try {
             while (wake.receiveCatching().isSuccess) {
                 val request = if (hasQualifiedRequest()) {
-                    val previous = synchronized(this) { active?.also { it.cancel() } }
+                    val previous = synchronized(this) { active?.also { it.cancel(SUPERSEDED) } }
                     if (previous != null) {
                         previous.job.cancelAndJoin()
                         clearActive(previous)
@@ -325,9 +353,8 @@ internal class AudioPlaybackCoordinator(
                         fail(request.generation, error)
                     }
                 }
-                val current = Active(request.generation, notification?.owner, job) {
-                    // Sendspin can already be rendering if this job has not reached execute().
-                    request.stream?.let(::retireStream)
+                val current = Active(request, job) {
+                    request.stream?.let(::retireLaneStream)
                     run.cancel()
                 }
                 if (!publishActive(request.generation, current)) {
@@ -343,12 +370,7 @@ internal class AudioPlaybackCoordinator(
             }
         } finally {
             withContext(NonCancellable) {
-                val current = synchronized(this@AudioPlaybackCoordinator) {
-                    active.also {
-                        it?.cancel()
-                        active = null
-                    }
-                }
+                val current = synchronized(this@AudioPlaybackCoordinator) { active?.also { it.cancel(CLOSED) } }
                 current?.job?.cancelAndJoin()
                 awaitStreamRetirement()
             }
@@ -395,16 +417,18 @@ internal class AudioPlaybackCoordinator(
         return queued
     }
 
-    /** Retire the stream before another request publishes; its frames can arrive without a running job. */
-    private fun replaceQueued(request: Request?) {
-        val displacedStream = queued?.stream
+    /** Retire the displaced stream's wire traffic, and settle its waiter before it can start. */
+    private fun replaceQueued(request: Request?, outcome: Completion = SUPERSEDED) {
+        val displaced = queued
         queued = request
-        if (displacedStream != null && displacedStream != request?.stream) retireStream(displacedStream)
+        val displacedStream = displaced?.stream
+        if (displacedStream != null && displacedStream != request?.stream) retireLaneStream(displacedStream)
+        displaced?.completion?.complete(outcome)
     }
 
     @Synchronized
-    private fun retireStream(streamId: String) {
-        factory.retireStream(streamId)
+    private fun retireLaneStream(streamId: String) {
+        retireStream(streamId)
         streamRetirement = Any()
         updateBusy()
         wake.trySend(Unit)
@@ -452,18 +476,24 @@ internal class AudioPlaybackCoordinator(
     private fun clearActive(expected: Active) {
         if (active !== expected) return
         active = null
-        // Normal completion and errors have already settled their snapshot. A cancelled job may
-        // still own ACTIVE if its tentative replacement never qualified. Assist must see it fail.
+        val completion = expected.completion?.takeUnless {
+            it.outcome == Outcome.SUPERSEDED && !hasQualifiedRequest()
+        } ?: INTERRUPTED
+        // A pending replacement can disappear while output from the interrupted request releases.
         if (snapshot.generation == expected.generation && snapshot.state == State.ACTIVE) {
-            snapshot = Snapshot(State.FAILED, expected.generation, "Playback was interrupted")
+            snapshot = Snapshot(State.FAILED, expected.generation, completion.error ?: INTERRUPTED.error)
         }
+        updateBusy()
+        expected.request.completion?.complete(completion)
     }
 
     @Synchronized
-    private fun complete(requestGeneration: Long, stopped: Boolean = false) {
-        if (queued?.generation == requestGeneration) replaceQueued(null)
-        if (!closed && snapshot.generation == requestGeneration && !snapshot.stopped) {
-            snapshot = Snapshot(State.IDLE, requestGeneration, stopped = stopped)
+    private fun complete(requestGeneration: Long, completion: Completion = PLAYED) {
+        if (queued?.generation == requestGeneration) replaceQueued(null, completion)
+        val playing = active?.takeIf { it.generation == requestGeneration }
+        if (playing?.completion == null) playing?.completion = completion
+        if (!closed && snapshot.generation == requestGeneration) {
+            snapshot = Snapshot(State.IDLE, requestGeneration)
         }
         if (pendingNotification?.generation == requestGeneration) pendingNotification = null
     }
@@ -471,8 +501,11 @@ internal class AudioPlaybackCoordinator(
     private fun fail(requestGeneration: Long, error: Throwable) {
         runCatching { onFailure(error) }
         val detail = error.javaClass.simpleName.takeIf { it.isNotBlank() }?.take(MAX_ERROR_CHARS) ?: "error"
+        val completion = Completion(Outcome.FAILED, detail)
         synchronized(this) {
-            if (queued?.generation == requestGeneration) replaceQueued(null)
+            if (queued?.generation == requestGeneration) replaceQueued(null, completion)
+            val playing = active?.takeIf { it.generation == requestGeneration }
+            if (playing?.completion == null) playing?.completion = completion
             if (snapshot.generation == requestGeneration &&
                 (snapshot.state == State.QUEUED || snapshot.state == State.ACTIVE)
             ) {
@@ -482,6 +515,11 @@ internal class AudioPlaybackCoordinator(
     }
 
     private companion object {
+        val PLAYED = Completion(Outcome.PLAYED)
+        val STOPPED = Completion(Outcome.STOPPED)
+        val SUPERSEDED = Completion(Outcome.SUPERSEDED)
+        val INTERRUPTED = Completion(Outcome.FAILED, "Playback was interrupted")
+        val CLOSED = Completion(Outcome.FAILED, "The announcement coordinator closed while the reply was playing")
         const val MAX_ERROR_CHARS = 160
         const val NOTIFICATION_POLICY_POLL_MS = 250L
     }

@@ -42,7 +42,6 @@ class AnnouncementLanePlaybackTest {
         var starts = 0
         val playback = AnnouncementLanePlayback(
             coordinator,
-            pollMs = 1L,
             onStarted = { starts++ },
             onGeneration = generations::add,
         )
@@ -58,6 +57,7 @@ class AnnouncementLanePlaybackTest {
     private class StreamedLane(
         scope: TestScope,
         private val release: CompletableDeferred<Unit> = CompletableDeferred(Unit),
+        private val playUrl: suspend (String) -> Unit = { error("a streamed reply fetches no URL") },
     ) {
         val player = mutableSetOf<String>()
         val draining = CompletableDeferred<String>()
@@ -80,7 +80,10 @@ class AnnouncementLanePlaybackTest {
         ).also { it.open("session", io.panelassistant.android.panelassistant.PanelAssistantVoiceStreamGrant("S".repeat(43), ByteArray(32))) }
         val coordinator = AudioPlaybackCoordinator(
             object : AudioPlaybackRunFactory {
-                override fun create(url: String) = error("a streamed reply fetches no URL")
+                override fun create(url: String): AudioPlaybackRun = object : AudioPlaybackRun {
+                    override suspend fun execute() = playUrl(url)
+                    override fun cancel() = Unit
+                }
                 override fun createStream(streamId: String): AudioPlaybackRun = io.panelassistant.android.media.StreamedSpeechRun(stream, streamId)
                 override fun streamEnded(streamId: String) = stream.ended(streamId)
                 override fun retireStream(streamId: String) = stream.retire(streamId)
@@ -105,7 +108,7 @@ class AnnouncementLanePlaybackTest {
 
     @Test fun aStreamedRunHoldsTheLaneAndSoTheMediaUntilItsEndThenReturnsItsListenAfter() = runTest {
         val lane = StreamedLane(this)
-        val playback = AnnouncementLanePlayback(lane.coordinator, pollMs = 1L)
+        val playback = AnnouncementLanePlayback(lane.coordinator)
         val reply = async { playback.playStream("s1") }
         runCurrent()
         advanceTimeBy(60_000L)
@@ -144,7 +147,12 @@ class AnnouncementLanePlaybackTest {
 
     @Test fun nativeStopDuringStreamDrainEndsAssistWithoutOpeningTheFollowUpMicrophone() = runTest {
         val releaseSpeaker = CompletableDeferred<Unit>()
-        val lane = StreamedLane(this, releaseSpeaker)
+        val replacementStarted = CompletableDeferred<String>()
+        val finishReplacement = CompletableDeferred<Unit>()
+        val lane = StreamedLane(this, releaseSpeaker) { url ->
+            replacementStarted.complete(url)
+            finishReplacement.await()
+        }
         val mic = FakeMicrophoneSource()
         val state = VoiceStateAuthority()
         val voice = PanelAssistantVoice(backgroundScope, { null }, {}).also {
@@ -166,14 +174,17 @@ class AnnouncementLanePlaybackTest {
             source = { mic },
             engineFactory = WakeWordEngineFactory.NONE,
             runnerFactory = { SatelliteTurnRunner(voice) },
-            playback = AnnouncementLanePlayback(lane.coordinator, pollMs = 1L, onStarted = { state.set(VoiceState.RESPONDING) }),
+            playback = AnnouncementLanePlayback(lane.coordinator, onStarted = { state.set(VoiceState.RESPONDING) }),
             foregroundMicrophone = { true },
             state = state,
         )
         val media = PanelMediaPlayer(
             streams = { _, _, _ -> error("Stop does not open music") },
             post = { it() },
-            announce = { _, _ -> error("Assist submits its own reply") },
+            announce = { url, stream ->
+                check(stream == null)
+                lane.coordinator.submitForGeneration(url, speech = true) != null
+            },
             cancelAnnouncement = lane.coordinator::stopAnnouncements,
             ownerStopped = assist::ownerStopped,
             muted = { false },
@@ -222,10 +233,14 @@ class AnnouncementLanePlaybackTest {
             assertTrue("the first turn already closed its microphone", mic.activeLeases.isEmpty())
 
             assertTrue(media.command(PanelMediaCommand.Stop))
+            val replacement = "https://ha.example/next-announcement.wav"
+            assertTrue(media.command(PanelMediaCommand.Play(replacement, announce = true)))
             advanceTimeBy(10L)
             runCurrent()
             assertTrue("Stop retires the reply even after its wire end", "reply" in lane.player)
             assertTrue("no continued turn is requested during speaker release", requestedTurns().isEmpty())
+            assertTrue("no playback acknowledgment is sent before the stopped speaker releases", played.isEmpty())
+            assertFalse("the replacement cannot play while the stopped reply owns the speaker", replacementStarted.isCompleted)
             assertEquals("no follow-up microphone lease during speaker release", 1, mic.leases.count { it.purpose == MicPurpose.ASSIST })
 
             releaseSpeaker.complete(Unit)
@@ -233,14 +248,69 @@ class AnnouncementLanePlaybackTest {
             runCurrent()
             assertTrue("no continued turn is requested after speaker release", requestedTurns().isEmpty())
             assertEquals("no follow-up microphone lease after speaker release", 1, mic.leases.count { it.purpose == MicPurpose.ASSIST })
-            assertEquals("stopped", played.single().optString("outcome"))
+            val acknowledgment = played.single()
+            assertEquals("stopped", acknowledgment.optString("outcome"))
+            assertFalse("the acknowledgment belongs to a regular Assist reply", acknowledgment.has("announce_id"))
+            assertTrue("the newly admitted URL can play after the stopped speaker releases", replacementStarted.isCompleted)
+            assertEquals(replacement, replacementStarted.getCompleted())
             assertEquals(VoiceTurnRecord.ERROR, assist.diagnostics().lastCommand?.outcome)
             assertFalse(assist.running)
         } finally {
             releaseSpeaker.complete(Unit)
+            finishReplacement.complete(Unit)
             assist.close()
             runCurrent()
             assertTrue(lane.coordinator.close(1_000L))
         }
     }
+
+    @Test fun nativeStopAcknowledgesNamedAnnouncementAfterItsSpeakerReleases() = runTest {
+        val releaseSpeaker = CompletableDeferred<Unit>()
+        val lane = StreamedLane(this, releaseSpeaker)
+        val mic = FakeMicrophoneSource()
+        val assist = VoiceAssistantCoordinator(
+            scope = backgroundScope,
+            settings = { VoiceSettings(enabled = true, wakeWords = emptyList(), pipelines = emptyMap()) },
+            microphone = { MicrophonePresence.PROVEN },
+            source = { mic },
+            engineFactory = WakeWordEngineFactory.NONE,
+            runnerFactory = { error("a stopped announcement must not open a follow-up turn") },
+            playback = AnnouncementLanePlayback(lane.coordinator),
+            foregroundMicrophone = { true },
+            state = VoiceStateAuthority(),
+        )
+        val media = PanelMediaPlayer(
+            streams = { _, _, _ -> error("Stop does not open music") },
+            post = { it() },
+            announce = { _, _ -> error("this command only stops the named announcement") },
+            cancelAnnouncement = lane.coordinator::stopAnnouncements,
+            ownerStopped = assist::ownerStopped,
+            muted = { false },
+            setMuted = {},
+        )
+        val outcomes = mutableListOf<Boolean>()
+        try {
+            assist.start()
+            assist.announce(VoiceAnnouncement("unused", null, listenAfter = true, done = outcomes::add, stream = "named"))
+            runCurrent()
+            lane.end("named", listenAfter = true)
+            runCurrent()
+            assertTrue(lane.draining.isCompleted)
+
+            assertTrue(media.command(PanelMediaCommand.Stop))
+            runCurrent()
+            assertTrue("Stop waits for the named announcement's speaker", outcomes.isEmpty())
+            releaseSpeaker.complete(Unit)
+            runCurrent()
+
+            assertEquals(listOf(true), outcomes)
+            assertTrue(mic.activeLeases.isEmpty())
+        } finally {
+            releaseSpeaker.complete(Unit)
+            runCurrent()
+            assist.close()
+            assertTrue(lane.coordinator.close(1_000L))
+        }
+    }
+
 }
