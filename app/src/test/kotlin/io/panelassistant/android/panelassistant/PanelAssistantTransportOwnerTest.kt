@@ -2233,7 +2233,7 @@ class PanelAssistantTransportOwnerTest {
         media = PanelMediaPlayer(
             streams = { _, _, _ -> error("streamed announcements use the shared lane") },
             post = { it() },
-            announce = { _, id -> id != null && lane.submitStreamForGeneration(id) != null },
+            announce = { _, id -> id != null && stream.accept(id) && lane.submitStreamForGeneration(id) != null },
             cancelAnnouncement = lane::stopAnnouncements,
             muted = { false },
             setMuted = {},
