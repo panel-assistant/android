@@ -374,8 +374,9 @@ class ControlPlaneSessionTest {
         writeDatabase(rollbackFile(artifact, boundary.maximumSchema - 1), boundary.maximumSchema - 1)
 
         newest.writeText("corrupt")
-        assertEquals("local-recovery-required", reclaimRequest("commit", exact).getString("reason"))
-        assertTrue(artifact.isFile)
+        val result = reclaimRequest("commit", exact)
+        assertTrue("A corrupt newest rollback must preserve the superseded backup", artifact.isFile)
+        assertEquals("local-recovery-required", result.optString("reason"))
         assertTrue(newest.delete())
         writeDatabase(newest, boundary.maximumSchema - 1)
         assertEquals("local-recovery-required", reclaimRequest("commit", exact).getString("reason"))
