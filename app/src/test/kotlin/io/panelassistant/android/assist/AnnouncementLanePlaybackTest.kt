@@ -45,7 +45,7 @@ class AnnouncementLanePlaybackTest {
         assertTrue(coordinator.close(1_000L))
     }
 
-    /** A streamed lane over the real session-side stream, whose player only records mute and unmute. */
+    /** A streamed lane over the real session-side stream, whose player records the stream it silences. */
     private class StreamedLane(scope: kotlinx.coroutines.test.TestScope) {
         val player = mutableListOf<String>()
         val busy = mutableListOf<Boolean>()
@@ -54,8 +54,9 @@ class AnnouncementLanePlaybackTest {
                 override fun clientId() = "C".repeat(43)
                 override fun open(grant: io.panelassistant.android.panelassistant.PanelAssistantVoiceStreamGrant, closed: () -> Unit, send: (ByteArray, Boolean) -> Unit) = Unit
                 override fun receive(frame: ByteArray, text: Boolean) = Unit
-                override fun mute() { player += "mute" }
-                override fun unmute() { player += "unmute" }
+                override fun retire(streamId: String) { player += streamId }
+                override fun mute() = Unit
+                override fun unmute() = Unit
                 override fun close() = Unit
             },
         ).also { it.open("session", io.panelassistant.android.panelassistant.PanelAssistantVoiceStreamGrant("S".repeat(43), ByteArray(32))) }
@@ -107,13 +108,13 @@ class AnnouncementLanePlaybackTest {
         assertTrue(lane.coordinator.close(1_000L))
     }
 
-    @Test fun cancellingAStreamedRunMutesAndAsksPanelAssistantToStopThatStream() = runTest {
+    @Test fun cancellingAStreamedRunSilencesAndAsksPanelAssistantToStopThatStream() = runTest {
         val lane = StreamedLane(this)
         val generation = requireNotNull(lane.coordinator.submitStreamForGeneration("s7"))
         runCurrent()
         assertTrue(lane.coordinator.cancelGeneration(generation))
         runCurrent()
-        assertEquals(listOf("mute"), lane.player)
+        assertEquals(listOf("s7"), lane.player)
         val stop = lane.sent().single()
         assertEquals("panel_assistant/voice_stream_stop", stop.getString("type"))
         assertEquals("s7", stop.getString("stream_id"))

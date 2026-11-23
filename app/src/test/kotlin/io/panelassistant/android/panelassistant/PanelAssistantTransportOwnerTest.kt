@@ -1846,6 +1846,8 @@ class PanelAssistantTransportOwnerTest {
     private class FakePlayer(private val id: String? = "C".repeat(43)) : PanelAssistantVoiceStreamPeer {
         val events = mutableListOf<String>()
         val received = mutableListOf<Pair<Boolean, String>>()
+        val receivedStreamIds = mutableListOf<String?>()
+        val retired = mutableListOf<String>()
         var send: ((ByteArray, Boolean) -> Unit)? = null
         var closed: (() -> Unit)? = null
         override fun clientId(): String? = id
@@ -1857,12 +1859,15 @@ class PanelAssistantTransportOwnerTest {
         override fun receive(frame: ByteArray, text: Boolean) {
             received += text to String(frame, Charsets.UTF_8)
         }
-        override fun mute() {
-            events += "mute"
+        override fun receive(frame: ByteArray, text: Boolean, streamId: String?) {
+            receive(frame, text)
+            receivedStreamIds += streamId
         }
-        override fun unmute() {
-            events += "unmute"
+        override fun retire(streamId: String) {
+            retired += streamId
         }
+        override fun mute() = Unit
+        override fun unmute() = Unit
         override fun close() {
             events += "close"
         }
@@ -1915,9 +1920,9 @@ class PanelAssistantTransportOwnerTest {
                 openedAt = testScheduler.currentTime
                 player.open(grant, closed, send)
             }
-            override fun receive(frame: ByteArray, text: Boolean) {
+            override fun receive(frame: ByteArray, text: Boolean, streamId: String?) {
                 firstFrameDelay = testScheduler.currentTime - openedAt
-                player.receive(frame, text)
+                player.receive(frame, text, streamId)
             }
         }
         val shadow = Shadow(listOf("screen"))
@@ -2063,7 +2068,7 @@ class PanelAssistantTransportOwnerTest {
         harness.owner.close()
     }
 
-    @Test fun aStreamedRunHoldsUntilItsEndAndALocalStopMutesTellsPanelAssistantAndTheNextStreamUnmutes() = runTest {
+    @Test fun aStreamedRunHoldsUntilItsEndAndALocalStopRetiresOnlyItsStream() = runTest {
         val player = FakePlayer()
         val stream = PanelAssistantVoiceStream(player)
         val connection = FakeConnection(Ha.accepting(capabilities = listOf("voice_stream_session"), voiceStream = streamGrant))
@@ -2088,14 +2093,13 @@ class PanelAssistantTransportOwnerTest {
         val stop = connection.sent.map(::JSONObject).single { it.getString("type") == "panel_assistant/voice_stream_stop" }
         assertEquals("s2", stop.getString("stream_id"))
         assertEquals("opaque-session", stop.getString("session"))
-        assertEquals("mute", player.events.last())
+        assertEquals(listOf("s2"), player.retired)
 
         connection.inbound.trySend(sendspin("late", text = false, streamId = "s2"))
-        runCurrent()
-        assertEquals("the stopped stream's own frames keep it muted", "mute", player.events.last())
         connection.inbound.trySend(sendspin("next", text = true, streamId = "s3"))
         runCurrent()
-        assertEquals("the next stream id unmutes", "unmute", player.events.last())
+        assertEquals(listOf("s2", "s3"), player.receivedStreamIds)
+        assertEquals(listOf("s2"), player.retired)
         harness.owner.close()
     }
 
@@ -2112,7 +2116,7 @@ class PanelAssistantTransportOwnerTest {
                 object : AudioPlaybackRun {
                     override suspend fun execute() {
                         assertTrue(canStart())
-                        assertEquals("the server-owned speech is muted before the alert starts", "mute", player.events.last())
+                        assertEquals("the server-owned speech retires before the alert starts", listOf("displaced"), player.retired)
                         started.complete(Unit)
                         awaitCancellation()
                     }
@@ -2139,7 +2143,8 @@ class PanelAssistantTransportOwnerTest {
             assertTrue(started.isCompleted)
             connection.inbound.trySend(sendspin("still arriving", false, "displaced"))
             runCurrent()
-            assertEquals("mute", player.events.last())
+            assertEquals(listOf("displaced"), player.retired)
+            assertEquals("displaced", player.receivedStreamIds.last())
             assertEquals(false to "still arriving", player.received.last())
 
             // Replacing an intake for the same stream ID must not send a server-side stop.
@@ -2147,7 +2152,8 @@ class PanelAssistantTransportOwnerTest {
             assertTrue(lane.submitStreamForGeneration("replacement") != null)
             connection.inbound.trySend(sendspin("replacement", false, "replacement"))
             runCurrent()
-            assertEquals("unmute", player.events.last())
+            assertEquals("replacement", player.receivedStreamIds.last())
+            assertEquals(listOf("displaced"), player.retired)
             assertEquals(listOf("displaced"), stopCommands().map { it.getString("stream_id") })
             assertEquals(AudioPlaybackCoordinator.State.ACTIVE, lane.snapshot().state)
             connection.inbound.trySend(streamEnd("replacement", "played", listenAfter = false))

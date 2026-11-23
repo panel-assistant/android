@@ -61,6 +61,12 @@ internal interface PanelAssistantVoiceStreamPeer {
     /** One message Panel Assistant sent; called in session order. */
     fun receive(frame: ByteArray, text: Boolean)
 
+    /** A frame's stream identity stays with it through native playback. */
+    fun receive(frame: ByteArray, text: Boolean, streamId: String?) = receive(frame, text)
+
+    /** Silence this stream even if its writer has not started yet. */
+    fun retire(streamId: String) = Unit
+
     /** Silence the stream playing now, and any that starts, until [unmute]. */
     fun mute()
 

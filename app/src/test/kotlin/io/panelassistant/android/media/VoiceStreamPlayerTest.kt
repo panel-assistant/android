@@ -11,6 +11,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -63,6 +64,31 @@ class VoiceStreamPlayerTest {
         }
     }
 
+    @Test fun aRetiredStartQueuedBehindTheSuccessorsArrivalNeverStartsTheSpeaker() {
+        // Both frames arrive in the same clock tick. Native reports the exact receive stamp of START
+        // only after E2 has arrived, so neither the raw clock tick nor the latest id can identify E1.
+        val library = Library(now = { 100L })
+        val speakers = Speakers()
+        val player = player(library, speakers)
+        try {
+            library.request(SendspinNative.OPEN, 5)
+            await("the native transport opened") { library.delivered.isNotEmpty() }
+            player.retire("E1")
+            player.receive("first-start".toByteArray(), true, "E1")
+            player.receive("second-start".toByteArray(), true, "E2")
+            await("both START frames reached native") { library.delivered.size == 3 }
+
+            library.stream(listOf(chunk(1)), library.receivedAt.getValue("first-start"))
+            library.stream(listOf(chunk(2)), library.receivedAt.getValue("second-start"))
+
+            speakers.awaitReleased(1)
+            speakers.only().heardExactly(chunk(2))
+        } finally {
+            player.close()
+            assertTrue(library.destroyedLatch.await(10, TimeUnit.SECONDS))
+        }
+    }
+
     @Test fun stopAfterEndSilencesTheFinalPendingPcmAndReleasesTheOutputPromptly() {
         val library = Library()
         val output = object : VoiceOutput {
@@ -93,7 +119,7 @@ class VoiceStreamPlayerTest {
             library.pcm += chunk(1)
             library.start()
             assertTrue("nonzero PCM is pending at the full output", output.fullWrite.await(5, TimeUnit.SECONDS))
-            library.events += SendspinNative.EVENT_STREAM_END
+            library.end()
             assertTrue("the event call following END acknowledges its processing", library.endProcessed.await(5, TimeUnit.SECONDS))
             player.mute()
             val acceptedAtMute = output.nonzeroAccepted.get()
@@ -152,8 +178,9 @@ class VoiceStreamPlayerTest {
     }
 
     /** The library: events and PCM the test queues, and every call the player makes. */
-    private class Library : SendspinApi {
-        val events = ConcurrentLinkedQueue<Int>()
+    private class Library(private val now: () -> Long = { System.nanoTime() / 1_000L }) : SendspinApi {
+        private val events = ConcurrentLinkedQueue<Pair<Int, Long>>()
+        val receivedAt = ConcurrentHashMap<String, Long>()
 
         /** Requests the library makes of its transport, as [SendspinApi.takeOutbound] returns them. */
         val outbound = java.util.concurrent.LinkedBlockingQueue<ByteArray>()
@@ -197,20 +224,29 @@ class VoiceStreamPlayerTest {
         override fun loop(handle: Long) {}
         val endProcessed = CountDownLatch(1)
         private var endReturned = false
+        private var lastEventUs = 0L
         override fun nextEvent(handle: Long): Int {
             // The next call is made only after the production caller has handled END.
             if (endReturned) endProcessed.countDown()
-            return (events.poll() ?: 0).also {
-                if (it == SendspinNative.EVENT_STREAM_END) {
-                    pcm.clear() // Native END discards its queue; a writer may already own a buffer.
-                    endReturned = true
-                }
+            val (event, receivedUs) = events.poll() ?: return 0
+            lastEventUs = receivedUs
+            if (event == SendspinNative.EVENT_STREAM_END) {
+                pcm.clear() // Native END discards its queue; a writer may already own a buffer.
+                endReturned = true
             }
+            return event
         }
 
+        override fun lastEventReceivedUs(handle: Long) = lastEventUs
+
         /** A mono stream starts at [RATE]. */
-        fun start() {
-            events += SendspinNative.EVENT_STREAM_START or (1 shl 4) or (RATE shl 8)
+        fun start(receivedUs: Long = 0L) {
+            val event = SendspinNative.EVENT_STREAM_START or (1 shl 4) or (RATE shl 8)
+            events += event to receivedUs
+        }
+
+        fun end() {
+            events += SendspinNative.EVENT_STREAM_END to 0L
         }
 
         /** The library asks its transport for [type] on connection [id]. */
@@ -257,7 +293,7 @@ class VoiceStreamPlayerTest {
             playedFrames.addAndGet(frames)
             Unit
         }
-        override fun nowUs() = System.nanoTime() / 1_000L
+        override fun nowUs() = now()
         override fun destroy(handle: Long) {
             destroyedWhileInFlight = inFlight.get()
             destroyed = true
@@ -268,7 +304,9 @@ class VoiceStreamPlayerTest {
             outbound.poll(minOf(timeoutMs, 5).toLong(), TimeUnit.MILLISECONDS)
         }
         override fun deliver(handle: Long, transportId: Int, type: Int, data: ByteArray?, receiveUs: Long) = native().use {
-            delivered += Triple(transportId, type, data?.let { String(it, Charsets.ISO_8859_1) }.orEmpty())
+            val payload = data?.let { String(it, Charsets.ISO_8859_1) }.orEmpty()
+            receivedAt[payload] = receiveUs
+            delivered += Triple(transportId, type, payload)
             Unit
         }
     }
@@ -407,13 +445,13 @@ class VoiceStreamPlayerTest {
      * Plays one stream on the library carrying [chunks]: waits until the player has consumed them, ends the
      * stream, and waits until its writer has left.
      */
-    private fun Library.stream(chunks: List<ByteArray>) {
+    private fun Library.stream(chunks: List<ByteArray>, receivedUs: Long = 0L) {
         val before = playedFrames.get()
         chunks.forEach { pcm += it }
-        start()
+        start(receivedUs)
         val frames = chunks.sumOf { it.size } / FRAME_BYTES
         await("the player consumed the stream") { playedFrames.get() - before >= frames }
-        events += SendspinNative.EVENT_STREAM_END
+        end()
         await("the stream's writer left") { Thread.getAllStackTraces().keys.none { it.isAlive && it.name == "sendspin-audio" } }
     }
 
@@ -480,7 +518,7 @@ class VoiceStreamPlayerTest {
         library.pcm += chunk(1)
         library.pcm += chunk(2)
         await("the player consumed the stream") { library.playedFrames.get() >= 2 * chunk(0).size / FRAME_BYTES }
-        library.events += SendspinNative.EVENT_STREAM_END
+        library.end()
         speakers.awaitReleased(1)
         speakers.only().heardExactly(chunk(1) + chunk(2))
 
@@ -505,7 +543,7 @@ class VoiceStreamPlayerTest {
         library.pcm += chunk(2)
         library.pcm += chunk(3)
         await("the silenced audio was still consumed") { library.playedFrames.get() >= 3 * chunk(0).size / FRAME_BYTES }
-        library.events += SendspinNative.EVENT_STREAM_END
+        library.end()
         speakers.awaitReleased(1)
         assertEquals("nothing is written once muted", heard, speakers.only().written().size)
 
@@ -565,7 +603,7 @@ class VoiceStreamPlayerTest {
         library.start()
         val speechFrames = speech.sumOf { it.size } / FRAME_BYTES
         await("the reply was consumed") { library.pcm.isEmpty() && library.playedFrames.get() >= library.primed.get() + speechFrames }
-        library.events += SendspinNative.EVENT_STREAM_END
+        library.end()
         await("the stream's writer left") { Thread.getAllStackTraces().keys.none { it.isAlive && it.name == "sendspin-audio" } }
 
         // The library holds everything it primed but has not been told about as still to play, so its

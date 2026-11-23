@@ -333,9 +333,8 @@ void SendspinClient::process_inbound(SendspinConnection& conn, InboundMessage& m
         case SendspinConnection::InboundDispatch::NONE:
             break;
         case SendspinConnection::InboundDispatch::JSON:
-            this->process_json_message(
-                conn, reinterpret_cast<const char*>(complete.data), complete.len,
-                widen_time_stamp_us(complete.receive_time_us, platform_time_us()));
+            this->process_json_message(conn, reinterpret_cast<const char*>(complete.data),
+                                       complete.len, complete.receive_time_us);
             break;
         case SendspinConnection::InboundDispatch::BINARY:
             this->process_binary_message(conn, complete);
@@ -360,7 +359,8 @@ void SendspinClient::report_malformed_pairing_message(SendspinConnection* conn,
 }
 
 void SendspinClient::process_json_message(SendspinConnection& connection, const char* data,
-                                          size_t len, int64_t timestamp) {
+                                          size_t len, uint32_t receive_time_us) {
+    const int64_t now_us = platform_time_us();
     SendspinConnection* conn = &connection;
     // Every connection's messages are processed on the protocol task, one at a time, so the
     // shared arena, the parse and the handlers it dispatches to need no lock. process_inbound()
@@ -402,7 +402,13 @@ void SendspinClient::process_json_message(SendspinConnection& connection, const 
 #ifdef SENDSPIN_ENABLE_PLAYER
             if (this->player_ && stream_msg.player.has_value() &&
                 role_accepts_traffic(*this->connection_manager_, conn, SendspinRole::PLAYER)) {
-                this->player_->impl_->handle_stream_start(stream_msg.player.value());
+                // Recover the closest epoch. The app can assign a receive stamp slightly ahead of
+                // the clock to keep frames within one microsecond distinct. Inbound message
+                // lifetime is well inside the half-wrap window of the signed delta (35 minutes).
+                const auto receive_delta_us =
+                    static_cast<int32_t>(receive_time_us - static_cast<uint32_t>(now_us));
+                this->player_->impl_->handle_stream_start(stream_msg.player.value(),
+                                                          now_us + receive_delta_us);
             }
 #endif
 
@@ -571,6 +577,7 @@ void SendspinClient::process_json_message(SendspinConnection& connection, const 
                 SS_LOGV(TAG, "server/time answers no client/time in flight; discarding");
                 break;
             }
+            const int64_t timestamp = widen_time_stamp_us(receive_time_us, now_us);
             TimeResponse response;
             compute_time_exchange(time_msg, client_sent.value(), timestamp, &response.offset,
                                   &response.max_error);

@@ -18,8 +18,8 @@ import java.util.Base64
  * session loop with its next message id ([next]), and each `sendspin` event on the hello subscription goes
  * to the player in session order ([onFrame]). Panel Assistant alone decides what plays: an announcement or
  * reply it streams names its `stream_id`, and [play] holds until its `voice_stream_end`. When the panel
- * itself must stop speech, cancelling [play] mutes the player and sends `panel_assistant/voice_stream_stop`;
- * the player is unmuted by the next stream id Panel Assistant names.
+ * itself must stop speech, cancelling [play] silences that stream and sends
+ * `panel_assistant/voice_stream_stop`. Frames still reach the player in order.
  */
 internal class PanelAssistantVoiceStream(
     private val player: PanelAssistantVoiceStreamPeer,
@@ -39,9 +39,6 @@ internal class PanelAssistantVoiceStream(
     /** Each stream an announcement waits on or Panel Assistant has ended, oldest first. */
     private val ends = LinkedHashMap<String, CompletableDeferred<VoiceStreamEnd>>()
 
-    private var namedStream: String? = null
-    private var muted = false
-
     /** The player's client id for the hello, or null when it cannot run on this panel. */
     fun clientId(): String? = player.clientId()
 
@@ -55,8 +52,6 @@ internal class PanelAssistantVoiceStream(
             outbound.clear()
             requests.clear()
             resetRequest = null
-            namedStream = null
-            muted = false
             connectPlayer()
         }
     }
@@ -72,7 +67,6 @@ internal class PanelAssistantVoiceStream(
                 enqueue(JSONObject().put("type", COMMAND_FRAME).put("frame", Base64.getEncoder().encodeToString(frame)).put("text", text))
             }
         }
-        if (muted) player.mute()
     }
 
     /** The ordered reset result separates old server frames from the replacement handshake. */
@@ -106,16 +100,16 @@ internal class PanelAssistantVoiceStream(
                     EVENT_SENDSPIN -> {
                         val bytes = (event.opt("frame") as? String)?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
                         val text = event.opt("text") as? Boolean
-                        val streamId = event.opt("stream_id").takeUnless { it == JSONObject.NULL }
-                        if (bytes == null || text == null || !event.has("stream_id") || (streamId != null && streamIdOf(streamId) == null)) {
+                        val rawStreamId = event.opt("stream_id").takeUnless { it == JSONObject.NULL }
+                        val streamId = streamIdOf(rawStreamId)
+                        if (bytes == null || text == null || !event.has("stream_id") || (rawStreamId != null && streamId == null)) {
                             log("voice stream ignored a malformed frame")
                             return true
                         }
                         synchronized(lock) {
                             if (sender == null) return true
-                            streamIdOf(streamId)?.let(::playing)
-                            // Even muted streams must reach the player in order for Sendspin framing.
-                            player.receive(bytes, text)
+                            // Retired streams still reach the player in order for Sendspin framing.
+                            player.receive(bytes, text, streamId)
                         }
                     }
                     EVENT_CLOSED -> synchronized(lock) { reset() }
@@ -156,8 +150,6 @@ internal class PanelAssistantVoiceStream(
             resetRequest = null
             outbound.clear()
             requests.clear()
-            namedStream = null
-            muted = false
             ends.values.filter { !it.isCompleted }.also { ends.clear() }
         }
         player.close()
@@ -170,10 +162,7 @@ internal class PanelAssistantVoiceStream(
     override suspend fun play(streamId: String): VoiceStreamEnd {
         val end = synchronized(lock) {
             if (token == null || streamIdOf(streamId) == null) return VoiceStreamEnd(OUTCOME_FAILED, listenAfter = false)
-            ends.getOrPut(streamId) { CompletableDeferred() }.also {
-                if (!it.isCompleted) playing(streamId)
-                trim()
-            }
+            ends.getOrPut(streamId) { CompletableDeferred() }.also { trim() }
         }
         try {
             return end.await()
@@ -190,18 +179,6 @@ internal class PanelAssistantVoiceStream(
         ends[streamId]?.takeIf { it.isCompleted }?.getCompleted()
     }
 
-    /** Called under lock when Panel Assistant names a stream for this player. */
-    private fun playing(streamId: String) {
-        namedStream = streamId
-        setMuted(ended(streamId) === RETIRED)
-    }
-
-    private fun setMuted(mute: Boolean) {
-        if (muted == mute) return
-        muted = mute
-        if (mute) player.mute() else player.unmute()
-    }
-
     private fun ended(streamId: String, end: VoiceStreamEnd) {
         synchronized(lock) {
             ends.getOrPut(streamId) { CompletableDeferred() }.complete(end)
@@ -214,7 +191,7 @@ internal class PanelAssistantVoiceStream(
             if (token == null || streamIdOf(streamId) == null) return
             val end = ends.getOrPut(streamId) { CompletableDeferred() }
             if (end.isCompleted) return
-            if (namedStream == null || namedStream == streamId) setMuted(true)
+            player.retire(streamId)
             enqueue(JSONObject().put("type", COMMAND_STOP).put("stream_id", streamId))
             end.complete(RETIRED)
             trim()
