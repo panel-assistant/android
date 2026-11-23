@@ -44,6 +44,7 @@ object AudioPlayer {
                 streamId,
             )
             override fun streamEnded(streamId: String) = streams?.ended(streamId)
+            override fun retireStream(streamId: String) { streams?.retire(streamId) }
 
             override fun createNotification(
                 url: String?,
@@ -234,13 +235,35 @@ internal class HttpAudioTransfer(
 
 internal class AudioDownloadDeadlineExceeded : IOException("audio download deadline exceeded")
 
+/** The last step between Android's prepared callback and the speaker. */
+internal class PreparedAudioStart(private val canStart: () -> Boolean) {
+    @Volatile var cancelled = false
+        private set
+
+    @Synchronized
+    fun cancel() {
+        cancelled = true
+    }
+
+    fun startIfAllowed(start: () -> Unit): Boolean {
+        if (cancelled || !canStart()) return false
+        // Let Stop mark the clip cancelled during policy checks. Once playback is ready, serialize
+        // the actual start with cancellation so the speaker cannot start after Stop returns.
+        synchronized(this) {
+            if (cancelled) return false
+            start()
+        }
+        return true
+    }
+}
+
 /** Keeps all MediaPlayer state transitions on Android's main looper and makes release awaitable. */
 internal class AndroidAudioClip(
     private val usage: Int = AudioAttributes.USAGE_MEDIA,
     private val contentType: Int = AudioAttributes.CONTENT_TYPE_SPEECH,
-    private val canStart: () -> Boolean = { true },
+    canStart: () -> Boolean = { true },
 ) : AudioClip {
-    private val cancelled = AtomicBoolean(false)
+    private val preparedStart = PreparedAudioStart(canStart)
     private val player = AtomicReference<MediaPlayer?>()
     private val owner = Handler(Looper.getMainLooper())
 
@@ -261,7 +284,7 @@ internal class AndroidAudioClip(
             releaseOwned()
             if (!continuation.isActive) return
             when {
-                cancelled.get() -> continuation.cancel(CancellationException("audio playback cancelled"))
+                preparedStart.cancelled -> continuation.cancel(CancellationException("audio playback cancelled"))
                 error != null -> continuation.resumeWithException(error)
                 else -> continuation.resume(Unit)
             }
@@ -272,7 +295,7 @@ internal class AndroidAudioClip(
             throw IllegalStateException("audio player already active")
         }
         continuation.invokeOnCancellation {
-            cancelled.set(true)
+            preparedStart.cancel()
             owner.post { releaseOwned() }
         }
         try {
@@ -285,7 +308,7 @@ internal class AndroidAudioClip(
             mediaPlayer.setVolume(1f, 1f)
             mediaPlayer.setOnPreparedListener { prepared ->
                 runCatching {
-                    if (cancelled.get() || !canStart()) finish() else prepared.start()
+                    if (!preparedStart.startIfAllowed(prepared::start)) finish()
                 }.onFailure(::finish)
             }
             // Prepared audio contains silent frames after speech, keeping the output stream alive
@@ -296,19 +319,19 @@ internal class AndroidAudioClip(
                 true
             }
             mediaPlayer.setDataSource(file.absolutePath)
-            if (cancelled.get()) finish() else mediaPlayer.prepareAsync()
+            if (preparedStart.cancelled) finish() else mediaPlayer.prepareAsync()
         } catch (error: Throwable) {
             finish(error)
         }
     }
 
     override fun cancel() {
-        cancelled.set(true)
+        preparedStart.cancel()
         if (Looper.myLooper() == owner.looper) releaseCurrent() else owner.post { releaseCurrent() }
     }
 
     override suspend fun close() {
-        cancelled.set(true)
+        preparedStart.cancel()
         if (player.get() == null) return
         withContext(Dispatchers.Main.immediate) { releaseCurrent() }
     }

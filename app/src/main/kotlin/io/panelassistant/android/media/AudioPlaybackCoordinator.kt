@@ -34,6 +34,9 @@ internal fun interface AudioPlaybackRunFactory {
     fun createStream(streamId: String): AudioPlaybackRun =
         throw UnsupportedOperationException("this panel has no voice stream")
 
+    /** Stop a queued stream that will never acquire the playback lane. */
+    fun retireStream(streamId: String) = Unit
+
     /** How stream [streamId] ended, once it has. */
     fun streamEnded(streamId: String): VoiceStreamEnd? = null
 }
@@ -77,11 +80,16 @@ internal class AudioPlaybackCoordinator(
 
     private data class Notification(val owner: Any, val url: String?, val critical: Boolean, val admit: () -> Boolean)
 
-    private class Active(val generation: Long, val notificationOwner: Any?, val run: AudioPlaybackRun, val job: Job) {
+    private class Active(
+        val generation: Long,
+        val notificationOwner: Any?,
+        val job: Job,
+        private val cancelPlayback: () -> Unit,
+    ) {
         private val cancelled = AtomicBoolean(false)
         fun cancel() {
             if (cancelled.compareAndSet(false, true)) {
-                run.cancel()
+                cancelPlayback()
                 job.cancel()
             }
         }
@@ -152,7 +160,7 @@ internal class AudioPlaybackCoordinator(
         if (closed) return null
         val request = Request(++generation, url, speech, stream, notification)
         if (notification == null) {
-            queued = request
+            replaceQueued(request)
             snapshot = Snapshot(State.QUEUED, request.generation)
             pendingNotification = null
         } else {
@@ -171,7 +179,7 @@ internal class AudioPlaybackCoordinator(
     fun closeAdmission() {
         if (closed) return
         closed = true
-        queued = null
+        replaceQueued(null)
         pendingNotification = null
         snapshot = Snapshot(State.CLOSED, generation)
         wake.close()
@@ -185,7 +193,7 @@ internal class AudioPlaybackCoordinator(
     /** Stop everything already admitted by the announcement lane without closing future admission. */
     @Synchronized
     fun stopAnnouncements() {
-        queued = null
+        replaceQueued(null)
         pendingNotification = null
         if (snapshot.state == State.QUEUED || snapshot.state == State.ACTIVE) {
             snapshot = Snapshot(State.IDLE, snapshot.generation)
@@ -254,7 +262,7 @@ internal class AudioPlaybackCoordinator(
                 }
                 val request = selectRequest() ?: continue
                 val notification = request.notification
-                var alarm = false
+                var playbackAllowed: (() -> Boolean)? = null
                 val run = try {
                     when {
                         notification != null -> {
@@ -263,7 +271,10 @@ internal class AudioPlaybackCoordinator(
                                 complete(request.generation)
                                 continue
                             }
-                            alarm = route == NotificationAudioRoute.ALARM
+                            playbackAllowed = when (route) {
+                                NotificationAudioRoute.MEDIA -> { { routeFor(notification) != null } }
+                                NotificationAudioRoute.ALARM -> { { notification.admit() && alarmPlaybackAllowed() } }
+                            }
                             factory.createNotification(notification.url, route) {
                                 val currentRoute = routeFor(notification)
                                 currentRoute != null &&
@@ -280,7 +291,8 @@ internal class AudioPlaybackCoordinator(
                 }
                 val job = scope.launch(start = CoroutineStart.LAZY) {
                     try {
-                        if (alarm) executeAlarm(run) else run.execute()
+                        val policy = playbackAllowed
+                        if (policy == null) run.execute() else executeNotification(run, policy)
                         ensureActive()
                         complete(request.generation)
                     } catch (cancelled: CancellationException) {
@@ -289,10 +301,14 @@ internal class AudioPlaybackCoordinator(
                         fail(request.generation, error)
                     }
                 }
-                val current = Active(request.generation, notification?.owner, run, job)
+                val current = Active(request.generation, notification?.owner, job) {
+                    // Sendspin can already be rendering if this job has not reached execute().
+                    request.stream?.let(factory::retireStream)
+                    run.cancel()
+                }
                 if (!publishActive(request.generation, current)) {
-                    current.cancel()
-                    current.job.cancel()
+                    run.cancel()
+                    job.cancel()
                     if (isClosed()) break else continue
                 }
                 job.invokeOnCompletion {
@@ -316,12 +332,12 @@ internal class AudioPlaybackCoordinator(
     private fun routeFor(notification: Notification): NotificationAudioRoute? =
         if (notification.admit()) notificationRoute(notification.critical) else null
 
-    private suspend fun executeAlarm(run: AudioPlaybackRun) = coroutineScope {
+    private suspend fun executeNotification(run: AudioPlaybackRun, playbackAllowed: () -> Boolean) = coroutineScope {
         val playback = launch { run.execute() }
         val monitor = launch {
             while (true) {
-                delay(ALARM_POLICY_POLL_MS)
-                if (!alarmPlaybackAllowed()) {
+                delay(NOTIFICATION_POLICY_POLL_MS)
+                if (!playbackAllowed()) {
                     run.cancel()
                     playback.cancel()
                     break
@@ -344,11 +360,18 @@ internal class AudioPlaybackCoordinator(
     private fun selectRequest(): Request? {
         if (closed) return null
         qualifiedNotification()?.let { notification ->
-            queued = notification
+            replaceQueued(notification)
             snapshot = Snapshot(State.QUEUED, notification.generation)
             pendingNotification = null
         }
         return queued
+    }
+
+    /** Retire the stream before another request publishes; its frames can arrive without a running job. */
+    private fun replaceQueued(request: Request?) {
+        val displacedStream = queued?.stream
+        queued = request
+        if (displacedStream != null && displacedStream != request?.stream) factory.retireStream(displacedStream)
     }
 
     private fun qualifiedNotification(): Request? {
@@ -387,7 +410,7 @@ internal class AudioPlaybackCoordinator(
     private fun complete(requestGeneration: Long) {
         if (!closed && snapshot.generation == requestGeneration) snapshot = Snapshot(State.IDLE, requestGeneration)
         if (pendingNotification?.generation == requestGeneration) pendingNotification = null
-        if (queued?.generation == requestGeneration) queued = null
+        if (queued?.generation == requestGeneration) replaceQueued(null)
     }
 
     private fun fail(requestGeneration: Long, error: Throwable) {
@@ -399,12 +422,12 @@ internal class AudioPlaybackCoordinator(
             ) {
                 snapshot = Snapshot(State.FAILED, requestGeneration, detail)
             }
-            if (queued?.generation == requestGeneration) queued = null
+            if (queued?.generation == requestGeneration) replaceQueued(null)
         }
     }
 
     private companion object {
         const val MAX_ERROR_CHARS = 160
-        const val ALARM_POLICY_POLL_MS = 250L
+        const val NOTIFICATION_POLICY_POLL_MS = 250L
     }
 }

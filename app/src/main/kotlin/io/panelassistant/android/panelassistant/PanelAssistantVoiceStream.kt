@@ -39,8 +39,8 @@ internal class PanelAssistantVoiceStream(
     /** Each stream an announcement waits on or Panel Assistant has ended, oldest first. */
     private val ends = LinkedHashMap<String, CompletableDeferred<VoiceStreamEnd>>()
 
-    /** The stream the panel stopped itself; the player stays muted until another stream id is named. */
-    private var stopped: String? = null
+    private var namedStream: String? = null
+    private var muted = false
 
     /** The player's client id for the hello, or null when it cannot run on this panel. */
     fun clientId(): String? = player.clientId()
@@ -55,7 +55,8 @@ internal class PanelAssistantVoiceStream(
             outbound.clear()
             requests.clear()
             resetRequest = null
-            stopped = null
+            namedStream = null
+            muted = false
             connectPlayer()
         }
     }
@@ -71,6 +72,7 @@ internal class PanelAssistantVoiceStream(
                 enqueue(JSONObject().put("type", COMMAND_FRAME).put("frame", Base64.getEncoder().encodeToString(frame)).put("text", text))
             }
         }
+        if (muted) player.mute()
     }
 
     /** The ordered reset result separates old server frames from the replacement handshake. */
@@ -102,7 +104,6 @@ internal class PanelAssistantVoiceStream(
                 val event = frame.optJSONObject("event") ?: return false
                 when (event.optString("kind")) {
                     EVENT_SENDSPIN -> {
-                        if (synchronized(lock) { sender == null }) return true
                         val bytes = (event.opt("frame") as? String)?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
                         val text = event.opt("text") as? Boolean
                         val streamId = event.opt("stream_id").takeUnless { it == JSONObject.NULL }
@@ -110,8 +111,12 @@ internal class PanelAssistantVoiceStream(
                             log("voice stream ignored a malformed frame")
                             return true
                         }
-                        streamIdOf(streamId)?.let(::playing)
-                        player.receive(bytes, text)
+                        synchronized(lock) {
+                            if (sender == null) return true
+                            streamIdOf(streamId)?.let(::playing)
+                            // Even muted streams must reach the player in order for Sendspin framing.
+                            player.receive(bytes, text)
+                        }
                     }
                     EVENT_CLOSED -> synchronized(lock) { reset() }
                     EVENT_STREAM_END -> {
@@ -151,7 +156,8 @@ internal class PanelAssistantVoiceStream(
             resetRequest = null
             outbound.clear()
             requests.clear()
-            stopped = null
+            namedStream = null
+            muted = false
             ends.values.filter { !it.isCompleted }.also { ends.clear() }
         }
         player.close()
@@ -164,13 +170,17 @@ internal class PanelAssistantVoiceStream(
     override suspend fun play(streamId: String): VoiceStreamEnd {
         val end = synchronized(lock) {
             if (token == null || streamIdOf(streamId) == null) return VoiceStreamEnd(OUTCOME_FAILED, listenAfter = false)
-            ends.getOrPut(streamId) { CompletableDeferred() }.also { trim() }
+            ends.getOrPut(streamId) { CompletableDeferred() }.also {
+                if (!it.isCompleted) playing(streamId)
+                trim()
+            }
         }
-        playing(streamId)
         try {
             return end.await()
         } catch (cancelled: CancellationException) {
-            if (!end.isCompleted) stop(streamId)
+            synchronized(lock) {
+                if (ends[streamId] === end) retire(streamId)
+            }
             throw cancelled
         }
     }
@@ -180,12 +190,16 @@ internal class PanelAssistantVoiceStream(
         ends[streamId]?.takeIf { it.isCompleted }?.getCompleted()
     }
 
-    /** Panel Assistant named [streamId] as playing: a different stream than the one stopped unmutes the player. */
+    /** Called under lock when Panel Assistant names a stream for this player. */
     private fun playing(streamId: String) {
-        val unmute = synchronized(lock) {
-            (stopped != null && stopped != streamId).also { if (it) stopped = null }
-        }
-        if (unmute) player.unmute()
+        namedStream = streamId
+        setMuted(ended(streamId) === RETIRED)
+    }
+
+    private fun setMuted(mute: Boolean) {
+        if (muted == mute) return
+        muted = mute
+        if (mute) player.mute() else player.unmute()
     }
 
     private fun ended(streamId: String, end: VoiceStreamEnd) {
@@ -195,14 +209,16 @@ internal class PanelAssistantVoiceStream(
         }
     }
 
-    /** The panel stops [streamId] itself: silence it now and ask Panel Assistant to stop sending it. */
-    private fun stop(streamId: String) {
+    override fun retire(streamId: String) {
         synchronized(lock) {
-            stopped = streamId
-            ends.remove(streamId)
+            if (token == null || streamIdOf(streamId) == null) return
+            val end = ends.getOrPut(streamId) { CompletableDeferred() }
+            if (end.isCompleted) return
+            if (namedStream == null || namedStream == streamId) setMuted(true)
+            enqueue(JSONObject().put("type", COMMAND_STOP).put("stream_id", streamId))
+            end.complete(RETIRED)
+            trim()
         }
-        player.mute()
-        enqueue(JSONObject().put("type", COMMAND_STOP).put("stream_id", streamId))
     }
 
     private fun enqueue(command: JSONObject) {
@@ -229,6 +245,7 @@ internal class PanelAssistantVoiceStream(
         const val EVENT_SENDSPIN = "sendspin"
         const val EVENT_STREAM_END = "voice_stream_end"
         const val OUTCOME_FAILED = "failed"
+        private val RETIRED = VoiceStreamEnd("preempted", listenAfter = false)
         private val OUTCOMES = setOf("played", "preempted", OUTCOME_FAILED)
         private const val MAX_RECENT = 16
 

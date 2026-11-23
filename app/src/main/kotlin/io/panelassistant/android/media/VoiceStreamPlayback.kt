@@ -15,6 +15,9 @@ internal interface VoiceStreamPlayback {
 
     /** How stream [streamId] ended, once it has. */
     fun ended(streamId: String): VoiceStreamEnd?
+
+    /** Stop a named stream even if its announcement has not begun waiting for it. */
+    fun retire(streamId: String) {}
 }
 
 /** One streamed announcement in the playback lane: it holds the lane, and so the panel's media, until its end. */

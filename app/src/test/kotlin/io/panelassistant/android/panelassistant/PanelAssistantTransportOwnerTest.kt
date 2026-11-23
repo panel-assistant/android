@@ -6,6 +6,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
+import io.panelassistant.android.AudioPlayer
 import io.panelassistant.android.Config
 import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.configOwnerRefreshPlan
@@ -13,6 +14,10 @@ import io.panelassistant.android.fakePreferences
 import io.panelassistant.android.panelAssistantTransportDemand
 import io.panelassistant.android.serviceConfigurationListener
 import io.panelassistant.android.http.PaneldServerHttpFixture
+import io.panelassistant.android.media.AudioPlaybackCoordinator
+import io.panelassistant.android.media.AudioPlaybackRun
+import io.panelassistant.android.media.AudioPlaybackRunFactory
+import io.panelassistant.android.media.NotificationAudioRoute
 import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.panelassistant.android.sensors.HaAuthenticationException
@@ -27,6 +32,7 @@ import io.panelassistant.android.sensors.HaLifecycleState
 import io.panelassistant.android.util.ServiceRestartBarrier
 import io.panelassistant.android.util.ServiceRuntimeOwner
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +55,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -2090,6 +2097,67 @@ class PanelAssistantTransportOwnerTest {
         runCurrent()
         assertEquals("the next stream id unmutes", "unmute", player.events.last())
         harness.owner.close()
+    }
+
+    @Test fun aQualifiedAlertRetiresDisplacedQueuedSendspinSpeechButLeavesItsSuccessorAlone() = runTest {
+        val player = FakePlayer()
+        val stream = PanelAssistantVoiceStream(player)
+        val connection = FakeConnection(Ha.accepting(capabilities = listOf("voice_stream_session"), voiceStream = streamGrant))
+        val harness = harness(connection, voiceStream = stream)
+        val cache = Files.createTempDirectory("voice-notification").toFile()
+        val production = AudioPlayer.factory(cache, stream)
+        val started = CompletableDeferred<Unit>()
+        val factory = object : AudioPlaybackRunFactory by production {
+            override fun createNotification(url: String?, route: NotificationAudioRoute, canStart: () -> Boolean) =
+                object : AudioPlaybackRun {
+                    override suspend fun execute() {
+                        assertTrue(canStart())
+                        assertEquals("the server-owned speech is muted before the alert starts", "mute", player.events.last())
+                        started.complete(Unit)
+                        awaitCancellation()
+                    }
+
+                    override fun cancel() = Unit
+                }
+        }
+        val lane = AudioPlaybackCoordinator(factory, StandardTestDispatcher(testScheduler),
+            notificationRoute = { NotificationAudioRoute.MEDIA })
+        fun stopCommands() = connection.sent.map(::JSONObject).filter { it.optString("type") == "panel_assistant/voice_stream_stop" }
+        try {
+            harness.owner.replaceDemand(DEMAND)
+            runCurrent()
+            connection.inbound.trySend(sendspin("already sending", false, "displaced"))
+            runCurrent()
+
+            assertTrue(lane.submitStreamForGeneration("displaced") != null)
+            assertTrue(lane.submitNotification(Any(), null, critical = false) { true } != null)
+            runCurrent()
+
+            val stop = stopCommands().single()
+            assertEquals("displaced", stop.getString("stream_id"))
+            assertEquals("opaque-session", stop.getString("session"))
+            assertTrue(started.isCompleted)
+            connection.inbound.trySend(sendspin("still arriving", false, "displaced"))
+            runCurrent()
+            assertEquals("mute", player.events.last())
+            assertEquals(false to "still arriving", player.received.last())
+
+            // Replacing an intake for the same stream ID must not send a server-side stop.
+            assertTrue(lane.submitStreamForGeneration("replacement") != null)
+            assertTrue(lane.submitStreamForGeneration("replacement") != null)
+            connection.inbound.trySend(sendspin("replacement", false, "replacement"))
+            runCurrent()
+            assertEquals("unmute", player.events.last())
+            assertEquals(listOf("displaced"), stopCommands().map { it.getString("stream_id") })
+            assertEquals(AudioPlaybackCoordinator.State.ACTIVE, lane.snapshot().state)
+            connection.inbound.trySend(streamEnd("replacement", "played", listenAfter = false))
+            runCurrent()
+            assertEquals(AudioPlaybackCoordinator.State.IDLE, lane.snapshot().state)
+        } finally {
+            lane.close(1_000L)
+            harness.owner.close()
+            cache.deleteRecursively()
+        }
     }
 
     @Test fun aHeldStreamIsReleasedWhenItsSessionEnds() = runTest {

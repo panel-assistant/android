@@ -1,5 +1,8 @@
 package io.panelassistant.android
 
+import io.panelassistant.android.media.AudioPlaybackCoordinator
+import io.panelassistant.android.media.AudioPlaybackRun
+import io.panelassistant.android.media.AudioPlaybackRunFactory
 import io.panelassistant.android.util.ByteLimitExceeded
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -36,6 +39,53 @@ import kotlin.concurrent.thread
 @OptIn(ExperimentalCoroutinesApi::class)
 class AudioPlayerTest {
     @get:Rule val temporary = TemporaryFolder()
+
+    @Test fun stopWhilePreparedClipChecksPolicyPreventsSpeakerStart() = runTest {
+        val evaluatingPolicy = CountDownLatch(1)
+        val finishPolicy = CountDownLatch(1)
+        val stopReturned = CountDownLatch(1)
+        val speakerStarts = AtomicInteger()
+        val result = AtomicReference<Result<Boolean>>()
+        val prepared = PreparedAudioStart {
+            evaluatingPolicy.countDown()
+            check(finishPolicy.await(5, TimeUnit.SECONDS))
+            true
+        }
+        val lane = AudioPlaybackCoordinator(
+            AudioPlaybackRunFactory {
+                object : AudioPlaybackRun {
+                    override suspend fun execute(): Unit = awaitCancellation()
+                    override fun cancel() = prepared.cancel()
+                }
+            },
+            StandardTestDispatcher(testScheduler),
+        )
+        assertTrue(lane.submit("alert"))
+        runCurrent()
+        val callback = thread(name = "prepared-clip") {
+            result.set(runCatching { prepared.startIfAllowed { speakerStarts.incrementAndGet() } })
+        }
+        val stop = thread(name = "media-stop", start = false) {
+            lane.stopAnnouncements()
+            stopReturned.countDown()
+        }
+        try {
+            assertTrue(evaluatingPolicy.await(2, TimeUnit.SECONDS))
+            stop.start()
+            assertTrue("Stop returned while the prepared callback was checking policy", stopReturned.await(2, TimeUnit.SECONDS))
+        } finally {
+            finishPolicy.countDown()
+            callback.join(2_000)
+            stop.join(2_000)
+            assertTrue(lane.close(1_000))
+        }
+
+        assertFalse(callback.isAlive)
+        assertEquals(false, result.get().getOrThrow())
+        assertEquals(0, speakerStarts.get())
+        assertTrue(PreparedAudioStart { true }.startIfAllowed { speakerStarts.incrementAndGet() })
+        assertEquals(1, speakerStarts.get())
+    }
 
     private class FakeTransfer(
         private val bytes: ByteArray = byteArrayOf(1, 2, 3),

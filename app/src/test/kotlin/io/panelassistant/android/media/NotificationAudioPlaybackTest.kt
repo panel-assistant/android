@@ -341,6 +341,26 @@ class NotificationAudioPlaybackTest {
         assertTrue(lane.close(1_000))
     }
 
+    @Test fun aMediaAlertStopsWhenDndStartsAndReleasesTheBackgroundMediaHold() = runTest {
+        val playback = Playback(this)
+        playback.startBackground()
+        val lane = playback.lane
+        try {
+            assertNotNull(lane.submitNotification(playback.owner, "media alert", critical = false) { true })
+            runCurrent()
+            assertEquals(listOf("media alert" to NotificationAudioRoute.MEDIA), playback.speaker.played)
+            assertEquals(listOf("start", "pause"), playback.background)
+
+            playback.uninterrupted = false
+            advanceTimeBy(251L)
+
+            assertEquals(listOf("media alert"), playback.speaker.stopped)
+            assertEquals(listOf("start", "pause", "start"), playback.background)
+        } finally {
+            assertTrue(lane.close(1_000))
+        }
+    }
+
     @Test fun disallowedNotificationCannotTakeOverAnAnnouncementOrStartWhenPolicyChangesWhileQueued() = runTest {
         val playback = Playback(this)
         val lane = playback.lane
