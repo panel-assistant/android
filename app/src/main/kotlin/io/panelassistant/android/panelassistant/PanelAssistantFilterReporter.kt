@@ -3,6 +3,7 @@ package io.panelassistant.android.panelassistant
 import kotlinx.coroutines.channels.Channel
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 /**
  * Volatile, bounded filter evidence for the transport owner's sole sender. This does not observe a
@@ -41,12 +42,22 @@ internal class PanelAssistantFilterReporter(
             require(stream != "unfiltered" || hash.isEmpty() && count == 0)
         }
 
+        internal val qualifiesMountedCohort: Boolean
+            get() = stream == "unfiltered" && authority == "panel" && pending == null
+
         internal fun json(): JSONObject = JSONObject().put("hash", hash).put("count", count)
             .put("authority", authority).put("stream", stream).put("pending", pending ?: JSONObject.NULL)
     }
 
     /** Identity, never a source hash or a route string. Old handles cannot be retargeted. */
     class Load internal constructor()
+
+    data class QualifiedSource(
+        val context: String,
+        val loaded: PanelAssistantFilterLoadOwner.SourceIdentity,
+        val renderNonce: String,
+        val policy: String,
+    )
 
     enum class Result { UNCLAIMED, ACKNOWLEDGED, REFUSED, MALFORMED }
 
@@ -73,7 +84,15 @@ internal class PanelAssistantFilterReporter(
     private var acknowledgedDay: Long? = null
 
     private data class Key(val id: String, val missing: Boolean)
-    private class Scope(val dashboard: String, val view: String, var applied: Applied) {
+    private class Cohort(val id: String, val selection: PanelAssistantFilterLoadOwner.MountedCohort) {
+        var queued = true
+        var accepted = false
+    }
+    private class Qualification(val source: QualifiedSource) {
+        val rawAccessed = HashSet<String>()
+        var cohort: Cohort? = null
+    }
+    private class Scope(val dashboard: String, val view: String, var applied: Applied, var qualification: Qualification?) {
         val entries = LinkedHashMap<Key, Boolean>()
         val urgent = HashSet<Key>()
         var epoch = 0L
@@ -83,7 +102,8 @@ internal class PanelAssistantFilterReporter(
         var acknowledgedDrops = 0L
         var status = true
         var statusRevision = 0L
-        fun dirty(): Boolean = status || activity != acknowledgedActivity || dropped != acknowledgedDrops || entries.values.any { !it }
+        fun dirty(): Boolean = status || activity != acknowledgedActivity || dropped != acknowledgedDrops ||
+            qualification?.cohort?.queued == true || entries.values.any { !it }
     }
 
     private data class Batch(
@@ -95,6 +115,7 @@ internal class PanelAssistantFilterReporter(
         val dropped: Long,
         val statusRevision: Long,
         val deadline: Long,
+        val cohort: Cohort? = null,
     )
 
     /** Accepted native session only; any previous socket's handles/results are invalidated. */
@@ -123,14 +144,15 @@ internal class PanelAssistantFilterReporter(
     }
 
     /** A genuinely fresh observed load starts suppression anew, even for an identical source. */
-    fun beginObservedLoad(dashboard: String, view: String, applied: Applied): Load? = synchronized(lock) {
+    fun beginObservedLoad(dashboard: String, view: String, applied: Applied, source: QualifiedSource? = null): Load? = synchronized(lock) {
         if (session == null) return null
+        loads[current]?.qualification = null
         current = null // Even refused navigation cannot leave the old document's callback active.
         if (!DASHBOARD.matches(dashboard) || view.length > 255 || !scalarString(view)) return null
         discardDrainedLoads()
         if (loads.size >= limits.maxLoads) return null
         val load = Load()
-        loads[load] = Scope(dashboard, view, applied)
+        loads[load] = Scope(dashboard, view, applied, source?.takeIf { applied.qualifiesMountedCohort }?.let(::Qualification))
         current = load
         discardDrainedLoads()
         wake.trySend(Unit)
@@ -140,16 +162,22 @@ internal class PanelAssistantFilterReporter(
     /** Stop new reads for this exact load without discarding its already captured evidence. */
     fun retireObservedLoad(load: Load): Boolean = synchronized(lock) {
         if (session == null || current !== load) return false
+        loads[load]?.qualification = null
         current = null
         discardDrainedLoads()
         wake.trySend(Unit)
         true
     }
 
-    /** Refresh only this still-current observed load, preserving its evidence and ACK scope. */
-    fun updateApplied(load: Load, applied: Applied): Boolean = synchronized(lock) {
+    /** Loss of qualifying status retires the cohort. Keep the prior diagnostic snapshot on loss. */
+    fun updateApplied(load: Load, applied: Applied?): Boolean = synchronized(lock) {
         val scope = loads[load]
         if (session == null || current !== load || scope == null) return false
+        if (applied?.qualifiesMountedCohort != true && scope.qualification != null) {
+            scope.qualification = null
+            wake.trySend(Unit)
+        }
+        if (applied == null) return false
         if (scope.applied == applied) return true
         scope.applied = applied
         scope.statusRevision++
@@ -160,25 +188,37 @@ internal class PanelAssistantFilterReporter(
 
     /** Repeats remain activity; only newly admitted missing memberships acquire urgency. */
     fun record(load: Load, read: Collection<String>, missing: Collection<String> = emptyList(), dropped: Long = 0): Boolean =
-        recordBatch(load, read.size.toLong() + missing.size, dropped) { retain ->
+        recordBatch(load, read.size.toLong() + missing.size, dropped, fromCallback = false) { retain ->
             read.forEach { retain(it, false, 1) }
             missing.forEach { retain(it, true, 1) }
         }
 
     /** Retains one membership per id while accounting for every captured present-read count. */
-    fun recordCounts(load: Load, accessed: Map<String, Long>, missing: Collection<String> = emptyList(), dropped: Long = 0): Boolean {
+    fun recordCounts(
+        load: Load,
+        accessed: Map<String, Long>,
+        missing: Collection<String> = emptyList(),
+        dropped: Long = 0,
+        fromCallback: Boolean = false,
+    ): Boolean {
         var activity = missing.size.toLong()
         for (count in accessed.values) {
             require(count > 0 && count <= MAX_SAFE - activity)
             activity += count
         }
-        return recordBatch(load, activity, dropped) { retain ->
+        return recordBatch(load, activity, dropped, fromCallback) { retain ->
             accessed.forEach { (id, count) -> retain(id, false, count) }
             missing.forEach { retain(it, true, 1) }
         }
     }
 
-    private fun recordBatch(load: Load, activity: Long, dropped: Long, entries: ((String, Boolean, Long) -> Unit) -> Unit): Boolean = synchronized(lock) {
+    private fun recordBatch(
+        load: Load,
+        activity: Long,
+        dropped: Long,
+        fromCallback: Boolean,
+        entries: ((String, Boolean, Long) -> Unit) -> Unit,
+    ): Boolean = synchronized(lock) {
         require(dropped in 0..MAX_SAFE)
         val scope = loads[load]
         if (session == null || load !== current || scope == null) {
@@ -200,23 +240,55 @@ internal class PanelAssistantFilterReporter(
         scope.activity += activity
         scope.dropped = add(scope.dropped, dropped)
         lost = add(lost, dropped)
+        if (dropped > 0) scope.qualification = null
+        fun witness(id: String, absent: Boolean) {
+            if (!fromCallback || absent) return
+            val rawAccessed = scope.qualification?.rawAccessed ?: return
+            if (id in rawAccessed) return
+            if (rawAccessed.size >= limits.maxTrackedIds) scope.qualification = null
+            else rawAccessed += id
+        }
         fun retain(id: String, absent: Boolean, count: Long) {
             val key = Key(id, absent)
-            if (key in scope.entries) return
+            if (key in scope.entries) {
+                witness(id, absent)
+                return
+            }
             val bytes = id.length + 2 // Valid ids are ASCII; count JSON quotes as retained payload.
             if (id.length !in 1..255 || !ENTITY.matches(id) || trackedIds >= limits.maxTrackedIds || bytes > limits.maxTrackedBytes - trackedBytes) {
                 scope.dropped = add(scope.dropped, count)
                 lost = add(lost, count)
+                scope.qualification = null
                 return
             }
             scope.entries[key] = false
             if (absent) scope.urgent += key
             trackedIds++
             trackedBytes += bytes
+            witness(id, absent)
         }
         entries(::retain)
         wake.trySend(Unit)
         true
+    }
+
+    fun queueCohort(load: Load, selection: PanelAssistantFilterLoadOwner.MountedCohort): String? = synchronized(lock) {
+        val token = session ?: return null
+        val scope = loads[load]?.takeIf { load === current } ?: return null
+        val qualification = scope.qualification ?: return null
+        if (selection.generation <= (qualification.cohort?.selection?.generation ?: 0) ||
+            !qualification.rawAccessed.containsAll(selection.ids)) return null
+        val cohort = Cohort(UUID.randomUUID().toString(), selection)
+        // Future sender ids and activity can grow before the ordinary send slot becomes available.
+        if (!fits(cohortFrame(MAX_SAFE, token, scope, qualification.source, cohort, MAX_SAFE))) return null
+        qualification.cohort = cohort
+        wake.trySend(Unit)
+        cohort.id
+    }
+
+    fun <T : Any> withConsumed(id: String, action: () -> T): T? = synchronized(lock) {
+        val cohort = loads[current]?.qualification?.cohort ?: return null
+        if (cohort.id == id && cohort.accepted) action() else null
     }
 
     /** The old batch may finish, but its ACK cannot suppress the new day's evidence. */
@@ -250,6 +322,7 @@ internal class PanelAssistantFilterReporter(
         require(id in 1..MAX_SAFE && id > lastId && now >= 0)
         discardDrainedLoads()
         val ordinaryDue = lastOrdinary?.let { now >= it && now - it >= ORDINARY_INTERVAL_MS } ?: true
+        if (ordinaryDue) nextCohort(id, now, token)?.let { return it }
         val scopeEntry = if (ordinaryDue) loads.entries.firstOrNull { it.value.dirty() } else {
             loads.entries.firstOrNull { (_, scope) -> scope.urgent.any { scope.entries[it] == false } }
                 ?: loads.entries.firstOrNull { it.value.status }
@@ -264,13 +337,10 @@ internal class PanelAssistantFilterReporter(
             .filter { (key, acknowledged) -> !acknowledged && (ordinaryDue || key in scope.urgent) }.keys.toList()
         val read = JSONArray()
         val missing = JSONArray()
-        val frame = JSONObject().put("id", id).put("type", "panel_assistant/filter_report")
-            .put("session", token).put("dashboard", scope.dashboard).put("view", scope.view)
-            .put("applied", scope.applied.json()).put("read", read).put("missing", missing)
+        val frame = reportFrame(id, token, scope).put("read", read).put("missing", missing)
             .put("dropped", if (statusOnly) 0 else scope.dropped - scope.acknowledgedDrops)
-            .put("complete", false)
         fun encoded(): String = frame.toString()
-        if (encoded().toByteArray(Charsets.UTF_8).size > limits.frameBytes) {
+        if (!fits(encoded())) {
             closeLocked() // Even framing cannot fit; there is no valid prefix to send.
             return null
         }
@@ -279,7 +349,7 @@ internal class PanelAssistantFilterReporter(
             val array = if (key.missing) missing else read
             if (array.length() == MAX_IDS_PER_ARRAY) continue
             array.put(key.id)
-            if (encoded().toByteArray(Charsets.UTF_8).size > limits.frameBytes) {
+            if (!fits(encoded())) {
                 array.remove(array.length() - 1)
                 break
             }
@@ -299,6 +369,36 @@ internal class PanelAssistantFilterReporter(
         encoded()
     }
 
+    private fun nextCohort(id: Long, now: Long, token: String): String? {
+        val load = current ?: return null
+        val scope = loads[load] ?: return null
+        val qualification = scope.qualification ?: return null
+        val cohort = qualification.cohort?.takeIf { it.queued } ?: return null
+        cohort.queued = false
+        val message = cohortFrame(id, token, scope, qualification.source, cohort, scope.activity)
+        if (!fits(message)) return null
+        outstanding = Batch(id, load, emptyList(), scope.epoch, 0, 0, 0, add(now, RESULT_TIMEOUT_MS), cohort)
+        lastId = id
+        lastOrdinary = now
+        return message
+    }
+
+    private fun reportFrame(id: Long, token: String, scope: Scope) =
+        JSONObject().put("id", id).put("type", "panel_assistant/filter_report")
+            .put("session", token).put("dashboard", scope.dashboard).put("view", scope.view)
+            .put("applied", scope.applied.json()).put("complete", false)
+
+    private fun cohortFrame(id: Long, token: String, scope: Scope, source: QualifiedSource, cohort: Cohort, activity: Long): String =
+        reportFrame(id, token, scope).put("read", JSONArray(cohort.selection.ids)).put("missing", JSONArray()).put("dropped", 0)
+            .put("context", source.context).put("loaded_source", JSONObject()
+                .put("version", source.loaded.version).put("hash", source.loaded.hash))
+            .put("lifecycle", JSONObject().put("render_nonce", source.renderNonce).put("qualified_start", true)
+                .put("clean", true).put("activity_seq", activity).put("quiet_ms", 0))
+            .put("consumption", JSONObject().put("id", cohort.id).put("policy", source.policy).put("slot", cohort.selection.slot)
+                .put("generation", cohort.selection.generation).put("library", cohort.selection.library)).toString()
+
+    private fun fits(message: String): Boolean = message.toByteArray(Charsets.UTF_8).size <= limits.frameBytes
+
     /** Claims only the outstanding filter id; permissive generic state ACK parsing is never used. */
     fun onResult(frame: JSONObject): Result = synchronized(lock) {
         val batch = outstanding ?: return Result.UNCLAIMED
@@ -308,16 +408,26 @@ internal class PanelAssistantFilterReporter(
         val result = frame.opt("result") as? JSONObject ?: return fatal(Result.MALFORMED)
         val accepted = integer(result.opt("accepted")) ?: return fatal(Result.MALFORMED)
         val audit = result.opt("audit") as? JSONObject ?: return fatal(Result.MALFORMED)
-        if (accepted !in 0..batch.keys.map { it.id }.distinct().size.toLong() || audit.opt("status") != "incomplete" || audit.opt("reason") !in INCOMPLETE_REASONS) {
+        val cohort = batch.cohort
+        val idCount = cohort?.selection?.ids?.size ?: batch.keys.distinctBy { it.id }.size
+        if (accepted !in 0..idCount.toLong() || audit.opt("status") != "incomplete" || audit.opt("reason") !in INCOMPLETE_REASONS) {
             return fatal(Result.MALFORMED)
         }
         val scope = loads[batch.load] ?: return fatal(Result.MALFORMED)
-        if (scope.epoch == batch.epoch) {
-            batch.keys.forEach { scope.entries[it] = true }
+        val consumptionAccepted = if (result.has("consumption")) {
+            val consumption = result.opt("consumption") as? JSONObject ?: return fatal(Result.MALFORMED)
+            if (cohort == null || consumption.length() != 2 || consumption.opt("id") != cohort.id) return fatal(Result.MALFORMED)
+            (consumption.opt("accepted") as? Boolean) ?: return fatal(Result.MALFORMED)
+        } else false
+        if (cohort != null) {
+            if (consumptionAccepted && audit.opt("reason") != "evidence_only") return fatal(Result.MALFORMED)
+            if (batch.load === current && scope.qualification?.cohort === cohort) cohort.accepted = consumptionAccepted
+        } else {
+            if (scope.epoch == batch.epoch) batch.keys.forEach { scope.entries[it] = true }
+            scope.acknowledgedActivity = batch.activity
+            scope.acknowledgedDrops = batch.dropped
+            scope.status = scope.statusRevision != batch.statusRevision
         }
-        scope.acknowledgedActivity = batch.activity
-        scope.acknowledgedDrops = batch.dropped
-        scope.status = scope.statusRevision != batch.statusRevision
         outstanding = null
         if (batch.load !== current) current?.let { loads[it]?.status = true }
         discardDrainedLoads()

@@ -461,6 +461,7 @@ internal class DashboardFrontendBridge(
                 source("entity-observer-load.mjs"),
                 source("entity-observer-codec.mjs"),
                 BuildConfig.FEATURE_COSTS_ENABLED,
+                mountedAutoEntities = BuildConfig.ENTITY_FILTER_PROTOTYPE,
             ) else EntityObserverBootstrap.script(document.bridge.document, nativeSource)
             document.view = view
             val script = observerWebView.script(view, bootstrap, origins)

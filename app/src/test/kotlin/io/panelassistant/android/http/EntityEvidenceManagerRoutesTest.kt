@@ -225,6 +225,33 @@ class EntityEvidenceManagerRoutesTest {
         }
     }
 
+    @Test fun aConsumedFirstSetCannotCommitAfterItsRenderIsNoLongerCurrent() = Harness().use { h ->
+        testApplication {
+            application { h.mount(this) }
+            h.openCatalog(firstSet = true)
+            val custody = JSONObject(client.get("$PATH?first_set=true").bodyAsText())
+                .getJSONObject("custody_cohort").getString("sha256")
+            val settings = h.settings()
+
+            assertEquals("refused" to "not_commandable", h.applyFirstSet(custody, "render-a", false))
+            assertEquals(settings, h.settings())
+            assertEquals(0, h.rendererChanges.get())
+
+            assertEquals("applied" to null, h.applyFirstSet(custody, "render-b", true))
+            assertEquals("server", h.settings()["dashboard_entity_filter_authority"])
+            assertEquals(settings["dashboard_entity_overrides"], h.settings()["dashboard_entity_overrides"])
+            assertEquals(1, h.rendererChanges.get())
+        }
+    }
+
+    @Test fun queuedFirstSetOnTheAcceptedConnectionRequiresItsAcknowledgedDocumentAtCommit() {
+        for (retire in listOf(true, false)) Harness().use { h ->
+            h.openCatalog(firstSet = true)
+            h.runQueuedFirstSet(retire)
+            assertEquals(if (retire) 0 else 1, h.rendererChanges.get())
+        }
+    }
+
     // Actual manager and SQL path remain unchanged.
     @Test fun mountedReadReturnsSavedSourceAndCompleteScopedStaticSet() = Harness().use { h ->
         testApplication {
@@ -452,16 +479,21 @@ class EntityEvidenceManagerRoutesTest {
             values["dashboard_entity_overrides"] = overrides
         }
 
-        suspend fun applyFirstSet(custodyHash: String): Pair<String, String?> {
+        suspend fun applyFirstSet(custodyHash: String, consumption: String? = null, current: Boolean = true): Pair<String, String?> {
             val hash = sha256(byteArrayOf()).take(16)
             val args = JSONObject().put("entity_ids", JSONArray()).put("hash", hash)
                 .put("first_set_target", JSONObject().put("instance", FIRST_INSTANCE).put("path", SCOPE)
                     .put("custody_hash", custodyHash))
+            if (consumption != null) args.put("consumption", consumption)
             val bindingType = loader.loadClass("io.panelassistant.android.panelassistant.PanelAssistantEntityFilterBinding")
             val binding = bindingType.getConstructor(String::class.java, String::class.java).newInstance(FIRST_INSTANCE, ORIGIN)
             val handlerType = loader.loadClass("io.panelassistant.android.panelassistant.PanelAssistantEntityFilterManagement")
-            val handler = handlerType.constructors.single { it.parameterCount == 4 }
-                .newInstance(field(fixture!!, "config"), manager, null, null)
+            val guard: (String, () -> Any) -> Any? = { id, commit ->
+                assertEquals(consumption, id)
+                if (current) commit() else null
+            }
+            val handler = handlerType.constructors.single { it.parameterCount == 5 }
+                .newInstance(field(fixture!!, "config"), manager, null, null, guard)
             val request = handlerType.methods.single { it.name == "request" }
             val admit: () -> Boolean = { true }
             val reply = requireNotNull(suspendCoroutineUninterceptedOrReturn<Any?> { continuation ->
@@ -469,6 +501,20 @@ class EntityEvidenceManagerRoutesTest {
             })
             return (reply.javaClass.getMethod("getOutcome").invoke(reply) as String) to
                 (reply.javaClass.getMethod("getCode").invoke(reply) as String?)
+        }
+
+        fun runQueuedFirstSet(retire: Boolean) {
+            // Run the accepted transport and document against the same manager classes as the SQLite adapter.
+            val caller = loader.loadClass("io.panelassistant.android.dashboard.EntityObserverDocumentBridgeTest")
+            val install: (Any) -> Any = { config -> requireNotNull(manager).also { setField(it, "config", config) } }
+            val catalogReads = { cursorCloses.get() }
+            try {
+                caller.getMethod("exerciseQueuedFirstSet", File::class.java, Map::class.java, Function1::class.java,
+                    Function0::class.java, Boolean::class.javaPrimitiveType)
+                    .invoke(caller.getDeclaredConstructor().newInstance(), directory, values.toMap(), install, catalogReads, retire)
+            } catch (failure: java.lang.reflect.InvocationTargetException) {
+                throw failure.targetException
+            }
         }
 
         fun attachUnopenedCatalog() {

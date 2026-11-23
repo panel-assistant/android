@@ -314,10 +314,15 @@ class EntityLearningManager(
         expectedOrigin: String? = null,
         expectedFirstTarget: String? = null,
         expectedFirstCustodyHash: String? = null,
+        expectedConsumption: String? = null,
+        withConsumed: ((String, () -> ServedEntityFilterResult) -> ServedEntityFilterResult?)? = null,
         admit: () -> Boolean = { true },
     ): ServedEntityFilterResult {
         if (!admit()) return ServedEntityFilterResult(ServedEntityFilterStatus.EXPIRED)
         if (closed) return ServedEntityFilterResult(ServedEntityFilterStatus.NOT_COMMANDABLE)
+        if (expectedConsumption != null && (expectedFirstTarget == null || withConsumed == null)) {
+            return ServedEntityFilterResult(ServedEntityFilterStatus.NOT_COMMANDABLE)
+        }
         val result = if (expectedFirstTarget == null && expectedFirstCustodyHash == null) {
             config.commitServedEntityFilter(expectedInstance, entityIds, expectedHash, defer, expectedOrigin, admit)
         } else config.synchronizedTransaction {
@@ -330,10 +335,19 @@ class EntityLearningManager(
             when {
                 !admit() -> ServedEntityFilterResult(ServedEntityFilterStatus.EXPIRED)
                 custodyHash != expectedFirstCustodyHash -> ServedEntityFilterResult(ServedEntityFilterStatus.NOT_COMMANDABLE)
-                else -> config.commitServedEntityFilter(
-                    expectedInstance, entityIds, expectedHash, defer, expectedOrigin, admit,
-                    expectedFirstTarget = expectedFirstTarget,
-                )
+                else -> {
+                    val commit = {
+                        config.commitServedEntityFilter(
+                            expectedInstance, entityIds, expectedHash, defer, expectedOrigin, admit,
+                            expectedFirstTarget = expectedFirstTarget,
+                        )
+                    }
+                    // Retiring the captured load and this final preference write serialize on
+                    // the native reporter. A prior server ACK cannot authorize a later page.
+                    if (expectedConsumption == null) commit()
+                    else withConsumed!!.invoke(expectedConsumption, commit)
+                        ?: ServedEntityFilterResult(ServedEntityFilterStatus.NOT_COMMANDABLE)
+                }
             }
         }
         if (result.status == ServedEntityFilterStatus.APPLIED && result.changed) {
