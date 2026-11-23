@@ -498,7 +498,7 @@ internal class LocalAdbRuntime(
                     val result = when (op) {
                         "adb.prepare" -> if (leasedPrepare) {
                             val asset = recoveryAsset ?: return@withEffects refused("unknown_command")
-                            asset.prepareLeased()
+                            asset.prepareLeased() ?: return@withEffects refused()
                         } else prepare()
                         "adb.release" -> {
                             val asset = recoveryAsset ?: return@withEffects refused("unknown_command")

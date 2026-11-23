@@ -1,6 +1,7 @@
 package io.panelassistant.android.panelassistant
 
 import android.content.Context
+import android.os.Process
 import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.util.helperAssetName
 import org.json.JSONObject
@@ -40,12 +41,13 @@ internal class LocalAdbAsset(
     private val readAsset: () -> ByteArray,
     private val stateDirectory: () -> File = cacheDirectory,
     private val buildId: String = BuildConfig.HELPER_BUILD_ID,
+    private val ownerUid: () -> Int = { Files.getAttribute(cacheDirectory().toPath(), "unix:uid", NOFOLLOW_LINKS) as Int },
     private val chmod: (File, Int) -> Unit,
 ) {
     constructor(context: Context) : this({ context.cacheDir }, {
         val name = requireNotNull(helperAssetName(android.os.Build.SUPPORTED_ABIS.asIterable()))
         context.assets.open(name).use { it.readBytes() }
-    }, { context.noBackupFilesDir }, chmod = { file, mode -> android.system.Os.chmod(file.absolutePath, mode) })
+    }, { context.noBackupFilesDir }, ownerUid = Process::myUid, chmod = { file, mode -> android.system.Os.chmod(file.absolutePath, mode) })
 
     private data class Bundled(val bytes: ByteArray, val digest: String)
     private data class Ownership(val buildId: String, val leases: Set<String>)
@@ -62,28 +64,35 @@ internal class LocalAdbAsset(
         val asset = readBundled()
         val directory = publicationDirectory()
         val path = File(directory, "helper-${asset.digest}")
-        check(!Files.isSymbolicLink(path.toPath()))
-        publish(directory, path, asset.bytes)
+        val published = attributes(path.toPath())
+        check(published == null || published.isRegularFile)
+        if (!reusable(path, published, asset.digest)) publish(directory, path, asset.bytes)
         prepared(path, asset.digest)
     }
 
-    fun prepareLeased(): JSONObject = synchronized(publicationLock) {
+    fun prepareLeased(): JSONObject? = synchronized(publicationLock) {
         val initialAsset = if (bundledDigest == null) readBundled() else null
         val digest = bundledDigest ?: checkNotNull(initialAsset).digest.also { bundledDigest = it }
         val directory = publicationDirectory()
         val path = File(directory, "managed-$digest")
         val store = leaseDirectory(stateDirectory())
-        Files.createDirectories(store)
-        check(attributes(store)?.isDirectory == true)
-        // Keep the ledger outside the evictable cache, including across app updates.
-        syncDirectory(store.parent)
+        val storeAttributes = attributes(store)
+        check(storeAttributes == null || storeAttributes.isDirectory)
         val record = store.resolve(path.name)
         val previous = readOwnership(record)
         val published = attributes(path.toPath())
         if (published != null) {
-            check(previous != null && matchesDigest(path, published, digest))
+            check(previous != null && reusable(path, published, digest))
+        } else if (previous == null) {
+            // Bootstrap requires a single link. Negotiate the existing legacy export
+            // before creating managed state so earlier readers can keep using its path.
+            val legacy = File(directory, "helper-$digest")
+            if (reusable(legacy, attributes(legacy.toPath()), digest)) return@synchronized null
         }
         check(previous == null || previous.buildId == buildId)
+        // Keep the ledger outside the evictable cache, including across app updates.
+        Files.createDirectories(store)
+        syncDirectory(store.parent)
 
         val leases = previous?.leases.orEmpty()
         val lease = generateSequence { UUID.randomUUID().toString().replace("-", "") }.first { it !in leases }
@@ -133,6 +142,14 @@ internal class LocalAdbAsset(
             Files.delete(ownedPath)
             syncDirectory(store)
         }
+    }
+
+    private fun reusable(path: File, published: BasicFileAttributes?, digest: String): Boolean {
+        if (published?.isRegularFile != true) return false
+        val stat = Files.readAttributes(path.toPath(), "unix:uid,mode,nlink", NOFOLLOW_LINKS)
+        // Match the root bootstrap's app-owned 0600, single-link source contract.
+        return stat["uid"] == ownerUid() && (stat["mode"] as Int) and 0xfff == 0x180 &&
+            stat["nlink"] == 1 && matchesDigest(path, published, digest)
     }
 
     private fun publicationDirectory(): File {

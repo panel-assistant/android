@@ -20,7 +20,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LocalAdbAssetTest {
-    @Test fun preparedAssetClearsInheritedSetgidAndMeetsTheExistingBootstrapContract() {
+    @Test fun legacyPrepareClearsInheritedSetgidAndReusesAnAssetWhenStagingIsUnavailable() = runTest {
         val cache = Files.createTempDirectory("adb-asset-").toFile()
         try {
             val directory = cache.resolve("adb-recovery").apply { mkdir() }
@@ -30,16 +30,47 @@ class LocalAdbAssetTest {
             val asset = LocalAdbAsset({ cache }, { bytes }) { file, mode ->
                 Files.setAttribute(file.toPath(), "unix:mode", mode)
             }
-            repeat(2) {
-                val prepared = asset.prepare()
-                assertEquals(setOf("path", "sha256", "build_id"), prepared.keys().asSequence().toSet())
-                val path = java.io.File(prepared.getString("path"))
-                assertEquals(0x1c0, (Files.getAttribute(directory.toPath(), "unix:mode") as Int) and 0xfff)
-                assertEquals(0x180, (Files.getAttribute(path.toPath(), "unix:mode") as Int) and 0xfff)
-                assertArrayEquals(bytes, path.readBytes())
-                assertEquals(hash, prepared.getString("sha256"))
-                assertEquals(directory.resolve("helper-$hash"), path)
-            }
+            val runtime = backgroundScope.runtime(asset)
+            val first = runtime.prepareAsset()
+            assertEquals("applied", first.outcome)
+            val path = directory.resolve("helper-$hash")
+            assertLegacyAsset(first.result as JSONObject, path, bytes, hash)
+
+            val blockedStage = directory.resolve(LOCAL_ADB_PUBLICATION_STAGE)
+            assertTrue(blockedStage.mkdir())
+            val reused = runtime.prepareAsset()
+            assertEquals("applied", reused.outcome)
+            assertLegacyAsset(reused.result as JSONObject, path, bytes, hash)
+            assertTrue(blockedStage.isDirectory)
+        } finally {
+            cache.deleteRecursively()
+        }
+    }
+
+    @Test fun firstLeasedPrepareAllowsExplicitFallbackToTheExistingLegacyAsset() = runTest {
+        val cache = Files.createTempDirectory("adb-asset-").toFile()
+        try {
+            val payload = "helper payload retained by a legacy reader"
+            val original = backgroundScope.recoveryRuntime(cache, payload).prepareAsset()
+            assertEquals("applied", original.outcome)
+            val metadata = original.result as JSONObject
+            val path = File(metadata.getString("path"))
+            val digest = metadata.getString("sha256")
+            val directory = path.parentFile!!
+            val blockedStage = directory.resolve(LOCAL_ADB_PUBLICATION_STAGE)
+            assertTrue(blockedStage.mkdir())
+
+            val restarted = backgroundScope.recoveryRuntime(cache, payload)
+            val leased = restarted.request("adb.prepare", JSONObject().put("leased", true), { true })
+            assertEquals("refused", leased.outcome)
+            assertEquals("invalid_value", leased.code)
+            assertNull(leased.result)
+
+            val fallback = restarted.prepareAsset()
+            assertEquals("applied", fallback.outcome)
+            assertLegacyAsset(fallback.result as JSONObject, path, payload.toByteArray(), digest)
+            assertEquals(setOf(path.name, blockedStage.name), directory.list()!!.toSet())
+            assertEquals(setOf(directory.name), cache.list()!!.toSet())
         } finally {
             cache.deleteRecursively()
         }
@@ -75,7 +106,7 @@ class LocalAdbAssetTest {
         }
     }
 
-    @Test fun earlierIssuedPathRemainsReadableAndUnchangedDuringPrepare() = runTest {
+    @Test fun corruptLegacyAssetIsReplacedAtomically() = runTest {
         val cache = Files.createTempDirectory("adb-asset-").toFile()
         try {
             val bytes = "helper payload being used by bootstrap".toByteArray()
@@ -93,7 +124,9 @@ class LocalAdbAssetTest {
             val first = runtime.prepareAsset()
             assertEquals("applied", first.outcome)
             val path = File((first.result as JSONObject).getString("path"))
-            // Give the issued file a known timestamp so an in-place rewrite is observable.
+            // Keep the length unchanged so repair must detect a bad digest.
+            val corrupt = bytes.copyOf().apply { this[0] = 0 }
+            path.writeBytes(corrupt)
             Files.setLastModifiedTime(path.toPath(), FileTime.fromMillis(1_000))
             val issuedTimestamp = Files.getLastModifiedTime(path.toPath())
 
@@ -102,7 +135,7 @@ class LocalAdbAssetTest {
                 val replacement = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { runtime.prepareAsset() }
                 try {
                     assertTrue("replacement reached helper chmod", preparing.await(10, TimeUnit.SECONDS))
-                    assertArrayEquals(bytes, path.readBytes())
+                    assertArrayEquals(corrupt, path.readBytes())
                     assertEquals(issuedTimestamp, Files.getLastModifiedTime(path.toPath()))
                 } finally {
                     finish.countDown()
@@ -115,6 +148,47 @@ class LocalAdbAssetTest {
         } finally {
             cache.deleteRecursively()
         }
+    }
+
+    @Test fun legacyPrepareRepairsIncorrectModeAndMultipleLinks() = runTest {
+        val cache = Files.createTempDirectory("adb-asset-").toFile()
+        try {
+            val payload = "helper payload with unsafe metadata"
+            val bytes = payload.toByteArray()
+            val runtime = backgroundScope.recoveryRuntime(cache, payload)
+            val first = runtime.prepareAsset()
+            assertEquals("applied", first.outcome)
+            val metadata = first.result as JSONObject
+            val path = File(metadata.getString("path"))
+            val digest = metadata.getString("sha256")
+
+            Files.setAttribute(path.toPath(), "unix:mode", 0x1a0) // 0640
+            val repairedMode = runtime.prepareAsset()
+            assertEquals("applied", repairedMode.outcome)
+            assertLegacyAsset(repairedMode.result as JSONObject, path, bytes, digest)
+
+            val other = cache.resolve("other-reader")
+            Files.createLink(other.toPath(), path.toPath())
+            val repairedLinks = runtime.prepareAsset()
+            assertEquals("applied", repairedLinks.outcome)
+            assertLegacyAsset(repairedLinks.result as JSONObject, path, bytes, digest)
+            assertArrayEquals(bytes, other.readBytes())
+        } finally {
+            cache.deleteRecursively()
+        }
+    }
+
+    private fun assertLegacyAsset(metadata: JSONObject, path: File, bytes: ByteArray, digest: String) {
+        assertEquals(setOf("path", "sha256", "build_id"), metadata.keys().asSequence().toSet())
+        assertEquals(path.absolutePath, metadata.getString("path"))
+        assertEquals(digest, metadata.getString("sha256"))
+        assertEquals(BuildConfig.HELPER_BUILD_ID, metadata.getString("build_id"))
+        val directory = path.parentFile!!
+        assertEquals(0x1c0, (Files.getAttribute(directory.toPath(), "unix:mode") as Int) and 0xfff)
+        assertEquals(0x180, (Files.getAttribute(path.toPath(), "unix:mode") as Int) and 0xfff)
+        assertEquals(1, Files.getAttribute(path.toPath(), "unix:nlink"))
+        assertEquals(Files.getOwner(directory.toPath()), Files.getOwner(path.toPath()))
+        assertArrayEquals(bytes, path.readBytes())
     }
 
     @Test fun lastReleaseFromAnOlderBundleRetiresOnlyKnownInactiveArtifacts() = runTest {
@@ -217,7 +291,9 @@ class LocalAdbAssetTest {
         val cache = Files.createTempDirectory("adb-asset-").toFile()
         try {
             var failPublication = true
-            val asset = LocalAdbAsset({ cache }, { "older payload".toByteArray() }, buildId = OLD_BUILD) { file, mode ->
+            val asset = LocalAdbAsset(
+                { cache }, { "older payload".toByteArray() }, buildId = OLD_BUILD,
+            ) { file, mode ->
                 if (mode == 0x180 && failPublication) throw IOException("interrupted publication")
                 Files.setAttribute(file.toPath(), "unix:mode", mode)
             }
@@ -297,7 +373,9 @@ class LocalAdbAssetTest {
     private fun CoroutineScope.recoveryRuntime(
         cache: File, payload: String, buildId: String = BuildConfig.HELPER_BUILD_ID,
         wire: MainRecoveryWireFixture = MainRecoveryWireFixture(),
-        asset: LocalAdbAsset = LocalAdbAsset({ cache }, { payload.toByteArray() }, buildId = buildId) { file, mode ->
+        asset: LocalAdbAsset = LocalAdbAsset(
+            { cache }, { payload.toByteArray() }, buildId = buildId,
+        ) { file, mode ->
             Files.setAttribute(file.toPath(), "unix:mode", mode)
         },
     ): LocalAdbRuntime {
