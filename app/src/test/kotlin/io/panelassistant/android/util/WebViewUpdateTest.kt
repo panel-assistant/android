@@ -806,7 +806,7 @@ class WebViewUpdateTest {
     @Test fun deferredRetryAwaitingReadbackSurvivesAnotherDigestAndRestart() = runBlocking {
         val fixture = Fixture()
         val uploads = mutableListOf<ByteArray>()
-        val owner = fixture.legacyHelperOwner(this, uploads, exactReadback = false)
+        val owner = fixture.legacyHelperOwner(this, uploads, exactReadback = false, retainSource = true)
         val a = fixture.spec
         val stage = File(fixture.directory, "${a.apkSha256}.apk")
         assertEquals(202, owner.install("first-a", a.apkSha256).status)
@@ -933,6 +933,7 @@ class WebViewUpdateTest {
         uploads: MutableList<ByteArray>,
         exactReadback: Boolean?,
         retryReply: String = "OK",
+        retainSource: Boolean = false,
         rebind: () -> Boolean = { false },
     ): WebViewUpdate {
         observed = observed.copy(route = "helper", boundPackage = observed.providerPackage, boundVersionCode = observed.versionCode)
@@ -967,7 +968,9 @@ class WebViewUpdateTest {
         val adapter = object : WebViewUpdateIo by this {
             override suspend fun install(file: File, beforeSubmit: () -> InstallOutcome.Failure?): InstallOutcome {
                 beforeInstall()
-                return HelperInstallTransaction(helper).install(file, directory, strictUpgrade = true, beforeSubmit = beforeSubmit)
+                return HelperInstallTransaction(helper).install(
+                    file, directory, strictUpgrade = true, retainSource = retainSource, beforeSubmit = beforeSubmit,
+                )
             }
         }
         return WebViewUpdate(scope, { "pin" to spec }, adapter, rebind)
