@@ -68,6 +68,7 @@ class PanelAssistantTransportOwnerTest {
         val connection = FakeConnection(Ha.accepting(capabilities = capabilities))
         val audio = mutableListOf<Pair<String?, Boolean>>()
         val guards = mutableListOf<() -> Boolean>()
+        val liveGuards = mutableListOf<() -> Boolean>()
         val visual = mutableListOf<String>()
         val audioOwners = mutableListOf<Any>()
         val retiredAudioOwners = mutableListOf<Any>()
@@ -78,11 +79,13 @@ class PanelAssistantTransportOwnerTest {
                 visual += notification.id
                 "hardware_unavailable"
             },
-            notificationAudio = PanelNotificationAudioSink { owner, url, critical, admit ->
-                assertTrue(admit())
+            notificationAudio = PanelNotificationAudioSink { owner, url, critical, fresh, eligible ->
+                assertTrue(fresh())
+                assertTrue(eligible())
                 if (muted) null else {
                     audio += url to critical
-                    guards += admit
+                    guards += { fresh() && eligible() }
+                    liveGuards += eligible
                     audioOwners += owner
                     audio.size.toLong()
                 }
@@ -152,6 +155,7 @@ class PanelAssistantTransportOwnerTest {
             assertTrue(guards.last()())
             advanceTimeBy(1_000)
             assertFalse("the receipt deadline also fences deferred playback", guards.last()())
+            assertTrue("the current session can continue speech after the deadline", liveGuards.last()())
             val shortPath = "/api/tts_proxy/generated.mp3?authSig=aa.bb.cc"
             send("last", null, JSONObject().put("type", "speech").put("path", shortPath))
             runCurrent()
@@ -159,6 +163,7 @@ class PanelAssistantTransportOwnerTest {
             assertTrue(guards.last()())
             harness.owner.replaceDemand(null)
             assertFalse("route retirement revokes deferred playback immediately", guards.last()())
+            assertFalse("route retirement also revokes active speech", liveGuards.last()())
             runCurrent()
             assertEquals(listOf(audioOwners.first()), audioOwners.distinct())
             assertEquals(listOf(audioOwners.first()), retiredAudioOwners)
@@ -184,7 +189,7 @@ class PanelAssistantTransportOwnerTest {
             connection,
             logs = PanelAssistantLogs(emptyMap(), { JSONObject().put("host", "collector.lan") }),
             notifications = PanelNotificationSink { _, _, _ -> null },
-            notificationAudio = PanelNotificationAudioSink { _, _, _, _ -> 1L },
+            notificationAudio = PanelNotificationAudioSink { _, _, _, _, _ -> 1L },
             filterReporter = PanelAssistantFilterReporter(),
         )
         try {
@@ -220,7 +225,7 @@ class PanelAssistantTransportOwnerTest {
         val harness = harness(
             *sockets.toTypedArray(),
             notifications = PanelNotificationSink { _, _, _ -> null },
-            notificationAudio = PanelNotificationAudioSink { _, _, _, _ -> 1L },
+            notificationAudio = PanelNotificationAudioSink { _, _, _, _, _ -> 1L },
             notificationAudioAllowed = { config.notificationsEnabled },
         )
         fun refreshDemand() = harness.owner.replaceDemand(config.panelAssistantTransportDemand(IDENTITY))
@@ -270,7 +275,7 @@ class PanelAssistantTransportOwnerTest {
         val harness = harness(
             socket,
             notifications = PanelNotificationSink { _, _, _ -> null },
-            notificationAudio = PanelNotificationAudioSink { _, _, _, _ -> 1L },
+            notificationAudio = PanelNotificationAudioSink { _, _, _, _, _ -> 1L },
             notificationAudioAllowed = { config.notificationsEnabled },
         )
         try {
@@ -2159,6 +2164,42 @@ class PanelAssistantTransportOwnerTest {
             connection.inbound.trySend(streamEnd("replacement", "played", listenAfter = false))
             runCurrent()
             assertEquals(AudioPlaybackCoordinator.State.IDLE, lane.snapshot().state)
+        } finally {
+            lane.close(1_000L)
+            harness.owner.close()
+            cache.deleteRecursively()
+        }
+    }
+
+    @Test fun replacingQueuedSpeechAfterItsWireEndStillRetiresItsLocalSpeaker() = runTest {
+        val player = FakePlayer()
+        val stream = PanelAssistantVoiceStream(player)
+        val connection = FakeConnection(Ha.accepting(capabilities = listOf("voice_stream_session"), voiceStream = streamGrant))
+        val harness = harness(connection, voiceStream = stream)
+        val cache = Files.createTempDirectory("voice-notification").toFile()
+        val lane = AudioPlaybackCoordinator(AudioPlayer.factory(cache, stream), StandardTestDispatcher(testScheduler))
+        try {
+            harness.owner.replaceDemand(DEMAND)
+            runCurrent()
+            // The server can finish before the local native queue has rendered the speech.
+            connection.inbound.trySend(sendspin("queued speech", false, "displaced"))
+            connection.inbound.trySend(streamEnd("displaced", "played", listenAfter = true))
+            runCurrent()
+            val end = io.panelassistant.android.media.VoiceStreamEnd("played", listenAfter = true)
+            assertEquals(end, lane.streamEnded("displaced"))
+
+            assertTrue(lane.submitStreamForGeneration("displaced") != null)
+            assertTrue(lane.submitStreamForGeneration("successor") != null)
+            connection.inbound.trySend(sendspin("next speech", false, "successor"))
+            runCurrent()
+
+            assertEquals(listOf("displaced"), player.retired)
+            assertEquals(listOf("displaced", "successor"), player.receivedStreamIds)
+            assertEquals(end, lane.streamEnded("displaced"))
+            assertFalse(connection.sent.map(::JSONObject).any { it.optString("type") == "panel_assistant/voice_stream_stop" })
+            assertEquals(AudioPlaybackCoordinator.State.ACTIVE, lane.snapshot().state)
+            connection.inbound.trySend(streamEnd("successor", "played", listenAfter = false))
+            runCurrent()
         } finally {
             lane.close(1_000L)
             harness.owner.close()

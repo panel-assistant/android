@@ -17,9 +17,9 @@ import java.util.Base64
  * each message the player sends becomes a `panel_assistant/voice_stream_frame` command, taken by the
  * session loop with its next message id ([next]), and each `sendspin` event on the hello subscription goes
  * to the player in session order ([onFrame]). Panel Assistant alone decides what plays: an announcement or
- * reply it streams names its `stream_id`, and [play] holds until its `voice_stream_end`. When the panel
- * itself must stop speech, cancelling [play] silences that stream and sends
- * `panel_assistant/voice_stream_stop`. Frames still reach the player in order.
+ * reply it streams names its `stream_id`, and [play] holds through the wire end and local speaker drain.
+ * Cancelling [play] silences that stream and sends `panel_assistant/voice_stream_stop` if the server
+ * has yet to end it. Frames still reach the player in order.
  */
 internal class PanelAssistantVoiceStream(
     private val player: PanelAssistantVoiceStreamPeer,
@@ -165,7 +165,9 @@ internal class PanelAssistantVoiceStream(
             ends.getOrPut(streamId) { CompletableDeferred() }.also { trim() }
         }
         try {
-            return end.await()
+            val result = end.await()
+            if (result.outcome == OUTCOME_PLAYED) player.awaitDrained(streamId)
+            return result
         } catch (cancelled: CancellationException) {
             synchronized(lock) {
                 if (ends[streamId] === end) retire(streamId)
@@ -181,7 +183,9 @@ internal class PanelAssistantVoiceStream(
 
     private fun ended(streamId: String, end: VoiceStreamEnd) {
         synchronized(lock) {
-            ends.getOrPut(streamId) { CompletableDeferred() }.complete(end)
+            val waiting = ends.getOrPut(streamId) { CompletableDeferred() }
+            if (!waiting.isCompleted && end.outcome != OUTCOME_PLAYED) player.retire(streamId)
+            waiting.complete(end)
             trim()
         }
     }
@@ -190,8 +194,9 @@ internal class PanelAssistantVoiceStream(
         synchronized(lock) {
             if (token == null || streamIdOf(streamId) == null) return
             val end = ends.getOrPut(streamId) { CompletableDeferred() }
-            if (end.isCompleted) return
+            // The server result can arrive before the local native queue and speaker have drained.
             player.retire(streamId)
+            if (end.isCompleted) return
             enqueue(JSONObject().put("type", COMMAND_STOP).put("stream_id", streamId))
             end.complete(RETIRED)
             trim()
@@ -223,7 +228,8 @@ internal class PanelAssistantVoiceStream(
         const val EVENT_STREAM_END = "voice_stream_end"
         const val OUTCOME_FAILED = "failed"
         private val RETIRED = VoiceStreamEnd("preempted", listenAfter = false)
-        private val OUTCOMES = setOf("played", "preempted", OUTCOME_FAILED)
+        private const val OUTCOME_PLAYED = "played"
+        private val OUTCOMES = setOf(OUTCOME_PLAYED, "preempted", OUTCOME_FAILED)
         private const val MAX_RECENT = 16
 
         /** The largest Noise transport message (65 535 bytes), so the largest Sendspin message. */

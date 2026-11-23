@@ -7,6 +7,8 @@ import android.media.AudioTrack
 import android.util.Log
 import io.panelassistant.android.panelassistant.PanelAssistantVoiceStreamGrant
 import io.panelassistant.android.panelassistant.PanelAssistantVoiceStreamPeer
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
@@ -309,6 +311,13 @@ internal class VoiceStreamPlayer(
 
         fun owner(receivedUs: Long): FrameOwner? = owners.lastOrNull { it.sinceUs <= receivedUs }
 
+        fun ended(streamId: String) {
+            owners.lastOrNull { it.streamId == streamId }?.ended = true
+        }
+
+        fun endedOrRetired(streamId: String): Boolean =
+            owners.lastOrNull { it.streamId == streamId }?.let { it.ended || it.retired } == true
+
         fun retire(streamId: String) {
             var known = false
             owners.forEach {
@@ -323,7 +332,9 @@ internal class VoiceStreamPlayer(
         }
     }
 
-    private class FrameOwner(val streamId: String?, val sinceUs: Long, var retired: Boolean)
+    private class FrameOwner(val streamId: String?, val sinceUs: Long, var retired: Boolean) {
+        var ended = false
+    }
 
     @Volatile private var identity: String? = null
     private var identityResolved = false
@@ -374,12 +385,31 @@ internal class VoiceStreamPlayer(
         synchronized(streams) { inbound?.receive(text, frame, native.nowUs(), streamId, attributed) }
     }
 
-    override fun retire(streamId: String) {
+    override fun retire(streamId: String) = retire(streamId, expected = null)
+
+    private fun retire(streamId: String, expected: InboundSession?) {
         val owned = synchronized(streams) {
+            if (expected != null && expected !== inbound) return
             inbound?.retire(streamId)
             streams.filter { it.streamId == streamId }
         }
         owned.forEach { it.silence() }
+    }
+
+    override suspend fun awaitDrained(streamId: String) {
+        val incoming = synchronized(streams) { inbound } ?: return
+        val drained = withTimeoutOrNull(LOCAL_END_LIMIT_MS) {
+            while (!synchronized(streams) {
+                inbound !== incoming ||
+                    (incoming.endedOrRetired(streamId) && streams.none { it.streamId == streamId })
+            }) {
+                delay(DRAIN_POLL_MS)
+            }
+            true
+        }
+        // A terminal event can be lost on native failure. Do not let its delayed writer outlive
+        // the announcement if that happens, and do not retire a stream in a replacement session.
+        if (drained == null) retire(streamId, incoming)
     }
 
     override fun mute() {
@@ -447,8 +477,9 @@ internal class VoiceStreamPlayer(
                             }
                             writer.start()
                         }
-                        SendspinNative.EVENT_STREAM_END -> {
+                        SendspinNative.EVENT_STREAM_END -> synchronized(streams) {
                             current?.finish()
+                            current?.streamId?.let(incoming::ended)
                             current = null
                         }
                         SendspinNative.EVENT_TRUST_USER -> Log.i(TAG, "voice stream paired with Panel Assistant")
@@ -720,6 +751,7 @@ internal class VoiceStreamPlayer(
          */
         const val REQUIRED_LEAD_MS = 1_000
         private const val DRAIN_LIMIT_MS = 1_500L
+        private const val LOCAL_END_LIMIT_MS = DRAIN_LIMIT_MS * 2
         private const val DRAIN_POLL_MS = 10L
         private const val WRITER_JOIN_MS = 2_000L
         private const val TAKE_TIMEOUT_MS = 100

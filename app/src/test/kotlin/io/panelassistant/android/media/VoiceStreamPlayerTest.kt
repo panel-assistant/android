@@ -1,6 +1,12 @@
 package io.panelassistant.android.media
 
+import io.panelassistant.android.panelassistant.PanelAssistantVoiceStream
 import io.panelassistant.android.panelassistant.PanelAssistantVoiceStreamGrant
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -85,6 +91,42 @@ class VoiceStreamPlayerTest {
             speakers.only().heardExactly(chunk(2))
         } finally {
             player.close()
+            assertTrue(library.destroyedLatch.await(10, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test fun theAnnouncementHoldsThroughALateNativeStartAndSpeakerDrain() = runBlocking {
+        val library = Library()
+        val output = Speaker().also { it.drained = false }
+        val player = VoiceStreamPlayer(temp.newFolder(), { "Panel" }, "test", library, { _, _ -> output })
+        val speech = PanelAssistantVoiceStream(player)
+        speech.open("session", PanelAssistantVoiceStreamGrant(serverId, ByteArray(32)))
+        try {
+            library.request(SendspinNative.OPEN, 5)
+            await("native transport open") { library.delivered.isNotEmpty() }
+            player.receive("queued-start".toByteArray(), true, "speech")
+            await("start frame received") { "queued-start" in library.receivedAt.keys }
+
+            val event = JSONObject().put("kind", "voice_stream_end").put("stream_id", "speech").put("outcome", "played")
+            assertTrue(speech.onFrame(JSONObject().put("id", 1).put("type", "event").put("event", event), 1))
+            val announcement = async(start = CoroutineStart.UNDISPATCHED) { speech.play("speech") }
+            assertFalse("a wire completion cannot release a START still queued at native", announcement.isCompleted)
+
+            library.pcm += chunk(1)
+            library.start(library.receivedAt.getValue("queued-start"))
+            await("speech reached the speaker") { library.playedFrames.get() > 0 }
+            library.end()
+            assertTrue(library.endProcessed.await(2, TimeUnit.SECONDS))
+            assertFalse("a native end cannot release the speaker while it drains", announcement.isCompleted)
+            assertEquals("speaker is draining", 1L, output.released.count)
+
+            output.drained = true
+            assertEquals(VoiceStreamEnd("played", false), withTimeout(2_000) { announcement.await() })
+            assertEquals("speaker is released before the owner returns", 0L, output.released.count)
+            output.heardExactly(chunk(1))
+        } finally {
+            output.drained = true
+            speech.close()
             assertTrue(library.destroyedLatch.await(10, TimeUnit.SECONDS))
         }
     }
@@ -321,6 +363,7 @@ class VoiceStreamPlayerTest {
         val writeBlocked = CountDownLatch(1)
 
         @Volatile var paused = false
+        @Volatile var drained = true
         override fun play() {}
         override fun write(data: ByteArray, offset: Int, length: Int): Int {
             writeGate?.takeIf { (offset until offset + length).any { data[it] != 0.toByte() } }?.let { gate ->
@@ -334,7 +377,7 @@ class VoiceStreamPlayerTest {
         override fun flush() {}
         override fun stop() {}
         override fun release() = released.countDown()
-        override fun playedFrames() = Long.MAX_VALUE
+        override fun playedFrames() = if (drained) Long.MAX_VALUE else 0L
         override fun finishNs(written: Long, rate: Int) = System.nanoTime()
 
         fun written(): ByteArray = synchronized(bytes) { bytes.toByteArray() }

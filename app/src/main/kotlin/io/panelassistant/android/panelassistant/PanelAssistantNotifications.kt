@@ -100,9 +100,9 @@ internal fun interface PanelNotificationSink {
     fun bindCallbacks(credential: HaAuthOwner, send: (PanelNotificationCallback) -> Boolean): () -> Unit = {}
 }
 
-/** A null URL plays the bundled chime. The playback owner rechecks admission before taking over. */
+/** A null URL plays the bundled chime. Freshness is required through speaker start. */
 internal fun interface PanelNotificationAudioSink {
-    fun submit(owner: Any, url: String?, critical: Boolean, admit: () -> Boolean): Long?
+    fun submit(owner: Any, url: String?, critical: Boolean, fresh: () -> Boolean, eligible: () -> Boolean): Long?
 }
 
 /** Session-scoped duplicate suppression, deadline admission and bounded result retention. */
@@ -165,12 +165,13 @@ internal class PanelAssistantNotifications(
             } else null
             if (audio != null) latestAudio = audio
         }
-        val admit = { !closed && deadline != null && monotonicMillis() - received < deadline }
-        val audioAdmit = { latestAudio === audio && job.isActive && sessionCurrent() && admit() }
+        val fresh = { deadline != null && monotonicMillis() - received < deadline }
+        val admit = { !closed && fresh() }
+        val audioEligible = { !closed && latestAudio === audio && job.isActive && sessionCurrent() }
         // Enter the shared announcement lane at receipt, before asynchronous renderer work.
-        val audioSubmission = if (notification != null && audio != null && audioAdmit()) {
+        val audioSubmission = if (notification != null && audio != null && audioEligible() && fresh()) {
             try {
-                Result.success(audioSink?.submit(this, audio.url, notification.prominence == "critical", audioAdmit))
+                Result.success(audioSink?.submit(this, audio.url, notification.prominence == "critical", fresh, audioEligible))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {

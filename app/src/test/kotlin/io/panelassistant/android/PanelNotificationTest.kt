@@ -40,7 +40,7 @@ class PanelNotificationTest {
             PanelNotificationSink { _, _, _ -> effects += "visual"; null },
             granted,
             owner,
-            audioSink = PanelNotificationAudioSink { _, _, _, _ -> effects += "audio"; 1L },
+            audioSink = PanelNotificationAudioSink { _, _, _, _, _ -> effects += "audio"; 1L },
         ) { testScheduler.currentTime }
         try {
             processor.onNotification(event { put("audio", JSONObject().put("type", "chime")) })

@@ -78,7 +78,13 @@ internal class AudioPlaybackCoordinator(
         val notification: Notification? = null,
     )
 
-    private data class Notification(val owner: Any, val url: String?, val critical: Boolean, val admit: () -> Boolean)
+    private data class Notification(
+        val owner: Any,
+        val url: String?,
+        val critical: Boolean,
+        val fresh: () -> Boolean,
+        val eligible: () -> Boolean,
+    )
 
     private class Active(
         val generation: Long,
@@ -145,11 +151,17 @@ internal class AudioPlaybackCoordinator(
     @Synchronized
     fun submitStreamForGeneration(streamId: String): Long? = admit("", true, streamId)
 
-    /** A notification shares the announcement lane and is admitted only while its local policy allows audio. */
+    /** A notification must be fresh at start and remain eligible throughout playback. */
     @Synchronized
-    fun submitNotification(owner: Any, url: String?, critical: Boolean, eligible: () -> Boolean): Long? {
-        val notification = Notification(owner, url, critical, eligible)
-        if (closed || routeFor(notification) == null) return null
+    fun submitNotification(
+        owner: Any,
+        url: String?,
+        critical: Boolean,
+        fresh: () -> Boolean = { true },
+        eligible: () -> Boolean,
+    ): Long? {
+        val notification = Notification(owner, url, critical, fresh, eligible)
+        if (closed || routeForStart(notification) == null) return null
         return admit("", false, null, notification)
     }
 
@@ -266,17 +278,19 @@ internal class AudioPlaybackCoordinator(
                 val run = try {
                     when {
                         notification != null -> {
-                            val route = routeFor(notification)
+                            val route = routeForStart(notification)
                             if (route == null) {
                                 complete(request.generation)
                                 continue
                             }
-                            playbackAllowed = when (route) {
-                                NotificationAudioRoute.MEDIA -> { { routeFor(notification) != null } }
-                                NotificationAudioRoute.ALARM -> { { notification.admit() && alarmPlaybackAllowed() } }
+                            playbackAllowed = {
+                                notification.eligible() && when (route) {
+                                    NotificationAudioRoute.MEDIA -> notificationRoute(notification.critical) != null
+                                    NotificationAudioRoute.ALARM -> alarmPlaybackAllowed()
+                                }
                             }
                             factory.createNotification(notification.url, route) {
-                                val currentRoute = routeFor(notification)
+                                val currentRoute = routeForStart(notification)
                                 currentRoute != null &&
                                     (route == NotificationAudioRoute.MEDIA || route == currentRoute)
                             }
@@ -329,8 +343,10 @@ internal class AudioPlaybackCoordinator(
         }
     }
 
-    private fun routeFor(notification: Notification): NotificationAudioRoute? =
-        if (notification.admit()) notificationRoute(notification.critical) else null
+    private fun routeForStart(notification: Notification): NotificationAudioRoute? {
+        if (!notification.eligible()) return null
+        return notificationRoute(notification.critical)?.takeIf { notification.fresh() }
+    }
 
     private suspend fun executeNotification(run: AudioPlaybackRun, playbackAllowed: () -> Boolean) = coroutineScope {
         val playback = launch { run.execute() }
@@ -376,7 +392,7 @@ internal class AudioPlaybackCoordinator(
 
     private fun qualifiedNotification(): Request? {
         val request = pendingNotification ?: return null
-        if (routeFor(checkNotNull(request.notification)) != null) return request
+        if (routeForStart(checkNotNull(request.notification)) != null) return request
         complete(request.generation)
         return null
     }

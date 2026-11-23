@@ -1,8 +1,14 @@
 package io.panelassistant.android.media
 
+import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.assist.AnnouncementLanePlayback
 import io.panelassistant.android.assist.AssistPipelineClient
 import io.panelassistant.android.assist.AssistPlaybackException
+import io.panelassistant.android.panelassistant.PanelAssistantNotifications
+import io.panelassistant.android.panelassistant.PanelAssistantSession
+import io.panelassistant.android.panelassistant.PanelAssistantSessionEvent
+import io.panelassistant.android.panelassistant.PanelNotificationAudioSink
+import io.panelassistant.android.panelassistant.PanelNotificationSink
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -14,6 +20,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -425,5 +432,63 @@ class NotificationAudioPlaybackTest {
         runCurrent()
         assertTrue(playback.speaker.played.isEmpty())
         assertTrue(lane.close(1_000))
+    }
+
+    @Test fun speechMustStartBeforeArrivalExpiresAndCanFinishAfterward() = runTest {
+        val playback = Playback(this)
+        val lane = playback.lane
+        val speaker = playback.speaker
+        val baseUrl = "http://ha.local:8123"
+        val session = PanelAssistantSession(5, "session", listOf("notifications_v2"), "preview", notificationAudio = true)
+        val deadline = 100L
+        var now = 0L
+        val receiver = PanelAssistantNotifications(
+            backgroundScope, PanelNotificationSink { _, _, _ -> error("speech is audio only") },
+            session, HaAuthOwner(baseUrl, "refresh", "client", ""),
+            audioBaseUrl = baseUrl,
+            audioSink = PanelNotificationAudioSink(lane::submitNotification),
+            retireAudio = lane::cancelNotifications,
+            monotonicMillis = { now },
+        )
+        fun submit(id: String) {
+            receiver.onNotification(
+                PanelAssistantSessionEvent.Notification(
+                    id, session.token, deadline, JSONObject().put("id", id),
+                    audio = JSONObject().put("type", "speech").put("path", "/api/tts_proxy/$id.mp3?authSig=a.b.c"),
+                ),
+            )
+        }
+
+        try {
+            submit("queued")
+            now += deadline
+            runCurrent()
+            assertTrue("expired in the lane queue", speaker.played.isEmpty())
+
+            speaker.prepared = CompletableDeferred()
+            submit("preparing")
+            runCurrent()
+            now += deadline
+            speaker.prepared.complete(Unit)
+            runCurrent()
+            assertTrue("expired before the prepared speaker could start", speaker.played.isEmpty())
+
+            val finish = CompletableDeferred<Unit>()
+            speaker.finish = finish
+            submit("long")
+            runCurrent()
+            val url = "$baseUrl/api/tts_proxy/long.mp3?authSig=a.b.c"
+            assertEquals(listOf(url to NotificationAudioRoute.MEDIA), speaker.played)
+
+            now += deadline
+            advanceTimeBy(251L)
+            assertTrue("speech that started on time should still be playing", speaker.stopped.isEmpty())
+            finish.complete(Unit)
+            runCurrent()
+            assertEquals(listOf(url), speaker.stopped)
+        } finally {
+            receiver.close()
+            assertTrue(lane.close(1_000))
+        }
     }
 }

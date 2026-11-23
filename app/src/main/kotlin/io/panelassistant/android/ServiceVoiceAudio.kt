@@ -238,9 +238,9 @@ internal class ServiceVoiceAudio(
         microphoneMute.start(scope)
     }
 
-    fun submitNotificationAudio(owner: Any, url: String?, critical: Boolean, admit: () -> Boolean): Long? {
+    fun submitNotificationAudio(owner: Any, url: String?, critical: Boolean, fresh: () -> Boolean, eligible: () -> Boolean): Long? {
         if (!::audio.isInitialized || standingDown() || teardownBoundary.isStopping) return null
-        return audio.submitNotification(owner, url, critical, admit)
+        return audio.submitNotification(owner, url, critical, fresh, eligible)
     }
 
     fun cancelNotificationAudio(owner: Any) {
