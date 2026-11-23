@@ -1,5 +1,6 @@
 package io.panelassistant.android
 
+import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.HaTransportEvidence
 import io.panelassistant.android.util.HaTransportFault
@@ -92,12 +93,20 @@ internal object HaConnectionRoutes {
         }
     }.getOrNull()
 
+    // An instance ID alone cannot authenticate a plaintext endpoint. A panel using a delivered
+    // certificate keeps TLS even when the integration advertises Core's original HTTP origin.
+    private fun allowsRoute(config: Config, owner: HaAuthOwner, url: String): Boolean =
+        !url.startsWith("http://") || !owner.url.startsWith("https://", ignoreCase = true) ||
+            config.stringPref(HaServerTrust.SETTING_KEY).isBlank()
+
     fun current(config: Config): HaConnectionRoute = config.synchronizedTransaction {
         val owner = config.haAuthSnapshot().stableOwner()
         val record = record(config, owner)
         val advertisement = HaConnectionAdvertisement.parse(record?.optJSONObject("connection"))
         val selected = record?.optString("selected")
-        val url = selected?.takeIf { it == owner.url || it in advertisement?.urls.orEmpty() } ?: owner.url
+        val url = selected?.takeIf {
+            it == owner.url || (it in advertisement?.urls.orEmpty() && allowsRoute(config, owner, it))
+        } ?: owner.url
         HaConnectionRoute(owner, url, config.haRouteEpoch())
     }
 
@@ -155,7 +164,8 @@ internal object HaConnectionRoutes {
             if (failureOwner != route.owner) { failureOwner = route.owner; failures.clear() }
             failures.entries.removeAll { it.value <= now }
             // A failed route yields to its peers but is never the reason nothing is tried.
-            (listOf(route.url, route.owner.url) + known.urls).distinct().sortedBy { it in failures }
+            (listOf(route.url, route.owner.url) + known.urls).distinct()
+                .filter { allowsRoute(config, route.owner, it) }.sortedBy { it in failures }
         }
         // Network work never holds either the configuration lock or the route bookkeeping lock.
         for (url in candidates) {

@@ -228,6 +228,8 @@ internal class PanelAssistantTransportOwner(
     private var demand: PanelAssistantTransportDemand? = null
     private var job: Job? = null
     private var stopped = false
+    // Route retries may keep the lease, but a different sign-in must earn its own accepted grant.
+    @Volatile private var certificateLeaseOwner: HaAuthOwner? = null
 
     @Volatile
     var status: PanelAssistantTransportStatus = PanelAssistantTransportStatus()
@@ -245,6 +247,7 @@ internal class PanelAssistantTransportOwner(
             // its restart notice: the successor's hello reports the current phase. Only another Home
             // Assistant, or none, retires it.
             val previous = demand
+            if (previous?.credential != next?.credential) certificateLeaseOwner = null
             val sameHomeAssistant = previous != null && next != null &&
                 !haOriginChanges(previous.credential.url, next.credential.url)
             logs?.authority(next?.credential)
@@ -326,7 +329,7 @@ internal class PanelAssistantTransportOwner(
     private sealed interface Retry {
         val refusal: String?
 
-        data class Fast(override val refusal: String? = null) : Retry
+        data class Fast(override val refusal: String? = null, val certificateBlocked: Boolean = false) : Retry
         data class Slow(override val refusal: String) : Retry
     }
 
@@ -349,7 +352,12 @@ internal class PanelAssistantTransportOwner(
                     // The credential is held but Home Assistant was not reachable: no route proved
                     // itself, or the token refresh failed in transport. Both carry typed evidence.
                     token == null && session.transientEvidence.fault != HaTransportFault.NONE ->
-                        Retry.Fast(REFUSAL_ROUTE_UNAVAILABLE)
+                        Retry.Fast(
+                            REFUSAL_ROUTE_UNAVAILABLE,
+                            certificateBlocked = !session.notAttempted &&
+                                session.transientEvidence.fault == HaTransportFault.TLS_TRUST &&
+                                !haOriginChanges(demand.credential.url, session.baseUrl),
+                        )
                     // No credential is configured, or none could be judged yet.
                     token == null -> Retry.Fast(REFUSAL_CREDENTIAL_UNAVAILABLE)
                     // The credential moved while it was being resolved. The service replaces the
@@ -424,8 +432,9 @@ internal class PanelAssistantTransportOwner(
                                 val speaking = voice?.takeIf {
                                     PanelAssistantTransportProtocol.CAPABILITY_VOICE in outcome.session.capabilities
                                 }
-                                management?.localAdb?.session(outcome.session.token,
-                                    PanelAssistantTransportProtocol.CAPABILITY_LOCAL_ADB in outcome.session.capabilities)
+                                val adbGranted = PanelAssistantTransportProtocol.CAPABILITY_LOCAL_ADB in outcome.session.capabilities
+                                lifecycleCurrent(run) { certificateLeaseOwner = demand.credential.takeIf { adbGranted } }
+                                management?.localAdb?.session(outcome.session.token, adbGranted)
                                 val streamGrant = outcome.session.voiceStream
                                 val streaming = voiceStream?.takeIf { streamGrant != null }
                                 val reason = try {
@@ -498,7 +507,13 @@ internal class PanelAssistantTransportOwner(
                 // The reconnect still proves each address first, so a route that is really gone still yields.
                 if (!hadSession) attemptedRoute?.let(onTransportFailure)
                 // Network, TLS, frame bound, closed socket, malformed reply or liveness: never parks.
-                Retry.Fast(REFUSAL_TRANSPORT).also {
+                Retry.Fast(
+                    REFUSAL_TRANSPORT,
+                    certificateBlocked = connection == null && attemptedRoute?.let {
+                        it.owner == demand.credential && !haOriginChanges(demand.credential.url, it.url)
+                    } == true &&
+                        HaTransportFault.classify(failure) == HaTransportFault.TLS_TRUST,
+                ).also {
                     log("native transport attempt failed: ${failure.javaClass.simpleName}: ${failure.message.orEmpty()}")
                 }
             } finally {
@@ -535,7 +550,16 @@ internal class PanelAssistantTransportOwner(
             // A nudge that arrived while connected, or before Home Assistant answered with a reason to
             // wait slowly, describes a network that is already in use.
             if (hadSession || retry is Retry.Slow) nudges.tryReceive()
-            withTimeoutOrNull(delayMs) { nudges.receive() }
+            val localAdb = management?.localAdb.takeIf {
+                retry is Retry.Fast && retry.certificateBlocked && certificateLeaseOwner == demand.credential
+            }
+            val recoveryWait = localAdb?.certificateRecoveryWaitMs()
+            if (recoveryWait == 0L) localAdb.recoverCertificate {
+                generation.get() == run && certificateLeaseOwner == demand.credential
+            }
+            // Probe again at the deadline. Only a fresh certificate refusal may reopen ADB.
+            val retryWait = recoveryWait?.takeIf { it > 0 }?.let { minOf(delayMs, it) } ?: delayMs
+            withTimeoutOrNull(retryWait) { nudges.receive() }
         }
     }
 

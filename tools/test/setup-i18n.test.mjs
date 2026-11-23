@@ -301,6 +301,24 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
   });
 }
 
+for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]) {
+  const run = existsSync(browserType === chromium ? chrome : browserType.executablePath()) ? test : test.skip;
+  run(`Setup explains where to sign in with a delivered certificate in ${engine}`, async (t) => {
+    const initial = journey('ha_credentials');
+    const rig = await openRig(t, { initialJourney: initial, withHelper: false, locale: 'en' }, '/', browserType);
+    const recommendation = rig.page.getByText('recommended', { exact: true });
+    const advice = rig.page.getByText('If this browser can’t verify Home Assistant’s certificate, sign in on the panel.');
+    assert.equal(await recommendation.isVisible(), true);
+    assert.equal(await advice.count(), 0);
+
+    await reloadJourney(rig, { ...initial, ha_certificate_delivered: true }, '/');
+    assert.equal(await recommendation.count(), 0);
+    assert.equal(await advice.isVisible(), true);
+    assert.equal(await rig.page.getByRole('button', { name: 'Sign in from this browser' }).isVisible(), true);
+    assert.equal(rig.state.requests.filter((request) => request.method === 'POST').length, 0);
+  });
+}
+
 async function reloadJourney(rig, nextJourney, path = '/?lang=zh-Hans') {
   rig.state.current = nextJourney;
   await rig.page.goto(rig.url + path, { waitUntil: 'domcontentloaded', timeout: 5_000 });

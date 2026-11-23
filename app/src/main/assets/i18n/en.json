@@ -37206,6 +37206,23 @@
       "softMaxChars": 40,
       "hardMaxChars": 64
     },
+    "setup.sign_in.certificate": {
+      "text": "If this browser can’t verify Home Assistant’s certificate, sign in on the panel.",
+      "sourceHash": "a6753d12d081702b787ada17475e5836baf46ffdbd644d9e9828e8836fa2b1d5",
+      "surface": "setup",
+      "context": "Setup sign-in guidance when Panel Assistant delivered a Home Assistant TLS certificate to this panel. A separate browser might not trust it.",
+      "risk": "setup",
+      "siblings": [
+        "setup.sign_in.browser.explanation",
+        "setup.sign_in.panel.explanation"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "Home Assistant"
+      ],
+      "softMaxChars": 100,
+      "hardMaxChars": 140
+    },
     "setup.sign_in.lead": {
       "text": "The built-in dashboard needs permission to read your Home Assistant.",
       "sourceHash": "088032bf3fc995e05ac29732a9b253cb50aa22702caa3b62d039b28e3d9bdda4",

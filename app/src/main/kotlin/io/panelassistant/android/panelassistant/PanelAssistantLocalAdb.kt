@@ -9,5 +9,9 @@ internal interface PanelAssistantLocalAdb {
     fun session(token: String, granted: Boolean)
     /** The accepted session [token] ended, however it ended; nothing is known about when the next one comes. */
     fun sessionEnded(token: String) {}
+    /** Wait until a fresh certificate refusal may release this session's managed ADB lease. */
+    fun certificateRecoveryWaitMs(): Long? = null
+    /** The current connection attempt failed certificate validation. Recheck admission at the wire. */
+    suspend fun recoverCertificate(admit: () -> Boolean) {}
     suspend fun request(op: String, args: JSONObject, admit: () -> Boolean, onPending: () -> Unit = {}): PanelAssistantManageReply
 }

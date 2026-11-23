@@ -21,6 +21,7 @@ import io.panelassistant.android.haToken
 import io.panelassistant.android.haUrl
 import io.panelassistant.android.haUrlHandover
 import io.panelassistant.android.haUrlHandoverReason
+import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.setupEntityFilterAnswered
 import io.panelassistant.android.setupEverCompleted
 import io.panelassistant.android.setupHomeDashboardChosen
@@ -364,7 +365,10 @@ internal class SetupState(
                 "\"play\":${status.playManaged}," +
                 "\"steps\":${jsonStr(webViewUpdateSteps(profile.id))}}"
         } else ""
+        val deliveredCertificate = config.haUrl.startsWith("https://", ignoreCase = true) &&
+            config.stringPref(HaServerTrust.SETTING_KEY).isNotBlank()
         return "{\"complete\":${journey.complete}," +
+            "\"ha_certificate_delivered\":$deliveredCertificate," +
             "\"needs_user\":${journey.needsUser}," +
             "\"handover\":$handover," +
             "\"repair\":${config.setupEverCompleted && !journey.complete}," +

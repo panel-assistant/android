@@ -1,10 +1,13 @@
 package io.panelassistant.android.panelassistant
 
 import io.panelassistant.android.HaAuthOwner
+import io.panelassistant.android.HaConnectionRoute
+import io.panelassistant.android.control.ManagedNetworkAdb
 import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.panelassistant.android.sensors.HaAuthenticationException
 import io.panelassistant.android.util.HaTransportEvidence
+import io.panelassistant.android.util.HaTransportFault
 import io.panelassistant.android.sensors.HaLifecycle
 import io.panelassistant.android.sensors.HaLifecycleCoordinator
 import io.panelassistant.android.sensors.HaLifecycleRuntime
@@ -35,6 +38,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.security.cert.CertificateException
+import javax.net.ssl.SSLHandshakeException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -1231,6 +1236,125 @@ class PanelAssistantTransportOwnerTest {
             io.panelassistant.android.control.ManagedNetworkAdb.managed = false
             io.panelassistant.android.control.ManagedNetworkAdb.recoveryHold = false
         }
+    }
+
+    @Test fun aCertificateRefusalReopensTheLeaseAtFiveMinutesAndAnAcceptedSessionClosesIt() = runTest {
+        for (routeProofFails in listOf(true, false)) {
+            val lease = RecoveryLeaseEndpoint()
+            val (management, connection) = certificateRecoveryRig(lease)
+            var blocked = false
+            val harness = harness(connection, management = management, repeating = {
+                if (blocked) throw SSLHandshakeException("trust refused").apply {
+                    initCause(CertificateException("certificate rejected"))
+                }
+                FakeConnection(Ha.accepting(capabilities = listOf("management", "local_adb")))
+            })
+            harness.session = {
+                if (blocked && routeProofFails) {
+                    HaApiSession(OWNER.url, null, transientEvidence = HaTransportEvidence(HaTransportFault.TLS_TRUST))
+                } else {
+                    HaApiSession(OWNER.url, "token", owner = OWNER, route = HaConnectionRoute(OWNER, OWNER.url, 0))
+                }
+            }
+            try {
+                harness.owner.replaceDemand(DEMAND)
+                runCurrent()
+                assertTrue(lease.state().managed)
+                blocked = true
+                connection.inbound.close()
+                runCurrent()
+
+                advanceTimeBy(ManagedNetworkAdb.OWNER_SWITCH_AFTER_MS - 1)
+                runCurrent()
+                assertTrue("lease is still closed before the deadline", lease.state().managed)
+                advanceTimeBy(1)
+                runCurrent()
+                assertTrue("certificate refusal opens the native recovery hold", lease.state().recoveryHold)
+                assertFalse("automatic recovery does not release the hold to the owner", ManagedNetworkAdb.releasedToOwner)
+
+                blocked = false
+                harness.owner.nudge()
+                runCurrent()
+                assertEquals(PanelAssistantTransportPhase.CONNECTED, harness.owner.status.phase)
+                assertEquals(LocalAdbState(true, false), lease.state())
+            } finally {
+                harness.owner.close()
+                runCurrent()
+                clearRecoveryLeaseStatus()
+            }
+        }
+    }
+
+    @Test fun onlyACurrentCertificateRefusalOutsideHardenedMayReopenTheLease() = runTest {
+        for (control in listOf("ordinary failure", "Hardened at submit", "retired at submit", "new owner", "new server")) {
+            val lease = RecoveryLeaseEndpoint()
+            var hardened = false
+            val (management, connection) = certificateRecoveryRig(lease) { hardened }
+            val harness = harness(connection, management = management)
+            try {
+                harness.owner.replaceDemand(DEMAND)
+                runCurrent()
+                assertTrue(lease.state().managed)
+                val replacement = when (control) {
+                    "new owner" -> OWNER.copy(refreshToken = "different")
+                    "new server" -> OWNER.copy(url = "https://other-ha.example")
+                    else -> null
+                }
+                harness.session = {
+                    val fault = if (control == "ordinary failure") HaTransportFault.DNS else HaTransportFault.TLS_TRUST
+                    HaApiSession(replacement?.url ?: OWNER.url, null, transientEvidence = HaTransportEvidence(fault))
+                }
+                connection.inbound.close()
+                runCurrent()
+                advanceTimeBy(ManagedNetworkAdb.OWNER_SWITCH_AFTER_MS - 1)
+                if (control == "Hardened at submit") lease.beforeRecoverySubmit = { hardened = true }
+                if (control == "retired at submit") lease.beforeRecoverySubmit = { harness.owner.replaceDemand(null) }
+                if (replacement != null) harness.owner.replaceDemand(DEMAND.copy(credential = replacement))
+
+                advanceTimeBy(60_001)
+                runCurrent()
+                assertEquals(control, LocalAdbState(true, false), lease.state())
+            } finally {
+                harness.owner.close()
+                runCurrent()
+                clearRecoveryLeaseStatus()
+            }
+        }
+    }
+
+    private fun TestScope.certificateRecoveryRig(lease: RecoveryLeaseEndpoint, hardened: () -> Boolean = { false }):
+        Pair<PanelAssistantManagement, FakeConnection> {
+        val runtime = LocalAdbRuntime(
+            backgroundScope, lease, hardened, { JSONObject() }, { false },
+            StandardTestDispatcher(testScheduler), { it() }, monotonicMs = { testScheduler.currentTime },
+        )
+        val management = object : PanelAssistantManagement by FakeManagement() {
+            override val localAdb: PanelAssistantLocalAdb = runtime
+        }
+        return management to FakeConnection(Ha.accepting(capabilities = listOf("management", "local_adb")))
+    }
+
+    private class RecoveryLeaseEndpoint : LocalAdbEndpoint {
+        private var status = LocalAdbState(false, false)
+        var beforeRecoverySubmit: () -> Unit = {}
+        override fun state() = status
+        override fun arm(nonce: String): Boolean {
+            status = LocalAdbState(true, false)
+            return true
+        }
+        override fun beat(nonce: String) = status.managed
+        override fun recover(nonce: String, submit: (() -> Unit) -> Boolean): Boolean {
+            beforeRecoverySubmit()
+            return submit { status = LocalAdbState(false, true) }
+        }
+        override fun shell(command: ByteArray, timeoutMs: Int, submit: (() -> Unit) -> Boolean): JSONObject? =
+            error("certificate recovery does not execute a shell command")
+    }
+
+    private fun clearRecoveryLeaseStatus() {
+        ManagedNetworkAdb.managed = false
+        ManagedNetworkAdb.recoveryHold = false
+        ManagedNetworkAdb.releasedToOwner = false
     }
 
     @Test fun aRelayedCommandRunsAsItsUserThroughTheSidebarDoorAndNeverThroughPanelAssistantsOwnCommands() = runTest {

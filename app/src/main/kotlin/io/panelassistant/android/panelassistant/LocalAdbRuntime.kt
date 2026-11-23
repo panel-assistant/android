@@ -177,10 +177,9 @@ internal class LocalAdbRuntime(
     }
 
     /**
-     * The lease is renewed for as long as this process runs, session or no session, so a panel never
-     * becomes easier to reach because something cut its path to Home Assistant. The owner standing at the
-     * panel's own settings page is another matter: once no session has been held for
-     * [ManagedNetworkAdb.OWNER_SWITCH_AFTER_MS] the Network ADB switch may give the lease back. Hardened mode keeps it.
+     * The lease survives connection loss. Once no session has been held for
+     * [ManagedNetworkAdb.OWNER_SWITCH_AFTER_MS], the local owner can release it or a fresh certificate
+     * refusal can release it for certificate delivery. Hardened mode keeps the lease.
      */
     override fun waitMs(): Long? {
         val ended = sessionEndedAt ?: return null
@@ -188,22 +187,45 @@ internal class LocalAdbRuntime(
         return (ManagedNetworkAdb.OWNER_SWITCH_AFTER_MS - (monotonicMs() - ended)).coerceAtLeast(0)
     }
 
+    override fun certificateRecoveryWaitMs(): Long? = waitMs().takeIf { granted && ManagedNetworkAdb.managed }
+
+    override suspend fun recoverCertificate(admit: () -> Boolean) {
+        withContext(dispatcher) {
+            releaseLease(toOwner = false) { certificateRecoveryWaitMs() == 0L && admit() }
+        }
+    }
+
+    override fun release(): Boolean = kotlinx.coroutines.runBlocking { releaseLease(toOwner = true) { true } }
+
     /**
-     * Asks the helper to reopen ADB and, once it has, ends this lease's renewals; the next accepted session
-     * arms a new lease. Runs on the caller's thread and takes the effects queue before the transition gate,
+     * Asks the helper to reopen ADB and, once it has, ends this lease's renewals; the next compatible session
+     * arms a new lease. Takes the effects queue before the transition gate,
      * as every lease effect does, so a caller must not already hold the gate. The answer is the helper's own
      * state after the attempt, never the reply alone: a lost reply to a reopening that happened is a
      * release, and a helper that still holds the lease goes on being renewed as if nothing was asked.
      * Only the lease that was asked about is ended. A session accepted while the helper was answering has
      * its own generation, which is left alone: its arm is next in the effects queue and closes ADB again,
-     * so that press is not a release.
+     * so the newer session needs no further recovery. Only a local owner press gives that owner the hold.
      */
-    override fun release(): Boolean = kotlinx.coroutines.runBlocking { effects.withLock {
+    private suspend fun releaseLease(toOwner: Boolean, admit: () -> Boolean): Boolean = effects.withLock {
+        if (!admit() || waitMs() != 0L) return@withLock false
+        if (!toOwner) {
+            val state = runCatching { endpoint.state() }.getOrNull() ?: return@withLock false
+            if (!state.managed || state.recoveryHold || state.securityUnverified || state.buildId != BuildConfig.HELPER_BUILD_ID) {
+                return@withLock false
+            }
+        }
         var asked: Long? = null
         val answer = runCatching {
             endpoint.recover(nonce) { write ->
                 RemoteDebugSecurityTransitionGate.withLock {
-                    if (waitMs() != 0L) false else transition { asked = generation.get(); write(); true }
+                    if (waitMs() != 0L || !admit()) false else transition {
+                        if (!admit()) false else {
+                            asked = generation.get()
+                            write()
+                            true
+                        }
+                    }
                 }
             }
         }.getOrNull()
@@ -214,12 +236,15 @@ internal class LocalAdbRuntime(
         // changes the generation under the same gate, so it and this retirement cannot interleave.
         val released = reopened && RemoteDebugSecurityTransitionGate.withLock {
             (generation.get() == leased).also { mine ->
-                if (mine) { generation.incrementAndGet(); ManagedNetworkAdb.releasedToOwner = true }
+                if (mine) {
+                    generation.incrementAndGet()
+                    ManagedNetworkAdb.releasedToOwner = toOwner
+                }
             }
         }
         runCatching { publish() }
         released
-    } }
+    }
 
     /** Main recovery becomes available only after the canonical helper passes capability admission. */
     private fun currentDaemon(): LocalAdbState? {

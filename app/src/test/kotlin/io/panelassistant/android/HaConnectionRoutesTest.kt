@@ -72,6 +72,24 @@ class HaConnectionRoutesTest {
         assertEquals(owner, HaConnectionRoutes.current(restarted).owner)
     }
 
+    @Test fun deliveredCertificatePreventsUsingAPreviouslySelectedPlaintextRoute() {
+        val alternate = server()
+        val configured = "https://unavailable.invalid:8124"
+        val (config, values) = config(configured)
+        assertTrue(learn(config, alternate.url))
+        assertEquals("fresh", DashboardHaApiSessionProvider(config).resolve(false).accessToken)
+        assertEquals(alternate.url, HaConnectionRoutes.current(config).url)
+
+        values[io.panelassistant.android.security.HaServerTrust.SETTING_KEY] =
+            requireNotNull(javaClass.getResource("/ha-server-trust/ca.pem")).readText()
+        val restarted = Config(preferences(values, true))
+        val previousRequests = alternate.requests.toList()
+        val result = DashboardHaApiSessionProvider(restarted).resolve(false)
+        assertNull(result.accessToken)
+        assertEquals(configured, HaConnectionRoutes.current(restarted).url)
+        assertEquals(previousRequests, alternate.requests.toList())
+    }
+
     @Test fun identityOnlyAlternativeDoesNotPreventTryingNextReachableServer() {
         val broken = server().also { it.tokenStatus = 503 }
         val working = server()
