@@ -6,6 +6,9 @@ import android.content.Context
 import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardEntityBackupState
 import io.panelassistant.android.HaAuthOwner
+import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.forgetHaRoutes
+import io.panelassistant.android.managedHaRefreshFingerprint
 import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.NativeLocale
 import io.panelassistant.android.dashboardEntityLearningEnabled
@@ -118,6 +121,7 @@ internal class AcceptedConfigTransaction(
         onDurableRevision: (String, ApplyAcceptedResult.Applied) -> Unit = { _, _ -> },
         afterCommitBeforeRenderer: (RendererConfigEffects, String) -> Unit = { _, _ -> },
         afterApply: () -> Unit = {},
+        restoredManagedRefreshHash: String? = null,
         /** Checked once every lock is held, immediately before the commit: false makes the whole call [ApplyAcceptedResult.Stale]. */
         admit: () -> Boolean = { true },
     ): ApplyAcceptedResult = withContext(Dispatchers.IO) {
@@ -193,6 +197,15 @@ internal class AcceptedConfigTransaction(
                     }
                 }
                 config.stageImportDependencies(editor, accepted)
+                val transportPolicyChanged = restoredManagedRefreshHash != null &&
+                    restoredManagedRefreshHash != config.managedHaRefreshFingerprint()
+                if (transportPolicyChanged) {
+                    config.forgetHaRoutes(editor)
+                    editor.putString(
+                        HaConnectionRoutes.MANAGED_REFRESH_KEY,
+                        restoredManagedRefreshHash.takeIf(String::isNotEmpty),
+                    )
+                }
                 entityState?.let { config.stageDashboardEntityBackupState(editor, it) }
                 if (!config.commit(
                         editor,
@@ -210,6 +223,7 @@ internal class AcceptedConfigTransaction(
                     previous = previous,
                     live = live,
                     effects = RendererConfigEffects.between(previous.values, accepted),
+                    transportPolicyChanged = transportPolicyChanged,
                 )
             }
             earlyResult?.let { return@transaction it }
@@ -267,7 +281,9 @@ internal class AcceptedConfigTransaction(
                 applyRendererEffects(phase.effects)
             }.onFailure { rendererFailure = it }
             snapInvalidate()
-            onReconfigure(accepted.keys)
+            onReconfigure(
+                if (phase.transportPolicyChanged) accepted.keys + HaConnectionRoutes.EPOCH_KEY else accepted.keys,
+            )
             rendererFailure?.let { throw it }
             afterApply()
             receipt()
@@ -282,6 +298,7 @@ internal class AcceptedConfigTransaction(
         val previous: ConfigBundle,
         val live: List<Pair<String, String>>,
         val effects: RendererConfigEffects,
+        val transportPolicyChanged: Boolean,
     )
 
     /** Apply renderer changes only after their preferences commit. A dashboard switch dominates all
@@ -372,10 +389,11 @@ internal class AcceptedConfigTransaction(
             commitConfig = RestoreConfigCommit { accepted, entityState, expectedRevision,
                 existingOperationTicket, onDurableRevision, afterCommitBeforeRenderer, afterApply ->
                 val result = transaction().applyAccepted(
-                    accepted,
+                    accepted - HaConnectionRoutes.MANAGED_REFRESH_KEY,
                     expectedRevision = expectedRevision,
                     entityState = entityState,
                     existingOperationTicket = existingOperationTicket,
+                    restoredManagedRefreshHash = accepted[HaConnectionRoutes.MANAGED_REFRESH_KEY],
                     onDurableRevision = onDurableRevision,
                     afterCommitBeforeRenderer = afterCommitBeforeRenderer,
                     afterApply = afterApply,
@@ -389,10 +407,11 @@ internal class AcceptedConfigTransaction(
             },
             rollbackConfig = { before, entityState, expectedRevision, ticket ->
                 transaction().applyAccepted(
-                    before,
+                    before - HaConnectionRoutes.MANAGED_REFRESH_KEY,
                     expectedRevision = expectedRevision,
                     entityState = entityState,
                     existingOperationTicket = ticket,
+                    restoredManagedRefreshHash = before[HaConnectionRoutes.MANAGED_REFRESH_KEY],
                 ) is ApplyAcceptedResult.Applied
             },
             restoreCompanion = restoreCompanion,

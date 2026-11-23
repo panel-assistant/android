@@ -1,14 +1,25 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.haUrl
+import android.content.ContentResolver
+import io.panelassistant.android.Config
+import io.panelassistant.android.HaConnectionAdvertisement
+import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.backup.PanelBackup
+import io.panelassistant.android.commitPanelLocalAccount
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.device.profile.*
+import io.panelassistant.android.haAuthSnapshot
+import io.panelassistant.android.haUrl
+import io.panelassistant.android.persistence.SqliteStatePreferences
 import io.panelassistant.android.platform.ActivityRef
 import io.panelassistant.android.platform.SystemEnv
+import io.panelassistant.android.setHaClientId
+import io.panelassistant.android.setHaConnection
+import io.panelassistant.android.setHaRefreshToken
+import io.panelassistant.android.setHaTokenExpiry
 import io.panelassistant.android.util.BorrowedRendererSettings
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.RendererPreparationCoordinator
@@ -23,6 +34,8 @@ import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import java.io.File
 import java.util.Base64
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -39,6 +52,18 @@ class LegacyBackupRoundTripTest {
     @Test fun legacySettingsAndProfileSurviveRestoreExportAndFreshRestore() = roundTrip(false)
     @Test fun legacyCompanionBytesSurviveRestoreExportAndFreshRestore() = roundTrip(true)
 
+    @Test fun fullBackupRestoresManagedSignInWithHttpsRequirement() =
+        signInRoundTrip(managedSource = true, keepLiveSignIn = false)
+
+    @Test fun fullBackupRestoresUnmanagedSignInWithHttpCompatibility() =
+        signInRoundTrip(managedSource = false, keepLiveSignIn = false)
+
+    @Test fun expiredBackupPreservesLiveManagedSignInWithHttpsRequirement() =
+        signInRoundTrip(managedSource = false, keepLiveSignIn = true)
+
+    @Test fun failedFullBackupRestoresPriorManagedSignInWithHttpsRequirement() =
+        signInRoundTrip(managedSource = true, keepLiveSignIn = false, rollback = true)
+
     private val companionPackage = "io.homeassistant.companion.android.minimal"
     private val companionPath = "databases/HomeAssistantDB"
     private val companionBytes = "representative companion bytes".toByteArray()
@@ -49,6 +74,80 @@ class LegacyBackupRoundTripTest {
         revisions = listOf(ProfileBackupRevision(importedRef, importedYaml)),
         selection = ProfileSelection.Pinned(importedRef), active = importedRef, lastKnownGood = null,
     )
+
+    private fun signInRoundTrip(managedSource: Boolean, keepLiveSignIn: Boolean, rollback: Boolean = false) {
+        val origin = "https://ha.test"
+        val http = "http://ha.test"
+        PaneldServerHttpFixture().use { fixture ->
+            val writer = Executors.newSingleThreadExecutor()
+            try {
+                val source = fixture.config
+                source.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Backup source")
+                seedSignIn(source, origin, "source", if (keepLiveSignIn) 1L else 4_102_444_800L, managedSource)
+                val builder = fixture.backupBuilder(
+                    wakeWords = null,
+                    exportState = { emptyList() },
+                    effectiveValue = { spec, live -> effectiveSettingValue(source, spec, live) },
+                )
+                val database = File(fixture.directory, "restored.sqlite")
+                fun openTarget() = Config(SqliteStatePreferences(JdbcStatePersistence(database), writer))
+                val target = openTarget()
+                Config::class.java.getDeclaredField("contentResolver").apply {
+                    isAccessible = true
+                    set(target, object : ContentResolver(null) {})
+                }
+                target.setPanelId("restore-target")
+                assertTrue(target.haAuthSnapshot().refreshToken.isEmpty())
+                if (keepLiveSignIn || rollback) seedSignIn(target, origin, "live", 4_102_444_800L, managed = true)
+                val archived = source.haAuthSnapshot()
+                val expected = if (keepLiveSignIn || rollback) target.haAuthSnapshot() else archived
+                var forwardSignInCommitted = false
+                val preferences = TransientProfilePreferences()
+                builder.build(CompanionBackupRequest.EXCLUDED, "").use { archive ->
+                    restore(
+                        fixture, registry(fixture, preferences), preferences, archive.file.readBytes(), mutableMapOf(),
+                        config = target,
+                        failAfterCommit = if (rollback) ({ forwardSignInCommitted = openTarget().haAuthSnapshot() == archived }) else null,
+                    )
+                }
+                if (rollback) assertTrue("Backup sign-in must be durable before injecting failure", forwardSignInCommitted)
+                val reopened = openTarget()
+                assertEquals(expected, reopened.haAuthSnapshot())
+                assertEquals(origin, HaConnectionRoutes.current(reopened).url)
+                assertTrue(reopened.setHaConnection(http, null))
+                assertEquals(expected.copy(url = http), reopened.haAuthSnapshot())
+                if (managedSource || keepLiveSignIn) {
+                    assertNull("Managed sign-in must have no HTTP route", HaConnectionRoutes.resolve(reopened))
+                } else {
+                    assertEquals(http, HaConnectionRoutes.resolve(reopened)?.url)
+                }
+            } finally {
+                writer.shutdown()
+                if (!writer.awaitTermination(5, TimeUnit.SECONDS)) {
+                    writer.shutdownNow()
+                    error("SQLite fixture writer did not stop")
+                }
+            }
+        }
+    }
+
+    private fun seedSignIn(config: Config, origin: String, label: String, expiry: Long, managed: Boolean) {
+        assertTrue(config.setHaConnection(origin, "$label-access"))
+        config.setHaRefreshToken("$label-refresh")
+        config.setHaClientId("$origin/")
+        config.setHaTokenExpiry(expiry)
+        if (!managed) return
+        val instance = "a".repeat(32)
+        assertTrue(HaConnectionRoutes.learn(
+            config, HaConnectionRoutes.current(config),
+            HaConnectionAdvertisement(instance, "b".repeat(32), listOf(origin)),
+        ))
+        assertTrue(config.commitPanelLocalAccount(
+            HaConnectionRoutes.current(config),
+            config.haAuthSnapshot().copy(accessToken = "$label-managed-access", refreshToken = "$label-managed-refresh"),
+            instance, "c".repeat(32),
+        ) { true })
+    }
 
     private fun roundTrip(includeCompanion: Boolean) {
         // Legacy means the plain JSON container, not the settings schema. This uses the schema-15
@@ -145,16 +244,17 @@ class LegacyBackupRoundTripTest {
     private fun restore(
         fixture: PaneldServerHttpFixture, profiles: RuntimeProfileRegistry, preferences: ProfilePreferences,
         bytes: ByteArray, companion: MutableMap<String, ByteArray>,
+        config: Config = fixture.config,
+        failAfterCommit: (() -> Unit)? = null,
     ) {
         val failure = java.util.concurrent.atomic.AtomicReference<Throwable>()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default +
             kotlinx.coroutines.CoroutineExceptionHandler { _, error -> failure.set(error) })
-        val config = fixture.config
         config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Before")
         val values = ConfigValueProjection(config, { emptyMap() }, { emptyMap() }, { emptyMap() },
             { emptySet() }, { "{}" }, { "{}" }, { "{}" })
         val renderer = RendererPreparationCoordinator(
-            builtinPackage = "builtin", state = { RendererPreparationState("builtin", "") },
+            builtinPackage = "builtin", state = { RendererPreparationState("builtin", config.haUrl) },
             borrow = { BorrowedRendererSettings("http://ha.test", "", "", 0, "", null) }, persist = { true },
         )
         val system = SystemController(object : SystemEnv {
@@ -167,13 +267,21 @@ class LegacyBackupRoundTripTest {
         })
         val capabilities = { Capabilities(networkAdb = true, hasProximity = true, canControlBootChime = true,
             microphone = io.panelassistant.android.audio.MicrophonePresence.PROVEN) }
+        var pendingFailure = failAfterCommit
         val executor = AcceptedConfigTransaction.restoreExecutor(
             appContext = fixture.context, config = config, capabilities = capabilities,
             transaction = { AcceptedConfigTransaction(
                 config = config, revisions = RevisionStore(fixture.directory), rendererPreparation = renderer,
                 system = system, values = values, applySetting = { _, _ -> LiveSettingRequestOutcome.APPLIED },
                 onEntityTargetChanged = {}, setEntityLearningEnabled = { true }, effectiveDashboardIsBuiltin = { false },
-                requestTameReconcileAfterCommit = { true }, snapInvalidate = {}, onReconfigure = {},
+                requestTameReconcileAfterCommit = { true }, snapInvalidate = {},
+                onReconfigure = {
+                    pendingFailure?.let { observeCommit ->
+                        pendingFailure = null
+                        observeCommit()
+                        error("Injected late restore failure")
+                    }
+                },
             ) },
             restoreCompanion = { plan ->
                 assertEquals(companionPackage, plan.packageName)
@@ -208,7 +316,13 @@ class LegacyBackupRoundTripTest {
                 withTimeout(5_000) { while (InstallProgress.running) delay(10) }
                 assertNull(failure.get()?.stackTraceToString(), failure.get())
                 val status = JSONObject(InstallProgress.json())
-                assertEquals(status.toString(), "succeeded", status.optJSONObject("result")?.optString("status"))
+                val result = status.getJSONObject("result")
+                if (failAfterCommit == null) {
+                    assertEquals(status.toString(), "succeeded", result.optString("status"))
+                } else {
+                    assertEquals(status.toString(), "failed", result.optString("status"))
+                    assertEquals(status.toString(), "rolled_back", result.optJSONObject("rollback")?.optString("status"))
+                }
             }
         } finally { scope.cancel() }
     }

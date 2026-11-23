@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Log
 import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardEntityBackupState
+import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.managedHaRefreshFingerprint
 import io.panelassistant.android.panelAssistantDiscoveryId
 import io.panelassistant.android.planOwnerChoices
 import io.panelassistant.android.backup.PanelBackup
@@ -111,6 +113,7 @@ internal class PanelBackupBuilder(
          * uses this, so a status read never reaches root and a governor the vendor moved is not a change.
          */
         val persistedSettings: Map<String, String>,
+        val managedRefreshHash: String?,
         val exposures: Map<String, String>,
         /** The owner profile's id and revision, or null when none is applied. */
         val ownerProfile: Pair<String, String>?,
@@ -140,8 +143,16 @@ internal class PanelBackupBuilder(
             excludedKeys = ENTITY_STATE_CONFIG_KEYS,
             effectiveValue = { effectiveValue(it, live) },
         )
-        val persistedSettings = project(emptyMap())
-        val settings = if (withLiveValues) project(configLiveValues()) else persistedSettings
+        val live = if (withLiveValues) configLiveValues() else emptyMap()
+        val (persistedSettings, settings, managedRefreshHash) = config.synchronizedTransaction {
+            val persisted = project(emptyMap())
+            val effective = if (live.isEmpty()) persisted else project(live)
+            val refresh = effective["ha_refresh_token"].orEmpty()
+            val hash = config.managedHaRefreshFingerprint().takeIf {
+                refresh.isNotEmpty() && it == HaConnectionRoutes.refreshFingerprint(refresh)
+            }
+            Triple(persisted, effective, hash)
+        }
         val profileJson = profileAdmin?.exportBackup()?.toJson()?.toString()
         // A database that will not read must not cost the owner the rest of the backup, which still
         // carries the validated config projection — but it must not be silent either. The failure is
@@ -173,6 +184,7 @@ internal class PanelBackupBuilder(
         return Capture(
             settings = settings,
             persistedSettings = persistedSettings,
+            managedRefreshHash = managedRefreshHash,
             exposures = persistedExposureValues(config),
             ownerProfile = profile?.let { it.id to it.revision },
             entity = config.dashboardEntityBackupState(),
@@ -325,6 +337,9 @@ internal class PanelBackupBuilder(
         }
         sb.append(capture.ignoredFragment)
         sb.append(",\"config\":{").append(listOf(cfg, exposures).filter { it.isNotEmpty() }.joinToString(",")).append("}")
+        capture.managedRefreshHash?.let {
+            sb.append(",\"ha_sign_in\":{\"managed_refresh_hash\":").append(Json.str(it)).append('}')
+        }
         sb.append(",\"entity_state\":").append(
             entityBackupArchiveJson(
                 capture.entity,

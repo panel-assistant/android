@@ -5,6 +5,8 @@ import io.panelassistant.android.restoredSignIn
 import android.content.Context
 import android.util.Log
 import io.panelassistant.android.Config
+import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.managedHaRefreshFingerprint
 import io.panelassistant.android.OwnerChoicesPlan
 import io.panelassistant.android.applyOwnerChoices
 import io.panelassistant.android.config.Capabilities
@@ -74,20 +76,32 @@ internal class RestoreExecutor(
         restorableIssues: List<io.panelassistant.android.persistence.DashboardIgnoredIssue> = emptyList(),
         stateSkipped: Int = 0,
     ) {
-        val before = currentValues()
+        val (before, currentSignIn, currentManagedRefreshHash) = config.synchronizedTransaction {
+            Triple(currentValues(), config.haAuthSnapshot(), config.managedHaRefreshFingerprint())
+        }
         // Recheck live capabilities and the owner's current choice at execution.
         val executionCapabilities = capabilities()
         val keepAdbOff = before["adb_keep_off"] == "true"
         val admittedPlan = configPlan.withAvailableLiveSettings(executionCapabilities, keepAdbOff).let { plan ->
-            // Read now, just before the restore writes: the sign-in the panel holds at this moment.
-            val values = restoredSignIn(plan.values, config.haAuthSnapshot(), nowEpochSec())
+            val values = restoredSignIn(plan.values, currentSignIn, nowEpochSec())
             if (values.size == plan.values.size) plan
             else plan.copy(values = values, warnings = plan.warnings + "the backup's sign-in had expired; the panel's own sign-in was kept")
         }
         // Initially unavailable live values were never touched. Do not turn a genuine rollback
         // into another refusal by trying them; previously supported keys remain in rollback even
         // if their privilege disappears after this snapshot.
-        val rollbackValues = before - unavailableRestoreSettings(before, executionCapabilities).toSet()
+        val admittedRefresh = admittedPlan.values["ha_refresh_token"].orEmpty()
+        val restoredManagedRefreshHash = admittedPlan.managedRefreshHash?.takeIf {
+            admittedRefresh.isNotEmpty() && it == HaConnectionRoutes.refreshFingerprint(admittedRefresh) &&
+                admittedPlan.values["ha_url"] != ""
+        }
+        // This key travels only on the restore commit/rollback seam, beside its credential group.
+        val acceptedValues = if (restoredManagedRefreshHash == null) admittedPlan.values
+            else admittedPlan.values + (HaConnectionRoutes.MANAGED_REFRESH_KEY to restoredManagedRefreshHash)
+        val rollbackValues = (before - unavailableRestoreSettings(before, executionCapabilities).toSet()).let { values ->
+            if (restoredManagedRefreshHash == null) values
+            else values + (HaConnectionRoutes.MANAGED_REFRESH_KEY to currentManagedRefreshHash)
+        }
         val beforeEntityState = config.dashboardEntityBackupState()
         val beforeRevisionHash = io.panelassistant.android.config.ConfigHash.of(
             revisionValues(before, beforeEntityState),
@@ -154,7 +168,7 @@ internal class RestoreExecutor(
         if (calibrationRestore.inserted > 0 && runCatching { onDurableStateRestored() }.isFailure) stateRefreshFailed = true
         val execution = runCatching {
             configReceipt = commitConfig.apply(
-                admittedPlan.values,
+                acceptedValues,
                 entityState,
                 beforeRevisionHash,
                 existingOperationTicket = progress,

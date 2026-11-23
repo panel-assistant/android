@@ -1,6 +1,8 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.DashboardEntityBackupState
+import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.backup.CompanionRestore
 import io.panelassistant.android.config.Migrations
@@ -124,7 +126,28 @@ internal data class RestoreConfigPlan(
     val warnings: List<String>,
     val errors: List<String>,
     val skipped: List<String> = emptyList(),
+    val managedRefreshHash: String? = null,
 )
+
+internal fun archivedManagedRefreshHash(
+    manifest: org.json.JSONObject,
+    settings: Map<String, String>,
+    state: List<ConfigVault.StateRow>,
+): String? {
+    val refresh = settings["ha_refresh_token"].orEmpty()
+    val expected = refresh.takeIf(String::isNotEmpty)?.let(HaConnectionRoutes::refreshFingerprint)
+    if (manifest.has("ha_sign_in")) {
+        val hash = manifest.optJSONObject("ha_sign_in")?.opt("managed_refresh_hash") as? String
+        require(hash != null && hash == expected) { "invalid HA sign-in metadata" }
+        return hash
+    }
+    if (expected == null) return null
+    // Early archives recorded the marker only in the complete app-state payload. A stored marker
+    // for a previous grant is intentionally inert, and does not follow the archived sign-in.
+    return state.singleOrNull { it.namespace == "config" && it.key == HaConnectionRoutes.MANAGED_REFRESH_KEY }
+        ?.takeIf { it.type == "string" && it.valueText == expected }
+        ?.valueText
+}
 
 internal fun entityBackupArchiveJson(
     state: DashboardEntityBackupState,

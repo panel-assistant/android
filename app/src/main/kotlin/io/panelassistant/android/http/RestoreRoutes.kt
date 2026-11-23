@@ -220,17 +220,17 @@ internal class RestoreRoutes(
                 ContentType.Application.Json,
                 HttpStatusCode.BadRequest,
             )
-            val configPlan = planRestoreConfig(
+            val plannedConfig = planRestoreConfig(
                 cfgObj, backupSchema, { canonicalHaOrigin(config.haUrl) }, { config.zigbeeRouterConfigured },
             ).let { plan ->
                 SettingsRegistry.automaticBrightnessBoundsError(
                     plan.values, config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,
                 )?.let { plan.copy(errors = plan.errors + it) } ?: plan
             }
-            if (configPlan.errors.isNotEmpty()) {
+            if (plannedConfig.errors.isNotEmpty()) {
                 return call.respondText(
                     withInstallPresentation(
-                        """{"ok":false,"error":"invalid backup config","errors":${jarr(configPlan.errors)}}""",
+                        """{"ok":false,"error":"invalid backup config","errors":${jarr(plannedConfig.errors)}}""",
                         InstallPresentation("restore-config-invalid"),
                     ),
                     ContentType.Application.Json,
@@ -337,8 +337,8 @@ internal class RestoreRoutes(
                 HttpStatusCode.UnprocessableEntity,
             )
             if (entityState == null && (
-                    configPlan.values["dashboard_entity_overrides"].orEmpty().isNotBlank() ||
-                        configPlan.values["dashboard_entity_learning_applied"] == "true"
+                    plannedConfig.values["dashboard_entity_overrides"].orEmpty().isNotBlank() ||
+                        plannedConfig.values["dashboard_entity_learning_applied"] == "true"
                     )
             ) return call.respondText(
                 withInstallPresentation(
@@ -383,6 +383,19 @@ internal class RestoreRoutes(
                     HttpStatusCode.UnprocessableEntity,
                 )
             } else emptyList()
+            val managedRefreshHash = try {
+                archivedManagedRefreshHash(obj, plannedConfig.values, archivedState)
+            } catch (_: IllegalArgumentException) {
+                return call.respondText(
+                    withInstallPresentation(
+                        """{"ok":false,"error":"invalid backup config","errors":["invalid HA sign-in metadata"]}""",
+                        InstallPresentation("restore-config-invalid"),
+                    ),
+                    ContentType.Application.Json,
+                    HttpStatusCode.UnprocessableEntity,
+                )
+            }
+            val configPlan = plannedConfig.copy(managedRefreshHash = managedRefreshHash)
             val ownerProfile = obj.optJSONObject("owner_profile")
             val profileMatches = config.profile?.let { profile ->
                 ownerProfile?.optString("id") == profile.id && ownerProfile?.optString("revision") == profile.revision
