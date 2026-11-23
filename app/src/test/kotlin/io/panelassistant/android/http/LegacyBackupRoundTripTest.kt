@@ -13,6 +13,8 @@ import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.device.profile.*
 import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.haUrl
+import io.panelassistant.android.panelAssistantDiscoveryId
+import io.panelassistant.android.persistence.BackupIdentity
 import io.panelassistant.android.persistence.SqliteStatePreferences
 import io.panelassistant.android.platform.ActivityRef
 import io.panelassistant.android.platform.SystemEnv
@@ -20,7 +22,6 @@ import io.panelassistant.android.setHaClientId
 import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.setHaRefreshToken
 import io.panelassistant.android.setHaTokenExpiry
-import io.panelassistant.android.util.BorrowedRendererSettings
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.panelassistant.android.util.RendererPreparationState
@@ -32,10 +33,12 @@ import io.ktor.server.application.call
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Base64
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -56,10 +59,21 @@ class LegacyBackupRoundTripTest {
         signInRoundTrip(managedSource = true, keepLiveSignIn = false)
 
     @Test fun fullBackupRestoresUnmanagedSignInWithHttpCompatibility() =
-        signInRoundTrip(managedSource = false, keepLiveSignIn = false)
+        signInRoundTrip(managedSource = false, keepLiveSignIn = false,
+            sourceDeviceLink = null, targetDeviceLink = otherDeviceLink)
 
     @Test fun expiredBackupPreservesLiveManagedSignInWithHttpsRequirement() =
-        signInRoundTrip(managedSource = false, keepLiveSignIn = true)
+        signInRoundTrip(managedSource = false, keepLiveSignIn = true, sourceExpiry = 1L)
+
+    @Test fun fullBackupFromADifferentPanelPreservesLiveManagedSignIn() =
+        signInRoundTrip(managedSource = true, keepLiveSignIn = true, targetDeviceLink = otherDeviceLink,
+            targetOrigin = "https://other-ha.test")
+
+    @Test fun matchingPanelNameWithoutDeviceLinkDoesNotRestoreManagedSignIn() =
+        signInRoundTrip(managedSource = true, keepLiveSignIn = true, sourceDeviceLink = null)
+
+    @Test fun samePanelRestoreKeepsRefreshGrantWhenArchivedAccessTokenHasExpired() =
+        signInRoundTrip(managedSource = true, keepLiveSignIn = false, sourceExpiry = 1L)
 
     @Test fun failedFullBackupRestoresPriorManagedSignInWithHttpsRequirement() =
         signInRoundTrip(managedSource = true, keepLiveSignIn = false, rollback = true)
@@ -67,6 +81,8 @@ class LegacyBackupRoundTripTest {
     private val companionPackage = "io.homeassistant.companion.android.minimal"
     private val companionPath = "databases/HomeAssistantDB"
     private val companionBytes = "representative companion bytes".toByteArray()
+    private val sameDeviceLink = requireNotNull(panelAssistantDiscoveryId("same-hardware-id"))
+    private val otherDeviceLink = requireNotNull(panelAssistantDiscoveryId("different-hardware-id"))
     private val facts = DeviceFacts("test-panel", "test-device", "fw-1")
     private val importedYaml = ProfileYaml.serialize(testProfileDocument(id = "community.backup.panel", facts = facts))
     private val importedRef = ProfileRef("community.backup.panel", ProfileYaml.sha256(importedYaml))
@@ -75,15 +91,23 @@ class LegacyBackupRoundTripTest {
         selection = ProfileSelection.Pinned(importedRef), active = importedRef, lastKnownGood = null,
     )
 
-    private fun signInRoundTrip(managedSource: Boolean, keepLiveSignIn: Boolean, rollback: Boolean = false) {
-        val origin = "https://ha.test"
-        val http = "http://ha.test"
+    private fun signInRoundTrip(
+        managedSource: Boolean,
+        keepLiveSignIn: Boolean,
+        rollback: Boolean = false,
+        sourceDeviceLink: String? = sameDeviceLink,
+        targetDeviceLink: String = sameDeviceLink,
+        targetOrigin: String = "https://ha.test",
+        sourceExpiry: Long = 4_102_444_800L,
+    ) {
+        val sourceOrigin = "https://ha.test"
         PaneldServerHttpFixture().use { fixture ->
             val writer = Executors.newSingleThreadExecutor()
             try {
                 val source = fixture.config
+                val sourceUid = source.ensureDeviceUid { "original-installation" }
                 source.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Backup source")
-                seedSignIn(source, origin, "source", if (keepLiveSignIn) 1L else 4_102_444_800L, managedSource)
+                seedSignIn(source, sourceOrigin, "source", sourceExpiry, managedSource)
                 val builder = fixture.backupBuilder(
                     wakeWords = null,
                     exportState = { emptyList() },
@@ -96,24 +120,34 @@ class LegacyBackupRoundTripTest {
                     isAccessible = true
                     set(target, object : ContentResolver(null) {})
                 }
-                target.setPanelId("restore-target")
+                // Same hardware can have a new name, and a different panel can reuse the old one.
+                target.setPanelId(if (sourceDeviceLink == targetDeviceLink) "restore-target" else source.panelId)
+                val targetUid = target.ensureDeviceUid { "fresh-installation" }
+                assertNotEquals(sourceUid, targetUid)
                 assertTrue(target.haAuthSnapshot().refreshToken.isEmpty())
-                if (keepLiveSignIn || rollback) seedSignIn(target, origin, "live", 4_102_444_800L, managed = true)
+                if (keepLiveSignIn || rollback) seedSignIn(target, targetOrigin, "live", 4_102_444_800L, managed = true)
                 val archived = source.haAuthSnapshot()
                 val expected = if (keepLiveSignIn || rollback) target.haAuthSnapshot() else archived
                 var forwardSignInCommitted = false
                 val preferences = TransientProfilePreferences()
                 builder.build(CompanionBackupRequest.EXCLUDED, "").use { archive ->
+                    val bytes = if (sourceDeviceLink == null) archive.file.readBytes()
+                        else archiveWithDeviceLink(archive.file, sourceDeviceLink)
                     restore(
-                        fixture, registry(fixture, preferences), preferences, archive.file.readBytes(), mutableMapOf(),
+                        fixture, registry(fixture, preferences), preferences, bytes, mutableMapOf(),
                         config = target,
                         failAfterCommit = if (rollback) ({ forwardSignInCommitted = openTarget().haAuthSnapshot() == archived }) else null,
+                        deviceLink = { targetDeviceLink },
                     )
                 }
                 if (rollback) assertTrue("Backup sign-in must be durable before injecting failure", forwardSignInCommitted)
                 val reopened = openTarget()
+                assertEquals(targetUid, reopened.deviceUid)
                 assertEquals(expected, reopened.haAuthSnapshot())
-                assertEquals(origin, HaConnectionRoutes.current(reopened).url)
+                assertEquals(if (rollback) "Before" else "Backup source", reopened.friendlyName)
+                if (expected.url.isEmpty()) return@use
+                assertEquals(expected.url, HaConnectionRoutes.current(reopened).url)
+                val http = expected.url.replaceFirst("https://", "http://")
                 assertTrue(reopened.setHaConnection(http, null))
                 assertEquals(expected.copy(url = http), reopened.haAuthSnapshot())
                 if (managedSource || keepLiveSignIn) {
@@ -129,6 +163,18 @@ class LegacyBackupRoundTripTest {
                 }
             }
         }
+    }
+
+    // The host Android Settings stub supplies no SSAID. Add the platform's health link to the
+    // exporter output while keeping the complete archive and its sign-in metadata intact.
+    private fun archiveWithDeviceLink(file: File, deviceLink: String): ByteArray = ZipFile(file).use { zip ->
+        val manifestEntry = zip.getEntry(PanelBackup.MANIFEST_ENTRY)
+        val manifest = JSONObject(zip.getInputStream(manifestEntry).use { it.reader().readText() })
+            .put(BackupIdentity.DEVICE_LINK_KEY, deviceLink)
+        val entries = zip.entries().asSequence().filter { it.name != PanelBackup.MANIFEST_ENTRY }.map { entry ->
+            entry.name to zip.getInputStream(entry).use { it.readBytes() }
+        }.toList()
+        ByteArrayOutputStream().also { PanelBackup.writeArchiveBytes(it, manifest.toString(), entries) }.toByteArray()
     }
 
     private fun seedSignIn(config: Config, origin: String, label: String, expiry: Long, managed: Boolean) {
@@ -246,6 +292,7 @@ class LegacyBackupRoundTripTest {
         bytes: ByteArray, companion: MutableMap<String, ByteArray>,
         config: Config = fixture.config,
         failAfterCommit: (() -> Unit)? = null,
+        deviceLink: () -> String? = { panelAssistantDiscoveryId(config.androidId) },
     ) {
         val failure = java.util.concurrent.atomic.AtomicReference<Throwable>()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default +
@@ -255,7 +302,7 @@ class LegacyBackupRoundTripTest {
             { emptySet() }, { "{}" }, { "{}" }, { "{}" })
         val renderer = RendererPreparationCoordinator(
             builtinPackage = "builtin", state = { RendererPreparationState("builtin", config.haUrl) },
-            borrow = { BorrowedRendererSettings("http://ha.test", "", "", 0, "", null) }, persist = { true },
+            borrow = { null }, persist = { error("No Companion login to borrow in this fixture") },
         )
         val system = SystemController(object : SystemEnv {
             override val ownPackage = "io.github.maxlyth.hapaneld"
@@ -305,6 +352,7 @@ class LegacyBackupRoundTripTest {
             profileAdmin = profiles, ensureCompanionHelper = { true }, companionHelperReady = { true },
             authorizeSensitive = { _, _, _, _ -> true }, rejectHardenedNetworkAdb = { _, _ -> false },
             capabilities = capabilities, scope = scope, executor = executor, wakeWords = null,
+            deviceLink = deviceLink,
         )
         try {
             testApplication {

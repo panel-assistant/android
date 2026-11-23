@@ -32,7 +32,9 @@ object BackupIdentity {
      * Older archives keep their historical name comparison; a present link can never fall back to it. */
     fun sameRestoreDevice(manifest: JSONObject, ownDeviceLink: String?, legacyPanelIdMatches: Boolean): Boolean {
         if (!manifest.has(DEVICE_LINK_KEY)) return legacyPanelIdMatches
-        val archived = manifest.opt(DEVICE_LINK_KEY) as? String ?: return false
-        return DISCOVERY_ID_RE.matches(archived) && archived == ownDeviceLink
+        return matchesDeviceLink(manifest, ownDeviceLink)
     }
+
+    fun matchesDeviceLink(manifest: JSONObject, ownDeviceLink: String?): Boolean =
+        ownDeviceLink != null && DISCOVERY_ID_RE.matches(ownDeviceLink) && ownDeviceLink == manifest.opt(DEVICE_LINK_KEY)
 }

@@ -2,6 +2,7 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.canonicalHaOrigin
 import io.panelassistant.android.Config
+import io.panelassistant.android.HA_SIGN_IN_KEYS
 import io.panelassistant.android.planOwnerChoices
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
@@ -54,6 +55,7 @@ internal class RestoreRoutes(
     private val executor: RestoreExecutor,
     private val wakeWords: io.panelassistant.android.assist.wakeword.WakeWordCatalog?,
     private val companionHelperReady: () -> Boolean = { false },
+    private val deviceLink: () -> String? = { panelAssistantDiscoveryId(config.androidId) },
 ) {
 
     /** Restore endpoint: decrypt + validate; ?dry_run=1 reports contents without writing. A real restore is
@@ -350,9 +352,10 @@ internal class RestoreRoutes(
             )
             // New archives use the health protocol's reinstall link, sampled before configuration changes.
             // Older archives retain their historical pre-restore panel-name classification.
+            val ownDeviceLink = deviceLink()
             val samePanel = BackupIdentity.sameRestoreDevice(
                 obj,
-                config.androidId.takeIf(String::isNotBlank)?.let(::panelAssistantDiscoveryId),
+                ownDeviceLink,
                 obj.optString("panel_id").let { it.isNotEmpty() && it == config.panelId },
             )
             val restorableCalibrations = ProximityCalibrationBackup.restorable(obj, samePanel)
@@ -395,7 +398,13 @@ internal class RestoreRoutes(
                     HttpStatusCode.UnprocessableEntity,
                 )
             }
-            val configPlan = plannedConfig.copy(managedRefreshHash = managedRefreshHash)
+            // Managed sign-in requires a positive reinstall link. An older archive's panel name
+            // can classify ordinary panel state, but a name is also part of the restorable settings.
+            val configPlan = if (managedRefreshHash != null && !BackupIdentity.matchesDeviceLink(obj, ownDeviceLink)) {
+                plannedConfig.copy(values = plannedConfig.values - HA_SIGN_IN_KEYS - "ha_url")
+            } else {
+                plannedConfig.copy(managedRefreshHash = managedRefreshHash)
+            }
             val ownerProfile = obj.optJSONObject("owner_profile")
             val profileMatches = config.profile?.let { profile ->
                 ownerProfile?.optString("id") == profile.id && ownerProfile?.optString("revision") == profile.revision
