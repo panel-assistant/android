@@ -18,6 +18,9 @@ import io.panelassistant.android.media.AudioPlaybackCoordinator
 import io.panelassistant.android.media.AudioPlaybackRun
 import io.panelassistant.android.media.AudioPlaybackRunFactory
 import io.panelassistant.android.media.NotificationAudioRoute
+import io.panelassistant.android.media.PanelMediaCommand
+import io.panelassistant.android.media.PanelMediaPlayer
+import io.panelassistant.android.media.VoiceStreamEnd
 import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.panelassistant.android.sensors.HaAuthenticationException
@@ -2106,6 +2109,74 @@ class PanelAssistantTransportOwnerTest {
         assertEquals(listOf("s2", "s3"), player.receivedStreamIds)
         assertEquals(listOf("s2"), player.retired)
         harness.owner.close()
+    }
+
+    @Test fun mediaAnnouncementReleasesItsHoldWhenNativeEndsWithoutAWireReceipt() = runTest {
+        val fake = FakePlayer()
+        val release = CompletableDeferred<Unit>()
+        val nativeEnds = mutableSetOf<String>()
+        val player = object : PanelAssistantVoiceStreamPeer by fake {
+            override fun nativeEnded(streamId: String) = streamId in nativeEnds
+            override fun captureDrain(streamId: String): suspend () -> Unit = {
+                if (streamId == "missing-end") release.await()
+            }
+        }
+        val stream = PanelAssistantVoiceStream(player)
+        val connection = FakeConnection(Ha.accepting(capabilities = listOf("voice_stream_session"), voiceStream = streamGrant))
+        val harness = harness(connection, voiceStream = stream)
+        val cache = Files.createTempDirectory("voice-missing-end").toFile()
+        lateinit var media: PanelMediaPlayer
+        val lane = AudioPlaybackCoordinator(
+            AudioPlayer.factory(cache, stream),
+            StandardTestDispatcher(testScheduler),
+            onBusyChanged = { media.hold(PanelMediaPlayer.Hold.ANNOUNCEMENT, it) },
+        )
+        media = PanelMediaPlayer(
+            streams = { _, _, _ -> error("streamed announcements use the shared lane") },
+            post = { it() },
+            announce = { _, id -> id != null && lane.submitStreamForGeneration(id) != null },
+            cancelAnnouncement = lane::stopAnnouncements,
+            muted = { false },
+            setMuted = {},
+        )
+        fun observedMediaState() = JSONObject(media.observation()).getString("state")
+        fun stopCommands() = connection.sent.map(::JSONObject)
+            .filter { it.optString("type") == PanelAssistantVoiceStream.COMMAND_STOP }
+            .map { it.getString("stream_id") }
+        try {
+            harness.owner.replaceDemand(DEMAND)
+            runCurrent()
+            assertTrue(media.command(PanelMediaCommand.Play("https://ha.example/speech", announce = true, stream = "missing-end")))
+            runCurrent()
+
+            // A long stream may play as long as it needs before its native EOF.
+            advanceTimeBy(10_000L)
+            runCurrent()
+            assertEquals("playing", observedMediaState())
+            assertTrue(stopCommands().isEmpty())
+
+            nativeEnds += "missing-end"
+            advanceTimeBy(5_000L)
+            runCurrent()
+            assertFalse("the transport is still connected", connection.closed)
+            assertEquals("only the missing receipt's stream is stopped", listOf("missing-end"), stopCommands())
+            assertEquals("the speaker still has the media hold", "playing", observedMediaState())
+
+            // A receipt from the timed-out stream cannot turn its failure into success or a follow-up.
+            connection.inbound.trySend(streamEnd("missing-end", "played", listenAfter = true))
+            runCurrent()
+            assertEquals("playing", observedMediaState())
+            release.complete(Unit)
+            runCurrent()
+            assertEquals("idle", observedMediaState())
+            assertEquals(AudioPlaybackCoordinator.State.FAILED, lane.snapshot().state)
+            assertEquals(VoiceStreamEnd("failed", listenAfter = false), stream.ended("missing-end"))
+        } finally {
+            release.complete(Unit)
+            lane.close(1_000L)
+            harness.owner.close()
+            cache.deleteRecursively()
+        }
     }
 
     @Test fun aQualifiedAlertRetiresDisplacedQueuedSendspinSpeechButLeavesItsSuccessorAlone() = runTest {

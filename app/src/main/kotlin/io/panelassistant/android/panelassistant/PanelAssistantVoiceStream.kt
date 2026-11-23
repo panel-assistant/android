@@ -11,6 +11,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.Base64
 
@@ -22,6 +23,7 @@ import java.util.Base64
  * session loop with its next message id ([next]), and each `sendspin` event on the hello subscription goes
  * to the player in session order ([onFrame]). Panel Assistant names the `stream_id` of a streamed
  * announcement or reply. [play] admits that stream to the speaker and holds through wire end and local drain.
+ * If the wire end is missing after native END, the stream fails after a short grace period.
  * Cancelling [play] silences that stream and sends `panel_assistant/voice_stream_stop` if the server
  * has yet to end it. Frames still reach the player in order.
  */
@@ -44,7 +46,7 @@ internal class PanelAssistantVoiceStream(
 
     private data class Playback(
         val end: CompletableDeferred<Completion>,
-        val drainOnCancel: suspend () -> Unit,
+        val drain: suspend () -> Unit,
         val revokeOutput: () -> Unit,
         val sender: Any?,
     )
@@ -205,18 +207,38 @@ internal class PanelAssistantVoiceStream(
             Playback(waiting, drain, revokeOutput, owner)
         }
         try {
-            val completion = playback.end.await()
+            val completion = awaitWireEnd(streamId, playback)
             completion.drain()
             return synchronized(lock) { playbackOutcome(streamId, completion) }
         } catch (cancelled: CancellationException) {
             synchronized(lock) {
                 if (sender === playback.sender && ends[streamId] === playback.end) retire(streamId)
             }
-            withContext(NonCancellable) { playback.drainOnCancel() }
+            withContext(NonCancellable) { playback.drain() }
             throw cancelled
         } finally {
             playback.revokeOutput()
         }
+    }
+
+    private suspend fun awaitWireEnd(streamId: String, playback: Playback): Completion {
+        do {
+            withTimeoutOrNull(NATIVE_END_POLL_MS) { playback.end.await() }?.let { return it }
+        } while (synchronized(lock) { sender === playback.sender && !player.nativeEnded(streamId) })
+
+        withTimeoutOrNull(WIRE_END_GRACE_MS) { playback.end.await() }?.let { return it }
+        synchronized(lock) {
+            if (!playback.end.isCompleted) {
+                if (sender === playback.sender && ends[streamId] === playback.end) {
+                    player.retire(streamId)
+                    enqueue(JSONObject().put("type", COMMAND_STOP).put("stream_id", streamId))
+                }
+                val failed = VoiceStreamEnd(OUTCOME_FAILED, listenAfter = false)
+                playback.end.complete(Completion(failed, playback.drain, playback.sender))
+                trim()
+            }
+        }
+        return playback.end.await()
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -285,6 +307,9 @@ internal class PanelAssistantVoiceStream(
         private const val OUTCOME_PLAYED = "played"
         private val OUTCOMES = setOf(OUTCOME_PLAYED, "preempted", OUTCOME_FAILED)
         private const val MAX_RECENT = 16
+        private const val NATIVE_END_POLL_MS = 100L
+        // Panel Assistant can spend up to two seconds awaiting its player-role drain before it sends the receipt.
+        private const val WIRE_END_GRACE_MS = 3_000L
 
         /** The largest Noise transport message (65 535 bytes), so the largest Sendspin message. */
         private const val MAX_FRAME_BYTES = 65_535

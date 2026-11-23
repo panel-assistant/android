@@ -327,6 +327,8 @@ internal class VoiceStreamPlayer(
 
         fun outputDeclined(streamId: String): Boolean = streamId in declinedOutputs
 
+        fun nativeEnded(streamId: String): Boolean = owners.lastOrNull { it.streamId == streamId }?.ended == true
+
         fun endedOrRetired(streamId: String): Boolean =
             streamId in pendingRetirements || owners.lastOrNull { it.streamId == streamId }?.let { it.ended || it.retired } == true
 
@@ -418,6 +420,9 @@ internal class VoiceStreamPlayer(
 
     override fun outputDeclined(streamId: String): Boolean =
         synchronized(streams) { inbound?.outputDeclined(streamId) != false }
+
+    override fun nativeEnded(streamId: String): Boolean =
+        synchronized(streams) { inbound?.nativeEnded(streamId) == true }
 
     override fun retire(streamId: String) = retire(streamId, expected = null)
 
@@ -730,24 +735,20 @@ internal class VoiceStreamPlayer(
             }
         }
 
-        private fun releaseOutput(output: VoiceOutput?, discard: Boolean) {
-            try {
-                if (output != null) {
-                    if (discard) {
-                        runCatching { output.pause() }
-                        runCatching { output.flush() }
-                    }
-                    runCatching { output.release() }
-                }
-            } finally {
-                outputPending = false
+        private fun releaseOutput(output: VoiceOutput?, discard: Boolean): Boolean {
+            if (output == null) return true
+            if (discard) {
+                runCatching { output.pause() }
+                runCatching { output.flush() }
             }
+            return runCatching { output.release() }.isSuccess
         }
 
         override fun run() {
             val frameBytes = channels * BYTES_PER_SAMPLE
             var output: VoiceOutput? = null
             var wroteSpeech = false
+            var outputFailed = false
             try {
                 val buffer = ByteBuffer.allocateDirect(rate / 50 * frameBytes) // up to 20 ms
                 val bytes = ByteArray(buffer.capacity())
@@ -769,14 +770,14 @@ internal class VoiceStreamPlayer(
                     if (silenced) {
                         output?.let { releaseOutput(it, discard = true) }
                         output = null
+                        outputPending = false
                         if (frames > 0) handle.call(Unit) { native.played(it, frames, native.nowUs()) }
                         buffer.clear()
                         continue
                     }
                     if (frames <= 0) {
                         output?.let {
-                            writeFully(it, silence, silence.size)
-                            written += silence.size / frameBytes
+                            written += writeFully(it, silence, silence.size) / frameBytes
                         }
                         continue
                     }
@@ -793,7 +794,7 @@ internal class VoiceStreamPlayer(
                         // real time and for as long as it waits; what the output cannot take at once is
                         // dropped (and reported played), so none of it queues ahead of the reply.
                         if (!silenced && !aborted) {
-                            written += speaker.write(bytes, 0, read).coerceAtLeast(0) / frameBytes
+                            written += writeOutput(speaker, bytes, 0, read) / frameBytes
                         }
                     }
                     unreported += frames
@@ -807,23 +808,27 @@ internal class VoiceStreamPlayer(
                     // A short silent tail keeps the output open through the last syllable, then what was
                     // written plays out before the speaker is released.
                     val tail = ByteArray(rate / 1_000 * TAIL_MS * frameBytes)
-                    writeFully(speaker, tail, tail.size)
-                    written += tail.size / frameBytes
+                    val tailEnd = written + writeFully(speaker, tail, tail.size) / frameBytes
                     // AudioTrack.stop() resets the frame counter, so observe drain while it is playing.
                     val deadline = System.nanoTime() + DRAIN_LIMIT_MS * 1_000_000L
-                    while (!silenced && !aborted && System.nanoTime() < deadline && speaker.playedFrames() < written) {
+                    while (!silenced && !aborted && System.nanoTime() < deadline && speaker.playedFrames() < tailEnd) {
                         sleep(DRAIN_POLL_MS)
                     }
-                    if (!silenced && !aborted) speaker.stop()
+                    if (!silenced && !aborted) {
+                        check(speaker.playedFrames() >= written) { "speaker stopped advancing before the stream drained" }
+                        speaker.stop()
+                    }
                 }
             } catch (error: Throwable) {
+                outputFailed = true
                 Log.w(TAG, "voice stream output failed: ${error.javaClass.simpleName}")
             } finally {
-                releaseOutput(output, discard = retired)
+                val released = releaseOutput(output, discard = retired || outputFailed)
                 synchronized(streams) {
-                    if (streamId != null && session.get() == sessionId && !wroteSpeech) {
+                    if (streamId != null && session.get() == sessionId && (!wroteSpeech || outputFailed || !released)) {
                         inbound?.ended(streamId, declined = true)
                     }
+                    outputPending = false
                     streams.remove(this)
                 }
             }
@@ -838,12 +843,16 @@ internal class VoiceStreamPlayer(
         private fun writeFully(output: VoiceOutput, data: ByteArray, length: Int): Int {
             var offset = 0
             while (offset < length && !aborted && !silenced) {
-                val count = output.write(data, offset, length - offset)
-                if (count < 0) break
+                val count = writeOutput(output, data, offset, length - offset)
                 if (count == 0) sleep(WRITE_POLL_MS) else offset += count
             }
             return offset
         }
+
+        private fun writeOutput(output: VoiceOutput, data: ByteArray, offset: Int, length: Int): Int =
+            output.write(data, offset, length).also { count ->
+                check(count >= 0) { "speaker write returned $count" }
+            }
     }
 
     companion object {

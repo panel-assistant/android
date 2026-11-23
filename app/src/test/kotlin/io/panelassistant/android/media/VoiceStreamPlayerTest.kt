@@ -4,6 +4,8 @@ import io.panelassistant.android.AudioClip
 import io.panelassistant.android.AudioPlayer
 import io.panelassistant.android.AudioTransfer
 import io.panelassistant.android.DownloadedAudioRun
+import io.panelassistant.android.assist.AnnouncementLanePlayback
+import io.panelassistant.android.assist.AssistPlaybackException
 import io.panelassistant.android.panelassistant.PanelAssistantVoiceStream
 import io.panelassistant.android.panelassistant.PanelAssistantVoiceStreamGrant
 import kotlinx.coroutines.CompletableDeferred
@@ -204,6 +206,75 @@ class VoiceStreamPlayerTest {
         }
     }
 
+    @Test fun aNegativeWriteAfterSpeechCannotAuthorizeFollowUp() =
+        assertLaterWriteFailureCannotAuthorizeFollowUp { -6 }
+
+    @Test fun anOutputExceptionAfterSpeechCannotAuthorizeFollowUp() =
+        assertLaterWriteFailureCannotAuthorizeFollowUp { throw IllegalStateException("speaker write failed") }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun assertLaterWriteFailureCannotAuthorizeFollowUp(failWrite: () -> Int) = runTest {
+        val library = Library()
+        val releaseGate = CountDownLatch(1)
+        val speaker = Speaker(releaseGate)
+        val failedWrite = CountDownLatch(1)
+        val output = object : VoiceOutput by speaker {
+            private var audioWrites = 0
+
+            override fun write(data: ByteArray, offset: Int, length: Int): Int {
+                val isSpeech = (offset until offset + length).any { data[it] != 0.toByte() }
+                if (isSpeech && ++audioWrites == 2) {
+                    try {
+                        return failWrite()
+                    } finally {
+                        failedWrite.countDown()
+                    }
+                }
+                return speaker.write(data, offset, length)
+            }
+        }
+        val speech = openSpeech(library, output)
+        val lane = AudioPlaybackCoordinator(AudioPlayer.factory(temp.newFolder(), speech), StandardTestDispatcher(testScheduler))
+        val playback = AnnouncementLanePlayback(lane)
+        try {
+            val announcement = async { runCatching { playback.playStream("speech") } }
+            runCurrent()
+            startSpeech(library, speech)
+            speaker.heardExactly(chunk(1))
+
+            library.pcm += chunk(2)
+            assertTrue("the speaker failed on the second PCM buffer", failedWrite.await(2, TimeUnit.SECONDS))
+            library.end()
+            assertTrue("native processed END after the write failure", library.endProcessed.await(2, TimeUnit.SECONDS))
+            val played = JSONObject().put("kind", "voice_stream_end").put("stream_id", "speech")
+                .put("outcome", "played").put("listen_after", true)
+            assertTrue(speech.onFrame(JSONObject().put("id", 1).put("type", "event").put("event", played), 1))
+            assertTrue("the failed speaker entered release", speaker.releaseEntered.await(2, TimeUnit.SECONDS))
+            advanceTimeBy(100)
+            runCurrent()
+            assertEquals("the announcement holds the lane through release", AudioPlaybackCoordinator.State.ACTIVE, lane.snapshot().state)
+            assertEquals("the speaker is still releasing", 1L, speaker.released.count)
+            assertFalse("Assist is still waiting for playback", announcement.isCompleted)
+
+            releaseGate.countDown()
+            await("Assist settled after speaker release") {
+                advanceTimeBy(10)
+                runCurrent()
+                announcement.isCompleted
+            }
+            speaker.heardExactly(chunk(1))
+            assertTrue("Assist receives a playback failure instead of follow-up permission",
+                announcement.await().exceptionOrNull() is AssistPlaybackException)
+            assertEquals(AudioPlaybackCoordinator.State.FAILED, lane.snapshot().state)
+            assertEquals(VoiceStreamEnd("failed", listenAfter = false), lane.streamEnded("speech"))
+        } finally {
+            releaseGate.countDown()
+            lane.close(2_000)
+            speech.close()
+            assertTrue(library.destroyedLatch.await(10, TimeUnit.SECONDS))
+        }
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun reopeningSendspinBeforePlaybackWaitsStillHoldsTheOriginalSpeaker() = runTest {
         val library = Library(expectedClients = 2)
@@ -377,8 +448,14 @@ class VoiceStreamPlayerTest {
         }
     }
 
+    @Test fun streamedMediaAnnouncementWaitsForTheDisplacedUrlSpeaker() =
+        assertStreamedMediaAnnouncement(endBeforeRelease = false)
+
+    @Test fun streamedMediaAnnouncementFailsWhenNativeEndsDuringUrlSpeakerRelease() =
+        assertStreamedMediaAnnouncement(endBeforeRelease = true)
+
     @OptIn(ExperimentalCoroutinesApi::class)
-    @Test fun streamedMediaAnnouncementWaitsForTheDisplacedUrlSpeaker() = runTest {
+    private fun assertStreamedMediaAnnouncement(endBeforeRelease: Boolean) = runTest {
         val library = Library()
         val output = Speaker()
         val urlStarted = CompletableDeferred<Unit>()
@@ -450,6 +527,27 @@ class VoiceStreamPlayerTest {
             await("the stream read its first PCM") { library.pcm.isEmpty() }
             assertFalse("Sendspin must wait to open its track", streamOpened.await(2, TimeUnit.SECONDS))
             assertFalse("the URL speaker is still releasing", urlReleased.get())
+            if (endBeforeRelease) {
+                library.pcm += chunk(3)
+                library.end()
+                assertTrue("native END discarded the unread suffix", library.endProcessed.await(2, TimeUnit.SECONDS))
+                assertTrue(library.pcm.isEmpty())
+                val played = JSONObject().put("kind", "voice_stream_end").put("stream_id", "speech")
+                    .put("outcome", "played").put("listen_after", true)
+                assertTrue(speech.onFrame(JSONObject().put("id", 1).put("type", "event").put("event", played), 1))
+                assertFalse("the URL release still gates the successor", urlReleased.get())
+
+                releaseUrl.complete(Unit)
+                await("the expired successor settled after URL release") {
+                    advanceTimeBy(10)
+                    runCurrent()
+                    lane.snapshot().state == AudioPlaybackCoordinator.State.FAILED
+                }
+                assertTrue("the URL speaker released", urlReleased.get())
+                assertEquals("the expired successor never opened a track", 1L, streamOpened.count)
+                assertEquals(VoiceStreamEnd("failed", listenAfter = false), lane.streamEnded("speech"))
+                return@runTest
+            }
 
             releaseUrl.complete(Unit)
             runCurrent()
@@ -572,7 +670,7 @@ class VoiceStreamPlayerTest {
         }
     }
 
-    private fun openSpeech(library: Library, output: Speaker): PanelAssistantVoiceStream {
+    private fun openSpeech(library: Library, output: VoiceOutput): PanelAssistantVoiceStream {
         val player = VoiceStreamPlayer(temp.newFolder(), { "Panel" }, "test", library, { _, _ -> output })
         return PanelAssistantVoiceStream(player).also {
             it.open("session", PanelAssistantVoiceStreamGrant(serverId, ByteArray(32)))

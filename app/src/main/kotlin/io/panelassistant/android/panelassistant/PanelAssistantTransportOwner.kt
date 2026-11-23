@@ -67,8 +67,11 @@ internal interface PanelAssistantVoiceStreamPeer {
     /** Permit this stream to open the speaker in the current native session. Returns an exact revoker. */
     fun permitOutput(streamId: String): () -> Unit = {}
 
-    /** Native EOF overtook this stream before it could render. */
+    /** This stream ended locally without successful speaker playback. */
     fun outputDeclined(streamId: String): Boolean = false
+
+    /** The current native session has finished this stream, independently of the wire receipt. */
+    fun nativeEnded(streamId: String): Boolean = false
 
     /** Silence this stream even if its writer has not started yet. */
     fun retire(streamId: String) = Unit
