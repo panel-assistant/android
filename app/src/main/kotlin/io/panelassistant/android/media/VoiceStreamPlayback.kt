@@ -18,6 +18,8 @@ internal interface VoiceStreamPlayback {
 
     /** Stop a named stream even if its announcement has not begun waiting for it. */
     fun retire(streamId: String) {}
+
+    suspend fun awaitRetiredOutput() = Unit
 }
 
 /** One streamed announcement in the playback lane: it holds the lane, and so the panel's media, until its end. */

@@ -70,6 +70,9 @@ internal interface PanelAssistantVoiceStreamPeer {
     /** Capture this native session's output so playback can await its release even after reconnect. */
     fun captureDrain(streamId: String): suspend () -> Unit = {}
 
+    /** Wait for retired streams to give up the physical speaker. */
+    suspend fun awaitRetiredOutput() = Unit
+
     /** Silence the stream playing now, and any that starts, until [unmute]. */
     fun mute()
 

@@ -45,6 +45,7 @@ object AudioPlayer {
             )
             override fun streamEnded(streamId: String) = streams?.ended(streamId)
             override fun retireStream(streamId: String) { streams?.retire(streamId) }
+            override suspend fun awaitRetiredOutput() { streams?.awaitRetiredOutput() }
 
             override fun createNotification(
                 url: String?,

@@ -37,6 +37,9 @@ internal fun interface AudioPlaybackRunFactory {
     /** Stop a queued stream that will never acquire the playback lane. */
     fun retireStream(streamId: String) = Unit
 
+    /** Wait for asynchronously stopped stream audio to release the speaker. */
+    suspend fun awaitRetiredOutput() = Unit
+
     /** How stream [streamId] ended, once it has. */
     fun streamEnded(streamId: String): VoiceStreamEnd? = null
 }
@@ -47,7 +50,7 @@ internal class AudioPlaybackCoordinator(
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val onFailure: (Throwable) -> Unit = {},
     /**
-     * The lane started (true) or stopped (false) being busy: a request queued or playing. Called under
+     * The lane started (true) or stopped (false) being busy: a request queued, playing or releasing audio. Called under
      * this coordinator's monitor, so it must only hand the change on.
      */
     private val onBusyChanged: (Boolean) -> Unit = {},
@@ -114,6 +117,8 @@ internal class AudioPlaybackCoordinator(
         }
     private var closed = false
     private var busy = false
+    // Include queued streams that can reach the speaker before their playback job runs.
+    private var streamRetirement: Any? = null
     private var snapshot = Snapshot(State.IDLE, 0L)
         set(next) {
             field = next
@@ -121,7 +126,8 @@ internal class AudioPlaybackCoordinator(
         }
 
     private fun updateBusy() {
-        val next = pendingNotification != null || snapshot.state == State.QUEUED || snapshot.state == State.ACTIVE
+        val next = streamRetirement != null || pendingNotification != null ||
+            snapshot.state == State.QUEUED || snapshot.state == State.ACTIVE
         if (next == busy) return
         busy = next
         runCatching { onBusyChanged(next) }
@@ -198,6 +204,7 @@ internal class AudioPlaybackCoordinator(
     }
 
     /** Trigger current resource cancellation without waiting; used from the Android main thread before teardown blocks it. */
+    @Synchronized
     fun cancelCurrent() {
         active?.cancel()
     }
@@ -205,13 +212,11 @@ internal class AudioPlaybackCoordinator(
     /** Stop everything already admitted by the announcement lane without closing future admission. */
     @Synchronized
     fun stopAnnouncements() {
+        val stopped = snapshot.takeIf { it.state == State.QUEUED || it.state == State.ACTIVE }
         replaceQueued(null)
-        pendingNotification = null
-        if (snapshot.state == State.QUEUED || snapshot.state == State.ACTIVE) {
-            snapshot = Snapshot(State.IDLE, snapshot.generation)
-        }
-        // Keep the cancelled run tracked until it drains, so future requests wait for cleanup.
         active?.cancel()
+        pendingNotification = null
+        if (stopped != null) snapshot = Snapshot(State.IDLE, stopped.generation)
     }
 
     /** Cancel only the queued or active announcement that was assigned [expectedGeneration]. */
@@ -229,8 +234,8 @@ internal class AudioPlaybackCoordinator(
             }
             State.ACTIVE -> {
                 val current = active?.takeIf { it.generation == expectedGeneration } ?: return false
-                snapshot = Snapshot(State.IDLE, expectedGeneration)
                 current.cancel()
+                snapshot = Snapshot(State.IDLE, expectedGeneration)
                 true
             }
             State.IDLE, State.FAILED, State.CLOSED -> false
@@ -265,14 +270,18 @@ internal class AudioPlaybackCoordinator(
     private suspend fun consume() {
         try {
             while (wake.receiveCatching().isSuccess) {
-                if (!hasQualifiedRequest()) continue
-                val previous = active
-                if (previous != null) {
-                    previous.cancel()
-                    previous.job.cancelAndJoin()
-                    clearActive(previous)
+                val request = if (hasQualifiedRequest()) {
+                    val previous = synchronized(this) { active?.also { it.cancel() } }
+                    if (previous != null) {
+                        previous.job.cancelAndJoin()
+                        clearActive(previous)
+                    }
+                    selectRequest()
+                } else {
+                    null
                 }
-                val request = selectRequest() ?: continue
+                awaitStreamRetirement()
+                if (request == null || !stillQueued(request.generation)) continue
                 val notification = request.notification
                 var playbackAllowed: (() -> Boolean)? = null
                 val run = try {
@@ -317,10 +326,11 @@ internal class AudioPlaybackCoordinator(
                 }
                 val current = Active(request.generation, notification?.owner, job) {
                     // Sendspin can already be rendering if this job has not reached execute().
-                    request.stream?.let(factory::retireStream)
+                    request.stream?.let(::retireStream)
                     run.cancel()
                 }
                 if (!publishActive(request.generation, current)) {
+                    // A displaced queued stream was already retired in replaceQueued().
                     run.cancel()
                     job.cancel()
                     if (isClosed()) break else continue
@@ -333,12 +343,13 @@ internal class AudioPlaybackCoordinator(
         } finally {
             withContext(NonCancellable) {
                 val current = synchronized(this@AudioPlaybackCoordinator) {
-                    active.also { active = null }
+                    active.also {
+                        it?.cancel()
+                        active = null
+                    }
                 }
-                if (current != null) {
-                    current.cancel()
-                    current.job.cancelAndJoin()
-                }
+                current?.job?.cancelAndJoin()
+                awaitStreamRetirement()
             }
         }
     }
@@ -387,7 +398,29 @@ internal class AudioPlaybackCoordinator(
     private fun replaceQueued(request: Request?) {
         val displacedStream = queued?.stream
         queued = request
-        if (displacedStream != null && displacedStream != request?.stream) factory.retireStream(displacedStream)
+        if (displacedStream != null && displacedStream != request?.stream) retireStream(displacedStream)
+    }
+
+    @Synchronized
+    private fun retireStream(streamId: String) {
+        factory.retireStream(streamId)
+        streamRetirement = Any()
+        updateBusy()
+        wake.trySend(Unit)
+    }
+
+    private suspend fun awaitStreamRetirement() {
+        while (true) {
+            val retirement = synchronized(this) { streamRetirement } ?: return
+            factory.awaitRetiredOutput()
+            synchronized(this) {
+                if (streamRetirement === retirement) {
+                    streamRetirement = null
+                    updateBusy()
+                    return
+                }
+            }
+        }
     }
 
     private fun qualifiedNotification(): Request? {
@@ -401,10 +434,13 @@ internal class AudioPlaybackCoordinator(
     private fun isClosed(): Boolean = closed
 
     @Synchronized
+    private fun stillQueued(requestGeneration: Long): Boolean =
+        !closed && snapshot.generation == requestGeneration && snapshot.state == State.QUEUED &&
+            pendingNotification == null && streamRetirement == null
+
+    @Synchronized
     private fun publishActive(requestGeneration: Long, current: Active): Boolean {
-        if (closed || snapshot.generation != requestGeneration || snapshot.state != State.QUEUED ||
-            pendingNotification != null
-        ) return false
+        if (!stillQueued(requestGeneration)) return false
         active = current
         snapshot = Snapshot(State.ACTIVE, requestGeneration)
         if (queued?.generation == requestGeneration) queued = null
@@ -424,21 +460,21 @@ internal class AudioPlaybackCoordinator(
 
     @Synchronized
     private fun complete(requestGeneration: Long) {
+        if (queued?.generation == requestGeneration) replaceQueued(null)
         if (!closed && snapshot.generation == requestGeneration) snapshot = Snapshot(State.IDLE, requestGeneration)
         if (pendingNotification?.generation == requestGeneration) pendingNotification = null
-        if (queued?.generation == requestGeneration) replaceQueued(null)
     }
 
     private fun fail(requestGeneration: Long, error: Throwable) {
         runCatching { onFailure(error) }
         val detail = error.javaClass.simpleName.takeIf { it.isNotBlank() }?.take(MAX_ERROR_CHARS) ?: "error"
         synchronized(this) {
+            if (queued?.generation == requestGeneration) replaceQueued(null)
             if (snapshot.generation == requestGeneration &&
                 (snapshot.state == State.QUEUED || snapshot.state == State.ACTIVE)
             ) {
                 snapshot = Snapshot(State.FAILED, requestGeneration, detail)
             }
-            if (queued?.generation == requestGeneration) replaceQueued(null)
         }
     }
 

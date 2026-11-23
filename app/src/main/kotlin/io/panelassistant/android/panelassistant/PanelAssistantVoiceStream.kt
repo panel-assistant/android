@@ -6,7 +6,9 @@ import io.panelassistant.android.media.streamIdOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.util.Base64
 
@@ -169,9 +171,10 @@ internal class PanelAssistantVoiceStream(
     // --- The playback side. ---
 
     override suspend fun play(streamId: String): VoiceStreamEnd {
-        val end = synchronized(lock) {
+        val (end, drainOnCancel) = synchronized(lock) {
             if (token == null || streamIdOf(streamId) == null) return VoiceStreamEnd(OUTCOME_FAILED, listenAfter = false)
-            ends.getOrPut(streamId) { CompletableDeferred() }.also { trim() }
+            val end = ends.getOrPut(streamId) { CompletableDeferred() }.also { trim() }
+            end to player.captureDrain(streamId)
         }
         try {
             val completion = end.await()
@@ -181,6 +184,7 @@ internal class PanelAssistantVoiceStream(
             synchronized(lock) {
                 if (ends[streamId] === end) retire(streamId)
             }
+            withContext(NonCancellable) { drainOnCancel() }
             throw cancelled
         }
     }
@@ -202,16 +206,19 @@ internal class PanelAssistantVoiceStream(
 
     override fun retire(streamId: String) {
         synchronized(lock) {
-            if (token == null || streamIdOf(streamId) == null) return
-            val end = ends.getOrPut(streamId) { CompletableDeferred() }
+            if (streamIdOf(streamId) == null) return
             // The server result can arrive before the local native queue and speaker have drained.
             player.retire(streamId)
+            if (token == null) return
+            val end = ends.getOrPut(streamId) { CompletableDeferred() }
             if (end.isCompleted) return
             enqueue(JSONObject().put("type", COMMAND_STOP).put("stream_id", streamId))
             end.complete(Completion(RETIRED, player.captureDrain(streamId)))
             trim()
         }
     }
+
+    override suspend fun awaitRetiredOutput() = player.awaitRetiredOutput()
 
     private fun enqueue(command: JSONObject) {
         synchronized(lock) {
