@@ -3,6 +3,7 @@ package io.panelassistant.android.dashboard
 import io.panelassistant.android.Config
 import io.panelassistant.android.dashboardEntityFilterEnabled
 import io.panelassistant.android.dashboardEntityLearningEnabled
+import io.panelassistant.android.dashboardEntityServerManaged
 
 /**
  * True while automatic learning has no allow-list that can safely be installed at document start.
@@ -28,7 +29,7 @@ internal fun shouldHoldRendererForEntityBootstrap(
  * after the renderer was released, because that is what learning is still waiting for.
  */
 internal fun entityLearningHold(config: Config): Boolean = shouldHoldRendererForEntityBootstrap(
-    learningEnabled = config.dashboardEntityLearningEnabled,
+    learningEnabled = !config.dashboardEntityServerManaged && config.dashboardEntityLearningEnabled,
     filterEnabled = config.dashboardEntityFilterEnabled,
     autoScopeUnverified = AutoScopeVerification.unverified(config.homeDashboard),
 )

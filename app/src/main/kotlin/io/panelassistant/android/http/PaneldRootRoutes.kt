@@ -31,6 +31,7 @@ internal fun Application.paneldRoot(
     setupRedirectLocation: (ApplicationCall) -> String,
     /** Whether only the stub serves (protocol section 20.8); see [StubEndpoints]. */
     uiRoutesClosed: () -> Boolean = { false },
+    localEntityEditsBlocked: () -> Boolean = { false },
     restApiAuthorization: () -> RestApiAuthorization? = { null },
     restApiProof: RestApiProof = RestApiProof(),
     directPeer: (ApplicationCall) -> String = { it.request.local.remoteAddress },
@@ -52,7 +53,7 @@ internal fun Application.paneldRoot(
             return@intercept finish()
         }
         // A gone page (protocol section 20.8) answers 410 below, after the guards, not the Setup redirect.
-        val gone = StubEndpoints.gone(call.request.httpMethod, call.request.path(), uiRoutesClosed())
+        val gone = StubEndpoints.gone(call.request.httpMethod, call.request.path(), uiRoutesClosed(), localEntityEditsBlocked)
         if (!gone && call.request.uri.substringBefore('?') in PaneldServer.WIZARD_REDIRECT_PAGES &&
             call.request.cookies["wiz_escape"] == null && setupNeedsUser()
         ) {

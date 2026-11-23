@@ -7,6 +7,7 @@ import io.panelassistant.android.HaConnectionAdvertisement
 import io.panelassistant.android.ServedEntityFilterResult
 import io.panelassistant.android.ServedEntityFilterStatus
 import io.panelassistant.android.adoptDashboardEntityInstance
+import io.panelassistant.android.commitDashboardEntityPromotionPolicy
 import io.panelassistant.android.commitDashboardEntityEvidenceReset
 import io.panelassistant.android.commitDashboardEntitySubscription
 import io.panelassistant.android.commitServedEntityFilter
@@ -20,6 +21,7 @@ import io.panelassistant.android.dashboardEntityFilterIds
 import io.panelassistant.android.dashboardEntityLearningApplied
 import io.panelassistant.android.fakePreferences
 import io.panelassistant.android.prepareDashboardEntityInstance
+import io.panelassistant.android.releaseServedEntityFilter
 import io.panelassistant.android.servedEntityFilterState
 import io.panelassistant.android.setDashboardEntityFilter
 import io.panelassistant.android.setDashboardEntityOverrides
@@ -113,6 +115,80 @@ class PanelAssistantEntityFilterManagementAdmissionTest {
             assertEquals(0, fixture.rendererChanges)
         }
     }
+
+    @Test fun handoverRechecksEachLegacySwitchAfterTheRequestWasQueued() = runTest {
+        for (changeStatic in listOf(false, true)) {
+            Fixture(backgroundScope).use { fixture ->
+                val static = !changeStatic
+                val runtime = changeStatic
+                assertTrue(fixture.config.commitDashboardEntityPromotionPolicy(static, runtime, null, true))
+                val request = apply("queued-policy", OTHER_IDS)
+                requireNotNull(request.args).put("legacy_add_policy", legacyPolicy(static, runtime))
+                fixture.requests.onRequest(request)
+                // Change exactly one switch through its normal writer while application is pending.
+                assertTrue(fixture.config.commitDashboardEntityPromotionPolicy(true, true, null, true))
+                val before = fixture.preferences.values.toMap()
+                runCurrent()
+
+                assertEquals("not_commandable", requireNotNull(fixture.answer()).getString("code"))
+                assertEquals(before, fixture.preferences.values)
+                assertNull(Config(fixture.preferences.instance).servedEntityFilterState())
+                assertEquals(0, fixture.rendererChanges)
+            }
+        }
+    }
+
+    @Test fun bothSplitPoliciesHandOverAndServerReconciliationKeepsItsExistingAdmission() = runTest {
+        for (static in listOf(false, true)) {
+            Fixture(backgroundScope).use { fixture ->
+                assertTrue(fixture.config.commitDashboardEntityPromotionPolicy(static, !static, null, true))
+                val first = apply("first-policy")
+                requireNotNull(first.args).put("legacy_add_policy", legacyPolicy(static, !static))
+                fixture.requests.onRequest(first)
+                runCurrent()
+                assertEquals("applied", requireNotNull(fixture.answer()).getString("outcome"))
+                assertEquals(IDS, Config(fixture.preferences.instance).servedEntityFilterState()?.wantedIds)
+
+                val repeat = apply("already-server")
+                requireNotNull(repeat.args).put("legacy_add_policy", legacyPolicy(!static, static))
+                fixture.requests.onRequest(repeat)
+                runCurrent()
+                assertEquals("applied", requireNotNull(fixture.answer()).getString("outcome"))
+                assertEquals(0, fixture.rendererChanges)
+
+                // Re-enter panel authority through the same persistent release transaction. This
+                // fixture leaves the post-release Android catalogue/scheduler to its own callers.
+                assertEquals(ServedEntityFilterStatus.APPLIED,
+                    fixture.config.releaseServedEntityFilter(INSTANCE, expectedOrigin = ORIGIN).status)
+                assertNull(Config(fixture.preferences.instance).servedEntityFilterState())
+                fixture.requests.onRequest(repeat.copy(commandId = "new-handover"))
+                runCurrent()
+                assertEquals("not_commandable", requireNotNull(fixture.answer()).getString("code"))
+                assertNull(fixture.config.servedEntityFilterState())
+            }
+        }
+    }
+
+    @Test fun malformedLegacyAddPoliciesRefuseBeforeAnyAuthorityOrRendererChange() = runTest {
+        val invalid = listOf(JSONObject.NULL, JSONArray(), JSONObject().put("auto_static", true),
+            legacyPolicy(true, false).put("unknown", false), legacyPolicy(true, false).put("auto_static", "true"),
+            legacyPolicy(true, false).put("auto_runtime", 1))
+        Fixture(backgroundScope).use { fixture ->
+            val before = fixture.preferences.values.toMap()
+            for ((index, policy) in invalid.withIndex()) {
+                val request = apply("invalid-policy-$index")
+                requireNotNull(request.args).put("legacy_add_policy", policy)
+                fixture.requests.onRequest(request)
+                runCurrent()
+                assertEquals("invalid_value", requireNotNull(fixture.answer()).getString("code"))
+                assertEquals(before, fixture.preferences.values)
+                assertEquals(0, fixture.rendererChanges)
+            }
+        }
+    }
+
+    private fun legacyPolicy(static: Boolean, runtime: Boolean) =
+        JSONObject().put("auto_static", static).put("auto_runtime", runtime)
 
     @Test fun equalIdsHandOverThroughTheManagementCarrierWithoutRendererChange() = runTest {
         Fixture(backgroundScope).use { fixture ->

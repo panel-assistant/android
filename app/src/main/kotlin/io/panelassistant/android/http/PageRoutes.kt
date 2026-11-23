@@ -5,6 +5,7 @@ import io.panelassistant.android.i18n.AppLocale
 import io.panelassistant.android.i18n.Strings as AppStrings
 import io.panelassistant.android.util.UpdateChecker
 import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.HttpHeaders
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
@@ -190,9 +191,11 @@ internal fun Route.logsPageRoute(
 internal fun Route.entitiesPageRoute(
     requestStrings: (OpCall) -> AppStrings,
     pages: () -> PageShell,
+    localEditsBlocked: () -> Boolean = { false },
     enabled: () -> Boolean,
 ) = ops {
     served("/entities", name = "page.entities") {
+        if (localEditsBlocked()) return@served call.respondText(StubEndpoints.GONE_BODY, ContentType.Application.Json, HttpStatusCode.Gone)
         val strings = requestStrings(call)
         call.response.headers.append(HttpHeaders.Vary, HttpHeaders.AcceptLanguage)
         call.response.headers.append(

@@ -4,7 +4,7 @@ import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.Config
 import io.panelassistant.android.dashboard.EntityLearningManager
 
-/** Internal build selection; ordinary artifacts leave optional observation and reporting absent. */
+/** Build selection for the native offer; the accepted HA session controls access. */
 internal object PanelAssistantEntityFilterPrototype {
     fun runtimeFactory(
         enabled: Boolean = BuildConfig.ENTITY_FILTER_PROTOTYPE,
@@ -19,7 +19,7 @@ internal object PanelAssistantEntityFilterPrototype {
     ): (() -> PanelAssistantFilterObserverRuntime.CapturedDependencies?)? =
         if (enabled) PanelAssistantFilterObserverRuntime::captureDependencies else null
 
-    /** Ordinary builds must still recover ownership retained by an earlier prototype. */
+    /** A compatibility build can recover ownership retained by an earlier server-capable build. */
     fun recoveryFactory(
         enabled: Boolean = BuildConfig.ENTITY_FILTER_PROTOTYPE,
     ): ((Config, EntityLearningManager, () -> Long) -> PanelAssistantEntityFilterRecovery)? =

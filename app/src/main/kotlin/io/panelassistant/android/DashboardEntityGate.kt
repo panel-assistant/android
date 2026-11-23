@@ -710,6 +710,7 @@ internal class DashboardEntityGate(
         val (rows, learning) = entityHoldRows(
             activity, surface.notice, kind, blockingIssues, filterHold?.let(::localizedEntityFilterHoldDetail),
             scope, alive = { !host.destroyed }, actions = entityHoldActions,
+            serverManaged = readConfig().dashboardEntityServerManaged,
         )
         surface.setBody(activity.getString(kind.pill), *rows.toTypedArray())
         statusScreens.showStatusSurface(surface) { showWaitingForEntityBootstrap() }

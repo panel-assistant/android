@@ -20,6 +20,17 @@ object EntityLearningRuntime {
             attachment = CompletableDeferred()
         }
     }
+    internal suspend fun bindLegacyAutoIdentity(
+        route: io.panelassistant.android.HaConnectionRoute,
+        accepted: io.panelassistant.android.panelassistant.PanelAssistantSession,
+        whileCurrent: (() -> Unit) -> Unit,
+    ): (() -> Unit)? {
+        val manager = current ?: return null
+        return manager.bindLegacyAutoIdentity(route, accepted) { action ->
+            whileCurrent { synchronized(manager) { if (current === manager) action() } }
+        }
+    }
+
     fun recordAccessBatch(text: String) { current?.recordAccessBatch(text) }
     fun recordMetricBatch(text: String) { current?.recordMetricBatch(text) }
     fun performanceSummaryJson(): String = current?.performanceSummaryJson() ?: "[]"

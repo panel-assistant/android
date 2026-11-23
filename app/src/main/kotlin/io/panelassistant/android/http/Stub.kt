@@ -99,9 +99,14 @@ internal object StubEndpoints {
         "/" + runCatching { rawPath.decodeURLPart() }.getOrDefault(rawPath).split('/').filter(String::isNotEmpty).joinToString("/")
 
     /** Whether [rawPath] is gone: a step-1 retirement, or any path the stub does not serve once the routes close. */
-    fun gone(method: HttpMethod, rawPath: String, routesClosed: Boolean): Boolean {
+    fun gone(
+        method: HttpMethod,
+        rawPath: String,
+        routesClosed: Boolean,
+        localEntityEditsBlocked: () -> Boolean = { false },
+    ): Boolean {
         val path = normalize(rawPath)
-        return path in RETIRED || (routesClosed && !admits(method, path))
+        return (path == "/entities" && localEntityEditsBlocked()) || path in RETIRED || (routesClosed && !admits(method, path))
     }
 
     private fun matches(template: String, path: String): Boolean {

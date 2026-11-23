@@ -27,6 +27,7 @@ import java.util.UUID
 internal class EntityObserverDocumentBridge private constructor(
     private val port: PanelAssistantFilterObserverPort,
     private val appliedCapture: EntityFilterAppliedEvidence.Capture? = null,
+    val grantLife: String? = null,
 ) {
     val document: String = UUID.randomUUID().toString()
     private val lock = Any()
@@ -252,19 +253,20 @@ internal class EntityObserverDocumentBridge private constructor(
             dependencies: PanelAssistantFilterObserverRuntime.CapturedDependencies,
         ): EntityObserverDocumentBridge? {
             val capture = gate.captureObserverApplied(expectedLease, dependencies.appliedAuthority) ?: return null
-            return create(dependencies.factory, capture)
+            return create(dependencies.factory, capture, dependencies.grantLife)
         }
 
         private fun create(
             nativeFactory: PanelAssistantFilterObserverFactory,
             capture: EntityFilterAppliedEvidence.Capture,
+            grantLife: String? = null,
         ): EntityObserverDocumentBridge? {
             return try {
                 val port = nativeFactory(capture)
                 if (port == null) {
                     capture.close()
                     null
-                } else EntityObserverDocumentBridge(port, capture)
+                } else EntityObserverDocumentBridge(port, capture, grantLife)
             } catch (_: Exception) {
                 runCatching { capture.close() }
                 null
