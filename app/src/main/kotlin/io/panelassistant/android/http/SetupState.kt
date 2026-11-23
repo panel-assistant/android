@@ -112,6 +112,8 @@ internal class SetupState(
     }
 
     /** Whether setup is waiting on a person — the one gate every first-run affordance shares. */
+    fun setupComplete(): Boolean = SetupJourney.evaluate(setupJourneyInputs()).complete
+
     fun setupNeedsUser(): Boolean = SetupJourney.evaluate(setupJourneyInputs()).needsUser
 
     /** Page shells and liveness use only persisted/non-privileged controller state. */

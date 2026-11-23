@@ -19,6 +19,10 @@ import io.ktor.server.response.respondRedirect
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.routing
+import io.ktor.util.AttributeKey
+
+internal const val READD_SETUP_PROOF_HEADER = "X-Panel-Readd-Setup-Proof"
+internal val ReaddSetupRead = AttributeKey<Unit>("ReaddSetupRead")
 
 /** The production HTTP root, also mounted by JVM route tests. */
 internal fun Application.paneldRoot(
@@ -74,6 +78,19 @@ internal fun Application.paneldRoot(
             goneCounts.count(call.request.httpMethod, StubEndpoints.normalize(call.request.path()))
             call.respondText(StubEndpoints.GONE_BODY, ContentType.Application.Json, HttpStatusCode.Gone)
             return@intercept finish()
+        }
+        val readdProof = call.request.headers[READD_SETUP_PROOF_HEADER]
+        if (readdProof != null) {
+            val expected = restApiAuthorization()?.readdSetupProof
+            if (call.request.httpMethod != HttpMethod.Get || call.request.path() != "/api/v1/setup" ||
+                call.request.headers[SETUP_PRESENCE_HEADER] != null || expected == null ||
+                !java.security.MessageDigest.isEqual(expected.toByteArray(), readdProof.toByteArray())
+            ) {
+                call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
+                return@intercept finish()
+            }
+            call.attributes.put(ReaddSetupRead, Unit)
+            return@intercept
         }
         if (!StubEndpoints.admits(call.request.httpMethod, StubEndpoints.normalize(call.request.path()))) {
             val state = restApiAuthorization()

@@ -24,8 +24,6 @@ import io.panelassistant.android.persistence.ProximityCalibrationCustody
 import io.panelassistant.android.persistence.ProximityCalibrationRestore
 import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.InstallProgress
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 internal fun interface RestoreConfigCommit {
     suspend fun apply(
@@ -87,12 +85,9 @@ internal class RestoreExecutor(
         )
         // Recheck live capabilities and the owner's current choice at execution.
         val executionCapabilities = capabilities()
-        val admitted = config.synchronizedTransaction {
+        val admittedPlan = config.synchronizedTransaction {
             configPlan.withAvailableLiveSettings(executionCapabilities, before["adb_keep_off"] == "true")
                 .admitSignIn(config, nowEpochSec())
-        }
-        val admittedPlan = withContext(Dispatchers.IO) {
-            admitted.verifyRestoredSignIn(config, initialRoute, nowEpochSec)
         }
         val acceptedValues = admittedPlan.values
         // Roll back sign-in only if this restore wrote it. In particular, a settings-only

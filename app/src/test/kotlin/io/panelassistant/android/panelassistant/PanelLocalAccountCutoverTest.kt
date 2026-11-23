@@ -292,6 +292,32 @@ class PanelLocalAccountCutoverTest {
             assertEquals(1, endpoint.tokenArguments.size)
         }
 
+    @Test fun `restart before the managed hello recovers on a learned peer only after proving its Core`() =
+        withCutover { configured, _, config, setupRoute, reopened ->
+            Endpoint(tlsFiles).use { peer ->
+                assertTrue(HaConnectionRoutes.learn(config, setupRoute,
+                    HaConnectionAdvertisement(INSTANCE, ADMIN_USER, listOf(peer.httpUrl, peer.url)), "setup-entry"))
+                val cutover = PanelLocalAccountCutover(config, configured.trust) {}
+                assertTrue(cutover.accept(setupRoute, INSTANCE, PANEL_USER, CANDIDATE, CLIENT) { true })
+                configured.stopIngress()
+
+                val stored = reopened()
+                assertEquals(null, HaConnectionRoutes.panelAssistantEntryId(stored))
+                val provider = DashboardHaApiSessionProvider(stored, tls = configured.trust)
+                peer.instance = "e".repeat(32)
+                assertEquals(null, provider.resolve(force = true).accessToken)
+                assertTrue(peer.tokenArguments.isEmpty())
+                peer.instance = INSTANCE
+                val session = provider.resolve(force = true)
+                assertEquals(peer.url, session.baseUrl)
+                assertEquals(CANDIDATE_ACCESS, session.accessToken)
+                assertEquals(listOf("refresh_token" to CANDIDATE, "client_id" to CLIENT), peer.tokenArguments.single())
+                assertEquals(2, peer.instanceRequests.get())
+                assertTrue(peer.proofHeaders.all { (auth, cookie) -> auth == null && cookie == null })
+                assertEquals(peer.url, reopened().haEffectiveUrl)
+            }
+        }
+
     @Test fun `a refusal at the configured HTTPS origin yields to a proved HTTPS peer`() =
         withCutover { configured, _, config, oldRoute, reopened ->
             val cutover = PanelLocalAccountCutover(config, configured.trust) {}
@@ -410,8 +436,10 @@ class PanelLocalAccountCutoverTest {
         val url = "https://localhost:${proxy.port}"
         val trust = tlsFiles.trust
 
+        fun stopIngress() = proxy.close()
+
         override fun close() {
-            proxy.close()
+            stopIngress()
             server.stop(50, 1_000)
         }
     }

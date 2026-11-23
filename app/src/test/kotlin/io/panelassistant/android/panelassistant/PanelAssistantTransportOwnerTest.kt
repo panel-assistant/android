@@ -2545,7 +2545,7 @@ class PanelAssistantTransportOwnerTest {
     @Test fun onlyAnEntryRemovedRefusalReportsThePanelRemoved() = runTest {
         for ((code, expected) in listOf("entry_removed" to 1, "unknown_panel" to 0, "panel_user_mismatch" to 0, "protocol_unsupported" to 0)) {
             var removed = 0
-            val harness = harness(repeating = { FakeConnection(Ha.refusing(code)) }, onEntryRemoved = { removed++ })
+            val harness = harness(repeating = { FakeConnection(Ha.refusing(code)) }, onEntryRemoved = { _, _ -> removed++ })
             harness.owner.replaceDemand(DEMAND)
             runCurrent()
             assertEquals(code, expected, removed)
@@ -2702,7 +2702,7 @@ class PanelAssistantTransportOwnerTest {
         notificationAudioAllowed: () -> Boolean = { true },
         retireNotificationAudio: (Any) -> Unit = {},
         filterReporter: PanelAssistantFilterReporter? = null,
-        onEntryRemoved: (HaApiSession) -> Unit = {},
+        onEntryRemoved: (HaApiSession, String?) -> Unit = { _, _ -> },
     ): Harness {
         val connector = FakeConnector(this, script.toMutableList(), repeating, repeatingFailure)
         val forces = mutableListOf<Boolean>()

@@ -23,6 +23,13 @@ import io.ktor.websocket.readText
 import io.ktor.websocket.send
 import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
+import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.setupIdentityConfirmed
+import io.panelassistant.android.ManageRequest
+import io.panelassistant.android.haRefreshToken
+import io.panelassistant.android.releaseRemovedEntry
+import io.panelassistant.android.setHaRefreshToken
+import io.panelassistant.android.util.HaLink
 import io.panelassistant.android.ManageReply
 import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.SettingsRegistry
@@ -197,6 +204,109 @@ class RestApiOffTest {
         grant(config, peer = "192.168.50.10", key = newPairing())
         assertOff(read("/api/v1/config"), "REST is off after re-enrollment")
     }
+
+    @Test fun `explicit recovery sign-in admits only the new Core setup read after authenticated removal`() =
+        verifyManagedReadd(restEnabled = false)
+
+    @Test fun `managed re-add also verifies the scoped proof with REST enabled`() =
+        verifyManagedReadd(restEnabled = true)
+
+    private fun verifyManagedReadd(restEnabled: Boolean) =
+        withFullReadServer { config, fixture ->
+            assertTrue(config.setHaConnection("https://old-ha.example", "managed-access"))
+            config.setHaRefreshToken("managed-refresh")
+            assertTrue(config.commit(config.editor().putString(
+                HaConnectionRoutes.MANAGED_REFRESH_KEY, HaConnectionRoutes.refreshFingerprint("managed-refresh"),
+            )))
+            grant(config)
+            if (restEnabled) assertTrue(config.commitRaw(requireNotNull(SettingsRegistry.spec("rest_api")), "true"))
+            val oldBinding = HaConnectionRoutes.current(config)
+            assertFalse(releaseRemovedEntry(config, oldBinding))
+            fun field(name: String) =
+                PaneldServer::class.java.getDeclaredField(name).apply { isAccessible = true }
+            fun collaborator(name: String): Any = field(name).get(fixture.server)
+            assertTrue(config.commit(config.editor().putString("dashboard_package", "com.example.dashboard")))
+            config.setupIdentityConfirmed = true
+            val setup = SetupState(
+                config,
+                collaborator("system") as io.panelassistant.android.control.SystemController,
+                collaborator("entityLearning") as io.panelassistant.android.dashboard.EntityLearningManager,
+                collaborator("profile") as io.panelassistant.android.device.DeviceProfile,
+                object : android.content.ContextWrapper(null) {},
+                { 0 },
+                { io.panelassistant.android.DiscoveryResult() },
+                { error("A foreign renderer does not use the built-in WebView") },
+                { false },
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined),
+                collaborator("rendererPreparation") as io.panelassistant.android.util.RendererPreparationCoordinator,
+            )
+            field("setupState").set(fixture.server, setup)
+            field("haOAuth").set(fixture.server, HaOAuthRuntime(
+                config,
+                // Source-text reason: use the production callback copy from the packaged catalogue.
+                { io.panelassistant.android.i18n.CatalogueLoader { File("src/main/assets", it).readText() } },
+                { _, _, _ -> HaLink.AuthorizationCodeExchange.Success(HaLink.OAuthTokens("owner-access", "owner-refresh", 3600)) },
+                AutoBrightnessHttpApi.UNAVAILABLE,
+                { accepted, owner, epoch, ownerAuthorized ->
+                    val tx = PaneldServer::class.java.getDeclaredMethod("acceptedConfigTransaction").apply {
+                        isAccessible = true
+                    }.invoke(fixture.server) as AcceptedConfigTransaction
+                    tx.applyAccepted(
+                        accepted, expectedHaAuthOwner = owner, expectedHaOAuthEpoch = epoch,
+                        haBindingOwnerAuthorized = ownerAuthorized,
+                    )
+                },
+                { false },
+            ))
+            served(fixture) { peer ->
+                val newCore = "192.168.50.18"
+                peer(newCore)
+                if (!restEnabled) assertOff(read("/api/v1/setup"), "setup before recovery")
+                val start = requireNotNull(fixture.manageTable["ha.oauth.start"]).handler.handle(ManageRequest(
+                    "ha.oauth.start",
+                    JSONObject().put("ha_url", "https://new-ha.example"),
+                    CommandOrigin.user("owner").withHeaders(mapOf(HttpHeaders.Host to "127.0.0.1:8888")),
+                    null,
+                ))
+                assertEquals(200, start.status)
+                val state = io.ktor.http.Url((start.result as JSONObject).getString("authorization_url")).parameters["state"]
+                peer("127.0.0.1")
+                val callback = client.get("/api/v1/ha/oauth/callback?state=$state&code=owner-code") {
+                    header(HttpHeaders.Host, "127.0.0.1:8888")
+                }
+                assertEquals(HttpStatusCode.OK, callback.status, callback.bodyAsText())
+                assertEquals("owner-refresh", config.haRefreshToken)
+                val currentBinding = HaConnectionRoutes.current(config)
+                peer(newCore)
+                val proof = requireNotNull(config.managedReaddSetupProof())
+                suspend fun setupRead(supplied: String = proof) = client.get("/api/v1/setup") {
+                    header(READD_SETUP_PROOF_HEADER, supplied)
+                }
+                assertFalse(releaseRemovedEntry(config, oldBinding, proof))
+                assertOff(setupRead(), "without a removal response for the new sign-in")
+
+                assertTrue(releaseRemovedEntry(config, currentBinding, proof))
+                assertOff(setupRead("invalid"), "wrong proof")
+                if (!restEnabled) {
+                    assertOff(read("/api/v1/setup"), "missing proof")
+                    assertOff(post(mapOf("friendly_name" to "Blocked")), "writes stay off")
+                }
+                assertOff(client.get("/api/v1/config") { header(READD_SETUP_PROOF_HEADER, proof) }, "proof on another route")
+                peer("127.0.0.1")
+                assertOff(setupRead("invalid"), "wrong proof from loopback")
+                setup.attest()
+                peer(lan)
+                val response = setupRead()
+                assertApi(response, "setup read independently of the Core connection's ingress")
+                val status = JSONObject(response.bodyAsText())
+                assertEquals(setOf("complete"), status.keys().asSequence().toSet())
+                assertTrue(status.getBoolean("complete"))
+                assertFalse(config.restApiOptionalGranted)
+                assertEquals(restEnabled, config.restApi)
+                grant(config, "192.168.50.19", newPairing())
+                assertOff(setupRead(), "recovery permission after the new session connects")
+            }
+        }
 
     @Test fun `the API stays off while a verified grant is unavailable`() = served { config, _, peer ->
         val configPath = "/api/v1/config"

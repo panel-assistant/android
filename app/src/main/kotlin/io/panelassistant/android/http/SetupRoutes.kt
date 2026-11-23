@@ -42,6 +42,11 @@ internal fun Route.setupRoutes(state: () -> SetupState) = ops {
             GuidedSetupPresence.noteHeartbeat(android.os.SystemClock.elapsedRealtime())
         }
         call.response.headers.append(HttpHeaders.CacheControl, "no-store")
-        call.respondText(state().setupJourneyJson(), ContentType.Application.Json)
+        val body = if (call.http?.attributes?.contains(ReaddSetupRead) == true) {
+            "{\"complete\":${state().setupComplete()}}"
+        } else {
+            state().setupJourneyJson()
+        }
+        call.respondText(body, ContentType.Application.Json)
     }
 }

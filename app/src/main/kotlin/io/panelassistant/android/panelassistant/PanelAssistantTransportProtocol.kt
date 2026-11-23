@@ -370,6 +370,7 @@ internal object PanelAssistantTransportProtocol {
         presence: JSONObject? = null,
         restApiFallback: Boolean = true,
         notificationAudio: Boolean = false,
+        readdSetupProof: String? = null,
     ): String = JSONObject()
         .put("id", id)
         .put("type", COMMAND_HELLO)
@@ -392,6 +393,7 @@ internal object PanelAssistantTransportProtocol {
         .apply { if (presence != null) put("presence", presence) }
         .apply { if (notificationAudio && CAPABILITY_NOTIFICATION_RICH in capabilities) put("notification_audio", true) }
         .apply { if (addresses.isNotEmpty()) put("addresses", JSONArray(addresses)) }
+        .apply { if (readdSetupProof != null) put("readd_setup_proof", readdSetupProof) }
         // An explicit statement that these channels cannot be served here, so the integration removes their
         // entities; a channel merely absent from both lists changes nothing. Omitted when empty.
         .apply { if (unsupported.isNotEmpty()) put("unsupported", JSONArray(unsupported)) }

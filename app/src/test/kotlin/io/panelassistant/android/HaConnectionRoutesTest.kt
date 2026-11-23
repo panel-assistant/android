@@ -695,7 +695,7 @@ class HaConnectionRoutesTest {
             log = {},
             observeForHello = { true },
             onConnection = { session, accepted -> bindAcceptedHello(config, session.route, accepted, onBound = onBound) },
-            onEntryRemoved = { session -> releaseRemovedEntry(config, session.route) },
+            onEntryRemoved = { session, proof -> releaseRemovedEntry(config, session.route, proof) },
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },
         )
         return Native(owner, connects)

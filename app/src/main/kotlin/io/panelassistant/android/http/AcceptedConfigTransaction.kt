@@ -199,6 +199,7 @@ internal class AcceptedConfigTransaction(
                     }
                 }
                 config.stageImportDependencies(editor, accepted)
+                if (expectedHaOAuthEpoch != null && haBindingOwnerAuthorized) config.stageManagedReadd(editor)
                 entityState?.let { config.stageDashboardEntityBackupState(editor, it) }
                 if (!config.commit(
                         editor,

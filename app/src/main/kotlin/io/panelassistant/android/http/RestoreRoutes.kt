@@ -515,7 +515,7 @@ internal class RestoreRoutes(
             if (dryRun) {
                 val preview = config.synchronizedTransaction {
                     configPlan.withAvailableLiveSettings(capabilities(), config.adbKeepOff)
-                        .admitSignIn(config, System.currentTimeMillis() / 1000)
+                        .admitManagedSignIn(config)
                 }
                 requestAccepted = true
                 return call.respondText(

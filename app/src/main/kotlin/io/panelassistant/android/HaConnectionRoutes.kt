@@ -110,26 +110,13 @@ internal object HaConnectionRoutes {
 
     fun hasLearned(config: Config): Boolean = record(config, config.haAuthSnapshot().stableOwner()) != null
 
-    /** Only the current account's learned addresses can make another origin an alias. */
-    fun isKnownOrigin(config: Config, owner: HaAuthOwner, url: String): Boolean {
-        val origin = normalize(url) ?: return false
-        if (origin == normalize(owner.url)) return true
-        return origin in HaConnectionAdvertisement.parse(record(config, owner)?.optJSONObject("connection"))?.urls.orEmpty()
-    }
-
     fun managedAccountConnection(config: Config, owner: HaAuthOwner): HaConnectionAdvertisement? =
         if (isManaged(config, owner)) {
             HaConnectionAdvertisement.parse(record(config, owner)?.optJSONObject("connection"))
         } else null
 
-    fun verify(config: Config, route: HaConnectionRoute, tls: HaWebSocketClients.TlsTrust? = null): Boolean =
-        verify(config, route, route.url, tls)
-
-    /** A new account clears learned routes and starts on the configured address. */
-    fun verifiedCanonicalOrigin(config: Config, route: HaConnectionRoute): String? =
-        normalize(route.owner.url)?.takeIf { verify(config, route, it, null) }
-
-    private fun verify(config: Config, route: HaConnectionRoute, url: String, tls: HaWebSocketClients.TlsTrust?): Boolean {
+    fun verify(config: Config, route: HaConnectionRoute, tls: HaWebSocketClients.TlsTrust? = null): Boolean {
+        val url = route.url
         if (url.isEmpty() || !isCurrent(config, route)) return false
         val known = HaConnectionAdvertisement.parse(record(config, route.owner)?.optJSONObject("connection"))
             ?: return !isManaged(config, route.owner)
@@ -203,9 +190,19 @@ internal object HaConnectionRoutes {
         }
     }
 
-    /** Keep only the proved route until a hello authenticated as the new user teaches alternatives. */
-    fun localAccountConnectionRecord(owner: HaAuthOwner, instanceId: String, userId: String): String =
-        recordValue(owner, owner.url, HaConnectionAdvertisement(instanceId, userId, emptyList()), null).toString()
+    /** Carry the verified installation's candidate addresses into the new account. Resolve proves each before use. */
+    fun localAccountConnectionRecord(
+        config: Config,
+        previousOwner: HaAuthOwner,
+        owner: HaAuthOwner,
+        instanceId: String,
+        userId: String,
+    ): String? {
+        val learned = HaConnectionAdvertisement.parse(record(config, previousOwner)?.optJSONObject("connection"))
+            ?.takeIf { it.instanceId == instanceId } ?: return null
+        val connection = learned.copy(userId = userId, urls = learned.urls.mapNotNull(::httpsOrigin))
+        return recordValue(owner, owner.url, connection, null).toString()
+    }
 
     /** A bound endpoint proves its own instance before either an access or refresh token leaves. */
     fun resolve(config: Config, tls: HaWebSocketClients.TlsTrust? = null): HaConnectionRoute? {
