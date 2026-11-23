@@ -1069,3 +1069,43 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
     await rig.page.getByRole('link', { name: 'Configure the panel', exact: true }).waitFor();
   });
 }
+
+for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]) {
+  test(`Retired entity setup bookmark stays on the completed journey in ${engine}`, async (t) => {
+    const rig = await openRig(t, {
+      initialJourney: journey(null, {
+        complete: true,
+        statuses: {
+          entity_filter: { status: 'skipped', detail: 'server_managed' },
+          render_proof: { status: 'satisfied' },
+        },
+        entity_filter: { relevant: false, enabled: false },
+      }),
+    }, '/#optimize', browserType);
+    assert.match(await rig.page.locator('#wiz-step').innerText(), /Home Assistant is rendering/);
+    assert.equal(await rig.page.getByText('Turn on filtering and load the dashboard').count(), 0);
+    assert.equal(rig.state.requests.filter(({method}) => method === 'POST').length, 0);
+  });
+}
+
+for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]) {
+  test(`Ordinary foreign-renderer dashboard and filter bookmarks retain their revisit routes in ${engine}`, async (t) => {
+    const rig = await openRig(t, {
+      initialJourney: journey(null, {
+        complete: true,
+        statuses: {
+          home_dashboard: { status: 'skipped', detail: 'foreign_renderer' },
+          entity_filter: { status: 'skipped', detail: 'foreign_renderer' },
+          render_proof: { status: 'satisfied' },
+        },
+        entity_filter: { relevant: false, enabled: false },
+      }),
+    }, '/#dash', browserType);
+    assert.match(await rig.page.locator('#wiz-step').innerText(), /revisiting an earlier step/);
+    assert.equal(await rig.page.locator('#hd-host').count(), 1);
+    await rig.page.evaluate(() => { location.hash = 'optimize'; });
+    await rig.page.locator('#ef-verdict').waitFor();
+    assert.match(await rig.page.locator('#wiz-step').innerText(), /revisiting an earlier step/);
+    assert.equal(rig.state.requests.filter(({ method }) => method === 'POST').length, 0);
+  });
+}

@@ -68,6 +68,10 @@ internal fun dashboardEntityTargetKey(instanceKey: String, dashboardPath: String
     return "${key.length}:$key$path"
 }
 
+/** Preserve the verified legacy subscription during handover. */
+internal val Config.legacyAutoSelectionHeld: Boolean
+    get() = BuildConfig.ENTITY_FILTER_PROTOTYPE && hasLegacyAutoHold()
+
 /**
  * Experimental built-in-renderer entity filter. The exact entity ids deliberately live outside the
  * settings registry: they are a potentially large, installation-specific API input rather than a
@@ -419,7 +423,7 @@ fun Config.commitDashboardEntitySubscription(
     entityIds: Collection<String>,
     applied: Boolean,
 ): Boolean = synchronized(CONFIG_LOCK) {
-    if (dashboardEntityServerManaged) return false
+    if (dashboardEntityServerManaged || legacyAutoSelectionHeld) return false
     val normalized = entityIds.asSequence().map(String::trim).filter(String::isNotEmpty)
         .distinct().sorted().joinToString("\n")
     return applyBatch { edit {

@@ -123,6 +123,19 @@ class DashboardActivity private constructor(
         main.post { if (!destroyed) redrawLifecycleBar() }
     }
 
+    private fun attachEntityFilterGrantListener() {
+        val refresh = Runnable {
+            if (!destroyed && BuiltinDashboard.ownsActivity(activityOwner) && web != null &&
+                signInShownForUrl == null && !interstitialShown && !authLatched &&
+                bridge.requiresEntityFilterGrantReload()
+            ) reloadTarget()
+        }
+        BuiltinDashboard.setFilterGrantListener(activityOwner) {
+            main.removeCallbacks(refresh)
+            main.post(refresh)
+        }
+    }
+
     private fun redrawLifecycleBar() {
         // Each owner supplies one atomic snapshot. Cached admission can explain a disconnected
         // dashboard even before the service has observed a lifecycle event.
@@ -548,6 +561,7 @@ class DashboardActivity private constructor(
         rendererScreenHold.attach { apply ->
             runOnUiThread { if (!destroyed && ::activityConfig.isInitialized) apply() }
         }
+        attachEntityFilterGrantListener()
         BuiltinDashboard.setHaLifecycleListener(haLifecycleListener)
         pacer.start()
         val networkAvailable = registerNetworkCallback()

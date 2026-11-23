@@ -252,6 +252,12 @@ internal class PanelAssistantTransportOwner(
     private val filterRecovery: PanelAssistantEntityFilterRecovery? = null,
     /** Resamples captured renderer status after a successful entity-filter management reply send. */
     private val onFilterApplied: () -> Unit = {},
+    /** Capture identity before learning a hello; release its document only after that grant opens. */
+    private val prepareFilterDocument: suspend (io.panelassistant.android.sensors.HaApiSession, PanelAssistantSession, (() -> Unit) -> Unit) -> (() -> Unit)? =
+        { _, _, _ -> null },
+    private val onFilterUnsupported: (io.panelassistant.android.sensors.HaApiSession, PanelAssistantSession, (() -> Unit) -> Unit) -> Unit = { _, _, _ -> },
+    /** Posts a renderer wake. The renderer re-reads the admitted grant when it handles the wake. */
+    private val onFilterGrantChanged: () -> Unit = {},
 ) : AutoCloseable {
     init {
         require(filterLoads == null || filterLoads.reporter === filterReporter)
@@ -292,8 +298,13 @@ internal class PanelAssistantTransportOwner(
      */
     fun createFilterObserver(
         applied: () -> PanelAssistantFilterReporter.Applied?,
+    ): PanelAssistantFilterObserverPort? = createFilterObserver(null, applied)
+
+    fun createFilterObserver(
+        expectedLife: String?,
+        applied: () -> PanelAssistantFilterReporter.Applied?,
     ): PanelAssistantFilterObserverPort? = synchronized(lock) {
-        if (stopped) null else filterLoads?.let { PanelAssistantFilterObserverPort(it, applied) }
+        if (stopped) null else filterLoads?.let { PanelAssistantFilterObserverPort(it, expectedLife, applied) }
     }
 
     /** Start, replace or stop the session to match [next]. An equal demand is a no-op. */
@@ -304,8 +315,7 @@ internal class PanelAssistantTransportOwner(
             if (next == demand && (next == null || job?.isActive == true)) return
             run = synchronized(reclaimLock) { generation.incrementAndGet() }
             filterRecovery?.pause()
-            filterLoads?.close()
-            filterReporter?.close()
+            closeFilterGrant()
             job?.cancel()
             job = null
             // A session replaced for the same Home Assistant (a re-chosen route, a new app version) keeps
@@ -381,8 +391,7 @@ internal class PanelAssistantTransportOwner(
             job = null
             demand = null
             logs?.close()
-            filterLoads?.close()
-            filterReporter?.close()
+            closeFilterGrant()
         }
         status = PanelAssistantTransportStatus()
     }
@@ -390,6 +399,12 @@ internal class PanelAssistantTransportOwner(
     /** Serialize reporting with demand retirement, so an old session cannot overwrite its successor. */
     private fun lifecycleCurrent(run: Long, report: () -> Unit) = synchronized(lock) {
         if (generation.get() == run && !stopped) report()
+    }
+
+    private fun closeFilterGrant() {
+        val wasGranted = filterLoads?.retireGrant() == true
+        filterReporter?.close()
+        if (wasGranted) onFilterGrantChanged()
     }
 
     private sealed interface Retry {
@@ -470,9 +485,16 @@ internal class PanelAssistantTransportOwner(
                         )
                         when (outcome) {
                             is PanelAssistantHelloOutcome.Accepted -> {
-                                if (generation.get() != run ||
-                                    !onConnection(session, outcome.session.copy(presenceOffer = presenceOffer, connectedPeer = opened.connectedPeer))
-                                ) {
+                                val accepted = outcome.session.copy(presenceOffer = presenceOffer, connectedPeer = opened.connectedPeer)
+                                val documentReady = if (generation.get() == run && filterLoads != null) {
+                                    if (CAPABILITY_ENTITY_FILTER in accepted.capabilities) {
+                                        prepareFilterDocument(session, accepted) { action -> lifecycleCurrent(run, action) }
+                                    } else {
+                                        onFilterUnsupported(session, accepted) { action -> lifecycleCurrent(run, action) }
+                                        null
+                                    }
+                                } else null
+                                if (generation.get() != run || !onConnection(session, accepted)) {
                                     throw PanelAssistantProtocolException("Home Assistant connection owner changed")
                                 }
                                 // Release is outside this owner's lock, with the captured attempt checked at Config's write.
@@ -492,10 +514,7 @@ internal class PanelAssistantTransportOwner(
                                 }
                                 val filtering = filterReporter?.takeIf { CAPABILITY_ENTITY_FILTER in outcome.session.capabilities }
                                 val loading = filterLoads?.takeIf { filtering != null }
-                                if (filtering == null) {
-                                    filterLoads?.close()
-                                    filterReporter?.close()
-                                }
+                                if (filtering == null) closeFilterGrant()
                                 // Commands run only on a session that granted them.
                                 val commanding = commands?.takeIf {
                                     PanelAssistantTransportProtocol.CAPABILITY_COMMANDS in outcome.session.capabilities
@@ -527,7 +546,11 @@ internal class PanelAssistantTransportOwner(
                                     }
                                     lifecycleCurrent(run) {
                                         filtering?.open(outcome.session.token)
-                                        loading?.open(outcome.session.token)
+                                        if (loading != null) {
+                                            loading.open(outcome.session.token)
+                                            documentReady?.invoke()
+                                            onFilterGrantChanged()
+                                        }
                                     }
                                     logs?.open(outcome.session.logs.orEmpty(), outcome.session.logsStream)
                                     requests?.open(outcome.session.token, presenceOffer)
@@ -543,8 +566,7 @@ internal class PanelAssistantTransportOwner(
                                     if (streaming != null && streamGrant != null) streaming.open(outcome.session.token, streamGrant)
                                     holdSession(run, opened, outcome.session, reporting, filtering, loading, commanding, speaking, streaming, demand, session, helloId)
                                 } finally {
-                                    filterLoads?.close()
-                                    filterReporter?.close()
+                                    closeFilterGrant()
                                     publish(run, PanelAssistantTransportStatus(PanelAssistantTransportPhase.WAITING, attempt))
                                     logs?.disconnect()
                                     bluetooth?.disconnect()
@@ -615,8 +637,7 @@ internal class PanelAssistantTransportOwner(
                 if (!answeredUnknown) filterRecovery?.pause()
                 // A known-ended session cannot authorize updates while bounded socket cleanup waits.
                 // This also covers an accepted hello whose setup failed before holdSession began.
-                filterLoads?.close()
-                filterReporter?.close()
+                closeFilterGrant()
                 publish(run, PanelAssistantTransportStatus(PanelAssistantTransportPhase.WAITING, attempt))
                 connection?.let { open ->
                     withContext(NonCancellable) {
@@ -801,8 +822,7 @@ internal class PanelAssistantTransportOwner(
             sessionLoop(run, connection, session, reporting, filtering, loading, commanding, managing, frames, speaking, streaming, notifying, helloId)
         } finally {
             // Retire capture authority before coroutineScope waits for a cancelled socket reader.
-            loading?.close()
-            filtering?.close()
+            closeFilterGrant()
             logs?.disconnect()
             bluetooth?.disconnect()
             notifying?.close()

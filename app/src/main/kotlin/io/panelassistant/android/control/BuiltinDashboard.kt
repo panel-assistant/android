@@ -38,7 +38,19 @@ object BuiltinDashboard {
         authLatched = false
         pendingSettings = null
         backHandler = null
+        filterGrantListener = null
         return owner
+    }
+
+    private var filterGrantListener: (() -> Unit)? = null
+
+    @Synchronized internal fun setFilterGrantListener(owner: Long, listener: () -> Unit) {
+        if (ownsActivity(owner)) filterGrantListener = listener
+    }
+
+    internal fun onEntityFilterGrantChanged() {
+        val listener = synchronized(this) { filterGrantListener }
+        listener?.invoke()
     }
 
     @Synchronized fun ownsActivity(owner: Long): Boolean = owner != 0L && activityOwner == owner
@@ -88,6 +100,7 @@ object BuiltinDashboard {
         authLatched = false
         foreground = false
         backHandler = null
+        filterGrantListener = null
     }
 
     // The owning dashboard's Back: true when it went to its previous page, false when it has none.

@@ -243,6 +243,7 @@ internal class ServiceHaLinks(
             filterLoads = filterLoads,
             filterRecovery = filterRuntime?.recovery ?: filterRecoveryFactory?.invoke(haSocketClock),
             onFilterApplied = ::refreshFilterApplied,
+            onFilterGrantChanged = BuiltinDashboard::onEntityFilterGrantChanged,
             addresses = {
                 val primary = runCatching {
                     val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -293,6 +294,20 @@ internal class ServiceHaLinks(
             retireNotificationAudio = cancelNotificationAudio,
             sharedSettings = io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.of(config),
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },
+            prepareFilterDocument = { session, accepted, whileCurrent ->
+                session.route?.takeIf { route ->
+                    config.synchronizedTransaction { captureLegacyAutoIdentity(config, route, allowAdopted = true) != null }
+                }?.let { route ->
+                    io.panelassistant.android.dashboard.EntityLearningRuntime.bindLegacyAutoIdentity(route, accepted, whileCurrent)
+                }
+            },
+            onFilterUnsupported = { session, accepted, whileCurrent ->
+                session.route?.let { route ->
+                    var resumeLocal = false
+                    whileCurrent { resumeLocal = config.releaseUnsupportedLegacyAutoHold(route, accepted) }
+                    if (resumeLocal) io.panelassistant.android.dashboard.EntityLearningRuntime.retryBootstrap()
+                }
+            },
             onConnection = { session, accepted ->
                 bindAcceptedHello(config, session.route, accepted, onBound = {
                     scope.launch {
@@ -320,9 +335,9 @@ internal class ServiceHaLinks(
                 }
             },
         )
-        filterObserverPublication = filterLoads?.let {
-            PanelAssistantFilterObserverRuntime.Publication(
-                panelAssistantTransport,
+        filterObserverPublication = filterLoads?.let { loads ->
+            PanelAssistantFilterObserverRuntime.Publication.forManagedLoads(
+                panelAssistantTransport, loads,
                 appliedAuthority = filterRuntime?.let { runtime -> runtime::appliedAuthority },
             ) {
                 !teardownBoundary.isStopping && runtime().isRunning()

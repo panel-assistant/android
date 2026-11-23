@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.dashboardEntityServerManaged
 import io.panelassistant.android.appVersion
 import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardEntityBackupState
@@ -222,7 +223,9 @@ internal class ConfigValueProjection(
         val displaySizingAvailable = caps.canSetDisplay
         // Include the settable settings PLUS the read-only HA sensors (diagnostics): the latter carry
         // no editable value but still render an expose pip, so the user can opt them into HA.
-        val schemaSpecs = SettingsRegistry.schemaVisibleSpecs(caps)
+        val schemaSpecs = SettingsRegistry.schemaVisibleSpecs(caps).filterNot {
+            it.key == "dashboard_entity_learning" && config.dashboardEntityServerManaged
+        }
         val items = schemaSpecs.joinToString(",") { spec ->
             val options = spec.optionsFor(caps)
             val opts = options.joinToString(",") { s(it) }
