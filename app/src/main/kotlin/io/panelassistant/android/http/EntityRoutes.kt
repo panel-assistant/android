@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.dashboardEntityServerManaged
 import io.panelassistant.android.Config
 import io.panelassistant.android.commitDashboardManualEntityFilter
 import io.panelassistant.android.dashboard.EntityFilterProtocol
@@ -29,7 +30,6 @@ internal class EntityRoutes(
             get("/dashboard/entity-filter") {
                 call.respondText(entityFilterStatusJson(), ContentType.Application.Json)
             }
-            post("/dashboard/entity-filter", name = "dashboard.entity_filter.set") { handleEntityFilterPost(call) }
             get("/dashboard/entities") {
                 call.respondText(
                     entityLearning.entitiesJson(
@@ -64,59 +64,66 @@ internal class EntityRoutes(
             get("/dashboard/entities/issues") {
                 call.respondText(entityLearning.issuesJson(), ContentType.Application.Json)
             }
-            post("/dashboard/entities/issues", name = "dashboard.entities.issues.set") {
-                val obj = receiveEntityAdminJson(call) ?: return@post
+            get("/dashboard/entities/export") {
+                call.response.headers.append("Content-Disposition", "attachment; filename=ha-paneld-entities.json")
+                call.respondTextWriter(ContentType.Application.Json) {
+                    entityLearning.writeExportJson(this)
+                }
+            }
+            localPost("/dashboard/entity-filter", name = "dashboard.entity_filter.set") { handleEntityFilterPost(call) }
+            localPost("/dashboard/entities/issues", name = "dashboard.entities.issues.set") {
+                val obj = receiveEntityAdminJson(call) ?: return@localPost
                 if (!obj.has("fingerprint") || !obj.has("ignored")) {
-                    return@post call.respondText(
+                    return@localPost call.respondText(
                         "fingerprint and ignored are required\n", status = HttpStatusCode.BadRequest,
                     )
                 }
                 val response = runCatching {
                     entityLearning.setIssueIgnored(obj.optString("fingerprint"), obj.optBoolean("ignored"))
                 }.getOrElse {
-                    return@post call.respondText("invalid issue override: ${it.message}\n", status = HttpStatusCode.BadRequest)
+                    return@localPost call.respondText("invalid issue override: ${it.message}\n", status = HttpStatusCode.BadRequest)
                 }
                 call.respondText(response, ContentType.Application.Json)
             }
-            post("/dashboard/entities/sync", name = "dashboard.entities.sync.set") {
+            localPost("/dashboard/entities/sync", name = "dashboard.entities.sync.set") {
                 if (entityLearning.syncNow("manual")) {
                     call.respondText(entityLearning.statusJson(), ContentType.Application.Json, HttpStatusCode.Accepted)
                 } else call.respondText("synchronization already running\n", status = HttpStatusCode.Conflict)
             }
-            post("/dashboard/entities/activate") {
-                val obj = receiveEntityAdminJson(call, allowBlank = true) ?: return@post
+            localPost("/dashboard/entities/activate") {
+                val obj = receiveEntityAdminJson(call, allowBlank = true) ?: return@localPost
                 val response = runCatching { entityLearning.activate(obj.optBoolean("confirm", false)) }.getOrElse {
-                    return@post call.respondText("activation failed: ${it.message}\n", status = HttpStatusCode.BadRequest)
+                    return@localPost call.respondText("activation failed: ${it.message}\n", status = HttpStatusCode.BadRequest)
                 }
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
             }
-            post("/dashboard/entities/policy") {
-                val obj = receiveEntityAdminJson(call) ?: return@post
+            localPost("/dashboard/entities/policy") {
+                val obj = receiveEntityAdminJson(call) ?: return@localPost
                 if (!obj.has("auto_static") || !obj.has("auto_runtime")) {
-                    return@post call.respondText("auto_static and auto_runtime are required\n", status = HttpStatusCode.BadRequest)
+                    return@localPost call.respondText("auto_static and auto_runtime are required\n", status = HttpStatusCode.BadRequest)
                 }
                 val response = runCatching {
                     entityLearning.setPromotionPolicy(obj.optBoolean("auto_static"), obj.optBoolean("auto_runtime"))
                 }.getOrElse {
-                    return@post call.respondText("invalid policy: ${it.message}\n", status = HttpStatusCode.BadRequest)
+                    return@localPost call.respondText("invalid policy: ${it.message}\n", status = HttpStatusCode.BadRequest)
                 }
                 call.respondText(response, ContentType.Application.Json)
             }
-            post("/dashboard/entities/override") {
-                val obj = receiveEntityAdminJson(call) ?: return@post
+            localPost("/dashboard/entities/override") {
+                val obj = receiveEntityAdminJson(call) ?: return@localPost
                 val response = runCatching {
                     entityLearning.setOverride(
                         obj.optString("entity_id"), obj.optString("override"), obj.optBoolean("force", false),
                     )
                 }.getOrElse {
-                    return@post call.respondText("invalid override: ${it.message}\n", status = HttpStatusCode.BadRequest)
+                    return@localPost call.respondText("invalid override: ${it.message}\n", status = HttpStatusCode.BadRequest)
                 }
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
             }
-            post("/dashboard/entities/overrides") {
-                val obj = receiveEntityAdminJson(call) ?: return@post
+            localPost("/dashboard/entities/overrides") {
+                val obj = receiveEntityAdminJson(call) ?: return@localPost
                 val ids = obj.optJSONArray("entity_ids")?.let { array ->
                     (0 until array.length()).map { array.optString(it) }
                 }.orEmpty()
@@ -125,30 +132,33 @@ internal class EntityRoutes(
                         ids, obj.optBoolean("all_candidates", false), obj.optString("override"), obj.optBoolean("force", false),
                     )
                 }.getOrElse {
-                    return@post call.respondText("invalid bulk override: ${it.message}\n", status = HttpStatusCode.BadRequest)
+                    return@localPost call.respondText("invalid bulk override: ${it.message}\n", status = HttpStatusCode.BadRequest)
                 }
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
             }
-            post("/dashboard/entities/reset") {
-                val obj = receiveEntityAdminJson(call, allowBlank = true) ?: return@post
+            localPost("/dashboard/entities/reset") {
+                val obj = receiveEntityAdminJson(call, allowBlank = true) ?: return@localPost
                 val response = runCatching {
                     entityLearning.resetEvidence(
                         confirm = obj.optBoolean("confirm", false),
                         clearFilter = obj.optBoolean("clear_filter", false),
                     )
                 }.getOrElse {
-                    return@post call.respondText("reset failed: ${it.message}\n", status = HttpStatusCode.Conflict)
+                    return@localPost call.respondText("reset failed: ${it.message}\n", status = HttpStatusCode.Conflict)
                 }
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
             }
-            get("/dashboard/entities/export") {
-                call.response.headers.append("Content-Disposition", "attachment; filename=ha-paneld-entities.json")
-                call.respondTextWriter(ContentType.Application.Json) {
-                    entityLearning.writeExportJson(this)
-                }
-            }
+
+        }
+    }
+
+    private fun OpRoutes.localPost(path: String, name: String? = null, body: suspend OpContext.() -> Unit) {
+        post(path, name) {
+            if (config.dashboardEntityServerManaged) {
+                call.respondText("entity filter is managed by Panel Assistant\n", status = HttpStatusCode.Conflict)
+            } else body()
         }
     }
 

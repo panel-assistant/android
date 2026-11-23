@@ -45,8 +45,15 @@ internal fun entityHoldRows(
     scope: CoroutineScope,
     alive: () -> Boolean,
     actions: EntityHoldActions,
+    serverManaged: Boolean,
 ): Pair<List<View?>, EntityLearningViews?> {
     fun text(id: Int, vararg args: Any) = context.getString(id, *args)
+    if (serverManaged) {
+        return listOf(
+            notice.line(text(R.string.preparing_dashboard)),
+            notice.footer(filterHoldDetail ?: text(R.string.entity_scan_preparing_detail)),
+        ) to null
+    }
     return when (kind) {
         EntityHoldKind.LEARNING -> {
             // Deterministic milestones, not a spinner: nobody trusts the circle (hardware review), and the

@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.dashboardEntityServerManaged
 import io.panelassistant.android.panelassistant.PanelAssistantBlobs
 import io.panelassistant.android.panelassistant.PanelAssistantManageReply
 import io.panelassistant.android.sensors.HaApiSessionProvider
@@ -482,6 +483,7 @@ class PaneldServer internal constructor(
                 setupNeedsUser = { setupState.setupNeedsUser() },
                 setupRedirectLocation = ::setupRedirectLocation,
                 uiRoutesClosed = { config.uiRoutesClosed },
+                localEntityEditsBlocked = { config.dashboardEntityServerManaged },
                 restApiAuthorization = config::restApiAuthorization,
                 restApiProof = restApiProof,
                 directPeer = directPeer,
@@ -522,7 +524,7 @@ class PaneldServer internal constructor(
                 }
                 installPageRoute(::requestStrings, { pages }) { strings -> installPageHandler().body(strings) }
                 logsPageRoute(::requestStrings, { pages }) { config.httpPort }
-                entitiesPageRoute(::requestStrings, { pages }) { config.dashboardEntityLearningEnabled && effectiveDashboardIsBuiltin() }
+                entitiesPageRoute(::requestStrings, { pages }, { config.dashboardEntityServerManaged }) { config.dashboardEntityLearningEnabled && effectiveDashboardIsBuiltin() }
                 // Self-contained REST API explorer (no Swagger-UI CDN bundle) + the OpenAPI spec it
                 // renders — the spec also imports into Swagger/Postman for fleet tooling.
                 apiPageRoute(::requestStrings, asset) { config.friendlyName }
@@ -1015,7 +1017,7 @@ class PaneldServer internal constructor(
             admit,
             validate = { values ->
                 val raw = io.ktor.http.Parameters.build { values.forEach { (key, value) -> append(key, value) } }
-                when (val result = normalizeConfigPostParameters(raw, liveCapabilities(managementObservations.snapStaleOk().caps))) {
+                when (val result = normalizeConfigPostParameters(raw, liveCapabilities(managementObservations.snapStaleOk().caps), config.dashboardEntityServerManaged)) {
                     is ConfigPostParameters.Ok -> result.values.names().associateWith { result.values[it].orEmpty() }
                     is ConfigPostParameters.Bad -> null
                 }

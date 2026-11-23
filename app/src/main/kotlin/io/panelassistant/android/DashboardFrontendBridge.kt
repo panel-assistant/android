@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
+import io.panelassistant.android.panelassistant.PanelAssistantFilterObserverRuntime
 import io.panelassistant.android.panelassistant.PanelNotification
 import java.util.LinkedHashMap
 
@@ -131,6 +132,15 @@ internal class DashboardFrontendBridge(
 
     fun current(generation: Long, session: ExternalBusController.Session): Boolean =
         host.rendererCurrent(generation) && externalBus.owns(session) && host.routeCurrent()
+
+    /** A mounted document can acquire source custody only by starting a genuine new navigation. */
+    fun requiresEntityFilterGrantReload(): Boolean {
+        val document = v2BridgeDocument ?: return false
+        if (!document.config.dashboardEntityLearningEnabled || !current(document.generation, document.session)) return false
+        val currentGrant = PanelAssistantFilterObserverRuntime.currentGrantLife()
+        return observerDocument?.bridge?.grantLife != currentGrant &&
+            (currentGrant != null || !document.config.dashboardEntityServerManaged)
+    }
 
     /** Rotate the bounded per-document controller before navigation. The listeners themselves stay
      * attached across ordinary HA reloads/redirects, as in upstream Android; their callback resolves

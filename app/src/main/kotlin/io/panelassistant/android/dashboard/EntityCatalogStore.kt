@@ -690,6 +690,11 @@ class EntityCatalogStore internal constructor(
         arrayOf(instance, path),
     ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else "{}" }
 
+    internal fun provesLegacyAutoIdentity(legacy: String, stable: String, path: String, record: String, ids: String): Boolean {
+        val db = evidenceDatabase?.takeIf { it.isOpen } ?: return false
+        return verifyLegacyAutoRows(db, legacy, stable, path, record, ids)
+    }
+
     /** Committed source and complete STATIC membership from one bounded database result row. */
     internal fun evidenceJson(instance: String, path: String, includeCustody: Boolean = false): String {
         val db = evidenceDatabase?.takeIf { it.isOpen }

@@ -11,6 +11,11 @@ import io.panelassistant.android.canAcceptFirstServedEntityFilter
 import io.panelassistant.android.commitServedEntityFilter
 import io.panelassistant.android.releaseServedEntityFilter
 import io.panelassistant.android.dashboardEntityServerManaged
+import io.panelassistant.android.BuildConfig
+import io.panelassistant.android.abandonLegacyAutoHold
+import io.panelassistant.android.activeLegacyAutoHoldToken
+import io.panelassistant.android.armLegacyAutoHold
+import io.panelassistant.android.legacyAutoSelectionHeld
 import io.panelassistant.android.adoptDashboardEntityInstance
 import io.panelassistant.android.clearDashboardEntityDefaultResolverRebootstrapPending
 import io.panelassistant.android.commitDashboardEntityEvidenceReset
@@ -148,6 +153,8 @@ class EntityLearningManager(
         store.snapshot(instance(), dashboardPath()).catalogCount.takeIf { it > 0 }
     }.getOrNull()
     private var periodicJob: Job? = null
+    private var legacyHandoverDeadline: Job? = null
+    private var legacyHandoverDeadlineToken: String? = null
 
     fun start() {
         if (config.dashboardEntityServerManaged) return
@@ -169,6 +176,10 @@ class EntityLearningManager(
         prepareCurrentTarget()
         val resolverMigration = applyDefaultResolverMigration()
         refreshTargetDiagnostics()
+        if (BuildConfig.ENTITY_FILTER_PROTOTYPE) {
+            config.armLegacyAutoHold(verifyRows = store::provesLegacyAutoIdentity)
+            scheduleLegacyHandoverDeadline()
+        }
         initialized = true
         ensurePeriodicSyncLocked()
         val snapshot = store.snapshot(instance(), dashboardPath())
@@ -252,6 +263,19 @@ class EntityLearningManager(
         }
     }
 
+    @Synchronized private fun scheduleLegacyHandoverDeadline() {
+        val token = config.activeLegacyAutoHoldToken() ?: return
+        if (closed || (token == legacyHandoverDeadlineToken && legacyHandoverDeadline?.isActive == true)) return
+        legacyHandoverDeadline?.cancel()
+        legacyHandoverDeadlineToken = token
+        legacyHandoverDeadline = scope.launch {
+            delay(SYNC_TIMEOUT_MS)
+            synchronized(this@EntityLearningManager) {
+                if (!closed && config.abandonLegacyAutoHold(token)) syncNow("legacy-handover-deadline")
+            }
+        }
+    }
+
     private fun cancelPeriodicSyncLocked() {
         periodicJob?.cancel()
         periodicJob = null
@@ -260,6 +284,7 @@ class EntityLearningManager(
     fun close() {
         synchronized(this) {
             closed = true
+            legacyHandoverDeadline?.cancel()
             cancelPeriodicSyncLocked()
             effectGeneration.incrementAndGet()
             promotionJob?.cancel()
@@ -490,6 +515,7 @@ class EntityLearningManager(
     fun syncNow(reason: String = "manual"): Boolean = synchronized(this) {
         if (config.dashboardEntityServerManaged) return@synchronized false
         ensureInitialized()
+        if (config.legacyAutoSelectionHeld) return@synchronized false
         if (syncJob?.isActive == true) {
             // A rerun latch, never a silent drop. The enable-time bootstrap once no-opped here against a
             // still-running count scan — which, having started with learning OFF, commits no applied
@@ -563,6 +589,7 @@ class EntityLearningManager(
      * hold screen names the sign-in rather than the decision.
      */
     fun probeDashboardChange(reason: String): Boolean = synchronized(this) {
+        if (config.legacyAutoSelectionHeld) return@synchronized false
         if (config.dashboardEntityServerManaged) return@synchronized false
         ensureInitialized()
         if (syncJob?.isActive == true || probeJob?.isActive == true) return@synchronized false
@@ -1020,6 +1047,7 @@ class EntityLearningManager(
 
     private fun queuePromotion(snapshot: EntityLearningPromotionSnapshot) {
         synchronized(this) {
+            if (config.legacyAutoSelectionHeld) return
             if (config.dashboardEntityServerManaged) return
             if (!snapshot.isEligible(effectGeneration.get(), currentEffectState(), bootstrapBlockingIssues)) return
             // Trailing-edge coalescing: a newer snapshot SUPERSEDES a pending one and restarts the wait,
@@ -1609,6 +1637,45 @@ class EntityLearningManager(
             check(stillCurrent() && HaConnectionRoutes.isCurrent(config, route)) { "home-dashboard authority changed during catalog read" }
             catalog
         }.getOrDefault(HomeDashboardCatalog())
+    }
+
+    internal suspend fun bindLegacyAutoIdentity(
+        route: io.panelassistant.android.HaConnectionRoute,
+        accepted: io.panelassistant.android.panelassistant.PanelAssistantSession,
+        whileCurrent: (() -> Unit) -> Unit,
+    ): (() -> Unit)? {
+        // HELLO may precede the service's normal start job. Open the evidence through its
+        // existing owner, arming the guard before a local Auto scan can write a new selection.
+        whileCurrent { if (!closed) ensureInitialized() }
+        val pending = config.activeLegacyAutoHoldToken()
+        val verified = io.panelassistant.android.bindLegacyAutoIdentity(config, route, accepted, { action ->
+            whileCurrent { if (!closed) action() }
+        }, { home, current ->
+            resolveHomeDashboard(home, current, forceLive = true)
+        }, { legacy, stable, path, record, ids ->
+            // This is the authorized grant after the account/home checks. Reinstate custody if
+            // the same account previously answered without the grant.
+            store.provesLegacyAutoIdentity(legacy, stable, path, record, ids) &&
+                config.armLegacyAutoHold(forceGranted = true) { old, new, dashboard, owner, selected ->
+                    old == legacy && new == stable && dashboard == path && owner == record && selected == ids
+                }
+        })
+        if (!verified) {
+            if (pending != null && config.activeLegacyAutoHoldToken() == null) syncNow("legacy-handover-home-changed")
+            return null
+        }
+        scheduleLegacyHandoverDeadline()
+        val hold = config.activeLegacyAutoHoldToken() ?: return null
+        // Verify Auto for this admitted grant before the transport wakes the renderer.
+        return {
+            whileCurrent {
+                config.synchronizedTransaction {
+                    val matches = !closed && config.activeLegacyAutoHoldToken() == hold &&
+                        HaConnectionRoutes.isCurrent(config, route) && HaConnectionRoutes.panelAssistantEntryId(config) == accepted.entryId
+                    if (matches) AutoScopeVerification.markVerified(config.homeDashboard)
+                }
+            }
+        }
     }
 
     /** Resolve from the authenticated legal list without initializing or reading entity-learning state. */

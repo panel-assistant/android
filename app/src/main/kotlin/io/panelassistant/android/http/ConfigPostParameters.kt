@@ -28,6 +28,7 @@ internal sealed class ConfigPostParameters {
 internal fun normalizeConfigPostParameters(
     raw: Parameters,
     caps: Capabilities = Capabilities(),
+    localEntityEditsBlocked: Boolean = false,
 ): ConfigPostParameters {
     val normalized = Parameters.build {
         for (rawName in raw.names()) {
@@ -58,6 +59,9 @@ internal fun normalizeConfigPostParameters(
             val spec = SettingsRegistry.spec(name)
             val accepted = when {
                 spec != null -> {
+                    if (localEntityEditsBlocked && name == "dashboard_entity_learning") {
+                        return ConfigPostParameters.Bad("$name: managed by Panel Assistant")
+                    }
                     if (spec.readOnly) return ConfigPostParameters.Bad("$name: read-only")
                     if (name in SettingsRegistry.directPostExcludedKeys) {
                         val owner = if (name in SettingsRegistry.machineOwnedKeys) {

@@ -16,7 +16,13 @@ internal object PanelAssistantFilterObserverRuntime {
     class CapturedDependencies internal constructor(
         val factory: PanelAssistantFilterObserverFactory,
         val appliedAuthority: (EntityFilterTelemetry.Lease) -> EntityFilterAppliedAuthority?,
-    )
+        val grantLife: String?,
+    ) {
+        internal constructor(
+            factory: PanelAssistantFilterObserverFactory,
+            appliedAuthority: (EntityFilterTelemetry.Lease) -> EntityFilterAppliedAuthority?,
+        ) : this(factory, appliedAuthority, null)
+    }
 
     class Publication private constructor(
         private val owner: PanelAssistantTransportOwner,
@@ -67,19 +73,24 @@ internal object PanelAssistantFilterObserverRuntime {
             captureCurrent()?.dependencies
         }
 
+        internal fun currentGrantLife(): String? = synchronized(lock) {
+            loads?.grantLife()?.takeIf { appliedAuthority != null && admitted(it) }
+        }
+
         private fun captureCurrent(): Capture? {
             val grantLife = loads?.grantLife()
             if (!admitted(grantLife)) return null
             capture?.takeIf { it.grantLife == grantLife }?.let { return it }
             val factory: PanelAssistantFilterObserverFactory = { applied -> create(grantLife, applied) }
             val dependencies = appliedAuthority?.let { supplied ->
-                CapturedDependencies(factory) { lease ->
+                val authority: (EntityFilterTelemetry.Lease) -> EntityFilterAppliedAuthority? = { lease ->
                     if (synchronized(lock) { admitted(grantLife) }) {
                         supplied(lease)?.takeIf { synchronized(lock) { admitted(grantLife) } }
                     } else {
                         null
                     }
                 }
+                CapturedDependencies(factory, authority, grantLife)
             }
             return Capture(grantLife, factory, dependencies).also { capture = it }
         }
@@ -155,5 +166,12 @@ internal object PanelAssistantFilterObserverRuntime {
         val source = synchronized(lock) { current } ?: return null
         val dependencies = source.captureDependencies() ?: return null
         return synchronized(lock) { dependencies.takeIf { current === source } }
+    }
+
+    /** Read only to compare a mounted document with the grant it previously captured. */
+    fun currentGrantLife(): String? {
+        val source = synchronized(lock) { current } ?: return null
+        val grantLife = source.currentGrantLife() ?: return null
+        return synchronized(lock) { grantLife.takeIf { current === source } }
     }
 }

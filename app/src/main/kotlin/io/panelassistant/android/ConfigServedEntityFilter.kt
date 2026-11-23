@@ -117,6 +117,8 @@ internal fun Config.commitServedEntityFilter(
             dashboardEntityAutoRuntime != expectedLegacyAddPolicy.autoRuntime)
     ) return ServedEntityFilterResult(ServedEntityFilterStatus.NOT_COMMANDABLE)
     val changed = applyBatch { edit {
+        remove(LEGACY_AUTO_HOLD_KEY)
+        remove(LEGACY_AUTO_RECOVERY_KEY)
         putString(SERVED_FILTER_AUTHORITY_KEY, "server")
         putString(SERVED_FILTER_INSTANCE_KEY, expectedInstance)
         putString(SERVED_FILTER_ORIGIN_KEY, dashboardEntityInstanceOrigin)
@@ -195,7 +197,7 @@ private fun Config.stageServedFilterSubscription(editor: SharedPreferences.Edito
 }
 
 internal fun clearServedEntityFilter(editor: SharedPreferences.Editor) {
-    editor.remove(SERVED_FILTER_AUTHORITY_KEY)
+    editor.remove(LEGACY_AUTO_HOLD_KEY).remove(SERVED_FILTER_AUTHORITY_KEY)
         .remove(SERVED_FILTER_INSTANCE_KEY)
         .remove(SERVED_FILTER_ORIGIN_KEY)
         .remove(SERVED_FILTER_WANTED_IDS_KEY)

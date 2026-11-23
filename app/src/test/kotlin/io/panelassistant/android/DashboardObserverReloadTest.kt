@@ -1,25 +1,49 @@
 package io.panelassistant.android
 
 import android.os.Handler
+import android.os.SystemClock
 import android.webkit.WebView
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
+import io.panelassistant.android.control.BuiltinDashboard
+import io.panelassistant.android.dashboard.AutoScopeVerification
 import io.panelassistant.android.dashboard.EntityFilterAppliedAuthority
 import io.panelassistant.android.dashboard.EntityFilterProtocol
 import io.panelassistant.android.dashboard.EntityFilterTelemetry
+import io.panelassistant.android.dashboard.EntityLearningProtocol
 import io.panelassistant.android.dashboard.EntityObserverDocumentBridge
 import io.panelassistant.android.panelassistant.PanelAssistantFilterLoadOwner
 import io.panelassistant.android.panelassistant.PanelAssistantFilterObserverPort
+import io.panelassistant.android.panelassistant.PanelAssistantFilterObserverRuntime
 import io.panelassistant.android.panelassistant.PanelAssistantFilterObserverRuntime.CapturedDependencies
 import io.panelassistant.android.panelassistant.PanelAssistantFilterReporter
+import io.panelassistant.android.panelassistant.PanelAssistantHelloIdentity
+import io.panelassistant.android.panelassistant.PanelAssistantTransportConnection
+import io.panelassistant.android.panelassistant.PanelAssistantTransportConnector
+import io.panelassistant.android.panelassistant.PanelAssistantTransportDemand
+import io.panelassistant.android.panelassistant.PanelAssistantTransportOwner
+import io.panelassistant.android.sensors.HaApiSession
+import io.panelassistant.android.sensors.HaApiSessionProvider
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
 /** Real Activity reload, paired publication factory and Gate; only Android registration is a port. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class DashboardObserverReloadTest {
     @Test fun ordinaryReloadRecapturesBeforeNavigationWithoutReinstallingTheFilter() = Fixture().use { f ->
         f.create()
@@ -121,8 +145,222 @@ class DashboardObserverReloadTest {
         assertEquals(listOf("reload"), f.view.calls)
     }
 
-    private class Fixture(injected: Boolean = true) : AutoCloseable {
-        val rig = DashboardRendererRig(DashboardRendererRig.SIGNED_IN + ("dashboard_entity_learning" to true))
+    @Test fun mountedExplicitDashboardReloadsWhenTheFirstFilterGrantArrives() = runTest {
+        mountedDashboardOnSuccessorGrant("/lovelace", initiallyGranted = false)
+    }
+
+    @Test fun mountedVerifiedAutoDashboardReloadsOnNativeReconnectAndRevokesOldHandle() = runTest {
+        mountedDashboardOnSuccessorGrant("", initiallyGranted = true, serverManaged = true)
+    }
+
+    @Test fun mountedLocalDashboardRestoresItsLearnerOnGrantLossAndRecapturesOnReconnect() = runTest {
+        mountedDashboardOnSuccessorGrant("/lovelace", initiallyGranted = true)
+    }
+
+    @Test fun mountedDashboardWithLearningOffDoesNotReloadForAFilterGrant() = runTest {
+        mountedDashboardOnSuccessorGrant("/lovelace", initiallyGranted = false, learningEnabled = false)
+    }
+
+    private suspend fun TestScope.mountedDashboardOnSuccessorGrant(
+        home: String,
+        initiallyGranted: Boolean,
+        serverManaged: Boolean = false,
+        learningEnabled: Boolean = true,
+    ) {
+        val initial = NativeSocket(initiallyGranted, ORIGINAL_SOURCE)
+        val successor = NativeSocket(granted = true, source = FRESH_SOURCE)
+        val sockets = ArrayDeque(listOf(initial, successor))
+        val reporter = PanelAssistantFilterReporter()
+        val loads = PanelAssistantFilterLoadOwner(reporter, monotonicMillis = { testScheduler.currentTime })
+        val credential = HaAuthOwner(DashboardRendererRig.HA, "", "", "token")
+        val demand = PanelAssistantTransportDemand(credential, PanelAssistantHelloIdentity("a".repeat(32), "1.1.0", 1))
+        val owner = PanelAssistantTransportOwner(
+            scope = backgroundScope,
+            auth = HaApiSessionProvider { HaApiSession(DashboardRendererRig.HA, "token", owner = credential) },
+            connector = PanelAssistantTransportConnector { _, _ -> sockets.removeFirst() },
+            workerDispatcher = StandardTestDispatcher(testScheduler),
+            monotonicMillis = { testScheduler.currentTime }, jitter = { it }, log = {},
+            observeForHello = { true }, filterReporter = reporter, filterLoads = loads,
+            onFilterGrantChanged = BuiltinDashboard::onEntityFilterGrantChanged,
+        )
+        val publication = PanelAssistantFilterObserverRuntime.Publication.forManagedLoads(
+            owner, loads, appliedAuthority = { EntityFilterAppliedAuthority("panel", null) }, available = { true },
+        )
+        SystemClock.beginSensorTest()
+        try {
+            PanelAssistantFilterObserverRuntime.install(publication)
+            owner.replaceDemand(demand)
+            runCurrent()
+            Fixture(
+                home = home,
+                learningEnabled = learningEnabled,
+                captureNative = PanelAssistantFilterObserverRuntime::captureDependencies,
+            ).use { f ->
+                f.mountForGrantChanges(serverManaged)
+                if (!learningEnabled) {
+                    initial.disconnect()
+                    advanceTimeBy(1_100)
+                    runCurrent()
+                    assertNotNull(PanelAssistantFilterObserverRuntime.currentGrantLife())
+                    SystemClock.advanceSensorTest(0)
+                    assertTrue(f.view.calls.isEmpty())
+                    assertTrue(successor.contexts.isEmpty())
+                    return@use
+                }
+                val initialDocument = f.documents.singleOrNull()
+                val initialHandle = if (initiallyGranted) {
+                    beginAndCapture(requireNotNull(initialDocument), ORIGINAL_SOURCE)
+                } else {
+                    assertNull(initialDocument)
+                    assertTrue(initial.contexts.isEmpty())
+                    null
+                }
+                val initialRegistration = f.platform.active.single()
+                val documentCount = f.documents.size
+                assertTrue(f.view.calls.isEmpty())
+
+                // Drop only the Panel Assistant socket. The dashboard WebView, Core route and panel identity stay put.
+                initial.disconnect()
+                runCurrent()
+                SystemClock.advanceSensorTest(0)
+                val localFallback = initiallyGranted && !serverManaged
+                val afterLoss = f.platform.active.single()
+                if (localFallback) {
+                    assertEquals(listOf("reload"), f.view.calls)
+                    assertTrue(initialRegistration.removed)
+                    assertNotSame(initialRegistration, afterLoss)
+                } else {
+                    assertTrue(f.view.calls.isEmpty())
+                    assertSame(initialRegistration, afterLoss)
+                }
+                f.view.calls.clear()
+                assertEquals(documentCount, f.documents.size)
+                assertEquals(serverManaged, f.config.dashboardEntityServerManaged)
+                assertEquals(PREPARED.ids, f.config.dashboardEntityFilterIds)
+                if (initialDocument != null && initialHandle != null) {
+                    val retired = rpc(initialDocument, 3, "callback", callback(initialHandle, "light.retired"))
+                    if (localFallback) {
+                        assertEquals("closed", retired.getString("error"))
+                    } else {
+                        assertFalse(retired.getJSONObject("result").getBoolean("accepted"))
+                    }
+                }
+                advanceTimeBy(1_100)
+                runCurrent()
+                assertTrue("the native grant must post to the renderer thread", f.view.calls.isEmpty())
+                SystemClock.advanceSensorTest(0)
+
+                assertEquals(listOf("reload"), f.view.calls)
+                assertTrue(initialRegistration.removed)
+                assertTrue(afterLoss.removed)
+                assertEquals(1, f.filterRegistrations)
+                assertEquals(1, f.platform.active.size)
+                assertEquals(documentCount + 1, f.documents.size)
+                val fresh = f.documents.last()
+                assertNotEquals(initialDocument?.document, fresh.document)
+                assertTrue("native must wait for the new document's actual Core-load callback", successor.contexts.isEmpty())
+                assertTrue(successor.reports.isEmpty())
+                if (initialDocument != null && initialHandle != null) {
+                    val stale = rpc(initialDocument, 4, "callback", callback(initialHandle, "light.retired"))
+                    assertEquals("closed", stale.getString("error"))
+                    assertTrue(successor.reports.isEmpty())
+                }
+
+                val freshHandle = beginAndCapture(fresh, FRESH_SOURCE)
+                assertNotEquals(initialHandle, freshHandle)
+                if (initialHandle != null) {
+                    val misplaced = rpc(fresh, 3, "callback", callback(initialHandle, "light.retired"))
+                    assertFalse(misplaced.getJSONObject("result").getBoolean("accepted"))
+                }
+                val received = rpc(fresh, 4, "callback", callback(freshHandle, "light.named"))
+                assertTrue(received.getJSONObject("result").getBoolean("accepted"))
+                runCurrent()
+                val context = successor.contexts.single()
+                assertEquals("same-token", context.getString("session"))
+                assertEquals("lovelace", context.getString("dashboard"))
+                assertEquals("main", context.getString("view"))
+                val report = successor.reports.single { it.getJSONArray("read").length() > 0 }
+                assertEquals("light.named", report.getJSONArray("read").getString(0))
+                assertFalse(report.getBoolean("complete"))
+            }
+        } finally {
+            SystemClock.endSensorTest()
+            AutoScopeVerification.invalidate()
+            PanelAssistantFilterObserverRuntime.uninstall(publication)
+            owner.close()
+            runCurrent()
+        }
+    }
+
+    private suspend fun beginAndCapture(document: EntityObserverDocumentBridge, hash: String): String {
+        val handle = rpc(document, 1, "begin", JSONObject()
+            .put("request", "core-request")
+            .put("dashboard", "lovelace")
+            .put("view", "main"))
+            .getJSONObject("result").getString("handle")
+        val captured = rpc(document, 2, "capture", JSONObject().put("handle", handle)
+            .put("source", JSONObject().put("version", SOURCE_VERSION).put("hash", hash)))
+        assertTrue(captured.getJSONObject("result").getBoolean("accepted"))
+        return handle
+    }
+
+    private suspend fun rpc(document: EntityObserverDocumentBridge, id: Long, method: String, params: JSONObject): JSONObject =
+        JSONObject(requireNotNull(document.receive(JSONObject().put("v", 1).put("document", document.document)
+            .put("id", id).put("method", method).put("params", params).toString())))
+
+    private fun callback(handle: String, entity: String) = JSONObject()
+        .put("handle", handle)
+        .put("raw", JSONObject().put("type", "entityLearningAccesses").put("payload", JSONObject()
+            .put("accessed", JSONObject().put(entity, 1)).put("missing", JSONArray())).toString())
+
+    private class NativeSocket(private val granted: Boolean, private val source: String) : PanelAssistantTransportConnection {
+        private val inbound = Channel<String>(Channel.UNLIMITED)
+        val contexts = mutableListOf<JSONObject>()
+        val reports = mutableListOf<JSONObject>()
+
+        override suspend fun send(text: String) {
+            val frame = JSONObject(text)
+            val id = frame.getLong("id")
+            val result = when (frame.getString("type")) {
+                "panel_assistant/hello" -> JSONObject().put("protocol", 5).put("session", "same-token")
+                    .put("capabilities", if (granted) JSONArray(listOf("entity_filter")) else JSONArray())
+                    .put("integration", JSONObject().put("version", "1.1.0"))
+                    .put("channels", JSONObject().put("accepted", 0).put("unknown", JSONArray()))
+                "panel_assistant/filter_context" -> {
+                    contexts += frame
+                    JSONObject().put("context", "lease-" + source.take(8))
+                        .put("dashboard", frame.getString("dashboard")).put("view", frame.getString("view"))
+                        .put("incarnation", "incarnation").put("generation", 1).put("audit_eligible", false)
+                        .put("source", JSONObject().put("version", SOURCE_VERSION).put("hash", source).put("revision", 1))
+                }
+                "panel_assistant/filter_report" -> {
+                    reports += frame
+                    JSONObject().put("accepted", 0).put("audit", JSONObject()
+                        .put("status", "incomplete").put("reason", "evidence_only"))
+                }
+                else -> error("Unexpected native request")
+            }
+            inbound.trySend(JSONObject().put("id", id).put("type", "result")
+                .put("success", true).put("result", result).toString())
+        }
+
+        override suspend fun receive(timeoutMs: Long): String? = select {
+            inbound.onReceive { it }
+            onTimeout(timeoutMs) { null }
+        }
+
+        fun disconnect() { inbound.close() }
+        override suspend fun close() = disconnect()
+    }
+
+    private class Fixture(
+        injected: Boolean = true,
+        home: String? = null,
+        learningEnabled: Boolean = true,
+        captureNative: (() -> CapturedDependencies?)? = null,
+    ) : AutoCloseable {
+        val rig = DashboardRendererRig(DashboardRendererRig.SIGNED_IN + ("dashboard_entity_learning" to learningEnabled) +
+            if (home == null) emptyMap() else mapOf("home_dashboard" to home))
         val config = rig.config
         val view = RecordingWebView("${DashboardRendererRig.HA}/lovelace")
         val generation = rig.get("rendererGeneration") as Long
@@ -144,7 +382,7 @@ class DashboardObserverReloadTest {
                     assertTrue("publication capture must precede navigation", view.calls.isEmpty())
                     captures++
                     check(!throwFactory) { "optional native publication failed" }
-                    if (!available) null else CapturedDependencies(
+                    if (captureNative != null) captureNative() else if (!available) null else CapturedDependencies(
                         { status -> supplied += status; PanelAssistantFilterObserverPort(loads, status) },
                         { EntityFilterAppliedAuthority("panel", null) },
                     )
@@ -189,6 +427,37 @@ class DashboardObserverReloadTest {
             bridge.installLearningScripts(view, config)
         }
 
+        fun mountForGrantChanges(serverManaged: Boolean) {
+            val configuredHome = config.homeDashboard
+            val authOwner = config.haAuthSnapshot().stableOwner()
+            val source = if (configuredHome.isBlank()) {
+                AutoScopeVerification.markVerified(configuredHome)
+                EntityLearningProtocol.HomeDashboardSource.USER_DEFAULT
+            } else EntityLearningProtocol.HomeDashboardSource.EXPLICIT
+            val instance = "mounted-dashboard-instance"
+            assertEquals(instance, config.prepareDashboardEntityInstance(DashboardRendererRig.HA, "/lovelace", instance))
+            if (config.dashboardEntityLearningEnabled) {
+                assertTrue(config.commitDashboardEntitySubscription(true, PREPARED.ids, applied = true))
+            }
+            if (serverManaged) {
+                assertEquals(ServedEntityFilterStatus.APPLIED, config.commitServedEntityFilter(
+                    instance, PREPARED.ids, PREPARED.hash,
+                ).status)
+            }
+            assertEquals(serverManaged, config.dashboardEntityServerManaged)
+            gate.configureEntityFilter(config, PREPARED)
+            rig.set("homeDashboardResolution", OwnedHomeDashboardResolution(
+                HomeDashboardResolutionOwner(authOwner, configuredHome),
+                EntityLearningProtocol.HomeDashboardResolution("lovelace", source),
+            ))
+            rig.set("compatibilityReadyUrl", DashboardRendererRig.HA)
+            rig.set("rendererRoute", HaConnectionRoutes.current(config))
+            rig.set("builtAuthOwner", authOwner)
+            rig.phase = RendererPhase.CONNECTED
+            rig.call("attachEntityFilterGrantListener")
+            create()
+        }
+
         fun reload() {
             view.calls.clear()
             rig.call("reloadTarget")
@@ -230,6 +499,11 @@ class DashboardObserverReloadTest {
     }
 
     companion object {
+        private const val SOURCE_VERSION = "pa-lovelace-source-v1"
+        // Codec output for the original Core reply: one main view with an entity card for light.named.
+        // The successor changes the view title from Original to Fresh, producing a different source.
+        private const val ORIGINAL_SOURCE = "66d3632bba9e9b96db7c7e8ebbe5db980a2e07732df62b39aaf4f391ce859bfe"
+        private const val FRESH_SOURCE = "4c4a56c627aad83003c95724c4b8f5ab7d8befe361b1443fd08bae5698939979"
         private val ORIGINS = setOf(DashboardRendererRig.HA)
         private val PREPARED = PreparedEntityFilter(
             "enabled:reload", listOf("light.named"), EntityFilterProtocol.hash(listOf("light.named")), Result.success("prepared script"),

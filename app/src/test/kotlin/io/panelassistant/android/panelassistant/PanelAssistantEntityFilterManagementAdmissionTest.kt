@@ -21,6 +21,7 @@ import io.panelassistant.android.dashboardEntityFilterIds
 import io.panelassistant.android.dashboardEntityLearningApplied
 import io.panelassistant.android.fakePreferences
 import io.panelassistant.android.prepareDashboardEntityInstance
+import io.panelassistant.android.releaseServedEntityFilter
 import io.panelassistant.android.servedEntityFilterState
 import io.panelassistant.android.setDashboardEntityFilter
 import io.panelassistant.android.setDashboardEntityOverrides
@@ -155,9 +156,11 @@ class PanelAssistantEntityFilterManagementAdmissionTest {
                 assertEquals("applied", requireNotNull(fixture.answer()).getString("outcome"))
                 assertEquals(0, fixture.rendererChanges)
 
-                fixture.requests.onRequest(release("release"))
-                runCurrent()
-                assertEquals("applied", requireNotNull(fixture.answer()).getString("outcome"))
+                // Re-enter panel authority through the same persistent release transaction. This
+                // fixture leaves the post-release Android catalogue/scheduler to its own callers.
+                assertEquals(ServedEntityFilterStatus.APPLIED,
+                    fixture.config.releaseServedEntityFilter(INSTANCE, expectedOrigin = ORIGIN).status)
+                assertNull(Config(fixture.preferences.instance).servedEntityFilterState())
                 fixture.requests.onRequest(repeat.copy(commandId = "new-handover"))
                 runCurrent()
                 assertEquals("not_commandable", requireNotNull(fixture.answer()).getString("code"))

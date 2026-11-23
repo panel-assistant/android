@@ -85,7 +85,12 @@ internal class PanelAssistantFilterLoadOwner(
         this.session = session
     }
 
-    fun close() = synchronized(lock) { closeLocked() }
+    /** Returns whether this call ended an admitted grant. */
+    fun close(): Boolean = synchronized(lock) {
+        val wasGranted = life != null
+        closeLocked()
+        wasGranted
+    }
 
     fun grantLife(): String? = synchronized(lock) { life }
 
