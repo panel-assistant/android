@@ -121,8 +121,8 @@ internal fun Config.withBackupReclaimOwner(
 }
 
 /**
- * An authenticated removal retires a current legacy session grant. After explicit recovery sign-in
- * for a managed account, it instead admits the new Core's setup read while the REST policy stays off.
+ * An authenticated removal retires a current legacy session grant. After explicit recovery sign-in,
+ * the matching proof admits the new Core's setup read and preserves the REST policy.
  */
 internal fun releaseRemovedEntry(
     config: Config,

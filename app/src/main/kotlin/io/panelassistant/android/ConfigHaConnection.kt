@@ -339,24 +339,27 @@ internal fun Config.commitPanelLocalAccount(
     isSessionCurrent: () -> Boolean,
 ): Boolean = synchronized(CONFIG_LOCK) {
     if (HaConnectionRoutes.localAccountCutoverRoute(this, expected, instanceId, userId) != expected) return@synchronized false
-    val normalized = admittedHaUrl(candidate.url) ?: return@synchronized false
-    val owner = candidate.stableOwner()
-    if (normalized != owner.url || normalized != HaConnectionRoutes.normalize(expected.url) ||
-        owner == expected.owner || !isSessionCurrent()
+    val serving = admittedHaUrl(candidate.url) ?: return@synchronized false
+    if (serving != candidate.url || serving != HaConnectionRoutes.httpsOrigin(expected.url) ||
+        !isSessionCurrent()
     ) return@synchronized false
-    val record = HaConnectionRoutes.localAccountConnectionRecord(this, expected.owner, owner, instanceId, userId)
+    // The configured HTTPS origin remains recoverable independently of later advertisements.
+    val configured = expected.owner.url.takeIf { HaConnectionRoutes.httpsOrigin(it) != null } ?: serving
+    val owner = candidate.copy(url = configured).stableOwner()
+    if (owner == expected.owner) return@synchronized false
+    val record = HaConnectionRoutes.localAccountConnectionRecord(this, expected.owner, owner, serving, instanceId, userId)
         ?: return@synchronized false
     val committed = durableCommit {
         forgetHaRoutes(this)
         putString(HaConnectionRoutes.RECORD_KEY, record)
         // The transport policy survives edits that discard learned routes while retaining this grant.
         putString(HaConnectionRoutes.MANAGED_REFRESH_KEY, HaConnectionRoutes.refreshFingerprint(owner.refreshToken))
-        stageDashboardEntityHaUrlChange(this, normalized)
+        stageDashboardEntityHaUrlChange(this, configured)
         clearHaDeviceLink(this)
         clearSetupRenderAttestation(this)
         remove("dashboard_launch_path")
         remove("dashboard_launch_path_owner")
-        putString("ha_url", normalized)
+        putString("ha_url", configured)
         putString("ha_token", candidate.accessToken)
         putString("ha_refresh_token", candidate.refreshToken)
         putLong("ha_token_expiry", candidate.tokenExpiry)

@@ -900,13 +900,11 @@ class Config private constructor(
         }
     }
 
-    /** Called in the same transaction as an explicitly authorized OAuth replacement. */
-    internal fun stageManagedReadd(editor: SharedPreferences.Editor) {
-        val alreadyReconnecting = managedReaddSetupProof() != null
-        if (alreadyReconnecting || HaConnectionRoutes.isManaged(this, haAuthSnapshot().stableOwner())) {
-            editor.putString(MANAGED_READD_PROOF_PREF, java.util.UUID.randomUUID().toString())
-            editor.remove(MANAGED_READD_ARMED_PREF)
-        }
+    /** Stage a new setup proof alongside an explicitly authorized replacement of the panel's current sign-in. */
+    internal fun stageReaddSetupProof(editor: SharedPreferences.Editor) {
+        if (haRefreshToken.isBlank() && haToken.isBlank()) return
+        editor.putString(MANAGED_READD_PROOF_PREF, java.util.UUID.randomUUID().toString())
+        editor.remove(MANAGED_READD_ARMED_PREF)
     }
 
     internal fun managedReaddSetupProof(): String? = prefs.getString(MANAGED_READD_PROOF_PREF, null)

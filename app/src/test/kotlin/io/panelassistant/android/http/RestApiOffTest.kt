@@ -205,23 +205,28 @@ class RestApiOffTest {
         assertOff(read("/api/v1/config"), "REST is off after re-enrollment")
     }
 
-    @Test fun `explicit recovery sign-in admits only the new Core setup read after authenticated removal`() =
-        verifyManagedReadd(restEnabled = false)
+    @Test fun `explicit recovery sign-in admits only the new Core setup read after managed removal`() =
+        verifyReadd(previouslyManaged = true, restEnabled = false)
+
+    @Test fun `explicit recovery sign-in admits only the new Core setup read after ordinary sign-in`() =
+        verifyReadd(previouslyManaged = false, restEnabled = false)
 
     @Test fun `managed re-add also verifies the scoped proof with REST enabled`() =
-        verifyManagedReadd(restEnabled = true)
+        verifyReadd(previouslyManaged = true, restEnabled = true)
 
-    private fun verifyManagedReadd(restEnabled: Boolean) =
+    private fun verifyReadd(previouslyManaged: Boolean, restEnabled: Boolean) =
         withFullReadServer { config, fixture ->
-            assertTrue(config.setHaConnection("https://old-ha.example", "managed-access"))
-            config.setHaRefreshToken("managed-refresh")
-            assertTrue(config.commit(config.editor().putString(
-                HaConnectionRoutes.MANAGED_REFRESH_KEY, HaConnectionRoutes.refreshFingerprint("managed-refresh"),
-            )))
+            assertTrue(config.setHaConnection("https://old-ha.example", "previous-access"))
+            config.setHaRefreshToken("previous-refresh")
+            if (previouslyManaged) {
+                assertTrue(config.commit(config.editor().putString(
+                    HaConnectionRoutes.MANAGED_REFRESH_KEY, HaConnectionRoutes.refreshFingerprint("previous-refresh"),
+                )))
+            }
             grant(config)
             if (restEnabled) assertTrue(config.commitRaw(requireNotNull(SettingsRegistry.spec("rest_api")), "true"))
             val oldBinding = HaConnectionRoutes.current(config)
-            assertFalse(releaseRemovedEntry(config, oldBinding))
+            if (previouslyManaged) assertFalse(releaseRemovedEntry(config, oldBinding))
             fun field(name: String) =
                 PaneldServer::class.java.getDeclaredField(name).apply { isAccessible = true }
             fun collaborator(name: String): Any = field(name).get(fixture.server)
@@ -284,7 +289,8 @@ class RestApiOffTest {
                     header(READD_SETUP_PROOF_HEADER, supplied)
                 }
                 assertFalse(releaseRemovedEntry(config, oldBinding, proof))
-                assertOff(setupRead(), "without a removal response for the new sign-in")
+                assertFalse(releaseRemovedEntry(config, currentBinding))
+                assertOff(setupRead(), "without a removal response carrying the proof for the new sign-in")
 
                 assertTrue(releaseRemovedEntry(config, currentBinding, proof))
                 assertOff(setupRead("invalid"), "wrong proof")

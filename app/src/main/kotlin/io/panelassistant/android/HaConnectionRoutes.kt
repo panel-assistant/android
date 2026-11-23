@@ -195,13 +195,14 @@ internal object HaConnectionRoutes {
         config: Config,
         previousOwner: HaAuthOwner,
         owner: HaAuthOwner,
+        serving: String,
         instanceId: String,
         userId: String,
     ): String? {
         val learned = HaConnectionAdvertisement.parse(record(config, previousOwner)?.optJSONObject("connection"))
             ?.takeIf { it.instanceId == instanceId } ?: return null
         val connection = learned.copy(userId = userId, urls = learned.urls.mapNotNull(::httpsOrigin))
-        return recordValue(owner, owner.url, connection, null).toString()
+        return recordValue(owner, serving, connection, null).toString()
     }
 
     /** A bound endpoint proves its own instance before either an access or refresh token leaves. */
@@ -245,9 +246,10 @@ internal object HaConnectionRoutes {
     /** Called at the native owner's existing ping cadence. Three spaced successes follow a quiet hold. */
     fun preferredCandidate(config: Config, nowMs: Long = System.nanoTime() / 1_000_000L): HaConnectionRoute? {
         val route = current(config)
-        if (route.url == route.owner.url ||
-            (isManaged(config, route.owner) && httpsOrigin(route.owner.url) == null)
-        ) return null
+        val preferred = if (isManaged(config, route.owner)) {
+            httpsOrigin(route.owner.url) ?: return null
+        } else route.owner.url
+        if (route.url == preferred) return null
         val stored = record(config, route.owner) ?: return null
         val known = HaConnectionAdvertisement.parse(stored.optJSONObject("connection")) ?: return null
         synchronized(selectionLock) {
@@ -259,7 +261,7 @@ internal object HaConnectionRoutes {
             if (nowMs < nextCheckMs) return null
             nextCheckMs = nowMs + CHECK_INTERVAL_MS
         }
-        val proved = proves(route.owner.url, known.instanceId)
+        val proved = proves(preferred, known.instanceId)
         return synchronized(selectionLock) {
             if (preferredOwner != route || !isCurrent(config, route)) return@synchronized null
             successes = if (proved) successes + 1 else 0

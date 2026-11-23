@@ -20,6 +20,7 @@ import io.panelassistant.android.HaConnectionAdvertisement
 import io.panelassistant.android.HaConnectionRoute
 import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.HaCredentialManager
+import io.panelassistant.android.bindAcceptedHello
 import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.haEffectiveUrl
@@ -27,6 +28,7 @@ import io.panelassistant.android.haRefreshToken
 import io.panelassistant.android.http.JdbcStatePersistence
 import io.panelassistant.android.persistence.SqliteStatePreferences
 import io.panelassistant.android.sensors.DashboardHaApiSessionProvider
+import io.panelassistant.android.sensors.KtorHaCurrentUserTransport
 import io.panelassistant.android.setHaClientId
 import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.setHaRefreshToken
@@ -293,17 +295,26 @@ class PanelLocalAccountCutoverTest {
         }
 
     @Test fun `restart before the managed hello recovers on a learned peer only after proving its Core`() =
+        verifyLearnedHttpsRecovery(afterManagedHello = false)
+
+    @Test fun `restart after the managed hello recovers on a peer that is still advertised`() =
+        verifyLearnedHttpsRecovery(afterManagedHello = true)
+
+    private fun verifyLearnedHttpsRecovery(afterManagedHello: Boolean) =
         withCutover { configured, _, config, setupRoute, reopened ->
             Endpoint(tlsFiles).use { peer ->
                 assertTrue(HaConnectionRoutes.learn(config, setupRoute,
                     HaConnectionAdvertisement(INSTANCE, ADMIN_USER, listOf(peer.httpUrl, peer.url)), "setup-entry"))
                 val cutover = PanelLocalAccountCutover(config, configured.trust) {}
                 assertTrue(cutover.accept(setupRoute, INSTANCE, PANEL_USER, CANDIDATE, CLIENT) { true })
+                assertEquals(null, HaConnectionRoutes.panelAssistantEntryId(reopened()))
+                if (afterManagedHello) {
+                    acceptManagedHello(reopened(), configured.trust, listOf(peer.url))
+                    assertEquals("managed-entry", HaConnectionRoutes.panelAssistantEntryId(reopened()))
+                }
                 configured.stopIngress()
 
-                val stored = reopened()
-                assertEquals(null, HaConnectionRoutes.panelAssistantEntryId(stored))
-                val provider = DashboardHaApiSessionProvider(stored, tls = configured.trust)
+                val provider = DashboardHaApiSessionProvider(reopened(), tls = configured.trust)
                 peer.instance = "e".repeat(32)
                 assertEquals(null, provider.resolve(force = true).accessToken)
                 assertTrue(peer.tokenArguments.isEmpty())
@@ -314,8 +325,88 @@ class PanelLocalAccountCutoverTest {
                 assertEquals(listOf("refresh_token" to CANDIDATE, "client_id" to CLIENT), peer.tokenArguments.single())
                 assertEquals(2, peer.instanceRequests.get())
                 assertTrue(peer.proofHeaders.all { (auth, cookie) -> auth == null && cookie == null })
-                assertEquals(peer.url, reopened().haEffectiveUrl)
+                val stored = reopened()
+                assertEquals(configured.url, stored.haAuthSnapshot().url)
+                assertEquals(peer.url, stored.haEffectiveUrl)
             }
+        }
+
+    @Test fun `restart after cutover on an advertised peer recovers at the unadvertised configured HTTPS origin`() =
+        verifyConfiguredHttpsRecovery(afterManagedHello = false)
+
+    @Test fun `restart after an alternate managed hello still recovers at the unadvertised configured HTTPS origin`() =
+        verifyConfiguredHttpsRecovery(afterManagedHello = true)
+
+    private fun verifyConfiguredHttpsRecovery(afterManagedHello: Boolean) =
+        withCutover { configured, _, config, setupRoute, reopened ->
+            Endpoint(tlsFiles).use { peer ->
+                assertTrue(HaConnectionRoutes.learn(config, setupRoute,
+                    HaConnectionAdvertisement(INSTANCE, ADMIN_USER, listOf(peer.url)), "setup-entry"))
+                // The owner could only reach the configured proxy's foreign Core during setup.
+                configured.instance = "e".repeat(32)
+                val serving = checkNotNull(HaConnectionRoutes.resolve(config, configured.trust))
+                assertEquals(peer.url, serving.url)
+                assertEquals(configured.url, serving.owner.url)
+
+                val expectedExchange = listOf("refresh_token" to CANDIDATE, "client_id" to CLIENT)
+                val cutover = PanelLocalAccountCutover(config, configured.trust) {}
+                assertTrue(cutover.accept(serving, INSTANCE, PANEL_USER, CANDIDATE, CLIENT) { true })
+                assertEquals(expectedExchange, peer.tokenArguments.single())
+                assertEquals(listOf(CANDIDATE_ACCESS, "auth/current_user"), peer.webSocketArguments)
+                val stored = reopened()
+                assertEquals(peer.url, stored.haEffectiveUrl)
+                assertEquals(null, HaConnectionRoutes.panelAssistantEntryId(stored))
+                if (afterManagedHello) {
+                    acceptManagedHello(stored, configured.trust, emptyList())
+                    assertEquals("managed-entry", HaConnectionRoutes.panelAssistantEntryId(reopened()))
+                }
+                peer.stopIngress()
+
+                val restarted = reopened()
+                val provider = DashboardHaApiSessionProvider(restarted, tls = configured.trust)
+                assertEquals(null, provider.resolve(force = true).accessToken)
+                assertTrue(configured.tokenArguments.isEmpty())
+                assertTrue(configured.webSocketArguments.isEmpty())
+
+                configured.instance = INSTANCE
+                val session = provider.resolve(force = true)
+                assertEquals("Managed sign-in should recover using the configured HTTPS origin",
+                    CANDIDATE_ACCESS, session.accessToken)
+                assertEquals(configured.url, session.baseUrl)
+                assertEquals(expectedExchange, configured.tokenArguments.single())
+                assertEquals(PANEL_USER, KtorHaCurrentUserTransport(includeLanguage = false, tls = configured.trust)
+                    .read(session.baseUrl, checkNotNull(session.accessToken)).user?.getString("id"))
+                assertEquals(listOf(CANDIDATE_ACCESS, "auth/current_user"), configured.webSocketArguments)
+                assertEquals(3, configured.instanceRequests.get())
+                assertTrue(configured.proofHeaders.all { (auth, cookie) -> auth == null && cookie == null })
+                val durable = reopened()
+                assertEquals(configured.url, durable.haAuthSnapshot().url)
+                assertEquals(configured.url, durable.haEffectiveUrl)
+                assertEquals(CANDIDATE, durable.haRefreshToken)
+            }
+        }
+
+    private fun acceptManagedHello(config: Config, tls: HaWebSocketClients.TlsTrust, urls: List<String>) {
+        val active = DashboardHaApiSessionProvider(config, tls = tls).resolve(force = false)
+        assertEquals(CANDIDATE_ACCESS, active.accessToken)
+        val hello = PanelAssistantSession(5, "managed-session", listOf("management"), "1.1",
+            HaConnectionAdvertisement(INSTANCE, PANEL_USER, urls), entryId = "managed-entry")
+        assertTrue(bindAcceptedHello(config, active.route, hello))
+    }
+
+    @Test fun `an HTTP configured origin is replaced by the proved HTTPS serving origin at cutover`() =
+        withCutover(origin = Endpoint::httpUrl) { configured, _, config, _, reopened ->
+            // A transport failure demotes the owner's HTTP address in the actual route manager.
+            HaConnectionRoutes.failed(config, HaConnectionRoutes.current(config))
+            val serving = checkNotNull(HaConnectionRoutes.resolve(config, configured.trust))
+            assertEquals(configured.url, serving.url)
+            assertEquals(configured.httpUrl, serving.owner.url)
+
+            val cutover = PanelLocalAccountCutover(config, configured.trust) {}
+            assertTrue(cutover.accept(serving, INSTANCE, PANEL_USER, CANDIDATE, CLIENT) { true })
+            val stored = reopened()
+            assertEquals(configured.url, stored.haAuthSnapshot().url)
+            assertEquals(configured.url, stored.haEffectiveUrl)
         }
 
     @Test fun `a refusal at the configured HTTPS origin yields to a proved HTTPS peer`() =
