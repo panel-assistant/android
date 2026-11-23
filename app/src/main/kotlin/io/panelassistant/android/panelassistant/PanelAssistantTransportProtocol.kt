@@ -671,7 +671,8 @@ internal object PanelAssistantTransportProtocol {
             deadlineMs = deadline(event),
             args = if (op == "webview.install") webViewInstallArgs(event) else event.optJSONObject("args"),
             origin = relayOrigin(event),
-            argsMalformed = (op == "entity_filter.apply" || op == "entity_filter.release") &&
+            argsMalformed = (op == "entity_filter.apply" || op == "entity_filter.release" ||
+                op == PanelLocalAccountManagement.PROBE || op == PanelLocalAccountManagement.OFFER) &&
                 event.has("args") && event.opt("args") !is JSONObject,
         )
     }

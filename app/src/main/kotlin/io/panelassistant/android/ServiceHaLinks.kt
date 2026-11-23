@@ -18,6 +18,8 @@ import io.panelassistant.android.panelassistant.PanelAssistantTransportDemand
 import io.panelassistant.android.panelassistant.PanelAssistantTransportOwner
 import io.panelassistant.android.panelassistant.PanelAssistantVoice
 import io.panelassistant.android.panelassistant.PanelAssistantVoiceStream
+import io.panelassistant.android.panelassistant.PanelLocalAccountCutover
+import io.panelassistant.android.panelassistant.PanelLocalAccountManagement
 import io.panelassistant.android.panelassistant.panelAssistantTransportDemand
 import io.panelassistant.android.sensors.DashboardHaApiSessionProvider
 import io.panelassistant.android.sensors.HaExactEntityStreamOwner
@@ -190,6 +192,12 @@ internal class ServiceHaLinks(
                 localAdb = io.panelassistant.android.panelassistant.LocalAdbRuntime.create(context, scope, config),
                 blobs = managementBlobs,
                 entityFilters = filterRuntime?.management,
+                localAccount = PanelLocalAccountManagement(config, PanelLocalAccountCutover(config, onCommitted = {
+                    scope.launch {
+                        if (!teardownBoundary.isStopping) server().onPanelLocalAccountCommitted()
+                    }
+                    refreshPanelAssistantTransport()
+                })),
             ) { op, args, onPending -> server().managementRequest(op, args, onPending, haSessionAuthority) },
             onConnected = config::markPanelAssistantConnected,
             onLifecycleNotice = { notice -> haLifecycle.onNativeNotice(notice) },

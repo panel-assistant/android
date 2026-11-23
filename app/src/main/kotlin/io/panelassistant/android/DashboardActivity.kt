@@ -1083,11 +1083,11 @@ class DashboardActivity private constructor(
             on(RendererEvent.CONNECTED)
             embodiment.connected()
             publishPendingSettings()
-            BuiltinDashboard.recordConnected(SystemClock.elapsedRealtime()) // TTI: load-start → interactive
-            // First-ever proven render: from here on, an unfinished setup journey is a REPAIR of a panel
-            // that once worked, and the wizard words it that way instead of reading like a factory reset.
-            if (::activityConfig.isInitialized && !activityConfig.setupEverCompleted) {
-                activityConfig.recordBuiltinSetupCompletion()
+            activityConfig.synchronizedTransaction {
+                if (!bridge.current(generation, session)) return@synchronizedTransaction
+                BuiltinDashboard.recordConnected(SystemClock.elapsedRealtime()) // TTI: load-start → interactive
+                // A subsequent unfinished setup journey is a repair once the panel has rendered.
+                if (!activityConfig.setupEverCompleted) activityConfig.recordBuiltinSetupCompletion()
             }
             statusScreens.clearReloadNotice()
             authInvalids = 0; refreshRejects = 0 // auth demonstrably works

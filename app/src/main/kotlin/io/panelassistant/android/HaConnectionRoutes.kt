@@ -121,16 +121,48 @@ internal object HaConnectionRoutes {
             if (known != null && (known.instanceId != advertisement.instanceId || known.userId != advertisement.userId)) {
                 return@synchronizedTransaction false
             }
-            val value = JSONObject().put("owner", fingerprint(route.owner))
-                .put("selected", route.url)
-                .put("connection", JSONObject().put("instance_id", advertisement.instanceId)
-                    .put("user_id", advertisement.userId).put("urls", JSONArray((listOf(route.url).filter { it != route.owner.url } + advertisement.urls).distinct().take(4))))
-                .apply { entryId?.let { put("entry_id", it) } }
+            val value = recordValue(route.owner, route.url, advertisement, entryId)
             // First binding retires any pre-learning renderer whose origin policy still allowed an
             // HTTP-to-HTTPS upgrade. Thereafter only the proved effective origin inherits credentials.
             if (value.toString() == previous?.toString()) true
             else config.commitHaConnectionRecord(route, value.toString(), changedRoute = known == null)
         }
+
+    private fun recordValue(
+        owner: HaAuthOwner,
+        selected: String,
+        advertisement: HaConnectionAdvertisement,
+        entryId: String?,
+    ): JSONObject {
+        val alternate = listOf(selected).filter { it != owner.url }
+        val urls = (alternate + advertisement.urls).distinct().take(4)
+        return JSONObject().put("owner", fingerprint(owner))
+            .put("selected", selected)
+            .put("connection", JSONObject().put("instance_id", advertisement.instanceId)
+                .put("user_id", advertisement.userId).put("urls", JSONArray(urls)))
+            .apply { entryId?.let { put("entry_id", it) } }
+    }
+
+    /** The authenticated hello may have learned this route after the socket took its snapshot. */
+    fun localAccountCutoverRoute(
+        config: Config,
+        sessionRoute: HaConnectionRoute,
+        instanceId: String,
+        candidateUserId: String,
+    ): HaConnectionRoute? = config.synchronizedTransaction {
+        val current = current(config)
+        val stored = record(config, current.owner)
+        val known = HaConnectionAdvertisement.parse(stored?.optJSONObject("connection"))
+        val origin = normalize(current.url) ?: return@synchronizedTransaction null
+        current.takeIf {
+            known?.instanceId == instanceId && known.userId != candidateUserId &&
+                it.owner == sessionRoute.owner && origin == normalize(sessionRoute.url)
+        }
+    }
+
+    /** Keep only the proved route until a hello authenticated as the new user teaches alternatives. */
+    fun localAccountConnectionRecord(owner: HaAuthOwner, instanceId: String, userId: String): String =
+        recordValue(owner, owner.url, HaConnectionAdvertisement(instanceId, userId, emptyList()), null).toString()
 
     /** A bound endpoint proves its own instance before either an access or refresh token leaves. */
     fun resolve(config: Config): HaConnectionRoute? {

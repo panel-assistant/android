@@ -152,7 +152,8 @@ internal suspend fun readOptionalHaLanguage(socket: HaCurrentUserSocket): String
     null
 }
 
-private class KtorHaCurrentUserTransport(
+internal class KtorHaCurrentUserTransport(
+    private val includeLanguage: Boolean = true,
     private val socketFamilyPolicy: () -> AddressFamilyPolicy = { AddressFamilyPolicy.AUTOMATIC },
 ) : HaCurrentUserTransport {
     override suspend fun read(baseUrl: String, accessToken: String): HaCurrentUserRead = withContext(Dispatchers.IO) {
@@ -166,7 +167,7 @@ private class KtorHaCurrentUserTransport(
             socket = active
             val protocol = KtorHaCurrentUserSocket(active)
             val user = withTimeout(TIMEOUT_MS) { readRequiredHaCurrentUser(protocol, accessToken) }
-            HaCurrentUserRead(user, readOptionalHaLanguage(protocol))
+            HaCurrentUserRead(user, if (includeLanguage) readOptionalHaLanguage(protocol) else null)
         } finally {
             runCatching { socket?.close() }
             client.close()

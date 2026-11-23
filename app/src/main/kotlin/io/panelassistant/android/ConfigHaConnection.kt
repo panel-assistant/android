@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import io.panelassistant.android.Config.Companion.CONFIG_LOCK
 import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.Validation
+import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.dashboard.HomeDashboardLaunchCache
 import io.panelassistant.android.util.HaLink
 
@@ -317,6 +318,42 @@ internal fun Config.setHaRefreshedTokenIfOwned(
         putString("ha_token", access)
         putLong("ha_token_expiry", expiryEpochSec)
     }
+}
+
+/** Replace the live auth and route in one durable write without recording an import/restore revision. */
+internal fun Config.commitPanelLocalAccount(
+    expected: HaConnectionRoute,
+    candidate: HaAuthSnapshot,
+    instanceId: String,
+    userId: String,
+    isSessionCurrent: () -> Boolean,
+): Boolean = synchronized(CONFIG_LOCK) {
+    if (HaConnectionRoutes.localAccountCutoverRoute(this, expected, instanceId, userId) != expected) return@synchronized false
+    val normalized = admittedHaUrl(candidate.url) ?: return@synchronized false
+    val owner = candidate.stableOwner()
+    if (normalized != owner.url || normalized != HaConnectionRoutes.normalize(expected.url) ||
+        owner == expected.owner || !isSessionCurrent()
+    ) return@synchronized false
+    val record = HaConnectionRoutes.localAccountConnectionRecord(owner, instanceId, userId)
+    val committed = durableCommit {
+        forgetHaRoutes(this)
+        putString(HaConnectionRoutes.RECORD_KEY, record)
+        stageDashboardEntityHaUrlChange(this, normalized)
+        clearHaDeviceLink(this)
+        clearSetupRenderAttestation(this)
+        remove("dashboard_launch_path")
+        remove("dashboard_launch_path_owner")
+        putString("ha_url", normalized)
+        putString("ha_token", candidate.accessToken)
+        putString("ha_refresh_token", candidate.refreshToken)
+        putLong("ha_token_expiry", candidate.tokenExpiry)
+        putString("ha_client_id", candidate.clientId)
+    }
+    if (committed) {
+        haOAuthAttemptEpoch.incrementAndGet()
+        BuiltinDashboard.invalidateSetupRenderProof()
+    }
+    committed
 }
 
 /** Set (or clear, with "") the OAuth refresh token — provisioning path. */

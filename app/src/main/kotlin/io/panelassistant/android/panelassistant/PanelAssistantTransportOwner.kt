@@ -501,7 +501,10 @@ internal class PanelAssistantTransportOwner(
                                     )
                                     // Start the handshake only once initial sampling can no longer block its carrier.
                                     if (streaming != null && streamGrant != null) streaming.open(outcome.session.token, streamGrant)
-                                    holdSession(run, opened, outcome.session, reporting, filtering, loading, commanding, speaking, streaming, demand.credential, helloId)
+                                    holdSession(
+                                        run, opened, outcome.session, reporting, filtering, loading, commanding,
+                                        speaking, streaming, demand.credential, helloId, session.route,
+                                    )
                                 } finally {
                                     filterLoads?.close()
                                     filterReporter?.close()
@@ -686,6 +689,7 @@ internal class PanelAssistantTransportOwner(
         streaming: PanelAssistantVoiceStream?,
         credential: io.panelassistant.android.HaAuthOwner,
         helloId: Long,
+        route: io.panelassistant.android.HaConnectionRoute?,
     ): String = coroutineScope {
         // Local filter-port receive bound only: suspend the reader rather than drop ACKs.
         // This is not a measured fleet throughput or transport-capacity claim.
@@ -697,7 +701,8 @@ internal class PanelAssistantTransportOwner(
         }?.let {
             PanelAssistantManagementRequests(
                 scope, it, session, monotonicMillis, sharedSettings = sharedSettings, logs = logs,
-                onEntityFilterApplied = onFilterApplied,
+                onEntityFilterApplied = onFilterApplied, route = route,
+                isSessionCurrent = { generation.get() == run },
             )
         }
         val notifying = notifications?.takeIf {

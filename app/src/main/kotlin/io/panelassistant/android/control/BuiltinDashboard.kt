@@ -348,6 +348,11 @@ object BuiltinDashboard {
         frontendEverConnected = false; lastFrontendConnectedAtMs = -1L
     }
 
+    @Synchronized internal fun invalidateSetupRenderProof() {
+        frontendEverConnected = false
+        lastFrontendConnectedAtMs = -1L
+    }
+
     /**
      * Whether Home Assistant's frontend has ever reported itself connected inside the panel's WebView —
      * setup's evidence that the built-in renderer genuinely reached a dashboard rather than merely being
