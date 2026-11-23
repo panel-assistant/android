@@ -266,6 +266,7 @@ internal class ServiceHaLinks(
             notifications = PanelNotificationRuntime,
             sharedSettings = io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.of(config),
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },
+            isManagedRoute = { route -> HaConnectionRoutes.isManaged(config, route.owner) },
             onConnection = { session, accepted ->
                 bindAcceptedHello(config, session.route, accepted, onBound = {
                     scope.launch {

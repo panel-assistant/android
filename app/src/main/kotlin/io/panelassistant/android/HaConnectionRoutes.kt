@@ -100,7 +100,9 @@ internal object HaConnectionRoutes {
         val advertisement = HaConnectionAdvertisement.parse(record?.optJSONObject("connection"))
         val selected = record?.optString("selected")
         val url = selected?.takeIf { it == owner.url || it in advertisement?.urls.orEmpty() } ?: owner.url
-        val effective = if (isManaged(config, owner)) httpsOrigin(url) ?: httpsOrigin(owner.url).orEmpty() else url
+        val effective = if (isManaged(config, owner)) {
+            if (record == null) "" else (httpsOrigin(url) ?: httpsOrigin(owner.url)).orEmpty()
+        } else url
         HaConnectionRoute(owner, effective, config.haRouteEpoch())
     }
 
@@ -108,14 +110,16 @@ internal object HaConnectionRoutes {
 
     fun hasLearned(config: Config): Boolean = record(config, config.haAuthSnapshot().stableOwner()) != null
 
+    fun managedAccountConnection(config: Config, owner: HaAuthOwner): HaConnectionAdvertisement? =
+        if (isManaged(config, owner)) {
+            HaConnectionAdvertisement.parse(record(config, owner)?.optJSONObject("connection"))
+        } else null
+
     fun verify(config: Config, route: HaConnectionRoute, tls: HaWebSocketClients.TlsTrust? = null): Boolean {
         if (route.url.isEmpty() || !isCurrent(config, route)) return false
         val known = HaConnectionAdvertisement.parse(record(config, route.owner)?.optJSONObject("connection"))
-            ?: return true
-        val client = tls?.let {
-            proofClient.newBuilder().sslSocketFactory(it.socketFactory, it.trustManager).build()
-        } ?: proofClient
-        return proves(route.url, known.instanceId, client) && isCurrent(config, route)
+            ?: return !isManaged(config, route.owner)
+        return proves(route.url, known.instanceId, proofClient(tls)) && isCurrent(config, route)
     }
 
     /**
@@ -137,10 +141,12 @@ internal object HaConnectionRoutes {
             if (!isCurrent(config, route)) return@synchronizedTransaction false
             val previous = record(config, route.owner)
             val known = HaConnectionAdvertisement.parse(previous?.optJSONObject("connection"))
+            val managed = isManaged(config, route.owner)
+            if (managed && (known == null || httpsOrigin(route.url) == null)) return@synchronizedTransaction false
             if (known != null && (known.instanceId != advertisement.instanceId || known.userId != advertisement.userId)) {
                 return@synchronizedTransaction false
             }
-            val admitted = if (isManaged(config, route.owner)) {
+            val admitted = if (managed) {
                 advertisement.copy(urls = advertisement.urls.mapNotNull(::httpsOrigin))
             } else advertisement
             val value = recordValue(route.owner, route.url, admitted, entryId)
@@ -188,10 +194,10 @@ internal object HaConnectionRoutes {
         recordValue(owner, owner.url, HaConnectionAdvertisement(instanceId, userId, emptyList()), null).toString()
 
     /** A bound endpoint proves its own instance before either an access or refresh token leaves. */
-    fun resolve(config: Config): HaConnectionRoute? {
+    fun resolve(config: Config, tls: HaWebSocketClients.TlsTrust? = null): HaConnectionRoute? {
         val route = current(config)
         val managed = isManaged(config, route.owner)
-        val stored = record(config, route.owner) ?: return route.takeUnless { managed && route.url.isEmpty() }
+        val stored = record(config, route.owner) ?: return route.takeUnless { managed }
         val known = HaConnectionAdvertisement.parse(stored.optJSONObject("connection")) ?: return null
         val now = System.nanoTime() / 1_000_000L
         val candidates = synchronized(selectionLock) {
@@ -199,17 +205,18 @@ internal object HaConnectionRoutes {
             failures.entries.removeAll { it.value <= now }
             // A failed route yields to its peers but is never the reason nothing is tried.
             val urls = listOf(route.url, route.owner.url) + known.urls
-            (if (managed) urls.mapNotNull(::httpsOrigin) else urls).distinct().sortedBy { it in failures }
+            (if (managed) urls.mapNotNull(::httpsOrigin) else urls).distinct().sortedBy { failures[it] ?: Long.MIN_VALUE }
         }
         // Network work never holds either the configuration lock or the route bookkeeping lock.
+        val client = proofClient(tls)
         for (url in candidates) {
-            if (!proves(url, known.instanceId)) continue
+            if (!proves(url, known.instanceId, client)) continue
             if (!isCurrent(config, route)) return null
             if (url == route.url) return route
             android.util.Log.i(TAG, "Home Assistant route moves from ${route.url} to $url")
             stored.put("selected", url)
             if (!config.commitHaConnectionRecord(route, stored.toString(), changedRoute = true)) return null
-            return current(config)
+            return HaConnectionRoute(route.owner, url, route.epoch + 1).takeIf { isCurrent(config, it) }
         }
         return null
     }
@@ -261,6 +268,10 @@ internal object HaConnectionRoutes {
         stored.put("selected", expected.owner.url)
         config.commitHaConnectionRecord(expected, stored.toString(), changedRoute = true)
     }
+
+    private fun proofClient(tls: HaWebSocketClients.TlsTrust?): okhttp3.OkHttpClient = tls?.let {
+        proofClient.newBuilder().sslSocketFactory(it.socketFactory, it.trustManager).build()
+    } ?: proofClient
 
     /**
      * Whether [base] answers as [instance]. A kept-alive connection the network dropped without a word (every

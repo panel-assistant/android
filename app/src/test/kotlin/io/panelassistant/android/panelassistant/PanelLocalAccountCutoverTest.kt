@@ -26,6 +26,7 @@ import io.panelassistant.android.haEffectiveUrl
 import io.panelassistant.android.haRefreshToken
 import io.panelassistant.android.http.JdbcStatePersistence
 import io.panelassistant.android.persistence.SqliteStatePreferences
+import io.panelassistant.android.sensors.DashboardHaApiSessionProvider
 import io.panelassistant.android.setHaClientId
 import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.setHaRefreshToken
@@ -254,6 +255,72 @@ class PanelLocalAccountCutoverTest {
             assertEquals(1, endpoint.tokenArguments.size)
         }
 
+    @Test fun `a managed origin must prove the original Core again before native auth`() =
+        withCutover { endpoint, _, config, oldRoute, reopened ->
+            val cutover = PanelLocalAccountCutover(config, endpoint.trust) {}
+            assertTrue(cutover.accept(oldRoute, INSTANCE, PANEL_USER, CANDIDATE, CLIENT) { true })
+
+            val restored = reopened()
+            assertEquals(endpoint.url, restored.haEffectiveUrl)
+            val provider = DashboardHaApiSessionProvider(restored, tls = endpoint.trust)
+            endpoint.instance = "d".repeat(32)
+            val proofs = endpoint.instanceRequests.get()
+            assertEquals(null, provider.resolve(force = false).accessToken)
+            assertEquals(null, provider.resolve(force = true).accessToken)
+            assertEquals(proofs + 2, endpoint.instanceRequests.get())
+            assertEquals(1, endpoint.tokenArguments.size)
+            assertTrue(endpoint.proofHeaders.all { (authorization, cookie) -> authorization == null && cookie == null })
+
+            endpoint.instance = INSTANCE
+            assertEquals(CANDIDATE_ACCESS, provider.resolve(force = true).accessToken)
+            assertEquals(2, endpoint.tokenArguments.size)
+        }
+
+    @Test fun `a managed refresh without its Core identity cannot reach the configured HTTPS origin`() =
+        withCutover { endpoint, _, config, oldRoute, reopened ->
+            val cutover = PanelLocalAccountCutover(config, endpoint.trust) {}
+            assertTrue(cutover.accept(oldRoute, INSTANCE, PANEL_USER, CANDIDATE, CLIENT) { true })
+            assertTrue(config.durableCommit { remove(HaConnectionRoutes.RECORD_KEY) })
+
+            val restored = reopened()
+            val provider = DashboardHaApiSessionProvider(restored, tls = endpoint.trust)
+            val proofs = endpoint.instanceRequests.get()
+            assertEquals("", restored.haEffectiveUrl)
+            assertEquals(null, provider.resolve(force = false).accessToken)
+            assertEquals(null, provider.resolve(force = true).accessToken)
+            assertEquals(proofs, endpoint.instanceRequests.get())
+            assertEquals(1, endpoint.tokenArguments.size)
+        }
+
+    @Test fun `a refusal at the configured HTTPS origin yields to a proved HTTPS peer`() =
+        withCutover { configured, _, config, oldRoute, reopened ->
+            val cutover = PanelLocalAccountCutover(config, configured.trust) {}
+            assertTrue(cutover.accept(oldRoute, INSTANCE, PANEL_USER, CANDIDATE, CLIENT) { true })
+
+            assertTrue(config.setHaRefreshedTokenIfOwned(config.haAuthSnapshot(), "expired-managed-access", 1))
+            Endpoint(tlsFiles).use { peer ->
+                val route = HaConnectionRoutes.current(config)
+                assertTrue(HaConnectionRoutes.learn(config, route,
+                    HaConnectionAdvertisement(INSTANCE, PANEL_USER, listOf(peer.httpUrl, peer.url))))
+                val restored = reopened()
+                val provider = DashboardHaApiSessionProvider(restored, tls = configured.trust)
+                configured.tokenStatus = HttpStatusCode.Forbidden
+                val failed = provider.resolve(force = false)
+                assertEquals(null, failed.accessToken)
+                assertFalse(failed.rejected)
+                assertFalse(HaCredentialManager.signInRejected(restored))
+
+                val session = provider.resolve(force = false)
+                assertEquals(peer.url, session.baseUrl)
+                assertEquals(CANDIDATE_ACCESS, session.accessToken)
+                assertEquals(configured.url, reopened().haAuthSnapshot().url)
+                assertEquals(peer.url, reopened().haEffectiveUrl)
+                assertEquals(listOf("refresh_token" to CANDIDATE, "client_id" to CLIENT), peer.tokenArguments.single())
+                assertEquals(1, peer.instanceRequests.get())
+                assertEquals(2, configured.tokenArguments.size)
+            }
+        }
+
     private fun withCutover(
         origin: (Endpoint) -> String = Endpoint::url,
         block: suspend (Endpoint, JdbcStatePersistence, Config, HaConnectionRoute, () -> Config) -> Unit,
@@ -287,11 +354,13 @@ class PanelLocalAccountCutoverTest {
     private class Endpoint(tlsFiles: TestTls) : AutoCloseable {
         @Volatile var instance = INSTANCE
         @Volatile var redirect = false
+        @Volatile var tokenStatus = HttpStatusCode.OK
         @Volatile var userId = PANEL_USER
         @Volatile var isAdmin = false
         @Volatile var beforeUser: () -> Unit = {}
         val redirectFollowed = AtomicBoolean()
         val instanceRequests = AtomicInteger()
+        val proofHeaders = CopyOnWriteArrayList<Pair<String?, String?>>()
         val tokenArguments = CopyOnWriteArrayList<List<Pair<String, String?>>>()
         val webSocketArguments = CopyOnWriteArrayList<String>()
         private val server = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
@@ -299,6 +368,7 @@ class PanelLocalAccountCutoverTest {
             routing {
                 get("/api/panel_assistant/instance") {
                     instanceRequests.incrementAndGet()
+                    proofHeaders += call.request.headers[HttpHeaders.Authorization] to call.request.headers[HttpHeaders.Cookie]
                     call.respondText(JSONObject().put("instance_id", instance).toString())
                 }
                 post("/auth/token") {
@@ -307,6 +377,8 @@ class PanelLocalAccountCutoverTest {
                     if (redirect) {
                         call.response.headers.append(HttpHeaders.Location, "/forwarded")
                         call.respond(HttpStatusCode.TemporaryRedirect)
+                    } else if (tokenStatus != HttpStatusCode.OK) {
+                        call.respond(tokenStatus)
                     } else if (form["grant_type"] == "refresh_token") {
                         call.respondText(JSONObject().put("access_token", CANDIDATE_ACCESS)
                             .put("expires_in", 1800).put("token_type", "Bearer").toString())

@@ -2,6 +2,7 @@ package io.panelassistant.android
 
 import io.panelassistant.android.util.HaLink
 import io.panelassistant.android.util.HaTransportEvidence
+import io.panelassistant.android.util.HaWebSocketClients
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -17,11 +18,12 @@ import java.util.concurrent.TimeoutException
  *   network call.
  * - **One write.** Only the caller that made the request persists the result, and only while the
  *   complete stored generation it started from is still current.
- * - **One refusal.** When Home Assistant terminally refuses the refresh token (revoked, wrong client
- *   id, inactive user), every later caller for that generation gets the same refusal without another
+ * - **One terminal refusal.** When the configured origin refuses an ordinary refresh token, every
+ *   later caller for that generation gets the same refusal without another
  *   request, so N connections converge on one `reauthorization required` state instead of N retry
  *   loops replaying a refused credential. A new generation (sign-in, changed client id or URL) clears
- *   it, and so does [forgetRefusal], the operator's explicit retry.
+ *   it, and so does [forgetRefusal], the operator's explicit retry. A managed user's sign-in can be
+ *   refused by one ingress and still work through another, so those refusals stay on the route.
  *
  * Nothing here opens, closes or notifies a socket: each connection asks when it opens or reconnects,
  * so a refresh made for one consumer never recycles another's healthy connection. A static long-lived
@@ -42,26 +44,28 @@ internal object HaCredentialManager {
         config: Config,
         nowSec: Long = System.currentTimeMillis() / 1000,
         force: Boolean = false,
+        tls: HaWebSocketClients.TlsTrust? = null,
         stillCurrent: () -> Boolean = { true },
     ): DashboardAuth.Result {
         if (!stillCurrent()) return NOT_ATTEMPTED
         val snapshot = config.haAuthSnapshot()
         val owner = snapshot.stableOwner()
-        val route = HaConnectionRoutes.resolve(config) ?: return DashboardAuth.Result(
+        val route = HaConnectionRoutes.resolve(config, tls) ?: return DashboardAuth.Result(
             null,
             transientDetail = "Home Assistant connection unavailable",
             // No route proved itself: a transport failure, whatever the credential's state.
             transientEvidence = HaTransportEvidence.UNKNOWN,
         )
         if (route.owner != owner || !stillCurrent()) return NOT_ATTEMPTED
-        if (snapshot.url.isNotBlank() && snapshot.refreshToken.isNotBlank() && isRefused(owner)) {
+        val managed = HaConnectionRoutes.isManaged(config, owner)
+        if (snapshot.url.isNotBlank() && snapshot.refreshToken.isNotBlank() && !managed && isRefused(owner)) {
             return DashboardAuth.Result(null, rejected = true)
         }
         var committed = true
         val result = DashboardAuth.resolve(
             snapshot.url, snapshot.accessToken, snapshot.refreshToken, snapshot.tokenExpiry, nowSec, force,
         ) { _, _ ->
-            refresh(config, snapshot, route, nowSec).also { committed = it.committed }.refresh
+            refresh(config, snapshot, route, nowSec, managed, tls).also { committed = it.committed }.refresh
         }
         // A caller whose own authority lapsed, or whose credential generation was replaced while the
         // request was in flight, is told nothing was judged; the old generation's answer is not its.
@@ -78,23 +82,34 @@ internal object HaCredentialManager {
     /** Whether Home Assistant refused the sign-in the panel holds now; a new sign-in or address clears it. */
     fun signInRejected(config: Config): Boolean {
         val snapshot = config.haAuthSnapshot()
-        return snapshot.url.isNotBlank() && snapshot.refreshToken.isNotBlank() && isRefused(snapshot.stableOwner())
+        val owner = snapshot.stableOwner()
+        return snapshot.url.isNotBlank() && snapshot.refreshToken.isNotBlank() &&
+            !HaConnectionRoutes.isManaged(config, owner) && isRefused(owner)
     }
 
     private fun isRefused(owner: HaAuthOwner): Boolean = synchronized(lock) { refused == owner }
 
-    private fun refresh(config: Config, snapshot: HaAuthSnapshot, route: HaConnectionRoute, nowSec: Long): Outcome {
+    private fun refresh(
+        config: Config,
+        snapshot: HaAuthSnapshot,
+        route: HaConnectionRoute,
+        nowSec: Long,
+        managed: Boolean,
+        tls: HaWebSocketClients.TlsTrust?,
+    ): Outcome {
         val owner = snapshot.stableOwner()
         val future = CompletableFuture<Outcome>()
         val running = synchronized(lock) {
-            if (refused == owner) return Outcome(HaLink.Refresh.Rejected, committed = true)
+            if (!managed && refused == owner) return Outcome(HaLink.Refresh.Rejected, committed = true)
             inFlight.putIfAbsent(owner, future)
         }
         // Joined outside the lock: the request's owner needs it to finish.
         if (running != null) return join(running)
         var outcome = Outcome(HaLink.Refresh.Transient("Home Assistant token refresh failed"), committed = false)
         try {
-            val fresh = HaLink.refreshAccessToken(route.url, snapshot.refreshToken, snapshot.clientId.ifBlank { "${snapshot.url.trimEnd('/')}/" })
+            if (!HaConnectionRoutes.isCurrent(config, route)) return outcome
+            val clientId = snapshot.clientId.ifBlank { "${snapshot.url.trimEnd('/')}/" }
+            val fresh = HaLink.refreshAccessToken(route.url, snapshot.refreshToken, clientId, tls)
             if (!HaConnectionRoutes.isCurrent(config, route)) return Outcome(fresh, committed = false)
             outcome = when (fresh) {
                 is HaLink.Refresh.Success -> Outcome(
@@ -106,9 +121,9 @@ internal object HaCredentialManager {
                     ),
                 )
                 HaLink.Refresh.Rejected -> {
-                    if (route.url != owner.url) {
-                        // An alternate (for example cloud for a local-only user) can refuse a
-                        // valid credential. Let the existing reconnect lane try the other routes.
+                    if (managed || route.url != owner.url) {
+                        // One ingress can refuse a valid local-only grant even at the configured
+                        // URL. The caller's reconnect can select another proved origin.
                         HaConnectionRoutes.failed(config, route)
                         Outcome(HaLink.Refresh.Transient("Home Assistant connection refused sign-in"), committed = true)
                     } else {

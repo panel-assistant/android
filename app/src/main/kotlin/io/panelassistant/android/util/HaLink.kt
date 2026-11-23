@@ -6,6 +6,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.io.InputStream
+import javax.net.ssl.HttpsURLConnection
 
 /**
  * Home Assistant links and the OAuth token exchange. "Open in Home Assistant" points at this panel's device page,
@@ -124,7 +125,15 @@ object HaLink {
      * the HA Companion makes). Classifies failures — see [Refresh]. Blocking HTTP — call it off the main
      * thread (the renderer's JS-bridge thread is fine).
      */
-    fun refreshAccessToken(base: String, refreshToken: String, clientId: String = ""): Refresh = try {
+    fun refreshAccessToken(base: String, refreshToken: String, clientId: String = ""): Refresh =
+        refreshAccessToken(base, refreshToken, clientId, tls = null)
+
+    internal fun refreshAccessToken(
+        base: String,
+        refreshToken: String,
+        clientId: String,
+        tls: HaWebSocketClients.TlsTrust?,
+    ): Refresh = try {
         // client_id must match the one the refresh token was issued for. Default = HA origin (the
         // frontend's own client_id); override to reuse a token from another client (e.g. the Companion).
         val cid = clientId.ifBlank { "${base.trimEnd('/')}/" }
@@ -132,6 +141,7 @@ object HaLink {
             post(
                 "${base.trimEnd('/')}/auth/token", null,
                 "grant_type=refresh_token&refresh_token=${enc(refreshToken)}&client_id=${enc(cid)}", FORM,
+                tls = tls,
             ),
         )
         val access = json.optString("access_token").takeIf { it.isNotBlank() }
@@ -170,7 +180,8 @@ object HaLink {
         body: String,
         ctype: String,
         maxResponseBytes: Long = MAX_HTTP_RESPONSE_BYTES,
-    ) = req(url, "POST", token, body, ctype, maxResponseBytes)
+        tls: HaWebSocketClients.TlsTrust? = null,
+    ) = req(url, "POST", token, body, ctype, maxResponseBytes, tls)
 
     /** Non-2xx HTTP response — typed so callers can tell a definitive server refusal from a network fault. */
     class HttpError(val code: Int, method: String) : RuntimeException("$method -> $code")
@@ -182,9 +193,11 @@ object HaLink {
         body: String?,
         ctype: String?,
         maxResponseBytes: Long = MAX_HTTP_RESPONSE_BYTES,
+        tls: HaWebSocketClients.TlsTrust? = null,
     ): String {
         val c = (URL(url).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = false
+            if (this is HttpsURLConnection && tls != null) sslSocketFactory = tls.socketFactory
             requestMethod = method; connectTimeout = 5000; readTimeout = 5000
             token?.let { setRequestProperty("Authorization", "Bearer $it") }
             if (body != null) { doOutput = true; ctype?.let { setRequestProperty("Content-Type", it) } }

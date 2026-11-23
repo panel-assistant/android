@@ -40,12 +40,14 @@ internal fun interface HaApiSessionProvider {
 internal class DashboardHaApiSessionProvider(
     private val config: Config,
     private val stillCurrent: () -> Boolean = { true },
+    private val tls: io.panelassistant.android.util.HaWebSocketClients.TlsTrust? = null,
 ) : HaApiSessionProvider {
     override fun resolve(force: Boolean): HaApiSession {
         val expectedUrl = config.haUrl.trim().trimEnd('/')
         val result = HaCredentialManager.resolve(
             config = config,
             force = force,
+            tls = tls,
             stillCurrent = { stillCurrent() && config.haUrl.trim().trimEnd('/') == expectedUrl },
         )
         val current = config.haAuthSnapshot()

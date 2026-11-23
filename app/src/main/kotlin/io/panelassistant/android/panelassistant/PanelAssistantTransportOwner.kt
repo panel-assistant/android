@@ -2,6 +2,7 @@ package io.panelassistant.android.panelassistant
 
 import android.util.Log
 import io.panelassistant.android.HaAuthOwner
+import io.panelassistant.android.HaConnectionRoute
 import io.panelassistant.android.haOriginChanges
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.panelassistant.android.sensors.HaAuthenticationException
@@ -206,7 +207,8 @@ internal class PanelAssistantTransportOwner(
     private val addresses: () -> List<String> = { emptyList() },
     private val onConnection: (io.panelassistant.android.sensors.HaApiSession, PanelAssistantSession) -> Boolean = { _, _ -> true },
     private val checkPreferred: suspend () -> Boolean = { false },
-    private val onTransportFailure: (io.panelassistant.android.HaConnectionRoute) -> Unit = {},
+    private val onTransportFailure: (HaConnectionRoute) -> Unit = {},
+    private val isManagedRoute: (HaConnectionRoute) -> Boolean = { false },
     /** The current session's Home Assistant refused the hello `entry_removed`: its Panel Assistant removed this panel. */
     private val onEntryRemoved: (io.panelassistant.android.sensors.HaApiSession) -> Unit = {},
     private val logs: PanelAssistantLogs? = null,
@@ -373,6 +375,7 @@ internal class PanelAssistantTransportOwner(
         var attempt = 0
         var forceAuth = false
         var authRefreshed = false
+        val rejectedRoutes = mutableSetOf<String>()
         var warmUntil = monotonicMillis() + warmupWindowMs
         while (generation.get() == run) {
             val attemptJob = currentCoroutineContext()[Job]
@@ -383,12 +386,13 @@ internal class PanelAssistantTransportOwner(
             var answeredUnknown = false
             var hadSession = false
             var connection: PanelAssistantTransportConnection? = null
-            var attemptedRoute: io.panelassistant.android.HaConnectionRoute? = null
+            var attemptedRoute: HaConnectionRoute? = null
             val retry: Retry = try {
                 publish(run, PanelAssistantTransportStatus(PanelAssistantTransportPhase.CONNECTING, attempt))
                 val session = auth.resolve(forceAuth)
-                forceAuth = false
                 val token = session.accessToken
+                // Keep bypassing a rejected cached token while a refresh is transiently blocked.
+                if (token != null) forceAuth = false
                 when {
                     token == null && session.rejected -> Retry.Slow(REFUSAL_CREDENTIAL_REJECTED)
                     // The credential is held but Home Assistant was not reachable: no route proved
@@ -450,6 +454,7 @@ internal class PanelAssistantTransportOwner(
                                 onConnected()
                                 attempt = 0
                                 authRefreshed = false
+                                rejectedRoutes.clear()
                                 publish(run, PanelAssistantTransportStatus(
                                     PanelAssistantTransportPhase.CONNECTED,
                                     session = outcome.session,
@@ -560,12 +565,22 @@ internal class PanelAssistantTransportOwner(
                     log("native transport attempt failed: ${cancelled.javaClass.simpleName}")
                 }
             } catch (rejected: HaAuthenticationException) {
-                if (authRefreshed) {
-                    Retry.Slow(REFUSAL_AUTH_INVALID)
-                } else {
-                    authRefreshed = true
-                    forceAuth = true
-                    Retry.Fast(REFUSAL_AUTH_INVALID)
+                val route = attemptedRoute
+                when {
+                    !authRefreshed -> {
+                        authRefreshed = true
+                        forceAuth = true
+                        Retry.Fast(REFUSAL_AUTH_INVALID)
+                    }
+                    route != null && isManagedRoute(route) && rejectedRoutes.add(route.url) -> {
+                        // A fresh managed token may still be usable through a proved peer.
+                        onTransportFailure(route)
+                        Retry.Fast(REFUSAL_AUTH_INVALID)
+                    }
+                    else -> {
+                        rejectedRoutes.clear()
+                        Retry.Slow(REFUSAL_AUTH_INVALID)
+                    }
                 }
             } catch (failure: Exception) {
                 lifecycleCurrent(run, onLifecycleDisconnected)
