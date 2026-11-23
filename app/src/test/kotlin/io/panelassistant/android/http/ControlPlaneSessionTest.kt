@@ -1,12 +1,23 @@
 package io.panelassistant.android.http
 
 import com.sun.net.httpserver.HttpServer
+import io.ktor.client.request.get
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
+import io.ktor.server.routing.routing
+import io.ktor.server.testing.testApplication
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.panelassistant.PanelAssistantBlobs
 import io.panelassistant.android.panelassistant.PanelAssistantManageReply
 import io.panelassistant.android.security.ApprovalBroker
 import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.sensors.HaApiSession
+import io.panelassistant.android.storage.DisposableDataClass
+import io.panelassistant.android.storage.DisposableFileSweeper
+import io.panelassistant.android.storage.appOwnedDisposableFileRules
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.InstallProgress
 import kotlinx.coroutines.CompletableDeferred
@@ -26,6 +37,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
 import java.net.InetSocketAddress
 import java.security.MessageDigest
 
@@ -83,8 +95,18 @@ class ControlPlaneSessionTest {
         PanelAssistantBlobs({ HaApiSession("http://127.0.0.1:${homeAssistant.address.port}", "panel-token") })
     }
 
+    private var streamable: suspend () -> PanelBackupBuilder.Streamable = { error("unexpected streamed backup") }
+    private var fixture: PaneldServerHttpFixture? = null
+
+    @After fun closeFixture() = fixture?.close() ?: Unit
+
+    private fun fixture() = fixture ?: PaneldServerHttpFixture().also { fixture = it }
+
     private val installed = mutableListOf<ByteArray>()
     private val pending = PendingUploadStore { "upload-token" }.also { it.open() }
+    private val apkCache by lazy { temporary.newFolder("apk-cache") }
+    private var beforeApkInspection: (File) -> Unit = {}
+    private var beforeApkInstall: () -> Unit = {}
     private var built: PanelBackup.Artifact? = null
     private val backupRequests = mutableListOf<Pair<CompanionBackupRequest, String>>()
 
@@ -111,6 +133,7 @@ class ControlPlaneSessionTest {
             backupRequests += request to passphrase
             PanelBackup.Artifact(temporary.newFile("panel-backup.zip").apply { writeBytes(BACKUP) }, "zip").also { built = it }
         },
+        streamableBackup = { streamable() },
         backupFileStem = { "test-panel" },
         apkUpload = ApkUploadRouteDependencies(
             enabled = { true },
@@ -118,11 +141,18 @@ class ControlPlaneSessionTest {
             confirmedSelfUpdate = { true },
             ownPackage = "own.panel",
             pending = pending,
-            createStagingFile = { temporary.newFile() },
-            inspect = { staged -> UploadedApkIdentity("own.panel", String(staged.readBytes()), null) },
+            createStagingFile = { ApkUploadStaging.create(apkCache) },
+            inspect = { staged ->
+                beforeApkInspection(staged)
+                UploadedApkIdentity("own.panel", String(staged.readBytes()), null)
+            },
             startInstall = { claimed, progress ->
-                installed += claimed.file.readBytes()
-                InstallProgress.finish(progress, "installed")
+                try {
+                    beforeApkInstall()
+                    installed += claimed.file.readBytes()
+                } finally {
+                    InstallProgress.finish(progress, "installed")
+                }
             },
             maxBytes = 64,
             receiveBody = { input, output, maxBytes -> BoundedStreams.copy(input, output, maxBytes) },
@@ -176,6 +206,38 @@ class ControlPlaneSessionTest {
         assertArrayEquals(apk, installed.single())
     }
 
+    @Test fun sameArtifactRetrySurvivesAClockStepDuringReceiveStageAndInstall() {
+        val apk = "1.0.1".toByteArray()
+        val installedApk = temporary.newFile("base.apk").apply { writeBytes(apk) }
+        val previousUpload = File(apkCache, "apk-upload-0123456789abcdef0123456789abcdef-123.apk").apply {
+            writeBytes(apk)
+            assertTrue(setLastModified(996_000L))
+        }
+        val processBoundary = 1_000_000L
+        var wallTime = processBoundary
+        val rule = appOwnedDisposableFileRules(apkCache, temporary.root, installedApk = installedApk) { true }
+            .single { it.dataClass == DisposableDataClass.DOWNLOADS }
+        val sweep = DisposableFileSweeper(processBoundary, nowMillis = { wallTime })
+        beforeApkInspection = { received ->
+            // The sweep sampled its boundary before the upload finished receiving after a clock step.
+            wallTime = 997_000L
+            assertTrue(received.setLastModified(wallTime))
+            sweep.sweep(rule)
+            assertFalse(previousUpload.exists())
+        }
+        beforeApkInstall = {
+            wallTime += 7_200_000L
+            sweep.sweep(rule)
+        }
+
+        val staged = request("install.apk", offer(apk))!!
+        assertEquals("applied", staged.outcome)
+        sweep.sweep(rule)
+        val committed = request("install.apk.commit", JSONObject().put("token", staged.body!!.getString("token")))!!
+        assertEquals("applied" to mapOf<String, Any?>("status" to "started"), committed.outcome to committed.body!!.fields())
+        assertArrayEquals(apk, installed.single())
+    }
+
     @Test fun bytesThatAreNotTheAnnouncedOnesAreRefusedAndStageNothing() {
         val apk = "1.0.1".toByteArray()
         val tampered = request("install.apk", offer(apk, sha = sha256("other".toByteArray())))!!
@@ -199,10 +261,10 @@ class ControlPlaneSessionTest {
         assertTrue(requests.isEmpty())
     }
 
-    @Test fun aBackupIsBuiltAsTheHttpOneAndUploadedWithItsReference() {
+    @Test fun aBackupWithAPassphraseIsBuiltAsTheHttpOneAndUploadedWithItsReference() {
         val reply = request(
             "backup",
-            JSONObject().put("allow_plaintext", "1").put("include_companion", "false").put("blob_token", "upload-token-00001"),
+            JSONObject().put("passphrase", "pass phrase").put("include_companion", "false").put("blob_token", "upload-token-00001"),
         )!!
         assertEquals("applied", reply.outcome)
         val blob = reply.body!!.getJSONObject("blob")
@@ -211,65 +273,207 @@ class ControlPlaneSessionTest {
             listOf(blob.getString("url"), blob.getLong("size"), blob.getString("sha256")),
         )
         assertArrayEquals(BACKUP, received.getValue("upload-token-00001"))
-        assertEquals(listOf(CompanionBackupRequest.EXCLUDED to ""), backupRequests)
+        assertEquals(listOf(CompanionBackupRequest.EXCLUDED to "pass phrase"), backupRequests)
         // The archive was released once uploaded, and the operation lane is free again.
         assertFalse(built!!.file.exists())
         InstallProgress.start("probe")!!.also { InstallProgress.finish(it, "released") }
     }
 
-    @Test fun aBackupHomeAssistantDidNotReceiveIntactIsNotReportedAsLanded() {
-        receiptOverride = """{"size":1,"sha256":"${sha256(byteArrayOf(9))}"}"""
+    @Test fun aSessionBackupKeepsTheInterruptedRestoreReported() {
+        val panel = fixture()
+        val journal = RestoreJournal { panel.directory }
+        journal.begin()
+        journal.configSaved()
+        assertTrue(journal.reportInterrupted())
+        try {
+            val reply = request(
+                "backup",
+                JSONObject().put("passphrase", "pass phrase").put("include_companion", "false").put("blob_token", "upload-token-00001"),
+            )!!
+            assertEquals("applied", reply.outcome)
+            assertArrayEquals(BACKUP, received.getValue("upload-token-00001"))
+            testApplication {
+                application { panel.mount(this) }
+                val status = JSONObject(client.get("/api/v1/install/status").bodyAsText())
+                assertFalse(status.getBoolean("running"))
+                assertEquals("Backup", status.getString("component"))
+                assertTrue(status.toString(), status.optBoolean("restore_interrupted"))
+            }
+            assertTrue(journal.reportInterrupted())
+            val restoredStatus = JSONObject(InstallProgress.json())
+            assertEquals("partial", restoredStatus.getJSONObject("result").getString("status"))
+            assertTrue(restoredStatus.getJSONObject("result").optBoolean("interrupted"))
+        } finally {
+            journal.end()
+            InstallProgress.finish(requireNotNull(InstallProgress.start("Restore")), "test cleanup", clearsInterruptedRestore = true)
+        }
+    }
+
+    @Test fun anAutomaticSessionBackupWaitsForAnInterruptedRestoreToBeCompleted() {
+        val directory = fixture().directory
+        val journal = RestoreJournal { directory }
+        var captures = 0
+        streamable = {
+            captures++
+            PanelBackupBuilder.Streamable("a".repeat(64), false) { out -> out.use { it.write(BACKUP) } }
+        }
+        val args = JSONObject().put("allow_plaintext", "1").put("include_companion", "false")
+            .put("blob_token", "upload-token-00001")
+        try {
+            val unavailableDirectory = directory.resolve("not-a-directory").apply { writeText("") }
+            assertFalse(RestoreJournal { unavailableDirectory }.reportInterrupted())
+            val unavailable = request("backup.automatic", args)
+            assertEquals("refused", unavailable?.outcome)
+            assertEquals("restore-custody-unavailable", unavailable?.body?.optString("error"))
+            assertEquals(0, captures)
+            assertTrue(requests.isEmpty())
+
+            journal.begin()
+            journal.configSaved()
+            assertTrue(journal.reportInterrupted())
+            val refused = request("backup.automatic", args)
+            assertEquals("refused", refused?.outcome)
+            assertEquals("restore-interrupted", refused?.body?.optString("error"))
+            assertEquals(0, captures)
+            assertTrue(requests.isEmpty())
+
+            journal.end()
+            InstallProgress.finish(requireNotNull(InstallProgress.start("Restore")), "completed", clearsInterruptedRestore = true)
+            val accepted = request("backup.automatic", args)
+            assertEquals("applied", accepted?.outcome)
+            assertEquals(1, captures)
+            assertArrayEquals(BACKUP, received.getValue("upload-token-00001"))
+        } finally {
+            journal.end()
+            InstallProgress.finish(requireNotNull(InstallProgress.start("Restore")), "test cleanup", clearsInterruptedRestore = true)
+        }
+    }
+
+    @Test fun panelAssistantsBackupIsStreamedFromMemoryWithNoStagingFileAndNoSpaceReservation() {
+        val fixture = fixture()
+        val cache = fixture.directory
+        wakeWordCatalog.import("hey_pickle", wakeWordManifest("Hey Pickle", "hey_pickle.tflite").toByteArray(), byteArrayOf(7, 7, 7))
+        val rows = listOf(io.panelassistant.android.persistence.ConfigVault.StateRow("controller-state", "volume", "string", "50", 1))
+        fixture.values["friendly_name"] = "Kitchen"
+        fun builder(cacheDir: java.io.File) = fixture.backupBuilder(
+            wakeWordCatalog,
+            calibrations = object : io.panelassistant.android.persistence.ProximityCalibrationCustody {
+                override fun export() = emptyList<io.panelassistant.android.dashboard.EntityCatalogStore.ProximityModelRow>()
+                override fun restore(rows: List<io.panelassistant.android.dashboard.EntityCatalogStore.ProximityModelRow>): Nothing =
+                    error("Session backup must not restore calibration")
+            },
+            exportState = { rows },
+            cacheDir = cacheDir,
+            // The archive carries the live reading; the fingerprint, like the status's, the persisted setting.
+            configLiveValues = { mapOf("network_adb" to "true") },
+        ) { spec, live ->
+            effectiveSettingValue(fixture.config, spec, live)
+        }
+        val full = object : java.io.File(cache.path) { override fun getUsableSpace() = 0L }
+        val starved = builder(full)
+        // The staged archive this panel cannot hold room for.
+        assertEquals(
+            "Insufficient storage to stage a backup safely",
+            runCatching { starved.build(CompanionBackupRequest.EXCLUDED, "") }.exceptionOrNull()?.message,
+        )
+        streamable = { starved.streamable() }
+        fun cacheFiles() = cache.walkTopDown().map { it.relativeTo(cache).path }.toSortedSet()
+        val before = cacheFiles()
+
         val reply = request(
             "backup",
             JSONObject().put("allow_plaintext", "1").put("include_companion", "false").put("blob_token", "upload-token-00001"),
         )!!
-        assertEquals(listOf("refused", "blob-unavailable"), listOf(reply.outcome, reply.body?.optString("error")))
-        assertFalse(built!!.file.exists())
+
+        assertEquals("applied", reply.outcome)
+        assertEquals("no file was staged in the cache", before, cacheFiles())
+        assertTrue("the staged builder is not used", backupRequests.isEmpty())
+        val bytes = received.getValue("upload-token-00001")
+        val blob = reply.body!!.getJSONObject("blob")
+        assertEquals(listOf(bytes.size.toLong(), sha256(bytes)), listOf(blob.getLong("size"), blob.getString("sha256")))
+        builder(cache).build(CompanionBackupRequest.EXCLUDED, "").use { staged ->
+            assertEquals(entries(staged.file.readBytes()), entries(bytes))
+        }
+        assertEquals("true", JSONObject(entries(bytes).getValue(PanelBackup.MANIFEST_ENTRY)).getJSONObject("config").getString("network_adb"))
+        assertEquals(builder(cache).fingerprint(BackupFingerprint.Memo()), reply.body!!.getString("fingerprint"))
+        InstallProgress.start("probe")!!.also { InstallProgress.finish(it, "released") }
     }
 
-    @Test fun aBackupKeepsTheHttpRequestRulesAndItsApproval() {
-        val unacknowledged = request("backup", JSONObject().put("include_companion", "false").put("blob_token", "upload-token-00001"))!!
-        assertEquals("passphrase-required", unacknowledged.body?.optString("error"))
-        val asked = mutableListOf<SensitiveOperation>()
-        val denied = request(
+    @Test fun aStreamedBackupThatFailsPartWayIsAbandonedAndNeverLandsAsWhole() {
+        streamable = {
+            PanelBackupBuilder.Streamable("0".repeat(64), stateUnavailable = false) { output ->
+                output.write(ByteArray(256 * 1024))
+                output.flush()
+                throw io.panelassistant.android.util.ByteLimitExceeded(MAX_RESTORE_BYTES)
+            }
+        }
+        val reply = request(
             "backup",
             JSONObject().put("allow_plaintext", "1").put("include_companion", "false").put("blob_token", "upload-token-00001"),
-        ) { operation, _, _ -> asked += operation; "approval_denied" }!!
-        assertEquals(listOf("refused", "approval_denied"), listOf(denied.outcome, denied.code))
-        assertEquals(listOf(SensitiveOperation.BACKUP_EXPORT), asked)
+        )!!
+        assertEquals(listOf("refused", "invalid_value", "companion-backup-too-large"), listOf(reply.outcome, reply.code, reply.body?.optString("error")))
+        // Home Assistant saw the upload start, and never received it as complete.
+        waitFor { requests.isNotEmpty() }
+        Thread.sleep(200)
+        assertFalse(received.containsKey("upload-token-00001"))
+        InstallProgress.start("probe")!!.also { InstallProgress.finish(it, "released") }
+    }
+
+    @Test fun aBackupHomeAssistantDidNotReceiveIntactIsNotReportedAsLanded() {
+        receiptOverride = """{"size":1,"sha256":"${sha256(byteArrayOf(9))}"}"""
+        val staged = request(
+            "backup",
+            JSONObject().put("passphrase", "pass phrase").put("include_companion", "false").put("blob_token", "upload-token-00001"),
+        )!!
+        assertEquals(listOf("refused", "blob-unavailable"), listOf(staged.outcome, staged.body?.optString("error")))
+        assertFalse(built!!.file.exists())
+
+        streamable = { PanelBackupBuilder.Streamable("0".repeat(64), stateUnavailable = false) { it.use { out -> out.write(BACKUP) } } }
+        val streamed = request(
+            "backup",
+            JSONObject().put("allow_plaintext", "1").put("include_companion", "false").put("blob_token", "upload-token-00002"),
+        )!!
+        assertEquals(listOf("refused", "blob-unavailable"), listOf(streamed.outcome, streamed.body?.optString("error")))
+    }
+
+    @Test fun aBackupKeepsTheHttpRequestRules() {
+        val unacknowledged = request("backup", JSONObject().put("include_companion", "false").put("blob_token", "upload-token-00001"))!!
+        assertEquals("passphrase-required", unacknowledged.body?.optString("error"))
         assertTrue(backupRequests.isEmpty())
         assertTrue(received.isEmpty())
     }
 
-    @Test fun aBackupApprovalCoversOnlyTheExportAndDestinationItWasGivenFor() = runTest {
-        val broker = ApprovalBroker(monotonicMs = { testScheduler.currentTime })
-        val hardened: suspend (SensitiveOperation, String, String) -> String? = { operation, payload, summary ->
-            authorizeSessionRequest(true, operation, payload, summary, broker, onPending = {})
+    /** Panel Assistant's backups need no step at the panel, even in hardened mode; the panel's own route still asks. */
+    @Test fun panelAssistantsBackupAsksForNoApprovalWhileTheHttpRouteStillDoes() {
+        val asked = mutableListOf<SensitiveOperation>()
+        val deny: suspend (SensitiveOperation, String, String) -> String? = { operation, _, _ -> asked += operation; "approval_denied" }
+        streamable = { PanelBackupBuilder.Streamable("0".repeat(64), stateUnavailable = false) { it.use { out -> out.write(BACKUP) } } }
+        val streamed = request(
+            "backup",
+            JSONObject().put("allow_plaintext", "1").put("include_companion", "false").put("blob_token", "upload-token-00001"),
+            deny,
+        )!!
+        val staged = request(
+            "backup",
+            JSONObject().put("passphrase", "pass phrase").put("include_companion", "false").put("blob_token", "upload-token-00002"),
+            deny,
+        )!!
+        assertEquals(listOf("applied", "applied"), listOf(streamed.outcome, staged.outcome))
+        assertTrue("nothing waited for the panel", asked.isEmpty())
+
+        testApplication {
+            application {
+                routing {
+                    controlPlaneRoutes(routes().copy(authorize = { _, operation, _, _ -> asked += operation; false }))
+                }
+            }
+            client.post("/api/v1/backup") {
+                contentType(ContentType.Application.FormUrlEncoded)
+                setBody("allow_plaintext=1&include_companion=false")
+            }
         }
-        fun backup(companion: String, token: String = "upload-token-00001") = async {
-            ControlPlaneSessionOps.request(
-                "backup",
-                JSONObject().put("allow_plaintext", "1").put("include_companion", companion).put("blob_token", token),
-                routes(), blobs, hardened,
-            )
-        }
-        val first = backup("false")
-        runCurrent()
-        broker.approve(broker.pending().single().id)
-        // The same token with a different export, and the same export to another destination, are new requests:
-        // the approval given for the first admits neither.
-        val changed = backup("true")
-        val elsewhere = backup("false", token = "upload-token-00002")
-        runCurrent()
-        assertEquals(2, broker.pending().size)
-        changed.cancel()
-        elsewhere.cancel()
-        runCurrent()
-        assertTrue(backupRequests.isEmpty())
-        // The approved request itself still runs.
-        advanceTimeBy(1_500)
-        assertEquals("applied", first.await()!!.outcome)
-        assertEquals(listOf(CompanionBackupRequest.EXCLUDED to ""), backupRequests)
+        assertEquals(listOf(SensitiveOperation.BACKUP_EXPORT), asked)
+        assertEquals("the refused HTTP request built nothing", listOf(CompanionBackupRequest.EXCLUDED to "pass phrase"), backupRequests)
     }
 
     @Test fun aCommitAsksForTheSameApprovalAsTheHttpCommit() {
@@ -382,6 +586,27 @@ class ControlPlaneSessionTest {
                 """"micro":{"probability_cutoff":0.97,"feature_step_size":10,"sliding_window_size":5,"tensor_arena_size":26080}}"""
 
         fun JSONObject.fields(): Map<String, Any?> = keys().asSequence().associateWith { opt(it) }
+
+        /** An archive's entries by name; the manifest without its `created` time, which no two archives share. */
+        fun entries(zip: ByteArray): Map<String, String> {
+            val entries = sortedMapOf<String, String>()
+            java.util.zip.ZipInputStream(zip.inputStream()).use { input ->
+                while (true) {
+                    val entry = input.nextEntry ?: break
+                    val text = input.readBytes().toString(Charsets.UTF_8)
+                    entries[entry.name] = if (entry.name == PanelBackup.MANIFEST_ENTRY) JSONObject(text).apply { remove("created") }.toString() else text
+                }
+            }
+            return entries
+        }
+
+        fun waitFor(condition: () -> Boolean) {
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (!condition()) {
+                check(System.nanoTime() < deadline) { "timed out" }
+                Thread.sleep(10)
+            }
+        }
 
         fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
     }

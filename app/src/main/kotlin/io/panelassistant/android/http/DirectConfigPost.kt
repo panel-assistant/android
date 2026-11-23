@@ -26,6 +26,7 @@ import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.Validation
 import io.panelassistant.android.control.PowerSafetyMutationPolicy
+import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.Json
@@ -52,6 +53,8 @@ internal class DirectConfigPost(
     private val authorizeSensitive: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
     private val rejectHardenedNetworkAdb: suspend (OpCall, String?) -> Boolean,
     private val applySetting: (String, String) -> LiveSettingRequestOutcome,
+    // The owner's Network ADB ON from this page, made as Home Assistant's switch makes it: one live command.
+    private val pressNetworkAdbOn: (io.panelassistant.android.CommandOrigin) -> LiveSettingRequestOutcome,
     private val applyRendererEffects: (RendererConfigEffects) -> Unit,
     private val onEntityTargetChanged: () -> Unit,
     private val setEntityLearningEnabled: (Boolean) -> Boolean,
@@ -83,18 +86,40 @@ internal class DirectConfigPost(
                 return
             }
         }
+        // Fence every baseline-dependent admission decision below. The direct mutation lane rechecks
+        // this complete effective snapshot before persistence, so a concurrent save cannot bypass an
+        // Area prerequisite or hardened approval by changing the value while this request waits. It is
+        // taken before the handover probe, which waits on the network: a save that lands during the
+        // probe (an address typed while the handover was checking its own) must refuse this commit
+        // rather than become its baseline and be overwritten.
+        val (admissionBaseline, certificateBaseline, requiresBindingAuthority) = config.synchronizedTransaction {
+            Triple(directMutationValues(), HaTrustedCertificatesAdmission.Current.of(config), requiresHaBindingAuthority(call))
+        }
+        val currentHaUrl = certificateBaseline.haUrl
+        val admissionBaselineHash = io.panelassistant.android.config.ConfigHash.of(admissionBaseline)
+        // With no stored address, verifying a handover could adopt a new Home Assistant. Refuse
+        // that path before contacting any of the offered addresses.
+        if (requiresBindingAuthority && currentHaUrl.isBlank() && !normalizedPost["ha_url_handover"].isNullOrBlank()) {
+            respondHaBindingRefused(call)
+            return
+        }
         // Settle a handed-over Home Assistant URL before anything else looks at `ha_url`: every
         // admission decision below reads the posted parameters, and a handover that verified is an
         // ordinary `ha_url` write from here on.
-        val handoverPost = onboarding.augmentPostWithVerifiedHandover(normalizedPost)
+        val handoverPost = onboarding.augmentPostWithVerifiedHandover(normalizedPost, currentHaUrl)
         var p = handoverPost.parameters
         // Judged on the rewritten parameters: on a configured panel a handover is dropped but anything posted with
         // it is still carried, so only what this save would actually write decides.
         val ignored = ArrayList<String>()
-        HaTrustedCertificatesAdmission.refusal(
-            call.origin, p.names().associateWith { p[it].orEmpty() }, HaTrustedCertificatesAdmission.Current.of(config),
-        )?.let { refusal ->
-            if (normalizedPost["ha_url_handover"].isNullOrBlank()) {
+        val refusal = HaTrustedCertificatesAdmission.refusal(
+            call.origin, p.names().associateWith { p[it].orEmpty() }, certificateBaseline,
+        )
+        val primaryTlsHost = HaServerTrust.httpsHostOf(normalizedPost["ha_url_handover"])
+        val unrelatedCertificate = handoverPost.outcome?.let {
+            primaryTlsHost == null || (it.verified && primaryTlsHost != HaServerTrust.httpsHostOf(handoverPost.url))
+        } == true && HaTrustedCertificatesAdmission.KEY in p
+        if (refusal != null || unrelatedCertificate) {
+            if (refusal != null && normalizedPost["ha_url_handover"].isNullOrBlank()) {
                 call.respondText(
                     """{"ok":false,"error":${Json.str(HaTrustedCertificatesAdmission.REFUSAL_CODE)},"message":${Json.str(refusal)}}""",
                     ContentType.Application.Json,
@@ -102,9 +127,9 @@ internal class DirectConfigPost(
                 )
                 return
             }
-            // A handover to a panel that already has an address is itself dropped (DirectConfigOnboarding), and the
-            // certificate riding it goes with it; the save still succeeds and names what it ignored.
-            Log.w(TAG, "config: ignored ${HaTrustedCertificatesAdmission.KEY} in a handover to a configured panel")
+            // A configured panel can drop the handover, or a different host can answer its probe.
+            // The certificate supplied for the primary HTTPS host does not follow either result.
+            Log.w(TAG, "config: ignored ${HaTrustedCertificatesAdmission.KEY} from Home Assistant handover")
             val kept = p
             p = io.ktor.http.Parameters.build {
                 for (name in kept.names()) {
@@ -114,7 +139,7 @@ internal class DirectConfigPost(
             ignored += HaTrustedCertificatesAdmission.KEY
         }
         if (HaTrustedCertificatesAdmission.clearsOnOriginChange(
-                p.names().associateWith { p[it].orEmpty() }, HaTrustedCertificatesAdmission.Current.of(config),
+                p.names().associateWith { p[it].orEmpty() }, certificateBaseline,
             )
         ) {
             val moving = p
@@ -131,10 +156,7 @@ internal class DirectConfigPost(
             return
         }
         if (rejectHardenedNetworkAdb(call, p["network_adb"])) return
-        // Fence every baseline-dependent admission decision below. The direct mutation lane rechecks
-        // this complete effective snapshot before persistence, so a concurrent save cannot bypass an
-        // Area prerequisite or hardened approval by changing the value while this request waits.
-        val admissionBaselineHash = io.panelassistant.android.config.ConfigHash.of(directMutationValues())
+        if (rejectOwnerOnlySettings(call, postedValues, admissionBaseline)) return
         val requestedAutoSleepSource = p[PresenceMode.KEY] ?: config.presenceMode.wire
         val requestedAutoSleep = p["auto_sleep"]?.let(SettingValue::parseBool) ?: config.autoSleep
         val enablingAutoSleep = autoSleepRequiresHaAdmission(
@@ -330,12 +352,14 @@ internal class DirectConfigPost(
         var ambientSourceValidationStale = false
         var autoSleepPrerequisiteStale = false
         var directAdmissionStale = false
+        var haBindingRefused = false
         var previous: ConfigBundle? = null
         val committed = withContext(Dispatchers.IO) {
             synchronized(directConfigMutationLock) {
                 val saved = rendererPreparation.transaction {
                     val persisted = config.synchronizedTransaction {
-                    if (io.panelassistant.android.config.ConfigHash.of(directMutationValues()) != admissionBaselineHash ||
+                    val currentValues = directMutationValues()
+                    if (io.panelassistant.android.config.ConfigHash.of(currentValues) != admissionBaselineHash ||
                         SettingsRegistry.automaticBrightnessBoundsError(
                             postedValues, config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,
                         ) != null
@@ -345,7 +369,7 @@ internal class DirectConfigPost(
                     }
                     mutationPlan = planDirectConfigMutation(
                         posted = postedValues,
-                        before = directMutationValues().let { before ->
+                        before = currentValues.let { before ->
                             // An ON the door let through while Panel Assistant manages network ADB is the
                             // owner's press (PaneldServer refuses it otherwise). ADB is off, so compare it with
                             // off: an ON queued while the lease held (a restore, say) would otherwise make the
@@ -357,6 +381,11 @@ internal class DirectConfigPost(
                         },
                     )
                     if (mutationPlan.isNoOp) return@synchronizedTransaction true
+                    val credentials = planDirectCredentialSettings(config.haAuthSnapshot(), postedValues)
+                    if (credentials.changesAuth && requiresHaBindingAuthority(call)) {
+                        haBindingRefused = true
+                        return@synchronizedTransaction false
+                    }
                     if (ambientSourceOwner != null &&
                         (config.haAuthSnapshot().stableOwner() != ambientSourceOwner || config.autoBrightnessHaEntity != previousAmbientSource)
                     ) {
@@ -414,7 +443,7 @@ internal class DirectConfigPost(
                     // Credential groups carry dependent-clear semantics which cannot be represented as
                     // independent generic keys. Keep their actual owner in one production-used helper so
                     // the behavioural contract can prove the HA session transitions.
-                    credentialsChanged = stageDirectCredentialSettings(config, postedValues).haChanged
+                    credentialsChanged = stageDirectCredentialSettings(config, postedValues, credentials).haChanged
 
                     // Per-row "expose to HA" toggles (ha_expose_<key>=true|false); a sensor's pip withholds its
                     // reading, and the reconfigure re-reports that channel.
@@ -492,18 +521,22 @@ internal class DirectConfigPost(
                                 is Validation.Bad -> return@dispatchDirectConfigLiveSettings
                             }
                         } else raw.trim()
-                        // The owner's press of Network ADB on a panel that has lost its session: every
-                        // admission above has passed, so this is where Panel Assistant's lease is given
-                        // back. An ON that cannot have it is rejected before anything is queued.
-                        if (key == "network_adb" && value == "true" &&
-                            !io.panelassistant.android.control.takeNetworkAdbBackForOwner()
-                        ) {
+                        // The owner's press of Network ADB or Keep ADB off: every admission above has passed.
+                        // An ON is the same live command as Home Assistant's switch, one turn that gives a held
+                        // lease back and applies, never journalled. A Keep ADB off OFF gives the lease back at
+                        // its door; one that cannot have it is rejected before anything is queued.
+                        val outcome = when {
+                            key == "network_adb" && value == "true" -> pressNetworkAdbOn(call.origin)
+                            !io.panelassistant.android.control.liveOwnerDoor(config, key, value) -> null
+                            else -> applySetting(key, value)
+                        }
+                        if (outcome == null) {
                             liveRejected += key
                             return@dispatchDirectConfigLiveSettings
                         }
                         recordLiveApplyOutcome(
                             key,
-                            applySetting(key, value),
+                            outcome,
                             liveApplied,
                             livePending,
                             liveRejected,
@@ -540,6 +573,10 @@ internal class DirectConfigPost(
                 }
                 saved
             }
+        }
+        if (haBindingRefused) {
+            respondHaBindingRefused(call)
+            return
         }
         if (ambientSourceValidationStale) {
             call.respondText(
@@ -659,6 +696,41 @@ internal class DirectConfigPost(
         } finally {
             InstallProgress.finishConfigMutation(configMutationTicket)
         }
+    }
+
+    private fun requiresHaBindingAuthority(call: OpCall): Boolean =
+        !call.origin.isLoopback && !call.origin.isUser && config.restApiAuthorization().off
+
+    private suspend fun respondHaBindingRefused(call: OpCall) {
+        call.respondText(
+            """{"ok":false,"error":"ha-binding-owner-required","message":"Home Assistant connection settings can be changed on the panel or from Home Assistant's sidebar."}""",
+            ContentType.Application.Json,
+            HttpStatusCode.Forbidden,
+        )
+    }
+
+    /**
+     * The panel itself and authenticated sidebar users can change the REST API switch. Every origin may submit
+     * its unchanged value with other settings. Compare with the baseline the commit rechecks before writing.
+     */
+    private suspend fun rejectOwnerOnlySettings(
+        call: OpCall,
+        posted: Map<String, String>,
+        admissionBaseline: Map<String, String>,
+    ): Boolean {
+        if (call.origin.isLoopback || call.origin.isUser) return false
+        val changed = SettingsRegistry.ownerOnlyKeys.filter { key ->
+            val value = posted[key] ?: return@filter false
+            val spec = SettingsRegistry.spec(key) ?: return@filter false
+            (SettingValue.validate(spec, value) as? Validation.Ok)?.normalized != admissionBaseline[key]
+        }
+        if (changed.isEmpty()) return false
+        call.respondText(
+            """{"ok":false,"error":"owner-only-setting","rejected":["${changed.joinToString("\",\"")}"],"message":"The REST API setting changes only in the panel's settings page, on the panel or from Home Assistant's sidebar."}""",
+            ContentType.Application.Json,
+            HttpStatusCode.Forbidden,
+        )
+        return true
     }
 
     private fun recordLiveApplyOutcome(

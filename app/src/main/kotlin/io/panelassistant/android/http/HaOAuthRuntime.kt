@@ -25,6 +25,7 @@ internal class HaOAuthRuntime(
     private val autoBrightnessHttpApi: AutoBrightnessHttpApi,
     private val applyAccepted: suspend (
         accepted: Map<String, String>, expectedHaAuthOwner: HaAuthOwner, expectedHaOAuthEpoch: Long,
+        haBindingOwnerAuthorized: Boolean,
     ) -> ApplyAcceptedResult,
     private val setupNeedsUser: () -> Boolean,
 ) {
@@ -37,12 +38,14 @@ internal class HaOAuthRuntime(
     fun routes(): HaOAuthRouteDependencies =
         HaOAuthRouteDependencies(
             panelPort = config.httpPort,
-            start = { haUrl, panelOrigin -> startHaOAuth(haUrl, panelOrigin) },
+            start = { haUrl, panelOrigin, ownerAuthorized ->
+                startHaOAuth(haUrl, panelOrigin, haBindingOwnerAuthorized = ownerAuthorized)
+            },
             relayedPanelOrigin = {
                 LocalAdminEndpoint.externalUrl(localIpv4(), localIpv6(), config.httpPort)?.removeSuffix("/")
             },
-            startWithContext = { haUrl, panelOrigin, context ->
-                startHaOAuth(haUrl, panelOrigin, context)
+            startWithContext = { haUrl, panelOrigin, context, ownerAuthorized ->
+                startHaOAuth(haUrl, panelOrigin, context, ownerAuthorized)
             },
             startContext = { selection ->
                 val strings = catalogueLoader().strings(selection.locale)
@@ -73,9 +76,13 @@ internal class HaOAuthRuntime(
         haUrl: String,
         panelOrigin: String,
         context: HaOAuthStartContext = HaOAuthStartContext.ENGLISH_CONFIGURE,
-    ): HaOAuthStart = synchronized(haOAuthStartLock) {
-        val authority = config.beginHaOAuthAttempt()
-        haOAuthFlow.start(haUrl, panelOrigin, authority, context)
+        haBindingOwnerAuthorized: Boolean,
+    ): HaOAuthStart? = synchronized(haOAuthStartLock) {
+        val authority = config.synchronizedTransaction {
+            if (haBindingOwnerAuthorized || !config.restApiAuthorization().off) config.beginHaOAuthAttempt()
+            else null
+        } ?: return@synchronized null
+        haOAuthFlow.start(haUrl, panelOrigin, authority, context, haBindingOwnerAuthorized)
     }
 
     private fun haOAuthCallbackCopy(strings: AppStrings): HaOAuthCallbackCopy = HaOAuthCallbackCopy(
@@ -119,6 +126,7 @@ internal class HaOAuthRuntime(
                 accepted,
                 attempt.expectedOwner,
                 attempt.expectedEpoch,
+                attempt.haBindingOwnerAuthorized,
             )
         }
         if (result.isFailure) {
@@ -131,7 +139,8 @@ internal class HaOAuthRuntime(
             }
         }
         when (result.getOrThrow()) {
-            ApplyAcceptedResult.Stale -> return HaOAuthCompletion.Stale
+            ApplyAcceptedResult.Stale,
+            ApplyAcceptedResult.HaBindingOwnerRequired -> return HaOAuthCompletion.Stale
             ApplyAcceptedResult.CommitFailed,
             is ApplyAcceptedResult.CompatibilityRefused -> return HaOAuthCompletion.CommitFailed
             is ApplyAcceptedResult.Applied -> Unit

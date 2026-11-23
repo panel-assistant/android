@@ -46,7 +46,7 @@ internal class SatelliteTurnRunner(
         playback: AssistPlayback,
         onReply: (String) -> Unit,
     ): AssistOutcome {
-        val turn = voice.begin(request.wakeWordId, request.continued)
+        val turn = voice.begin(request.wakeWordId, request.continued, request.pipelineId)
             ?: return AssistOutcome(
                 error = AssistError(CODE_UNAVAILABLE, "Panel Assistant is not connected"),
                 turn = VoiceTurnRecord(null, null, VoiceTurnRecord.ERROR, CODE_UNAVAILABLE, null),
@@ -97,15 +97,17 @@ internal class SatelliteTurnRunner(
                             stopListening()
                             listenDeadline = null
                             continueConversation = event.continueConversation
+                            var stopped = false
                             try {
                                 val stream = event.stream
                                 if (stream != null) playback.playStream(stream) else playback.play(event.url)
                             } catch (failed: AssistPlaybackException) {
+                                stopped = failed.stopped
                                 error = AssistError(failed.code, failed.message.orEmpty())
                             } finally {
                                 // Home Assistant holds the satellite in "responding" until it hears this, a
                                 // reply cut short by the stop word included.
-                                voice.played(null)
+                                voice.played(null, stopped = stopped)
                                 reported = true
                             }
                         }

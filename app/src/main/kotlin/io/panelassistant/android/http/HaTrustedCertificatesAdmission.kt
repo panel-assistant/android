@@ -6,6 +6,7 @@ import io.panelassistant.android.haOriginChanges
 import io.panelassistant.android.haRefreshToken
 import io.panelassistant.android.haToken
 import io.panelassistant.android.haUrl
+import io.panelassistant.android.haUrlHandover
 import io.panelassistant.android.security.HaServerTrust
 
 /**
@@ -40,10 +41,11 @@ internal object HaTrustedCertificatesAdmission {
             "in the install handover, with a change of Home Assistant address, or from the panel itself."
 
     /** What the panel holds now. */
-    data class Current(val haUrl: String, val certificates: String, val hasCredentials: Boolean) {
+    data class Current(val haUrl: String, val handoverUrl: String, val certificates: String, val hasCredentials: Boolean) {
         companion object {
             fun of(config: Config) = Current(
                 haUrl = config.haUrl,
+                handoverUrl = config.haUrlHandover,
                 certificates = config.stringPref(KEY),
                 hasCredentials = config.haToken.isNotBlank() || config.haRefreshToken.isNotBlank(),
             )
@@ -68,10 +70,16 @@ internal object HaTrustedCertificatesAdmission {
     /**
      * The certificates belong to one Home Assistant: a write that moves `ha_url` to another origin and carries no
      * certificate of its own clears them, so a certificate delivered for one Home Assistant never applies to another
-     * host. The same test that clears the sign-in ([haOriginChanges]).
+     * host. While setup has no address, a pending handover owns its certificate until that HTTPS host is adopted.
      */
-    fun clearsOnOriginChange(incoming: Map<String, String>, current: Current): Boolean =
-        KEY !in incoming && current.certificates.isNotBlank() && haOriginChanges(current.haUrl, incoming["ha_url"])
+    fun clearsOnOriginChange(incoming: Map<String, String>, current: Current): Boolean {
+        if (KEY in incoming || current.certificates.isBlank()) return false
+        val newUrl = incoming["ha_url"]
+        if (haOriginChanges(current.haUrl, newUrl)) return true
+        val candidate = newUrl ?: incoming["ha_url_handover"] ?: return false
+        return current.haUrl.isBlank() && current.handoverUrl.isNotBlank() &&
+            HaServerTrust.httpsHostOf(candidate) != HaServerTrust.httpsHostOf(current.handoverUrl)
+    }
 
     /** [incoming] as it should be written: the certificate cleared by [clearsOnOriginChange] when that applies. */
     fun withOriginChange(incoming: Map<String, String>, current: Current): Map<String, String> =

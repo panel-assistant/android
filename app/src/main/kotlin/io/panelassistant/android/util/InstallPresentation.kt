@@ -110,6 +110,7 @@ class InstallPresentation(
             "install-retryable-failure",
             "component-not-present",
             "profile-catalog-restore-unavailable",
+            "backup-catalog-changed-selection-unchanged",
             "backup-import-partial-selection-unchanged",
             "backup-restored-selection-unchanged",
             "backup-restored-selection-staged",

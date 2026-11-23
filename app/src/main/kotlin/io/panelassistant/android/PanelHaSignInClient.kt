@@ -122,7 +122,8 @@ internal const val PANEL_SIGN_IN_LOOPBACK_HOST = "127.0.0.1"
 internal fun panelSignInHost(listenerOffLan: Boolean, lanIpv4: String?): String =
     lanIpv4?.trim()?.takeIf { !listenerOffLan && isIpv4Literal(it) } ?: PANEL_SIGN_IN_LOOPBACK_HOST
 
-private fun isIpv4Literal(host: String): Boolean {
+/** A dotted-quad IPv4 literal, never a host name. */
+internal fun isIpv4Literal(host: String): Boolean {
     val parts = host.split('.')
     return parts.size == 4 && parts.all { part -> part.length in 1..3 && part.all(Char::isDigit) && part.toInt() <= 255 }
 }

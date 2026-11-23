@@ -80,6 +80,7 @@ object SettingsRegistry {
     const val DEFAULT_SILENCE_BOOT_CHIME = true
     const val DEFAULT_ADDRESS_FAMILY = "Automatic"
     const val ADDRESS_FAMILY_KEY = "network_address_family"
+    internal const val PANEL_NOTIFICATIONS_KEY = "notifications_enabled"
     /** The address family key before schema 15, carried forward by migration. */
     const val LEGACY_ADDRESS_FAMILY_KEY = "mqtt_address_family"
     const val DEFAULT_UI_LANGUAGE = "auto"
@@ -489,11 +490,11 @@ object SettingsRegistry {
             },
         ),
         SettingSpec(
-            key = "notifications_enabled", type = SettingType.BOOL, group = "System",
+            key = PANEL_NOTIFICATIONS_KEY, type = SettingType.BOOL, group = "System",
             renderer = RendererApply.REBUILD,
-            tier = Tier.ADVANCED, summary = "Show important notifications over the dashboard.",
+            tier = Tier.ADVANCED, summary = "Show and play panel notification alerts.",
             label = "Panel notifications", default = "false", scope = Scope.DEVICE,
-            help = "Show brief alerts for notifications marked important. Routine messages stay in Home Assistant's Notifications list. No screen wake, sounds or LEDs. Changing this reloads the dashboard.",
+            help = "Show notifications over the dashboard and allow alert sounds. Dismiss messages from Home Assistant's Notifications list. Changing this reloads the dashboard.",
         ),
         SettingSpec(
             key = "dashboard_network_warning", type = SettingType.BOOL, group = "System",
@@ -554,6 +555,15 @@ object SettingsRegistry {
             availableWhen = { it.cpuGovernors },
             ha = haEntity("select", "cpu_governor") {
                 options(CPU_GOVERNOR_OPTIONS)
+                entityCategory("config")
+            },
+        ),
+        SettingSpec(
+            key = "bluetooth_proxy", type = SettingType.BOOL, group = "System",
+            tier = Tier.ADVANCED, summary = "Pass nearby Bluetooth adverts to Home Assistant.",
+            label = "Bluetooth proxy", default = "false", scope = Scope.DEVICE,
+            liveApply = true,
+            ha = haEntity("switch", "bluetooth_proxy") {
                 entityCategory("config")
             },
         ),
@@ -823,6 +833,13 @@ object SettingsRegistry {
             label = "Auto-subscribe runtime accesses", default = "true", scope = Scope.PORTABLE, hidden = true,
             help = "Missing entities read through hass.states may be added automatically. Evidence remains visible when disabled.",
         ),
+        SettingSpec(
+            key = "dashboard_microphone", type = SettingType.BOOL, group = "Dashboard",
+            tier = Tier.ADVANCED, summary = "Let dashboard cards that listen, like intercoms, use the microphone.",
+            label = "Dashboard microphone", default = "true", scope = Scope.DEVICE,
+            help = "Lets the Home Assistant dashboard on this panel record from the microphone, so cards that listen, such as intercoms, work as they do in a browser. Only Home Assistant's own pages are allowed, never another site a dashboard links to or embeds. The wake word pauses while a page records and resumes when it stops.\n\nWhile the panel's voice assistant is on, the dashboard's Assist button uses it instead, on any address. Dashboard pages can record only on a secure address (HTTPS). Turn this off to keep dashboard pages from recording.",
+            availableWhen = { it.microphone.offered },
+        ),
         // Last in the group on purpose where display sizing exists: the display-density control is the
         // preferred way to size a dashboard, so this app-level zoom sits below the connection settings
         // users should actually set. Without root or the helper there is no density control, and zoom is
@@ -863,6 +880,16 @@ object SettingsRegistry {
             help = "Backup-only storage for package selections managed by the Vendor packages card.",
             validate = TamePackagePolicy::normalize,
         ),
+        // Read by the HTTP listener on every request (RestApiGate), so it needs no live handler. Only the owner
+        // sets it: Panel Assistant, profiles and a LAN HTTP client cannot, and an import or restore ignores it.
+        SettingSpec(
+            key = "rest_api", type = SettingType.BOOL, group = "System",
+            tier = Tier.ADVANCED, summary = "The panel's HTTP API for your own scripts. Panel Assistant does not need it.",
+            label = "REST API", default = "false", scope = Scope.DEVICE,
+            help = "**What it is:** the panel's HTTP API, which your own scripts and tools can call on port 8888. Panel Assistant does not need it: it manages the panel over its own connection to Home Assistant.\n\n" +
+                "**When it is off:** it stays available while Panel Assistant sets the panel up, and switches off once Panel Assistant 1.1 or later manages the panel.\n\n" +
+                "**Turning it on:** anyone on your network can then call it, with no password.",
+        ),
         SettingSpec(
             key = "network_adb", type = SettingType.BOOL, group = "System",
             tier = Tier.ADVANCED, summary = "Security risk. Keep ADB listening on port 5555 across boots.",
@@ -873,6 +900,17 @@ object SettingsRegistry {
             ha = haEntity("switch", "network_adb") {
                 entityCategory("config")
             },
+        ),
+        SettingSpec(
+            key = "adb_keep_off", type = SettingType.BOOL, group = "System",
+            tier = Tier.ADVANCED, summary = "More secure. Stops ADB, which Panel Assistant does not need on this panel.",
+            label = "Keep ADB off", default = "false", scope = Scope.DEVICE,
+            liveApply = true,
+            help = "**Why turn this on:** ADB on this panel lets anyone on your network control it fully, with no password or key. Panel Assistant does its own work over its connection to Home Assistant, so it does not need ADB here.\n\n" +
+                "**What it does:** Panel Assistant stops ADB, over the network and over USB, and keeps it stopped. After a restart ADB is open until the panel connects to Home Assistant again.\n\n" +
+                "**What stops working:** anything else that uses ADB on this panel, such as your own scripts or automations. Turning on Network ADB switches this off.\n\n" +
+                "**Turning it off:** ADB opens again and Network ADB reads on; turn Network ADB off to close it.",
+            availableWhen = { it.networkAdb },
         ),
         // ---- Voice -------------------------------------------------------------------------------
         // The panel as a Home Assistant voice satellite through Panel Assistant: which wake words it
@@ -1232,6 +1270,13 @@ object SettingsRegistry {
     /** Derived subsystem state which no user route accepts as a desired value. It remains settable only
      * so a validated private backup can restore the owning entity-learning state atomically. */
     val machineOwnedKeys: Set<String> = setOf("dashboard_entity_learning_applied")
+
+    /**
+     * Settings only the owner may change: from the settings page on the panel, over its `/ui` socket or through the
+     * sidebar. A LAN HTTP client, Panel Assistant and a profile cannot set them, and an import, restore or rollback
+     * leaves them as they are.
+     */
+    val ownerOnlyKeys: Set<String> = setOf("rest_api")
 
     /** User-controlled registry values whose public writer is the specialized Entities API rather than
      * the generic `/config` form. The behavioural contract exercises those owners separately. */

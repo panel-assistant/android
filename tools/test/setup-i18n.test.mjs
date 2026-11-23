@@ -64,9 +64,10 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
       assert.equal(await primary.isDisabled(), true, `${engine} refuses Custom ${JSON.stringify(path)}`);
       const before = posts().length;
       // Dispatching bypasses the disabled button so the submit handler's own refusal is exercised too.
-      const noPost = rig.page.waitForRequest((request) => request.method() === 'POST', { timeout: 150 });
-      await primary.dispatchEvent('click');
-      await assert.rejects(noPost, /Timeout/);
+      // Attach the rejection handler before the browser command can outlast this observation window.
+      const noPost = assert.rejects(
+        rig.page.waitForRequest((request) => request.method() === 'POST', { timeout: 150 }), /Timeout/);
+      await Promise.all([primary.dispatchEvent('click'), noPost]);
       assert.equal(posts().length, before, `${engine} does not post ${JSON.stringify(path)}`);
     }
 

@@ -39,13 +39,12 @@ class InstallProgressTest {
         assertEquals("done", InstallProgress.message)
     }
 
-    @Test fun aReportedEarlierOperationNeverDisplacesARunningOneAndIsSupersededOnceByTheNext() {
-        var superseded = 0
-        fun report() = InstallProgress.reportFinished(
-            "Restore", "Restore interrupted",
+    @Test fun anInterruptedRestoreNeverDisplacesAnOperationAndRemainsReportedWhileItRuns() {
+        fun report() = InstallProgress.reportRestoreInterrupted(
+            "Restore interrupted",
             InstallProgress.OperationResult(InstallProgress.Outcome.PARTIAL, interrupted = true),
             InstallPresentation("restore-partial"),
-        ) { superseded++ }
+        )
         val running = InstallProgress.start("WebView")!!
         assertFalse(report())
         assertTrue(InstallProgress.running)
@@ -55,11 +54,16 @@ class InstallProgressTest {
 
         assertTrue(report())
         assertTrue(InstallProgress.json(), JSONObject(InstallProgress.json()).optJSONObject("result")?.optBoolean("interrupted") == true)
-        val next = InstallProgress.start("restore")!!
-        assertEquals(1, superseded)
-        InstallProgress.finish(next, "done")
-        InstallProgress.finish(InstallProgress.start("again")!!, "done")
-        assertEquals(1, superseded)
+        val next = InstallProgress.start("Backup")!!
+        try {
+            val status = JSONObject(InstallProgress.json())
+            assertTrue(status.getBoolean("running"))
+            assertEquals("Backup", status.getString("component"))
+            assertTrue(status.optBoolean("restore_interrupted"))
+        } finally {
+            InstallProgress.finish(next, "done")
+            InstallProgress.finish(InstallProgress.start("Restore")!!, "done", clearsInterruptedRestore = true)
+        }
     }
 
     @Test fun structuredResultIsFixedShapeBoundedAndClearedByNextOwner() {

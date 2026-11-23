@@ -172,13 +172,26 @@ internal fun Config.commitPanelAssistantHaFacts(value: String): Boolean = synchr
     if (panelAssistantHaFactsRecord() == value) return@synchronized true
     durableCommit { putString(io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.PREF, value) }
 }
+/** The last presence result Panel Assistant stated, with its request and account ([io.panelassistant.android.panelassistant.PanelAssistantPresenceStore]). */
+internal fun Config.panelAssistantPresenceRecord(): String =
+    prefs.getString(io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.PREF, "").orEmpty()
+internal fun Config.commitPanelAssistantPresence(value: String): Boolean = synchronized(CONFIG_LOCK) {
+    if (panelAssistantPresenceRecord() == value) return@synchronized true
+    durableCommit { putString(io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.PREF, value) }
+}
 internal fun Config.haRouteEpoch(): Long = prefs.getLong(HaConnectionRoutes.EPOCH_KEY, 0L)
-internal fun Config.commitHaConnectionRecord(expected: HaConnectionRoute, value: String, changedRoute: Boolean): Boolean =
+internal fun Config.commitHaConnectionRecord(
+    expected: HaConnectionRoute,
+    value: String,
+    changedRoute: Boolean,
+    update: (SharedPreferences.Editor.() -> Unit)? = null,
+): Boolean =
     synchronized(CONFIG_LOCK) {
         if (!HaConnectionRoutes.isCurrent(this, expected)) return@synchronized false
         durableCommit {
             putString(HaConnectionRoutes.RECORD_KEY, value)
             if (changedRoute) putLong(HaConnectionRoutes.EPOCH_KEY, expected.epoch + 1)
+            update?.invoke(this)
         }
     }
 
@@ -216,12 +229,43 @@ internal fun withoutUnpairedSignInProvenance(incoming: Map<String, String>): Map
         incoming
     }
 
+/** The sign-in settings, which move together: an access token, its refresh token, its expiry and its client. */
+internal val HA_SIGN_IN_KEYS = setOf("ha_token", "ha_refresh_token", "ha_token_expiry", "ha_client_id")
+
+/**
+ * [restored] with the backup's sign-in kept only when it can still sign the panel in (maintainer, 2026-11-18: "if
+ * the token is expired on restore then the one that was valid just before the restore should be used", and "a
+ * restore should provide a running panel where nothing else has changed"). The group moves whole, never mixed:
+ * - The backup moves the panel to another Home Assistant: the panel's own sign-in belongs to the old address and
+ *   the address rule ([haSignInAfterOriginChange]) clears it, so the backup's group is the only one that can sign
+ *   in there and is applied whatever its expiry.
+ * - The panel holds no sign-in: the backup's group is its only chance and is applied.
+ * - Otherwise the backup's group is applied when it works: a long-lived token, which has no expiry
+ *   ([DashboardAuth]'s static model, `ha_token_expiry` 0), or an access token whose expiry is still ahead of
+ *   [nowEpochSec]. A group that does not work is left out, so the panel keeps the group it held, untouched.
+ * The rule for every restore path.
+ */
+internal fun restoredSignIn(restored: Map<String, String>, current: HaAuthSnapshot, nowEpochSec: Long): Map<String, String> {
+    if (HA_SIGN_IN_KEYS.none(restored::containsKey)) return restored
+    if (haSignInAfterOriginChange(current.url, restored) != null) return restored
+    if (current.accessToken.isEmpty() && current.refreshToken.isEmpty()) return restored
+    return if (restoredSignInWorks(restored, nowEpochSec)) restored else restored - HA_SIGN_IN_KEYS
+}
+
+private fun restoredSignInWorks(restored: Map<String, String>, nowEpochSec: Long): Boolean {
+    if (restored["ha_token"].isNullOrEmpty() && restored["ha_refresh_token"].isNullOrEmpty()) return false
+    val expiry = restored["ha_token_expiry"]?.toLongOrNull() ?: 0L
+    return expiry <= 0L || expiry > nowEpochSec
+}
+
 internal fun Config.forgetHaRoutes(editor: SharedPreferences.Editor) {
     editor.remove(HaConnectionRoutes.RECORD_KEY)
     // Facts Panel Assistant stated belong to the account that learned them.
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.PREF)
-    // A new binding reopens the REST routes until its Panel Assistant grants both UI families (section 20.8).
+    editor.remove(io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.PREF)
+    // The retired UI route negotiation belongs to this binding. The owner's REST policy stays on the panel.
     editor.remove(Config.UI_ROUTES_CLOSED_PREF)
+    forgetRestApiFallback(editor)
     // A shared-settings revision belongs to the Home Assistant that sent it (section 25.1).
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.ID_PREF)
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.REVISION_PREF)

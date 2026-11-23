@@ -54,6 +54,9 @@ object StateBackupPolicy {
         // Rolling Wi-Fi outage counts describe this panel's mounting position and network
         // environment — meaningful across a reinstall of the same panel, wrong on any other.
         "wifi-stability" to Disposition.DEVICE_LOCAL,
+        // The vendor software baseline and its recorded changes describe this panel's firmware; carried
+        // across a reinstall of the same panel so a vendor update in between is still noticed.
+        "vendor-software" to Disposition.DEVICE_LOCAL,
 
         // Runtime scratch: a manual brightness override in progress, the live-setting journal, and
         // crash-loop counters whose whole purpose is to describe *this* boot.
@@ -63,6 +66,15 @@ object StateBackupPolicy {
     )
 
     val KNOWN_NAMESPACES: Set<String> get() = DISPOSITIONS.keys
+
+    /**
+     * Device-local state the panel rewrites on its own, every few minutes: the learned sleep model and
+     * the rolling Wi-Fi outage counts. Every archive carries it and a restore to the same panel brings it
+     * back, but its changing is not a reason for a new backup, so the backup fingerprint leaves it out.
+     * Measured on a running panel (2026-11-18): auto-sleep-learning rows were rewritten minutes apart, which
+     * made the fingerprint, and so Panel Assistant's change backups, move with no owner change at all.
+     */
+    val SELF_UPDATING: Set<String> = setOf("auto-sleep-learning", "wifi-stability")
 
     fun disposition(namespace: String): Disposition? = DISPOSITIONS[namespace]
 

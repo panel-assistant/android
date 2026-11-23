@@ -106,6 +106,8 @@ internal class PanelStateCore(
     private val helperSend: (String) -> String? = HelperClient::send,
     private val wifiDiagnostics: (WifiDiagnosticDemand) -> WifiDiagnosticSnapshot = { WifiDiagnosticSnapshot() },
     private val wifiOutages: () -> WifiOutageCounts? = { null },
+    // The Bluetooth proxy's status; null on a panel without BLE hardware, which describes no channel.
+    private val bluetoothStatus: (() -> io.panelassistant.android.panelassistant.PanelBleStatus)? = null,
     private val learnedProximityEligibility: () -> Boolean = { false },
     // Learned proximity once it is settled; null while the calibration is still loading or has closed, so a
     // transient false is never stated to Home Assistant as a panel without the sensor.
@@ -225,6 +227,12 @@ internal class PanelStateCore(
         // observation of it would let firmware drift flip the Home Assistant switch on its own.
         channel("touch_sound") { known(if (config.touchSound) "ON" else "OFF") }
         channel("watchdog") { known(if (config.watchdogEnabled) "ON" else "OFF") }
+        // Described only on BLE hardware; the status attribute says why an ON switch is not scanning.
+        bluetoothStatus?.let { status ->
+            channel("bluetooth_proxy") {
+                Observation.Known(if (config.bluetoothProxy) "ON" else "OFF", """{"status":"${status().wire}"}""")
+            }
+        }
         channel("kiosk_lock") { known(if (config.kioskLock) "ON" else "OFF") }
         channel("silence_boot_chime") { known(if (bootChime.isEnabled()) "ON" else "OFF") }
         channel("prevent_idle_dim") { known(if (config.preventIdleDim) "ON" else "OFF") }
@@ -539,6 +547,10 @@ internal class PanelStateCore(
     fun publishExposureChanges(changedKeys: Set<String>) {
         val channels = changedKeys.mapNotNull { SettingsRegistry.parseExposure(it)?.ha?.channel }
         if (channels.isNotEmpty()) dispatchStateWork { channels.forEach { reconcile(it) } }
+    }
+
+    fun publishBluetoothProxyState() {
+        lifecycle.runIfOpen(Unit) { reconcile("bluetooth_proxy") }
     }
 
     fun publishZigbeeRouterState() {

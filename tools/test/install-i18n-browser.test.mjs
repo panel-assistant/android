@@ -38,10 +38,11 @@ const samples = Object.freeze({
 });
 
 // Cases come from the published English catalogue, independently of install.js's private tables.
-// These ten protocol codes intentionally reuse a different catalogue family or a plural selector.
+// Some protocol codes reuse a catalogue message or use a plural selector.
 async function presentationCases() {
   const catalogue = JSON.parse(await readFile(`${catalogueDir}/en.json`, 'utf8')).strings;
   const aliases = {
+    'backup-catalog-changed-selection-unchanged': ['install.presentation.restore_partial'],
     'restore-completed-with-state': ['install.restore.state_values.one', 'install.restore.state_values.other'],
     'destructive-operation-in-progress': ['profiles.result.destructive-operation-in-progress'],
     'profile-restart-unavailable': ['profiles.result.profile-restart-unavailable'],
@@ -74,7 +75,7 @@ async function rig(t, options = {}) {
   const languages = {};
   for (const { code, keys } of cases) {
     for (const key of keys) {
-      strings[key] = `LOC:${code}:${Object.keys(samples).map((name) => `{${name}}`).join('|')}`;
+      strings[key] ??= `LOC:${code}:${Object.keys(samples).map((name) => `{${name}}`).join('|')}`;
       languages[key] = 'zh-Hans';
     }
   }
@@ -194,9 +195,10 @@ browserTest('Version picker uses every shipped locale for all unavailable reason
   }
 });
 
-browserTest('Install localizes closed wire tokens from the real German catalogue projection', async (t) => {
+for (const engine of ['Chromium', 'WebKit']) browserTest(`Install localizes closed wire tokens from the real German catalogue projection in ${engine}`, async (t) => {
   const projection = await realCatalogueProjection('de', ['shell.', 'install.']);
   const { page } = await rig(t, {
+    engine,
     projection,
     radio: { present: true, status: 'ready', state: 'degraded_unjoined' },
     html: '<div id="radiocard" style="display:none"><span id="radio-status"></span><span id="radio-health"></span></div><div id="bk-msg"></div>',
@@ -208,23 +210,37 @@ browserTest('Install localizes closed wire tokens from the real German catalogue
 
   const restore = await page.evaluate(() => {
     window.HaPaneldInstallPresentation.renderRestoreResult({
-      message: 'complete',
-      presentation: { code: 'restore-completed', params: {} },
-      result: { config: { status: 'rollback_failed' } },
+      message: 'Restore partially completed.',
+      presentation: { code: 'restore-partial', params: {} },
+      result: {
+        config: { status: 'rollback_failed' },
+        profiles: {
+          status: 'partial',
+          items: 0,
+          detail: 'The profile catalog changed before restore could finish. Selection was unchanged.',
+          presentation: { code: 'backup-catalog-changed-selection-unchanged', params: {} },
+        },
+      },
     });
     return document.getElementById('bk-msg').textContent;
   });
   assert.match(restore, /Rollback fehlgeschlagen/);
   assert.doesNotMatch(restore, /rollback_failed/);
+  assert.equal(await page.getByText(
+    'Profiles: teilweise abgeschlossen · 0 · Wiederherstellung teilweise abgeschlossen',
+    { exact: true },
+  ).count(), 1);
 });
 
 browserTest('Install accepts every published presentation code with its catalogue parameter shape', async (t) => {
   const { page, cases } = await rig(t);
-  assert.equal(cases.length, 115, 'the published protocol vocabulary is nonempty and complete');
+  assert.equal(cases.length, 116, 'the published protocol vocabulary is nonempty and complete');
   const outcomes = await page.evaluate((items) => items.map((envelope) => window.HaPaneldInstallPresentation.present(envelope, `RAW:${envelope.code}`)), cases.map(({ code, params }) => ({ code, params })));
   outcomes.forEach((outcome, index) => {
-    assert.equal(outcome.fallback, false, `${cases[index].code} unexpectedly fell back`);
-    assert.match(outcome.text, new RegExp(`^LOC:${cases[index].code}:`));
+    const { code } = cases[index];
+    const messageCode = code === 'backup-catalog-changed-selection-unchanged' ? 'restore-partial' : code;
+    assert.equal(outcome.fallback, false, `${code} unexpectedly fell back`);
+    assert.match(outcome.text, new RegExp(`^LOC:${messageCode}:`));
   });
 });
 
@@ -509,6 +525,9 @@ for (const engine of ['Chromium', 'WebKit']) for (const [endpoint, fields] of [
           await button.click();
           assert.equal(await button.isDisabled(), true, `${locale}/${kind}: submission is held`);
           assert.equal(await note.textContent(), projection.strings['install.approval.waiting']);
+          // The click dispatches the request asynchronously: on a busy machine it reaches the
+          // route after the held state has rendered, so wait for it rather than assume it is there.
+          for (const deadline = Date.now() + 5_000; !answer && Date.now() < deadline;) await page.waitForTimeout(20);
           assert.ok(answer, 'the actual HTTP request reached the route');
           answer();
           await button.waitFor({ state: 'visible' });

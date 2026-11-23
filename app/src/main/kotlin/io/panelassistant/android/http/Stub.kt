@@ -303,13 +303,13 @@ internal class StubBlobs(
 internal fun Route.stubRoutes(
     door: () -> ManageDoor?,
     blobs: StubBlobs,
-    health: suspend () -> String,
+    health: suspend (ApplicationCall) -> String,
     diag: suspend () -> String,
     /** Hardened mode: the door and blobs, which did not exist before, never answer a LAN peer (section 20.7). */
     hardened: () -> Boolean = { false },
 ) {
     StubEndpoints.PAGES.forEach { (path, name) -> get(path) { call.answerPage(door, "page.$name") } }
-    StubEndpoints.HEALTH.forEach { path -> get(path) { call.respondText(health()) } }
+    StubEndpoints.HEALTH.forEach { path -> get(path) { call.respondText(health(call)) } }
     StubEndpoints.DIAG.forEach { path -> get(path) { call.respondText(diag(), ContentType.Text.Plain) } }
     // Checked after routing, on the routes themselves, so every spelling of a path that reaches them is covered.
     val loopbackOnly = createRouteScopedPlugin("StubLoopbackOnly") {

@@ -18,6 +18,7 @@
     <string name="admin_launcher_activity_label">面板启动器</string>
 
     <string name="settings">设置</string>
+    <string name="bluetooth_permissions">蓝牙权限</string>
     <string name="back_to_dashboard">返回仪表盘</string>
     <string name="security_mode">安全模式</string>
     <string name="security_mode_hardened_summary">强化模式已开启。来自网络的高影响请求需要在此面板上批准。待处理：%1$d。</string>
@@ -213,4 +214,6 @@
     <string name="degraded_profile_startup">降级 · 硬件配置启动失败</string>
     <string name="degraded_startup">降级 · 启动失败</string>
     <string name="approval_op_local_adb">运行面板维护</string>
+    <string name="dashboard_assist_unavailable">The voice assistant can\'t listen right now</string>
+    <string name="dashboard_assist_other_assistant">This button asks for an assistant the panel\'s voice assistant doesn\'t use</string>
 </resources>

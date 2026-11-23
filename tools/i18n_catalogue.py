@@ -93,6 +93,11 @@ TARGET_NEWLINE_RUNS = {
     "profiles.modal.delete_detail": (1, 2),
 }
 UNCHANGED_TARGET_EXCEPTIONS = {
+    ("es", "settings.bluetooth_proxy.label"): "Proxy Bluetooth",
+    ("fr", "settings.bluetooth_proxy.label"): "Proxy Bluetooth",
+    ("it", "settings.bluetooth_proxy.label"): "Proxy Bluetooth",
+    ("pl", "settings.bluetooth_proxy.label"): "Proxy Bluetooth",
+    ("pt-BR", "settings.bluetooth_proxy.label"): "Proxy Bluetooth",
     ("pt-BR", "dashboard.fact.ha_companion"): "Home Assistant Companion",
     ("pt-BR", "dashboard.live.volume"): "Volume",
     ("pt-BR", "entities.disabled.badge"): "experimental",

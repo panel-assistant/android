@@ -11,12 +11,10 @@ import io.panelassistant.android.util.CompanionInstaller
 import io.panelassistant.android.util.ConfirmedSelfInstaller
 import io.panelassistant.android.util.HelperClient
 import io.panelassistant.android.util.InstallProgress
-import io.ktor.server.application.ApplicationCall
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 internal fun controlPlaneDependencies(
     appContext: Context,
@@ -26,6 +24,7 @@ internal fun controlPlaneDependencies(
     playAudio: (String) -> Boolean,
     onInstallComponent: (String, String, String) -> Boolean,
     buildBackupArtifact: (CompanionBackupRequest, String) -> PanelBackup.Artifact,
+    streamableBackup: () -> PanelBackupBuilder.Streamable,
     authorizeSensitive: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
 ): ControlPlaneRouteDependencies = ControlPlaneRouteDependencies(
     playAudio = playAudio,
@@ -47,6 +46,7 @@ internal fun controlPlaneDependencies(
             buildBackupArtifact(request, passphrase)
         }
     },
+    streamableBackup = { withContext(Dispatchers.IO) { streamableBackup() } },
     backupFileStem = { config.panelId },
     authorize = authorizeSensitive,
     apkUpload = ApkUploadRouteDependencies(
@@ -55,7 +55,7 @@ internal fun controlPlaneDependencies(
         confirmedSelfUpdate = { ConfirmedSelfInstaller.available(appContext) },
         ownPackage = appContext.packageName,
         pending = pendingApks,
-        createStagingFile = { File.createTempFile("apk-upload-", ".apk", appContext.cacheDir) },
+        createStagingFile = { ApkUploadStaging.create(appContext.cacheDir) },
         inspect = { staged ->
             withContext(Dispatchers.IO) { AppInstaller.inspect(appContext, staged.absolutePath) }?.let {
                 UploadedApkIdentity(it.pkg, it.version, it.signerSha256, it.signerSha256s, it.versionCode)
@@ -65,10 +65,9 @@ internal fun controlPlaneDependencies(
             val apk = claimed.file
             val job = scope.launch {
                 val result = runCatching {
-                    installUploadedApk(
-                        claimed,
-                        install = { AppInstaller.installLocalApk(appContext, it) },
-                    )
+                    installUploadedApk(claimed) { file ->
+                        AppInstaller.installLocalApk(appContext, file)
+                    }
                 }.getOrElse {
                     apk.delete()
                     "error: ${it.message}"

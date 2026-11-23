@@ -102,6 +102,12 @@ internal enum class RendererRebuildCause(
 
     /** The person changed the configured policy, rather than Ambient changing its effective scheme. */
     THEME_POLICY(readmit = false, resolveHome = false, consent = true),
+
+    /**
+     * Whether the panel hosts the dashboard's Assist button changed; the frontend asks only when it loads.
+     * Not consent: the voice service starting or stopping changes it too, and nobody changed the credential.
+     */
+    NATIVE_ASSIST(readmit = false, resolveHome = false, consent = false),
 }
 
 /**
@@ -118,6 +124,7 @@ internal data class RendererConfiguration(
     val theme: String?,
     val themePolicy: String? = null,
     val notifications: Boolean? = null,
+    val nativeAssist: Boolean? = null,
 )
 
 /** Every cause for which [embodied] no longer matches [wanted], in [RendererRebuildCause] order. */
@@ -137,6 +144,7 @@ internal fun rendererRebuildCauses(
     if (differs(embodied.theme, wanted.theme)) add(RendererRebuildCause.THEME)
     if (differs(embodied.notifications, wanted.notifications)) add(RendererRebuildCause.NOTIFICATIONS)
     if (differs(embodied.themePolicy, wanted.themePolicy)) add(RendererRebuildCause.THEME_POLICY)
+    if (differs(embodied.nativeAssist, wanted.nativeAssist)) add(RendererRebuildCause.NATIVE_ASSIST)
 }
 
 /**

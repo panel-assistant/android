@@ -11,6 +11,8 @@ import io.panelassistant.android.device.profile.ProfileStatus
 import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
 import io.panelassistant.android.ManageReply
+import io.panelassistant.android.haAuthSnapshot
+import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.security.LocalApprovalBroker
@@ -45,6 +47,32 @@ import org.junit.Test
 
 class PaneldServerBackupRestoreRoutesTest {
     @After fun clearApprovals() = LocalApprovalBroker.instance.clear()
+
+    @Test fun `a managed panel requires owner authority before restoring a different connection`() {
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            assertTrue(config.setHaConnection("http://a.test:8123", "a-access"))
+            activateManagedRestPolicy(config)
+            testApplication {
+                application { fixture.mount(this) }
+                val bytes = """{"kind":"ha-paneld-backup","schema":15,"config":{"ha_url":"http://b.test:8123"}}""".toByteArray()
+                val blobs = StubBlobs()
+                startApplication()
+                val token = blobs.mintUpload("application/octet-stream")!!.getString("url").substringAfterLast('/')
+                val args = JSONObject().put("blob", blobs.fill(token, bytes.size.toLong(), bytes.inputStream())!!)
+                val answer = LinkedBlockingQueue<ManageReply>()
+                fixture.door.manage("restore-owner", "restore", args, CommandOrigin.peer("192.0.2.9"), blobs, {}) {
+                    answer.put(it)
+                }
+                val reply = requireNotNull(answer.poll(20, TimeUnit.SECONDS))
+                assertEquals("refused", reply.outcome)
+                assertEquals("ha-binding-owner-required", (reply.result as JSONObject).getString("error"))
+                assertEquals("http://a.test:8123", config.haAuthSnapshot().url)
+                assertTrue(config.restApiOptionalGranted)
+                assertFalse(InstallProgress.running)
+            }
+        }
+    }
 
     @Test fun `full mount requires an explicit backup request before capture`() {
         PaneldServerHttpFixture().use { fixture ->
@@ -151,6 +179,33 @@ class PaneldServerBackupRestoreRoutesTest {
                 assertEquals("contract-panel", fixture.config.panelId)
                 assertTrue(fixture.config.haArea.isEmpty())
                 assertEquals(false, InstallProgress.running)
+            }
+        }
+    }
+
+    @Test fun `restore preview reports the settings skipped to keep ADB off`() {
+        PaneldServerHttpFixture().use { fixture ->
+            assertTrue(fixture.config.setAdbKeepOff(true))
+            testApplication {
+                application { fixture.mount(this) }
+                val response = client.post("/api/v1/restore?dry_run=1") {
+                    setBody("""{"kind":"ha-paneld-backup","schema":15,"config":{"friendly_name":"Restored panel","ha_area":"Kitchen","network_adb":"true","adb_keep_off":"false"}}""")
+                }
+                val text = response.bodyAsText()
+                assertEquals(text, HttpStatusCode.OK, response.status)
+                val body = JSONObject(text)
+                assertEquals(text, 2, body.getInt("config_keys"))
+                val skipped = body.getJSONArray("config_skipped")
+                assertEquals(setOf("network_adb", "adb_keep_off"), (0 until skipped.length()).map(skipped::getString).toSet())
+                val warnings = body.getJSONArray("config_warnings")
+                for (key in listOf("network_adb", "adb_keep_off")) {
+                    assertTrue(text, (0 until warnings.length()).map(warnings::getString).any {
+                        it.startsWith(key) && it.contains("Keep ADB off")
+                    })
+                }
+                assertTrue(fixture.config.adbKeepOff)
+                assertTrue(fixture.config.haArea.isEmpty())
+                assertFalse(InstallProgress.running)
             }
         }
     }

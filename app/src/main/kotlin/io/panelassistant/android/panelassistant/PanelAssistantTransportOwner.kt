@@ -25,8 +25,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import org.json.JSONException
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.random.Random
@@ -46,6 +48,9 @@ internal interface PanelAssistantTransportConnection {
 
     /** One binary frame: a voice turn's handler byte and its PCM. Safe beside [send] from another coroutine. */
     suspend fun sendBinary(bytes: ByteArray): Unit = throw UnsupportedOperationException("binary frames")
+
+    /** The address this socket connected to, or null when it is not known; recorded when the hello is accepted. */
+    val connectedPeer: java.net.InetAddress? get() = null
 }
 
 /** The panel's synchronised voice player, which Panel Assistant streams to over Sendspin inside the session. */
@@ -58,6 +63,27 @@ internal interface PanelAssistantVoiceStreamPeer {
 
     /** One message Panel Assistant sent; called in session order. */
     fun receive(frame: ByteArray, text: Boolean)
+
+    /** A frame's stream identity stays with it through native playback. */
+    fun receive(frame: ByteArray, text: Boolean, streamId: String?) = receive(frame, text)
+
+    /** Permit this stream to open the speaker in the current native session. Returns an exact revoker. */
+    fun permitOutput(streamId: String): () -> Unit = {}
+
+    /** This stream ended locally without successful speaker playback. */
+    fun outputDeclined(streamId: String): Boolean = false
+
+    /** The current native session has finished this stream, independently of the wire receipt. */
+    fun nativeEnded(streamId: String): Boolean = false
+
+    /** Silence this stream even if its writer has not started yet. */
+    fun retire(streamId: String) = Unit
+
+    /** Capture this native session's output so playback can await its release even after reconnect. */
+    fun captureDrain(streamId: String): suspend () -> Unit = {}
+
+    /** Wait for retired streams to give up the physical speaker. */
+    suspend fun awaitRetiredOutput() = Unit
 
     /** Silence the stream playing now, and any that starts, until [unmute]. */
     fun mute()
@@ -82,6 +108,7 @@ internal data class PanelAssistantTransportDemand(
     val credential: HaAuthOwner,
     val identity: PanelAssistantHelloIdentity,
     val routeEpoch: Long = 0L,
+    val notificationAudioEnabled: Boolean = false,
 )
 
 /**
@@ -202,11 +229,31 @@ internal class PanelAssistantTransportOwner(
     private val onConnection: (io.panelassistant.android.sensors.HaApiSession, PanelAssistantSession) -> Boolean = { _, _ -> true },
     private val checkPreferred: suspend () -> Boolean = { false },
     private val onTransportFailure: (io.panelassistant.android.HaConnectionRoute) -> Unit = {},
+    /** The current session's Home Assistant refused the hello `entry_removed`: its Panel Assistant removed this panel. */
+    private val onEntryRemoved: (io.panelassistant.android.sensors.HaApiSession) -> Unit = {},
     private val logs: PanelAssistantLogs? = null,
     private val notifications: PanelNotificationSink? = null,
+    private val notificationAudio: PanelNotificationAudioSink? = null,
+    private val notificationAudioAllowed: () -> Boolean = { true },
+    private val retireNotificationAudio: (Any) -> Unit = {},
     /** Where the applied shared-settings revision is kept; null serves no `shared_settings.apply` and makes no offer. */
     private val sharedSettings: PanelAssistantSharedSettingsStore? = null,
+    /** The Bluetooth proxy sender; null on a panel without BLE hardware, which makes no offer. */
+    private val bluetooth: PanelAssistantBluetooth? = null,
+    /** The panel's presence offer, its restatement and its Home Assistant reads; null makes no offer and no read. */
+    private val requests: PanelAssistantSessionRequests? = null,
+    /** Dormant evidence publisher: only an explicitly injected reporter offers `entity_filter`. */
+    private val filterReporter: PanelAssistantFilterReporter? = null,
+    /** Optional source-context binding for the same dormant evidence reporter. */
+    private val filterLoads: PanelAssistantFilterLoadOwner? = null,
+    /** Dormant authority recovery; no production factory installs it by default. */
+    private val filterRecovery: PanelAssistantEntityFilterRecovery? = null,
+    /** Resamples captured renderer status after a successful entity-filter management reply send. */
+    private val onFilterApplied: () -> Unit = {},
 ) : AutoCloseable {
+    init {
+        require(filterLoads == null || filterLoads.reporter === filterReporter)
+    }
     private val lock = Any()
     private val generation = AtomicLong()
     private val nudges = Channel<Unit>(Channel.CONFLATED)
@@ -235,12 +282,26 @@ internal class PanelAssistantTransportOwner(
     var status: PanelAssistantTransportStatus = PanelAssistantTransportStatus()
         private set
 
+    /**
+     * A document-scoped observer for this owner's optional load binding. The trusted native caller
+     * supplies currently embodied filter status; neither this factory nor the page enables reporting.
+     * Close the returned port with its document. Connection retirement remains this owner's job.
+     */
+    fun createFilterObserver(
+        applied: () -> PanelAssistantFilterReporter.Applied?,
+    ): PanelAssistantFilterObserverPort? = synchronized(lock) {
+        if (stopped) null else filterLoads?.let { PanelAssistantFilterObserverPort(it, applied) }
+    }
+
     /** Start, replace or stop the session to match [next]. An equal demand is a no-op. */
     fun replaceDemand(next: PanelAssistantTransportDemand?) {
         val run: Long
         synchronized(lock) {
             if (stopped) return
             if (next == demand && (next == null || job?.isActive == true)) return
+            filterRecovery?.pause()
+            filterLoads?.close()
+            filterReporter?.close()
             job?.cancel()
             job = null
             // A session replaced for the same Home Assistant (a re-chosen route, a new app version) keeps
@@ -311,12 +372,15 @@ internal class PanelAssistantTransportOwner(
         synchronized(lock) {
             if (stopped) return
             stopped = true
+            filterRecovery?.pause()
             generation.incrementAndGet()
             onLifecycleRetired()
             job?.cancel()
             job = null
             demand = null
             logs?.close()
+            filterLoads?.close()
+            filterReporter?.close()
         }
         status = PanelAssistantTransportStatus()
     }
@@ -339,6 +403,12 @@ internal class PanelAssistantTransportOwner(
         var authRefreshed = false
         var warmUntil = monotonicMillis() + warmupWindowMs
         while (generation.get() == run) {
+            val attemptJob = currentCoroutineContext()[Job]
+            val recoveryActive = AtomicBoolean(true)
+            val recoveryAttempt = filterRecovery?.capture(demand.credential.url) {
+                generation.get() == run && recoveryActive.get() && attemptJob?.isActive == true
+            }
+            var answeredUnknown = false
             var hadSession = false
             var connection: PanelAssistantTransportConnection? = null
             var attemptedRoute: io.panelassistant.android.HaConnectionRoute? = null
@@ -389,19 +459,27 @@ internal class PanelAssistantTransportOwner(
                                 PanelAssistantTransportProtocol.CAPABILITY_MANAGEMENT,
                                 PanelAssistantTransportProtocol.CAPABILITY_UI_SUBSCRIBE,
                                 PanelAssistantTransportProtocol.CAPABILITY_UI_BUNDLE,
-                                PanelAssistantTransportProtocol.CAPABILITY_REST_RETIRED,
+                                PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL,
                                 -> management != null
                                 else -> commands != null
                             }
                         }
+                        val capabilities = offered + if (filterReporter != null) listOf(CAPABILITY_ENTITY_FILTER) else emptyList()
                         val offer = reporter?.offer()
                         val described = offer?.descriptors.orEmpty()
-                        val (outcome, helloId) = handshake(opened, demand.identity, offered, described, offer?.unsupported.orEmpty(), streamClientId)
+                        val presenceOffer = requests?.helloOffer()
+                        val (outcome, helloId) = handshake(
+                            opened, demand, capabilities, described, offer?.unsupported.orEmpty(), streamClientId, presenceOffer,
+                        )
                         when (outcome) {
                             is PanelAssistantHelloOutcome.Accepted -> {
-                                if (generation.get() != run || !onConnection(session, outcome.session)) {
+                                if (generation.get() != run ||
+                                    !onConnection(session, outcome.session.copy(presenceOffer = presenceOffer, connectedPeer = opened.connectedPeer))
+                                ) {
                                     throw PanelAssistantProtocolException("Home Assistant connection owner changed")
                                 }
+                                // Release is outside this owner's lock, with the captured attempt checked at Config's write.
+                                filterRecovery?.accepted(recoveryAttempt, outcome.session.capabilities)
                                 outcome.session.lifecycle?.let { notice -> lifecycleCurrent(run) { onLifecycleNotice(notice) } }
                                 lifecycleCurrent(run, onLifecycleAuthenticated)
                                 onConnected()
@@ -415,6 +493,12 @@ internal class PanelAssistantTransportOwner(
                                 val reporting = reporter?.takeIf {
                                     PanelAssistantTransportProtocol.CAPABILITY_STATE in outcome.session.capabilities
                                 }
+                                val filtering = filterReporter?.takeIf { CAPABILITY_ENTITY_FILTER in outcome.session.capabilities }
+                                val loading = filterLoads?.takeIf { filtering != null }
+                                if (filtering == null) {
+                                    filterLoads?.close()
+                                    filterReporter?.close()
+                                }
                                 // Commands run only on a session that granted them.
                                 val commanding = commands?.takeIf {
                                     PanelAssistantTransportProtocol.CAPABILITY_COMMANDS in outcome.session.capabilities
@@ -427,6 +511,9 @@ internal class PanelAssistantTransportOwner(
                                         approvalTtlMs = approvalTtlMs,
                                         baseUrl = session.baseUrl,
                                         log = log,
+                                        acceptVoiceStream = { streamId ->
+                                            outcome.session.voiceStream != null && voiceStream?.accept(streamId) == true
+                                        },
                                     )
                                 }
                                 val speaking = voice?.takeIf {
@@ -442,18 +529,30 @@ internal class PanelAssistantTransportOwner(
                                         attemptedRoute = null // a local owner change, not the route's fault
                                         throw PanelAssistantProtocolException("panel state owner changed during hello")
                                     }
+                                    lifecycleCurrent(run) {
+                                        filtering?.open(outcome.session.token)
+                                        loading?.open(outcome.session.token)
+                                    }
                                     logs?.open(outcome.session.logs.orEmpty(), outcome.session.logsStream)
+                                    requests?.open(outcome.session.token, presenceOffer)
+                                    bluetooth?.open(outcome.session.bluetooth)
                                     reporting?.open(
                                         described,
                                         PanelAssistantTransportProtocol.CAPABILITY_UNKNOWN_STATE in outcome.session.capabilities,
                                     )
-                                    speaking?.open(opened, outcome.session.token, session.baseUrl)
+                                    speaking?.open(
+                                        opened, outcome.session.token, session.baseUrl, outcome.session.voiceRunPipeline,
+                                    )
                                     // Start the handshake only once initial sampling can no longer block its carrier.
                                     if (streaming != null && streamGrant != null) streaming.open(outcome.session.token, streamGrant)
-                                    holdSession(run, opened, outcome.session, reporting, commanding, speaking, streaming, demand.credential, helloId)
+                                    holdSession(run, opened, outcome.session, reporting, filtering, loading, commanding, speaking, streaming, demand.credential, session.baseUrl, helloId)
                                 } finally {
+                                    filterLoads?.close()
+                                    filterReporter?.close()
                                     publish(run, PanelAssistantTransportStatus(PanelAssistantTransportPhase.WAITING, attempt))
                                     logs?.disconnect()
+                                    bluetooth?.disconnect()
+                                    requests?.close()
                                     speaking?.close()
                                     streaming?.close()
                                     commanding?.close()
@@ -473,9 +572,14 @@ internal class PanelAssistantTransportOwner(
                                 }
                             }
                             is PanelAssistantHelloOutcome.Refused -> {
+                                filterRecovery?.refused(recoveryAttempt, outcome.code)
+                                answeredUnknown = outcome.code == PanelAssistantTransportProtocol.CODE_UNKNOWN_COMMAND
                                 lifecycleCurrent(run, onLifecycleAuthenticated)
                                 // A panel awaiting its owner's confirmation is managed by Panel Assistant, not missing it.
                                 if (outcome.code in ENROLLMENT_REFUSALS) onConnected()
+                                if (outcome.code == PanelAssistantTransportProtocol.CODE_ENTRY_REMOVED && generation.get() == run) {
+                                    onEntryRemoved(session)
+                                }
                                 refusalRetry(outcome.code, monotonicMillis() < warmUntil)
                             }
                         }
@@ -517,8 +621,12 @@ internal class PanelAssistantTransportOwner(
                     log("native transport attempt failed: ${failure.javaClass.simpleName}: ${failure.message.orEmpty()}")
                 }
             } finally {
+                recoveryActive.set(false)
+                if (!answeredUnknown) filterRecovery?.pause()
                 // A known-ended session cannot authorize updates while bounded socket cleanup waits.
                 // This also covers an accepted hello whose setup failed before holdSession began.
+                filterLoads?.close()
+                filterReporter?.close()
                 publish(run, PanelAssistantTransportStatus(PanelAssistantTransportPhase.WAITING, attempt))
                 connection?.let { open ->
                     withContext(NonCancellable) {
@@ -571,11 +679,12 @@ internal class PanelAssistantTransportOwner(
 
     private suspend fun handshake(
         connection: PanelAssistantTransportConnection,
-        identity: PanelAssistantHelloIdentity,
+        demand: PanelAssistantTransportDemand,
         offered: List<String>,
         described: List<PanelAssistantChannelDescriptor>,
         unsupported: List<String>,
         voiceStreamClientId: String?,
+        presenceOffer: JSONObject? = null,
     ): Pair<PanelAssistantHelloOutcome, Long> {
         val currentAddresses = try {
             addresses()
@@ -586,10 +695,26 @@ internal class PanelAssistantTransportOwner(
         }
         val logOffer = logs?.hello()
         val sharedSettingsOffer = sharedSettings?.let(PanelAssistantSharedSettings::offer)
+        val bluetoothOffer = bluetooth?.hello()
+        var helloOffered = offered
+        // The setting may have changed while this generation was authenticating.
+        var notificationAudioOffered = demand.notificationAudioEnabled && notificationAudio != null &&
+            PanelAssistantTransportProtocol.CAPABILITY_NOTIFICATION_RICH in offered && notificationAudioAllowed()
+        var offerRestFallback = PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL in helloOffered
+        fun hasLegacyExtensions() = logOffer?.opt("reliable") == 1 || CAPABILITY_ENTITY_FILTER in helloOffered
+        val fallbackOffers = buildList {
+            if (notificationAudioOffered && offerRestFallback) {
+                // Peers can support either extension independently.
+                add(false to true)
+                add(true to false)
+            }
+            if (notificationAudioOffered || (offerRestFallback && !hasLegacyExtensions())) add(false to false)
+        }.iterator()
         var helloId = HELLO_ID
         fun hello() = PanelAssistantTransportProtocol.hello(
-            helloId, identity, offered, described, unsupported, currentAddresses, voiceStreamClientId, logOffer,
-            sharedSettingsOffer,
+            helloId, demand.identity, helloOffered, described, unsupported, currentAddresses, voiceStreamClientId, logOffer,
+            sharedSettingsOffer, bluetoothOffer, presenceOffer,
+            restApiFallback = offerRestFallback, notificationAudio = notificationAudioOffered,
         )
         connection.send(hello())
         val deadline = monotonicMillis() + helloTimeoutMs
@@ -599,19 +724,31 @@ internal class PanelAssistantTransportOwner(
             val text = connection.receive(remaining)
                 ?: throw PanelAssistantProtocolException("hello was not answered")
             val frame = parse(text)
-            val outcome = PanelAssistantTransportProtocol.helloOutcome(frame, helloId, offered) ?: continue
-            if (helloId == HELLO_ID && logOffer?.opt("reliable") == 1 &&
-                outcome is PanelAssistantHelloOutcome.Refused &&
-                frame.optJSONObject("error")?.opt("code") == PanelAssistantTransportProtocol.CODE_INVALID_FORMAT
+            val outcome = PanelAssistantTransportProtocol.helloOutcome(
+                frame, helloId, helloOffered,
+                restApiFallback = offerRestFallback, notificationAudioOffered = notificationAudioOffered,
+            ) ?: continue
+            if (outcome !is PanelAssistantHelloOutcome.Refused ||
+                frame.optJSONObject("error")?.opt("code") != PanelAssistantTransportProtocol.CODE_INVALID_FORMAT
             ) {
-                // Older PA schemas reject these nested fields. Retry once with legacy logs and a fresh WS id.
-                logOffer.remove("reliable")
-                logOffer.remove("stream")
-                helloId++
-                connection.send(hello())
-                continue
+                return outcome to helloId
             }
-            return outcome to helloId
+            when {
+                fallbackOffers.hasNext() -> {
+                    val (rest, audio) = fallbackOffers.next()
+                    offerRestFallback = rest
+                    notificationAudioOffered = audio
+                }
+                hasLegacyExtensions() -> {
+                    offerRestFallback = false
+                    helloOffered = helloOffered - CAPABILITY_ENTITY_FILTER
+                    logOffer?.remove("reliable")
+                    logOffer?.remove("stream")
+                }
+                else -> return outcome to helloId
+            }
+            helloId++
+            connection.send(hello())
         }
     }
 
@@ -629,21 +766,38 @@ internal class PanelAssistantTransportOwner(
         connection: PanelAssistantTransportConnection,
         session: PanelAssistantSession,
         reporting: PanelAssistantStateReporter?,
+        filtering: PanelAssistantFilterReporter?,
+        loading: PanelAssistantFilterLoadOwner?,
         commanding: PanelAssistantCommandProcessor?,
         speaking: PanelAssistantVoice?,
         streaming: PanelAssistantVoiceStream?,
         credential: io.panelassistant.android.HaAuthOwner,
+        baseUrl: String,
         helloId: Long,
     ): String = coroutineScope {
-        val frames = Channel<String>(Channel.UNLIMITED)
+        // Local filter-port receive bound only: suspend the reader rather than drop ACKs.
+        // This is not a measured fleet throughput or transport-capacity claim.
+        val frames = Channel<String>(if (filtering != null) 16 else Channel.UNLIMITED)
         val managing = management?.takeIf {
             PanelAssistantTransportProtocol.CAPABILITY_MANAGEMENT in session.capabilities
         // Parented on the owner, not this session scope: a snapshot build that cannot be interrupted must
         // never hold the session's teardown, and with it the reconnect, until it finishes.
-        }?.let { PanelAssistantManagementRequests(scope, it, session, monotonicMillis, sharedSettings = sharedSettings, logs = logs) }
+        }?.let {
+            PanelAssistantManagementRequests(
+                scope, it, session, monotonicMillis, sharedSettings = sharedSettings, logs = logs,
+                onEntityFilterApplied = onFilterApplied,
+            )
+        }
         val notifying = notifications?.takeIf {
             PanelAssistantTransportProtocol.CAPABILITY_NOTIFICATIONS in session.capabilities
-        }?.let { PanelAssistantNotifications(this, it, session, credential, monotonicMillis) }
+        }?.let { sink ->
+            PanelAssistantNotifications(
+                this, sink, session, credential, baseUrl, notificationAudio,
+                sessionCurrent = { generation.get() == run },
+                retireAudio = retireNotificationAudio,
+                monotonicMillis = monotonicMillis,
+            )
+        }
         val reader = launch {
             try {
                 while (true) connection.receive(pingIntervalMs)?.let { frames.send(it) }
@@ -655,10 +809,13 @@ internal class PanelAssistantTransportOwner(
             }
         }
         try {
-            sessionLoop(run, connection, session, reporting, commanding, managing, frames, speaking, streaming, notifying, helloId)
+            sessionLoop(run, connection, session, reporting, filtering, loading, commanding, managing, frames, speaking, streaming, notifying, helloId)
         } finally {
             // Retire capture authority before coroutineScope waits for a cancelled socket reader.
+            loading?.close()
+            filtering?.close()
             logs?.disconnect()
+            bluetooth?.disconnect()
             notifying?.close()
             managing?.close()
             reader.cancel()
@@ -670,6 +827,8 @@ internal class PanelAssistantTransportOwner(
         connection: PanelAssistantTransportConnection,
         session: PanelAssistantSession,
         reporting: PanelAssistantStateReporter?,
+        filtering: PanelAssistantFilterReporter?,
+        loading: PanelAssistantFilterLoadOwner?,
         commanding: PanelAssistantCommandProcessor?,
         managing: PanelAssistantManagementRequests?,
         frames: Channel<String>,
@@ -686,78 +845,136 @@ internal class PanelAssistantTransportOwner(
         var nextPingAt = monotonicMillis() + pingIntervalMs
         var pongDeadline: Long? = null
         if (reporting != null) log("native transport state reporting started")
-        while (true) {
+        suspend fun send(text: String) {
+            if (filtering == null) {
+                connection.send(text)
+                return
+            }
+            // A begin may arrive while another send is suspended. Bound every opt-in send, not
+            // just filter requests, so cooperative writes cannot hide their result deadlines.
             val now = monotonicMillis()
+            val remaining = minOf(
+                PanelAssistantFilterReporter.RESULT_TIMEOUT_MS,
+                loading?.nextDeadline()?.minus(now) ?: Long.MAX_VALUE,
+                filtering.outstandingDeadline()?.minus(now) ?: Long.MAX_VALUE,
+            )
+            if (remaining <= 0L || withTimeoutOrNull(remaining) { connection.send(text); true } != true) {
+                throw PanelAssistantProtocolException("filter-enabled transport send was not completed")
+            }
+        }
+        while (true) {
+            // Even a continuously dirty producer yields to the reader, and queued ACKs win over sends.
+            if (filtering != null) yield()
+            val queued = if (filtering != null) frames.tryReceive().getOrNull() else null
+            val now = monotonicMillis()
+            if (loading?.expire(now) == true) {
+                throw PanelAssistantProtocolException("filter source context was not acknowledged")
+            }
+            if (filtering?.expire(now) == true) {
+                throw PanelAssistantProtocolException("filter batch was not acknowledged")
+            }
             if (logs?.expire(now) == true) {
                 throw PanelAssistantProtocolException("log batch was not acknowledged")
             }
-            val notice = restart.get()
-            if (notice != null && now >= notice.expiresAtMs) notice.acknowledged.complete(false)
-            if (notice != null && notice !== sentRestart && !notice.acknowledged.isCompleted) {
-                connection.send(PanelAssistantTransportProtocol.restartNotice(
-                    nextMessageId, session.token, notice.scope, notice.reason, notice.expiresAtMs - now,
-                ))
-                restartAnswers[nextMessageId++] = notice.acknowledged
-                sentRestart = notice
+            if (bluetooth?.expire(now) == true) {
+                throw PanelAssistantProtocolException("Bluetooth batch was not acknowledged")
             }
-            val awaiting = pongDeadline
-            if (awaiting != null && now >= awaiting) {
-                throw PanelAssistantProtocolException("Home Assistant stopped answering pings")
-            }
-            if (awaiting == null && now >= nextPingAt) {
-                if (checkPreferred()) return "preferred_route"
-                connection.send(PanelAssistantTransportProtocol.ping(nextMessageId++))
-                pongDeadline = monotonicMillis() + pongTimeoutMs
-                nextPingAt = monotonicMillis() + pingIntervalMs
-                continue
-            }
-            if (commanding != null) {
-                commanding.pollApprovals(now)
-                val answer = commanding.next(nextMessageId)
-                if (answer != null) {
-                    connection.send(answer)
+            if (queued == null) {
+                val notice = restart.get()
+                if (notice != null && now >= notice.expiresAtMs) notice.acknowledged.complete(false)
+                if (notice != null && notice !== sentRestart && !notice.acknowledged.isCompleted) {
+                    send(PanelAssistantTransportProtocol.restartNotice(
+                        nextMessageId, session.token, notice.scope, notice.reason, notice.expiresAtMs - now,
+                    ))
+                    restartAnswers[nextMessageId++] = notice.acknowledged
+                    sentRestart = notice
+                }
+                val awaiting = pongDeadline
+                if (awaiting != null && now >= awaiting) {
+                    throw PanelAssistantProtocolException("Home Assistant stopped answering pings")
+                }
+                if (awaiting == null && now >= nextPingAt) {
+                    if (checkPreferred()) return "preferred_route"
+                    send(PanelAssistantTransportProtocol.ping(nextMessageId++))
+                    pongDeadline = monotonicMillis() + pongTimeoutMs
+                    nextPingAt = monotonicMillis() + pingIntervalMs
+                    continue
+                }
+                if (commanding != null) {
+                    commanding.pollApprovals(now)
+                    val answer = commanding.next(nextMessageId)
+                    if (answer != null) {
+                        send(answer)
+                        answering += nextMessageId++
+                        continue
+                    }
+                }
+                val notified = notifying?.next(nextMessageId)
+                if (notified != null) {
+                    send(notified)
                     answering += nextMessageId++
                     continue
                 }
-            }
-            val notified = notifying?.next(nextMessageId)
-            if (notified != null) {
-                connection.send(notified)
-                answering += nextMessageId++
-                continue
-            }
-            val managed = managing?.next(nextMessageId)
-            if (managed != null) {
-                connection.send(managed)
-                answering += nextMessageId++
-                continue
-            }
-            val spoken = speaking?.next(nextMessageId) ?: streaming?.next(nextMessageId)
-            if (spoken != null) {
-                connection.send(spoken)
-                nextMessageId++
-                continue
-            }
-            if (reporting != null) {
-                reporting.expire(now)
-                if (reporting.descriptorsChanged()) return REASON_DESCRIPTORS_CHANGED
-                val request = reporting.next(nextMessageId, session.token, now)
-                if (request != null) {
-                    connection.send(request)
+                val managed = managing?.next(nextMessageId)
+                if (managed != null) {
+                    send(managed)
+                    managing.onSent(nextMessageId)
+                    answering += nextMessageId++
+                    continue
+                }
+                val requested = requests?.next(nextMessageId, session.token)
+                if (requested != null) {
+                    send(requested)
+                    nextMessageId++
+                    continue
+                }
+                val spoken = speaking?.next(nextMessageId) ?: streaming?.next(nextMessageId)
+                if (spoken != null) {
+                    send(spoken)
+                    nextMessageId++
+                    continue
+                }
+                val sourceRequest = loading?.next(nextMessageId, now)
+                if (sourceRequest != null) {
+                    send(sourceRequest)
+                    nextMessageId++
+                    continue
+                }
+                val filterBatch = filtering?.next(nextMessageId, now)
+                if (filterBatch != null) {
+                    send(filterBatch)
+                    nextMessageId++
+                    continue
+                }
+                if (reporting != null) {
+                    reporting.expire(now)
+                    if (reporting.descriptorsChanged()) return REASON_DESCRIPTORS_CHANGED
+                    val request = reporting.next(nextMessageId, session.token, now)
+                    if (request != null) {
+                        send(request)
+                        nextMessageId++
+                        continue
+                    }
+                }
+                val bleBatch = bluetooth?.next(nextMessageId, now, session.token)
+                if (bleBatch != null) {
+                    send(bleBatch.toString())
+                    nextMessageId++
+                    continue
+                }
+                val logBatch = logs?.next(nextMessageId, now, session.token)
+                if (logBatch != null) {
+                    send(logBatch.toString())
                     nextMessageId++
                     continue
                 }
             }
-            val logBatch = logs?.next(nextMessageId, now, session.token)
-            if (logBatch != null) {
-                connection.send(logBatch.toString())
-                nextMessageId++
-                continue
-            }
-            val due = listOfNotNull(awaiting ?: nextPingAt, reporting?.nextDeadline(now), commanding?.nextDeadline(now), logs?.deadline()).min()
-            val text = select<String?> {
+            val due = listOfNotNull(pongDeadline ?: nextPingAt, reporting?.nextDeadline(now), filtering?.nextDeadline(now), loading?.nextDeadline(), commanding?.nextDeadline(now), logs?.deadline(), bluetooth?.deadline(now)).min()
+            val text = queued ?: select<String?> {
                 frames.onReceive { it }
                 reporting?.wake?.onReceive { null }
+                filtering?.wake?.onReceive { null }
+                loading?.wake?.onReceive { null }
                 commanding?.wake?.onReceive { null }
                 managing?.wake?.onReceive { null }
                 notifying?.wake?.onReceive { null }
@@ -765,10 +982,25 @@ internal class PanelAssistantTransportOwner(
                 speaking?.wake?.onReceive { null }
                 streaming?.wake?.onReceive { null }
                 logs?.wake?.onReceive { null }
+                bluetooth?.wake?.onReceive { null }
+                requests?.wake?.onReceive { null }
                 onTimeout((due - now).coerceAtLeast(0L)) { null }
             } ?: continue
             pongDeadline = null
             val frame = parse(text)
+            when (loading?.onResult(frame, monotonicMillis())) {
+                PanelAssistantFilterLoadOwner.Result.ANSWERED -> continue
+                PanelAssistantFilterLoadOwner.Result.SESSION_REFUSED -> return PanelAssistantTransportProtocol.CODE_SESSION_UNKNOWN
+                PanelAssistantFilterLoadOwner.Result.EXPIRED -> throw PanelAssistantProtocolException("filter source context was not answered")
+                PanelAssistantFilterLoadOwner.Result.MALFORMED -> throw PanelAssistantProtocolException("filter source result was malformed")
+                else -> Unit
+            }
+            when (filtering?.onResult(frame)) {
+                PanelAssistantFilterReporter.Result.ACKNOWLEDGED -> continue
+                PanelAssistantFilterReporter.Result.REFUSED -> throw PanelAssistantProtocolException("filter batch was refused")
+                PanelAssistantFilterReporter.Result.MALFORMED -> throw PanelAssistantProtocolException("filter batch result was malformed")
+                else -> Unit
+            }
             if (streaming != null && streaming.onFrame(frame, helloId)) continue
             if (speaking != null && speaking.onFrame(frame, helloId)) continue
             when (val event = PanelAssistantTransportProtocol.sessionEvent(frame, helloId)) {
@@ -795,6 +1027,13 @@ internal class PanelAssistantTransportOwner(
                     continue
                 }
             }
+            // The panel's own requests are answered here, before any result can reach the state reporter.
+            if (id != null && requests?.result(id, frame) == true) {
+                if (frame.optJSONObject("error")?.opt("code") == PanelAssistantTransportProtocol.CODE_SESSION_UNKNOWN) {
+                    return PanelAssistantTransportProtocol.CODE_SESSION_UNKNOWN
+                }
+                continue
+            }
             if (id != null && answering.remove(id)) {
                 when (val result = PanelAssistantTransportProtocol.reportResult(frame)) {
                     is PanelAssistantReportResult.Failed -> {
@@ -805,6 +1044,19 @@ internal class PanelAssistantTransportOwner(
                     }
                     else -> Unit
                 }
+                continue
+            }
+            if (frame.optString("type") == "result" && id != null && bluetooth?.result(
+                    id, frame.opt("success") == true, frame.optJSONObject("error")?.opt("code") as? String,
+                ) == true
+            ) {
+                val result = PanelAssistantTransportProtocol.reportResult(frame)
+                if (result is PanelAssistantReportResult.Failed &&
+                    result.code == PanelAssistantTransportProtocol.CODE_SESSION_UNKNOWN
+                ) {
+                    return PanelAssistantTransportProtocol.CODE_SESSION_UNKNOWN
+                }
+                if (result is PanelAssistantReportResult.Failed) log("native transport report_ble refused: ${result.code}")
                 continue
             }
             if (frame.optString("type") == "result" && id != null && logs?.result(id, frame.opt("success") == true, frame.optJSONObject("result")) == true) {
@@ -859,6 +1111,7 @@ internal class PanelAssistantTransportOwner(
 
     companion object {
         internal const val TAG = "PanelAssistantTransport"
+        private const val CAPABILITY_ENTITY_FILTER = "entity_filter"
         private const val HELLO_ID = 1L
         /** Refusals that only a Panel Assistant sends, each resolvable at any moment by its owner's confirmation. */
         private val ENROLLMENT_REFUSALS = setOf(

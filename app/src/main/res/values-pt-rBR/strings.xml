@@ -16,6 +16,7 @@
     <string name="dashboard_activity_label">Dashboard do Home Assistant</string>
     <string name="admin_launcher_activity_label">Iniciador do painel</string>
     <string name="settings">Configurações</string>
+    <string name="bluetooth_permissions">Permissões do Bluetooth</string>
     <string name="back_to_dashboard">Voltar ao dashboard</string>
     <string name="security_mode">Modo de segurança</string>
     <string name="security_mode_hardened_summary">O modo reforçado está ativado. Solicitações de alto impacto pela rede precisam de aprovação neste painel. Pendentes: %1$d.</string>
@@ -203,4 +204,6 @@
     <string name="degraded_profile_startup">Degradado · falha ao iniciar o perfil</string>
     <string name="degraded_startup">Degradado · falha na inicialização</string>
     <string name="approval_op_local_adb">Executar manutenção do painel</string>
+    <string name="dashboard_assist_unavailable">The voice assistant can\'t listen right now</string>
+    <string name="dashboard_assist_other_assistant">This button asks for an assistant the panel\'s voice assistant doesn\'t use</string>
 </resources>

@@ -7,11 +7,16 @@ import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.http.PaneldServer
 import io.panelassistant.android.panelassistant.KtorPanelAssistantTransportConnector
 import io.panelassistant.android.panelassistant.PanelAssistantCommandSink
+import io.panelassistant.android.panelassistant.PanelAssistantEntityFilterRecovery
+import io.panelassistant.android.panelassistant.PanelAssistantEntityFilterRuntime
+import io.panelassistant.android.panelassistant.PanelAssistantFilterLoadOwner
+import io.panelassistant.android.panelassistant.PanelAssistantFilterObserverRuntime
 import io.panelassistant.android.panelassistant.PanelAssistantHelloIdentity
 import io.panelassistant.android.panelassistant.PanelAssistantLogs
 import io.panelassistant.android.panelassistant.PanelAssistantStateReporter
 import io.panelassistant.android.panelassistant.PanelAssistantTransportDemand
 import io.panelassistant.android.panelassistant.PanelAssistantTransportOwner
+import io.panelassistant.android.panelassistant.PanelNotificationAudioSink
 import io.panelassistant.android.panelassistant.PanelAssistantVoice
 import io.panelassistant.android.panelassistant.PanelAssistantVoiceStream
 import io.panelassistant.android.panelassistant.panelAssistantTransportDemand
@@ -32,6 +37,7 @@ import io.panelassistant.android.util.AddressFamilyPolicy
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.ServiceRuntimeOwner
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 /**
  * The service's long-lived links to Home Assistant and their health: the exact-entity stream, the
@@ -50,12 +56,87 @@ internal fun bindAcceptedHello(
     config: Config,
     route: HaConnectionRoute?,
     accepted: io.panelassistant.android.panelassistant.PanelAssistantSession,
+    onBound: () -> Unit = {},
+    /** Runs here, on the owner's IO worker, never in the HTTP request path. */
+    resolve: (String) -> List<java.net.InetAddress> = { host -> java.net.InetAddress.getAllByName(host).toList() },
 ): Boolean {
     if (route == null || !HaConnectionRoutes.isCurrent(config, route)) return false
-    if (accepted.connection?.let { HaConnectionRoutes.learn(config, route, it, accepted.entryId) } == false) return false
-    config.recordPanelAssistantGrant(accepted.capabilities)
+    // The route carries the epoch from before this lookup. Learning the first binding can advance it,
+    // so validate that original route and hold the configuration lock through learning and the grants.
+    val peers = sessionPeers(accepted.connectedPeer, route.url, resolve)
+    val bound = config.synchronizedTransaction {
+        if (!HaConnectionRoutes.isCurrent(config, route)) return@synchronizedTransaction false
+        val connection = accepted.connection
+        val updateRest = config.restApiSessionUpdate(accepted.capabilities, peers, accepted.restApiFallbackKey)
+        val recorded = if (connection != null) {
+            HaConnectionRoutes.learn(config, route, connection, accepted.entryId, update = updateRest)
+        } else {
+            updateRest == null || config.durableCommit(updateRest)
+        }
+        if (!recorded) return@synchronizedTransaction false
+        config.recordPanelAssistantGrant(accepted.capabilities)
+        true
+    }
+    if (!bound) return false
     io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.replace(config, route, accepted.haFacts, accepted.token)
+    io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.hello(
+        config, accepted.token, accepted.presenceOffer, accepted.presence, accepted.presenceReplied,
+    )
+    onBound()
     return true
+}
+
+/**
+ * A push of what Panel Assistant states on session [session]: a presence result (`presence.update`) goes to the
+ * presence store, Home Assistant facts to the facts store. Returns what was stored, empty when refused.
+ */
+internal fun storeStatedPush(config: Config, op: String, args: org.json.JSONObject, session: String, admit: () -> Boolean): Set<String> =
+    if (op == io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol.MANAGE_PRESENCE_UPDATE) {
+        if (io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.push(config, args, session, admit)) setOf(op) else emptySet()
+    } else {
+        io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.mergePush(config, op, args, session, admit)
+    }
+
+internal fun Config.panelAssistantTransportDemand(identity: PanelAssistantHelloIdentity): PanelAssistantTransportDemand? {
+    val auth = haAuthSnapshot()
+    return panelAssistantTransportDemand(auth.stableOwner(), auth.accessToken.isNotBlank(), identity)?.copy(
+        routeEpoch = haRouteEpoch(),
+        notificationAudioEnabled = notificationsEnabled,
+    )
+}
+
+/**
+ * The current route's Panel Assistant refused the hello `entry_removed`: it removed this panel, so its
+ * `rest_api_optional` grant no longer holds and the REST API serves again, which the next Home Assistant's Add
+ * panel needs (its setup read and handover come from an address that is not the old session's).
+ */
+internal fun releaseRemovedEntry(config: Config, route: HaConnectionRoute?): Boolean {
+    if (route == null) return false
+    return config.synchronizedTransaction { sameBinding(config, route) && config.forgetRestApiSession() }
+}
+
+/**
+ * Whether [route]'s binding is still the panel's: the same account and route epoch. The selected URL may move with
+ * reachability, so whole-route equality is too strict; a binding change moves the owner or the epoch
+ * ([forgetHaRoutes]). Callers hold the config lock, the fence binding changes take.
+ */
+private fun sameBinding(config: Config, route: HaConnectionRoute): Boolean =
+    HaConnectionRoutes.current(config).let { it.owner == route.owner && it.epoch == route.epoch }
+
+/**
+ * The addresses Home Assistant may call the panel from: the session's connected peer, then every address the route
+ * URL's host resolves to (a literal is itself). A failed lookup keeps the connected peer alone; with no connected
+ * peer the result is empty, which keeps the last recorded set.
+ */
+internal fun sessionPeers(
+    connected: java.net.InetAddress?,
+    routeUrl: String,
+    resolve: (String) -> List<java.net.InetAddress>,
+): List<java.net.InetAddress> {
+    connected ?: return emptyList()
+    val host = runCatching { java.net.URI(routeUrl).host }.getOrNull()?.removePrefix("[")?.removeSuffix("]")
+    val resolved = host?.takeIf(String::isNotEmpty)?.let { runCatching { resolve(it) }.getOrNull() }.orEmpty()
+    return (listOf(connected) + resolved).distinct()
 }
 
 internal class ServiceHaLinks(
@@ -67,13 +148,24 @@ internal class ServiceHaLinks(
     panelAssistantCommands: PanelAssistantCommandSink,
     panelAssistantVoice: PanelAssistantVoice,
     voiceStream: PanelAssistantVoiceStream,
+    submitNotificationAudio: (Any, String?, Boolean, () -> Boolean, () -> Boolean) -> Long?,
+    cancelNotificationAudio: (Any) -> Unit,
     private val runtime: () -> ServiceRuntimeOwner<PaneldService.NetworkRuntime>,
     private val server: () -> PaneldServer,
+    retryPendingAdbReplacement: () -> Unit,
     panelAssistantLogs: PanelAssistantLogs? = null,
+    panelAssistantBluetooth: io.panelassistant.android.panelassistant.PanelAssistantBluetooth? = null,
+    /** Disabled by default. An injected factory creates one fresh owner using the socket clock. */
+    filterLoadFactory: ((() -> Long) -> PanelAssistantFilterLoadOwner)? = null,
+    /** Optional authority recovery uses the same socket clock; the production construction leaves it null. */
+    filterRecoveryFactory: ((() -> Long) -> PanelAssistantEntityFilterRecovery)? = null,
+    /** Explicit source-only assembly. Normal service construction supplies no runtime. */
+    filterRuntimeFactory: ((() -> Long, io.panelassistant.android.panelassistant.PanelAssistantBlobs) -> PanelAssistantEntityFilterRuntime)? = null,
 ) {
     val haSocketClock: () -> Long = { android.os.SystemClock.elapsedRealtime() }
     val haSessionAuthority: DashboardHaApiSessionProvider
     val haApi: KtorHaAmbientTransport
+    private val filterObserverPublication: PanelAssistantFilterObserverRuntime.Publication?
     lateinit var haPathProbe: PathProbeMonitor
         private set
     lateinit var haExactEntityStream: HaExactEntityStreamOwner
@@ -85,7 +177,16 @@ internal class ServiceHaLinks(
     lateinit var haNetworkPath: HaNetworkPathMonitor
         private set
 
+    /** The presence offer and its restatement, and every Home Assistant read made over the Panel Assistant session. */
+    val panelAssistantRequests = io.panelassistant.android.panelassistant.PanelAssistantSessionRequests(
+        offer = { io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.offer(config) },
+        onRestated = { token, offered, code ->
+            io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.restated(config, token, offered, code)
+        },
+    )
+
     init {
+        require(filterRuntimeFactory == null || (filterLoadFactory == null && filterRecoveryFactory == null))
         haSessionAuthority = DashboardHaApiSessionProvider(config)
         haApi = KtorHaAmbientTransport()
         // The layer-3 probe is constructed before the transport so the transport can report the
@@ -115,6 +216,9 @@ internal class ServiceHaLinks(
         )
         // The native transport's own long-lived socket, on the same credential authority as the stream
         // above and the same address-family policy as every other Home Assistant socket.
+        val managementBlobs = io.panelassistant.android.panelassistant.PanelAssistantBlobs(haSessionAuthority)
+        val filterRuntime = filterRuntimeFactory?.invoke(haSocketClock, managementBlobs)
+        val filterLoads = filterRuntime?.loads ?: filterLoadFactory?.invoke(haSocketClock)
         panelAssistantTransport = PanelAssistantTransportOwner(
             scope = scope,
             auth = haSessionAuthority,
@@ -122,6 +226,10 @@ internal class ServiceHaLinks(
                 socketFamilyPolicy = { AddressFamilyPolicy.fromConfig(config.addressFamily) },
             ),
             monotonicMillis = haSocketClock,
+            filterReporter = filterLoads?.reporter,
+            filterLoads = filterLoads,
+            filterRecovery = filterRuntime?.recovery ?: filterRecoveryFactory?.invoke(haSocketClock),
+            onFilterApplied = ::refreshFilterApplied,
             addresses = {
                 val primary = runCatching {
                     val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -140,11 +248,10 @@ internal class ServiceHaLinks(
                 { settings, admit -> server().applyManagedSettings(settings, admit) },
                 door = { server().manageDoor() },
                 managedProfiles = { op, args, admit -> server().managedProfileRequest(op, args, admit) },
-                haFacts = { op, args, session, admit ->
-                    io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.mergePush(config, op, args, session, admit)
-                },
+                haFacts = { op, args, session, admit -> storeStatedPush(config, op, args, session, admit) },
                 localAdb = io.panelassistant.android.panelassistant.LocalAdbRuntime.create(context, scope, config),
-                blobs = io.panelassistant.android.panelassistant.PanelAssistantBlobs(haSessionAuthority),
+                blobs = managementBlobs,
+                entityFilters = filterRuntime?.management,
             ) { op, args, onPending -> server().managementRequest(op, args, onPending, haSessionAuthority) },
             onConnected = config::markPanelAssistantConnected,
             onLifecycleNotice = { notice -> haLifecycle.onNativeNotice(notice) },
@@ -157,10 +264,29 @@ internal class ServiceHaLinks(
             voice = panelAssistantVoice,
             voiceStream = voiceStream,
             logs = panelAssistantLogs,
+            bluetooth = panelAssistantBluetooth,
+            requests = panelAssistantRequests,
             notifications = PanelNotificationRuntime,
+            notificationAudio = PanelNotificationAudioSink { owner, url, critical, fresh, eligible ->
+                if (config.notificationsEnabled) {
+                    submitNotificationAudio(owner, url, critical, fresh) { config.notificationsEnabled && eligible() }
+                } else null
+            },
+            notificationAudioAllowed = { config.notificationsEnabled },
+            retireNotificationAudio = cancelNotificationAudio,
             sharedSettings = io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.of(config),
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },
-            onConnection = { session, accepted -> bindAcceptedHello(config, session.route, accepted) },
+            onConnection = { session, accepted ->
+                bindAcceptedHello(config, session.route, accepted, onBound = {
+                    scope.launch {
+                        if (teardownBoundary.isStopping) return@launch
+                        runCatching(retryPendingAdbReplacement).onFailure { error ->
+                            Log.w(TAG, "ADB replacement settlement retry failed", error)
+                        }
+                    }
+                })
+            },
+            onEntryRemoved = { session -> releaseRemovedEntry(config, session.route) },
             checkPreferred = {
                 val route = HaConnectionRoutes.preferredCandidate(config)
                 if (route == null) false else {
@@ -177,6 +303,14 @@ internal class ServiceHaLinks(
                 }
             },
         )
+        filterObserverPublication = filterLoads?.let {
+            PanelAssistantFilterObserverRuntime.Publication(
+                panelAssistantTransport,
+                appliedAuthority = filterRuntime?.let { runtime -> runtime::appliedAuthority },
+            ) {
+                !teardownBoundary.isStopping && runtime().isRunning()
+            }
+        }
         AppInstaller.livePanelUpdatePolicy = {
             if (teardownBoundary.isStopping) null else panelAssistantTransport.status.liveUpdatePolicy()
         }
@@ -220,9 +354,14 @@ internal class ServiceHaLinks(
         }
     }
 
+    private fun refreshFilterApplied() {
+        filterObserverPublication?.refreshApplied()
+    }
+
     /** Publish each holder before binding can announce its first state to a live renderer. */
     fun installRuntimeHolders() {
         io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.addListener(followStatedDevice)
+        filterObserverPublication?.let(PanelAssistantFilterObserverRuntime::install)
         HaNetworkPathRuntime.install(haNetworkPath)
         haExactEntityStream.bindNetworkPath(haNetworkPath)
         PathProbeRuntime.install(haPathProbe, haSocketClock)
@@ -231,19 +370,13 @@ internal class ServiceHaLinks(
         BuiltinDashboard.onHaLifecycleChanged()
     }
 
-    fun currentPanelAssistantTransportDemand(): PanelAssistantTransportDemand? {
-        val auth = config.haAuthSnapshot()
-        return panelAssistantTransportDemand(
-            credential = auth.stableOwner(),
-            accessTokenPresent = auth.accessToken.isNotBlank(),
-            identity = PanelAssistantHelloIdentity(
-                did = panelAssistantDiscoveryId(config.deviceUid),
-                appVersion = BuildConfig.VERSION_NAME,
-                appVersionCode = BuildConfig.VERSION_CODE,
-                httpPort = config.httpPort,
-            ),
-        )?.copy(routeEpoch = config.haRouteEpoch())
-    }
+    fun currentPanelAssistantTransportDemand(): PanelAssistantTransportDemand? =
+        config.panelAssistantTransportDemand(PanelAssistantHelloIdentity(
+            did = panelAssistantDiscoveryId(config.deviceUid),
+            appVersion = BuildConfig.VERSION_NAME,
+            appVersionCode = BuildConfig.VERSION_CODE,
+            httpPort = config.httpPort,
+        ))
 
     /** Start, keep or stop native transport only on the successfully started, admitted service owner. */
     fun refreshPanelAssistantTransport() {
@@ -263,6 +396,7 @@ internal class ServiceHaLinks(
     /** Close the transport and the stream, then clear this generation's runtime holders by identity. */
     fun close(closeOwner: (String, () -> Unit) -> Unit) {
         io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.removeListener(followStatedDevice)
+        closeFilterObserverAdmission()
         if (::panelAssistantTransport.isInitialized) {
             closeOwner("Panel Assistant transport") { panelAssistantTransport.close() }
         }
@@ -282,6 +416,11 @@ internal class ServiceHaLinks(
             // prominent surface, so nothing needs re-poking when it goes.
             if (::haPathProbe.isInitialized) PathProbeRuntime.uninstall(haPathProbe)
         }
+    }
+
+    /** Synchronous retirement; already-created document ports lose this exact service publication. */
+    fun closeFilterObserverAdmission() {
+        filterObserverPublication?.let(PanelAssistantFilterObserverRuntime::uninstall)
     }
 
     fun announcePanelAssistantRestart(scope: String, reason: String, expectedBackMs: Long) {

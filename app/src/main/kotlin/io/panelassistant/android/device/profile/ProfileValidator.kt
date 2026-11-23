@@ -23,6 +23,7 @@ internal object ProfileValidator {
         val spec = SettingsRegistry.spec(key) ?: return Validation.Bad("$key: unknown setting")
         if (spec.readOnly || spec.transient) return Validation.Bad("$key: setting is not persistent and writable")
         if (key in SettingsRegistry.machineOwnedKeys) return Validation.Bad("$key: setting is machine-owned state")
+        if (key in SettingsRegistry.ownerOnlyKeys) return Validation.Bad("$key: only the panel's owner sets this")
         val typeMatches = when (spec.type) {
             SettingType.BOOL -> value is Boolean
             SettingType.INT, SettingType.LONG -> value is Int || value is Long || value is java.math.BigInteger
@@ -297,6 +298,10 @@ internal object ProfileValidator {
         if (document.hardware.relayBaseFallbacks.size > 3) reject("hardware.relay_base_fallbacks", "At most 3 fallback classes are allowed.", "relay-fallback-count-limit")
         if (document.hardware.relayBaseFallbacks.size != document.hardware.relayBaseFallbacks.toSet().size || document.hardware.relayBase in document.hardware.relayBaseFallbacks) {
             reject("hardware.relay_base_fallbacks", "Relay class paths must be unique.", "relay-paths-unique")
+        }
+        document.hardware.relayCount?.let { count ->
+            if (count !in 1..16) reject("hardware.relay_count", "Expected 1 through 16 relays.", "relay-count-range")
+            if (document.hardware.relayBase == null) reject("hardware.relay_count", "A relay count needs hardware.relay_base.", "relay-count-needs-base")
         }
         document.hardware.buttonLedGpioBase?.let { if (it !in 0..4092) reject("hardware.button_led_gpio_base", "GPIO block base must be between 0 and 4092.", "gpio-block-base-range") }
         document.sensors.proximityGpio?.let {

@@ -16,6 +16,7 @@
     <string name="dashboard_activity_label">Інформаційна панель Home Assistant</string>
     <string name="admin_launcher_activity_label">Запускач панелі</string>
     <string name="settings">Налаштування</string>
+    <string name="bluetooth_permissions">Дозволи Bluetooth</string>
     <string name="back_to_dashboard">Назад до інформаційної панелі</string>
     <string name="security_mode">Режим безпеки</string>
     <string name="security_mode_hardened_summary">Увімкнено режим «Hardened». Запити з мережі, що мають значні наслідки, потребують схвалення на цій панелі. Очікують: %1$d.</string>
@@ -203,4 +204,6 @@
     <string name="degraded_profile_startup">Погіршена робота · не вдалося запустити профіль</string>
     <string name="degraded_startup">Погіршена робота · збій під час запуску</string>
     <string name="approval_op_local_adb">Виконати обслуговування панелі</string>
+    <string name="dashboard_assist_unavailable">The voice assistant can\'t listen right now</string>
+    <string name="dashboard_assist_other_assistant">This button asks for an assistant the panel\'s voice assistant doesn\'t use</string>
 </resources>

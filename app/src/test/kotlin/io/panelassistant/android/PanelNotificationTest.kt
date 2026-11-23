@@ -5,6 +5,7 @@ import io.panelassistant.android.panelassistant.PanelAssistantSession
 import io.panelassistant.android.panelassistant.PanelAssistantSessionEvent
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.panelassistant.PanelNotification
+import io.panelassistant.android.panelassistant.PanelNotificationAudioSink
 import io.panelassistant.android.panelassistant.PanelNotificationCallback
 import io.panelassistant.android.panelassistant.PanelNotificationSink
 import kotlinx.coroutines.CompletableDeferred
@@ -29,6 +30,26 @@ class PanelNotificationTest {
         return PanelAssistantTransportProtocol.sessionEvent(
             JSONObject().put("type", "event").put("id", 1).put("event", body), 1,
         ) as PanelAssistantSessionEvent.Notification
+    }
+
+    @Test fun `live receipt submits audio before renderer scheduling`() = runTest {
+        val effects = mutableListOf<String>()
+        val granted = session.copy(capabilities = session.capabilities + "notification_rich_v1", notificationAudio = true)
+        val processor = PanelAssistantNotifications(
+            backgroundScope,
+            PanelNotificationSink { _, _, _ -> effects += "visual"; null },
+            granted,
+            owner,
+            audioSink = PanelNotificationAudioSink { _, _, _, _, _ -> effects += "audio"; 1L },
+        ) { testScheduler.currentTime }
+        try {
+            processor.onNotification(event { put("audio", JSONObject().put("type", "chime")) })
+            assertEquals(listOf("audio"), effects)
+            runCurrent()
+            assertEquals(listOf("audio", "visual"), effects)
+        } finally {
+            processor.close()
+        }
     }
 
     @Test fun `applied waits for mounted renderer admission and a duplicate never displays twice`() = runTest {
@@ -127,6 +148,22 @@ class PanelNotificationTest {
         assertEquals("applied", JSONObject(processor.next(2)!!).getString("outcome"))
         assertEquals("/api/camera_proxy/camera.porch?token=x", seen!!.image)
         assertEquals("/api/camera_proxy/camera.porch?token=x", seen!!.json().getString("image"))
+        processor.close()
+    }
+
+    @Test fun `malformed audio does not consume the visual arrival budget or reach the renderer`() = runTest {
+        val seen = mutableListOf<PanelNotification>()
+        val processor = PanelAssistantNotifications(backgroundScope, PanelNotificationSink { text, _, _ ->
+            seen += text
+            null
+        }, session, owner) { testScheduler.currentTime }
+        processor.onNotification(event {
+            put("audio", JSONObject().put("type", "speech").put("path", "x".repeat(16_384)))
+        })
+        runCurrent()
+        assertEquals("applied", JSONObject(processor.next(2)!!).getString("outcome"))
+        assertEquals("Laundry ready", seen.single().message)
+        assertFalse(seen.single().json().has("audio"))
         processor.close()
     }
 

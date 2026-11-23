@@ -4,9 +4,7 @@ import io.panelassistant.android.sensors.HaPanelAreaPrerequisite
 import io.panelassistant.android.sensors.HaPanelAreaPrerequisitePhase
 import io.panelassistant.android.sensors.HaPresenceSourceUpdate
 import io.panelassistant.android.sensors.HaPresenceSourceCatalog
-import io.panelassistant.android.sensors.HaPresenceCandidate
-import io.panelassistant.android.sensors.HaPresenceAuthority
-import io.panelassistant.android.sensors.HaPresenceValue
+import io.panelassistant.android.sensors.HaPresencePickerRow
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -40,10 +38,7 @@ class AutoSleepRoutesTest {
             override fun noteAreaChanged() = Unit
             override suspend fun presenceSources() = HaPresenceSourceCatalog(
                 listOf("binary_sensor.kitchen_zone", "binary_sensor.gone"), listOf("binary_sensor.gone"),
-                listOf(HaPresenceCandidate(
-                    "binary_sensor.kitchen_zone", "Kitchen zone", "kitchen", "Kitchen", "occupancy", "group",
-                    HaPresenceAuthority.ASSERT_PRESENCE, HaPresenceValue.OFF,
-                )),
+                listOf(HaPresencePickerRow("binary_sensor.kitchen_zone", "Kitchen zone", "Kitchen", "occupancy", "group")),
             )
             override fun setPresenceSources(entityIds: List<String>): HaPresenceSourceUpdate {
                 chosenSet = entityIds

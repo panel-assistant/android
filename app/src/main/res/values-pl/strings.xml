@@ -16,6 +16,7 @@
     <string name="dashboard_activity_label">Pulpit Home Assistant</string>
     <string name="admin_launcher_activity_label">Launcher panelu</string>
     <string name="settings">Ustawienia</string>
+    <string name="bluetooth_permissions">Uprawnienia Bluetooth</string>
     <string name="back_to_dashboard">Powrót do pulpitu nawigacyjnego</string>
     <string name="security_mode">Tryb bezpieczeństwa</string>
     <string name="security_mode_hardened_summary">Tryb Hardened jest włączony. Żądania z sieci o dużym wpływie wymagają zatwierdzenia na tym panelu. Oczekujące: %1$d.</string>
@@ -203,4 +204,6 @@
     <string name="degraded_profile_startup">Ograniczona funkcjonalność · nie udało się uruchomić profilu</string>
     <string name="degraded_startup">Ograniczona funkcjonalność · nie udało się uruchomić</string>
     <string name="approval_op_local_adb">Uruchom konserwację panelu</string>
+    <string name="dashboard_assist_unavailable">The voice assistant can\'t listen right now</string>
+    <string name="dashboard_assist_other_assistant">This button asks for an assistant the panel\'s voice assistant doesn\'t use</string>
 </resources>

@@ -1301,7 +1301,12 @@ browserTest('OAuth, auto-brightness and proximity journeys use their bounded loc
   await page.getByRole('button', { name: 'Connect' }).click();
   await assert.doesNotReject(page.getByText('Sign-in link ready. Open it normally or copy it into a private window.').waitFor());
   await assert.doesNotReject(page.getByRole('link', { name: 'Open sign-in' }).getAttribute('href').then((href) => assert.match(href, /state=opaque/)));
-  await page.getByRole('button', { name: 'Set up proximity on panel' }).click();
+  await page.getByText('Proximity is ready', { exact: true }).waitFor();
+  // Headless Chromium can stop delivering animation frames after OAuth's
+  // scroll. Use native keyboard activation so this endpoint journey does not
+  // depend on compositor stability polling.
+  await page.getByRole('button', { name: 'Set up proximity on panel' }).focus();
+  await page.keyboard.press('Enter');
   await assert.doesNotReject(page.getByText('Ready to begin on the panel').waitFor());
   assert.ok(calls.includes('POST /api/v1/ha/oauth/start'));
   assert.ok(calls.includes('GET /api/v1/auto-brightness'));

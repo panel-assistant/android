@@ -102,7 +102,7 @@ internal class AutoSleepController private constructor(
     sourceManagerFactory: ((HaPresenceAggregate) -> Boolean) -> AutoSleepManagerHandle,
 ) {
     private enum class Slot {
-        CONFIGURE, RESTORED, AGGREGATE, TOUCH, TAP_WAKE, PROXIMITY, SCREEN_WAKE, DEADLINE, REDISCOVER, PRESENCE_GAP,
+        CONFIGURE, RESTORED, AGGREGATE, TOUCH, TAP_WAKE, PROXIMITY, SCREEN_WAKE, DEADLINE, PRESENCE_GAP,
         TERMINAL,
     }
     private enum class Admission { OPEN, CLOSING, CLOSED }
@@ -113,7 +113,6 @@ internal class AutoSleepController private constructor(
     private data class Proximity(val atMs: Long, val near: Boolean?)
     private data class ScreenWake(val atMs: Long)
     private data class Deadline(val atMs: Long, val token: Long)
-    private data class Rediscover(val epoch: Long, val token: Long)
     private data class HistoryFlightKey(val hours: Int, val projectionRevision: Long)
 
     constructor(
@@ -218,8 +217,6 @@ internal class AutoSleepController private constructor(
     private var fallbackDetail = ""
     private var deadlineToken = 0L
     private var deadlineJob: Job? = null
-    private var rediscoveryToken = 0L
-    private var rediscoveryJob: Job? = null
     /** A presence-feed gap held for [PRESENCE_GAP_GRACE_MS] instead of treated as presence lost; null while none. */
     private var presenceGapJob: Job? = null
     private var presenceGapToken = 0L
@@ -479,7 +476,6 @@ internal class AutoSleepController private constructor(
         }
         if (first) {
             deadlineJob?.cancel()
-            rediscoveryJob?.cancel()
             presenceGapJob?.cancel()
             touchSubscription?.close()
             touchSubscription = null
@@ -577,14 +573,6 @@ internal class AutoSleepController private constructor(
             Slot.DEADLINE -> (entry.value as Deadline).let { deadline ->
                 if (deadline.token == deadlineToken) reduce(AutoSleepEvent.TimeAdvanced(deadline.atMs))
             }
-            Slot.REDISCOVER -> (entry.value as Rediscover).let { rediscover ->
-                if (configured.enabled && configured.source == "home_assistant" && rediscover.epoch == controllerEpoch.get() &&
-                    rediscover.token == rediscoveryToken
-                ) {
-                    manager.refresh()
-                    scheduleRediscovery(rediscover.epoch, rediscover.token)
-                }
-            }
             Slot.PRESENCE_GAP -> if (entry.value == presenceGapToken && presenceGapJob != null) {
                 endPresenceGap()
                 // Past the grace the feed is lost: wake as for any source loss. The wake grants its own lease
@@ -598,8 +586,6 @@ internal class AutoSleepController private constructor(
     private fun configure(next: Configuration) {
         if (next.epoch != controllerEpoch.get()) return
         deadlineJob?.cancel()
-        rediscoveryJob?.cancel()
-        rediscoveryToken++
         deadlineToken++
         val sourceChanged = configured.source != next.value.source
         val touchDelayChanged = (next.value.source == "touch" || haTouchFallback != null) &&
@@ -668,7 +654,6 @@ internal class AutoSleepController private constructor(
         ))
         if (next.value.enabled && usesTouchInactivity) {
             installTouchInactivity(next.epoch)
-            if (haTouchFallback != null) scheduleRediscovery(next.epoch, rediscoveryToken)
         } else if (next.value.enabled && usesPanelPresence) {
             partition = "panel_proximity|v1"
             val learned = learning.learnedLease(partition, MIN_AUTO_SLEEP_LEASE_MS)
@@ -683,7 +668,6 @@ internal class AutoSleepController private constructor(
             }
         } else if (next.value.enabled) {
             decision?.let { acceptDecision(it, shouldActuate = false) }
-            scheduleRediscovery(next.epoch, rediscoveryToken)
         }
     }
 
@@ -708,14 +692,6 @@ internal class AutoSleepController private constructor(
             ), actuate = !screen.isIntendedOff())
         } else {
             decision?.let { acceptDecision(it, shouldActuate = false) }
-        }
-    }
-
-    private fun scheduleRediscovery(epoch: Long, token: Long) {
-        rediscoveryJob?.cancel()
-        rediscoveryJob = scope.launch(workerDispatcher) {
-            delay(REDISCOVERY_INTERVAL_MS)
-            admit(Slot.REDISCOVER, Rediscover(epoch, token))
         }
     }
 
@@ -1097,6 +1073,7 @@ internal class AutoSleepController private constructor(
         HaPresencePhase.NO_AREA,
         HaPresencePhase.NO_CREDIBLE_SOURCES,
         HaPresencePhase.NO_INCLUDED_SOURCES,
+        HaPresencePhase.UNAVAILABLE,
         HaPresencePhase.AUTH_FAILED,
         -> next.detail.take(64).ifBlank { next.phase.name.lowercase(Locale.ROOT) }
         else -> ""
@@ -1121,8 +1098,8 @@ internal class AutoSleepController private constructor(
             HaPresencePhase.NO_AREA,
             HaPresencePhase.NO_CREDIBLE_SOURCES,
             HaPresencePhase.NO_INCLUDED_SOURCES,
+            HaPresencePhase.UNAVAILABLE,
         )
-        const val REDISCOVERY_INTERVAL_MS = 24L * 60L * 60_000L
         const val HOUR_MS = 60L * 60_000L
         const val HISTORY_WARMUP_MS = HOUR_MS
         const val MAX_SOURCE_LABEL_CHARS = 96

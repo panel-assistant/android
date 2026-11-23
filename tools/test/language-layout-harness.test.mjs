@@ -3,7 +3,7 @@
 // on the panel's own screen overflow, overlap and wrapping must only be reported.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BROWSERS, THEMES, VIEWS, launch, loadCatalogues, measureCell, runPage, selection, startLayoutServer, verdict } from './language-layout/harness.mjs';
+import { BROWSERS, THEMES, VIEWS, launch, viewContext, loadCatalogues, measureCell, runPage, selection, startLayoutServer, verdict } from './language-layout/harness.mjs';
 import { PAGES } from './language-layout/pages/index.mjs';
 import { journey } from './language-layout/pages/setup.mjs';
 import { measureLayout } from './language-layout/measure.mjs';
@@ -139,13 +139,15 @@ for (const browserName of BROWSERS) {
   test(`language layout checks can fail · ${browserName}`, { timeout: 120_000 }, async () => {
     const browser = await launch(browserName);
     try {
-      for (const view of [VIEWS.find((item) => item.name === 'sidebar-desktop'), VIEWS.find((item) => item.name === 'panel-square')]) {
-        const context = await browser.newContext({ viewport: { width: view.width, height: view.height } });
+      for (const view of ['sidebar-desktop', 'panel-square', 'phone-large'].map((name) => VIEWS.find((item) => item.name === name))) {
+        const context = await viewContext(browser, view);
         const page = await context.newPage();
         const english = await measureCell(page, origin, configure, view, 'dark', 'en');
         const clean = await measureCell(page, origin, configure, view, 'dark', 'de');
         const broken = await measureCell(page, origin, configure, view, 'dark', 'de', breakLayout);
+        const rootFont = await page.evaluate(() => getComputedStyle(document.documentElement).fontSize);
         await context.close();
+        assert.equal(rootFont, `${view.font || 16}px`, `${view.name}: the view's text size must be applied`);
         // The English baseline must not already contain what the mutants break, or its exemption would swallow them.
         assert.ok(!JSON.stringify(english).includes('mutant'), `${view.name}: English baseline must be free of mutants`);
         assert.deepEqual(verdict(clean, english, view, 'de', scales.de).errors.filter((line) => line.includes('mutant')), [], `${view.name}: the unbroken cell reports no mutant`);
@@ -153,16 +155,22 @@ for (const browserName of BROWSERS) {
         const { errors, reports } = verdict(broken, english, view, 'de', scales.de);
         const found = (list, family, key) => list.some((line) => line.includes(`(${family}`) && (!key || line.includes(key)));
         const blocking = view.tier !== 'panel';
+        // Wraps and card growth block only in the supported views; panel sizes and geometry views report them.
+        const cosmetic = view.tier !== 'supported';
         assert.ok(found(errors, 'a cut off', 'mutant-cut'), `${view.name}: cut-off text must fail\n${errors.join('\n')}`);
         assert.ok(found(errors, 'c unreachable', 'mutant-offscreen'), `${view.name}: an off-screen control must fail`);
         assert.equal(found(blocking ? errors : reports, 'b overflow', 'mutant-nowrap'), true, `${view.name}: nowrap overflow must be ${blocking ? 'an error' : 'reported'}`);
         assert.equal(found(blocking ? errors : reports, 'b overflow', 'page'), true, `${view.name}: sideways page scroll must be ${blocking ? 'an error' : 'reported'}`);
         assert.equal(found(blocking ? errors : reports, 'b overlap'), true, `${view.name}: overlapping controls must be ${blocking ? 'an error' : 'reported'}`);
-        assert.equal(found(blocking ? errors : reports, 'd wraps', 'mutant-title'), true, `${view.name}: a wrapping card title must be ${blocking ? 'an error' : 'reported'}`);
-        assert.equal(found(blocking ? errors : reports, 'd card growth', 'configure-ha-connection'), true, `${view.name}: card growth beyond the German scale must be ${blocking ? 'an error' : 'reported'}\n${reports.concat(errors).filter((line) => line.includes('growth')).join('\n')}`);
+        assert.equal(found(cosmetic ? reports : errors, 'd wraps', 'mutant-title'), true, `${view.name}: a wrapping card title must be ${cosmetic ? 'reported' : 'an error'}`);
+        assert.equal(found(cosmetic ? reports : errors, 'd card growth', 'configure-ha-connection'), true, `${view.name}: card growth beyond the German scale must be ${cosmetic ? 'reported' : 'an error'}\n${reports.concat(errors).filter((line) => line.includes('growth')).join('\n')}`);
         if (!blocking) {
           assert.ok(!errors.some((line) => /\((b|d) /.test(line)), `${view.name}: panel sizes must not block on overflow or wrapping\n${errors.join('\n')}`);
         }
+        if (cosmetic) {
+          assert.ok(!errors.some((line) => /\(d /.test(line)), `${view.name}: wrapping and card growth must only be reported\n${errors.join('\n')}`);
+        }
+
       }
     } finally {
       await browser.close();
@@ -191,8 +199,8 @@ test('every CI browser job runs the Playwright image of the pinned playwright-co
   const { readFile } = await import('node:fs/promises');
   const { devDependencies, dependencies } = JSON.parse(await readFile(new URL('./package.json', import.meta.url), 'utf8'));
   const version = { ...dependencies, ...devDependencies }['playwright-core'];
-  // ui-layout.yml: the suite and layout jobs; ci.yml: the fixture browser tests.
-  for (const [file, count] of [['ui-layout.yml', 2], ['ci.yml', 1]]) {
+  // ui-layout.yml: the one job of suite shards and layout groups; ci.yml: the fixture browser tests.
+  for (const [file, count] of [['ui-layout.yml', 1], ['ci.yml', 1]]) {
     const workflow = await readFile(new URL(`../../.github/workflows/${file}`, import.meta.url), 'utf8');
     const images = [...workflow.matchAll(/\n\s+image: (\S+)/g)].map((match) => match[1]);
     assert.equal(images.length, count, `${file} names the image in each browser job`);

@@ -101,6 +101,9 @@ object HaServerTrust {
         URI(haUrl!!.trim()).host?.lowercase()?.trimEnd('.')?.removePrefix("[")?.removeSuffix("]")
     }.getOrNull()
 
+    fun httpsHostOf(haUrl: String?): String? =
+        haUrl?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }?.let(::hostOf)
+
     /** PEM text → certificates. Anything that is not a certificate is ignored; an empty result means none. */
     fun parsePem(text: String?): List<X509Certificate> {
         if (text.isNullOrBlank()) return emptyList()

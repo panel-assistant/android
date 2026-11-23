@@ -3,10 +3,16 @@ package io.panelassistant.android.http
 import android.util.Log
 import io.panelassistant.android.Config
 import io.panelassistant.android.haUrl
+import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.util.closeBody
 import io.ktor.http.Parameters
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Resolves a handed-over HA address before the ordinary Configure transaction. */
 internal class DirectConfigOnboarding(private val config: Config) {
@@ -29,17 +35,21 @@ internal class DirectConfigOnboarding(private val config: Config) {
      * key and is stored whatever this decides, because a handed-over address that did not answer still
      * means Home Assistant deployed this panel.
      */
-    suspend fun augmentPostWithVerifiedHandover(posted: Parameters): HandoverConfigPost =
-        rewritePostForHandover(posted, config.haUrl) { offered ->
-            // A certificate delivered in the same POST is not stored yet; the probe sees it anyway.
-            val trust = io.panelassistant.android.security.HaServerTrust
-            val delivered = trust.parsePem(posted["ha_trusted_certificates"])
-            withContext(Dispatchers.IO) {
-                if (delivered.isEmpty()) verifyHandedOverHaUrl(offered)
-                else trust.withSnapshot(io.panelassistant.android.security.HaServerTrust.Snapshot(trust.hostOf(offered), delivered)) { verifyHandedOverHaUrl(offered) }
-            }
+    suspend fun augmentPostWithVerifiedHandover(
+        posted: Parameters,
+        currentHaUrl: String = config.haUrl,
+    ): HandoverConfigPost {
+        val primaryHost = HaServerTrust.httpsHostOf(posted["ha_url_handover"])
+        val delivered by lazy { HaServerTrust.parsePem(posted[HaServerTrust.SETTING_KEY]) }
+        return rewritePostForHandover(posted, currentHaUrl) { offered ->
+            val snapshot = if (primaryHost != null && primaryHost == HaServerTrust.httpsHostOf(offered)) {
+                delivered.takeIf { it.isNotEmpty() }?.let { HaServerTrust.Snapshot(primaryHost, it) }
+            } else null
+            (withTimeoutOrNull(HaUrlHandover.PROBE_DEADLINE_MS) { verifyHandedOverHaUrl(offered, snapshot) }
+                ?: HaUrlHandover.Outcome.TIMEOUT)
                 .also { Log.i(TAG, "config: handed-over Home Assistant URL verification ${it.name.lowercase()}") }
         }
+    }
 
     /**
      * One bounded unauthenticated `GET {url}/auth/providers` from the panel itself.
@@ -48,10 +58,31 @@ internal class DirectConfigOnboarding(private val config: Config) {
      * no "Login attempt failed" notification. See [HaUrlHandover] for why anything else answering,
      * including a bare 200, is a failure.
      */
-    private fun verifyHandedOverHaUrl(url: String): HaUrlHandover.Outcome {
+    private suspend fun verifyHandedOverHaUrl(
+        url: String,
+        trust: HaServerTrust.Snapshot?,
+    ): HaUrlHandover.Outcome {
         val probe = HaUrlHandover.probeUrl(url) ?: return HaUrlHandover.Outcome.INVALID
-        return runCatching {
-            val connection = java.net.URL(probe).openConnection() as java.net.HttpURLConnection
+        val connection = runCatching { java.net.URL(probe).openConnection() as java.net.HttpURLConnection }
+            .getOrElse { return HaUrlHandover.classifyFailure(it) }
+        // Not a child of the caller: blocking socket I/O ignores cancellation, and closing a connection
+        // mid-body can itself block while the JDK drains it, so a deadline or a preferred address
+        // answering first returns at once and the connection is closed off the caller's path.
+        val io = ioScope.async {
+            // HttpURLConnection handshakes on this I/O thread with the as-yet uncommitted certificate.
+            if (trust != null) HaServerTrust.withSnapshot(trust) { readProbe(connection) }
+            else readProbe(connection)
+        }
+        return try {
+            io.await()
+        } catch (cancelled: CancellationException) {
+            ioScope.launch { connection.disconnect() }
+            throw cancelled
+        }
+    }
+
+    private fun readProbe(connection: java.net.HttpURLConnection): HaUrlHandover.Outcome =
+        runCatching {
             try {
                 connection.requestMethod = "GET"
                 connection.connectTimeout = HaUrlHandover.CONNECT_TIMEOUT_MS
@@ -71,7 +102,6 @@ internal class DirectConfigOnboarding(private val config: Config) {
                 connection.disconnect()
             }
         }.getOrElse(HaUrlHandover::classifyFailure)
-    }
 
     /** The body as UTF-8, or null when it exceeds [HaUrlHandover.MAX_BODY_BYTES]. */
     private fun readBoundedBody(input: java.io.InputStream): String? {
@@ -88,5 +118,6 @@ internal class DirectConfigOnboarding(private val config: Config) {
 
     private companion object {
         const val TAG = "ha-paneld/http"
+        val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }

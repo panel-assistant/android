@@ -12,12 +12,9 @@ import io.panelassistant.android.util.HaTransportEvidence
 import io.panelassistant.android.util.closeBody
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
-import java.time.Instant
 
 internal data class HaApiSession(
     val baseUrl: String,
@@ -70,28 +67,12 @@ internal class DashboardHaApiSessionProvider(
 
 internal interface HaAmbientTransport {
     suspend fun state(baseUrl: String, accessToken: String, entityId: String): JSONObject?
-    suspend fun states(baseUrl: String, accessToken: String): JSONArray
     suspend fun config(baseUrl: String, accessToken: String): JSONObject
-    suspend fun history(
-        baseUrl: String,
-        accessToken: String,
-        entityId: String,
-        startEpochMs: Long,
-        endEpochMs: Long,
-    ): JSONArray = throw UnsupportedOperationException("history is unavailable")
 }
 
 internal class HaAuthenticationException(message: String) : RuntimeException(message)
 
 internal open class HaProtocolException(message: String) : RuntimeException(message)
-
-/** Minimal, unfiltered history of [entityIds] (sorted, comma-joined) between two instants. */
-internal fun haHistoryPath(entityIds: Collection<String>, startEpochMs: Long, endEpochMs: Long): String {
-    val start = Instant.ofEpochMilli(startEpochMs)
-    val end = URLEncoder.encode(Instant.ofEpochMilli(endEpochMs).toString(), Charsets.UTF_8.name())
-    val entities = URLEncoder.encode(entityIds.sorted().joinToString(","), Charsets.UTF_8.name())
-    return "/api/history/period/$start?end_time=$end&filter_entity_id=$entities&minimal_response&no_attributes&significant_changes_only=0"
-}
 
 /**
  * One bounded, authenticated Home Assistant REST GET. Redirects are refused so the bearer token
@@ -140,23 +121,8 @@ internal class KtorHaAmbientTransport(
         restGet(baseUrl, accessToken, "/api/states/$entityId", MAX_STATE_BYTES, missingIsNull = true)
             ?.let(::JSONObject)
 
-    override suspend fun states(baseUrl: String, accessToken: String): JSONArray =
-        JSONArray(checkNotNull(restGet(baseUrl, accessToken, "/api/states", MAX_STATES_BYTES)))
-
     override suspend fun config(baseUrl: String, accessToken: String): JSONObject =
         JSONObject(checkNotNull(restGet(baseUrl, accessToken, "/api/config", MAX_CONFIG_BYTES)))
-
-    override suspend fun history(
-        baseUrl: String,
-        accessToken: String,
-        entityId: String,
-        startEpochMs: Long,
-        endEpochMs: Long,
-    ): JSONArray {
-        validateEntityId(entityId)
-        val path = haHistoryPath(listOf(entityId), startEpochMs, endEpochMs)
-        return JSONArray(checkNotNull(restGet(baseUrl, accessToken, path, MAX_HISTORY_BYTES, readTimeoutMs = HISTORY_READ_TIMEOUT_MS)))
-    }
 
     private suspend fun restGet(
         baseUrl: String,
@@ -172,8 +138,5 @@ internal class KtorHaAmbientTransport(
         const val HTTP_READ_TIMEOUT_MS = 8_000
         const val MAX_STATE_BYTES = 256L * 1024L
         const val MAX_CONFIG_BYTES = 256L * 1024L
-        const val MAX_STATES_BYTES = 64L * 1024L * 1024L
-        const val MAX_HISTORY_BYTES = 4L * 1024L * 1024L
-        const val HISTORY_READ_TIMEOUT_MS = 15_000
     }
 }

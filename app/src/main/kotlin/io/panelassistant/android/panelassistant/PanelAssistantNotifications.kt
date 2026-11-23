@@ -9,6 +9,8 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -98,23 +100,35 @@ internal fun interface PanelNotificationSink {
     fun bindCallbacks(credential: HaAuthOwner, send: (PanelNotificationCallback) -> Boolean): () -> Unit = {}
 }
 
+/** A null URL plays the bundled chime. Freshness is required through speaker start. */
+internal fun interface PanelNotificationAudioSink {
+    fun submit(owner: Any, url: String?, critical: Boolean, fresh: () -> Boolean, eligible: () -> Boolean): Long?
+}
+
 /** Session-scoped duplicate suppression, deadline admission and bounded result retention. */
 internal class PanelAssistantNotifications(
     parent: CoroutineScope,
     private val sink: PanelNotificationSink,
     private val session: PanelAssistantSession,
     private val credential: HaAuthOwner,
+    audioBaseUrl: String = "",
+    private val audioSink: PanelNotificationAudioSink? = null,
+    private val sessionCurrent: () -> Boolean = { true },
+    private val retireAudio: (Any) -> Unit = {},
     private val monotonicMillis: () -> Long,
 ) {
     val wake = Channel<Unit>(Channel.CONFLATED)
     private val job = SupervisorJob(parent.coroutineContext[Job])
     private val scope = CoroutineScope(parent.coroutineContext + job)
+    private val audioOrigin = audioBaseUrl.toHttpUrlOrNull()?.takeIf { it.username.isEmpty() && it.password.isEmpty() }
+    private class AudioReceipt(val url: String?)
     private data class Answer(val commandId: String, val outcome: String, val code: String?, val completedAt: Long)
     private val lock = Any()
     private val answers = LinkedHashMap<String, Answer?>()
     private val outbox = ArrayDeque<Answer>()
     private val callbacks = ArrayDeque<PanelNotificationCallback>()
     @Volatile private var closed = false
+    @Volatile private var latestAudio: AudioReceipt? = null
     private val unbind = sink.bindCallbacks(credential) { callback ->
         synchronized(lock) {
             if (closed) return@synchronized false
@@ -127,6 +141,9 @@ internal class PanelAssistantNotifications(
 
     fun onNotification(event: PanelAssistantSessionEvent.Notification) {
         val received = monotonicMillis()
+        val notification: PanelNotification?
+        val audio: AudioReceipt?
+        val deadline = event.deadlineMs
         synchronized(lock) {
             if (closed || event.session != session.token) return
             answers.entries.removeAll { it.value?.let { answer -> received - answer.completedAt >= 300_000 } == true }
@@ -140,16 +157,41 @@ internal class PanelAssistantNotifications(
                 return
             }
             answers[event.commandId] = null
+            notification = PanelNotification.parse(event.notification, event.commandId)
+            audio = if (notification != null && deadline != null && !event.relayed && session.notificationAudio &&
+                audioSink != null && monotonicMillis() - received < deadline
+            ) {
+                parseAudio(event.audio, notification.message != null, audioOrigin)
+            } else null
+            if (audio != null) latestAudio = audio
         }
+        val fresh = { deadline != null && monotonicMillis() - received < deadline }
+        val admit = { !closed && fresh() }
+        val audioEligible = { !closed && latestAudio === audio && job.isActive && sessionCurrent() }
+        // Enter the shared announcement lane at receipt, before asynchronous renderer work.
+        val audioSubmission = if (notification != null && audio != null && audioEligible() && fresh()) {
+            try {
+                Result.success(audioSink?.submit(this, audio.url, notification.prominence == "critical", fresh, audioEligible))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Result.failure(failure)
+            }
+        } else null
+        val speechQueued = audio?.url != null && audioSubmission?.getOrNull() != null
         scope.launch {
-            val notification = PanelNotification.parse(event.notification, event.commandId)
-            val deadline = event.deadlineMs
             val code = when {
                 notification == null || deadline == null || event.relayed -> "invalid_value"
+                !admit() -> if (speechQueued) null else "expired"
+                notification.message == null && event.audio != null -> when {
+                    audio == null -> "invalid_value"
+                    audioSubmission?.isFailure == true -> "failed"
+                    // Local audio policy can intentionally suppress a valid speech request.
+                    else -> null
+                }
                 else -> try {
                     withTimeout((deadline - (monotonicMillis() - received)).coerceAtLeast(1)) {
-                        val admit = { !closed && monotonicMillis() - received < deadline }
-                        if (!admit()) "expired" else sink.deliver(notification, credential, admit)
+                        sink.deliver(notification, credential, admit)
                     }
                 } catch (_: TimeoutCancellationException) {
                     "expired"
@@ -192,8 +234,36 @@ internal class PanelAssistantNotifications(
     }
 
     fun close() {
-        synchronized(lock) { closed = true; outbox.clear(); callbacks.clear() }
-        unbind()
-        job.cancel()
+        synchronized(lock) {
+            if (closed) return
+            closed = true
+            outbox.clear()
+            callbacks.clear()
+        }
+        try {
+            retireAudio(this)
+        } finally {
+            unbind()
+            job.cancel()
+        }
+    }
+
+    private companion object {
+        private val SIGNED_TTS_PATH =
+            Regex("""/api/tts_proxy/[A-Za-z0-9_-]{1,128}\.mp3\?authSig=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+""")
+
+        fun parseAudio(value: Any?, hasMessage: Boolean, origin: HttpUrl?): AudioReceipt? {
+            val obj = value as? JSONObject ?: return null
+            return when (obj.opt("type")) {
+                "chime" -> AudioReceipt(null).takeIf { obj.length() == 1 && hasMessage }
+                "speech" -> {
+                    if (obj.length() != 2 || hasMessage) return null
+                    val path = (obj.opt("path") as? String)?.takeIf { it.length <= 2048 && SIGNED_TTS_PATH.matches(it) }
+                        ?: return null
+                    origin?.resolve(path)?.let { AudioReceipt(it.toString()) }
+                }
+                else -> null
+            }
+        }
     }
 }

@@ -59,6 +59,7 @@ import io.panelassistant.android.device.LedMechanism
 import io.panelassistant.android.hardware.Rk3576LedController
 import io.panelassistant.android.hardware.SocketLedController
 import io.panelassistant.android.config.Capabilities
+import io.panelassistant.android.config.SettingsRegistry.PANEL_NOTIFICATIONS_KEY
 import io.panelassistant.android.config.presenceModeDefault
 import io.panelassistant.android.dashboard.EntityLearningManager
 import io.panelassistant.android.dashboard.EntityLearningRuntime
@@ -282,8 +283,8 @@ internal fun configOwnerRefreshPlan(changedKeys: Set<String>): ConfigOwnerRefres
         rendererTarget = changedKeys.any((ha + setOf("dashboard_package", "home_dashboard"))::contains),
         // The master switch closes a live session on this lane too, not only on the watchdog tick.
         camera = "camera_enabled" in changedKeys,
-        // Credentials only; the owner itself ignores a change that leaves the credential identity equal.
-        panelAssistantTransport = "http_port" in changedKeys || changedKeys.any(ha::contains),
+        panelAssistantTransport = "http_port" in changedKeys || PANEL_NOTIFICATIONS_KEY in changedKeys ||
+            changedKeys.any(ha::contains),
         // A rename from Home Assistant, the sidebar or the Configure page, or a restored name.
         androidDeviceName = "friendly_name" in changedKeys,
     )
@@ -309,7 +310,12 @@ internal data class NetworkConfigurationSnapshot(
  * configured dashboard activity, whether that is the built-in Home Assistant renderer or a launchable
  * external dashboard application.
  */
-class PaneldService : Service() {
+class PaneldService internal constructor(
+    private val filterRuntimeFactory: ((Config, EntityLearningManager, () -> Long,
+        io.panelassistant.android.panelassistant.PanelAssistantBlobs) ->
+        io.panelassistant.android.panelassistant.PanelAssistantEntityFilterRuntime)?,
+) : Service() {
+    constructor() : this(io.panelassistant.android.panelassistant.PanelAssistantEntityFilterPrototype.runtimeFactory())
     private var guardDbRedirect = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     // One dedicated transition lane owns initial start, config rebuilds, reconnects, and final teardown.
@@ -399,6 +405,8 @@ class PaneldService : Service() {
 
     // Controllers are fields so the network runtime can be rebuilt on a panel_id change.
     private lateinit var haLinks: ServiceHaLinks
+    /** The Bluetooth proxy; null on a panel without BLE hardware. */
+    private var bluetoothProxy: io.panelassistant.android.bluetooth.PanelBluetoothProxy? = null
     private val androidDeviceName by lazy { AndroidDeviceName.of(this) }
     internal var portalNameAccessibility: io.panelassistant.android.platform.AccessibilityActions =
         io.panelassistant.android.input.PanelAccessibilityService
@@ -495,6 +503,10 @@ class PaneldService : Service() {
     private val receivers = ServiceReceivers(
         this, teardownBoundary, voiceAudio.microphoneMute,
         { controls.vendorServiceStarter }, { displayPower.screen }, { core }, { webViewRebindRestart },
+        onPackageChanged = { pkg -> vendorSoftware.observe(pkg) },
+    )
+    private val vendorSoftware = ServiceVendorSoftware(
+        this, scope, teardownBoundary, { profile }, { controls.system }, { config },
     )
     private val restartAfterInternalBoundary = AtomicBoolean(false)
     private var upgradeShutdownClaim: UpgradeShutdownClaim? = null
@@ -593,13 +605,16 @@ class PaneldService : Service() {
         if (teardownBoundary.isStopping) return
         when (BundledHelperInstaller.ensureCurrent(this@PaneldService)) {
             BundledHelperInstaller.Result.INSTALLED -> Log.i(TAG, "migrated bundled root helper for this release")
-            BundledHelperInstaller.Result.FAILED -> Log.w(
+            BundledHelperInstaller.Result.FAILED,
+            BundledHelperInstaller.Result.REPLACEMENT_CAPABILITY_UNKNOWN -> Log.w(
                 TAG,
                 "root helper migration failed (${BundledHelperInstaller.lastReason ?: "no reason recorded"}); " +
                     "versioned helper features remain unavailable",
             )
             BundledHelperInstaller.Result.BLOCKED_ACTIVE ->
                 Log.i(TAG, "retaining current root helper while Guard DB maintenance owns recovery")
+            BundledHelperInstaller.Result.DEFERRED_LEGACY ->
+                Log.w(TAG, "retaining current root helper (${BundledHelperInstaller.lastReason})")
             BundledHelperInstaller.Result.REPROVISION_REQUIRED ->
                 Log.w(TAG, "root helper reprovision required: ${BundledHelperInstaller.lastReason ?: "no reason recorded"}")
             BundledHelperInstaller.Result.ALREADY_CURRENT,
@@ -727,10 +742,25 @@ class PaneldService : Service() {
 
         displayPower.buildControllers()
         voiceAudio.buildAnnouncements()
+        bluetoothProxy = io.panelassistant.android.bluetooth.PanelBluetoothProxy.create(this, config, profile.appCanSu)
+            ?.also { proxy -> proxy.bindStatusSink { runtime.observe()?.value?.core?.publishBluetoothProxyState() } }
         haLinks = ServiceHaLinks(
             this, scope, config, teardownBoundary, panelAssistantReporter, panelAssistantCommands,
-            voiceAudio.panelAssistantVoice, voiceAudio.voiceStream, { runtime }, { server },
+            voiceAudio.panelAssistantVoice, voiceAudio.voiceStream,
+            voiceAudio::submitNotificationAudio, voiceAudio::cancelNotificationAudio,
+            { runtime }, { server },
+            retryPendingAdbReplacement = { controls.adb.retryPendingReplacement() },
             panelAssistantLogs = io.panelassistant.android.panelassistant.PanelAssistantLogs(config, logCaptureApp, logCaptureSystem, java.io.File(noBackupFilesDir, "panel-log-spool")),
+            panelAssistantBluetooth = bluetoothProxy?.sender,
+            // Previously accepted server authority must recover after an ordinary-build rollback.
+            filterRecoveryFactory = if (filterRuntimeFactory == null) {
+                io.panelassistant.android.panelassistant.PanelAssistantEntityFilterPrototype.recoveryFactory(enabled = false)?.let { create ->
+                    { clock -> create(config, preparedEntityLearning, clock) }
+                }
+            } else null,
+            filterRuntimeFactory = filterRuntimeFactory?.let { create ->
+                { clock, blobs -> create(config, preparedEntityLearning, clock, blobs) }
+            },
         )
         displayPower.bindHaAmbient()
         controls.buildLighting()
@@ -853,6 +883,7 @@ class PaneldService : Service() {
                     displayPower.refreshAutoSleepPresence()
                 }
             },
+            pressNetworkAdbOn = { origin -> pressNetworkAdbOn(runtime.current().commands, origin) },
             onProximityCalibration = { action, id -> proximityWizard?.remote(action, id) == true },
             pendingLiveSettings = liveSettingAuthority::pendingSnapshot,
             stalledLiveSettings = liveSettingAuthority::pendingStalledSnapshot,
@@ -885,9 +916,9 @@ class PaneldService : Service() {
             permissionStatus = { PanelPermissionRepair.observe(this, voiceAudio.microphonePresence().offered, cameraReason()) },
             panelAssistantTransport = haLinks.panelAssistantTransport,
             onZigbeeJoinRetry = { runtime.current().commands.requestZigbeeJoin() },
-            // LAN ha-paneld peers over mDNS for the header panel switcher. Captures the `mdns` FIELD (not a
-            // snapshot) so it follows reconfigure()'s reassignment; browsePeers null-guards the swap window.
-            peers = { mdns.browsePeers() },
+            // The header panel switcher's roster: the panels Panel Assistant last stated, kept while it is
+            // unreachable. Read per request, so a push or a rename shows at the next page load.
+            peers = { switcherPeers(config) },
             // Report the current advertiser rather than a startup snapshot: DHCP may not have completed
             // when the service began, and the operator needs to see a later failed/deferred advertisement.
             mdnsWarningProjection = {
@@ -971,6 +1002,7 @@ class PaneldService : Service() {
         learnedProximityEligibility = sensors::hasLearnedProximity,
         learnedProximityState = sensors::learnedProximityState,
         usbDebugging = controls.usbDebugging::observation,
+        bluetoothStatus = bluetoothProxy?.let { proxy -> proxy::status },
     ).also { core ->
         core.addStateSink(panelAssistantReporter.bindShape(core::nativeChannelShape))
         core.addEventSink(panelAssistantReporter::event)
@@ -1003,6 +1035,7 @@ class PaneldService : Service() {
             acceptCommittedAutoSleepSetting(liveSettingAuthority) { displayPower.refreshAutoSleepPresence() }
         },
         manageTable = manageTable,
+        onBluetoothProxyChanged = { offerPermissions -> bluetoothProxy?.refresh(offerPermissions) },
     )
 
     private fun buildMdns(identity: NetworkRuntimeIdentity): MdnsAdvertiser = MdnsAdvertiser(
@@ -1326,6 +1359,7 @@ class PaneldService : Service() {
         val cpuGovernorsAvailable: Boolean,
         val networkAdbPersisted: Boolean,
         val networkAdbActive: Boolean?,
+        val networkAdbReplacementOwnershipPending: Boolean,
         val zigbee: ZigbeeObservation,
         val relayCount: Int,
         val buttonLedCount: Int,
@@ -1333,15 +1367,17 @@ class PaneldService : Service() {
 
     private fun observeManagementControllers(privilege: PrivilegedRouteObservation): ManagementControllerObservation {
         val persistedAdb = controls.adb.isPersisted()
+        // A persisted intent is reported by whether adbd really listens: its own property writes
+        // would otherwise read as active while vendor init or an adbd restart has dropped TCP.
+        val activeAdb = if (io.panelassistant.android.control.ManagedNetworkAdb.managed) false
+            else if (persistedAdb) controls.adb.listenerState()
+            else controls.adb.activeState()
         return ManagementControllerObservation(
             cpuTier = controls.cpu.currentTier(),
             cpuGovernorsAvailable = controls.cpu.available(),
             networkAdbPersisted = persistedAdb,
-            // A persisted intent is reported by whether adbd really listens: its own property writes
-            // would otherwise read as active while vendor init or an adbd restart has dropped TCP.
-            networkAdbActive = if (io.panelassistant.android.control.ManagedNetworkAdb.managed) false
-                else if (persistedAdb) controls.adb.listenerState()
-                else controls.adb.activeState(),
+            networkAdbActive = activeAdb,
+            networkAdbReplacementOwnershipPending = activeAdb == true && !persistedAdb && controls.adb.replacementOwnershipPending(),
             zigbee = controls.zigbee.observe(includeRole = true),
             relayCount = controls.relay.count(),
             buttonLedCount = controls.relay.ledCount(),
@@ -1389,6 +1425,8 @@ class PaneldService : Service() {
             capabilities = capabilitiesSnapshot(privilege, controllers),
             capabilityRows = diagnostic.rows,
             wifiChronic = wifiOutageChronic(wifi),
+            networkAdbExternal = !controllers.networkAdbPersisted && controllers.networkAdbActive == true &&
+                !controllers.networkAdbReplacementOwnershipPending,
         )
     }
 
@@ -1442,7 +1480,8 @@ class PaneldService : Service() {
             "Network ADB" to networkAdbDiagnostic(
                 controllers.networkAdbPersisted, controllers.networkAdbActive,
                 io.panelassistant.android.control.ManagedNetworkAdb.managed,
-                io.panelassistant.android.control.ManagedNetworkAdb.ownerSwitchWaitMs(),
+                config.hardenedSecurityEnabled,
+                replacementOwnershipPending = controllers.networkAdbReplacementOwnershipPending,
             ),
             "USB debugging" to io.panelassistant.android.control.usbDebuggingDiagnostic(controls.usbDebugging.statusText()),
             "Audio playback" to voiceAudio.audio.snapshot().statusText(),
@@ -1805,6 +1844,7 @@ class PaneldService : Service() {
             receivers.startScreenOnReconciliation()
             controls.startVendorService()
             receivers.startWebViewRebindWatch()
+            vendorSoftware.observe()
             sensors.start(
                 onLux = { lux ->
                     submitIlluminanceIfExposed(
@@ -2092,6 +2132,7 @@ class PaneldService : Service() {
      * every controller exists; normal destruction has already initialized all of them.
      */
     private fun closeServiceAdmissions() {
+        if (::haLinks.isInitialized) haLinks.closeFilterObserverAdmission()
         portalNameAccessibility.cancelPortalRename()
         approvalPrompt?.close()
         proximityWizard?.close()
@@ -2103,10 +2144,13 @@ class PaneldService : Service() {
 
     override fun onDestroy() {
         teardownBoundary.markStopping()
+        if (::haLinks.isInitialized) haLinks.closeFilterObserverAdmission()
         portalNameAccessibility.cancelPortalRename()
         controls.closeUsbDebuggingFeedback()
         notifications.releaseForeground()
         portalStartupOverlayDismissal?.close()
+        bluetoothProxy?.close()
+        bluetoothProxy = null
         if (guardDbRedirect) {
             stopForeground(true)
             super.onDestroy()

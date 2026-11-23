@@ -419,11 +419,24 @@ object EntityLearningProtocol {
      * Observe the root HA state map without altering values. Direct reads and missing direct reads are
      * batched separately; enumeration is deliberately ignored because it is not dependency evidence.
      */
+    /**
+     * Optional synchronous observer port: bind(arm, stop, flush), owner(root, hass), read(owner, id,
+     * present), flush(raw), drop(count, reason), and optional stop(reason). Ownership is captured
+     * before accumulation; this port neither creates source identity nor enables transport.
+     * A mountedEntityCardWitness port also receives get/has metadata and splits large callbacks.
+     * Access-only mode delivers through that port and can be stopped without affecting page reads.
+     */
     fun documentStartScript(
         haUrl: String,
         documentOrigins: Collection<String> = setOf(EntityFilterProtocol.origin(haUrl)),
         featureCostsEnabled: Boolean = true,
+        observerPortName: String? = null,
+        accessOnly: Boolean = false,
+        mountedEntityCardWitness: Boolean = false,
     ): String {
+        require(!accessOnly || observerPortName != null)
+        require(!mountedEntityCardWitness || accessOnly)
+        require(observerPortName == null || observerPortName.matches(Regex("[A-Za-z_$][A-Za-z0-9_$]{0,127}")))
         val (targetWsOrigins, targetWsPath) = InjectionScript.wsTargets(haUrl, documentOrigins)
         val observerSetup = if (featureCostsEnabled) """
           const now=()=>window.performance&&typeof window.performance.now==='function'?window.performance.now():0;
@@ -455,40 +468,109 @@ object EntityLearningProtocol {
         val oversizedPayloadDrop = if (featureCostsEnabled) {
             "else observerDropped=sat(observerDropped,Math.max(1,discarded));"
         } else ""
-        return """
-        (()=>{
-          ${InjectionScript.TOP_FRAME_GUARD}
-          if(window.__haPaneldEntityLearning)return;
-          window.__haPaneldEntityLearning=true;
-          const wrapped=new WeakSet(),id=/${EntityFilterProtocol.ENTITY_ID_SOURCE}/;
-          const seen=new Map(),missing=new Set(),metrics=new Map(); let enumerating=false;
-          const maxBridgeChars=$MAX_NATIVE_BRIDGE_PAYLOAD_CHARS,maxFrameChars=$MAX_OBSERVER_WS_FRAME_CHARS,
-            maxIdChars=$MAX_OBSERVER_ENTITY_ID_CHARS,maxAccessIds=$MAX_OBSERVER_ACCESS_IDS,
-            maxMissingIds=$MAX_OBSERVER_MISSING_IDS,maxMetricIds=$MAX_OBSERVER_METRIC_IDS,maxCount=$MAX_OBSERVER_COUNT;
-          const sat=(left,right)=>Math.min(maxCount,left+Math.max(0,right));
-          $observerSetup
-          function validId(value){return typeof value==='string'&&value.length<=maxIdChars&&id.test(value)}
-          function recordAccess(entityId,present){
-            if(present){const count=seen.get(entityId);if(count!==undefined){seen.set(entityId,sat(count,1));$accessCoalesced return}
-              if(seen.size>=maxAccessIds){$accessDropped return}seen.set(entityId,1);return}
-            if(missing.has(entityId)){$accessCoalesced return}
-            if(missing.size>=maxMissingIds){$accessDropped return}missing.add(entityId)
-          }
-          function recordMetric(entityId,value){
-            if(!validId(entityId))return;
-            const old=metrics.get(entityId);if(old){old[0]=sat(old[0],1);old[1]=sat(old[1],measuredStringify(value).length);$accessCoalesced return}
-            if(metrics.size>=maxMetricIds){$accessDropped return}
-            metrics.set(entityId,[1,measuredStringify(value).length]);
-          }
-          function flush(){
-            if(!seen.size&&!missing.size)return;
-            const accessed={};seen.forEach((count,entityId)=>accessed[entityId]=count);
-            const payload=JSON.stringify({accessed:accessed,missing:Array.from(missing)}),discarded=seen.size+missing.size;
+        // The optional port is injected by a caller that owns a genuinely observed load. It is
+        // deliberately absent from the default script and cannot acquire ownership from a route.
+        val portSetup = if (observerPortName != null) """
+          let observerPort=null,observerStopped=false,observerCalling=false,accessTimer=null,pollTimer=null;
+          function stopAccessObserver(){
+            observerStopped=true;
+            if(accessTimer!==null)clearInterval(accessTimer);
+            if(pollTimer!==null)clearInterval(pollTimer);
             seen.clear();missing.clear();
-            if(payload.length<maxBridgeChars){try{window.haPaneldV2&&window.haPaneldV2.postMessage(JSON.stringify({type:'entityLearningAccesses',payload:JSON.parse(payload)}))}catch(e){}}
-            ${if (featureCostsEnabled) "else observerDropped=sat(observerDropped,discarded);" else "// Cost tracking disabled."}
           }
-          setInterval(flush,2000);
+          function stopObserverPort(reason){
+            const old=observerPort;observerPort=null;
+            ${if (accessOnly) "stopAccessObserver();" else ""}
+            if(old)try{
+              if(typeof old.stop==='function'){
+                const result=old.stop(reason);if(result&&typeof result.then==='function')Promise.resolve(result).catch(()=>{});
+              }
+            }catch(e){}
+          }
+          function callObserverPort(method,args){
+            if(!observerPort)return;
+            const previousCalling=observerCalling;observerCalling=true;
+            try{
+              const fn=observerPort[method];if(typeof fn!=='function')throw new Error('observer_port_method');
+              const result=fn.apply(observerPort,args);
+              if(result&&typeof result.then==='function'){Promise.resolve(result).catch(()=>{});throw new Error('observer_port_async')}
+              return result;
+            }
+            catch(e){stopObserverPort('collector_'+method)}
+            finally{observerCalling=previousCalling}
+          }
+          try{observerPort=window[${JSONObject.quote(observerPortName)}]||null}catch(e){}
+          ${if (accessOnly) "if(!observerPort)stopAccessObserver();" else ""}
+          const observerTargets=new WeakMap(),maxCallbackChars=64*1024;
+          const emptyCallbackChars='{"type":"entityLearningAccesses","payload":{"accessed":{},"missing":[]}}'.length,
+            maxCountChars=String(maxCount).length;
+          let callbackChars=emptyCallbackChars;
+        """.trimIndent() else ""
+        val flushAtIdLimit = if (mountedEntityCardWitness) """
+            if(present?!seen.has(entityId)&&seen.size>=maxAccessIds:!missing.has(entityId)&&missing.size>=maxMissingIds)flush();
+        """.trimEnd() else ""
+        val portReadArgs = if (mountedEntityCardWitness) ",operation,states,state" else ""
+        val portRead = if (observerPortName != null) """
+          if(observerCalling){stopObserverPort('collector_reentrant')}
+          else try{$flushAtIdLimit
+            const addition=present?(seen.has(entityId)?0:entityId.length+4+maxCountChars):(missing.has(entityId)?0:entityId.length+3);
+            if(addition&&callbackChars+addition>maxCallbackChars)flush();
+            if(observerStopped)return;
+            callbackChars+=addition;
+            callObserverPort('read',[owner,entityId,present$portReadArgs]);
+          }catch(e){stopObserverPort('collector_record');return}
+        """.trimIndent() else ""
+        val accessLimitDrop = if (observerPortName != null) "callObserverPort('drop',[1,'access_limit']);" else ""
+        val missingLimitDrop = if (observerPortName != null) "callObserverPort('drop',[1,'missing_limit']);" else ""
+        val portBridgeDrop = if (observerPortName != null) "callObserverPort('drop',[discarded,'bridge_refused']);" else ""
+        val accessDispatch = when {
+            observerPortName == null -> "try{window.haPaneldV2&&window.haPaneldV2.postMessage(JSON.stringify({type:'entityLearningAccesses',payload:JSON.parse(payload)}))}catch(e){}"
+            accessOnly -> "const raw=JSON.stringify({type:'entityLearningAccesses',payload:JSON.parse(payload)});if(raw.length>maxCallbackChars)throw new Error('callback_limit');callObserverPort('flush',[raw]);"
+            else -> """
+              try{
+                const raw=JSON.stringify({type:'entityLearningAccesses',payload:JSON.parse(payload)});
+                if(raw.length>maxCallbackChars)throw new Error('callback_limit');
+                callObserverPort('flush',[raw]);
+                try{window.haPaneldV2&&window.haPaneldV2.postMessage(raw)}catch(e){$portBridgeDrop}
+              }catch(e){stopObserverPort('collector_flush')}
+            """.trimIndent()
+        }
+        val accessOwner = if (observerPortName != null) ",owner" else ""
+        val witnessRead = if (mountedEntityCardWitness) """
+                    const present=Reflect.has(t,p);
+                    let state;
+                    try{return state=Reflect.get(t,p,r)}
+                    finally{recordAccess(p,present,owner,'get',proxy,state)}
+        """.trimEnd() else ""
+        val ordinaryRead = if (mountedEntityCardWitness) "" else """
+                    recordAccess(p,Reflect.has(t,p)$accessOwner);
+        """.trimEnd()
+        val witnessHas = if (mountedEntityCardWitness) ",'has',proxy" else ""
+        val wrapStart = if (observerPortName != null) """
+          function wrapStates(root,h,force=false){
+            let s=h&&h.states;
+            if(force&&observerTargets.has(s))s=observerTargets.get(s);
+            if(observerStopped||!root||!h||!s||(!force&&wrapped.has(s)))return;
+            const owner=callObserverPort('owner',[root,h]);
+            if(observerStopped)return;
+        """.trimIndent() else """
+          setInterval(()=>{
+            try{
+              const root=document.querySelector('home-assistant'),h=root&&root.hass,s=h&&h.states;
+              if(!root||!h||!s||wrapped.has(s))return;
+        """.trimIndent()
+        val wrapEnd = if (observerPortName != null) """
+            observerTargets.set(proxy,s);wrapped.add(proxy);root.hass=Object.assign({},h,{states:proxy});
+            return proxy;
+          }
+          callObserverPort('bind',[(root,h)=>{try{return wrapStates(root,h,true)}catch(e){stopObserverPort('collector_wrap')}},${if (accessOnly) "stopAccessObserver" else "()=>stopObserverPort('collector_detached')"},flush]);
+          if(!observerStopped)pollTimer=setInterval(()=>{try{const root=document.querySelector('home-assistant');wrapStates(root,root&&root.hass)}catch(e){stopObserverPort('collector_wrap')}},1000);
+        """.trimIndent() else """
+              wrapped.add(proxy); root.hass=Object.assign({},h,{states:proxy});
+            }catch(e){}
+          },1000);
+        """.trimIndent()
+        val metricsAndSocketScript = if (accessOnly) "" else """
           setInterval(()=>{
             if(!metrics.size$observerMetricGuard)return;
             const out={},discarded=metrics.size;metrics.forEach((v,k)=>out[k]=v);metrics.clear();
@@ -520,28 +602,69 @@ object EntityLearningProtocol {
           Object.setPrototypeOf(LearningWebSocket,Parent);LearningWebSocket.prototype=Parent.prototype;
           for(const k of ['CONNECTING','OPEN','CLOSING','CLOSED'])Object.defineProperty(LearningWebSocket,k,{value:Parent[k]});
           window.WebSocket=LearningWebSocket;
-          setInterval(()=>{
-            try{
-              const root=document.querySelector('home-assistant'),h=root&&root.hass,s=h&&h.states;
-              if(!root||!h||!s||wrapped.has(s))return;
+        """.trimIndent()
+        return """
+        ${if (observerPortName != null && !accessOnly) InjectionScript.panelWebViewMarkerJs() else ""}
+        (()=>{
+          ${InjectionScript.TOP_FRAME_GUARD}
+          if(window.__haPaneldEntityLearning)return;
+          window.__haPaneldEntityLearning=true;
+          const wrapped=new WeakSet(),id=/${EntityFilterProtocol.ENTITY_ID_SOURCE}/;
+          const seen=new Map(),missing=new Set(),metrics=new Map(); let enumerating=false;
+          const maxBridgeChars=$MAX_NATIVE_BRIDGE_PAYLOAD_CHARS,maxFrameChars=$MAX_OBSERVER_WS_FRAME_CHARS,
+            maxIdChars=$MAX_OBSERVER_ENTITY_ID_CHARS,maxAccessIds=$MAX_OBSERVER_ACCESS_IDS,
+            maxMissingIds=$MAX_OBSERVER_MISSING_IDS,maxMetricIds=$MAX_OBSERVER_METRIC_IDS,maxCount=$MAX_OBSERVER_COUNT;
+          const sat=(left,right)=>Math.min(maxCount,left+Math.max(0,right));
+          $portSetup
+          $observerSetup
+          function validId(value){return typeof value==='string'&&value.length<=maxIdChars&&id.test(value)}
+          function recordAccess(entityId,present$accessOwner$portReadArgs){
+            ${if (accessOnly) "if(observerStopped)return;" else ""}
+            $portRead
+            ${if (accessOnly) "if(observerStopped)return;" else ""}
+            if(present){const count=seen.get(entityId);if(count!==undefined){seen.set(entityId,sat(count,1));$accessCoalesced return}
+              if(seen.size>=maxAccessIds){$accessLimitDrop$accessDropped return}seen.set(entityId,1);return}
+            if(missing.has(entityId)){$accessCoalesced return}
+            if(missing.size>=maxMissingIds){$missingLimitDrop$accessDropped return}missing.add(entityId)
+          }
+          function recordMetric(entityId,value){
+            if(!validId(entityId))return;
+            const old=metrics.get(entityId);if(old){old[0]=sat(old[0],1);old[1]=sat(old[1],measuredStringify(value).length);$accessCoalesced return}
+            if(metrics.size>=maxMetricIds){$accessDropped return}
+            metrics.set(entityId,[1,measuredStringify(value).length]);
+          }
+          function flush(){
+            ${if (observerPortName != null) "try{" else ""}
+            if(!seen.size&&!missing.size)return;
+            const accessed={};seen.forEach((count,entityId)=>accessed[entityId]=count);
+            const payload=JSON.stringify({accessed:accessed,missing:Array.from(missing)}),discarded=seen.size+missing.size;
+            seen.clear();missing.clear();${if (observerPortName != null) "callbackChars=emptyCallbackChars;" else ""}
+            if(payload.length<maxBridgeChars){
+              $accessDispatch
+            }else{
+              $portBridgeDrop
+              ${if (featureCostsEnabled) "observerDropped=sat(observerDropped,discarded);" else "// Cost tracking disabled."}
+            }
+            ${if (observerPortName != null) "}catch(e){stopObserverPort('collector_flush')}" else ""}
+          }
+          ${if (observerPortName != null) "if(!observerStopped)accessTimer=" else ""}setInterval(flush,2000);
+          $metricsAndSocketScript
+          $wrapStart
               const proxy=new Proxy(s,{
                 ownKeys(t){enumerating=true;queueMicrotask(()=>enumerating=false);return Reflect.ownKeys(t)},
                 get(t,p,r){
-                  if(validId(p)&&!enumerating){
-                    recordAccess(p,Reflect.has(t,p));
+                  if(validId(p)&&!enumerating){$witnessRead$ordinaryRead
                   }
                   return Reflect.get(t,p,r)
                 },
                 has(t,p){
                   if(validId(p)&&!enumerating){
-                    recordAccess(p,Reflect.has(t,p));
+                    recordAccess(p,Reflect.has(t,p)$accessOwner$witnessHas);
                   }
                   return Reflect.has(t,p)
                 }
               });
-              wrapped.add(proxy); root.hass=Object.assign({},h,{states:proxy});
-            }catch(e){}
-          },1000);
+          $wrapEnd
         })();
         """.trimIndent()
     }

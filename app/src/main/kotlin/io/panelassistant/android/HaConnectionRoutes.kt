@@ -1,5 +1,6 @@
 package io.panelassistant.android
 
+import android.content.SharedPreferences
 import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.HaTransportEvidence
@@ -134,6 +135,7 @@ internal object HaConnectionRoutes {
         route: HaConnectionRoute,
         advertisement: HaConnectionAdvertisement,
         entryId: String? = null,
+        update: (SharedPreferences.Editor.() -> Unit)? = null,
     ): Boolean =
         config.synchronizedTransaction {
             if (!isCurrent(config, route)) return@synchronizedTransaction false
@@ -149,8 +151,9 @@ internal object HaConnectionRoutes {
                 .apply { entryId?.let { put("entry_id", it) } }
             // First binding retires any pre-learning renderer whose origin policy still allowed an
             // HTTP-to-HTTPS upgrade. Thereafter only the proved effective origin inherits credentials.
-            if (value.toString() == previous?.toString()) true
-            else config.commitHaConnectionRecord(route, value.toString(), changedRoute = known == null)
+            val next = value.toString()
+            if (next == previous?.toString()) update == null || config.durableCommit(update)
+            else config.commitHaConnectionRecord(route, next, changedRoute = known == null, update = update)
         }
 
     /** A bound endpoint proves its own instance before either an access or refresh token leaves. */

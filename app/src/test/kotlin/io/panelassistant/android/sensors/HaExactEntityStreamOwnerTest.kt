@@ -47,62 +47,6 @@ class HaExactEntityStreamOwnerTest {
         }
     }
 
-    @Test fun `registry-only demand owns a socket and delivers registry changes outside demand mutation`() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val connection = FakeConnection()
-        val transport = FakeTransport(connection)
-        var changes = 0
-        val owner = HaExactEntityStreamOwner(
-            scope = this,
-            auth = HaApiSessionProvider { HaApiSession("https://ha.example", "token", owner = OWNER) },
-            transport = transport,
-            workerDispatcher = dispatcher,
-        )
-        owner.bindRegistryChanges { changes++ }
-
-        owner.replacePresenceDemand(emptySet(), watchRegistry = true)
-        runCurrent()
-        assertEquals(listOf(true), transport.registryWatches)
-        assertEquals(1, changes)
-
-        connection.messages.send(HaExactSocketMessage.RegistryChanged)
-        runCurrent()
-        assertEquals(2, changes)
-
-        owner.replacePresenceDemand(emptySet(), watchRegistry = false)
-        runCurrent()
-        assertEquals(1, connection.closeCount)
-        owner.close()
-    }
-
-    @Test fun `registry watcher requests convergence after reconnect`() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val first = FakeConnection()
-        val second = FakeConnection()
-        val transport = FakeTransport(first, second)
-        var changes = 0
-        val owner = HaExactEntityStreamOwner(
-            scope = this,
-            auth = HaApiSessionProvider { HaApiSession("https://ha.example", "token", owner = OWNER) },
-            transport = transport,
-            workerDispatcher = dispatcher,
-            reconnectBaseMs = 10L,
-            reconnectMaxMs = 10L,
-        )
-        owner.bindRegistryChanges { changes++ }
-        owner.replacePresenceDemand(emptySet(), watchRegistry = true)
-        runCurrent()
-
-        first.messages.close()
-        runCurrent()
-        advanceTimeBy(10L)
-        runCurrent()
-
-        assertEquals(2, transport.subscribeCount)
-        assertEquals(2, changes)
-        owner.close()
-    }
-
     @Test fun `empty ambient request owns no socket job or timer`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val transport = FakeTransport()
@@ -740,7 +684,6 @@ class HaExactEntityStreamOwnerTest {
         var stateTimeouts = 0
         var subscribeCount = 0
         val subscriptions = mutableListOf<Set<String>>()
-        val registryWatches = mutableListOf<Boolean>()
         val baseUrls = mutableListOf<String>()
 
         override suspend fun subscribe(
@@ -748,19 +691,9 @@ class HaExactEntityStreamOwnerTest {
             accessToken: String,
             entityIds: Set<String>,
         ): HaExactEntityConnection {
-            return subscribe(baseUrl, accessToken, entityIds, false)
-        }
-
-        override suspend fun subscribe(
-            baseUrl: String,
-            accessToken: String,
-            entityIds: Set<String>,
-            watchRegistry: Boolean,
-        ): HaExactEntityConnection {
             subscribeCount++
             baseUrls += baseUrl
             subscriptions += entityIds
-            registryWatches += watchRegistry
             if (rejectSubscriptions-- > 0) throw HaAuthenticationException("rejected")
             if (subscribeTimeouts-- > 0) awaitCancellation()
             if (protocolSubscriptionFailures-- > 0) throw HaProtocolException("invalid handshake")

@@ -1,5 +1,7 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.platform.PublicVendorMetadata
+import io.panelassistant.android.platform.VendorSoftwareState
 import io.panelassistant.android.PanelTokens
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.Config
@@ -24,6 +26,7 @@ import io.panelassistant.android.RendererAdmissionPresentation
 import io.panelassistant.android.sensors.HaNetworkPathRuntime
 import io.panelassistant.android.sensors.PathProbeRuntime
 import io.panelassistant.android.control.zigbeeHealthPresentation
+import io.panelassistant.android.storage.StorageUsageSample
 import org.json.JSONObject
 
 /** Health inputs and live observations read at their original positions in the status response. */
@@ -57,10 +60,19 @@ internal fun managementStatusJson(
     english: AppStrings,
     /** The panel profile id, read only to link a WebView-too-old warning to that model's update steps. */
     profileId: () -> String,
-    webView: (() -> String)? = null,
+    webView: (() -> JSONObject)? = null,
+    includeVendorPackages: Boolean = false,
+    vendorSoftware: VendorSoftwareState? = null,
     rootLostSinceBoot: () -> Boolean = io.panelassistant.android.control.Su::rootLostSinceBoot,
     screenLockSecure: () -> Boolean? = { null },
+    /** The fingerprint of what a backup taken now would hold ([BackupFingerprint]); null, or a failed read, omits
+     *  the `backup` object rather than report a value that may be wrong. */
+    backupFingerprint: () -> String? = { null },
+    storageUsage: StorageUsageSample? = null,
 ): String {
+    val vendorMetadata = if (includeVendorPackages) null else
+        PublicVendorMetadata.from(vendorSoftware, config.profile?.vendorHomePackages.orEmpty())
+    fun vendorText(value: String): String? = if (vendorMetadata == null) value else vendorMetadata.vendorText(value)
     // Engine-aware WebView age check (a Cromite swap reports the stale OEM package version). Same finding
     // set as the dashboard banner + Install tab (HealthAudit); the audit lists ALL available updates
     // (not the ignore-filtered view — Ignore only silences the dashboard banner). Plus two warnings not
@@ -110,7 +122,10 @@ internal fun managementStatusJson(
     val mdns = runCatching(health.mdns).getOrNull()
     addWarning(NoticeSeverity.WARNING, mdns?.first, mdns?.second)
     val rollback = health.rollback()
-    findings.forEach { finding ->
+    findings.forEach { observed ->
+        val finding = if (observed.kind == HealthAudit.Kind.WEBVIEW_OLD && vendorMetadata != null) {
+            observed.copy(detail = publicWebViewDisplay(observed.detail, vendorMetadata) ?: "?")
+        } else observed
         addWarning(
             statusWarningSeverity(finding),
             statusWarning(finding, profileId),
@@ -151,6 +166,8 @@ internal fun managementStatusJson(
     // wave sends none, and Panel Assistant clears a Repair it raised before.
     val proximityJson = if (!config.wakeOnWave) "" else
         runCatching(proximity).getOrNull()?.let { "\"proximity\":$it," }.orEmpty()
+    val backupJson = runCatching(backupFingerprint).getOrNull()
+        ?.let { "\"backup\":{\"fingerprint\":${jsonStr(it)}}," }.orEmpty()
     val presentationOverlay = installWarningPresentationsJson(warns, warningPresentations)
         ?.let { "\"warning_presentations\":$it," }
         .orEmpty()
@@ -166,9 +183,9 @@ internal fun managementStatusJson(
         // Additive, presentation-only, and read from state the panel already holds.
         "\"panel_assistant_device\":${
             PanelAssistantDevice.json(
-                config.friendlyName,
-                config.manufacturer,
-                config.model,
+                config.chosenFriendlyName ?: vendorText(config.friendlyName),
+                config.manufacturerRaw.takeIf(String::isNotBlank) ?: vendorText(config.manufacturer),
+                config.modelRaw.takeIf(String::isNotBlank) ?: vendorText(config.model),
                 config.haArea,
             )
         }," +
@@ -179,9 +196,13 @@ internal fun managementStatusJson(
                 HardwareSerial.shared.read(management.privilege.directSuReady),
                 config.androidId,
                 NetworkMacs.shared.read(),
+                Build.FINGERPRINT,
+                vendorSoftware,
+                metadata = vendorMetadata,
             )
         }," +
         "\"zigbee_gateway\":$zigbee,\"storage_health\":${storage.statusJson()}," +
+        (storageUsage?.let { "\"storage_usage\":${it.json()}," } ?: "") +
         // `ha_network` follows the same unconditional rule: idle with measuring=false when no
         // socket is held, never absent.
         "\"ha_network\":${HaNetworkPathRuntime.statusJson()}," +
@@ -192,10 +213,14 @@ internal fun managementStatusJson(
         "\"panel_assistant_transport\":${
             (panelAssistantTransport ?: PanelAssistantTransportFacts(PanelAssistantTransportPhase.STOPPED, null)).statusJson()
         }," +
-        (webView?.let { "\"webview\":${it()}," } ?: "") +
+        (webView?.invoke()?.let { observation ->
+            if (vendorMetadata != null) vendorMetadata.filterWebViewObservation(observation)
+            "\"webview\":$observation,"
+        } ?: "") +
         "\"renderer\":${renderer().statusJson()}," +
         "\"camera\":${camera().statusJson()}," +
         proximityJson +
+        backupJson +
         "\"permissions\":${PanelPermissionRepair.statusJson(runCatching(permissions).getOrDefault(emptyMap()))}," +
         "\"power_safety\":${PowerSafetyPresentation.json(powerAdvisory)}}"
 }
@@ -211,6 +236,10 @@ private fun statusWarningSeverity(f: HealthAudit.Finding): NoticeSeverity = when
     HealthAudit.Kind.NO_RENDERER -> NoticeSeverity.NOTE
     HealthAudit.Kind.UPDATE -> NoticeSeverity.UPDATE
 }
+
+internal fun publicWebViewDisplay(value: String, metadata: PublicVendorMetadata): String? =
+    // PanelInfo intentionally includes the WebView provider first. Only the version is free-form.
+    metadata.text(value)?.takeIf { metadata.vendorText(value.substringAfter(' ', value)) != null }
 
 private fun statusWarning(f: HealthAudit.Finding, profileId: () -> String): String = when (f.kind) {
     HealthAudit.Kind.WEBVIEW_OLD ->

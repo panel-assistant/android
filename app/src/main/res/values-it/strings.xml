@@ -18,6 +18,7 @@
     <string name="admin_launcher_activity_label">Launcher del pannello</string>
 
     <string name="settings">Impostazioni</string>
+    <string name="bluetooth_permissions">Autorizzazioni Bluetooth</string>
     <string name="back_to_dashboard">Torna alla plancia</string>
     <string name="security_mode">Modalità di sicurezza</string>
     <string name="security_mode_hardened_summary">La modalità protetta è attiva. Le richieste ad alto impatto provenienti dalla rete richiedono l’approvazione su questo pannello. In attesa: %1$d.</string>
@@ -213,4 +214,6 @@
     <string name="degraded_profile_startup">Funzionamento degradato · avvio del profilo non riuscito</string>
     <string name="degraded_startup">Funzionamento degradato · avvio non riuscito</string>
     <string name="approval_op_local_adb">Esegui manutenzione del pannello</string>
+    <string name="dashboard_assist_unavailable">The voice assistant can\'t listen right now</string>
+    <string name="dashboard_assist_other_assistant">This button asks for an assistant the panel\'s voice assistant doesn\'t use</string>
 </resources>

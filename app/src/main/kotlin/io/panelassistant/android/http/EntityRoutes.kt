@@ -44,10 +44,20 @@ internal class EntityRoutes(
                 )
             }
             get("/dashboard/entities/evidence") {
-                if (!call.request.queryParameters.isEmpty()) {
+                val query = call.request.queryParameters
+                val custody = query.getAll("custody")
+                val firstSet = query.getAll("first_set")
+                val firstSetArgs = call.args?.takeIf { it.has("first_set") }
+                if (query.names().any { it != "custody" && it != "first_set" } ||
+                    (custody != null && custody != listOf("true") && custody != listOf("false")) ||
+                    (firstSetArgs != null && (firstSetArgs.length() != 1 || firstSetArgs.opt("first_set") != true)) ||
+                    (firstSet != null && (firstSet != listOf("true") || custody != null))) {
                     return@get call.respondText("query arguments are not accepted\n", status = HttpStatusCode.BadRequest)
                 }
-                val response = withContext(Dispatchers.IO) { entityLearning.evidenceJson() }
+                val response = withContext(Dispatchers.IO) {
+                    if (firstSet != null) entityLearning.firstSetEvidenceJson()
+                    else entityLearning.evidenceJson(custody?.single() == "true")
+                }
                 call.respondText(response, ContentType.Application.Json)
             }
             get("/dashboard/entities/sync") { call.respondText(entityLearning.statusJson(), ContentType.Application.Json) }

@@ -1,5 +1,5 @@
 // ha-paneld header panel-switcher — served as a static asset (CI-linted: `node --check`).
-// When MORE THAN ONE ha-paneld panel is on the LAN (mDNS, via the `peers` read), the friendly name in the
+// When Panel Assistant lists MORE THAN ONE panel (via the `peers` read), the friendly name in the
 // title becomes a dropdown of ALL panels (sorted alphabetically so the menu looks identical on every
 // panel); the current panel is pre-selected. Picking another jumps THIS browser window to the SAME view
 // (path) on that panel. When only this panel is present, the title stays plain text.

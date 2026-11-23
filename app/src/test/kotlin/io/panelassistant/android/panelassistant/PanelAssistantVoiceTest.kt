@@ -1,7 +1,17 @@
 package io.panelassistant.android.panelassistant
 
+import io.panelassistant.android.ExternalBusProtocol
 import io.panelassistant.android.HaAuthOwner
+import io.panelassistant.android.R
+import io.panelassistant.android.assist.DashboardAssist
+import io.panelassistant.android.assist.SatelliteTurnRunner
+import io.panelassistant.android.assist.VoiceAssistantCoordinator
 import io.panelassistant.android.assist.VoiceSettings
+import io.panelassistant.android.assist.VoiceState
+import io.panelassistant.android.assist.VoiceStateAuthority
+import io.panelassistant.android.assist.VoiceTestTrigger
+import io.panelassistant.android.assist.WakeWordEngineFactory
+import io.panelassistant.android.audio.FakeMicrophoneSource
 import io.panelassistant.android.audio.MicrophoneCheck
 import io.panelassistant.android.audio.MicrophonePresence
 import io.panelassistant.android.audio.MicrophoneStatus
@@ -30,6 +40,103 @@ import org.junit.Test
  */
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class PanelAssistantVoiceTest {
+
+    @Test fun `a dashboard press names its assistant on a session that understands it`() = runTest {
+        val rig = rig(voiceRunPipeline = true)
+        for (pipeline in listOf("preferred", "01Kitchen", null, "last_used", "")) {
+            assertEquals(VoiceTestTrigger.Result.Accepted, pressDashboard(rig, pipeline))
+            val command = rig.connection.sentOfType(PanelAssistantVoice.COMMAND_VOICE_RUN).last()
+            assertEquals(pipeline?.takeIf { it.isNotEmpty() && it != "last_used" }, command.opt("pipeline_id"))
+            assertTrue(command.isNull("wake_word_id"))
+            assertFalse(command.getBoolean("continued"))
+        }
+        assertEquals(5, rig.connection.sentOfType(PanelAssistantVoice.COMMAND_VOICE_RUN).size)
+    }
+
+    @Test fun `a legacy session keeps the existing visible refusal for a named assistant`() = runTest {
+        for (advertisement in listOf(null, false, "true")) {
+            val rig = rig(voiceRunPipeline = advertisement)
+            for (pipeline in listOf("preferred", "01Kitchen")) {
+                assertEquals(
+                    R.string.dashboard_assist_other_assistant,
+                    DashboardAssist.notice(pressDashboard(rig, pipeline)),
+                )
+            }
+            assertTrue(rig.connection.sentOfType(PanelAssistantVoice.COMMAND_VOICE_RUN).isEmpty())
+            assertEquals(VoiceTestTrigger.Result.Accepted, pressDashboard(rig, "last_used"))
+            assertFalse(rig.connection.sentOfType(PanelAssistantVoice.COMMAND_VOICE_RUN).single().has("pipeline_id"))
+        }
+    }
+
+    @Test fun `a conversation keeps the requested dashboard pipeline on its next turn`() = runTest {
+        val rig = rig(voiceRunPipeline = true)
+        assertEquals(VoiceTestTrigger.Result.Accepted, pressDashboard(rig, "01Kitchen") {
+            val first = rig.connection.sentOfType(PanelAssistantVoice.COMMAND_VOICE_RUN).single()
+            rig.connection.reply(first, JSONObject().put("handler_id", 3))
+            rig.connection.event(first, JSONObject().put("kind", "play").put("url", "/reply.wav")
+                .put("continue_conversation", true))
+            rig.connection.event(first, JSONObject().put("kind", "end"))
+            runCurrent()
+            val (initial, continued) = rig.connection.sentOfType(PanelAssistantVoice.COMMAND_VOICE_RUN)
+            assertEquals("01Kitchen", initial.getString("pipeline_id"))
+            assertTrue(continued.getBoolean("continued"))
+            assertEquals("01Kitchen", continued.opt("pipeline_id"))
+        })
+    }
+
+    @Test fun `a named dashboard press cannot run after reconnecting to a legacy session`() = runTest {
+        val legacy = ScriptedHa(grantVoice = true, voiceRunPipeline = null)
+        val rig = rig(voiceRunPipeline = true, reconnectTo = legacy)
+        val result = pressDashboard(rig, "01Kitchen", beforeCapture = {
+            // The press was admitted on the new PA. A legacy PA answers before the turn is enqueued.
+            rig.owner.replaceDemand(PanelAssistantTransportDemand(OWNER, IDENTITY.copy(appVersionCode = 991)))
+            runCurrent()
+            assertEquals(1, legacy.sentOfType(PanelAssistantVoice.COMMAND_VOICE_CONFIGURATION).size)
+        }) { state -> assertEquals(VoiceState.ERROR, state) }
+        assertEquals(VoiceTestTrigger.Result.Accepted, result)
+        assertTrue(rig.connection.sentOfType(PanelAssistantVoice.COMMAND_VOICE_RUN).isEmpty())
+        assertTrue(legacy.sentOfType(PanelAssistantVoice.COMMAND_VOICE_RUN).isEmpty())
+    }
+
+    private fun TestScope.pressDashboard(
+        rig: Rig,
+        pipeline: String?,
+        beforeCapture: () -> Unit = {},
+        afterPress: (VoiceState) -> Unit = {},
+    ): VoiceTestTrigger.Result {
+        val mic = FakeMicrophoneSource()
+        val state = VoiceStateAuthority()
+        val coordinator = VoiceAssistantCoordinator(
+            scope = backgroundScope,
+            settings = { VoiceSettings(enabled = true, wakeWords = emptyList(), pipelines = emptyMap()) },
+            microphone = { MicrophonePresence.PROVEN },
+            source = { mic },
+            engineFactory = WakeWordEngineFactory.NONE,
+            runnerFactory = { SatelliteTurnRunner(rig.voice) },
+            playback = {},
+            foregroundMicrophone = { claiming ->
+                if (claiming) beforeCapture()
+                true
+            },
+            state = state,
+            supportsPipelineSelection = rig.voice::supportsPipelineSelection,
+        )
+        coordinator.start()
+        DashboardAssist.serveWith({ true }, coordinator::triggerDashboardAssist)
+        try {
+            val payload = JSONObject().put("pipeline_id", pipeline).put("start_listening", false)
+            val message = JSONObject().put("type", "assist/show").put("payload", payload)
+            val show = ExternalBusProtocol.parse(message.toString()) as ExternalBusProtocol.Incoming.AssistShow
+            return DashboardAssist.press(show.pipelineId).also {
+                runCurrent()
+                afterPress(state.current())
+            }
+        } finally {
+            DashboardAssist.reset()
+            coordinator.close()
+            runCurrent()
+        }
+    }
 
     @Test fun `an accepted hello that grants voice is followed by the panel's wake words`() = runTest {
         val rig = rig()
@@ -309,12 +416,16 @@ class PanelAssistantVoiceTest {
         val connection: ScriptedHa,
         val announcements: MutableList<PanelAssistantAnnouncement>,
         val colors: MutableList<Map<String, Int>>,
+        val owner: PanelAssistantTransportOwner,
     )
 
     private fun TestScope.rig(
         configuration: PanelAssistantVoiceConfiguration? = CONFIGURATION,
+        voiceRunPipeline: Any? = null,
+        reconnectTo: ScriptedHa? = null,
     ): Rig {
-        val connection = ScriptedHa(grantVoice = configuration != null)
+        val connection = ScriptedHa(grantVoice = configuration != null, voiceRunPipeline)
+        val sockets = ArrayDeque(listOfNotNull(connection, reconnectTo))
         val announcements = mutableListOf<PanelAssistantAnnouncement>()
         val colors = mutableListOf<Map<String, Int>>()
         val voice = PanelAssistantVoice(
@@ -323,7 +434,7 @@ class PanelAssistantVoiceTest {
         val owner = PanelAssistantTransportOwner(
             scope = backgroundScope,
             auth = HaApiSessionProvider { HaApiSession("https://ha.example", "token", owner = OWNER) },
-            connector = { _, _ -> connection },
+            connector = { _, _ -> sockets.removeFirstOrNull() ?: error("unexpected reconnect") },
             workerDispatcher = StandardTestDispatcher(testScheduler),
             monotonicMillis = { testScheduler.currentTime },
             jitter = { bound -> bound },
@@ -332,11 +443,14 @@ class PanelAssistantVoiceTest {
         )
         owner.replaceDemand(PanelAssistantTransportDemand(OWNER, IDENTITY))
         runCurrent()
-        return Rig(voice, connection, announcements, colors)
+        return Rig(voice, connection, announcements, colors, owner)
     }
 
     /** Home Assistant's side of one socket: accepts hello and voice configuration, records the rest. */
-    private class ScriptedHa(private val grantVoice: Boolean) : PanelAssistantTransportConnection {
+    private class ScriptedHa(
+        private val grantVoice: Boolean,
+        private val voiceRunPipeline: Any?,
+    ) : PanelAssistantTransportConnection {
         val inbound = Channel<String>(Channel.UNLIMITED)
         val sent = mutableListOf<String>()
         val binary = mutableListOf<ByteArray>()
@@ -365,6 +479,7 @@ class PanelAssistantVoiceTest {
                     frame,
                     JSONObject().put("protocol", 5).put("session", "opaque-session")
                         .put("capabilities", JSONArray(if (grantVoice) listOf("voice") else emptyList<String>()))
+                        .put("voice_run_pipeline", voiceRunPipeline)
                         .put("integration", JSONObject().put("version", "0.7.0")),
                 )
                 PanelAssistantVoice.COMMAND_VOICE_CONFIGURATION -> reply(frame, JSONObject())

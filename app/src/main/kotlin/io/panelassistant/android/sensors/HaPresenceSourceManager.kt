@@ -2,31 +2,23 @@ package io.panelassistant.android.sensors
 
 import android.util.Log
 import io.panelassistant.android.Config
-import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.autoSleepExcludedEntityIds
 import io.panelassistant.android.autoSleepExclusionScope
-import io.panelassistant.android.dashboard.EntityFilterProtocol
 import io.panelassistant.android.setAutoSleepSourceIncludedIfScope
 import io.panelassistant.android.presenceHaSources
 import io.panelassistant.android.setPresenceHaSources
-import io.panelassistant.android.util.AddressFamilyPolicy
-import io.panelassistant.android.util.HaWebSocketClients
-import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
-import io.ktor.client.plugins.websocket.WebSockets
-import io.ktor.client.plugins.websocket.webSocketSession
-import io.ktor.websocket.Frame
-import io.ktor.websocket.close
-import io.ktor.websocket.readText
-import kotlinx.coroutines.CancellationException
+import io.panelassistant.android.config.isLiteralNullAreaName
+import io.panelassistant.android.panelassistant.PanelAssistantHaArea
+import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
+import io.panelassistant.android.panelassistant.PanelAssistantHaReads
+import io.panelassistant.android.panelassistant.PanelAssistantPresenceResult
+import io.panelassistant.android.panelassistant.PanelAssistantPresenceSource
+import io.panelassistant.android.panelassistant.PanelAssistantPresenceStated
+import io.panelassistant.android.panelassistant.PanelAssistantPresenceStore
+import io.panelassistant.android.panelassistant.PanelAssistantReadException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -51,6 +43,8 @@ internal enum class HaPresencePhase {
     NO_AREA,
     NO_CREDIBLE_SOURCES,
     NO_INCLUDED_SOURCES,
+    /** Panel Assistant serves no presence result (1.0.x): the touch delay, and the page's generic unavailable text. */
+    UNAVAILABLE,
     AUTH_FAILED,
     DISCOVERY_FAILED,
     RECONNECTING,
@@ -125,7 +119,7 @@ internal data class HaPresenceAggregate private constructor(
 
 private const val NO_PRESENCE_FEED_VERSION = -1L
 
-private data class HaPresenceResolution(
+internal data class HaPresenceResolution(
     val selectedEntityIds: Set<String>,
     val discoveredEntityIds: Set<String>,
     val sourceLabels: Map<String, String>,
@@ -167,11 +161,20 @@ private class ConfigHaPresenceChosenSources(private val config: Config) : HaPres
     override fun setChosen(entityIds: List<String>) = config.setPresenceHaSources(entityIds)
 }
 
-/** Picker rows plus the active choice, read from one registry snapshot. */
+/** One presence sensor for the owner's picker, as Panel Assistant lists it. */
+internal data class HaPresencePickerRow(
+    val entityId: String,
+    val name: String,
+    val areaName: String,
+    val deviceClass: String,
+    val platform: String,
+)
+
+/** Picker rows plus the active choice. */
 internal data class HaPresenceSourceCatalog(
     val chosen: List<String>,
     val missing: List<String>,
-    val candidates: List<HaPresenceCandidate>,
+    val candidates: List<HaPresencePickerRow>,
 )
 
 private class ConfigHaPresenceExclusions(private val config: Config) : HaPresenceExclusions {
@@ -186,18 +189,6 @@ internal fun presenceOpaqueKey(scope: String, kind: String, areaId: String, enti
     return MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 }
 
-internal data class HaPresenceRegistrySnapshot(
-    val devices: JSONObject,
-    val areas: JSONObject,
-    val entities: JSONObject,
-    val states: JSONArray,
-)
-
-internal data class HaPanelAreaRegistrySnapshot(
-    val devices: JSONObject,
-    val areas: JSONObject,
-)
-
 internal enum class HaPanelAreaPrerequisitePhase { ASSIGNED, UNASSIGNED, AUTH_FAILED, UNAVAILABLE }
 
 internal data class HaPanelAreaPrerequisite(
@@ -207,21 +198,6 @@ internal data class HaPanelAreaPrerequisite(
     val authOwner: io.panelassistant.android.HaAuthOwner? = null,
 ) {
     val eligible: Boolean get() = phase == HaPanelAreaPrerequisitePhase.ASSIGNED
-}
-
-internal interface HaPresenceTransport {
-    suspend fun registry(baseUrl: String, accessToken: String): HaPresenceRegistrySnapshot
-    suspend fun panelAreaRegistry(baseUrl: String, accessToken: String): HaPanelAreaRegistrySnapshot {
-        val snapshot = registry(baseUrl, accessToken)
-        return HaPanelAreaRegistrySnapshot(snapshot.devices, snapshot.areas)
-    }
-    suspend fun history(
-        baseUrl: String,
-        accessToken: String,
-        entityIds: Set<String>,
-        startEpochMs: Long,
-        endEpochMs: Long,
-    ): JSONArray
 }
 
 internal data class HaPresenceSelectedHistory(
@@ -237,213 +213,262 @@ internal data class HaPresenceSelectedHistory(
     val sourceKeys: Map<String, String> = discoveredSourceIds.associateWith { it },
 )
 
+
+/** What the panel makes of Panel Assistant's result: a selection, a setup state, a failure or nothing yet. */
+internal sealed interface HaPresenceOutcome {
+    data class Selected(val resolution: HaPresenceResolution) : HaPresenceOutcome
+
+    data class Absent(
+        val phase: HaPresencePhase,
+        val detail: String,
+        val areaName: String = "",
+        val chosen: Boolean = false,
+        val missing: Set<String> = emptySet(),
+    ) : HaPresenceOutcome
+
+    /** Panel Assistant has not stated a result for this request yet: a transit phase the controller rides out. */
+    data object Waiting : HaPresenceOutcome
+}
+
 /**
- * Owns bounded one-shot Area/registry/history discovery. Selected-source streaming is delegated to
- * [streamOwner], the service's sole persistent HA socket/auth/reconnect/hydration authority.
- * [offerAggregate] runs in generation order under the manager lock and therefore must be a
- * constant-time, non-blocking offer (normally `Channel.trySend`). `false` means the consumer closed;
- * the manager logs and does not introduce a queue, worker or retry lifecycle of its own.
+ * The panel's own part of presence selection (protocol section 28.2), from Panel Assistant's [stated] result:
+ * the owner's exclusions, the selection, the learned lease, the opaque keys and the phases the pages show.
+ */
+internal fun resolvePresence(
+    stated: PanelAssistantPresenceStated,
+    chosen: List<String>,
+    exclusions: HaPresenceExclusions,
+    controllerEpoch: Long,
+    panelAreaName: String = "",
+): HaPresenceOutcome {
+    val result = when (stated) {
+        PanelAssistantPresenceStated.Pending -> return HaPresenceOutcome.Waiting
+        // A Panel Assistant that serves no presence result leaves the panel on the touch delay, as no Area does.
+        PanelAssistantPresenceStated.Unsupported ->
+            return HaPresenceOutcome.Absent(HaPresencePhase.UNAVAILABLE, PRESENCE_UNSUPPORTED)
+        is PanelAssistantPresenceStated.Held -> stated.result
+    }
+    val scope = exclusions.scope
+    if (result.chosen) {
+        // Owner-chosen sources replace the Area guess: any Area, any platform, no credibility gate.
+        val byId = result.sources.associateBy(PanelAssistantPresenceSource::entityId)
+        val present = chosen.filterTo(linkedSetOf()) { it in byId }
+        val missing = chosen.filterTo(linkedSetOf()) { it !in byId }
+        // A failed read sends no sources at all; it is Panel Assistant failing, not the choice.
+        result.failure?.let { return HaPresenceOutcome.Absent(HaPresencePhase.DISCOVERY_FAILED, it, panelAreaName) }
+        if (present.isEmpty()) {
+            return HaPresenceOutcome.Absent(
+                HaPresencePhase.NO_CREDIBLE_SOURCES, "chosen_sources_missing", panelAreaName, chosen = true, missing = missing,
+            )
+        }
+        return HaPresenceOutcome.Selected(HaPresenceResolution(
+            selectedEntityIds = present,
+            discoveredEntityIds = present,
+            sourceLabels = present.associateWithTo(linkedMapOf()) { byId.getValue(it).name },
+            learnedLeaseMs = learnedLease(present.map { byId.getValue(it) }),
+            areaId = "",
+            areaName = panelAreaName,
+            areaKey = presenceOpaqueKey(scope, "chosen", ""),
+            sourceKeys = present.associateWithTo(linkedMapOf()) { presenceOpaqueKey(scope, "chosen_source", "", it) },
+            scope = scope,
+            controllerEpoch = controllerEpoch,
+            chosenSources = true,
+            missingEntityIds = missing,
+        ))
+    }
+    val areaId = result.areaId ?: return HaPresenceOutcome.Absent(HaPresencePhase.NO_AREA, "no_area")
+    val areaName = result.areaName.orEmpty().ifEmpty { areaId }
+    result.failure?.let { return HaPresenceOutcome.Absent(HaPresencePhase.DISCOVERY_FAILED, it, areaName) }
+    if (result.sources.isEmpty()) return HaPresenceOutcome.Absent(HaPresencePhase.NO_CREDIBLE_SOURCES, "no_device_source", areaName)
+    val credible = result.sources.filter {
+        it.available && it.behaviour != PanelAssistantPresenceResult.BEHAVIOUR_INSUFFICIENT
+    }
+    if (credible.isEmpty()) return HaPresenceOutcome.Absent(HaPresencePhase.NO_CREDIBLE_SOURCES, "insufficient_history", areaName)
+    val excluded = exclusions.excluded(areaId)
+    val selected = credible.filter { it.entityId !in excluded }
+    return HaPresenceOutcome.Selected(HaPresenceResolution(
+        selectedEntityIds = selected.mapTo(linkedSetOf(), PanelAssistantPresenceSource::entityId),
+        discoveredEntityIds = credible.mapTo(linkedSetOf(), PanelAssistantPresenceSource::entityId),
+        sourceLabels = credible.associateTo(linkedMapOf()) { it.entityId to it.name },
+        learnedLeaseMs = learnedLease(selected),
+        areaId = areaId,
+        areaName = areaName,
+        areaKey = presenceOpaqueKey(scope, "area", areaId),
+        sourceKeys = credible.associateTo(linkedMapOf()) { it.entityId to presenceOpaqueKey(scope, "source", areaId, it.entityId) },
+        scope = scope,
+        controllerEpoch = controllerEpoch,
+    ))
+}
+
+/** The largest suggestion among [sources], within the 10 to 60 minute lease bounds. */
+private fun learnedLease(sources: List<PanelAssistantPresenceSource>): Long =
+    sources.maxOfOrNull { it.suggestedLeaseMs }?.coerceIn(MIN_AUTO_SLEEP_LEASE_MS, MAX_AUTO_SLEEP_LEASE_MS)
+        ?: MIN_AUTO_SLEEP_LEASE_MS
+
+/** The detail of a panel whose Panel Assistant serves no presence result (1.0.x). */
+internal const val PRESENCE_UNSUPPORTED = "presence_unsupported"
+
+/**
+ * The panel's Area name from the facts Panel Assistant states: the named override when such an Area exists, else
+ * the panel device's own Area. Null when the panel has none.
+ */
+internal fun panelAreaName(area: PanelAssistantHaArea, preferredAreaName: String): String? {
+    val preferred = preferredAreaName.trim()
+    if (preferred.isNotEmpty()) {
+        area.areas.firstOrNull { !isLiteralNullAreaName(it.name) && it.name.equals(preferred, ignoreCase = true) }
+            ?.let { return it.name }
+    }
+    val id = area.id?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    val name = area.name?.takeIf(String::isNotBlank)
+        ?: area.areas.firstOrNull { it.areaId.equals(id, ignoreCase = true) }?.name ?: id
+    return name.takeUnless(::isLiteralNullAreaName)
+}
+
+/**
+ * Selects the Auto sleep presence sources from what Panel Assistant states (protocol section 28) and keeps the
+ * selected-source stream on [streamOwner], the service's sole persistent HA socket/auth/reconnect/hydration
+ * authority. The panel no longer discovers: a new result reaches it through [statedChanges]. [offerAggregate]
+ * runs in generation order under the manager lock and therefore must be a constant-time, non-blocking offer
+ * (normally `Channel.trySend`). `false` means the consumer closed; the manager logs and does not queue.
  */
 internal class HaPresenceSourceManager(
-    private val scope: CoroutineScope,
-    private val auth: HaApiSessionProvider,
-    private val transport: HaPresenceTransport,
     private val streamOwner: HaExactEntityStreamOwner,
     private val offerAggregate: (HaPresenceAggregate) -> Boolean,
+    /** Panel Assistant's result for the panel's current request. */
+    private val stated: () -> PanelAssistantPresenceStated,
+    /** Registers a listener for a changed result; returns its removal. */
+    statedChanges: (() -> Unit) -> (() -> Unit) = { { } },
+    private val reads: PanelAssistantHaReads = PanelAssistantHaReads.UNAVAILABLE,
+    private val auth: HaApiSessionProvider = HaApiSessionProvider { HaApiSession("", null) },
+    /** The Area facts Panel Assistant states for this panel; null when it has stated none. */
+    private val areaFacts: () -> PanelAssistantHaArea? = { null },
+    /** The owner changed an input of the presence request; the session restates it. */
+    private val onRequestChanged: () -> Unit = {},
     private val workerDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val epochMillis: () -> Long = System::currentTimeMillis,
     private val exclusions: HaPresenceExclusions = object : HaPresenceExclusions {
         override val scope = "test"
         override fun excluded(areaId: String) = emptySet<String>()
         override fun setIncluded(expectedScope: String, areaId: String, entityId: String, included: Boolean) = false
     },
-    /** The Panel Assistant entry the last `hello` named ([HaConnectionRoutes.panelAssistantEntryId]). */
-    private val panelAssistantEntryId: () -> String? = { null },
     private val chosenSources: HaPresenceChosenSources = HaPresenceChosenSources.NONE,
 ) : AutoCloseable {
-    private class DiscoveryFailure(
-        val code: String,
-        cause: Throwable,
-        val areaName: String = "",
-    ) : Exception(code, cause)
-
-    private class NoCredibleSources(
-        val detail: String,
-        val areaName: String,
-        val chosen: Boolean = false,
-        val missing: Set<String> = emptySet(),
-    ) : Exception(detail)
-
     constructor(
-        scope: CoroutineScope,
         config: Config,
         streamOwner: HaExactEntityStreamOwner,
         offerAggregate: (HaPresenceAggregate) -> Boolean,
+        reads: PanelAssistantHaReads,
+        onRequestChanged: () -> Unit,
     ) : this(
-        scope,
-        DashboardHaApiSessionProvider(config),
-        KtorHaPresenceTransport(
-            socketFamilyPolicy = { AddressFamilyPolicy.fromConfig(config.addressFamily) },
-        ),
         streamOwner,
         offerAggregate,
+        stated = { PanelAssistantPresenceStore.stated(config) },
+        statedChanges = { listener ->
+            PanelAssistantPresenceStore.addListener(listener)
+            ({ PanelAssistantPresenceStore.removeListener(listener) })
+        },
+        reads = reads,
+        auth = DashboardHaApiSessionProvider(config),
+        areaFacts = { PanelAssistantHaFactsStore.read(config)?.area },
+        onRequestChanged = onRequestChanged,
         exclusions = ConfigHaPresenceExclusions(config),
-        panelAssistantEntryId = { HaConnectionRoutes.panelAssistantEntryId(config) },
         chosenSources = ConfigHaPresenceChosenSources(config),
     )
 
     private val generation = AtomicLong()
     private val lock = Any()
-    @Volatile private var request = disabledRequest()
+    private var request = disabledRequest()
     @Volatile private var aggregate = HaPresenceAggregate()
     @Volatile private var selection: HaPresenceResolution? = null
-    @Volatile private var discoveryJob: Job? = null
+    /** The outcome last published for [request]; an equal one publishes nothing. Guarded by [lock]. */
+    private var outcome: HaPresenceOutcome? = null
+    private var configured = false
     @Volatile private var closed = false
     private val feedObserver = HaPresenceFeedObserver(::acceptFeed)
+    private val statedListener: () -> Unit = {
+        runCatching(::refresh).onFailure { Log.w(TAG, "presence result refresh failed: ${it.javaClass.simpleName}") }
+    }
+    private val unsubscribe: () -> Unit
 
     init {
         streamOwner.bindPresence(feedObserver)
-        streamOwner.bindRegistryChanges(isRelevant = ::registryEventRelevant, next = ::registryChanged)
+        unsubscribe = statedChanges(statedListener)
     }
-
-    private var registryRefreshJob: Job? = null
 
     /**
-     * Consecutive failed discoveries, and the window after the latest one in which a registry change may
-     * not start another. Home Assistant emits registry events for the whole installation, so a panel whose
-     * discovery fails deterministically would otherwise retry on every one. The change is delayed, never
-     * dropped: it may be the one that fixes the failure, such as an Area being assigned. Explicit
-     * configuration and refresh are not gated. Both fields are guarded by [lock].
+     * Whether this panel may enable Auto sleep on Home Assistant presence: its Area, from the facts Panel
+     * Assistant states, and the signed-in account that answers for the save.
      */
-    private var discoveryFailures = 0
-    private var failureBackoff: Job? = null
-
-    private fun registryEventRelevant(event: JSONObject): Boolean {
-        val data = event.optJSONObject("data") ?: return false
-        return when (data.optString("action")) {
-            "create", "remove" -> true
-            "update" -> {
-                val changes = data.optJSONObject("changes") ?: return false
-                // Changes contain OLD values: even an entity outside our snapshot can move into the Area.
-                changes.has("area_id") || changes.has("device_id") || changes.has("disabled_by") ||
-                    (data.optString("entity_id").startsWith("binary_sensor.") &&
-                        (changes.has("device_class") || changes.has("original_device_class")))
-            }
-            else -> false
-        }
-    }
-
-    private fun registryChanged() {
-        synchronized(lock) {
-            if (closed || !request.enabled) return
-            registryRefreshJob?.cancel()
-            val backoff = failureBackoff
-            registryRefreshJob = scope.launch(workerDispatcher) {
-                backoff?.join()
-                kotlinx.coroutines.delay(REGISTRY_REFRESH_COALESCE_MS)
-                runCatching(::refresh).onFailure {
-                    Log.w(TAG, "presence registry refresh admission failed: ${it.javaClass.simpleName}")
-                }
-            }
-        }
-    }
-
-    suspend fun prerequisite(
-        preferredAreaName: String = "",
-    ): HaPanelAreaPrerequisite {
-        // The signed-in session that read the registry; a chosen-sensor admission without an Area still
-        // carries it, so the Configure save can prove the answer belongs to the current connection.
-        var readOwner: io.panelassistant.android.HaAuthOwner? = null
-        return try {
-            suspend fun resolveAndRead(force: Boolean): Pair<HaApiSession, HaPanelAreaRegistrySnapshot> {
-                val session = resolveSession(force)
-                val snapshot = withContext(workerDispatcher) {
-                    transport.panelAreaRegistry(session.baseUrl, checkNotNull(session.accessToken))
-                }
-                return session to snapshot
-            }
-            val (session, snapshot) = try {
-                resolveAndRead(force = false)
-            } catch (rejected: HaAuthenticationException) {
-                resolveAndRead(force = true)
-            }
-            readOwner = session.owner
-            val area = HaPresenceProtocol.projectPanelArea(
-                snapshot.devices,
-                snapshot.areas,
-                setOfNotNull(panelAssistantEntryId()),
-                preferredAreaName,
-            )
-            HaPanelAreaPrerequisite(
-                HaPanelAreaPrerequisitePhase.ASSIGNED,
-                areaName = area.name,
-                authOwner = session.owner,
-            )
-        } catch (rejected: HaAuthenticationException) {
-            HaPanelAreaPrerequisite(
+    suspend fun prerequisite(preferredAreaName: String = ""): HaPanelAreaPrerequisite {
+        val session = withContext(workerDispatcher) { auth.resolve(false) }
+        if (session.rejected) {
+            return HaPanelAreaPrerequisite(
                 HaPanelAreaPrerequisitePhase.AUTH_FAILED,
                 detail = "Home Assistant rejected the panel sign-in",
             )
-        } catch (error: Exception) {
-            val unassigned = error.message?.contains("has no Area", ignoreCase = true) == true
-            // Owner-chosen sensors are named directly, so they need no panel Area.
-            val owner = readOwner
-            if (unassigned && owner != null && runCatching { chosenSources.chosen() }.getOrDefault(emptyList()).isNotEmpty()) {
-                return HaPanelAreaPrerequisite(HaPanelAreaPrerequisitePhase.ASSIGNED, authOwner = owner)
-            }
-            HaPanelAreaPrerequisite(
-                if (unassigned) HaPanelAreaPrerequisitePhase.UNASSIGNED
-                else HaPanelAreaPrerequisitePhase.UNAVAILABLE,
-                detail = if (unassigned) "Assign this panel to a Home Assistant Area before enabling Auto sleep."
-                else "Home Assistant Area information is unavailable",
+        }
+        val owner = session.owner
+        val area = runCatching(areaFacts).getOrNull()
+        if (owner == null || area == null) {
+            return HaPanelAreaPrerequisite(
+                HaPanelAreaPrerequisitePhase.UNAVAILABLE,
+                detail = "Home Assistant Area information is unavailable",
             )
         }
+        val name = panelAreaName(area, preferredAreaName)
+        // Owner-chosen sensors are named directly, so they need no panel Area.
+        if (name != null || runCatching { chosenSources.chosen() }.getOrDefault(emptyList()).isNotEmpty()) {
+            return HaPanelAreaPrerequisite(HaPanelAreaPrerequisitePhase.ASSIGNED, areaName = name.orEmpty(), authOwner = owner)
+        }
+        return HaPanelAreaPrerequisite(
+            HaPanelAreaPrerequisitePhase.UNASSIGNED,
+            detail = "Assign this panel to a Home Assistant Area before enabling Auto sleep.",
+        )
     }
 
     fun latestAggregate(): HaPresenceAggregate = aggregate
 
-    /** One bounded, on-demand read of the exact Area sources currently selected by discovery. */
+    /** One bounded, on-demand read of the sources Panel Assistant named for this panel, for the activity chart. */
     suspend fun selectedHistory(startEpochMs: Long, endEpochMs: Long): HaPresenceSelectedHistory {
         require(startEpochMs >= 0L && endEpochMs > startEpochMs) { "Invalid presence history range" }
-        data class Demand(
-            val generation: Long,
-            val request: HaPresenceRequest,
-            val sourceIds: Set<String>,
-            val discoveredSourceIds: Set<String>,
-            val sourceLabels: Map<String, String>,
-            val areaName: String,
-            val areaKey: String,
-            val sourceKeys: Map<String, String>,
-        )
+        data class Demand(val generation: Long, val request: HaPresenceRequest, val selection: HaPresenceResolution)
         val demand = synchronized(lock) {
             check(!closed) { "presence source manager is closed" }
-            val currentSelection = selection
-            val ids = currentSelection?.selectedEntityIds?.toSortedSet().orEmpty()
-            val discovered = currentSelection?.discoveredEntityIds?.toSortedSet().orEmpty()
-            check(request.enabled && discovered.isNotEmpty()) { "selected Area sources are unavailable" }
-            Demand(generation.get(), request, ids, discovered, currentSelection?.sourceLabels.orEmpty(),
-                currentSelection?.areaName.orEmpty(), currentSelection?.areaKey.orEmpty(),
-                currentSelection?.sourceKeys.orEmpty())
+            val current = selection
+            check(request.enabled && current != null && current.discoveredEntityIds.isNotEmpty()) {
+                "selected Area sources are unavailable"
+            }
+            Demand(generation.get(), request, current)
         }
-        suspend fun read(force: Boolean): Map<String, List<HaPresenceTransition>> {
-            val session = resolveSession(force)
-            return loadHistory(session, demand.discoveredSourceIds, startEpochMs, endEpochMs)
-        }
-        val transitions = try {
-            read(force = false)
-        } catch (rejected: HaAuthenticationException) {
-            read(force = true)
+        val discovered = demand.selection.discoveredEntityIds.toSortedSet()
+        val transitions = linkedMapOf<String, List<HaPresenceTransition>>()
+        for (batch in discovered.chunked(MAX_HISTORY_SOURCES_PER_READ)) {
+            val answer = try {
+                reads.read(
+                    PanelAssistantHaReads.PRESENCE_HISTORY,
+                    JSONObject().put("entity_ids", JSONArray(batch)).put("start", startEpochMs).put("end", endEpochMs),
+                    HISTORY_READ_TIMEOUT_MS,
+                )
+            } catch (refused: PanelAssistantReadException) {
+                when (refused.code) {
+                    PanelAssistantHaReads.CODE_HISTORY_LIMIT ->
+                        throw HaPresenceHistoryLimitException("Home Assistant presence history exceeds its row bound")
+                    PanelAssistantHaReads.CODE_HISTORY_TRANSPORT -> throw IllegalStateException("history_transport")
+                    else -> throw IllegalStateException("history_unavailable")
+                }
+            }
+            transitions += parseTransitions(answer, batch, startEpochMs, endEpochMs)
         }
         synchronized(lock) {
             check(!closed && generation.get() == demand.generation && request == demand.request &&
-                selection?.selectedEntityIds == demand.sourceIds &&
-                selection?.discoveredEntityIds == demand.discoveredSourceIds
+                selection?.selectedEntityIds == demand.selection.selectedEntityIds &&
+                selection?.discoveredEntityIds == demand.selection.discoveredEntityIds
             ) { "selected Area sources changed during history retrieval" }
         }
+        val sourceIds = demand.selection.selectedEntityIds.toSortedSet()
         return HaPresenceSelectedHistory(
-            demand.sourceIds, startEpochMs, endEpochMs, transitions, demand.sourceLabels,
-            demand.discoveredSourceIds, demand.discoveredSourceIds - demand.sourceIds,
-            demand.areaName, demand.areaKey, demand.sourceKeys,
+            sourceIds, startEpochMs, endEpochMs, transitions, demand.selection.sourceLabels,
+            discovered, discovered - sourceIds,
+            demand.selection.areaName, demand.selection.areaKey, demand.selection.sourceKeys,
         )
     }
 
@@ -467,80 +492,114 @@ internal class HaPresenceSourceManager(
             false -> return HaPresenceSourceUpdate.COMMIT_FAILED
             true -> Unit
         }
-        val shouldRefresh = synchronized(lock) { !closed && request.enabled }
-        if (shouldRefresh) runCatching(::refresh)
+        runCatching(::refresh)
         return HaPresenceSourceUpdate.UPDATED
     }
 
-    /** Replaces the owner's chosen sources (empty restores the Area guess) and rediscovers. */
+    /** Replaces the owner's chosen sources (empty restores the Area guess); Panel Assistant is told at once. */
     fun setChosenSources(entityIds: List<String>): HaPresenceSourceUpdate {
         val committed = runCatching { chosenSources.setChosen(entityIds) }.getOrDefault(false)
         if (!committed) return HaPresenceSourceUpdate.COMMIT_FAILED
-        val shouldRefresh = synchronized(lock) { !closed && request.enabled }
-        if (shouldRefresh) runCatching(::refresh)
+        runCatching(::refresh)
+        runCatching(onRequestChanged)
         return HaPresenceSourceUpdate.UPDATED
     }
 
-    /** One bounded registry read listing every presence-class binary_sensor for the owner's picker. */
+    /** Every presence-class binary_sensor Panel Assistant lists for the owner's picker, with the active choice. */
     suspend fun sourceCatalog(): HaPresenceSourceCatalog {
-        suspend fun read(force: Boolean): HaPresenceRegistrySnapshot {
-            val session = resolveSession(force)
-            return withContext(workerDispatcher) {
-                transport.registry(session.baseUrl, checkNotNull(session.accessToken))
-            }
-        }
-        val snapshot = try {
-            read(force = false)
-        } catch (rejected: HaAuthenticationException) {
-            read(force = true)
-        }
-        val candidates = HaPresenceProtocol.projectAllCandidates(
-            snapshot.devices, snapshot.areas, snapshot.entities, snapshot.states,
-        )
+        val answer = reads.read(PanelAssistantHaReads.PRESENCE_SOURCES, JSONObject(), PICKER_READ_TIMEOUT_MS)
+        val rows = answer.optJSONArray("sources") ?: JSONArray()
+        val candidates = (0 until minOf(rows.length(), MAX_PICKER_ROWS)).mapNotNull { index ->
+            val row = rows.optJSONObject(index) ?: return@mapNotNull null
+            val entityId = (row.opt("entity_id") as? String)?.takeIf { it.startsWith("binary_sensor.") }
+                ?: return@mapNotNull null
+            HaPresencePickerRow(
+                entityId = entityId,
+                name = row.optString("name").take(MAX_NAME_CHARS).ifBlank { entityId },
+                areaName = row.optString("area_name").take(MAX_NAME_CHARS),
+                deviceClass = row.optString("device_class"),
+                platform = row.optString("platform"),
+            )
+        }.distinctBy(HaPresencePickerRow::entityId)
         val chosen = chosenSources.chosen()
         val known = candidates.mapTo(hashSetOf()) { it.entityId }
         return HaPresenceSourceCatalog(chosen, chosen.filter { it !in known }, candidates)
     }
 
-    fun configure(next: HaPresenceRequest) = configure(next, force = false)
+    fun configure(next: HaPresenceRequest) = resolve(next)
 
-    /** Re-runs bounded discovery/history without creating an autonomous retry lifecycle. */
-    fun refresh() = configure(request, force = true)
+    /** Works the selection out again from the result held now. */
+    fun refresh() = resolve()
 
-    private fun configure(next: HaPresenceRequest, force: Boolean) {
-        val normalized = next
+    /**
+     * Applies [configuration] or refreshes the current request against the result Panel Assistant states.
+     * An unchanged request whose selection, Area key and missing ids stay the same keeps its generation
+     * and live feed, replacing only the stored selection (labels, lease). Any other outcome takes a new
+     * generation and publishes.
+     */
+    private fun resolve(configuration: HaPresenceRequest? = null) {
         var run = 0L
-        var kept: HaPresenceResolution? = null
-        var pendingDiscovery: Job? = null
+        var published: HaPresenceAggregate? = null
+        val requestChanged: Boolean
         synchronized(lock) {
             check(!closed) { "presence source manager is closed" }
-            if (!force && normalized == request &&
-                (discoveryJob?.isActive == true || selection != null)
-            ) return
-            // A refresh of the unchanged request keeps the selection, generation and live feed while
-            // discovery revalidates it; [discover] publishes only an outcome that differs.
-            kept = selection?.takeIf { force && normalized == request }
-            if (!force && normalized != request) clearFailuresLocked()
-            request = normalized
-            discoveryJob?.cancel()
-            discoveryJob = null
-            if (kept == null) {
+            val next = configuration ?: request
+            requestChanged = next != request || !configured
+            if (configuration != null && !requestChanged) return
+            configured = true
+            request = next
+            if (!next.enabled) {
+                if (!requestChanged) return
                 run = generation.incrementAndGet()
                 selection = null
-            } else run = generation.get()
-            if (normalized.enabled) {
-                val revalidating = kept
-                pendingDiscovery = scope.launch(start = CoroutineStart.LAZY) { discover(run, normalized, revalidating) }
-                discoveryJob = pendingDiscovery
+                outcome = null
+                published = HaPresenceAggregate(HaPresencePhase.DISABLED)
+            } else {
+                val found = runCatching {
+                    resolvePresence(
+                        stated(), chosenSources.chosen(), exclusions, next.controllerEpoch,
+                        runCatching { areaFacts()?.let { panelAreaName(it, next.preferredAreaName) } }.getOrNull().orEmpty(),
+                    )
+                }.getOrElse { error ->
+                    Log.w(TAG, "presence selection failed: ${error.javaClass.simpleName}")
+                    HaPresenceOutcome.Absent(HaPresencePhase.DISCOVERY_FAILED, "discovery_failed")
+                }
+                val kept = selection
+                if (!requestChanged && found is HaPresenceOutcome.Selected && kept != null &&
+                    found.resolution.selectedEntityIds == kept.selectedEntityIds &&
+                    found.resolution.discoveredEntityIds == kept.discoveredEntityIds &&
+                    found.resolution.areaKey == kept.areaKey &&
+                    found.resolution.missingEntityIds == kept.missingEntityIds
+                ) {
+                    selection = found.resolution
+                    outcome = found
+                    return
+                }
+                if (!requestChanged && found !is HaPresenceOutcome.Selected && found == outcome) return
+                run = generation.incrementAndGet()
+                outcome = found
+                selection = (found as? HaPresenceOutcome.Selected)?.resolution
+                published = when (found) {
+                    is HaPresenceOutcome.Selected -> if (found.resolution.selectedEntityIds.isEmpty()) {
+                        HaPresenceAggregate(HaPresencePhase.NO_INCLUDED_SOURCES, "All credible activity sources are excluded")
+                    } else HaPresenceAggregate(HaPresencePhase.CONNECTING)
+                    is HaPresenceOutcome.Absent -> HaPresenceAggregate(
+                        found.phase, found.detail, areaName = found.areaName,
+                        chosenSources = found.chosen, missingEntityIds = found.missing,
+                    )
+                    HaPresenceOutcome.Waiting -> HaPresenceAggregate(HaPresencePhase.DISCOVERING)
+                }
             }
         }
-        if (!normalized.enabled) {
+        // A new selection is announced before its stream starts; anything else first stops the old stream.
+        if (published?.phase == HaPresencePhase.CONNECTING) {
+            publish(run, published!!)
             reconcileStreamSources()
-            publish(run, HaPresenceAggregate(HaPresencePhase.DISABLED))
         } else {
-            if (kept == null) publish(run, HaPresenceAggregate(HaPresencePhase.AUTHENTICATING))
-            pendingDiscovery?.start()
+            reconcileStreamSources()
+            published?.let { publish(run, it) }
         }
+        if (requestChanged) runCatching(onRequestChanged)
     }
 
     override fun close() {
@@ -548,259 +607,17 @@ internal class HaPresenceSourceManager(
             if (closed) return
             closed = true
             val run = generation.incrementAndGet()
-            discoveryJob?.cancel()
-            registryRefreshJob?.cancel()
-            registryRefreshJob = null
-            clearFailuresLocked()
-            discoveryJob = null
             selection = null
+            outcome = null
             emitLocked(HaPresenceAggregate(
                 controllerEpoch = request.controllerEpoch,
                 managerGeneration = run,
                 phase = HaPresencePhase.STOPPED,
             ))
         }
-        streamOwner.replacePresenceDemand(emptySet(), watchRegistry = false)
-        streamOwner.unbindRegistryChanges()
+        runCatching(unsubscribe)
+        streamOwner.replacePresenceDemand(emptySet())
         streamOwner.unbindPresence(feedObserver)
-    }
-
-    /**
-     * With [kept], this revalidates a live selection silently: an unchanged result only replaces the
-     * stored selection (labels, lease), while a changed selection or any failure first takes a new
-     * generation and then publishes exactly as a fresh discovery would.
-     */
-    private suspend fun discover(initialRun: Long, requested: HaPresenceRequest, kept: HaPresenceResolution?) {
-        var run = initialRun
-        val job = currentCoroutineContext()[Job]
-        fun diverged(): Boolean = kept == null || synchronized(lock) {
-            if (!current(run, requested) || discoveryJob !== job) return@synchronized false
-            selection = null
-            run = generation.incrementAndGet()
-            true
-        }
-        try {
-            var session: HaApiSession
-            val found = try {
-                session = resolveSession(force = false)
-                bootstrap(run, requested, session, quiet = kept != null)
-            } catch (rejected: HaAuthenticationException) {
-                session = resolveSession(force = true)
-                bootstrap(run, requested, session, quiet = kept != null)
-            }
-            synchronized(lock) { if (current(run, requested)) clearFailuresLocked() }
-            if (kept != null && found.selectedEntityIds == kept.selectedEntityIds &&
-                found.discoveredEntityIds == kept.discoveredEntityIds && found.areaKey == kept.areaKey &&
-                found.missingEntityIds == kept.missingEntityIds
-            ) {
-                synchronized(lock) { if (current(run, requested) && discoveryJob === job) selection = found }
-                return
-            }
-            if (!diverged()) return
-            synchronized(lock) {
-                if (!current(run, requested)) return
-                selection = found
-            }
-            if (found.selectedEntityIds.isEmpty()) {
-                reconcileStreamSources()
-                publish(run, HaPresenceAggregate(
-                    HaPresencePhase.NO_INCLUDED_SOURCES,
-                    "All credible activity sources are excluded",
-                ))
-                return
-            }
-            publish(run, HaPresenceAggregate(HaPresencePhase.CONNECTING))
-            reconcileStreamSources()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (none: NoCredibleSources) {
-            synchronized(lock) { if (current(run, requested)) clearFailuresLocked() }
-            if (!diverged()) return
-            reconcileStreamSources()
-            publish(run, HaPresenceAggregate(
-                HaPresencePhase.NO_CREDIBLE_SOURCES, none.detail, areaName = none.areaName,
-                chosenSources = none.chosen, missingEntityIds = none.missing,
-            ))
-        } catch (rejected: HaAuthenticationException) {
-            if (!diverged()) return
-            noteFailure(run, requested)
-            reconcileStreamSources()
-            publish(run, HaPresenceAggregate(
-                HaPresencePhase.AUTH_FAILED,
-                "Home Assistant rejected the panel sign-in",
-            ))
-        } catch (error: Exception) {
-            if (!diverged()) return
-            val backoffMs = noteFailure(run, requested)
-            reconcileStreamSources()
-            val failure = error as? DiscoveryFailure
-            val code = failure?.code ?: "discovery_failed"
-            val cause = failure?.cause ?: error
-            val detail = cause.message.orEmpty().filterNot(Char::isISOControl).take(MAX_DETAIL_CHARS)
-            Log.w(TAG, "presence discovery failed code=$code cause=${cause.javaClass.simpleName} " +
-                "detail=\"$detail\" registry_backoff_s=${backoffMs / 1_000L}")
-            val phase = if (code == "no_area") HaPresencePhase.NO_AREA
-                else HaPresencePhase.DISCOVERY_FAILED
-            publish(run, HaPresenceAggregate(phase, code, areaName = failure?.areaName.orEmpty()))
-        }
-    }
-
-    private suspend fun bootstrap(
-        run: Long,
-        requested: HaPresenceRequest,
-        session: HaApiSession,
-        quiet: Boolean,
-    ): HaPresenceResolution {
-        if (!quiet) publish(run, HaPresenceAggregate(HaPresencePhase.DISCOVERING))
-        val snapshot = try {
-            withContext(workerDispatcher) {
-                transport.registry(session.baseUrl, checkNotNull(session.accessToken))
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            if (error is HaAuthenticationException) throw error
-            throw DiscoveryFailure("registry_transport", error)
-        }
-        val panelAssistantEntryIds = setOfNotNull(panelAssistantEntryId())
-        val chosen = chosenSources.chosen()
-        if (chosen.isNotEmpty()) return bootstrapChosen(run, requested, session, quiet, snapshot, chosen, panelAssistantEntryIds)
-        // Preserve the independently resolvable panel Area in a projection failure. This keeps the
-        // status coherent with the prerequisite endpoint and lets clients distinguish a terminal
-        // failure from a stale result for a previously selected Area.
-        val projectedAreaName = runCatching {
-            HaPresenceProtocol.projectPanelArea(
-                snapshot.devices,
-                snapshot.areas,
-                panelAssistantEntryIds,
-                requested.preferredAreaName,
-            ).name
-        }.getOrDefault("")
-        val area = try {
-            HaPresenceProtocol.projectArea(
-                snapshot.devices,
-                snapshot.areas,
-                snapshot.entities,
-                snapshot.states,
-                panelAssistantEntryIds,
-                requested.preferredAreaName,
-            )
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            val code = if (error.message?.contains("no Area", ignoreCase = true) == true) {
-                "no_area"
-            } else "registry_projection"
-            throw DiscoveryFailure(code, error, projectedAreaName)
-        }
-        val assertingCandidates = area.candidates.filter {
-            it.authority == HaPresenceAuthority.ASSERT_PRESENCE
-        }
-        Log.i(TAG, "presence authority candidates=${area.candidates.size} " +
-            "asserting=${assertingCandidates.size} supporting=${area.candidates.size - assertingCandidates.size}")
-        if (assertingCandidates.isEmpty()) {
-            throw NoCredibleSources("no_device_source", area.panelAreaName)
-        }
-        val historyIds = assertingCandidates.mapTo(linkedSetOf()) { it.entityId }
-        if (!quiet) publish(run, HaPresenceAggregate(HaPresencePhase.LEARNING))
-        val transitions = try {
-            val end = epochMillis() / MINUTE_MS * MINUTE_MS
-            loadHistory(session, historyIds, end - HISTORY_WINDOW_MS, end)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: DiscoveryFailure) {
-            throw DiscoveryFailure(error.code, error.cause ?: error, area.panelAreaName)
-        } catch (rejected: HaAuthenticationException) {
-            throw rejected
-        } catch (error: Exception) {
-            throw DiscoveryFailure(historyFailureCode(error), error, area.panelAreaName)
-        }
-        val candidates = assertingCandidates.map { candidate ->
-            candidate.copy(evidence = HaPresenceProtocol.evidence(transitions[candidate.entityId].orEmpty()))
-        }
-        val credible = candidates.asSequence()
-            .filter { it.value != HaPresenceValue.UNAVAILABLE && it.evidence.autoEligible }
-            .map(HaPresenceCandidate::entityId)
-            .toCollection(linkedSetOf())
-        if (credible.isEmpty()) {
-            throw NoCredibleSources("insufficient_history", area.panelAreaName)
-        }
-        val excluded = exclusions.excluded(area.panelAreaId)
-        val selected = credible.filterTo(linkedSetOf()) { it !in excluded }
-        val learnedLease = selected.maxOfOrNull { id ->
-            candidates.firstOrNull { it.entityId == id }?.evidence?.suggestedLeaseMs
-                ?: HaPresenceProtocol.evidence(transitions[id].orEmpty()).suggestedLeaseMs
-        }?.coerceIn(MIN_AUTO_SLEEP_LEASE_MS, MAX_AUTO_SLEEP_LEASE_MS) ?: MIN_AUTO_SLEEP_LEASE_MS
-        val labels = candidates.asSequence()
-            .filter { it.entityId in credible }
-            .associateTo(linkedMapOf()) { it.entityId to it.friendlyName }
-        val scope = exclusions.scope
-        val areaKey = presenceOpaqueKey(scope, "area", area.panelAreaId)
-        val keys = credible.associateWithTo(linkedMapOf()) {
-            presenceOpaqueKey(scope, "source", area.panelAreaId, it)
-        }
-        return HaPresenceResolution(
-            selected, credible, labels, learnedLease, area.panelAreaId, area.panelAreaName,
-            areaKey, keys, scope, requested.controllerEpoch,
-        )
-    }
-
-    /**
-     * Owner-chosen sources replace the Area guess entirely: any Area, any platform (helpers included),
-     * no panel Area needed, and no history credibility gate. History only informs the lease.
-     */
-    private suspend fun bootstrapChosen(
-        run: Long,
-        requested: HaPresenceRequest,
-        session: HaApiSession,
-        quiet: Boolean,
-        snapshot: HaPresenceRegistrySnapshot,
-        chosen: List<String>,
-        panelAssistantEntryIds: Set<String>,
-    ): HaPresenceResolution {
-        // The panel Area is informational here; an unassigned panel still works with a choice.
-        val panelArea = runCatching {
-            HaPresenceProtocol.projectPanelArea(
-                snapshot.devices, snapshot.areas, panelAssistantEntryIds, requested.preferredAreaName,
-            )
-        }.getOrNull()
-        val areaName = panelArea?.name.orEmpty()
-        val projected = try {
-            HaPresenceProtocol.projectAllCandidates(snapshot.devices, snapshot.areas, snapshot.entities, snapshot.states)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            throw DiscoveryFailure("registry_projection", error, areaName)
-        }.associateBy(HaPresenceCandidate::entityId)
-        val present = chosen.filterTo(linkedSetOf()) { it in projected }
-        val missing = chosen.filterTo(linkedSetOf()) { it !in projected }
-        if (missing.isNotEmpty()) Log.w(TAG, "presence chosen sources missing from Home Assistant count=${missing.size}")
-        if (present.isEmpty()) throw NoCredibleSources("chosen_sources_missing", areaName, chosen = true, missing = missing)
-        if (!quiet) publish(run, HaPresenceAggregate(HaPresencePhase.LEARNING))
-        val transitions = try {
-            val end = epochMillis() / MINUTE_MS * MINUTE_MS
-            loadHistory(session, present, end - HISTORY_WINDOW_MS, end)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: DiscoveryFailure) {
-            throw DiscoveryFailure(error.code, error.cause ?: error, areaName)
-        } catch (rejected: HaAuthenticationException) {
-            throw rejected
-        } catch (error: Exception) {
-            throw DiscoveryFailure(historyFailureCode(error), error, areaName)
-        }
-        val learnedLease = present.maxOf { id ->
-            HaPresenceProtocol.evidence(transitions[id].orEmpty()).suggestedLeaseMs
-        }.coerceIn(MIN_AUTO_SLEEP_LEASE_MS, MAX_AUTO_SLEEP_LEASE_MS)
-        val labels = present.associateWithTo(linkedMapOf()) { projected.getValue(it).friendlyName }
-        val scope = exclusions.scope
-        val areaKey = presenceOpaqueKey(scope, "chosen", "")
-        val keys = present.associateWithTo(linkedMapOf()) { presenceOpaqueKey(scope, "chosen_source", "", it) }
-        return HaPresenceResolution(
-            present, present, labels, learnedLease, panelArea?.id.orEmpty(), areaName,
-            areaKey, keys, scope, requested.controllerEpoch,
-            chosenSources = true, missingEntityIds = missing,
-        )
     }
 
     /** Single synchronous ingress used by the bound shared-owner observer and deterministic races. */
@@ -844,76 +661,6 @@ internal class HaPresenceSourceManager(
         HaExactEntityStreamPhase.AUTH_FAILED -> HaPresencePhase.AUTH_FAILED
         HaExactEntityStreamPhase.RECONNECTING -> HaPresencePhase.RECONNECTING
         HaExactEntityStreamPhase.STOPPED -> HaPresencePhase.STOPPED
-    }
-
-    private suspend fun loadHistory(
-        session: HaApiSession,
-        entityIds: Set<String>,
-        startEpochMs: Long,
-        endEpochMs: Long,
-    ): Map<String, List<HaPresenceTransition>> {
-        if (entityIds.isEmpty()) return emptyMap()
-        val combined = entityIds.associateWithTo(linkedMapOf()) { mutableListOf<HaPresenceTransition>() }
-        val batches = presenceHistoryBatches(entityIds)
-        var retainedRows = 0
-        var cursor = startEpochMs
-        while (cursor < endEpochMs) {
-            val chunkEnd = minOf(endEpochMs, cursor + HISTORY_CHUNK_MS)
-            var chunkRows = 0
-            batches.forEach { batch ->
-                val response = try {
-                    withContext(workerDispatcher) {
-                        transport.history(session.baseUrl, checkNotNull(session.accessToken), batch, cursor, chunkEnd)
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    if (error is HaAuthenticationException) throw error
-                    throw DiscoveryFailure("history_transport", error)
-                }
-                for (index in 0 until response.length()) {
-                    chunkRows += response.optJSONArray(index)?.length() ?: 0
-                    if (chunkRows > MAX_HISTORY_ROWS_PER_CHUNK) {
-                        throw HaPresenceHistoryLimitException("Home Assistant presence history exceeds its chunk row bound")
-                    }
-                }
-                val parsed = try {
-                    HaPresenceProtocol.parseHistory(response, batch, cursor, chunkEnd)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    throw DiscoveryFailure(historyFailureCode(error), error)
-                }
-                parsed.forEach { (id, rows) ->
-                    retainedRows += rows.size
-                    if (retainedRows > MAX_HISTORY_ROWS) {
-                        throw HaPresenceHistoryLimitException("Home Assistant presence history exceeds its row bound")
-                    }
-                    combined.getValue(id).addAll(rows)
-                }
-            }
-            cursor = chunkEnd
-        }
-        return combined.mapValues { (_, rows) ->
-            rows.sortedBy(HaPresenceTransition::atEpochMs).fold(mutableListOf()) { out, row ->
-                if (out.lastOrNull()?.atEpochMs == row.atEpochMs) out[out.lastIndex] = row
-                else if (out.lastOrNull()?.value != row.value) out += row
-                out
-            }
-        }
-    }
-
-    private suspend fun resolveSession(force: Boolean): HaApiSession = withContext(workerDispatcher) {
-        val session = auth.resolve(force)
-        when {
-            session.rejected -> throw HaAuthenticationException("Home Assistant rejected the configured refresh credentials")
-            session.baseUrl.isBlank() -> throw HaProtocolException("Home Assistant URL is not configured")
-            session.accessToken.isNullOrBlank() -> throw DiscoveryFailure(
-                "registry_transport", HaProtocolException("Home Assistant access token is unavailable"),
-            )
-            session.owner == null -> throw HaProtocolException("Home Assistant credentials changed during presence setup")
-            else -> session
-        }
     }
 
     private fun publish(run: Long, next: HaPresenceAggregate) {
@@ -961,22 +708,6 @@ internal class HaPresenceSourceManager(
     private fun current(run: Long, expected: HaPresenceRequest): Boolean =
         !closed && generation.get() == run && request == expected
 
-    /** Counts a failed discovery and opens its registry-change backoff window; returns the window. */
-    private fun noteFailure(run: Long, expected: HaPresenceRequest): Long = synchronized(lock) {
-        if (!current(run, expected)) return 0L
-        discoveryFailures++
-        val backoffMs = registryBackoffMs(discoveryFailures)
-        failureBackoff?.cancel()
-        failureBackoff = scope.launch(workerDispatcher) { kotlinx.coroutines.delay(backoffMs) }
-        backoffMs
-    }
-
-    private fun clearFailuresLocked() {
-        discoveryFailures = 0
-        failureBackoff?.cancel()
-        failureBackoff = null
-    }
-
     /** Applies only the latest admitted demand without holding the manager lock across owner calls. */
     private fun reconcileStreamSources() {
         while (true) {
@@ -985,7 +716,7 @@ internal class HaPresenceSourceManager(
                     selection?.selectedEntityIds.orEmpty()
                 } else emptySet()
             }
-            streamOwner.replacePresenceDemand(desired, watchRegistry = !closed && request.enabled)
+            streamOwner.replacePresenceDemand(desired)
             if (generation.get() == stamp) return
         }
     }
@@ -994,128 +725,43 @@ internal class HaPresenceSourceManager(
         runCatching(block).onFailure { Log.w(TAG, "HA presence callback failed: ${it.javaClass.simpleName}") }
     }
 
-    private fun historyFailureCode(error: Exception): String =
-        if (error is HaPresenceHistoryLimitException) "history_limit" else "history_parse"
+    /** `presence_history` transitions (protocol section 28.5) for [requested]; an id Panel Assistant left out has none. */
+    private fun parseTransitions(
+        answer: JSONObject,
+        requested: List<String>,
+        startEpochMs: Long,
+        endEpochMs: Long,
+    ): Map<String, List<HaPresenceTransition>> {
+        val all = answer.optJSONObject("transitions") ?: JSONObject()
+        var rows = 0
+        return requested.associateWith { id ->
+            val list = all.optJSONArray(id) ?: return@associateWith emptyList()
+            rows += list.length()
+            if (rows > MAX_HISTORY_ROWS) throw HaPresenceHistoryLimitException("Home Assistant presence history exceeds its row bound")
+            val out = ArrayList<HaPresenceTransition>(list.length())
+            for (index in 0 until list.length()) {
+                val row = list.optJSONArray(index) ?: continue
+                val at = (row.opt(0) as? Number)?.toLong() ?: continue
+                if (at > endEpochMs) continue
+                val next = HaPresenceTransition(id, maxOf(startEpochMs, at), HaPresenceProtocol.value(row.optString(1)))
+                if (out.lastOrNull()?.atEpochMs == next.atEpochMs) out[out.lastIndex] = next
+                else if (out.lastOrNull()?.value != next.value) out += next
+            }
+            out
+        }
+    }
 
     private companion object {
         const val TAG = "HaPresence"
         const val MAX_HISTORY_ROWS = 100_000
-        const val MAX_HISTORY_ROWS_PER_CHUNK = 20_000
         const val MAX_DETAIL_CHARS = 240
-        const val MINUTE_MS = 60_000L
-        const val HISTORY_WINDOW_MS = 7L * 24L * 60L * MINUTE_MS
-        const val HISTORY_CHUNK_MS = 12L * 60L * MINUTE_MS
-        const val REGISTRY_REFRESH_COALESCE_MS = 2_000L
-        const val REGISTRY_BACKOFF_BASE_MS = 60_000L
-        const val REGISTRY_BACKOFF_MAX_MS = 30L * MINUTE_MS
-
-        /** One minute after the first failure, doubling to a 30-minute ceiling. */
-        fun registryBackoffMs(failures: Int): Long =
-            (REGISTRY_BACKOFF_BASE_MS shl (failures - 1).coerceIn(0, 5)).coerceAtMost(REGISTRY_BACKOFF_MAX_MS)
+        const val MAX_NAME_CHARS = 256
+        const val MAX_PICKER_ROWS = 100_000
+        /** Panel Assistant reads at most 64 sources per `presence_history` request. */
+        const val MAX_HISTORY_SOURCES_PER_READ = 64
+        const val HISTORY_READ_TIMEOUT_MS = 30_000L
+        const val PICKER_READ_TIMEOUT_MS = 20_000L
 
         fun disabledRequest() = HaPresenceRequest(false)
-    }
-}
-
-/** Bounded one-shot registry/history transport; it has no retry, subscription or liveness loop. */
-internal class KtorHaPresenceTransport(
-    private val socketFamilyPolicy: () -> AddressFamilyPolicy = { AddressFamilyPolicy.AUTOMATIC },
-) : HaPresenceTransport {
-    override suspend fun registry(baseUrl: String, accessToken: String): HaPresenceRegistrySnapshot {
-        var devices: JSONObject? = null
-        var areas: JSONObject? = null
-        var entities: JSONObject? = null
-        withCommandSocket(baseUrl, accessToken) { request ->
-            devices = request(JSONObject().put("type", "config/device_registry/list"))
-            areas = request(JSONObject().put("type", "config/area_registry/list"))
-            entities = request(JSONObject().put("type", "config/entity_registry/list_for_display"))
-        }
-        return HaPresenceRegistrySnapshot(
-            checkNotNull(devices),
-            checkNotNull(areas),
-            checkNotNull(entities),
-            states(baseUrl, accessToken),
-        )
-    }
-
-    override suspend fun panelAreaRegistry(baseUrl: String, accessToken: String): HaPanelAreaRegistrySnapshot {
-        var devices: JSONObject? = null
-        var areas: JSONObject? = null
-        withCommandSocket(baseUrl, accessToken) { request ->
-            devices = request(JSONObject().put("type", "config/device_registry/list"))
-            areas = request(JSONObject().put("type", "config/area_registry/list"))
-        }
-        return HaPanelAreaRegistrySnapshot(checkNotNull(devices), checkNotNull(areas))
-    }
-
-    override suspend fun history(
-        baseUrl: String,
-        accessToken: String,
-        entityIds: Set<String>,
-        startEpochMs: Long,
-        endEpochMs: Long,
-    ): JSONArray {
-        val path = haHistoryPath(entityIds, startEpochMs, endEpochMs)
-        return JSONArray(checkNotNull(haRestGet(baseUrl, accessToken, path, MAX_HISTORY_BYTES, HTTP_TIMEOUT_MS, HISTORY_TIMEOUT_MS)))
-    }
-
-    private suspend fun states(baseUrl: String, accessToken: String): JSONArray =
-        JSONArray(checkNotNull(haRestGet(baseUrl, accessToken, "/api/states", MAX_STATES_BYTES, HTTP_TIMEOUT_MS, HTTP_TIMEOUT_MS)))
-
-    private suspend fun withCommandSocket(
-        baseUrl: String,
-        accessToken: String,
-        block: suspend (suspend (JSONObject) -> JSONObject) -> Unit,
-    ) {
-        val policy = socketFamilyPolicy()
-        val client = HaWebSocketClients.client(preferIpv4 = policy.initialPreferIpv4, ipv4Only = policy.ipv4Only)
-        var socket: DefaultClientWebSocketSession? = null
-        try {
-            val active = withTimeout(CONNECT_TIMEOUT_MS) {
-                HaWebSocketClients.open(client, EntityFilterProtocol.upstreamWebSocketUrl(baseUrl), MAX_WS_FRAME_BYTES)
-            }
-            socket = active
-            authenticate(active, accessToken)
-            var id = 0
-            suspend fun request(command: JSONObject): JSONObject = withTimeout(REQUEST_TIMEOUT_MS) {
-                val current = ++id
-                active.send(Frame.Text(command.put("id", current).toString()))
-                repeat(MAX_RESPONSE_FRAMES) {
-                    val frame = active.incoming.receive() as? Frame.Text ?: return@repeat
-                    val response = JSONObject(frame.readText())
-                    if (response.optInt("id") == current && response.optString("type") == "result") {
-                        if (!response.optBoolean("success")) {
-                            throw HaProtocolException(response.optJSONObject("error")?.optString("message")
-                                ?.take(MAX_ERROR_CHARS).orEmpty().ifBlank {
-                                    "Home Assistant rejected a registry command"
-                                })
-                        }
-                        return@withTimeout response
-                    }
-                }
-                throw HaProtocolException("Home Assistant registry response exceeded its frame bound")
-            }
-            block(::request)
-        } finally {
-            runCatching { socket?.close() }
-            client.close()
-        }
-    }
-
-    private suspend fun authenticate(socket: DefaultClientWebSocketSession, accessToken: String) {
-        withTimeout(AUTH_TIMEOUT_MS) { HaWebSocketClients.authenticate(socket, accessToken) }
-    }
-
-    private companion object {
-        const val MAX_RESPONSE_FRAMES = 32
-        const val MAX_ERROR_CHARS = 240
-        const val CONNECT_TIMEOUT_MS = 15_000L
-        const val MAX_WS_FRAME_BYTES = 4L * 1024L * 1024L
-        const val AUTH_TIMEOUT_MS = 15_000L
-        const val REQUEST_TIMEOUT_MS = 20_000L
-        const val HTTP_TIMEOUT_MS = 15_000
-        const val HISTORY_TIMEOUT_MS = 20_000
-        const val MAX_STATES_BYTES = 64L * 1024L * 1024L
-        const val MAX_HISTORY_BYTES = 4L * 1024L * 1024L
     }
 }

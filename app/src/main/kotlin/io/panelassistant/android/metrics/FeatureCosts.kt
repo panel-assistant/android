@@ -46,6 +46,8 @@ enum class FeatureCostOperation(
     SHIZUKU_INSTALL("shizuku.install"),
     KIOSK_STATE_POLL("kiosk.state_poll"),
     CAPABILITY_SNAPSHOT("capabilities.snapshot"),
+    // Retired with the mDNS peer browse: the switcher's roster comes from Panel Assistant. Kept in the
+    // fixed vocabulary so projections remain comparable; nothing records it any more.
     MDNS_PEER_REFRESH("mdns.peer_refresh"),
     RELAY_TOPOLOGY_DISCOVERY("hardware.relay_topology_discovery"),
     RELAY_STATE_READ("hardware.relay_state_read"),

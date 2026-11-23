@@ -1288,21 +1288,6 @@
       "state": "machine-cross-checked",
       "text": "Caricamento…"
     },
-    "configure.network_adb.managed": {
-      "text": "Panel Assistant gestisce ADB su questo pannello e lo mantiene disattivato. Rimuovendo il pannello da Panel Assistant, ADB viene riattivato.",
-      "sourceHash": "1a7a2f8db70c54fc9bacab8eae1395b666d9ceb583101692b453e1d55e40ed55",
-      "state": "machine-cross-checked"
-    },
-    "configure.network_adb.managed_available": {
-      "text": "Questo pannello ha perso la connessione a Home Assistant. Attivando questa opzione riprendi il controllo di ADB da Panel Assistant finché il pannello non si riconnette.",
-      "sourceHash": "02aa42624aabbe764eabac336e498e416d11ac459c0a901f3df357ac6c6513ab",
-      "state": "machine-cross-checked"
-    },
-    "configure.network_adb.managed_waiting": {
-      "text": "Panel Assistant gestisce ADB su questo pannello e lo mantiene disattivato. Il pannello ha perso la connessione a Home Assistant; questo interruttore funziona dopo {minutes} minuti senza connessione.",
-      "sourceHash": "3629d98dc5c57aadc5d95eff248532aab6eed586ffbc512d4264538ec84f3ae9",
-      "state": "machine-cross-checked"
-    },
     "configure.oauth.browser_recommended": {
       "sourceHash": "cf970982eab16b244e4b741429787443be4627c11c694862e71bd2b3981661b5",
       "state": "machine-cross-checked",
@@ -1442,6 +1427,16 @@
       "sourceHash": "7d6b4370772768097a87613b0af4c0681f124f9c02dbbd5a55b7ce8e982aa34b",
       "state": "machine-cross-checked",
       "text": "{package} · (non installato)"
+    },
+    "configure.panel_assistant_update.body": {
+      "text": "Aggiorna l’integrazione alla versione 1.1 o successiva per usare gli annunci vocali, l’area del pannello, la sospensione automatica in base alla presenza e la cronologia del sensore di luce.",
+      "sourceHash": "3b6ef8245ec49833a76d910240a4995751c62ab3079dc543d8d0eff1fcbe7b75",
+      "state": "machine-cross-checked"
+    },
+    "configure.panel_assistant_update.title": {
+      "text": "Aggiorna Panel Assistant in Home Assistant",
+      "sourceHash": "9e5baf25006cbe9202151128c4fd93615a382223e4cf5bcecc5f235dac5e6f15",
+      "state": "machine-cross-checked"
     },
     "configure.proximity.action.cancel_teaching": {
       "text": "Annulla apprendimento",
@@ -9328,6 +9323,11 @@
       "sourceHash": "d287baa4b7dbf6a9cb3c516d5439f34354bf64a19a48151cf6f4b3c81a708dab",
       "state": "machine-cross-checked"
     },
+    "profiles.management.update_integration": {
+      "text": "Aggiorna l’integrazione Panel Assistant in Home Assistant per gestire i profili.",
+      "sourceHash": "7a780b773b67845e9816ed50ca7cbc04c498613cba6fa67480f2a3ba85b005e2",
+      "state": "machine-cross-checked"
+    },
     "profiles.maturity.draft": {
       "sourceHash": "7743ce348d9284d677a185f33295b92266cc435a5b5f775029b300066d26693a",
       "state": "machine-cross-checked",
@@ -10428,6 +10428,21 @@
       "sourceHash": "505de923eb7e143bb6607cc1871c1616f853d12d28fc40a81d3198e0c6477af3",
       "state": "machine-cross-checked"
     },
+    "settings.dashboard_microphone.help": {
+      "text": "Lets the Home Assistant dashboard on this panel record from the microphone, so cards that listen, such as intercoms, work as they do in a browser. Only Home Assistant's own pages are allowed, never another site a dashboard links to or embeds. The wake word pauses while a page records and resumes when it stops.\n\nWhile the panel's voice assistant is on, the dashboard's Assist button uses it instead, on any address. Dashboard pages can record only on a secure address (HTTPS). Turn this off to keep dashboard pages from recording.",
+      "sourceHash": "9c2ce4c1e3fb7bcd602bb48d8b17a1f0ad0ddd033a37b8d1f9fe6d75e61b7708",
+      "state": "english-fallback"
+    },
+    "settings.dashboard_microphone.label": {
+      "text": "Dashboard microphone",
+      "sourceHash": "fc2c38002c555280d5dd9ffba1f1b4d3eeda568c9cb7911a1991d8b809b79cb9",
+      "state": "english-fallback"
+    },
+    "settings.dashboard_microphone.summary": {
+      "text": "Let dashboard cards that listen, like intercoms, use the microphone.",
+      "sourceHash": "f000821fac9d004fc313edd5f41738ab7b0da74ad32a107b0abfeb3b0ac7fea5",
+      "state": "english-fallback"
+    },
     "settings.presence_mode.help": {
       "text": "Come il pannello rileva qualcuno nelle vicinanze. Toccare lo schermo conta sempre come presenza.\n\n- **Automatico** calibra il sensore di prossimità in base ai tuoi tocchi.\n- **Dispositivo Home Assistant** usa i dispositivi di presenza nell’area Home Assistant del pannello. Senza dispositivi utilizzabili, applica il ritardo dall’ultimo tocco.\n- **Manuale** usa le letture registrate con la procedura di calibrazione guidata.\n- **Ibrido** parte dalle letture della procedura guidata e continua a imparare dai tocchi.\n- **Disattivato** non usa la presenza; la sospensione automatica spegne lo schermo dopo il ritardo dall’ultimo tocco.",
       "sourceHash": "29f58d54686b32bedf4ae556bb9c514cce2051c80216e2d801ee321db3bf8741",
@@ -11049,9 +11064,9 @@
       "state": "machine-cross-checked"
     },
     "settings.notifications_enabled.help": {
-      "text": "Mostra brevemente le notifiche importanti. Le altre restano nell’elenco notifiche di Home Assistant. Nessuna riattivazione dello schermo, suono o LED. La modifica ricarica la dashboard.",
-      "sourceHash": "5e05b7b3dd431070c4b188f64932eef33367829b73f020966b7f32fa50bacd63",
-      "state": "machine-cross-checked"
+      "text": "Show notifications over the dashboard and allow alert sounds. Dismiss messages from Home Assistant's Notifications list. Changing this reloads the dashboard.",
+      "sourceHash": "9adf030aba6f99080f92d1572c1936d85a2d2e5e1ad9c686db203a360c43ed7f",
+      "state": "english-fallback"
     },
     "settings.notifications_enabled.label": {
       "text": "Notifiche del pannello",
@@ -11059,9 +11074,9 @@
       "state": "machine-cross-checked"
     },
     "settings.notifications_enabled.summary": {
-      "text": "Mostra le notifiche importanti sopra la dashboard.",
-      "sourceHash": "f1e4e595581ea0eaad9f3f1c7c46781f590b2da5f9a6c3e00cc8d04e152a95af",
-      "state": "machine-cross-checked"
+      "text": "Show and play panel notification alerts.",
+      "sourceHash": "8d33e21c75455c9332dc3988b978674d739991b0f1f805be06cdcf87356d156b",
+      "state": "english-fallback"
     },
     "settings.panel_id.help": {
       "sourceHash": "f6f3b34b5d382474a82ac87481b3a630471efddad5ca8ed1b5cccdf94edae85e",
@@ -12682,6 +12697,71 @@
       "text": "Frequenza di campionamento all’apertura del microfono.",
       "sourceHash": "ddeaab442a03d6c16a7808ed57f5f1fdf5490efc0fec43acaa57fcdf2271c369",
       "state": "machine-cross-checked"
+    },
+    "settings.bluetooth_proxy.label": {
+      "sourceHash": "240d6a778dd30be63df0dd27f0cf4e6a796d3789fa9d4e1bfb2d0f4ae6145a54",
+      "state": "machine-draft",
+      "text": "Proxy Bluetooth"
+    },
+    "settings.bluetooth_proxy.summary": {
+      "sourceHash": "c4b61d39684323920aaa2696c582c651797e96ceb7d666548cefba0bf8be1517",
+      "state": "machine-draft",
+      "text": "Inoltra a Home Assistant gli annunci Bluetooth vicini."
+    },
+    "configure.adb_keep_off.hardened": {
+      "text": "Hardened mode keeps ADB off. Switch to Relaxed mode at the panel to change this.",
+      "sourceHash": "f704d983d727c746f0c4b8ac8c894eadfca06968c6ea6e48c63640b09d9d7389",
+      "state": "english-fallback"
+    },
+    "configure.network_adb.external": {
+      "text": "ADB is open on this panel: its own system opened it. Anyone on your network can use it without a password. Keep ADB off below closes it.",
+      "sourceHash": "3669c6c188b598c1cb00dd5c27c7061ba1dbf393555e1b6f507a49e579e0e7bf",
+      "state": "english-fallback"
+    },
+    "configure.network_adb.hardened": {
+      "text": "Hardened mode keeps ADB off. Switch to Relaxed mode at the panel to turn on Network ADB.",
+      "sourceHash": "d7f1c233561f6c39879253427c1d0830b804c38bba2f48d5e92a9d348d89c605",
+      "state": "english-fallback"
+    },
+    "configure.network_adb.kept_off": {
+      "text": "ADB is off because Keep ADB off is on. Turning this on switches that option off and opens ADB.",
+      "sourceHash": "0ff229384af39de9c65c39bbfa15d4c251b392c7aed96b9aee054277f1a75083",
+      "state": "english-fallback"
+    },
+    "settings.adb_keep_off.help": {
+      "text": "**Why turn this on:** ADB on this panel lets anyone on your network control it fully, with no password or key. Panel Assistant does its own work over its connection to Home Assistant, so it does not need ADB here.\n\n**What it does:** Panel Assistant stops ADB, over the network and over USB, and keeps it stopped. After a restart ADB is open until the panel connects to Home Assistant again.\n\n**What stops working:** anything else that uses ADB on this panel, such as your own scripts or automations. Turning on Network ADB switches this off.\n\n**Turning it off:** ADB opens again and Network ADB reads on; turn Network ADB off to close it.",
+      "sourceHash": "0763a6ab9e91bb993958f0f15977d702d479651ec223e163a780c39e073dd611",
+      "state": "english-fallback"
+    },
+    "settings.adb_keep_off.label": {
+      "text": "Keep ADB off",
+      "sourceHash": "9247975568c67aee1c2da39e47bcc85ed4e48bdc7f0370a735deccf95c5b3ec0",
+      "state": "english-fallback"
+    },
+    "settings.adb_keep_off.summary": {
+      "text": "More secure. Stops ADB, which Panel Assistant does not need on this panel.",
+      "sourceHash": "4e59d4bd6dc574a5cc9ac8eeb6028aaa613ce95785dd063e0a08e83ea575c986",
+      "state": "english-fallback"
+    },
+    "configure.adb_keep_off.waiting": {
+      "text": "Keep ADB off is on. ADB closes when the panel connects to Home Assistant.",
+      "sourceHash": "76c5109c004ee295ef3e8e2cbb64680b385ca8b237c73ba1201045ea5f50ae1c",
+      "state": "english-fallback"
+    },
+    "settings.rest_api.help": {
+      "text": "**What it is:** the panel's HTTP API, which your own scripts and tools can call on port 8888. Panel Assistant does not need it: it manages the panel over its own connection to Home Assistant.\n\n**When it is off:** it stays available while Panel Assistant sets the panel up, and switches off once Panel Assistant 1.1 or later manages the panel.\n\n**Turning it on:** anyone on your network can then call it, with no password.",
+      "sourceHash": "60b612de0b7098198d8a6241f1e55172069eafa328d42ed5886079b0ec6ffb00",
+      "state": "english-fallback"
+    },
+    "settings.rest_api.label": {
+      "text": "REST API",
+      "sourceHash": "41a52587276c392bfdf0c5086b78662e089895fe2bf22e3d413af8e75f98bc3d",
+      "state": "english-fallback"
+    },
+    "settings.rest_api.summary": {
+      "text": "The panel's HTTP API for your own scripts. Panel Assistant does not need it.",
+      "sourceHash": "ba06a9e1c26c2b602898682603ee714db1a9d0bc87e7a84e3bbf2aac290cb451",
+      "state": "english-fallback"
     }
   }
 }

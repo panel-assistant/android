@@ -40,6 +40,18 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class KtorPanelAssistantTransportConnectorTest {
 
+    @Test fun `the connection names the address its socket reached`() {
+        val server = FakePanelAssistantServer().apply { start() }
+        try {
+            runBlocking {
+                val connection = KtorPanelAssistantTransportConnector { AddressFamilyPolicy.FORCE_IPV4 }.connect(server.baseUrl, "token")
+                try {
+                    assertEquals(InetAddress.getByName("127.0.0.1"), connection.connectedPeer)
+                } finally { connection.close() }
+            }
+        } finally { server.stop() }
+    }
+
     @Test fun `the owner completes hello over a real socket and recovers after Home Assistant restarts`() {
         val server = FakePanelAssistantServer().apply { start() }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

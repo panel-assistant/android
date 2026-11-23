@@ -18,6 +18,7 @@
     <string name="admin_launcher_activity_label">Lanceur du panneau</string>
 
     <string name="settings">Paramètres</string>
+    <string name="bluetooth_permissions">Autorisations Bluetooth</string>
     <string name="back_to_dashboard">Retour au tableau de bord</string>
     <string name="security_mode">Mode de sécurité</string>
     <string name="security_mode_hardened_summary">Le mode renforcé est activé. Les requêtes réseau à fort impact doivent être approuvées sur ce panneau. En attente : %1$d.</string>
@@ -213,4 +214,6 @@
     <string name="degraded_profile_startup">Dégradé · échec du démarrage du profil</string>
     <string name="degraded_startup">Dégradé · échec du démarrage</string>
     <string name="approval_op_local_adb">Exécuter la maintenance du panneau</string>
+    <string name="dashboard_assist_unavailable">The voice assistant can\'t listen right now</string>
+    <string name="dashboard_assist_other_assistant">This button asks for an assistant the panel\'s voice assistant doesn\'t use</string>
 </resources>

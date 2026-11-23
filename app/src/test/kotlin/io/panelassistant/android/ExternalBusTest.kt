@@ -37,6 +37,44 @@ class ExternalBusProtocolTest {
             .forEach { assertFalse("capability $it must remain off", result.getBoolean(it)) }
     }
 
+    @Test fun `config-get advertises Assist only when the panel takes the button`() {
+        fun hasAssist(on: Boolean) = messageOf(ExternalBusProtocol.configResult(3, "1.1.0-test", hasAssist = on))
+            .getJSONObject("result").getBoolean("hasAssist")
+        assertTrue(hasAssist(true))
+        assertFalse(hasAssist(false))
+        assertFalse("off unless asked", messageOf(ExternalBusProtocol.configResult(3, "1.1.0-test")).getJSONObject("result").getBoolean("hasAssist"))
+    }
+
+    @Test fun `assist-show is typed, bounded and listens unless told not to`() {
+        assertEquals(
+            ExternalBusProtocol.Incoming.AssistShow("01kitchen", startListening = true),
+            ExternalBusProtocol.parse("""{"type":"assist/show","payload":{"pipeline_id":"01kitchen","start_listening":true}}"""),
+        )
+        assertEquals(
+            ExternalBusProtocol.Incoming.AssistShow("last_used", startListening = false),
+            ExternalBusProtocol.parse("""{"type":"assist/show","payload":{"pipeline_id":"last_used","start_listening":false}}"""),
+        )
+        assertEquals(
+            "no payload: the frontend's own default, listen",
+            ExternalBusProtocol.Incoming.AssistShow(null, startListening = true),
+            ExternalBusProtocol.parse("""{"type":"assist/show"}"""),
+        )
+        assertEquals(
+            "a malformed start-listening flag uses the ordinary default",
+            ExternalBusProtocol.Incoming.AssistShow(null, startListening = true),
+            ExternalBusProtocol.parse("""{"type":"assist/show","payload":{"pipeline_id":null,"start_listening":"no"}}"""),
+        )
+        val longest = "p".repeat(64)
+        assertEquals(
+            ExternalBusProtocol.Incoming.AssistShow(longest, startListening = true),
+            ExternalBusProtocol.parse("""{"type":"assist/show","payload":{"pipeline_id":"$longest"}}"""),
+        )
+        listOf("7", "\"${longest}p\"", "\" \"", "\"a\\u0000b\"").forEach { invalid ->
+            val parsed = ExternalBusProtocol.parse("""{"type":"assist/show","payload":{"pipeline_id":$invalid}}""")
+            assertEquals(ExternalBusProtocol.Incoming.Malformed("invalid-pipeline-id"), parsed)
+        }
+    }
+
     @Test fun `malformed ids and result shapes are rejected rather than coerced`() {
         listOf(
             """{"type":"config/get"}""",

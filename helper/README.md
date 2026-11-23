@@ -17,7 +17,7 @@ Newline-terminated ASCII on the abstract UNIX socket `@hapaneld-helper`. Ordinar
 
 | Command | Effect | Reply |
 | --- | --- | --- |
-| `VERSION` | read the helper identity without touching hardware | `HELPER version=1.17.0 proto=1.17` / `ERR` when arguments are supplied |
+| `VERSION` | read the helper identity without touching hardware | `HELPER version=1.18.0 proto=1.18` / `ERR` when arguments are supplied |
 | `RGB <r> <g> <b>` | set LED colour (each 0..255) | `OK` / `ERR` |
 | `OFF` | LED off | `OK` / `ERR` |
 | `BTN <0..255>` | button-backlight brightness | `OK` / `ERR` |
@@ -297,6 +297,16 @@ The process scan is limited to8192 total directory entries, including non-PID en
 
 The capture must finish successfully, fit within 128 KiB plus an overflow probe, contain no NUL, and end in a newline. Exactly one ordered complete primary `Stats since:`, `Total frames rendered:`, and `Janky frames:` summary is accepted. Separately named legacy-jank and unrelated lines are ignored; missing, duplicated, malformed, or multiple-process summaries and failure lines produce `ERR`. Exactly one positive-PID process header must identify the fixed package. Decimal counters reject signs, leading zeros, overflow, and trailing garbage; epoch supports the full unsigned 64-bit range, counts the unsigned 32-bit range, and janky cannot exceed total. The AOSP two-decimal percentage presentation is checked for shape and omitted from the reply; older zero-frame `nan` presentations are conservatively unavailable. The canonical newline-terminated frame is at most 128 bytes. These are cumulative counters; this operation does not reset HWUI state or report interval percentiles.
 
+
+`GUARDRETIRE APP_CAPS` returns `OK GUARDRETIRE 3 APP_PRESERVE` for ticketed retirement. An
+authenticated caller can request `APP_TICKET <nonce> <incumbent-build>` and record the
+exact nonce and ticket from `OK GUARDRETIRE 3 TICKET <nonce> <ticket>` before submitting
+`APP_PRESERVE <nonce> <staged-sha> <staged-build> <ticket>`. Each identifier is 64 lowercase hex
+digits. A worker holds at most one unused ticket. Admission consumes it and the replacement
+journal governs the rest of the handoff. `APP_RECONCILE <nonce> <ticket> <incumbent-build>`
+returns `OK GUARDRETIRE 3 FENCED <nonce> <ticket>` only when both replacement journals are
+absent and the exact permit can no longer admit retirement. A restarted worker starts without
+any tickets. Ticket issuance and reconciliation leave the ADB listener and lease unchanged.
 
 `--reconcile-stale-replacement` is a fixed, root-only bootstrap command with no arguments.
 It returns exactly `STALE_REPLACEMENT RECONCILED`, `STALE_REPLACEMENT NONE`, or

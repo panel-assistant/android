@@ -5,10 +5,14 @@ import android.util.Log
 import android.webkit.WebView
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import androidx.webkit.ScriptHandler
 import io.panelassistant.android.dashboard.EntityFilterProtocol
 import io.panelassistant.android.dashboard.EntityFilterTelemetry
 import io.panelassistant.android.dashboard.EntityLearningProtocol
 import io.panelassistant.android.dashboard.EntityLearningRuntime
+import io.panelassistant.android.dashboard.EntityObserverBootstrap
+import io.panelassistant.android.dashboard.EntityObserverDocumentBridge
+import io.panelassistant.android.dashboard.EntityObserverHostSource
 import io.panelassistant.android.metrics.FeatureCostOperation
 import io.panelassistant.android.metrics.FeatureCosts
 import kotlinx.coroutines.CancellationException
@@ -22,6 +26,8 @@ import io.panelassistant.android.panelassistant.PanelNotification
 import java.util.LinkedHashMap
 
 internal class ExternalV2BridgeUnavailable(cause: Throwable) : RuntimeException(cause)
+
+private const val OBSERVER_OBJECT = "__panelAssistantEntityObserver"
 
 private data class PendingV2Auth(
     val config: Config,
@@ -38,6 +44,33 @@ private data class V2BridgeDocument(
     val filterLease: EntityFilterTelemetry.Lease?,
 )
 
+private class ObserverBridgeDocument(
+    val bridge: EntityObserverDocumentBridge,
+    val v2: V2BridgeDocument,
+) {
+    var view: WebView? = null
+    var script: ScriptHandler? = null
+}
+
+private class ViewListenerRegistration(val view: WebView, val origins: Set<String>) {
+    var v2Attempted = false
+    var observerAttempted = false
+    var observerInstalled = false
+}
+
+/** Android registration boundary, shared by initial creation and prospective navigation. */
+internal open class ObserverWebView {
+    open fun supported(feature: String) = webViewFeatureSupported(feature)
+    open fun source(view: WebView, asset: String): String =
+        view.resources.assets.open(asset).bufferedReader().use { it.readText() }
+    open fun script(view: WebView, source: String, origins: Set<String>): ScriptHandler =
+        WebViewCompat.addDocumentStartJavaScript(view, source, origins)
+    open fun listener(view: WebView, origins: Set<String>, listener: WebViewCompat.WebMessageListener) =
+        WebViewCompat.addWebMessageListener(view, OBSERVER_OBJECT, origins, listener)
+    open fun removeListener(view: WebView) =
+        WebViewCompat.removeWebMessageListener(view, OBSERVER_OBJECT)
+}
+
 /**
  * The dashboard's half of the Home Assistant frontend bridge: the `externalAppV2` and `haPaneldV2`
  * listeners, the per-document external-bus session, the bounded external-auth queue and the V2
@@ -49,6 +82,9 @@ internal class DashboardFrontendBridge(
     private val main: Handler,
     private val scope: CoroutineScope,
     private val host: Host,
+    /** Receives this document's captured native lease; ordinary Activity construction leaves it off. */
+    private val observerFactory: ((EntityFilterTelemetry.Lease?) -> EntityObserverDocumentBridge?)? = null,
+    private val observerWebView: ObserverWebView = ObserverWebView(),
 ) {
     interface Host {
         /** The renderer generation is still the activity's live one. */
@@ -59,11 +95,17 @@ internal class DashboardFrontendBridge(
         fun frontendConnected(): Boolean
         /** Read at document start, never captured: the activity replaces its lease as the filter changes. */
         fun entityFilterLease(): EntityFilterTelemetry.Lease?
+        /** Only before an explicit navigation, on the WebView whose filter is already registered. */
+        fun prepareObserverDocument(view: WebView, lease: EntityFilterTelemetry.Lease?): Boolean = false
         fun onConnectionStatus(event: ExternalBusProtocol.ConnectionEvent, generation: Long, session: ExternalBusController.Session)
         fun onThemeUpdate(generation: Long, session: ExternalBusController.Session)
         fun onAuthRejected(generation: Long)
         fun onNotificationActions(bounds: Pair<Double, Double>?) {}
         fun openConfigScreen()
+        /** Whether the page being answered was built to hand its Assist button to the panel. */
+        fun nativeAssist(): Boolean = false
+        /** The dashboard's Assist button was pressed on a page that hands it to the panel. */
+        fun showAssist(request: ExternalBusProtocol.Incoming.AssistShow) {}
     }
 
     // One bounded owner for typed app→frontend commands and their per-document result correlation.
@@ -74,6 +116,9 @@ internal class DashboardFrontendBridge(
     val notificationAdmission = PanelNotificationAdmission()
     private var v2BridgeDocument: V2BridgeDocument? = null
     private var v2ListenerView: WebView? = null
+    private var viewListeners: ViewListenerRegistration? = null
+    private var observerDocument: ObserverBridgeDocument? = null
+    private var legacyLearningScript: ScriptHandler? = null
     private var expectedPageStartUrl: String? = null
     private val busTimeouts = LinkedHashMap<Int, Runnable>()
     private val v2Handshake = V2HandshakeGate(V2_MISSING_RELOAD_LIMIT)
@@ -95,6 +140,8 @@ internal class DashboardFrontendBridge(
         config: Config,
         generation: Long,
     ): ExternalBusController.Session {
+        // A late navigation callback cannot certify that document's earlier config load.
+        retireObserver()
         retireNotifications()
         clearBusTimeouts()
         authQueue.clear()
@@ -104,6 +151,7 @@ internal class DashboardFrontendBridge(
         v2BridgeDocument = V2BridgeDocument(config, generation, session, host.entityFilterLease())
         try {
             if (v2ListenerView !== view) installListeners(view, config)
+            else listenersFor(view, config)
         } catch (error: Throwable) {
             externalBus.invalidate()
             this.session = null
@@ -113,23 +161,55 @@ internal class DashboardFrontendBridge(
         return session
     }
 
+    /** The caller has not started navigation. A late page-start must use [beginDocument] instead. */
+    fun openDocumentForNavigation(view: WebView, config: Config, generation: Long) {
+        beginDocument(view, config, generation)
+        val document = v2BridgeDocument ?: return
+        try {
+            if (host.prepareObserverDocument(view, document.filterLease) && v2BridgeDocument === document) {
+                captureObserver(document)
+            }
+        } catch (_: Exception) {
+            // Optional capture cannot prevent the caller's navigation.
+        }
+        if (v2BridgeDocument === document) installLearningScripts(view, config)
+    }
+
     /** The document a WebView about to be created will load: opened before the listeners are installed. */
     fun openDocumentForCreate(config: Config, generation: Long) {
+        retireObserver()
+        retireLegacyLearning()
         retireNotifications()
         val session = externalBus.beginDocument(generation, config.dashboardNativeKiosk)
         this.session = session
         v2Handshake.begin(session)
         authQueue.clear()
-        v2BridgeDocument = V2BridgeDocument(config, generation, session, host.entityFilterLease())
+        val document = V2BridgeDocument(config, generation, session, host.entityFilterLease())
+        v2BridgeDocument = document
+        captureObserver(document)
+    }
+
+    private fun captureObserver(document: V2BridgeDocument) {
+        try {
+            observerFactory?.invoke(document.filterLease)?.let { observer ->
+                if (v2BridgeDocument === document) observerDocument = ObserverBridgeDocument(observer, document)
+                else runCatching { observer.close() }
+            }
+        } catch (_: Exception) {
+            // Optional observation never prevents constructing the dashboard.
+        }
     }
 
     /** WebView creation failed after [openDocumentForCreate]. */
     fun abandonCreate() {
+        retireObserver()
+        retireLegacyLearning()
         retireNotifications()
         externalBus.invalidate()
         session = null
         v2BridgeDocument = null
         v2ListenerView = null
+        viewListeners = null
     }
 
     fun expectPageStart(url: String) {
@@ -141,17 +221,19 @@ internal class DashboardFrontendBridge(
 
     /** Local recovery documents never need credentials or the external bus. */
     fun suspend(view: WebView) {
+        retireObserver()
         retireNotifications()
         clearBusTimeouts()
         authQueue.clear()
         externalBus.invalidate()
         session = null
         v2BridgeDocument = null
-        removeListeners(view)
     }
 
-    /** The renderer is being torn down; [removeListeners] follows for the view being destroyed. */
+    /** The renderer is being torn down; [retireView] follows for the view being destroyed. */
     fun teardown() {
+        retireObserver()
+        retireLegacyLearning()
         retireNotifications()
         externalBus.invalidate()
         session = null
@@ -164,11 +246,14 @@ internal class DashboardFrontendBridge(
 
     /** The renderer process died under the current WebView. */
     fun invalidateForCrash() {
+        retireObserver()
+        retireLegacyLearning()
         retireNotifications()
         externalBus.invalidate()
         session = null
         v2BridgeDocument = null
         v2ListenerView = null
+        viewListeners = null
         authQueue.clear()
         v2Handshake.reset()
         clearBusTimeouts()
@@ -205,22 +290,30 @@ internal class DashboardFrontendBridge(
         externalBus.onConnection(session, false)
     }
 
-    fun removeListeners(view: WebView) {
-        // Explicitly remove the legacy object as well: a V2-only renderer never leaves a V1 interface
-        // installed, including across WebView reuse or a provider restoring internal state.
-        runCatching { view.removeJavascriptInterface("externalApp") }
-        if (!webViewFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
-        runCatching { WebViewCompat.removeWebMessageListener(view, EXTERNAL_APP_V2) }
-        runCatching { WebViewCompat.removeWebMessageListener(view, HaPaneldV2Protocol.OBJECT_NAME) }
+    /** Revoke exact-view custody; WebView.destroy releases its inert provider registrations. */
+    fun retireView(view: WebView) {
+        observerDocument?.takeIf { it.view === view }?.let(::retireObserver)
         if (v2ListenerView === view) v2ListenerView = null
+        if (viewListeners?.view === view) viewListeners = null
+    }
+
+    private fun listenersFor(view: WebView, config: Config): ViewListenerRegistration {
+        val origins = dashboardDocumentStartOrigins(config.haEffectiveUrl, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config))
+        return viewListeners?.takeIf { it.view === view }?.also {
+            check(it.origins == origins) { "Listener origins require a new WebView" }
+        } ?: ViewListenerRegistration(view, origins.toSet()).also { viewListeners = it }
     }
 
     fun installListeners(
         view: WebView,
         config: Config,
     ) {
+        val registration = listenersFor(view, config)
+        if (v2ListenerView === view) return
+        check(!registration.v2Attempted) { "V2 listener registration already attempted" }
+        registration.v2Attempted = true
         check(webViewFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))
-        val allowedOrigins = dashboardDocumentStartOrigins(config.haEffectiveUrl, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config))
+        val allowedOrigins = registration.origins
         view.removeJavascriptInterface("externalApp")
         // Installation happens only before an HA navigation, never during an ordinary reload. Remove
         // defensively so a provider-restored name cannot make add fail or retain an unknown callback.
@@ -271,6 +364,132 @@ internal class DashboardFrontendBridge(
             runCatching { WebViewCompat.removeWebMessageListener(view, EXTERNAL_APP_V2) }
             throw error
         }
+    }
+
+    /** One selected initial document replaces the legacy learner; it never installs both. */
+    fun legacyEntityLearningScript(config: Config, origins: Collection<String>, featureCostsEnabled: Boolean): String? {
+        if (!config.dashboardEntityLearningEnabled || observerDocument?.let { it.v2 === v2BridgeDocument } == true) return null
+        return EntityLearningProtocol.documentStartScript(config.haEffectiveUrl, origins, featureCostsEnabled)
+    }
+
+    /** Initial legacy registration retains its position before the outermost theme wrapper. */
+    fun installLegacyLearning(view: WebView, config: Config) {
+        retireLegacyLearning()
+        try {
+            if (observerWebView.supported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                val origins = dashboardDocumentStartOrigins(config.haEffectiveUrl, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config))
+                legacyEntityLearningScript(config, origins, BuildConfig.FEATURE_COSTS_ENABLED)?.let { source ->
+                    legacyLearningScript = observerWebView.script(view, source, origins)
+                }
+            }
+        } catch (_: Exception) {
+            // Optional observation cannot prevent a dashboard navigation.
+        }
+    }
+
+    /** Native reloads remove a legacy registration; an unavailable optional port stays stopped. */
+    fun installLearningScripts(view: WebView, config: Config) {
+        if (observerDocument != null) retireLegacyLearning()
+        installObserver(view, config) { asset -> observerWebView.source(view, asset) }
+    }
+
+    private fun retireLegacyLearning() {
+        val script = legacyLearningScript
+        legacyLearningScript = null
+        runCatching { script?.remove() }
+    }
+
+    /** Install the inert receiver before the first load, even without an initial native capture. */
+    private fun installObserverListener(view: WebView, config: Config): ViewListenerRegistration? {
+        if (observerFactory == null) return null
+        val registration = listenersFor(view, config)
+        if (!registration.observerAttempted) {
+            registration.observerAttempted = true
+            check(v2ListenerView === view)
+            check(observerWebView.supported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
+                observerWebView.supported(WebViewFeature.DOCUMENT_START_SCRIPT))
+            observerWebView.listener(view, registration.origins) {
+                    callbackView, message, sourceOrigin, isMainFrame, reply ->
+                val document = observerDocument ?: return@listener
+                try {
+                    val origin = sourceOrigin.toString()
+                    if (viewListeners !== registration || callbackView !== registration.view ||
+                        !observerCallbackCurrent(document, callbackView, origin, isMainFrame)) return@listener
+                    val raw = message.data ?: return@listener
+                    if (raw.length > EntityObserverDocumentBridge.MAX_RPC_CHARS) return@listener
+                    // Both the request and reply retain this exact document and reply channel.
+                    scope.launch {
+                        try {
+                            val response = withContext(Dispatchers.Default) { document.bridge.receive(raw) }
+                            withContext(Dispatchers.Main.immediate) {
+                                if (response != null && observerCallbackCurrent(document, callbackView, origin, isMainFrame)) {
+                                    reply.postMessage(response)
+                                }
+                            }
+                        } catch (cancelled: CancellationException) {
+                            main.post { retireObserver(document) }
+                            throw cancelled
+                        } catch (_: Exception) {
+                            main.post { retireObserver(document) }
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Unbound or unreadable input cannot retire the selected native document.
+                }
+            }
+            registration.observerInstalled = true
+        }
+        return registration.takeIf { it.observerInstalled }
+    }
+
+    /** Document scripts rotate independently of the physical WebView's stable receiver. */
+    fun installObserver(view: WebView, config: Config, source: (String) -> String) {
+        val document = observerDocument
+        try {
+            val registration = installObserverListener(view, config)
+            if (document == null) return
+            if (document.view != null) return
+            check(registration != null)
+            check(document.v2 === v2BridgeDocument && v2ListenerView === view)
+            val origins = registration.origins
+            val nativeSource = source("entity-observer-native.mjs")
+            val bootstrap = if (config.dashboardEntityLearningEnabled) EntityObserverHostSource.script(
+                document.bridge.document,
+                config.haEffectiveUrl,
+                origins,
+                nativeSource,
+                source("entity-observer-load.mjs"),
+                source("entity-observer-codec.mjs"),
+                BuildConfig.FEATURE_COSTS_ENABLED,
+                mountedAutoEntities = BuildConfig.ENTITY_FILTER_PROTOTYPE,
+            ) else EntityObserverBootstrap.script(document.bridge.document, nativeSource)
+            document.view = view
+            val script = observerWebView.script(view, bootstrap, origins)
+            if (observerDocument === document && document.v2 === v2BridgeDocument) document.script = script
+            else {
+                runCatching { script.remove() }
+                retireObserver(document)
+            }
+        } catch (_: Exception) {
+            retireObserver(document)
+        }
+    }
+
+    private fun observerCallbackCurrent(
+        document: ObserverBridgeDocument,
+        callbackView: WebView,
+        sourceOrigin: String?,
+        isMainFrame: Boolean,
+    ): Boolean = observerDocument === document && document.view === callbackView &&
+        v2CallbackCurrent(callbackView, document.v2, sourceOrigin, isMainFrame)
+
+    private fun retireObserver(document: ObserverBridgeDocument? = observerDocument) {
+        if (document == null) return
+        if (observerDocument === document) observerDocument = null
+        runCatching { document.script?.remove() }
+        document.script = null
+        runCatching { document.bridge.close() }
+        document.view = null
     }
 
     private fun markV2Observed(session: ExternalBusController.Session) {
@@ -500,7 +719,7 @@ internal class DashboardFrontendBridge(
         when (incoming) {
             is ExternalBusProtocol.Incoming.ConfigGet ->
                 host.currentWeb()?.evaluateJavascript(
-                    ExternalBusProtocol.configResult(incoming.id, appVersion()),
+                    ExternalBusProtocol.configResult(incoming.id, appVersion(), host.nativeAssist()),
                     null,
                 )
             ExternalBusProtocol.Incoming.ConfigScreenShow -> runCatching { host.openConfigScreen() }
@@ -509,6 +728,8 @@ internal class DashboardFrontendBridge(
             ExternalBusProtocol.Incoming.FrontendLoaded ->
                 dispatch(externalBus.onFrontendLoaded(session))
             ExternalBusProtocol.Incoming.ThemeUpdate -> host.onThemeUpdate(generation, session)
+            // Only a page told the panel takes the button may hand it a press.
+            is ExternalBusProtocol.Incoming.AssistShow -> if (host.nativeAssist()) host.showAssist(incoming)
             is ExternalBusProtocol.Incoming.Result ->
                 handleBusCompletion(session, externalBus.onResult(session, incoming))
             is ExternalBusProtocol.Incoming.Malformed ->

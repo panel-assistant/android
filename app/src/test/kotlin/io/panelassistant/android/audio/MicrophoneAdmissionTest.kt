@@ -19,7 +19,7 @@ class MicrophoneAdmissionTest {
     // ---- the WebView opt-in --------------------------------------------------------------------
 
     @Test
-    fun webViewCaptureIsRefusedUntilAFeatureOwnsAnOptIn() {
+    fun webViewCaptureIsRefusedUntilTheServiceWiresTheSetting() {
         MicrophoneAdmission.reset()
         assertFalse(
             "provisioning grants RECORD_AUDIO to every panel, so the default here must be a refusal",
@@ -71,5 +71,40 @@ class MicrophoneAdmissionTest {
         lease.pause()
         assertFalse("a paused holder has not given the microphone back", MicrophoneAdmission.isIdle())
         lease.close()
+    }
+
+    // ---- what a page may pause -----------------------------------------------------------------
+
+    @Test
+    fun onlyTheWakeWordIsPausableForAPage() {
+        val source = FakeMicrophoneSource()
+        MicrophoneAdmission.observe(source)
+        assertTrue("a closed microphone has nothing to pause", MicrophoneAdmission.yieldable())
+
+        val wake = source.lease(MicPurpose.WAKE_WORD, consumer = silentConsumer)
+        assertTrue("the wake word steps aside for a page", MicrophoneAdmission.yieldable())
+
+        val stream = source.lease(MicPurpose.STREAM, consumer = silentConsumer)
+        assertFalse("a camera stream is not the page's to interrupt", MicrophoneAdmission.yieldable())
+        stream.close()
+
+        val assist = source.lease(MicPurpose.ASSIST, consumer = silentConsumer)
+        assertFalse("an Assist turn is not the page's to interrupt", MicrophoneAdmission.yieldable())
+        assist.close()
+        wake.close()
+    }
+
+    @Test
+    fun resetForgetsTheListeningThatYields() {
+        var resumed = 0
+        MicrophoneAdmission.yieldToPagesWith(object : PageMicrophoneYield {
+            override fun yieldToPage() = false
+            override fun resumeAfterPage() { resumed += 1 }
+        })
+        assertFalse(MicrophoneAdmission.pageYield.yieldToPage())
+        MicrophoneAdmission.reset()
+        assertTrue("with nothing wired there is nothing to refuse for", MicrophoneAdmission.pageYield.yieldToPage())
+        MicrophoneAdmission.pageYield.resumeAfterPage()
+        assertTrue("the reset yield is not the one wired before", resumed == 0)
     }
 }

@@ -1,5 +1,7 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.config.SettingsRegistry
+
 /**
  * Coalesced renderer work caused by a committed configuration change. The built-in renderer reconciles
  * what it bakes in or was admitted with itself ([io.panelassistant.android.config.RendererApply]), so a
@@ -60,7 +62,7 @@ internal data class RendererConfigEffects(
                 // Home Assistant, and it is meaningful on every panel (Android 10+ has no HA theme
                 // lever at all today, which is half of what this setting exists to fix).
                 themePolicyChanged = changed("dashboard_theme"),
-                notificationsChanged = changed("notifications_enabled"),
+                notificationsChanged = changed(SettingsRegistry.PANEL_NOTIFICATIONS_KEY),
                 // A newly delivered Home Assistant certificate is what a renderer stuck on a TLS error waits for.
                 trustChanged = changed(io.panelassistant.android.security.HaServerTrust.SETTING_KEY),
             )

@@ -10,48 +10,31 @@ import org.junit.Test
  * green stream test.
  */
 class HaSubscriptionIdsTest {
-    private val registryEvents = 3
-
-    private fun ids(batches: Int, registry: Boolean) =
-        haSubscriptionIds(batches, registry, registryEvents)
-
-    @Test fun everySubscriptionIdIsDistinctAcrossEveryCombinationOfDemand() {
+    @Test fun everySubscriptionIdIsDistinct() {
         for (batches in 0..4) {
-            for (registry in listOf(false, true)) {
-                val subject = ids(batches, registry)
-                val all = subject.entityBatchIds + subject.registryIds
-                assertEquals("batches=$batches registry=$registry must allocate distinct ids",
-                    all.size, all.toSet().size)
-            }
+            val all = haSubscriptionIds(batches).entityBatchIds
+            assertEquals("batches=$batches must allocate distinct ids", all.size, all.toSet().size)
         }
     }
 
     @Test fun noPingIdCanCollideWithASubscriptionId() {
         for (batches in 0..4) {
-            for (registry in listOf(false, true)) {
-                val subject = ids(batches, registry)
-                val taken = subject.allSubscriptionIds
-                (0 until 50).forEach { step ->
-                    val wireId = 10 + step + subject.pingIdOffset
-                    assertTrue("ping wire id $wireId collides with a subscription", wireId !in taken)
-                }
+            val subject = haSubscriptionIds(batches)
+            val taken = subject.allSubscriptionIds
+            (0 until 50).forEach { step ->
+                val wireId = 10 + step + subject.pingIdOffset
+                assertTrue("ping wire id $wireId collides with a subscription", wireId !in taken)
             }
         }
     }
 
     @Test fun thePingOffsetCountsEverySubscription() {
-        val subject = ids(batches = 2, registry = true)
-        assertEquals(2 + registryEvents, subject.pingIdOffset)
+        val subject = haSubscriptionIds(2)
+        assertEquals(2, subject.pingIdOffset)
         assertEquals(subject.allSubscriptionIds.size, subject.pingIdOffset)
     }
 
-    @Test fun withdrawnDemandAllocatesNothingForThatKind() {
-        val none = ids(batches = 1, registry = false)
-        assertTrue(none.registryIds.isEmpty())
-        assertEquals(1, none.pingIdOffset)
-    }
-
     @Test fun entityBatchIdsStartAtOneAndAreContiguous() {
-        assertEquals(listOf(1, 2, 3), ids(batches = 3, registry = false).entityBatchIds)
+        assertEquals(listOf(1, 2, 3), haSubscriptionIds(3).entityBatchIds)
     }
 }

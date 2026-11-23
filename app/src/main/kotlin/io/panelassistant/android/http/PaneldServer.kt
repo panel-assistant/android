@@ -22,6 +22,8 @@ import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.i18n.Strings as AppStrings
 import io.panelassistant.android.camera.AbsentCameraSurface
 import io.panelassistant.android.camera.CameraSurface
+import io.panelassistant.android.platform.PublicVendorMetadata
+import io.panelassistant.android.platform.AndroidVendorSoftwareStore
 import io.panelassistant.android.platform.PanelPermissionRepair
 import io.panelassistant.android.util.GuardDbProcessAdmission
 import io.panelassistant.android.control.CdpRelay
@@ -62,9 +64,11 @@ import io.panelassistant.android.util.guardDbAppStaging
 import io.panelassistant.android.util.HaLink
 import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.Json
+import io.panelassistant.android.storage.PanelStorageUsage
 import io.panelassistant.android.util.GenerationSingleFlight
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.panelassistant.android.util.UpdateChecker
+import io.panelassistant.android.panelassistant.PanelAssistantTransportPhase
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -102,6 +106,10 @@ class PaneldServer internal constructor(
     // Applies a single behaviour setting through the command dispatcher (persist → drive hardware →
     // report HA state). Lets the config API set those keys identically to an HA command while preserving whether durable desired state is still waiting for actuation.
     private val applySetting: (String, String) -> LiveSettingRequestOutcome,
+    // The settings page's Network ADB ON, made as Home Assistant's switch makes it (pressNetworkAdbOn). Required,
+    // so the service cannot lose it; only a test fixture that builds the server without its constructor has none,
+    // and its ON is then the generic live-setting request.
+    private val pressNetworkAdbOn: ((io.panelassistant.android.CommandOrigin) -> LiveSettingRequestOutcome)?,
     private val onProximityCalibration: (String, String) -> Boolean = { _, _ -> false },
     private val pendingLiveSettings: () -> Map<String, String> = { emptyMap() },
     // The subset of the above whose apply path independent boots have found absent. Still durable, still
@@ -150,10 +158,10 @@ class PaneldServer internal constructor(
     // Reassert Repeater mode through the service-owned serialized Zigbee actuator. Admitted only when
     // the persisted router switch is explicitly ON; false means the runtime lane is unavailable.
     private val onZigbeeJoinRetry: () -> Boolean = { false },
-    // LAN ha-paneld peers discovered over mDNS — powers the header panel switcher. Injected by the service
-    // (captures the live MdnsAdvertiser field). Blocking browse; called only through [peersCache] off-thread.
+    // The panels Panel Assistant states — powers the header panel switcher. Injected by the service; reads the
+    // stored roster, called on Ktor IO threads.
     private val peers: () -> List<io.panelassistant.android.Peer> = { emptyList() },
-    // mDNS can fail independently of HTTP, leaving the panel absent from peer switchers.
+    // mDNS can fail independently of HTTP, leaving the panel absent from Panel Assistant's discovery.
     // Legacy text and typed metadata come from one observation so a liveness transition cannot pair
     // one warning with another warning's presentation envelope.
     private val mdnsWarningProjection: () -> Pair<String?, InstallPresentation?> = { null to null },
@@ -300,21 +308,10 @@ class PaneldServer internal constructor(
         return true
     }
 
-    /**
-     * A direct ON while Panel Assistant manages network ADB is refused rather than journalled: the app cannot
-     * apply it (AdbController.set), so a queued ON would read as pending for good and could open port 5555
-     * later without a new action from the owner. Restores and imports keep the hardened check only.
-     * Once the panel has been without its session for long enough the ON is let through here, and the
-     * direct config POST gives the lease back as its last step before applying it (DirectConfigPost).
-     */
-    private suspend fun rejectDirectNetworkAdb(call: OpCall, requested: String?): Boolean {
-        if (rejectHardenedNetworkAdb(call, requested)) return true
-        val refusal = io.panelassistant.android.control.directNetworkAdbOnRefusalJson(
-            SettingValue.parseBool(requested.orEmpty()) == true,
-        ) ?: return false
-        call.respondText(refusal, ContentType.Application.Json, HttpStatusCode.Conflict)
-        return true
-    }
+    /** A direct Network ADB ON is refused only in Hardened mode. The owner's switch otherwise always works: the
+     *  ON switches Keep ADB off off and the lease gives ADB back before it is applied (openForNetworkAdbOn). */
+    private suspend fun rejectDirectNetworkAdb(call: OpCall, requested: String?): Boolean =
+        rejectHardenedNetworkAdb(call, requested)
 
 
 
@@ -350,8 +347,13 @@ class PaneldServer internal constructor(
 
     private val haOAuth: HaOAuthRuntime = HaOAuthRuntime(
         config, { catalogueLoader }, haOAuthExchange, autoBrightnessHttpApi,
-        { accepted, owner, epoch ->
-            acceptedConfigTransaction().applyAccepted(accepted, expectedHaAuthOwner = owner, expectedHaOAuthEpoch = epoch)
+        { accepted, owner, epoch, ownerAuthorized ->
+            acceptedConfigTransaction().applyAccepted(
+                accepted,
+                expectedHaAuthOwner = owner,
+                expectedHaOAuthEpoch = epoch,
+                haBindingOwnerAuthorized = ownerAuthorized,
+            )
         },
         { setupState.setupNeedsUser() },
     )
@@ -401,7 +403,9 @@ class PaneldServer internal constructor(
     private val inspectLock = Any()
     private val directConfigMutationLock = Any()
     @Volatile private var stopping = true
-    private val haArea = HaAreaRuntime(config, scope, directConfigMutationLock) { stopping }
+    private val haArea = HaAreaRuntime(
+        config, scope, directConfigMutationLock, onAreaAdopted = autoSleepHttpApi::noteAreaChanged,
+    ) { stopping }
     private val tameReconciliation = TameReconcileAuthority(config, tame) { stopping }
     private val remoteControlRoutes = RemoteControlRoutes(
         config = config,
@@ -419,10 +423,12 @@ class PaneldServer internal constructor(
         appContext, config, scope, pendingApks,
         playAudio, onInstallComponent,
         buildBackupArtifact = ::buildBackupArtifact,
+        streamableBackup = { backupBuilder().streamable() },
         authorizeSensitive = ::authorizeSensitive,
     ).copy(
         wakeWords = { wakeWords.takeIf { liveCapabilities(managementObservations.snapStaleOk().caps).microphone.offered } },
         wakeWordsChanged = onWakeWordsChanged,
+        restore = { call, fetched -> handleRestore(call, fetched) },
     )
     private val guardDbStaging = guardDbAppStaging(appContext)
 
@@ -459,20 +465,33 @@ class PaneldServer internal constructor(
             throw e
         }
     }
-    internal fun mount(application: io.ktor.server.application.Application) {
+    internal fun mount(
+        application: io.ktor.server.application.Application,
+        directPeer: (ApplicationCall) -> String = { it.request.local.remoteAddress },
+    ) {
+        val restApiProof = RestApiProof()
+        val health: (ApplicationCall?) -> String = { call ->
+            val line = healthLine(config, appContext.packageName, ::buildToken, ::renderConfigConcurrencyHash) {
+                panelAssistantTransport?.restartHealthToken().orEmpty()
+            }
+            if (call == null) line else restApiProof.healthLineWithChallenge(call, line, directPeer(call), config::restApiAuthorization)
+        }
         with(application) {
             paneldRoot(
                 allowedHosts = { config.httpAllowedHosts + ownHostNames() },
                 setupNeedsUser = { setupState.setupNeedsUser() },
                 setupRedirectLocation = ::setupRedirectLocation,
                 uiRoutesClosed = { config.uiRoutesClosed },
+                restApiAuthorization = config::restApiAuthorization,
+                restApiProof = restApiProof,
+                directPeer = directPeer,
                 goneCounts = goneCounts,
             ) {
                 serveOperations(manageTable)
                 stubRoutes(
                     door = door,
                     blobs = stubBlobs,
-                    health = { healthLine(config, appContext.packageName, ::buildToken, ::renderConfigConcurrencyHash) { panelAssistantTransport?.restartHealthToken().orEmpty() } },
+                    health = { health(it) },
                     diag = { withContext(Dispatchers.IO) { diagText() } },
                     hardened = { config.hardenedSecurityEnabled },
                 )
@@ -494,7 +513,13 @@ class PaneldServer internal constructor(
                 // other tabs are dedicated pages that consume /api/v1.
                 configurePageRoute(::requestStrings, { pages }) { strings, embedded -> configurePageHandler().body(strings, embedded) }
                 setupPageRoute(::requestStrings, { pages }, ::buildToken)
-                profilesPageRoute(::requestStrings, { pages })
+                profilesPageRoute(::requestStrings, { pages }) {
+                    panelAssistantTransport?.status
+                        ?.takeIf { it.phase == PanelAssistantTransportPhase.CONNECTED }
+                        ?.session
+                        ?.takeIf { PanelAssistantTransportProtocol.CAPABILITY_MANAGEMENT in it.capabilities }
+                        ?.integrationVersion
+                }
                 installPageRoute(::requestStrings, { pages }) { strings -> installPageHandler().body(strings) }
                 logsPageRoute(::requestStrings, { pages }) { config.httpPort }
                 entitiesPageRoute(::requestStrings, { pages }) { config.dashboardEntityLearningEnabled && effectiveDashboardIsBuiltin() }
@@ -523,8 +548,10 @@ class PaneldServer internal constructor(
                             ),
                         )
                     } ?: unavailableProfileRoutes()
-                    healthRoute(config, appContext.packageName, ::buildToken, ::renderConfigConcurrencyHash) { panelAssistantTransport?.restartHealthToken().orEmpty() }
-                    webViewRoutes(webViewUpdate, ::authorizeSensitive)
+                    healthRoute(health)
+                    webViewRoutes(webViewUpdate, {
+                        PublicVendorMetadata.from(AndroidVendorSoftwareStore.readState(appContext), config.profile?.vendorHomePackages.orEmpty())
+                    }, ::authorizeSensitive)
                     configReadRoutes(
                         config = config,
                         values = ::configValues,
@@ -597,7 +624,9 @@ class PaneldServer internal constructor(
                     dashboardHydrationRoute(::requestStrings) { strings -> dashboardPageHandler().json(strings) }
                     managementRoutes(
                         diagnostics = ::diagText,
-                        status = ::statusJson,
+                        status = { storage, nonce, homeProof, setupForeground ->
+                            statusJson(storage, nonce, homeProof, setupForeground)
+                        },
                         admitActiveRead = ::admitActiveRead,
                         refreshUpdates = {
                             UpdateChecker.check(appContext, "stable", profile.companionMaxVersion)
@@ -670,7 +699,10 @@ class PaneldServer internal constructor(
      * Binding the HTTP control plane itself remains free of privileged or hardware probes.
      * The caller supplies the existing IO scope so post-critical work can remain intentionally ordered.
      */
-    internal fun prewarm() = managementObservations.prewarm { config.setHaBaseUrl(it) }
+    internal fun prewarm() {
+        storageUsage.snapshot()
+        managementObservations.prewarm { config.setHaBaseUrl(it) }
+    }
 
     /** True when every directly owned HTTP resource proves terminal. Ktor request jobs are children of
      * the service scope and are proved separately by the service's terminal scope drain. */
@@ -714,6 +746,7 @@ class PaneldServer internal constructor(
         databaseObservationNonce: String? = null,
         homeProofRequested: Boolean = false,
         setupForegroundRequested: Boolean = false,
+        includeVendorPackages: Boolean = false,
     ): String {
         val management = managementObservations.snapStaleOk()
         val powerAdvisory = pageHealth.powerSafetyAdvisory(management.privilege, { profile.appCanSu }, powerSafety)
@@ -739,13 +772,18 @@ class PaneldServer internal constructor(
                 homeUiProofJson(proof.state, proof.reason, proof.evidence)
             }) else null,
             english = catalogueLoader.strings(AppLocale.ENGLISH),
+            includeVendorPackages = includeVendorPackages,
+            vendorSoftware = AndroidVendorSoftwareStore.readState(appContext),
             profileId = { profile.id },
-            webView = { webViewUpdate.observe().toString() },
+            webView = webViewUpdate::observe,
             screenLockSecure = system::screenLockSecure,
+            backupFingerprint = { backupFingerprint() },
+            storageUsage = storageUsage.snapshot(),
         )
     }
 
 
+    private val storageUsage = PanelStorageUsage(appContext, scope) { stopping }
     private val screenshots = ScreenshotCache(appContext.filesDir)
 
     // ---- dashboard snapshot (probe results) + hydration ---------------------------------------------
@@ -812,6 +850,12 @@ class PaneldServer internal constructor(
             pageHealth.powerSafetyAdvisory(privilege, { profile.appCanSu }, powerSafety)
         },
         haSignInNeededForEffectiveDashboard = setupState::haSignInNeededForEffectiveDashboard,
+        panelAssistantNeedsUpdate = {
+            panelAssistantTransport?.status
+                ?.takeIf { it.phase == PanelAssistantTransportPhase.CONNECTED }
+                ?.session
+                ?.let { it.haFacts == null && it.integrationVersion.startsWith("1.0.") } == true
+        },
     )
 
     private fun installPageHandler() = InstallPageHandler(
@@ -872,11 +916,11 @@ class PaneldServer internal constructor(
         }
     }
 
-    /** What Panel Assistant reads over its session: the same health line and status body HTTP serves. */
+    /** Health and status for the authenticated Panel Assistant session. */
     internal suspend fun managementSnapshot() = withContext(Dispatchers.IO) {
         io.panelassistant.android.panelassistant.PanelAssistantManagementSnapshot(
             healthLine(config, appContext.packageName, ::buildToken, ::renderConfigConcurrencyHash) { panelAssistantTransport?.restartHealthToken().orEmpty() },
-            statusJson(storageHealth()),
+            statusJson(storageHealth(), includeVendorPackages = true),
         )
     }
 
@@ -889,6 +933,8 @@ class PaneldServer internal constructor(
         if (op == "webview.observe") return PanelAssistantManageReply(
             PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, withContext(Dispatchers.IO) { webViewUpdate.observe() },
         )
+        if (op == PanelAssistantTransportProtocol.MANAGE_RECOVERY_OBSERVE) return withContext(Dispatchers.IO) {
+            io.panelassistant.android.panelassistant.PanelAssistantRecoveryObservation.reply(appContext) }
         if (op == "webview.install") {
             val requestId = args.opt("request_id") as? String
             val hash = args.opt("artifact_sha256") as? String
@@ -912,7 +958,9 @@ class PaneldServer internal constructor(
             return PanelAssistantManageReply(mapped.outcome, mapped.code, answer.body)
         }
         if (op == MANAGE_STATUS) {
-            val body = withContext(Dispatchers.IO) { statusJson(storageHealth(), homeProofRequested = args.optBoolean("home_proof")) }
+            val body = withContext(Dispatchers.IO) {
+                statusJson(storageHealth(), homeProofRequested = args.optBoolean("home_proof"), includeVendorPackages = true)
+            }
             return PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, JSONObject(body))
         }
         if (op == PanelAssistantTransportProtocol.MANAGE_BUNDLE) return uploadUiBundle(args, PanelAssistantBlobs(auth), bundleAssets, buildToken(), cacheDir)
@@ -984,6 +1032,7 @@ class PaneldServer internal constructor(
         authorizeSensitive = ::authorizeSensitive,
         rejectHardenedNetworkAdb = ::rejectDirectNetworkAdb,
         onHaAreaCommitted = { haArea.onHaAreaCommitted() },
+        pressNetworkAdbOn = pressNetworkAdbOn ?: { applySetting("network_adb", "true") },
     )
 
 
@@ -1003,6 +1052,7 @@ class PaneldServer internal constructor(
         proximityJson = { sensors.proximityJson() },
         powerSafetyJson = { PowerSafetyPresentation.json(pageHealth.powerSafetyAdvisory(managementObservations.snapStaleOk().privilege, { profile.appCanSu }, powerSafety)) },
         haAreaCatalogJson = { haArea.haAreaCatalogJson() },
+        networkAdbExternal = { managementObservations.snapStaleOk().networkAdbExternal },
     )
 
 
@@ -1071,6 +1121,14 @@ class PaneldServer internal constructor(
     )
 
     private fun buildBackupArtifact(request: CompanionBackupRequest, passphrase: String): PanelBackup.Artifact =
+        backupBuilder().build(request, passphrase)
+
+    private val backupFingerprintMemo = BackupFingerprint.Memo()
+
+    /** What the status reports as `backup.fingerprint`; null leaves it out. */
+    private var backupFingerprint: () -> String? = { backupBuilder().fingerprint(backupFingerprintMemo) }
+
+    private fun backupBuilder() =
         PanelBackupBuilder(
             appContext = appContext,
             config = config,
@@ -1082,7 +1140,7 @@ class PaneldServer internal constructor(
             wakeWords = wakeWords,
             calibrations = calibrationCustody(),
             dashboardIssues = issueCustody(),
-        ).build(request, passphrase)
+        )
 
     private fun calibrationCustody() = proximityCalibrations
         ?: io.panelassistant.android.persistence.CatalogProximityCalibrationCustody(appContext)
@@ -1090,11 +1148,12 @@ class PaneldServer internal constructor(
     private fun issueCustody() = dashboardIssueCustody
         ?: io.panelassistant.android.persistence.CatalogDashboardIssueCustody(appContext)
 
-    private suspend fun handleRestore(call: OpCall) {
+    private suspend fun handleRestore(call: OpCall, fetched: FetchedRestoreBody? = null) {
         val executor = AcceptedConfigTransaction.restoreExecutor(
             appContext = appContext,
             config = config,
             transaction = ::acceptedConfigTransaction,
+            haBindingOwnerAuthorized = call.origin.canChangeHaBinding,
             capabilities = { liveCapabilities(managementObservations.snapCache.get().caps) },
             restoreCompanion = { companionBackupOperations().restore(it) },
             profileAdmin = profileAdmin,
@@ -1118,7 +1177,7 @@ class PaneldServer internal constructor(
             scope = scope,
             executor = executor,
             wakeWords = wakeWords,
-        ).handle(call)
+        ).handle(call, fetched)
     }
 
 

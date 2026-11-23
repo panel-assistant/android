@@ -109,7 +109,7 @@ struct PlayerRole::Impl : RoleTeardown {
     /// `message.item`), otherwise copied into an item the protocol task acquires.
     /// @param message The decrypted chunk; `data` points at its message type byte.
     void handle_binary(InboundMessage& message);
-    void handle_stream_start(const ServerPlayerStreamObject& player_obj);
+    void handle_stream_start(const ServerPlayerStreamObject& player_obj, int64_t received_us);
     void handle_stream_end() const;
     void handle_stream_clear();
     void handle_server_command(const ServerCommandMessage& cmd) const;
@@ -172,9 +172,10 @@ struct PlayerRole::Impl : RoleTeardown {
     bool hand_flac_header(const std::string& codec_header, uint16_t ordinal,
                           uint32_t generation) const;
     /// Queues a stream lifecycle event stamped with `generation`, which the drain compares
-    /// against the live counter before dispatching it, and carrying a STREAM_START's `ordinal`.
+    /// against the live counter before dispatching it. A STREAM_START carries its ordinal and
+    /// transport receipt.
     void enqueue_stream_event(PlayerStreamCallbackType event, uint32_t generation,
-                              uint16_t ordinal) const;
+                              uint16_t ordinal, int64_t received_us = 0) const;
     void load_output_delay();
     void persist_output_delay() const;
     uint16_t get_effective_output_delay_ms() const;

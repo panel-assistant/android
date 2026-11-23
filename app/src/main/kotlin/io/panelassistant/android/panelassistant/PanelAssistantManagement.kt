@@ -8,12 +8,13 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-/** The `/health` line and the `/api/v1/status` body, exactly as HTTP serves them. */
+/** The `/health` line and the status body for Panel Assistant's authenticated session. */
 internal data class PanelAssistantManagementSnapshot(val health: String, val status: String)
 
 /** What the panel serves when Panel Assistant manages it over its own session. */
 internal interface PanelAssistantManagement {
     val localAdb: PanelAssistantLocalAdb? get() = null
+    val entityFilters: PanelAssistantEntityFilterManagement? get() = null
 
     suspend fun snapshot(): PanelAssistantManagementSnapshot
 
@@ -34,7 +35,8 @@ internal interface PanelAssistantManagement {
     suspend fun managedProfileRequest(op: String, args: JSONObject, admit: () -> Boolean): PanelAssistantManageReply? = null
 
     /**
-     * Store the Home Assistant facts a push on session [session] states (`ha_area.refresh`, `ha_facts.update`);
+     * Store the Home Assistant facts a push on session [session] states (`ha_area.refresh`, `ha_facts.update`,
+     * `presence.update`);
      * [admit] is asked inside the commit. Returns the sections stored, empty when refused.
      */
     fun storeHaFacts(op: String, args: JSONObject, session: String, admit: () -> Boolean): Set<String> = emptySet()
@@ -54,9 +56,11 @@ internal interface PanelAssistantManagement {
             localAdb: PanelAssistantLocalAdb? = null,
             managedProfiles: suspend (String, JSONObject, () -> Boolean) -> PanelAssistantManageReply? = { _, _, _ -> null },
             haFacts: (String, JSONObject, String, () -> Boolean) -> Set<String> = { _, _, _, _ -> emptySet() },
+            entityFilters: PanelAssistantEntityFilterManagement? = null,
             serve: suspend (String, JSONObject, () -> Unit) -> PanelAssistantManageReply? = { _, _, _ -> null },
         ): PanelAssistantManagement = object : PanelAssistantManagement {
             override val localAdb = localAdb
+            override val entityFilters = entityFilters
             override suspend fun snapshot() = read()
 
             override suspend fun applySettings(settings: Map<String, String>, admit: () -> Boolean) = write(settings, admit)
@@ -139,9 +143,11 @@ internal class PanelAssistantManagementRequests(
     private val maxRemembered: Int = 64,
     private val sharedSettings: PanelAssistantSharedSettingsStore? = null,
     private val logs: PanelAssistantLogs? = null,
+    private val onEntityFilterApplied: () -> Unit = {},
 ) {
     /** The log grant this session opened; a late request never changes a later session's grant. */
     private val logLease = logs?.lease()
+    private val entityFilterBinding = management.entityFilters?.captureSession(session)
     /**
      * Shared-settings applies in the order the session received them (section 25.3): each takes a ticket when
      * received, and one whose worker runs after a later ticket's answers `superseded` and changes nothing, so
@@ -153,16 +159,28 @@ internal class PanelAssistantManagementRequests(
     private val job = SupervisorJob(parent.coroutineContext[Job])
     private val scope = CoroutineScope(parent.coroutineContext + job)
 
-    private class Answer(val commandId: String, val outcome: String, val code: String?, val result: Any?)
+    private class Answer(
+        val commandId: String,
+        val outcome: String,
+        val code: String?,
+        val result: Any?,
+        val entityFilterApplied: Boolean = false,
+    )
 
-    /** One message to send: built with its message id, then [after] once it has left. */
-    private class Outgoing(val after: () -> Unit = {}, val build: (Long) -> String)
+    /** [after] preserves the relay's existing message-build completion. */
+    private class Outgoing(
+        val after: () -> Unit = {},
+        val entityFilterApplied: Boolean = false,
+        val build: (Long) -> String,
+    )
 
     private val lock = Any()
     @Volatile private var closed = false
     /** Answers by command ID, kept for repeats; a running request maps to null. */
     private val answers = LinkedHashMap<String, Answer?>()
     private val outbox = ArrayDeque<Outgoing>()
+    /** The sole sender can have only one management frame between [next] and [onSent]. */
+    private var entityFilterAppliedMessageId: Long? = null
     /** The relay connections this session carries, by user and connection. */
     private val relays = HashMap<String, Relay>()
 
@@ -171,12 +189,13 @@ internal class PanelAssistantManagementRequests(
         wake.trySend(Unit)
     }
 
-    private fun enqueue(answer: Answer) = enqueue(Outgoing { id ->
+    private fun enqueue(answer: Answer) = enqueue(Outgoing(entityFilterApplied = answer.entityFilterApplied) { id ->
         PanelAssistantTransportProtocol.commandResult(id, session.token, answer.commandId, answer.outcome, answer.code, answer.result)
     })
 
     fun onRequest(event: PanelAssistantSessionEvent.Manage) {
-        if (event.op.startsWith("adb.") && event.origin != null) {
+        if ((event.op.startsWith("adb.") || event.op == PanelAssistantEntityFilterManagement.APPLY ||
+                event.op == PanelAssistantEntityFilterManagement.RELEASE) && event.origin != null) {
             if (event.session == session.token) enqueue(Answer(event.commandId, "refused", "not_commandable", null))
             return
         }
@@ -201,9 +220,14 @@ internal class PanelAssistantManagementRequests(
         } else {
             0L
         }
+        // A presence result belongs to the request current when it arrived, in frame order with restatements.
+        val stamped = if (event.op == PanelAssistantTransportProtocol.MANAGE_PRESENCE_UPDATE) {
+            event.copy(args = JSONObject((event.args ?: JSONObject()).toString())
+                .put(PanelAssistantPresenceStore.STAMP, PanelAssistantPresenceStore.requestStamp()))
+        } else event
         scope.launch {
             val answer = try {
-                run(event, receivedAt, ticket)
+                run(stamped, receivedAt, ticket)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -321,6 +345,21 @@ internal class PanelAssistantManagementRequests(
         fun refused(code: String) = Answer(event.commandId, PanelAssistantTransportProtocol.OUTCOME_REFUSED, code, null)
         val deadline = event.deadlineMs ?: return refused(PanelAssistantCommandProcessor.CODE_INVALID_VALUE)
         if (monotonicMillis() - receivedAt > deadline) return refused(PanelAssistantCommandProcessor.CODE_EXPIRED)
+        if (event.op == PanelAssistantEntityFilterManagement.APPLY || event.op == PanelAssistantEntityFilterManagement.RELEASE) {
+            if (event.argsMalformed) return refused(PanelAssistantCommandProcessor.CODE_INVALID_VALUE)
+            if (PanelAssistantTransportProtocol.CAPABILITY_MANAGEMENT !in session.capabilities ||
+                PanelAssistantEntityFilterManagement.CAPABILITY !in session.capabilities) {
+                return refused(PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE)
+            }
+            val handler = management.entityFilters ?: return refused(PanelAssistantCommandProcessor.CODE_UNKNOWN_COMMAND)
+            val reply = handler.request(event.op, event.args ?: JSONObject(), entityFilterBinding) {
+                !closed && monotonicMillis() - receivedAt <= deadline
+            } ?: return refused(PanelAssistantCommandProcessor.CODE_UNKNOWN_COMMAND)
+            return Answer(
+                event.commandId, reply.outcome, reply.code, reply.result,
+                entityFilterApplied = reply.outcome == PanelAssistantTransportProtocol.OUTCOME_APPLIED,
+            )
+        }
         if (event.op.startsWith("adb.")) {
             if (PanelAssistantTransportProtocol.CAPABILITY_LOCAL_ADB !in session.capabilities) return refused("not_commandable")
             if (event.op == "adb.cmd" && PanelAssistantTransportProtocol.CAPABILITY_LOCAL_ADB_COMMANDS !in session.capabilities) return refused("not_commandable")
@@ -360,7 +399,8 @@ internal class PanelAssistantManagementRequests(
                 }
             }
             // Facts belong to the session that states them: a push from an ended or replaced session stores nothing.
-            PanelAssistantTransportProtocol.MANAGE_HA_AREA_REFRESH, PanelAssistantTransportProtocol.MANAGE_HA_FACTS_UPDATE -> {
+            PanelAssistantTransportProtocol.MANAGE_HA_AREA_REFRESH, PanelAssistantTransportProtocol.MANAGE_HA_FACTS_UPDATE,
+            PanelAssistantTransportProtocol.MANAGE_PRESENCE_UPDATE -> {
                 val admit = { !closed && monotonicMillis() - receivedAt <= deadline }
                 val stored = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     management.storeHaFacts(event.op, event.args ?: JSONObject(), session.token, admit)
@@ -397,6 +437,7 @@ internal class PanelAssistantManagementRequests(
         val ending = io.panelassistant.android.control.RemoteDebugSecurityTransitionGate.withLock {
             synchronized(lock) {
                 closed = true
+                entityFilterAppliedMessageId = null
                 relays.values.toList().also { relays.clear() }
             }
         }
@@ -410,8 +451,27 @@ internal class PanelAssistantManagementRequests(
 
     /** The next message to send as message [id], or null. */
     fun next(id: Long): String? {
-        val outgoing = synchronized(lock) { outbox.removeFirstOrNull() } ?: return null
+        val outgoing = synchronized(lock) {
+            if (closed) return null
+            val next = outbox.removeFirstOrNull() ?: return null
+            entityFilterAppliedMessageId = id.takeIf { next.entityFilterApplied }
+            next
+        }
         return outgoing.build(id).also { outgoing.after() }
+    }
+
+    /** Called by the sole sender only after the exact frame's send has returned successfully. */
+    fun onSent(id: Long) {
+        val refresh = synchronized(lock) {
+            if (closed || entityFilterAppliedMessageId != id) return
+            entityFilterAppliedMessageId = null
+            onEntityFilterApplied
+        }
+        try {
+            refresh()
+        } catch (_: Exception) {
+            // A diagnostic status refresh cannot fail an already-sent management reply.
+        }
     }
 
     private companion object {

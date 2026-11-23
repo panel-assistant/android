@@ -9,15 +9,19 @@ import io.panelassistant.android.audio.MicrophoneStatus
 import io.panelassistant.android.audio.MicrophoneSource
 import io.panelassistant.android.audio.PcmConsumer
 import io.panelassistant.android.audio.PcmFrame
+import io.panelassistant.android.media.PanelMediaCommand
+import io.panelassistant.android.media.PanelMediaPlayer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import io.panelassistant.android.panelassistant.PanelAssistantTransportConnection
@@ -118,12 +122,27 @@ class VoiceAssistantCoordinatorTest {
 
     /** When set, each sound plays until it completes, as the media player's Stop would end it. */
     @Volatile private var sounding: CompletableDeferred<Unit>? = null
+
+    private class SpeakerRelease {
+        val releasing = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+    }
+
+    private var speakerRelease: SpeakerRelease? = null
     private val playback = object : AssistPlayback {
         override suspend fun play(url: String) {
             played += url
             mic.leases.firstOrNull()?.let { pausedWhilePlaying += it.paused }
             state.set(VoiceState.RESPONDING)
-            sounding?.await()
+            val cleanup = speakerRelease
+            try {
+                sounding?.await()
+            } finally {
+                if (cleanup != null) withContext(NonCancellable) {
+                    cleanup.releasing.complete(Unit)
+                    cleanup.release.await()
+                }
+            }
         }
 
         override suspend fun playStream(streamId: String): Boolean {
@@ -233,6 +252,128 @@ class VoiceAssistantCoordinatorTest {
         assertEquals(ConfiguredMicrophoneSource.audioSourceFor("mic"), built[1].first)
         assertEquals(listOf(MicPurpose.WAKE_WORD), built[1].second.activeLeases.map { it.purpose })
         assertTrue("nothing still listens through the old source", first.activeLeases.isEmpty())
+    }
+
+    // ---- a dashboard page records: the wake word steps aside, and nothing re-arms underneath it -------
+    // Invariant: from yieldToPage() answering true until resumeAfterPage(), the coordinator holds no
+    // microphone lease, whatever else asks it to listen; and resumeAfterPage() arms from the settings then current.
+
+    private fun heldLeases() = mic.leases.filter { !it.closed }.map { it.purpose }
+
+    @Test
+    fun `a page yield releases the wake word's microphone`() {
+        val c = coordinator()
+        c.start()
+        assertEquals(listOf(MicPurpose.WAKE_WORD), heldLeases())
+        assertTrue(c.yieldToPage())
+        assertEquals("the page gets the hardware to itself", emptyList<MicPurpose>(), heldLeases())
+        assertFalse(c.listening)
+        assertEquals(VoiceState.IDLE, state.current())
+    }
+
+    @Test
+    fun `nothing re-arms the wake word while a page holds the microphone`() {
+        val c = coordinator()
+        c.start()
+        assertTrue(c.yieldToPage())
+        val triggers = mapOf<String, () -> Unit>(
+            "a settings change" to { c.start() },
+            "a foreground retry" to { c.retryStart() },
+            "a mute change" to { muted = true; c.microphoneMuteChanged(); muted = false; c.microphoneMuteChanged() },
+            "the dashboard coming forward" to { c.retryStart() },
+        )
+        for ((name, trigger) in triggers) {
+            trigger()
+            assertEquals("$name must not re-arm under the page", emptyList<MicPurpose>(), heldLeases())
+        }
+        assertTrue("press-to-talk is refused while the page records", c.trigger() is VoiceTestTrigger.Result.Refused)
+        assertEquals("the owner's level meter waits for the page", VoiceAssistantCoordinator.PAGE_REASON, c.diagnosticsAction("level", "tab-1"))
+        assertEquals(emptyList<MicPurpose>(), heldLeases())
+    }
+
+    @Test
+    fun `an announcement asking to listen plays but does not listen while a page records`() {
+        val c = coordinator()
+        c.start()
+        assertTrue(c.yieldToPage())
+        val done = CompletableDeferred<Boolean>()
+        c.announce(VoiceAnnouncement("question.mp3", null, listenAfter = true) { done.complete(it) })
+        assertFalse(runBlocking { withTimeout(2_000) { done.await() } })
+        awaitRunFinished(c)
+        assertEquals(listOf("question.mp3"), played)
+        assertTrue("no turn opens the microphone under the page", runners.isEmpty())
+        assertEquals(emptyList<MicPurpose>(), heldLeases())
+    }
+
+    @Test
+    fun `the wake word listens again when the page is done`() {
+        val c = coordinator()
+        c.start()
+        assertTrue(c.yieldToPage())
+        c.resumeAfterPage()
+        settleUntil { c.listening }
+        assertEquals(listOf(MicPurpose.WAKE_WORD), heldLeases())
+        assertTrue(c.listening)
+        c.resumeAfterPage()
+        settleUntil { heldLeases().size > 1 }
+        assertEquals("a second resume arms nothing more", listOf(MicPurpose.WAKE_WORD), heldLeases())
+    }
+
+    @Test
+    fun `the wake word waits for every page holding the microphone`() {
+        val c = coordinator()
+        c.start()
+        assertTrue(c.yieldToPage())
+        assertTrue("a replaced dashboard's page and the new one", c.yieldToPage())
+        c.resumeAfterPage()
+        settleUntil { c.listening }
+        assertEquals("one page still records", emptyList<MicPurpose>(), heldLeases())
+        c.resumeAfterPage()
+        settleUntil { c.listening }
+        assertEquals(listOf(MicPurpose.WAKE_WORD), heldLeases())
+    }
+
+    @Test
+    fun `settings changed while a page recorded apply when it is done`() {
+        val c = coordinator()
+        c.start()
+        assertTrue(c.yieldToPage())
+        settings = settings.copy(enabled = false)
+        c.start()
+        c.resumeAfterPage()
+        assertEquals("voice was turned off meanwhile, so nothing listens", emptyList<MicPurpose>(), heldLeases())
+        assertEquals(VoiceState.OFF, state.current())
+    }
+
+    @Test
+    fun `a page is refused while a voice turn holds the microphone, and the turn keeps it`() {
+        val c = coordinator()
+        c.start()
+        assertTrue(c.trigger() is VoiceTestTrigger.Result.Accepted)
+        awaitRunner(0)
+        val before = heldLeases()
+        assertFalse(c.yieldToPage())
+        assertEquals("the turn is not cut off", before, heldLeases())
+    }
+
+    @Test
+    fun `a page is refused while the owner's level meter runs`() {
+        val c = coordinator()
+        c.start()
+        assertNull(c.diagnosticsAction("level", "tab-1"))
+        assertFalse(c.yieldToPage())
+        assertEquals(listOf(MicPurpose.WAKE_WORD, MicPurpose.CALIBRATION), heldLeases())
+    }
+
+    @Test
+    fun `a page yield on a panel with voice off holds nothing and resumes nothing`() {
+        settings = settings.copy(enabled = false)
+        val c = coordinator()
+        c.start()
+        assertTrue(c.yieldToPage())
+        c.resumeAfterPage()
+        assertEquals(emptyList<MicPurpose>(), heldLeases())
+        assertEquals(VoiceState.OFF, state.current())
     }
 
     @After
@@ -1317,6 +1458,70 @@ class VoiceAssistantCoordinatorTest {
         val done = CompletableDeferred<Boolean>()
         c.announce(VoiceAnnouncement("message.mp3", null, listenAfter = false) { done.complete(it) })
         assertFalse(runBlocking { withTimeout(2_000) { done.await() } })
+    }
+
+    private fun coordinatorWithPlayingAnnouncement(): Pair<VoiceAssistantCoordinator, SpeakerRelease> {
+        val c = coordinator(on = parkedScope())
+        val cleanup = SpeakerRelease()
+        sounding = CompletableDeferred()
+        speakerRelease = cleanup
+        c.start()
+        c.announce(VoiceAnnouncement("old.mp3", null, listenAfter = false) {})
+        drainParked()
+        assertEquals(listOf("old.mp3"), played)
+        sounding = null
+        speakerRelease = null
+        return c to cleanup
+    }
+
+    private fun mediaPlayer(c: VoiceAssistantCoordinator) = PanelMediaPlayer(
+        streams = { _, _, _ -> error("an announcement should not use the media output") },
+        post = { it() },
+        announce = { url, stream -> c.announceStreamedMedia(url, requireNotNull(stream)) },
+        cancelAnnouncement = {},
+        ownerStopped = c::ownerStopped,
+        muted = { false },
+        setMuted = {},
+    )
+
+    @Test
+    fun `native Stop silences an accepted streamed media announcement waiting for speaker release`() {
+        val (c, oldSpeaker) = coordinatorWithPlayingAnnouncement()
+        val media = mediaPlayer(c)
+        assertTrue(media.command(PanelMediaCommand.Play("https://example.test/new.mp3", announce = true, stream = "next")))
+        drainParked()
+        assertTrue("the old speaker is still releasing", oldSpeaker.releasing.isCompleted)
+
+        media.command(PanelMediaCommand.Stop)
+        oldSpeaker.release.complete(Unit)
+        drainParked()
+
+        assertEquals(listOf("old.mp3"), played)
+        assertFalse(c.running)
+    }
+
+    @Test
+    fun `native Stop reports the newest waiting satellite announcement stopped once`() {
+        val (c, oldSpeaker) = coordinatorWithPlayingAnnouncement()
+        val media = mediaPlayer(c)
+        val superseded = mutableListOf<Boolean>()
+        val stopped = mutableListOf<Boolean>()
+        c.announce(VoiceAnnouncement("first.mp3", null, listenAfter = false, stream = "first", done = { superseded += it }))
+        drainParked()
+        assertTrue("the old speaker is still releasing", oldSpeaker.releasing.isCompleted)
+        c.announce(VoiceAnnouncement("new.mp3", null, listenAfter = true, stream = "new", done = { stopped += it }))
+        drainParked()
+
+        media.command(PanelMediaCommand.Stop)
+        media.command(PanelMediaCommand.Stop)
+        assertEquals("the latest request is stopped while the old output is still releasing", listOf(true), stopped)
+        oldSpeaker.release.complete(Unit)
+        drainParked()
+
+        assertEquals(listOf("old.mp3"), played)
+        assertEquals(listOf(false), superseded)
+        assertEquals(listOf(true), stopped)
+        assertTrue(runners.isEmpty())
     }
 
     @Test

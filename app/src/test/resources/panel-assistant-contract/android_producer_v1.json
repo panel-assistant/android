@@ -135,7 +135,7 @@
           "local_adb_commands_v1",
           "ui_subscribe",
           "ui_bundle",
-          "rest_retired",
+          "rest_api_optional",
           "unknown_state",
           "logs",
           "notifications_v2",
@@ -169,8 +169,9 @@
           "family": "relay",
           "force_update": false
         }],
-        "contract_digest": "91b13b197b92b36d9a35368819b9372203d8bb8b9e4bc4bfd1e5832be0c1a1b0",
+        "contract_digest": "eb810633796151f43a5893c556b94b9ce1c8efefb1e31d3823ad540202bd4eed",
         "managed_profiles": {"version": 1},
+        "rest_api_fallback": 1,
         "id": 1,
         "type": "panel_assistant/hello",
         "did": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
@@ -232,7 +233,7 @@
       }
     }
   ],
-  "sourceRevision": "63a3a795bd1c9b79fcc59f7ed27fa735e597d21c",
+  "sourceRevision": "c88efe0f12b2a87e72c21127dc887b878c508277",
   "channelDescriptors": [
     {
       "entity_category": null,

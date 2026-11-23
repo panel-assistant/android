@@ -114,6 +114,7 @@ internal class PanelAssistantVoice(
     private val log: (String) -> Unit = {},
     /** Home Assistant's colour for each wake word's pipeline, as opaque ARGB; the same on every panel. */
     private val onColors: (Map<String, Int>) -> Unit = {},
+    private val acceptVoiceStream: (String) -> Unit = {},
 ) {
     /** Signalled whenever a request is waiting for the session loop. */
     val wake = Channel<Unit>(Channel.CONFLATED)
@@ -124,11 +125,16 @@ internal class PanelAssistantVoice(
     private val requests = HashMap<Long, Outbound>()
     private val turns = HashMap<Long, VoiceTurn>()
 
-    private class Live(val connection: PanelAssistantTransportConnection, val token: String, val baseUrl: String)
+    private class Live(
+        val connection: PanelAssistantTransportConnection,
+        val token: String,
+        val baseUrl: String,
+        val voiceRunPipeline: Boolean,
+    )
 
     private sealed interface Outbound {
         data object Configure : Outbound
-        class Run(val turn: VoiceTurn) : Outbound
+        class Run(val turn: VoiceTurn, val pipelineId: String?) : Outbound
         class Played(val announceId: String?, val stopped: Boolean) : Outbound
         class Cancel(val runId: Long) : Outbound
     }
@@ -136,15 +142,20 @@ internal class PanelAssistantVoice(
     /** Whether the panel offers voice on its next session. */
     fun offered(): Boolean = configuration() != null
 
+    /** Whether a named dashboard press can be admitted without showing a refusal. */
+    fun supportsPipelineSelection(): Boolean = synchronized(lock) { live?.voiceRunPipeline == true }
+
     /** The panel's wake words or pipelines changed; tell a live session. */
     fun configurationChanged() = enqueue(Outbound.Configure)
 
-    /** Start one conversation turn; null when no session carries voice. */
-    fun begin(wakeWordId: String?, continued: Boolean): VoiceTurn? {
+    /** Start one conversation turn; null when the live session cannot carry the requested turn. */
+    fun begin(wakeWordId: String?, continued: Boolean, pipelineId: String? = null): VoiceTurn? {
         val turn = synchronized(lock) {
             val session = live ?: return null
+            // A dashboard press can race a reconnect. Check the grant on the session that queues this turn.
+            if (pipelineId != null && !session.voiceRunPipeline) return null
             VoiceTurn(scope, session.connection, wakeWordId, continued, ::cancel).also {
-                outbound.addLast(Outbound.Run(it))
+                outbound.addLast(Outbound.Run(it, pipelineId))
             }
         }
         wake.trySend(Unit)
@@ -173,9 +184,9 @@ internal class PanelAssistantVoice(
 
     // --- The session loop's side. Called only from that one coroutine. ---
 
-    fun open(connection: PanelAssistantTransportConnection, token: String, baseUrl: String) {
+    fun open(connection: PanelAssistantTransportConnection, token: String, baseUrl: String, voiceRunPipeline: Boolean = false) {
         synchronized(lock) {
-            live = Live(connection, token, baseUrl)
+            live = Live(connection, token, baseUrl, voiceRunPipeline)
             outbound.clear()
             outbound.addLast(Outbound.Configure)
         }
@@ -217,6 +228,7 @@ internal class PanelAssistantVoice(
                 message.put("type", COMMAND_VOICE_RUN)
                     .put("wake_word_id", item.turn.wakeWordId ?: JSONObject.NULL)
                     .put("continued", item.turn.continued)
+                item.pipelineId?.let { message.put("pipeline_id", it) }
             }
             is Outbound.Played -> {
                 message.put("type", COMMAND_VOICE_PLAYED)
@@ -301,7 +313,7 @@ internal class PanelAssistantVoice(
             url = resolve(url),
             preannounceUrl = (event.opt("preannounce_url") as? String)?.takeIf { it.isNotBlank() }?.let(::resolve),
             listenAfter = event.opt("listen_after") == true,
-            stream = streamedId(event),
+            stream = streamedId(event)?.also(acceptVoiceStream),
             message = (event.opt("message") as? String)?.takeIf { it.isNotBlank() },
         )
     }
@@ -323,7 +335,9 @@ internal class PanelAssistantVoice(
     private fun turnEvent(event: JSONObject?): VoiceTurnEvent? = when (event?.optString("kind")) {
         "listen_end" -> VoiceTurnEvent.ListenEnd
         "play" -> (event.opt("url") as? String)?.takeIf { it.isNotBlank() }?.let { url ->
-            VoiceTurnEvent.Play(resolve(url), event.opt("continue_conversation") == true, streamedId(event))
+            VoiceTurnEvent.Play(
+                resolve(url), event.opt("continue_conversation") == true, streamedId(event)?.also(acceptVoiceStream),
+            )
         }
         "error" -> VoiceTurnEvent.Failed((event.opt("code") as? String).orEmpty().ifEmpty { "error" })
         // Only Panel Assistant releases that show the conversation send these; earlier ones never do.

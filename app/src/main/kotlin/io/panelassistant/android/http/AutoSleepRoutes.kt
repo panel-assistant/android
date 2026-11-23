@@ -109,14 +109,14 @@ internal fun presenceSourcesJson(catalog: HaPresenceSourceCatalog): String {
         .put("chosen", JSONArray().apply {
             catalog.chosen.forEach { id ->
                 val row = byId[id]
-                put(JSONObject().put("entity_id", id).put("name", row?.friendlyName ?: id)
+                put(JSONObject().put("entity_id", id).put("name", row?.name ?: id)
                     .put("area_name", row?.areaName.orEmpty()).put("missing", row == null))
             }
         })
         .put("missing", JSONArray(catalog.missing))
         .put("candidates", JSONArray().apply {
             catalog.candidates.forEach {
-                put(JSONObject().put("entity_id", it.entityId).put("name", it.friendlyName)
+                put(JSONObject().put("entity_id", it.entityId).put("name", it.name)
                     .put("area_name", it.areaName).put("device_class", it.deviceClass).put("platform", it.platform))
             }
         })

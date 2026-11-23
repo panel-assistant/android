@@ -2,11 +2,13 @@ package io.panelassistant.android.panelassistant
 
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.panelassistant.android.util.BoundedStreams
+import io.panelassistant.android.util.ByteLimitExceeded
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -64,44 +66,76 @@ internal class PanelAssistantBlobs(
      * PUT [file] to the upload slot [token] names; the reference to it once Panel Assistant confirms it
      * received exactly these bytes, else null.
      */
-    suspend fun upload(token: String, file: File, type: String): Reference? = upload(token, file.length(), type, file::inputStream)
+    suspend fun upload(token: String, file: File, type: String): Reference? =
+        upload(token, file.length(), type, Long.MAX_VALUE) { output -> file.inputStream().use { it.copyTo(output, BUFFER_BYTES) } }
 
     /** [upload] for bytes already in memory (a relayed request's answer). */
     suspend fun upload(token: String, bytes: ByteArray, type: String): Reference? =
-        upload(token, bytes.size.toLong(), type) { bytes.inputStream() }
+        upload(token, bytes.size.toLong(), type, Long.MAX_VALUE) { it.write(bytes) }
 
-    private suspend fun upload(token: String, size: Long, type: String, body: () -> java.io.InputStream): Reference? = withContext(Dispatchers.IO) {
+    /**
+     * [upload] a body [write] produces as it goes, sent in chunks so its size need not be known first; size and
+     * SHA-256 are taken from the bytes as they leave. More than [maxBytes] throws [ByteLimitExceeded]. A [write]
+     * that throws abandons the request without its closing chunk, so Panel Assistant never takes part of a body
+     * as the whole; an I/O failure answers null and any other failure is rethrown.
+     */
+    suspend fun uploadStreaming(token: String, type: String, maxBytes: Long, write: (OutputStream) -> Unit): Reference? =
+        upload(token, null, type, maxBytes, write)
+
+    private suspend fun upload(
+        token: String,
+        size: Long?,
+        type: String,
+        maxBytes: Long,
+        write: (OutputStream) -> Unit,
+    ): Reference? = withContext(Dispatchers.IO) {
         if (!TOKEN.matches(token)) return@withContext null
         val path = PATH + token
         val connection = runCatching { open(path, "PUT") }.getOrNull() ?: return@withContext null
         try {
             connection.doOutput = true
-            connection.setFixedLengthStreamingMode(size)
+            if (size != null) connection.setFixedLengthStreamingMode(size) else connection.setChunkedStreamingMode(BUFFER_BYTES)
             connection.setRequestProperty("Content-Type", type)
-            val digest = MessageDigest.getInstance("SHA-256")
-            connection.outputStream.use { output ->
-                body().use { input ->
-                    val buffer = ByteArray(BUFFER_BYTES)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        digest.update(buffer, 0, read)
-                        output.write(buffer, 0, read)
-                    }
-                }
-            }
-            val sha256 = hex(digest.digest())
+            val body = DigestingOutput(connection.outputStream, maxBytes)
+            // Closed only once the whole body is written: closing ends the request as complete.
+            write(body)
+            body.finish()
+            val sent = body.count
+            val sha256 = hex(body.digest.digest())
+            if (size != null && sent != size) return@withContext null
             if (connection.responseCode != HttpURLConnection.HTTP_OK) return@withContext null
             val received = runCatching {
                 JSONObject(connection.inputStream.use { String(BoundedStreams.readBytes(it, RECEIPT_BYTES), Charsets.UTF_8) })
             }.getOrNull() ?: return@withContext null
-            if (received.optLong("size", -1) != size || received.optString("sha256") != sha256) return@withContext null
-            Reference(path, size, sha256, type)
+            if (received.optLong("size", -1) != sent || received.optString("sha256") != sha256) return@withContext null
+            Reference(path, sent, sha256, type)
         } catch (_: IOException) {
             null
         } finally {
             connection.disconnect()
         }
+    }
+
+    /** Counts and hashes what passes; [close] is ignored so a writer's own close cannot end the request early. */
+    private class DigestingOutput(private val target: OutputStream, private val maxBytes: Long) : OutputStream() {
+        val digest: MessageDigest = MessageDigest.getInstance("SHA-256")
+        var count = 0L
+            private set
+
+        override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            if (count + len > maxBytes) throw ByteLimitExceeded(maxBytes)
+            digest.update(b, off, len)
+            target.write(b, off, len)
+            count += len
+        }
+
+        override fun flush() = target.flush()
+
+        override fun close() = Unit
+
+        fun finish() = target.close()
     }
 
     private fun open(path: String, method: String): HttpURLConnection? {

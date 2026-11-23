@@ -1,5 +1,8 @@
 package io.panelassistant.android.http
 
+import com.sun.net.httpserver.HttpServer
+import com.sun.net.httpserver.HttpsConfigurator
+import com.sun.net.httpserver.HttpsServer
 import io.ktor.client.request.accept
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.statement.HttpResponse
@@ -19,7 +22,17 @@ import io.panelassistant.android.haUrl
 import io.panelassistant.android.panelassistant.PanelAssistantManagedSettings
 import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.setHaConnection
+import io.panelassistant.android.setHaUrlHandover
 import io.panelassistant.android.setHaRefreshToken
+import java.io.File
+import java.net.InetSocketAddress
+import java.security.KeyStore
+import java.security.Security
+import java.security.cert.X509Certificate
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Test
@@ -122,6 +135,97 @@ class HaTrustedCertificatesAdmissionTest {
             assertEquals(stored("selfB"), config.certificates())
             assertNull(response.headers["X-ha-paneld-Ignored"])
         })
+
+    @Test fun `install probes the delivered certificate on HTTPS and keeps it only for the selected host`() {
+        val keytool = File(System.getProperty("java.home"), "bin/keytool")
+        val store = kotlin.io.path.createTempDirectory("ha-handover-tls").toFile()
+        val originalFactory = HttpsURLConnection.getDefaultSSLSocketFactory()
+        val alreadyInstalled = Security.getProvider(HaServerTrust.PROVIDER_NAME) != null
+        try {
+            val material = File(store, "tls.p12")
+            val pass = "throwaway-test-store"
+            val process = ProcessBuilder(
+                keytool.absolutePath, "-genkeypair", "-alias", "test", "-keyalg", "EC", "-groupname", "secp256r1",
+                "-dname", "CN=ha.example", "-ext", "SAN=IP:127.0.0.1", "-validity", "2",
+                "-keystore", material.absolutePath, "-storetype", "PKCS12", "-storepass", pass,
+            ).redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().use { it.readText() }
+            assertEquals(0, process.waitFor(), output)
+            val keys = KeyStore.getInstance("PKCS12").apply {
+                material.inputStream().use { load(it, pass.toCharArray()) }
+            }
+            val delivered = HaServerTrust.toPem(listOf(keys.getCertificate("test") as X509Certificate))
+            val managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
+                init(keys, pass.toCharArray())
+            }
+            val serverTls = SSLContext.getInstance("TLS").apply { init(managers.keyManagers, null, null) }
+            HaServerTrust.install()
+            val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply {
+                init(null as KeyStore?)
+            }
+            val clientTls = SSLContext.getInstance("TLS").apply { init(null, trust.trustManagers, null) }
+            HttpsURLConnection.setDefaultSSLSocketFactory(clientTls.socketFactory)
+
+            val primaryAnswers = java.util.concurrent.atomic.AtomicBoolean(true)
+            val tls = HttpsServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+                httpsConfigurator = HttpsConfigurator(serverTls)
+                serveHaProviders { primaryAnswers.get() }
+            }
+            val fallback = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply { serveHaProviders { true } }
+            try {
+                val primaryUrl = "https://127.0.0.1:${tls.address.port}"
+                val fallbackUrl = "http://127.0.0.1:${fallback.address.port}"
+                val handover = mapOf("ha_url_handover" to primaryUrl, HANDOVER_ALTERNATES_KEY to fallbackUrl)
+                post(lanPeer, handover, { config, response ->
+                    assertTrue(response.status.value in 200..299, response.bodyAsText())
+                    assertEquals(fallbackUrl, config.haUrl)
+                })
+                post(lanPeer, handover + (key to delivered), { config, response ->
+                    assertTrue(response.status.value in 200..299, response.bodyAsText())
+                    assertEquals(primaryUrl, config.haUrl)
+                    assertEquals(delivered, config.certificates())
+                })
+                primaryAnswers.set(false)
+                post(lanPeer, handover + (key to delivered), { config, response ->
+                    assertTrue(response.status.value in 200..299, response.bodyAsText())
+                    assertEquals(fallbackUrl, config.haUrl)
+                    assertEquals("", config.certificates())
+                })
+            } finally {
+                tls.stop(0)
+                fallback.stop(0)
+            }
+        } finally {
+            HttpsURLConnection.setDefaultSSLSocketFactory(originalFactory)
+            if (!alreadyInstalled) Security.removeProvider(HaServerTrust.PROVIDER_NAME)
+            store.deleteRecursively()
+        }
+    }
+
+    private fun HttpServer.serveHaProviders(answers: () -> Boolean) {
+        createContext("/auth/providers") { exchange ->
+            val valid = answers()
+            val body = """{"providers":[{"name":"Home Assistant Local","id":null,"type":"homeassistant"}]}""".toByteArray()
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(if (valid) 200 else 404, if (valid) body.size.toLong() else -1)
+            if (valid) exchange.responseBody.use { it.write(body) }
+            exchange.close()
+        }
+        start()
+    }
+
+    @Test fun `a corrected setup address cannot inherit a different host's pending certificate`() {
+        for (url in listOf("https://127.0.0.1:8123", "http://127.0.0.1:8123", "https://ha.example:8123")) {
+            post(lanPeer, mapOf("ha_url" to url), { config, response ->
+                assertTrue(response.status.value in 200..299, response.bodyAsText())
+                assertEquals(url, config.haUrl)
+                assertEquals(if (url == "https://127.0.0.1:8123") stored("selfB") else "", config.certificates())
+            }) {
+                setHaUrlHandover("https://127.0.0.1:9")
+                assertTrue(applyBatch { setRaw(requireNotNull(io.panelassistant.android.config.SettingsRegistry.spec(key)), stored("selfB")) })
+            }
+        }
+    }
 
     @Test fun `a handover to a configured panel succeeds but names the certificate it ignored`() =
         post(lanPeer, mapOf("ha_setup_handover" to "true", "ha_url_handover" to "https://other.example:8123", key to pem("selfB")), { config, response ->

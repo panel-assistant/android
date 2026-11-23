@@ -14,7 +14,6 @@ import android.widget.FrameLayout
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import io.panelassistant.android.control.BottomSwipeDetector
 import io.panelassistant.android.control.BuiltinDashboard
-import io.panelassistant.android.dashboard.EntityLearningProtocol
 import io.panelassistant.android.dashboard.InjectionScript
 import io.panelassistant.android.util.DashboardTheme
 
@@ -165,19 +164,7 @@ internal fun createDashboardWebView(
         }
     }.onFailure { Log.w(TAG, "panel notifications unavailable", it) }
     entityGate.installDocumentStartFilter(this, config, documentStartOrigins)
-    if (config.dashboardEntityLearningEnabled) runCatching {
-        if (webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
-                this,
-                EntityLearningProtocol.documentStartScript(
-                    config.haEffectiveUrl,
-                    documentStartOrigins,
-                    BuildConfig.FEATURE_COSTS_ENABLED,
-                ),
-                documentStartOrigins,
-            )
-        }
-    }.onFailure { Log.w(TAG, "entity-learning access observer unavailable", it) }
+    bridge.installLegacyLearning(this, config)
     // Last on purpose: it must be the outermost WebSocket wrapper to see every outbound theme save
     // (see dashboardThemeSocketJs). Under Follow nothing is installed.
     if (forcedThemeDark != null) runCatching {
@@ -198,6 +185,9 @@ internal fun createDashboardWebView(
         runCatching { destroy() }
         throw ExternalV2BridgeUnavailable(error)
     }
+    // Only a captured observer reads its assets. Its access-only collector leaves the
+    // WebSocket and the outermost theme wrapper above untouched, even after frontend discovery.
+    bridge.installLearningScripts(this, config)
 }
 
 /**
@@ -246,22 +236,22 @@ internal fun shouldEnableWebViewDebugging(networkAdbEnabled: Boolean, hardenedSe
  * HALs on these panels cannot share with the session. Declaring CAMERA for the service must never
  * arm that branch by accident.
  *
- * Microphone capture needs three things, and the Android permission is the least of them. It needs
- * an explicit opt-in, because provisioning grants `RECORD_AUDIO` to every panel and a granted
- * permission is therefore not a decision anybody made about this page. It needs an idle shared
- * source, because the panel has one microphone and one capture client, so handing the page a
- * recorder while ha-paneld holds a lease takes the microphone from one of them silently. And it
- * needs the permission itself. A resource this build does not understand is never granted.
+ * Microphone capture needs three things here. The owner's setting, because provisioning grants
+ * `RECORD_AUDIO` to every panel and a granted permission is therefore not a decision anybody made about
+ * this page. A Home Assistant page: the dashboard is curated, and a site it links to or embeds is not.
+ * And the permission itself, which an owner who wants the microphone off can take away. Whether the
+ * microphone is free is decided afterwards, by [DashboardPageMicrophone], because the wake word steps
+ * aside for an admitted page. A resource this build does not understand is never granted.
  */
 internal fun webViewCaptureGrants(
     requested: Array<String>,
     permissionHeld: (String) -> Boolean,
-    microphoneIdle: () -> Boolean,
+    fromHomeAssistant: Boolean,
     webViewCaptureAllowed: () -> Boolean,
 ): Array<String> = requested.filter { resource ->
     when (resource) {
         PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
-            webViewCaptureAllowed() && permissionHeld(Manifest.permission.RECORD_AUDIO) && microphoneIdle()
+            fromHomeAssistant && webViewCaptureAllowed() && permissionHeld(Manifest.permission.RECORD_AUDIO)
         else -> false
     }
 }.toTypedArray()

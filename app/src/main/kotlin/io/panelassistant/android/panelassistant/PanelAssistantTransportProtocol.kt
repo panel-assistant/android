@@ -46,6 +46,22 @@ internal data class PanelAssistantSession(
      * unvalidated; [PanelAssistantHaFactsStore] keeps only well-formed sections. Optional: older integrations omit it.
      */
     val haFacts: JSONObject? = null,
+    /** Panel Assistant accepted the hello's `bluetooth` offer at version 1, so `report_ble` may be sent. */
+    val bluetooth: Boolean = false,
+    /** The hello result's `presence` (protocol section 28.1), unvalidated; null when absent or not an object. */
+    val presence: JSONObject? = null,
+    /** The hello result carried a `presence` field; a Panel Assistant that serves none (1.0.x) omits it. */
+    val presenceReplied: Boolean = false,
+    /** The `presence` offer the hello carried, set by the transport owner; null when it made none. */
+    val presenceOffer: JSONObject? = null,
+    /** True when this session's voice runs can name a pipeline. */
+    val voiceRunPipeline: Boolean = false,
+    /** The address the session's socket connected to (not part of the reply); null when the connector cannot tell. */
+    val connectedPeer: java.net.InetAddress? = null,
+    /** The paired Panel Assistant's ECDSA public verification key, in lowercase hex SPKI form. */
+    val restApiFallbackKey: String? = null,
+    /** Audio was offered alongside the granted notification capabilities for this hello. */
+    val notificationAudio: Boolean = false,
 ) {
     /** The session token is a bearer for this session's requests; keep it out of logs. */
     override fun toString(): String =
@@ -57,7 +73,7 @@ internal data class PanelAssistantSession(
  * server's public key the panel must find over the session, and the long-term pairing key the two share.
  * The key is a secret: never logged.
  */
-internal class PanelAssistantVoiceStreamGrant(val serverId: String, psk: ByteArray) {
+internal class PanelAssistantVoiceStreamGrant(val serverId: String, psk: ByteArray, val speakerReady: Boolean = false) {
     private val psk = psk.copyOf()
 
     fun psk(): ByteArray = psk.copyOf()
@@ -117,6 +133,8 @@ internal sealed interface PanelAssistantSessionEvent {
         val args: JSONObject? = null,
         /** Present when Panel Assistant relays this request from the sidebar; absent for its own. */
         val origin: PanelAssistantRelayOrigin? = null,
+        /** Typed entity-filter operations distinguish missing arguments from a malformed supplied value. */
+        val argsMalformed: Boolean = false,
     ) : PanelAssistantSessionEvent
 
     data class Notification(
@@ -125,6 +143,7 @@ internal sealed interface PanelAssistantSessionEvent {
         val deadlineMs: Long?,
         val notification: JSONObject?,
         val relayed: Boolean = false,
+        val audio: Any? = null,
     ) : PanelAssistantSessionEvent
 
     /** A command event with no usable `command_id`: there is nothing to answer it with. */
@@ -163,14 +182,18 @@ internal object PanelAssistantTransportProtocol {
     const val COMMAND_REPORT_EVENT = "panel_assistant/report_event"
     /** A tap on a held notification card; Panel Assistant fires the Companion event from its own record. */
     const val COMMAND_NOTIFICATION_CALLBACK = "panel_assistant/notification_callback"
+    /** The panel restates its presence request on its own session (protocol section 28.4). */
+    const val COMMAND_PRESENCE = "panel_assistant/presence"
+    /** An on-demand read of Home Assistant on the panel's own session (protocol section 28.5). */
+    const val COMMAND_HA_READ = "panel_assistant/ha_read"
 
     const val CAPABILITY_STATE = "state"
     const val CAPABILITY_LOGS = "logs"
     const val CAPABILITY_NOTIFICATIONS = "notifications_v2"
     /**
      * A same-HA `image`, Companion-style `actions` and `timeout` may ride an arrival, and taps answer as
-     * notification_callback. One capability, not two: released integrations refuse a hello offering more
-     * than [MAX_CAPABILITIES] (16), and this build offers exactly that many.
+     * notification_callback. Released integrations accept the ordinary sixteen-capability offer.
+     * The optional entity-filter prototype adds one capability on its qualified integration.
      */
     const val CAPABILITY_NOTIFICATION_RICH = "notification_rich_v1"
     const val CAPABILITY_COMMANDS = "commands"
@@ -213,6 +236,14 @@ internal object PanelAssistantTransportProtocol {
     const val CAPABILITY_REST_RETIRED = "rest_retired"
 
     /**
+     * Panel Assistant needs no REST call to this panel once it manages it, so the owner's `rest_api` setting
+     * decides whether a LAN peer may use the HTTP API ([io.panelassistant.android.Config.restApiOptionalGranted]).
+     * Offered in place of [CAPABILITY_REST_RETIRED], which no Panel Assistant ever granted: released integrations
+     * refuse more than 16 offers.
+     */
+    const val CAPABILITY_REST_API_OPTIONAL = "rest_api_optional"
+
+    /**
      * The integration accepts observation state `unknown` with a `reason` (section 7). Without the grant the panel
      * sends a sensor with no reading as unavailable, since an older integration refuses the whole `report_state`.
      */
@@ -230,11 +261,19 @@ internal object PanelAssistantTransportProtocol {
     const val MANAGE_HA_AREA_REFRESH = "ha_area.refresh"
     /** Other Home Assistant facts changed: `args.ha` carries only the changed sections ([PanelAssistantHaFactsStore]). */
     const val MANAGE_HA_FACTS_UPDATE = "ha_facts.update"
+    /** Panel Assistant's presence result for this panel changed: `args.presence` (protocol section 28.3). */
+    const val MANAGE_PRESENCE_UPDATE = "presence.update"
     /**
      * Give HOME back before removal: the one command Panel Assistant may send through the dispatcher's table,
      * where `POST /api/v1/hand-back-home` registers it under this name.
      */
     const val MANAGE_HAND_BACK_HOME = "hand_back_home"
+    /**
+     * The app's own boot id, uptime and HOME ([PanelAssistantRecoveryObservation]), so Panel Assistant's Shelly
+     * recovery watch and helper restart need no ADB while the panel is connected. An older app answers
+     * `unknown_command`.
+     */
+    const val MANAGE_RECOVERY_OBSERVE = "recovery.observe"
 
     const val OUTCOME_APPLIED = "applied"
     const val OUTCOME_SUPERSEDED = "superseded"
@@ -283,7 +322,7 @@ internal object PanelAssistantTransportProtocol {
             CAPABILITY_LOCAL_ADB_COMMANDS,
             CAPABILITY_UI_SUBSCRIBE,
             CAPABILITY_UI_BUNDLE,
-            CAPABILITY_REST_RETIRED,
+            CAPABILITY_REST_API_OPTIONAL,
             CAPABILITY_UNKNOWN_STATE,
             CAPABILITY_LOGS,
             CAPABILITY_NOTIFICATIONS,
@@ -313,7 +352,7 @@ internal object PanelAssistantTransportProtocol {
      * text, so a change to the handshake vocabulary changes the digest the integration records.
      */
     internal const val CANONICAL_CONTRACT: String =
-        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/ui_update","panel_assistant/report_log","panel_assistant/notification_callback"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_retired","unknown_state","logs","notifications_v2","notification_rich_v1"]}"""
+        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/voice_stream_ready","panel_assistant/ui_update","panel_assistant/report_log","panel_assistant/notification_callback","panel_assistant/report_ble"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_api_optional","unknown_state","logs","notifications_v2","notification_rich_v1"],"rest_api_fallback":1}"""
 
     val CONTRACT_DIGEST: String = MessageDigest.getInstance("SHA-256")
         .digest(CANONICAL_CONTRACT.toByteArray(Charsets.UTF_8))
@@ -327,7 +366,8 @@ internal object PanelAssistantTransportProtocol {
     private val ENTRY_ID = Regex("^[0-9A-Za-z_-]{1,64}$")
     private val KEY_43 = Regex("^[A-Za-z0-9_-]{43}$")
     private const val MAX_SESSION_TOKEN_CHARS = 64
-    private const val MAX_CAPABILITIES = 16
+    private const val MAX_CAPABILITIES = 17
+    private val NOTIFICATION_FIELDS = setOf("kind", "command_id", "session", "deadline_ms", "notification")
 
     fun hello(
         id: Long,
@@ -341,6 +381,12 @@ internal object PanelAssistantTransportProtocol {
         logs: JSONObject? = null,
         /** The shared-settings offer (section 25.1), sent only beside `management`. */
         sharedSettings: JSONObject? = null,
+        /** The Bluetooth proxy offer (a top-level object, not a capability), sent only on BLE hardware. */
+        bluetooth: JSONObject? = null,
+        /** The presence offer (section 28.1, a top-level object), sent while Auto sleep uses Home Assistant presence. */
+        presence: JSONObject? = null,
+        restApiFallback: Boolean = true,
+        notificationAudio: Boolean = false,
         /** Sent only beside `management`; codes, bounded like [capabilities]. */
         features: List<String> = FEATURES,
     ): String = JSONObject()
@@ -364,13 +410,17 @@ internal object PanelAssistantTransportProtocol {
             val offered = features.filter(CODE::matches).distinct().take(MAX_FEATURES)
             if (CAPABILITY_MANAGEMENT in capabilities && offered.isNotEmpty()) put("features", JSONArray(offered))
         }
+        .apply { if (restApiFallback && CAPABILITY_REST_API_OPTIONAL in capabilities) put("rest_api_fallback", 1) }
+        .apply { if (bluetooth != null) put("bluetooth", bluetooth) }
+        .apply { if (presence != null) put("presence", presence) }
+        .apply { if (notificationAudio && CAPABILITY_NOTIFICATION_RICH in capabilities) put("notification_audio", true) }
         .apply { if (addresses.isNotEmpty()) put("addresses", JSONArray(addresses)) }
         // An explicit statement that these channels cannot be served here, so the integration removes their
         // entities; a channel merely absent from both lists changes nothing. Omitted when empty.
         .apply { if (unsupported.isNotEmpty()) put("unsupported", JSONArray(unsupported)) }
         .apply {
             if (voiceStreamClientId != null && CAPABILITY_VOICE_STREAM_SESSION in capabilities) {
-                put("voice_stream_session", JSONObject().put("client_id", voiceStreamClientId))
+                put("voice_stream_session", JSONObject().put("client_id", voiceStreamClientId).put("speaker_ready", true))
             }
         }
         .toString()
@@ -488,6 +538,8 @@ internal object PanelAssistantTransportProtocol {
         frame: JSONObject,
         helloId: Long,
         offered: List<String> = CAPABILITIES,
+        restApiFallback: Boolean = true,
+        notificationAudioOffered: Boolean = false,
     ): PanelAssistantHelloOutcome? {
         if (frame.optString("type") != "result" || messageId(frame) != helloId) return null
         if (frame.opt("success") != true) {
@@ -536,7 +588,16 @@ internal object PanelAssistantTransportProtocol {
                 if (CAPABILITY_LOGS in capabilities) result.optJSONObject("logs")?.let { logs ->
                     (logs.opt("stream") as? String)?.takeIf { logs.opt("reliable") == 1 && it.matches(Regex("[0-9a-f]{32}")) }
                 } else null,
-                result.optJSONObject("ha")),
+                result.optJSONObject("ha"),
+                PanelBleWire.granted(result),
+                result.optJSONObject("presence"),
+                result.has("presence"),
+                voiceRunPipeline = CAPABILITY_VOICE in capabilities && result.opt("voice_run_pipeline") == true,
+                restApiFallbackKey = (result.opt("rest_api_fallback_key") as? String)
+                    ?.takeIf { restApiFallback && CAPABILITY_REST_API_OPTIONAL in capabilities }
+                    ?.takeIf(PanelAssistantRestApiFallbackKey::hasWireShape),
+                notificationAudio = notificationAudioOffered && CAPABILITY_NOTIFICATIONS in capabilities &&
+                    CAPABILITY_NOTIFICATION_RICH in capabilities),
         )
     }
 
@@ -560,7 +621,7 @@ internal object PanelAssistantTransportProtocol {
         // Forty-three base64url characters are exactly 32 bytes, as a Sendspin key and PSK are.
         val bytes = runCatching { java.util.Base64.getUrlDecoder().decode(psk) }.getOrNull() ?: return null
         if (runCatching { java.util.Base64.getUrlDecoder().decode(serverId) }.isFailure) return null
-        return PanelAssistantVoiceStreamGrant(serverId, bytes)
+        return PanelAssistantVoiceStreamGrant(serverId, bytes, speakerReady = grant.opt("speaker_ready") == true)
     }
 
     /** Interpret an event on the `hello` subscription [helloId]; null for any other frame. */
@@ -573,11 +634,16 @@ internal object PanelAssistantTransportProtocol {
         if (kind == "notification") {
             val commandId = (event.opt("command_id") as? String)?.takeIf(COMMAND_ID::matches)
                 ?: return PanelAssistantSessionEvent.MalformedCommand
-            return PanelAssistantSessionEvent.Notification(commandId, event.opt("session") as? String,
-                deadline(event), event.optJSONObject("notification")?.takeIf {
-                    event.toString().toByteArray(Charsets.UTF_8).size <= 16 * 1024 &&
-                        event.keys().asSequence().all { key -> key in setOf("kind", "command_id", "session", "deadline_ms", "notification") }
-                }, event.has("origin"))
+            val withoutAudio = if (event.has("audio")) JSONObject().apply {
+                NOTIFICATION_FIELDS.forEach { key -> putOpt(key, event.opt(key)) }
+            } else event
+            val visual = event.optJSONObject("notification")?.takeIf {
+                event.keys().asSequence().all { it in NOTIFICATION_FIELDS || it == "audio" } &&
+                    withoutAudio.toString().toByteArray(Charsets.UTF_8).size <= 16 * 1024
+            }
+            return PanelAssistantSessionEvent.Notification(
+                commandId, event.opt("session") as? String, deadline(event), visual, event.has("origin"), event.opt("audio"),
+            )
         }
         if (kind == "lifecycle") return lifecycleNotice(event)?.let { PanelAssistantSessionEvent.Lifecycle(it) }
             ?: PanelAssistantSessionEvent.Ignored(kind)
@@ -660,6 +726,8 @@ internal object PanelAssistantTransportProtocol {
             deadlineMs = deadline(event),
             args = if (op == "webview.install") webViewInstallArgs(event) else event.optJSONObject("args"),
             origin = relayOrigin(event),
+            argsMalformed = (op == "entity_filter.apply" || op == "entity_filter.release") &&
+                event.has("args") && event.opt("args") !is JSONObject,
         )
     }
 
