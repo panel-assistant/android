@@ -259,6 +259,7 @@ class RestApiOffTest {
                 { false },
             ))
             served(fixture) { peer ->
+                startApplication()
                 val newCore = "192.168.50.18"
                 peer(newCore)
                 if (!restEnabled) assertOff(read("/api/v1/setup"), "setup before recovery")
