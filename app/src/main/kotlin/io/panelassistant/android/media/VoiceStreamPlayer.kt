@@ -691,11 +691,12 @@ internal class VoiceStreamPlayer(
                     val tail = ByteArray(rate / 1_000 * TAIL_MS * frameBytes)
                     writeFully(speaker, tail, tail.size)
                     written += tail.size / frameBytes
-                    if (!silenced && !aborted) speaker.stop()
+                    // AudioTrack.stop() resets the frame counter, so observe drain while it is playing.
                     val deadline = System.nanoTime() + DRAIN_LIMIT_MS * 1_000_000L
                     while (!silenced && !aborted && System.nanoTime() < deadline && speaker.playedFrames() < written) {
                         sleep(DRAIN_POLL_MS)
                     }
+                    if (!silenced && !aborted) speaker.stop()
                 }
             } catch (error: Throwable) {
                 Log.w(TAG, "voice stream output failed: ${error.javaClass.simpleName}")

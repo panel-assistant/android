@@ -117,11 +117,13 @@ class VoiceStreamPlayerTest {
             await("speech reached the speaker") { library.playedFrames.get() > 0 }
             library.end()
             assertTrue(library.endProcessed.await(2, TimeUnit.SECONDS))
+            assertTrue("the writer is waiting for the speaker head", output.drainPoll.await(2, TimeUnit.SECONDS))
             assertFalse("a native end cannot release the speaker while it drains", announcement.isCompleted)
             assertEquals("speaker is draining", 1L, output.released.count)
 
             output.drained = true
             assertEquals(VoiceStreamEnd("played", false), withTimeout(2_000) { announcement.await() })
+            assertFalse("stopping before drain resets Android's playback head", output.stoppedBeforeDrain)
             assertEquals("speaker is released before the owner returns", 0L, output.released.count)
             output.heardExactly(chunk(1))
         } finally {
@@ -364,6 +366,9 @@ class VoiceStreamPlayerTest {
 
         @Volatile var paused = false
         @Volatile var drained = true
+        val drainPoll = CountDownLatch(1)
+        @Volatile var stoppedBeforeDrain = false
+        private var stopped = false
         override fun play() {}
         override fun write(data: ByteArray, offset: Int, length: Int): Int {
             writeGate?.takeIf { (offset until offset + length).any { data[it] != 0.toByte() } }?.let { gate ->
@@ -375,9 +380,15 @@ class VoiceStreamPlayerTest {
         }
         override fun pause() { paused = true }
         override fun flush() {}
-        override fun stop() {}
+        override fun stop() {
+            stoppedBeforeDrain = !drained
+            stopped = true
+        }
         override fun release() = released.countDown()
-        override fun playedFrames() = if (drained) Long.MAX_VALUE else 0L
+        override fun playedFrames(): Long {
+            drainPoll.countDown()
+            return if (drained && !stopped) Long.MAX_VALUE else 0L
+        }
         override fun finishNs(written: Long, rate: Int) = System.nanoTime()
 
         fun written(): ByteArray = synchronized(bytes) { bytes.toByteArray() }
