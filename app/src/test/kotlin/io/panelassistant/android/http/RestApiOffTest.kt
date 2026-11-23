@@ -90,16 +90,18 @@ class RestApiOffTest {
 
     /** The full production mount with the request's peer set as the listener would see it. */
     private fun served(block: suspend ApplicationTestBuilder.(config: Config, fixture: PaneldServerHttpFixture, peer: (String) -> Unit) -> Unit) =
-        withFullReadServer { config, fixture ->
-            var current = lan
-            testApplication {
-                application {
-                    intercept(ApplicationCallPipeline.Setup) { context.mutableOriginConnectionPoint.remoteAddress = current }
-                    fixture.server.mount(this) { current }
-                }
-                block(config, fixture) { current = it }
+        withFullReadServer { config, fixture -> served(fixture) { peer -> block(config, fixture, peer) } }
+
+    private fun served(fixture: PaneldServerHttpFixture, block: suspend ApplicationTestBuilder.(peer: (String) -> Unit) -> Unit) {
+        var current = lan
+        testApplication {
+            application {
+                intercept(ApplicationCallPipeline.Setup) { context.mutableOriginConnectionPoint.remoteAddress = current }
+                fixture.server.mount(this) { current }
             }
+            block { current = it }
         }
+    }
 
     private suspend fun ApplicationTestBuilder.read(path: String): HttpResponse =
         client.get(path) { header(HttpHeaders.Cookie, "wiz_escape=1") }
@@ -311,6 +313,52 @@ class RestApiOffTest {
         val empty = proved(discard, missing, proof(missing, HttpMethod.Post, discard), HttpMethod.Post, form = "token=")
         assertEquals(HttpStatusCode.BadRequest, empty.status)
         assertEquals("invalid-request", JSONObject(empty.bodyAsText()).getString("error"))
+    }
+
+    @Test fun `signed hand-back from a changed address still requires Hardened approval`() = served { config, _, peer ->
+        val handBack = "/api/v1/hand-back-home"
+        assertTrue(config.setSecurityMode(Config.SecurityMode.HARDENED))
+        grant(config)
+        assertOff(client.post(handBack), "unsigned hand-back")
+
+        val forged = challenge()
+        assertOff(proved(handBack, forged, proof(forged, HttpMethod.Post, handBack, newPairing()), HttpMethod.Post), "unpaired signer")
+
+        val nonce = challenge()
+        val signed = proof(nonce, HttpMethod.Post, handBack)
+        peer("192.168.50.21")
+        assertOff(proved(handBack, nonce, signed, HttpMethod.Post, forwardedFor = lan), "proof from another direct source")
+        peer(lan)
+        val pending = proved(handBack, nonce, signed, HttpMethod.Post)
+        val body = pending.bodyAsText()
+        assertEquals(HttpStatusCode.Accepted, pending.status, body)
+        val answer = JSONObject(body)
+        try {
+            assertEquals("approval-required", answer.getString("error"))
+            assertOff(proved(handBack, nonce, signed, HttpMethod.Post), "replayed hand-back")
+        } finally {
+            LocalApprovalBroker.instance.deny(answer.getString("approval_id"))
+        }
+    }
+
+    @Test fun `signed info from a changed address returns the production dashboard payload`() {
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.enablePages()
+            fixture.enableWarmDashboard()
+            grant(fixture.config)
+            served(fixture) {
+                val info = "/api/v1/info"
+                assertOff(read(info), "unsigned info")
+                val wrongPath = challenge()
+                assertOff(proved(info, wrongPath, proof(wrongPath, HttpMethod.Get, installStatus)), "proof for another read")
+
+                val nonce = challenge()
+                val response = proved(info, nonce, proof(nonce, HttpMethod.Get, info))
+                assertApi(response, "paired info fallback")
+                val facts = JSONObject(response.bodyAsText()).getJSONObject("cards").getString("infotbl")
+                assertTrue(facts.contains("Warm &lt;panel&gt;"), facts)
+            }
+        }
     }
 
     @Test fun `signed commit still needs Hardened approval for the staged APK`() = served { config, fixture, _ ->

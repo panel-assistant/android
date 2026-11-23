@@ -23,7 +23,7 @@ internal val SIGNED_REST_UPDATE_AUTHORITY = AttributeKey<SignedRestUpdateAuthori
 internal fun ApplicationCall.signedRestUpdateAuthority(): SignedRestUpdateAuthority? =
     attributes.getOrNull(SIGNED_REST_UPDATE_AUTHORITY)
 
-/** One-request updater admission for a paired Panel Assistant whose address has changed. */
+/** One-request HTTP fallback admission for a paired Panel Assistant at another address. */
 internal class RestApiProof(private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 }) {
     private data class Binding(val epoch: Long, val entryId: String?, val verifierHash: String)
     private data class Challenge(
@@ -59,7 +59,7 @@ internal class RestApiProof(private val nowMs: () -> Long = { System.nanoTime() 
         val request = call.request.local
         val target = request.uri
         val path = target.substringBefore('?')
-        if ((request.method to path) !in UPDATER_ROUTES || source == null) return false
+        if ((request.method to path) !in FALLBACK_ROUTES || source == null) return false
         val nonce = call.request.headers.getAll("X-Panel-REST-Challenge")?.singleOrNull() ?: return false
         val proof = call.request.headers.getAll("X-Panel-REST-Proof")?.singleOrNull() ?: return false
         if (!NONCE.matches(nonce) || !PROOF.matches(proof) || proof.length % 2 != 0) return false
@@ -137,13 +137,15 @@ internal class RestApiProof(private val nowMs: () -> Long = { System.nanoTime() 
         val NONCE = Regex("[0-9a-f]{64}")
         // DER-encoded ECDSA contains a sequence and two integers. P-256 caps it at 72 bytes.
         val PROOF = Regex("[0-9a-f]{16,144}")
-        val UPDATER_ROUTES = setOf(
+        val FALLBACK_ROUTES = setOf(
             HttpMethod.Get to "/api/v1/status",
+            HttpMethod.Get to "/api/v1/info",
             HttpMethod.Get to "/api/v1/install/status",
             HttpMethod.Post to "/api/v1/backup",
             HttpMethod.Post to "/api/v1/install/apk",
             HttpMethod.Post to COMMIT_PATH,
             HttpMethod.Post to "/api/v1/install/apk/discard",
+            HttpMethod.Post to "/api/v1/hand-back-home",
         )
     }
 }
