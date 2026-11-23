@@ -107,6 +107,19 @@ internal fun Config.panelAssistantTransportDemand(identity: PanelAssistantHelloI
     )
 }
 
+/** Retire the binding at its configuration write, even before the service publishes new demand. */
+internal fun Config.withBackupReclaimOwner(
+    teardown: ServiceTeardownBoundary,
+    demand: PanelAssistantTransportDemand,
+    action: () -> String?,
+): String? = synchronizedTransaction {
+    if (haRouteEpoch() != demand.routeEpoch || haAuthSnapshot().stableOwner() != demand.credential) {
+        "session_closed"
+    } else {
+        teardown.whileRunning("session_closed", action)
+    }
+}
+
 /**
  * An authenticated removal retires a current legacy session grant. After explicit recovery sign-in
  * for a managed account, it instead admits the new Core's setup read while the REST policy stays off.
@@ -264,6 +277,9 @@ internal class ServiceHaLinks(
                 localAdb = io.panelassistant.android.panelassistant.LocalAdbRuntime.create(context, scope, config),
                 blobs = managementBlobs,
                 entityFilters = filterRuntime?.management,
+                reclaim = { op, args, authenticated, admit ->
+                    server().reclaimRequest(op, args, authenticated, managementBlobs, admit)
+                },
                 localAccount = PanelLocalAccountManagement(config, PanelLocalAccountCutover(config, onCommitted = {
                     scope.launch {
                         if (!teardownBoundary.isStopping) server().onPanelLocalAccountCommitted()
@@ -271,6 +287,7 @@ internal class ServiceHaLinks(
                     refreshPanelAssistantTransport()
                 })),
             ) { op, args, onPending -> server().managementRequest(op, args, onPending, haSessionAuthority) },
+            withReclaimBinding = { demand, action -> config.withBackupReclaimOwner(teardownBoundary, demand, action) },
             onConnected = config::markPanelAssistantConnected,
             onLifecycleNotice = { notice -> haLifecycle.onNativeNotice(notice) },
             onLifecycleAuthenticated = { haLifecycle.onNativeAuthenticated() },

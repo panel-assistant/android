@@ -39,7 +39,11 @@ import java.security.MessageDigest
  * the refusal. Panel Assistant's session restore fetches its archive this way, so a restore that is refused as busy
  * or for storage never downloads anything.
  */
-internal class FetchedRestoreBody(val size: Long, val fetch: suspend (File) -> ControlPlaneAnswer?)
+internal class FetchedRestoreBody(
+    val size: Long,
+    val reclaimPreview: Boolean = false,
+    val fetch: suspend (File) -> ControlPlaneAnswer?,
+)
 
 internal class RestoreRoutes(
     private val cacheDir: File,
@@ -64,21 +68,23 @@ internal class RestoreRoutes(
         val pw = call.args?.optString("passphrase")?.takeIf(String::isNotEmpty)
             ?: call.request.headers["X-Backup-Passphrase"].orEmpty()
         val dryRun = call.request.queryParameters["dry_run"] == "1"
-        // Claim the shared destructive-operation lane before buffering, decrypting, or parsing a bundle.
-        // Otherwise several losing requests can each consume 64 MiB and expensive KDF/JSON work before
-        // discovering that another restore/install already owns admission.
-        val progress = InstallProgress.start(
-            if (dryRun) "Restore preview" else "Restore",
-            InstallPresentation(
-                "operation-working",
-                mapOf("owner" to if (dryRun) "restore-preview" else "restore"),
-            ),
-        )
-            ?: return call.respondText(
+        // The managed reclaim preview holds its own single-reader slot. Its temporary files use the
+        // normal restore writer names, so startup can dispose of them after a process death.
+        val reclaimPreview = fetched?.reclaimPreview == true
+        check(!reclaimPreview || dryRun)
+        val progress = if (reclaimPreview) null else {
+            InstallProgress.start(
+                if (dryRun) "Restore preview" else "Restore",
+                InstallPresentation(
+                    "operation-working",
+                    mapOf("owner" to if (dryRun) "restore-preview" else "restore"),
+                ),
+            ) ?: return call.respondText(
                 """{"status":"busy"}""",
                 ContentType.Application.Json,
                 HttpStatusCode.Conflict,
             )
+        }
         var transferredToJob = false
         var requestAccepted = false
         val restoreFiles = ArrayList<File>(4)
@@ -560,12 +566,13 @@ internal class RestoreRoutes(
                     HttpStatusCode.ServiceUnavailable,
                 )
             }
+            val applyTicket = requireNotNull(progress)
             val job = scope.launch {
                 executor.execute(
                     configPlan, entityState, profilePayload, profilePlan, companionPlan,
                     restorableState, stateUnavailable,
                     restoreWakeWords, wakeWordCatalog,
-                    progress,
+                    applyTicket,
                     restorableCalibrations = restorableCalibrations,
                     ownerChoices = ownerChoices,
                     restorableIssues = restorableIssues,
@@ -578,7 +585,7 @@ internal class RestoreRoutes(
             }
             transferredToJob = true
             requestAccepted = true
-            InstallProgress.finishOnFailure(progress, job)
+            InstallProgress.finishOnFailure(applyTicket, job)
             call.respondText("""{"status":"started"}""", ContentType.Application.Json)
         } finally {
             if (!transferredToJob) {
@@ -590,7 +597,7 @@ internal class RestoreRoutes(
                 } else {
                     InstallProgress.OperationResult(InstallProgress.Outcome.FAILED)
                 }
-                InstallProgress.finish(
+                if (progress != null) InstallProgress.finish(
                     progress,
                     if (requestAccepted) "Restore preview complete" else "Restore request rejected",
                     result,

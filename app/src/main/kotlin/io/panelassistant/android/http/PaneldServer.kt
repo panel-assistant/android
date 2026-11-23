@@ -2,6 +2,7 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.panelassistant.PanelAssistantBlobs
 import io.panelassistant.android.panelassistant.PanelAssistantManageReply
+import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import org.json.JSONObject
 import android.content.Context
@@ -69,6 +70,7 @@ import io.panelassistant.android.util.GenerationSingleFlight
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.panelassistant.android.util.UpdateChecker
 import io.panelassistant.android.panelassistant.PanelAssistantTransportPhase
+import io.panelassistant.android.panelassistant.BackupReclaimAdmission
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -922,6 +924,25 @@ class PaneldServer internal constructor(
             healthLine(config, appContext.packageName, ::buildToken, ::renderConfigConcurrencyHash) { panelAssistantTransport?.restartHealthToken().orEmpty() },
             statusJson(storageHealth(), includeVendorPackages = true),
         )
+    }
+
+    internal suspend fun reclaimRequest(
+        op: String,
+        args: JSONObject,
+        authenticated: HaApiSession,
+        blobs: PanelAssistantBlobs,
+        admit: BackupReclaimAdmission,
+    ): PanelAssistantManageReply {
+        val routes = controlPlane()
+        if (op == "backup_reclaim_preview") {
+            val refused = admit.run { null }
+            if (refused != null) return PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_REFUSED, refused, null)
+            val carrier = blobs.forSession(authenticated) { admit.run { null } == null }
+            return checkNotNull(ControlPlaneSessionOps.request(op, args, routes, carrier) { _, _, _ ->
+                error("Reclaim preview must be read-only")
+            })
+        }
+        return reclaimDatabaseBackup(op, args, routes.supersededBackups(), blobs, authenticated, admit)
     }
 
     /**

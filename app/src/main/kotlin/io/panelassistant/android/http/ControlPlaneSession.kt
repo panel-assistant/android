@@ -19,6 +19,8 @@ import java.io.File
  * operation needs one, comes from [authorize], which answers null to go ahead or the refusal code.
  */
 internal object ControlPlaneSessionOps {
+    private val reclaimPreview = kotlinx.coroutines.sync.Mutex()
+
     const val BACKUP = "backup"
     const val AUTOMATIC_BACKUP = "backup.automatic"
     const val RESTORE = "restore"
@@ -44,6 +46,15 @@ internal object ControlPlaneSessionOps {
                 ?.let(::refused) ?: reply(startApkCommit(routes, commit))
         }
         BACKUP, AUTOMATIC_BACKUP -> backup(args, routes, blobs, automatic = op == AUTOMATIC_BACKUP)
+        "backup_reclaim_preview" -> {
+            if (reclaimPreview.tryLock()) {
+                try {
+                    restore(args, routes, blobs, reclaimPreview = true)
+                } finally {
+                    reclaimPreview.unlock()
+                }
+            } else reply(ControlPlaneAnswer(HttpStatusCode.Conflict, """{"status":"busy"}"""))
+        }
         RESTORE -> restore(args, routes, blobs)
         WAKE_WORD_IMPORT -> reply(importWakeWord(routes, args, blobs))
         else -> null
@@ -182,9 +193,10 @@ internal object ControlPlaneSessionOps {
         args: JSONObject,
         routes: ControlPlaneRouteDependencies,
         blobs: PanelAssistantBlobs,
+        reclaimPreview: Boolean = false,
     ): PanelAssistantManageReply {
         val reference = PanelAssistantBlobs.reference(args.optJSONObject("blob"), MAX_RESTORE_BYTES)
-        val dryRun = args.opt("dry_run") as? String
+        val dryRun = if (reclaimPreview) "1" else args.opt("dry_run") as? String
         if (reference == null || (dryRun != "0" && dryRun != "1")) {
             return reply(ControlPlaneAnswer(HttpStatusCode.BadRequest, """{"ok":false,"error":"invalid-request"}"""))
         }
@@ -200,7 +212,7 @@ internal object ControlPlaneSessionOps {
             io.ktor.http.HttpMethod.Post,
             "/api/v1/restore",
         )
-        routes.restore(call, FetchedRestoreBody(reference.size) { file ->
+        routes.restore(call, FetchedRestoreBody(reference.size, reclaimPreview) { file ->
             when (blobs.download(reference, file)) {
                 PanelAssistantBlobs.Fetched.WRITTEN -> null
                 PanelAssistantBlobs.Fetched.MISMATCH ->
