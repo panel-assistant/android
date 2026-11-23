@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.CancellationSignal
 import android.util.Log
 import io.panelassistant.android.Config
+import io.panelassistant.android.LegacyEntityAddPolicy
 import io.panelassistant.android.ServedEntityFilterResult
 import io.panelassistant.android.ServedEntityFilterStatus
 import io.panelassistant.android.canAcceptFirstServedEntityFilter
@@ -315,6 +316,7 @@ class EntityLearningManager(
         expectedFirstTarget: String? = null,
         expectedFirstCustodyHash: String? = null,
         expectedConsumption: String? = null,
+        expectedLegacyAddPolicy: LegacyEntityAddPolicy? = null,
         withConsumed: ((String, () -> ServedEntityFilterResult) -> ServedEntityFilterResult?)? = null,
         admit: () -> Boolean = { true },
     ): ServedEntityFilterResult {
@@ -324,7 +326,10 @@ class EntityLearningManager(
             return ServedEntityFilterResult(ServedEntityFilterStatus.NOT_COMMANDABLE)
         }
         val result = if (expectedFirstTarget == null && expectedFirstCustodyHash == null) {
-            config.commitServedEntityFilter(expectedInstance, entityIds, expectedHash, defer, expectedOrigin, admit)
+            config.commitServedEntityFilter(
+                expectedInstance, entityIds, expectedHash, defer, expectedOrigin, admit,
+                expectedLegacyAddPolicy = expectedLegacyAddPolicy,
+            )
         } else config.synchronizedTransaction {
             // The manager monitor serializes catalog overrides and the Config lock serializes
             // durable preference writes until the same-target first-set commit.
@@ -339,7 +344,7 @@ class EntityLearningManager(
                     val commit = {
                         config.commitServedEntityFilter(
                             expectedInstance, entityIds, expectedHash, defer, expectedOrigin, admit,
-                            expectedFirstTarget = expectedFirstTarget,
+                            expectedFirstTarget = expectedFirstTarget, expectedLegacyAddPolicy = expectedLegacyAddPolicy,
                         )
                     }
                     // Retiring the captured load and this final preference write serialize on
