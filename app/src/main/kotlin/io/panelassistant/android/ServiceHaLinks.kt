@@ -16,6 +16,7 @@ import io.panelassistant.android.panelassistant.PanelAssistantLogs
 import io.panelassistant.android.panelassistant.PanelAssistantStateReporter
 import io.panelassistant.android.panelassistant.PanelAssistantTransportDemand
 import io.panelassistant.android.panelassistant.PanelAssistantTransportOwner
+import io.panelassistant.android.panelassistant.PanelNotificationAudioSink
 import io.panelassistant.android.panelassistant.PanelAssistantVoice
 import io.panelassistant.android.panelassistant.PanelAssistantVoiceStream
 import io.panelassistant.android.panelassistant.PanelLocalAccountCutover
@@ -98,6 +99,14 @@ internal fun storeStatedPush(config: Config, op: String, args: org.json.JSONObje
         io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.mergePush(config, op, args, session, admit)
     }
 
+internal fun Config.panelAssistantTransportDemand(identity: PanelAssistantHelloIdentity): PanelAssistantTransportDemand? {
+    val auth = haAuthSnapshot()
+    return panelAssistantTransportDemand(auth.stableOwner(), auth.accessToken.isNotBlank(), identity)?.copy(
+        routeEpoch = haRouteEpoch(),
+        notificationAudioEnabled = notificationsEnabled,
+    )
+}
+
 /**
  * The current route's Panel Assistant refused the hello `entry_removed`: it removed this panel, so its
  * `rest_api_optional` grant no longer holds and the REST API serves again, which the next Home Assistant's Add
@@ -141,6 +150,8 @@ internal class ServiceHaLinks(
     panelAssistantCommands: PanelAssistantCommandSink,
     panelAssistantVoice: PanelAssistantVoice,
     voiceStream: PanelAssistantVoiceStream,
+    submitNotificationAudio: (Any, String?, Boolean, () -> Boolean, () -> Boolean) -> Long?,
+    cancelNotificationAudio: (Any) -> Unit,
     private val runtime: () -> ServiceRuntimeOwner<PaneldService.NetworkRuntime>,
     private val server: () -> PaneldServer,
     retryPendingAdbReplacement: () -> Unit,
@@ -264,6 +275,13 @@ internal class ServiceHaLinks(
             bluetooth = panelAssistantBluetooth,
             requests = panelAssistantRequests,
             notifications = PanelNotificationRuntime,
+            notificationAudio = PanelNotificationAudioSink { owner, url, critical, fresh, eligible ->
+                if (config.notificationsEnabled) {
+                    submitNotificationAudio(owner, url, critical, fresh) { config.notificationsEnabled && eligible() }
+                } else null
+            },
+            notificationAudioAllowed = { config.notificationsEnabled },
+            retireNotificationAudio = cancelNotificationAudio,
             sharedSettings = io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.of(config),
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },
             isManagedRoute = { route -> HaConnectionRoutes.isManaged(config, route.owner) },
@@ -361,19 +379,13 @@ internal class ServiceHaLinks(
         BuiltinDashboard.onHaLifecycleChanged()
     }
 
-    fun currentPanelAssistantTransportDemand(): PanelAssistantTransportDemand? {
-        val auth = config.haAuthSnapshot()
-        return panelAssistantTransportDemand(
-            credential = auth.stableOwner(),
-            accessTokenPresent = auth.accessToken.isNotBlank(),
-            identity = PanelAssistantHelloIdentity(
-                did = panelAssistantDiscoveryId(config.deviceUid),
-                appVersion = BuildConfig.VERSION_NAME,
-                appVersionCode = BuildConfig.VERSION_CODE,
-                httpPort = config.httpPort,
-            ),
-        )?.copy(routeEpoch = config.haRouteEpoch())
-    }
+    fun currentPanelAssistantTransportDemand(): PanelAssistantTransportDemand? =
+        config.panelAssistantTransportDemand(PanelAssistantHelloIdentity(
+            did = panelAssistantDiscoveryId(config.deviceUid),
+            appVersion = BuildConfig.VERSION_NAME,
+            appVersionCode = BuildConfig.VERSION_CODE,
+            httpPort = config.httpPort,
+        ))
 
     /** Start, keep or stop native transport only on the successfully started, admitted service owner. */
     fun refreshPanelAssistantTransport() {

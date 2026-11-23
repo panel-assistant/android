@@ -1,9 +1,13 @@
 package io.panelassistant.android
 
+import android.app.NotificationManager
 import android.content.Context
+import android.media.AudioManager
 import android.util.Log
+import io.panelassistant.android.config.SettingsRegistry.PANEL_NOTIFICATIONS_KEY
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.media.AudioPlaybackCoordinator
+import io.panelassistant.android.media.NotificationAudioPolicy
 import io.panelassistant.android.util.MonotonicDeadline
 import io.panelassistant.android.util.ServiceRuntimeOwner
 import java.util.concurrent.atomic.AtomicBoolean
@@ -44,7 +48,13 @@ internal class ServiceVoiceAudio(
     lateinit var audio: AudioPlaybackCoordinator
         private set
     /** Panel Assistant's synchronised voice stream, offered whenever the library loads. */
-    val voiceStream by lazy { io.panelassistant.android.panelassistant.PanelAssistantVoiceStream(io.panelassistant.android.media.VoiceStreamPlayer.forService(service, BuildConfig.VERSION_NAME), log = { Log.i(TAG, it) }) }
+    val voiceStream by lazy {
+        io.panelassistant.android.panelassistant.PanelAssistantVoiceStream(
+            io.panelassistant.android.media.VoiceStreamPlayer.forService(service, BuildConfig.VERSION_NAME),
+            requireAcceptance = true,
+            log = { Log.i(TAG, it) },
+        )
+    }
     lateinit var media: io.panelassistant.android.media.PanelMediaPlayer
         private set
     lateinit var voice: io.panelassistant.android.assist.VoiceAssistantCoordinator
@@ -134,6 +144,7 @@ internal class ServiceVoiceAudio(
             },
             log = { message -> Log.i(TAG, message) },
             onColors = { colors -> io.panelassistant.android.assist.VoiceAttention.colors = colors },
+            acceptVoiceStream = { voiceStream.accept(it) },
         )
     }
 
@@ -162,17 +173,33 @@ internal class ServiceVoiceAudio(
             announce = { url, stream ->
                 if (stream != null && ::voice.isInitialized) voice.announceStreamedMedia(url, stream) else (if (stream != null) audio.submitStreamForGeneration(stream) else audio.submitForGeneration(url, speech = true)) != null
             },
-            cancelAnnouncement = { audio.snapshot().let { audio.cancelGeneration(it.generation) } },
+            cancelAnnouncement = { audio.stopAnnouncements() },
             ownerStopped = { if (::voice.isInitialized) voice.ownerStopped() },
             muted = volume()::isMuted,
             setMuted = volume()::setMuted,
             log = { Log.w(TAG, it) },
         )
         media.setChangeListener { runCatching { runtime().current().core.mediaChanged() } }
+        val audioManager = service.getSystemService(AudioManager::class.java)
+        val notificationManager = service.getSystemService(NotificationManager::class.java)
+        fun streamLevel(stream: Int): Double {
+            if (audioManager == null || audioManager.isStreamMute(stream)) return 0.0
+            val max = audioManager.getStreamMaxVolume(stream)
+            return if (max > 0) audioManager.getStreamVolume(stream).toDouble() / max else 0.0
+        }
+        val notificationAudioPolicy = NotificationAudioPolicy(
+            interruptionAllowed = {
+                notificationManager?.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL
+            },
+            mediaVolume = { streamLevel(AudioManager.STREAM_MUSIC) },
+            alarmVolume = { streamLevel(AudioManager.STREAM_ALARM) },
+        )
         audio = AudioPlaybackCoordinator(
             AudioPlayer.factory(service.cacheDir, voiceStream),
             onFailure = { error -> Log.w(TAG, "audio playback failed: ${error.javaClass.simpleName}") },
             onBusyChanged = { busy -> media.hold(io.panelassistant.android.media.PanelMediaPlayer.Hold.ANNOUNCEMENT, busy) },
+            notificationRoute = { critical -> runCatching { notificationAudioPolicy.route(critical) }.getOrNull() },
+            alarmPlaybackAllowed = { runCatching { notificationAudioPolicy.alarmPlaybackAllowed() }.getOrDefault(false) },
         )
         // Arms when the setting is on and the panel has a microphone; an unproven one (Android's report
         // alone, which some boards make for silent hardware) is checked by the coordinator first.
@@ -216,6 +243,15 @@ internal class ServiceVoiceAudio(
             media.hold(io.panelassistant.android.media.PanelMediaPlayer.Hold.VOICE, state.inTurn)
         }
         microphoneMute.start(scope)
+    }
+
+    fun submitNotificationAudio(owner: Any, url: String?, critical: Boolean, fresh: () -> Boolean, eligible: () -> Boolean): Long? {
+        if (!::audio.isInitialized || standingDown() || teardownBoundary.isStopping) return null
+        return audio.submitNotification(owner, url, critical, fresh, eligible)
+    }
+
+    fun cancelNotificationAudio(owner: Any) {
+        if (::audio.isInitialized) audio.cancelNotifications(owner)
     }
 
     /** Listen for voice settings and start the assistant; called on the runtime lane at startup. */
@@ -291,6 +327,8 @@ internal fun serviceConfigurationListener(
     voiceSettingsChanged: () -> Unit,
 ): android.content.SharedPreferences.OnSharedPreferenceChangeListener =
     android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == HaConnectionRoutes.EPOCH_KEY || key == SETUP_EVER_COMPLETED_PREF) reconfigure(setOf(key))
+        if (key == HaConnectionRoutes.EPOCH_KEY || key == SETUP_EVER_COMPLETED_PREF || key == PANEL_NOTIFICATIONS_KEY) {
+            reconfigure(setOf(key))
+        }
         if (key != null && key.startsWith("voice_")) voiceSettingsChanged()
     }

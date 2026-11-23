@@ -21,6 +21,7 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
             // The notification card's severity words have explicit English fallback records pending their
             // translation pass; that pass removes this line.
             key in PENDING_NOTIFICATION_SEVERITY_WORDS ||
+            key in PENDING_NOTIFICATION_AUDIO_SETTINGS ||
             // The Dashboard microphone setting ships English fallbacks pending its translation pass,
             // which removes this line.
             key in PENDING_DASHBOARD_MICROPHONE_KEYS ||
@@ -34,6 +35,12 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
 private val PENDING_BLUETOOTH_PROXY_DRAFTS = setOf("settings.bluetooth_proxy.label", "settings.bluetooth_proxy.summary")
 
 private val PENDING_NOTIFICATION_SEVERITY_WORDS = setOf("dashboard.notification.critical", "dashboard.notification.time_sensitive")
+// Replace these English fallback records during the notification audio translation pass.
+internal val PENDING_NOTIFICATION_AUDIO_SETTINGS = setOf(
+    "settings.notifications_enabled.help",
+    "settings.notifications_enabled.summary",
+)
+
 internal val PENDING_DASHBOARD_MICROPHONE_KEYS = setOf(
     "settings.dashboard_microphone.label",
     "settings.dashboard_microphone.summary",

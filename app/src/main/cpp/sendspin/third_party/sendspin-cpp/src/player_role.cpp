@@ -351,7 +351,8 @@ SS_HOT void PlayerRole::Impl::handle_binary(InboundMessage& message) {
                                generation);
 }
 
-void PlayerRole::Impl::handle_stream_start(const ServerPlayerStreamObject& player_obj) {
+void PlayerRole::Impl::handle_stream_start(const ServerPlayerStreamObject& player_obj,
+                                          int64_t received_us) {
     const uint32_t generation = this->cleanup_generation.load(std::memory_order_acquire);
     bool header_sent = false;
     // Numbers the codec header and the STREAM_START, so the sync task starts the stream only on
@@ -412,7 +413,8 @@ void PlayerRole::Impl::handle_stream_start(const ServerPlayerStreamObject& playe
     // teardown that runs before the drain takes them leaves a START the drain discards and params
     // it never applies (see drain_events()).
     this->event_state->stream_params_slot.write(player_obj, generation);
-    this->enqueue_stream_event(PlayerStreamCallbackType::STREAM_START, generation, ordinal);
+    this->enqueue_stream_event(PlayerStreamCallbackType::STREAM_START, generation, ordinal,
+                               received_us);
 }
 
 void PlayerRole::Impl::handle_stream_end() const {
@@ -600,7 +602,7 @@ void PlayerRole::Impl::drain_events() {
                     // it first keeps start/end paired even when the batch is abandoned below.
                     this->stream_active = true;
                     if (this->listener) {
-                        this->listener->on_stream_start();
+                        this->listener->on_stream_start_received(event.received_us);
                         // on_stream_start() may re-enter connection teardown, whose own drain
                         // already ended the stream and replaced this vector's content.
                         // Re-arming the sync task below would resurrect the dead stream, so
@@ -728,7 +730,7 @@ bool PlayerRole::Impl::hand_flac_header(const std::string& codec_header, uint16_
 }
 
 void PlayerRole::Impl::enqueue_stream_event(PlayerStreamCallbackType event, uint32_t generation,
-                                            uint16_t ordinal) const {
+                                           uint16_t ordinal, int64_t received_us) const {
     // A dropped STREAM_START would leave the sync task waiting for its start signal forever;
     // a dropped STREAM_END would leave the consumer believing the stream is still active. Both
     // wedge the stream, so log the drop at ERROR (the helper defaults to WARN, which suits the
@@ -736,7 +738,7 @@ void PlayerRole::Impl::enqueue_stream_event(PlayerStreamCallbackType event, uint
     push_event_or_log(
         this->inbox, InboxEventType::PLAYER_STREAM, static_cast<uint8_t>(event), TAG,
         event == PlayerStreamCallbackType::STREAM_START ? "STREAM_START" : "STREAM_END", generation,
-        /*error_level=*/true, ordinal);
+        /*error_level=*/true, ordinal, received_us);
 }
 
 void PlayerRole::Impl::load_output_delay() {

@@ -59,6 +59,7 @@ import io.panelassistant.android.device.LedMechanism
 import io.panelassistant.android.hardware.Rk3576LedController
 import io.panelassistant.android.hardware.SocketLedController
 import io.panelassistant.android.config.Capabilities
+import io.panelassistant.android.config.SettingsRegistry.PANEL_NOTIFICATIONS_KEY
 import io.panelassistant.android.config.presenceModeDefault
 import io.panelassistant.android.dashboard.EntityLearningManager
 import io.panelassistant.android.dashboard.EntityLearningRuntime
@@ -282,8 +283,8 @@ internal fun configOwnerRefreshPlan(changedKeys: Set<String>): ConfigOwnerRefres
         rendererTarget = changedKeys.any((ha + setOf("dashboard_package", "home_dashboard"))::contains),
         // The master switch closes a live session on this lane too, not only on the watchdog tick.
         camera = "camera_enabled" in changedKeys,
-        // Credentials only; the owner itself ignores a change that leaves the credential identity equal.
-        panelAssistantTransport = "http_port" in changedKeys || changedKeys.any(ha::contains),
+        panelAssistantTransport = "http_port" in changedKeys || PANEL_NOTIFICATIONS_KEY in changedKeys ||
+            changedKeys.any(ha::contains),
         // A rename from Home Assistant, the sidebar or the Configure page, or a restored name.
         androidDeviceName = "friendly_name" in changedKeys,
     )
@@ -745,7 +746,9 @@ class PaneldService internal constructor(
             ?.also { proxy -> proxy.bindStatusSink { runtime.observe()?.value?.core?.publishBluetoothProxyState() } }
         haLinks = ServiceHaLinks(
             this, scope, config, teardownBoundary, panelAssistantReporter, panelAssistantCommands,
-            voiceAudio.panelAssistantVoice, voiceAudio.voiceStream, { runtime }, { server },
+            voiceAudio.panelAssistantVoice, voiceAudio.voiceStream,
+            voiceAudio::submitNotificationAudio, voiceAudio::cancelNotificationAudio,
+            { runtime }, { server },
             retryPendingAdbReplacement = { controls.adb.retryPendingReplacement() },
             panelAssistantLogs = io.panelassistant.android.panelassistant.PanelAssistantLogs(config, logCaptureApp, logCaptureSystem, java.io.File(noBackupFilesDir, "panel-log-spool")),
             panelAssistantBluetooth = bluetoothProxy?.sender,

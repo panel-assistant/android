@@ -60,6 +60,8 @@ internal data class PanelAssistantSession(
     val connectedPeer: java.net.InetAddress? = null,
     /** The paired Panel Assistant's ECDSA public verification key, in lowercase hex SPKI form. */
     val restApiFallbackKey: String? = null,
+    /** Audio was offered alongside the granted notification capabilities for this hello. */
+    val notificationAudio: Boolean = false,
 ) {
     /** The session token is a bearer for this session's requests; keep it out of logs. */
     override fun toString(): String =
@@ -71,7 +73,7 @@ internal data class PanelAssistantSession(
  * server's public key the panel must find over the session, and the long-term pairing key the two share.
  * The key is a secret: never logged.
  */
-internal class PanelAssistantVoiceStreamGrant(val serverId: String, psk: ByteArray) {
+internal class PanelAssistantVoiceStreamGrant(val serverId: String, psk: ByteArray, val speakerReady: Boolean = false) {
     private val psk = psk.copyOf()
 
     fun psk(): ByteArray = psk.copyOf()
@@ -141,6 +143,7 @@ internal sealed interface PanelAssistantSessionEvent {
         val deadlineMs: Long?,
         val notification: JSONObject?,
         val relayed: Boolean = false,
+        val audio: Any? = null,
     ) : PanelAssistantSessionEvent
 
     /** A command event with no usable `command_id`: there is nothing to answer it with. */
@@ -332,7 +335,7 @@ internal object PanelAssistantTransportProtocol {
      * text, so a change to the handshake vocabulary changes the digest the integration records.
      */
     internal const val CANONICAL_CONTRACT: String =
-        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/ui_update","panel_assistant/report_log","panel_assistant/notification_callback","panel_assistant/report_ble"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_api_optional","unknown_state","logs","notifications_v2","notification_rich_v1"],"rest_api_fallback":1}"""
+        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/voice_stream_ready","panel_assistant/ui_update","panel_assistant/report_log","panel_assistant/notification_callback","panel_assistant/report_ble"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_api_optional","unknown_state","logs","notifications_v2","notification_rich_v1"],"rest_api_fallback":1}"""
 
     val CONTRACT_DIGEST: String = MessageDigest.getInstance("SHA-256")
         .digest(CANONICAL_CONTRACT.toByteArray(Charsets.UTF_8))
@@ -347,6 +350,7 @@ internal object PanelAssistantTransportProtocol {
     private val KEY_43 = Regex("^[A-Za-z0-9_-]{43}$")
     private const val MAX_SESSION_TOKEN_CHARS = 64
     private const val MAX_CAPABILITIES = 17
+    private val NOTIFICATION_FIELDS = setOf("kind", "command_id", "session", "deadline_ms", "notification")
 
     fun hello(
         id: Long,
@@ -365,6 +369,7 @@ internal object PanelAssistantTransportProtocol {
         /** The presence offer (section 28.1, a top-level object), sent while Auto sleep uses Home Assistant presence. */
         presence: JSONObject? = null,
         restApiFallback: Boolean = true,
+        notificationAudio: Boolean = false,
     ): String = JSONObject()
         .put("id", id)
         .put("type", COMMAND_HELLO)
@@ -385,13 +390,14 @@ internal object PanelAssistantTransportProtocol {
         .apply { if (restApiFallback && CAPABILITY_REST_API_OPTIONAL in capabilities) put("rest_api_fallback", 1) }
         .apply { if (bluetooth != null) put("bluetooth", bluetooth) }
         .apply { if (presence != null) put("presence", presence) }
+        .apply { if (notificationAudio && CAPABILITY_NOTIFICATION_RICH in capabilities) put("notification_audio", true) }
         .apply { if (addresses.isNotEmpty()) put("addresses", JSONArray(addresses)) }
         // An explicit statement that these channels cannot be served here, so the integration removes their
         // entities; a channel merely absent from both lists changes nothing. Omitted when empty.
         .apply { if (unsupported.isNotEmpty()) put("unsupported", JSONArray(unsupported)) }
         .apply {
             if (voiceStreamClientId != null && CAPABILITY_VOICE_STREAM_SESSION in capabilities) {
-                put("voice_stream_session", JSONObject().put("client_id", voiceStreamClientId))
+                put("voice_stream_session", JSONObject().put("client_id", voiceStreamClientId).put("speaker_ready", true))
             }
         }
         .toString()
@@ -510,6 +516,7 @@ internal object PanelAssistantTransportProtocol {
         helloId: Long,
         offered: List<String> = CAPABILITIES,
         restApiFallback: Boolean = true,
+        notificationAudioOffered: Boolean = false,
     ): PanelAssistantHelloOutcome? {
         if (frame.optString("type") != "result" || messageId(frame) != helloId) return null
         if (frame.opt("success") != true) {
@@ -565,7 +572,9 @@ internal object PanelAssistantTransportProtocol {
                 voiceRunPipeline = CAPABILITY_VOICE in capabilities && result.opt("voice_run_pipeline") == true,
                 restApiFallbackKey = (result.opt("rest_api_fallback_key") as? String)
                     ?.takeIf { restApiFallback && CAPABILITY_REST_API_OPTIONAL in capabilities }
-                    ?.takeIf(PanelAssistantRestApiFallbackKey::hasWireShape)),
+                    ?.takeIf(PanelAssistantRestApiFallbackKey::hasWireShape),
+                notificationAudio = notificationAudioOffered && CAPABILITY_NOTIFICATIONS in capabilities &&
+                    CAPABILITY_NOTIFICATION_RICH in capabilities),
         )
     }
 
@@ -589,7 +598,7 @@ internal object PanelAssistantTransportProtocol {
         // Forty-three base64url characters are exactly 32 bytes, as a Sendspin key and PSK are.
         val bytes = runCatching { java.util.Base64.getUrlDecoder().decode(psk) }.getOrNull() ?: return null
         if (runCatching { java.util.Base64.getUrlDecoder().decode(serverId) }.isFailure) return null
-        return PanelAssistantVoiceStreamGrant(serverId, bytes)
+        return PanelAssistantVoiceStreamGrant(serverId, bytes, speakerReady = grant.opt("speaker_ready") == true)
     }
 
     /** Interpret an event on the `hello` subscription [helloId]; null for any other frame. */
@@ -602,11 +611,16 @@ internal object PanelAssistantTransportProtocol {
         if (kind == "notification") {
             val commandId = (event.opt("command_id") as? String)?.takeIf(COMMAND_ID::matches)
                 ?: return PanelAssistantSessionEvent.MalformedCommand
-            return PanelAssistantSessionEvent.Notification(commandId, event.opt("session") as? String,
-                deadline(event), event.optJSONObject("notification")?.takeIf {
-                    event.toString().toByteArray(Charsets.UTF_8).size <= 16 * 1024 &&
-                        event.keys().asSequence().all { key -> key in setOf("kind", "command_id", "session", "deadline_ms", "notification") }
-                }, event.has("origin"))
+            val withoutAudio = if (event.has("audio")) JSONObject().apply {
+                NOTIFICATION_FIELDS.forEach { key -> putOpt(key, event.opt(key)) }
+            } else event
+            val visual = event.optJSONObject("notification")?.takeIf {
+                event.keys().asSequence().all { it in NOTIFICATION_FIELDS || it == "audio" } &&
+                    withoutAudio.toString().toByteArray(Charsets.UTF_8).size <= 16 * 1024
+            }
+            return PanelAssistantSessionEvent.Notification(
+                commandId, event.opt("session") as? String, deadline(event), visual, event.has("origin"), event.opt("audio"),
+            )
         }
         if (kind == "lifecycle") return lifecycleNotice(event)?.let { PanelAssistantSessionEvent.Lifecycle(it) }
             ?: PanelAssistantSessionEvent.Ignored(kind)

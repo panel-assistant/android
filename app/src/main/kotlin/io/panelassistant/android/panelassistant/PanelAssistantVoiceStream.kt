@@ -6,7 +6,14 @@ import io.panelassistant.android.media.streamIdOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.Base64
 
@@ -16,13 +23,16 @@ import java.util.Base64
  * The panel's Sendspin player ([PanelAssistantVoiceStreamPeer]) talks to Panel Assistant through this:
  * each message the player sends becomes a `panel_assistant/voice_stream_frame` command, taken by the
  * session loop with its next message id ([next]), and each `sendspin` event on the hello subscription goes
- * to the player in session order ([onFrame]). Panel Assistant alone decides what plays: an announcement or
- * reply it streams names its `stream_id`, and [play] holds until its `voice_stream_end`. When the panel
- * itself must stop speech, cancelling [play] mutes the player and sends `panel_assistant/voice_stream_stop`;
- * the player is unmuted by the next stream id Panel Assistant names.
+ * to the player in session order ([onFrame]). Panel Assistant names the `stream_id` of a streamed
+ * announcement or reply. [play] admits that stream to the speaker and holds through wire end and local drain.
+ * If the peer negotiated speaker readiness, PCM is sent only after this admission. An idle
+ * stream fails even if both ends are missing. Native END allows a shorter grace for the wire end.
+ * Cancelling [play] silences that stream and sends `panel_assistant/voice_stream_stop` if the server
+ * has yet to end it. Frames still reach the player in order.
  */
 internal class PanelAssistantVoiceStream(
     private val player: PanelAssistantVoiceStreamPeer,
+    private val requireAcceptance: Boolean = false,
     private val log: (String) -> Unit = {},
 ) : VoiceStreamPlayback {
     /** Signalled whenever a command is waiting for the session loop. */
@@ -36,11 +46,24 @@ internal class PanelAssistantVoiceStream(
     private val outbound = ArrayDeque<JSONObject>()
     private val requests = HashSet<Long>()
 
-    /** Each stream an announcement waits on or Panel Assistant has ended, oldest first. */
-    private val ends = LinkedHashMap<String, CompletableDeferred<VoiceStreamEnd>>()
+    private data class Completion(val end: VoiceStreamEnd, val drain: suspend () -> Unit, val sender: Any?)
 
-    /** The stream the panel stopped itself; the player stays muted until another stream id is named. */
-    private var stopped: String? = null
+    private data class Playback(
+        val end: CompletableDeferred<Completion>,
+        val drain: suspend () -> Unit,
+        val revokeOutput: () -> Unit,
+        val sender: Any?,
+        val accepted: Boolean,
+        val activity: Channel<Unit> = Channel(Channel.CONFLATED),
+    )
+
+    private enum class PlaybackSignal { WIRE_END, NATIVE_END, PROGRESS, POLL }
+
+    /** Each stream an announcement waits on or Panel Assistant has ended, oldest first. */
+    private val ends = LinkedHashMap<String, CompletableDeferred<Completion>>()
+    private val playing = mutableMapOf<String, Playback>()
+    // Retain recent senders across reconnect so queued requests cannot attach themselves to a new sender.
+    private val accepted = LinkedHashMap<String, Any>()
 
     /** The player's client id for the hello, or null when it cannot run on this panel. */
     fun clientId(): String? = player.clientId()
@@ -55,7 +78,6 @@ internal class PanelAssistantVoiceStream(
             outbound.clear()
             requests.clear()
             resetRequest = null
-            stopped = null
             connectPlayer()
         }
     }
@@ -79,9 +101,18 @@ internal class PanelAssistantVoiceStream(
         sender = null
         outbound.clear()
         resetRequest = null
-        player.close()
-        ends.values.filter { !it.isCompleted }.forEach { it.complete(VoiceStreamEnd(OUTCOME_FAILED, listenAfter = false)) }
+        closePlayer()
         enqueue(JSONObject().put("type", COMMAND_RESET))
+    }
+
+    /** Called under lock. Waiters keep the speaker they own even when the connection ends. */
+    private fun closePlayer() {
+        val failed = VoiceStreamEnd(OUTCOME_FAILED, listenAfter = false)
+        val pending = ends.mapNotNull { (streamId, end) ->
+            if (end.isCompleted) null else end to Completion(failed, player.captureDrain(streamId), sender)
+        }
+        player.close()
+        pending.forEach { (end, completion) -> end.complete(completion) }
     }
 
     /** The next command to send as message [id], or null when none is waiting. */
@@ -102,18 +133,26 @@ internal class PanelAssistantVoiceStream(
                 val event = frame.optJSONObject("event") ?: return false
                 when (event.optString("kind")) {
                     EVENT_SENDSPIN -> {
-                        if (synchronized(lock) { sender == null }) return true
                         val bytes = (event.opt("frame") as? String)?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
                         val text = event.opt("text") as? Boolean
-                        val streamId = event.opt("stream_id").takeUnless { it == JSONObject.NULL }
-                        if (bytes == null || text == null || !event.has("stream_id") || (streamId != null && streamIdOf(streamId) == null)) {
+                        val rawStreamId = event.opt("stream_id").takeUnless { it == JSONObject.NULL }
+                        val streamId = streamIdOf(rawStreamId)
+                        if (bytes == null || text == null || !event.has("stream_id") || (rawStreamId != null && streamId == null)) {
                             log("voice stream ignored a malformed frame")
                             return true
                         }
-                        streamIdOf(streamId)?.let(::playing)
-                        player.receive(bytes, text)
+                        synchronized(lock) {
+                            if (sender == null) return true
+                            // Retired streams still reach the player in order for Sendspin framing.
+                            player.receive(bytes, text, streamId)
+                            // Older peers do not distinguish committed audio from other Noise traffic.
+                            if (streamId != null && !text && grant?.speakerReady != true) progress(streamId)
+                        }
                     }
                     EVENT_CLOSED -> synchronized(lock) { reset() }
+                    EVENT_STREAM_PROGRESS -> synchronized(lock) {
+                        if (grant?.speakerReady == true) streamIdOf(event.opt("stream_id"))?.let(::progress)
+                    }
                     EVENT_STREAM_END -> {
                         val streamId = streamIdOf(event.opt("stream_id"))
                         val outcome = (event.opt("outcome") as? String)?.takeIf { it in OUTCOMES }
@@ -144,65 +183,177 @@ internal class PanelAssistantVoiceStream(
 
     /** The session ended: the player disconnects and every stream still held is over. */
     fun close() {
-        val held = synchronized(lock) {
+        synchronized(lock) {
             token = null
             grant = null
             sender = null
             resetRequest = null
             outbound.clear()
             requests.clear()
-            stopped = null
-            ends.values.filter { !it.isCompleted }.also { ends.clear() }
+            closePlayer()
+            ends.clear()
         }
-        player.close()
-        // Without its session no end can arrive, so nothing may keep the wake word paused for it.
-        held.forEach { it.complete(VoiceStreamEnd(OUTCOME_FAILED, listenAfter = false)) }
+    }
+
+    /** Remember the sender that supplied an announcement before its playback can be queued. */
+    fun accept(streamId: String): Boolean = synchronized(lock) {
+        val mine = sender ?: return false
+        if (streamIdOf(streamId) == null) return false
+        val previous = accepted.putIfAbsent(streamId, mine)
+        if (accepted.size > MAX_RECENT) accepted.remove(accepted.keys.first())
+        previous == null || previous === mine
+    }
+
+    /** Called under lock. A retirement for an old sender must not affect the replacement session. */
+    private fun canPlay(streamId: String): Boolean {
+        val owner = accepted[streamId]
+        return if (owner != null) owner === sender else !requireAcceptance && grant?.speakerReady != true
     }
 
     // --- The playback side. ---
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     override suspend fun play(streamId: String): VoiceStreamEnd {
-        val end = synchronized(lock) {
-            if (token == null || streamIdOf(streamId) == null) return VoiceStreamEnd(OUTCOME_FAILED, listenAfter = false)
-            ends.getOrPut(streamId) { CompletableDeferred() }.also { trim() }
+        val context = currentCoroutineContext()
+        val playback = synchronized(lock) {
+            context.ensureActive()
+            val end = ends[streamId]
+            val completed = end?.takeIf { it.isCompleted }?.getCompleted()
+            val mine = sender
+            val accepted = canPlay(streamId)
+            if (token == null || streamIdOf(streamId) == null || (completed == null && (mine == null || !accepted))) {
+                return VoiceStreamEnd(OUTCOME_FAILED, listenAfter = false)
+            }
+            val waiting = end ?: CompletableDeferred<Completion>().also {
+                ends[streamId] = it
+                trim()
+            }
+            val drain = completed?.drain ?: player.captureDrain(streamId)
+            val playable = accepted && (completed == null ||
+                (completed.sender === mine && completed.end.outcome == OUTCOME_PLAYED))
+            val revokeOutput = if (mine != null && playable) {
+                player.permitOutput(streamId)
+            } else {
+                {}
+            }
+            val owner = if (completed != null) completed.sender else mine
+            Playback(waiting, drain, revokeOutput, owner, accepted).also {
+                playing[streamId] = it
+                if (mine != null && completed == null && grant?.speakerReady == true) {
+                    enqueue(JSONObject().put("type", COMMAND_READY).put("stream_id", streamId))
+                }
+            }
         }
-        playing(streamId)
         try {
-            return end.await()
+            val completion = awaitWireEnd(streamId, playback)
+            completion.drain()
+            if (!playback.accepted) return VoiceStreamEnd(OUTCOME_FAILED, listenAfter = false)
+            return synchronized(lock) { playbackOutcome(streamId, completion) }
         } catch (cancelled: CancellationException) {
-            if (!end.isCompleted) stop(streamId)
+            synchronized(lock) {
+                if (sender === playback.sender && ends[streamId] === playback.end) retire(streamId)
+            }
+            withContext(NonCancellable) { playback.drain() }
             throw cancelled
+        } finally {
+            synchronized(lock) {
+                if (playing[streamId] === playback) playing.remove(streamId)
+            }
+            playback.revokeOutput()
         }
+    }
+
+    private suspend fun awaitWireEnd(streamId: String, playback: Playback): Completion {
+        var signal: PlaybackSignal?
+        do {
+            signal = withTimeoutOrNull(STREAM_IDLE_MS) { nextPlaybackSignal(streamId, playback) }
+        } while (signal == PlaybackSignal.PROGRESS)
+
+        if (signal == PlaybackSignal.WIRE_END) return playback.end.await()
+        if (signal == PlaybackSignal.NATIVE_END) {
+            withTimeoutOrNull(WIRE_END_GRACE_MS) { playback.end.await() }?.let { return it }
+        }
+
+        synchronized(lock) {
+            if (!playback.end.isCompleted) {
+                if (sender === playback.sender && ends[streamId] === playback.end) {
+                    removeQueuedReady(streamId)
+                    player.retire(streamId)
+                    enqueue(JSONObject().put("type", COMMAND_STOP).put("stream_id", streamId))
+                }
+                val failed = VoiceStreamEnd(OUTCOME_FAILED, listenAfter = false)
+                playback.end.complete(Completion(failed, playback.drain, playback.sender))
+                trim()
+            }
+        }
+        return playback.end.await()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun nextPlaybackSignal(streamId: String, playback: Playback): PlaybackSignal {
+        while (true) {
+            val signal = select {
+                playback.end.onAwait { PlaybackSignal.WIRE_END }
+                playback.activity.onReceive { PlaybackSignal.PROGRESS }
+                onTimeout(NATIVE_END_POLL_MS) { PlaybackSignal.POLL }
+            }
+            if (signal == PlaybackSignal.WIRE_END) return signal
+            if (synchronized(lock) { sender !== playback.sender || player.nativeEnded(streamId) }) {
+                return PlaybackSignal.NATIVE_END
+            }
+            if (signal == PlaybackSignal.PROGRESS) return signal
+        }
+    }
+
+    /** Only the current native sender can advance a stream's idle deadline. Called under lock. */
+    private fun progress(streamId: String) {
+        playing[streamId]?.takeIf { it.sender === sender }?.activity?.trySend(Unit)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun ended(streamId: String): VoiceStreamEnd? = synchronized(lock) {
-        ends[streamId]?.takeIf { it.isCompleted }?.getCompleted()
+        ends[streamId]?.takeIf { it.isCompleted }?.getCompleted()?.let { playbackOutcome(streamId, it) }
     }
 
-    /** Panel Assistant named [streamId] as playing: a different stream than the one stopped unmutes the player. */
-    private fun playing(streamId: String) {
-        val unmute = synchronized(lock) {
-            (stopped != null && stopped != streamId).also { if (it) stopped = null }
-        }
-        if (unmute) player.unmute()
+    private fun playbackOutcome(streamId: String, completion: Completion): VoiceStreamEnd {
+        if (completion.end.outcome == OUTCOME_PLAYED &&
+            (sender == null || sender !== completion.sender || player.outputDeclined(streamId))
+        ) return VoiceStreamEnd(OUTCOME_FAILED, listenAfter = false)
+        return completion.end
     }
 
     private fun ended(streamId: String, end: VoiceStreamEnd) {
         synchronized(lock) {
-            ends.getOrPut(streamId) { CompletableDeferred() }.complete(end)
+            val waiting = ends.getOrPut(streamId) { CompletableDeferred() }
+            if (waiting.isCompleted) return
+            removeQueuedReady(streamId)
+            if (end.outcome != OUTCOME_PLAYED) player.retire(streamId)
+            waiting.complete(Completion(end, player.captureDrain(streamId), sender))
             trim()
         }
     }
 
-    /** The panel stops [streamId] itself: silence it now and ask Panel Assistant to stop sending it. */
-    private fun stop(streamId: String) {
+    override fun retire(streamId: String) {
         synchronized(lock) {
-            stopped = streamId
-            ends.remove(streamId)
+            if (streamIdOf(streamId) == null || sender == null) return
+            if (!canPlay(streamId) && playing[streamId]?.sender !== sender) return
+            removeQueuedReady(streamId)
+            // The server result can arrive before the local native queue and speaker have drained.
+            player.retire(streamId)
+            if (token == null) return
+            val end = ends.getOrPut(streamId) { CompletableDeferred() }
+            if (end.isCompleted) return
+            enqueue(JSONObject().put("type", COMMAND_STOP).put("stream_id", streamId))
+            end.complete(Completion(RETIRED, player.captureDrain(streamId), sender))
+            trim()
         }
-        player.mute()
-        enqueue(JSONObject().put("type", COMMAND_STOP).put("stream_id", streamId))
+    }
+
+    override suspend fun awaitRetiredOutput() = player.awaitRetiredOutput()
+
+    /** A retired stream may still have a readiness command that the session loop has yet to take. */
+    private fun removeQueuedReady(streamId: String) {
+        outbound.removeAll { it.optString("type") == COMMAND_READY && it.optString("stream_id") == streamId }
     }
 
     private fun enqueue(command: JSONObject) {
@@ -226,11 +377,19 @@ internal class PanelAssistantVoiceStream(
         const val COMMAND_RESET = "panel_assistant/voice_stream_reset"
         const val EVENT_CLOSED = "sendspin_closed"
         const val COMMAND_STOP = "panel_assistant/voice_stream_stop"
+        const val COMMAND_READY = "panel_assistant/voice_stream_ready"
         const val EVENT_SENDSPIN = "sendspin"
         const val EVENT_STREAM_END = "voice_stream_end"
+        const val EVENT_STREAM_PROGRESS = "voice_stream_progress"
         const val OUTCOME_FAILED = "failed"
-        private val OUTCOMES = setOf("played", "preempted", OUTCOME_FAILED)
+        private val RETIRED = VoiceStreamEnd("preempted", listenAfter = false)
+        private const val OUTCOME_PLAYED = "played"
+        private val OUTCOMES = setOf(OUTCOME_PLAYED, "preempted", OUTCOME_FAILED)
         private const val MAX_RECENT = 16
+        private const val NATIVE_END_POLL_MS = 100L
+        private const val STREAM_IDLE_MS = 10_000L
+        // Panel Assistant can spend up to two seconds awaiting its player-role drain before it sends the receipt.
+        private const val WIRE_END_GRACE_MS = 3_000L
 
         /** The largest Noise transport message (65 535 bytes), so the largest Sendspin message. */
         private const val MAX_FRAME_BYTES = 65_535

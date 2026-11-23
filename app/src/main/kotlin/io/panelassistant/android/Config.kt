@@ -992,8 +992,9 @@ class Config private constructor(
      *  Swipe-from-edge still transiently reveals them, so an admin is never locked out. */
     val dashboardFullscreen: Boolean get() = boolPref("dashboard_fullscreen")
 
+    /** Owner opt-in for dashboard notification alerts and the native audio offer. */
+    val notificationsEnabled: Boolean get() = boolPref(SettingsRegistry.PANEL_NOTIFICATIONS_KEY)
     /** Visibility of the panel's dashboard network warning; diagnostic checks stay independent. */
-    val notificationsEnabled: Boolean get() = boolPref("notifications_enabled")
     val dashboardNetworkWarning: Boolean get() = boolPref("dashboard_network_warning")
 
     /** Ask Home Assistant's own frontend to enter its native kiosk mode. This is independent of

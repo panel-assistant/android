@@ -14,14 +14,19 @@ import io.panelassistant.android.audio.MicrophoneStatus
 import io.panelassistant.android.audio.PageMicrophoneYield
 import io.panelassistant.android.audio.PcmConsumer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -253,8 +258,13 @@ class VoiceAssistantCoordinator internal constructor(
     private var engine: WakeWordEngine? = null
     private var wakeLease: MicLease? = null
     private var runJob: Job? = null
-    // Set while the run plays an announcement: the owner stopping it marks it stopped.
-    private var announcementStopped: AtomicBoolean? = null
+    private class AnnouncementRequest(val announcement: VoiceAnnouncement) {
+        val stopped = AtomicBoolean(false)
+    }
+
+    // Register on receipt, before a coroutine can suspend waiting for the previous run to drain.
+    private var pendingAnnouncement: AnnouncementRequest? = null
+    private var activeAnnouncement: AnnouncementRequest? = null
     private var retryJob: Job? = null
     private var foregroundClaimed = false
     private val closed = AtomicBoolean(false)
@@ -396,15 +406,22 @@ class VoiceAssistantCoordinator internal constructor(
     }
 
     /**
-     * The owner stopped the panel's sound some other way than the stop word (the media player's Stop): an
-     * announcement playing now ends as the stop word ends it, reported stopped, with nothing played or
-     * heard after it.
+     * The media player's Stop ends the playing announcement and withdraws any announcement waiting
+     * to play. Both are reported stopped, and neither opens a follow-up microphone.
      */
     fun ownerStopped() {
-        synchronized(lock) {
-            val run = runJob ?: return
-            stopHeard(run, announcementStopped ?: return)
+        val pending = synchronized(lock) {
+            pendingAnnouncement.also {
+                pendingAnnouncement = null
+                val run = runJob
+                val active = activeAnnouncement
+                if (run != null && active != null) {
+                    stopHeard(run, active.stopped)
+                    active.announcement.stream?.let(playback::retireStream)
+                }
+            }
         }
+        pending?.finishPending(stopped = true)
     }
 
     /** Press-to-talk: start one run with the panel's existing pipeline selection. */
@@ -491,7 +508,10 @@ class VoiceAssistantCoordinator internal constructor(
     fun shutdown(timeoutMs: Long): Boolean {
         if (!closed.compareAndSet(false, true)) return true
         // The run and a capture check each hold a lease until their own cleanup has run.
-        val jobs = synchronized(lock) { listOfNotNull(runJob, checkJob) }
+        val (jobs, pending) = synchronized(lock) {
+            (listOfNotNull(runJob, checkJob) to pendingAnnouncement).also { pendingAnnouncement = null }
+        }
+        pending?.finishPending(stopped = false)
         stop()
         val deadline = System.nanoTime() + timeoutMs.coerceAtLeast(0L) * 1_000_000L
         val drained = jobs.isEmpty() || runBlocking {
@@ -521,10 +541,8 @@ class VoiceAssistantCoordinator internal constructor(
     }
 
     /** A media player announcement Panel Assistant streams: played like a satellite announcement, wake word paused. */
-    internal fun announceStreamedMedia(url: String, stream: String): Boolean {
-        announce(VoiceAnnouncement(url, null, listenAfter = false, done = {}, stream = stream))
-        return true
-    }
+    internal fun announceStreamedMedia(url: String, stream: String): Boolean =
+        queueAnnouncement(VoiceAnnouncement(url, null, listenAfter = false, done = {}, stream = stream))
 
     /**
      * Play what Home Assistant asked the panel to say, replacing whatever it was saying or hearing: Home
@@ -532,18 +550,50 @@ class VoiceAssistantCoordinator internal constructor(
      * panel never wakes itself; with [VoiceAnnouncement.listenAfter] a turn follows, as after a wake word.
      */
     internal fun announce(announcement: VoiceAnnouncement) {
-        if (closed.get()) return announcement.done(false)
+        if (!queueAnnouncement(announcement)) announcement.done(false)
+    }
+
+    private fun queueAnnouncement(announcement: VoiceAnnouncement): Boolean {
+        val request = AnnouncementRequest(announcement)
+        val displaced = synchronized(lock) {
+            if (closed.get()) return false
+            pendingAnnouncement.also { pendingAnnouncement = request }
+        }
+        displaced?.finishPending(stopped = false)
         scope.launch {
             repeat(ANNOUNCE_ADMISSION_ATTEMPTS) {
-                val previous = synchronized(lock) { runJob }
+                val previous = synchronized(lock) {
+                    if (pendingAnnouncement !== request) return@launch
+                    runJob
+                }
                 previous?.cancelAndJoin()
-                when (beginRun(activation = null, settings(), null, announcement)) {
+                when (beginRun(activation = null, settings(), null, request)) {
                     RunAdmission.STARTED -> return@launch
                     RunAdmission.BUSY -> Unit
-                    else -> return@launch announcement.done(false)
+                    else -> return@launch
                 }
             }
-            announcement.done(false)
+        }.invokeOnCompletion {
+            val stillPending = synchronized(lock) {
+                (pendingAnnouncement === request).also { if (it) pendingAnnouncement = null }
+            }
+            if (stillPending) request.finishPending(stopped = false)
+        }
+        return true
+    }
+
+    private fun AnnouncementRequest.finishPending(stopped: Boolean) {
+        announcement.stream?.let(playback::retireStream)
+        announcement.done(stopped)
+    }
+
+    private fun finishActiveAnnouncement(request: AnnouncementRequest, retire: Boolean) {
+        synchronized(lock) { if (activeAnnouncement !== request) return }
+        try {
+            if (retire) request.announcement.stream?.let(playback::retireStream)
+            request.announcement.done(request.stopped.get())
+        } finally {
+            synchronized(lock) { activeAnnouncement = null }
         }
     }
 
@@ -553,22 +603,26 @@ class VoiceAssistantCoordinator internal constructor(
      * admission decision is taken inside the lock so a callback cannot pass a check that a concurrent
      * stop has already invalidated.
      */
+    @OptIn(DelicateCoroutinesApi::class)
     private fun beginRun(
         activation: WakeWordActivation?,
         current: VoiceSettings,
         generation: Long?,
-        announcement: VoiceAnnouncement? = null,
+        request: AnnouncementRequest? = null,
         pipelineId: String? = null,
     ): RunAdmission {
         // Playing an announcement needs no microphone; listening afterwards does, and an announcement
         // still plays where the microphone has not proven itself.
+        val announcement = request?.announcement
         val usable = microphoneStatus().usable
         if (announcement == null && !usable) return RunAdmission.NOT_ELIGIBLE
         var listens = announcement == null || (announcement.listenAfter && usable)
         val mic = obtainSource()
         if (listens && mic == null) return RunAdmission.NOT_ELIGIBLE
+        val registered = CompletableDeferred<Unit>()
         synchronized(lock) {
             if (closed.get()) return RunAdmission.NOT_ELIGIBLE
+            if (request != null && pendingAnnouncement !== request) return RunAdmission.NOT_ELIGIBLE
             if (runJob != null) return RunAdmission.BUSY
             if (generation != null && (generation != engineGeneration || !armed)) return RunAdmission.NOT_ELIGIBLE
             if (listens && !current.enabled) return RunAdmission.NOT_ELIGIBLE
@@ -585,29 +639,38 @@ class VoiceAssistantCoordinator internal constructor(
             // holds the panel's claim to it, so a panel not listening for its wake word has no stop word.
             val hearsStop = current.stopWord && wakeLease != null && mic != null
             wakeLease?.pause()
-            runJob = scope.launch {
+            if (request != null) {
+                pendingAnnouncement = null
+                activeAnnouncement = request
+            }
+            // Even if Stop cancels before dispatch, the admitted run must release its seat and report.
+            runJob = scope.launch(start = CoroutineStart.ATOMIC) {
                 var failed = false
                 var stop: StopWord? = null
-                val stopped = AtomicBoolean(false)
+                val stopped = request?.stopped ?: AtomicBoolean(false)
                 try {
+                    withContext(NonCancellable) { registered.await() }
+                    coroutineContext.ensureActive()
                     stop = if (hearsStop && mic != null) stopWord(mic, coroutineContext.job, stopped) else null
                     val speaker = stop?.let { heardBy(it.listener) } ?: playback
-                    if (announcement != null) {
-                        synchronized(lock) { announcementStopped = stopped }
-                        announcement.text?.let { stop?.listener?.reply(it) }
+                    if (request != null) {
+                        val accepted = request.announcement
+                        accepted.text?.let { stop?.listener?.reply(it) }
                         state.set(VoiceState.RESPONDING)
                         val played = runCatching {
-                            val stream = announcement.stream
+                            coroutineContext.ensureActive()
+                            val stream = accepted.stream
                             if (stream != null) {
                                 // Panel Assistant's end decides whether to listen, within what the event allowed.
                                 if (!speaker.playStream(stream)) listens = false
                             } else {
-                                announcement.preannounceUrl?.let { speaker.play(it) }
-                                speaker.play(announcement.url)
+                                accepted.preannounceUrl?.let { speaker.play(it) }
+                                coroutineContext.ensureActive()
+                                speaker.play(accepted.url)
                             }
                         }
-                        synchronized(lock) { announcementStopped = null }
-                        announcement.done(stopped.get())
+                        finishActiveAnnouncement(request, retire = played.isFailure)
+                        if (accepted.stream != null && played.isFailure) listens = false
                         played.exceptionOrNull()?.let { if (it is CancellationException) throw it }
                     }
                     if (listens && mic != null) {
@@ -616,33 +679,42 @@ class VoiceAssistantCoordinator internal constructor(
                         failed = !converse(mic, activation, current, speaker, stop?.listener, pipelineId)
                     }
                 } finally {
-                    stop?.close()
-                    synchronized(lock) {
-                        // This run is the only one the coordinator has admitted, so its cleanup owns
-                        // the shared state outright and releases the seat for the next request.
-                        runJob = null
-                        if (pendingReconfigure) {
-                            pendingReconfigure = false
-                            disarmLocked()
-                            if (armed) armEngineLocked(settings())
-                        }
-                        val lease = wakeLease
-                        // A failure stays visible as `error` until the next run replaces it; the panel is
-                        // still listening, which the resumed wake lease proves, but the operator sees why
-                        // the last attempt produced nothing.
-                        val rest = if (failed) VoiceState.ERROR else VoiceState.IDLE
-                        if (lease != null) {
-                            lease.resume()
-                            state.set(rest)
-                        } else {
-                            if (levelLease == null) releaseForegroundLocked()
-                            state.set(if (armed) rest else VoiceState.OFF)
+                    try {
+                        stop?.close()
+                    } finally {
+                        try {
+                            if (request != null) finishActiveAnnouncement(request, retire = true)
+                        } finally {
+                            finishRun(failed)
                         }
                     }
                 }
             }
         }
+        registered.complete(Unit)
         return RunAdmission.STARTED
+    }
+
+    private fun finishRun(failed: Boolean) {
+        synchronized(lock) {
+            // This run owns the shared state until its cleanup drains.
+            runJob = null
+            if (pendingReconfigure) {
+                pendingReconfigure = false
+                disarmLocked()
+                if (armed) armEngineLocked(settings())
+            }
+            val lease = wakeLease
+            // A failure stays visible as `error` until the next run replaces it.
+            val rest = if (failed) VoiceState.ERROR else VoiceState.IDLE
+            if (lease != null) {
+                lease.resume()
+                state.set(rest)
+            } else {
+                if (levelLease == null) releaseForegroundLocked()
+                state.set(if (armed) rest else VoiceState.OFF)
+            }
+        }
     }
 
     /** The stop word for one run, heard from its start: it cancels [run] and silences what [run] is playing. */
@@ -680,9 +752,8 @@ class VoiceAssistantCoordinator internal constructor(
     }
 
     /**
-     * The owner said stop: end [run] as an announcement replacing it would, and silence its sound, which
-     * the run's cancellation alone would leave playing. The run's own cleanup cancels the pipeline in Home
-     * Assistant, tells it the reply is over, and gives back the microphone and the panel's media.
+     * The owner said stop. Mark [run] stopped before cancelling it and silencing its sound. The run's
+     * cleanup cancels the Home Assistant pipeline and gives back the microphone and panel media.
      */
     private fun stopHeard(run: Job, stopped: AtomicBoolean) {
         // Under the lock, so no later run can have been admitted and started a sound of its own. Cancelled
