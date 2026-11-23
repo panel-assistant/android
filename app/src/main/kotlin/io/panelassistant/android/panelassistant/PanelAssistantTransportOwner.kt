@@ -397,7 +397,7 @@ internal class PanelAssistantTransportOwner(
     }
 
     private fun closeFilterGrant() {
-        val wasGranted = filterLoads?.close() == true
+        val wasGranted = filterLoads?.retireGrant() == true
         filterReporter?.close()
         if (wasGranted) onFilterGrantChanged()
     }
