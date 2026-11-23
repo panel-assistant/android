@@ -517,7 +517,7 @@
         ] } } } }, "responses": { "200": { "description": "Deleted" }, "400": { "description": "Invalid ref, missing expected_catalog_revision, or both the flat and nested ref forms supplied at once" }, "409": { "description": "Confirmation required or stale catalog" }, "422": { "description": "Bundled, active, selected or protected revision" } } }
     },
     "/api/v1/config": {
-      "get": { "summary": "Read full config (secrets redacted) incl. observed registry `settings`, durable `apply_pending` desired values, and `ha_expose` flags", "tags": ["config"], "responses": { "200": { "description": "config JSON" } } },
+      "get": { "summary": "Read config or the saved Home Assistant account status", "tags": ["config"], "parameters": [{ "name": "saved_account", "in": "query", "schema": { "type": "string", "enum": ["1"] }, "description": "When the exact query is saved_account=1, return only ha_auth.configured and settings.ha_url. The URL is a credential-free HTTP(S) origin and is omitted when no account is configured or no valid origin is saved. This exact request supports the paired HTTP fallback while REST is off." }], "responses": { "200": { "description": "Full config with redacted secrets, observed settings, durable apply_pending values and ha_expose flags, or the saved-account projection when requested." } } },
       "post": {
         "summary": "Update config — partial-merge: only the keys you send change. Accepts every settings-registry key (see /api/v1/config/schema) plus per-entity ha_expose_<key> toggles.", "tags": ["config"],
         "requestBody": { "content": { "application/x-www-form-urlencoded": { "schema": { "type": "object", "properties": {

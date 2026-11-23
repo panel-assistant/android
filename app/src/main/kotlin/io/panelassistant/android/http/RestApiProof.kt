@@ -19,6 +19,7 @@ internal class SignedRestUpdateAuthority(
 )
 
 internal val SIGNED_REST_UPDATE_AUTHORITY = AttributeKey<SignedRestUpdateAuthority>("SignedRestUpdateAuthority")
+internal const val SAVED_ACCOUNT_TARGET = "/api/v1/config?saved_account=1"
 
 internal fun ApplicationCall.signedRestUpdateAuthority(): SignedRestUpdateAuthority? =
     attributes.getOrNull(SIGNED_REST_UPDATE_AUTHORITY)
@@ -59,7 +60,8 @@ internal class RestApiProof(private val nowMs: () -> Long = { System.nanoTime() 
         val request = call.request.local
         val target = request.uri
         val path = target.substringBefore('?')
-        if ((request.method to path) !in FALLBACK_ROUTES || source == null) return false
+        val savedAccount = request.method == HttpMethod.Get && target == SAVED_ACCOUNT_TARGET
+        if (source == null || (!savedAccount && (request.method to path) !in FALLBACK_ROUTES)) return false
         val nonce = call.request.headers.getAll("X-Panel-REST-Challenge")?.singleOrNull() ?: return false
         val proof = call.request.headers.getAll("X-Panel-REST-Proof")?.singleOrNull() ?: return false
         if (!NONCE.matches(nonce) || !PROOF.matches(proof) || proof.length % 2 != 0) return false

@@ -361,6 +361,58 @@ class RestApiOffTest {
         }
     }
 
+    @Test fun `paired saved-account proof only serves the exact narrow config read`() = served { config, _, peer ->
+        val configPath = "/api/v1/config"
+        val savedAccount = "$configPath?saved_account=1"
+        val storedUrl = "https://ha.test:8123/private-path?credential=private-query#private-fragment"
+        // Older persisted values can carry a query or fragment that the current settings writer refuses.
+        assertTrue(config.durableCommit { putString("ha_url", storedUrl) })
+        grant(config)
+
+        suspend fun signed(target: String, method: HttpMethod = HttpMethod.Get): HttpResponse {
+            val nonce = challenge()
+            return proved(target, nonce, proof(nonce, method, target), method)
+        }
+
+        suspend fun assertAccount(configured: Boolean, origin: String? = null) {
+            val response = signed(savedAccount)
+            assertApi(response, "paired saved-account read")
+            assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
+            val document = JSONObject(response.bodyAsText())
+            assertEquals(setOf("ha_auth", "settings"), document.keys().asSequence().toSet())
+            val auth = document.getJSONObject("ha_auth")
+            assertEquals(setOf("configured"), auth.keys().asSequence().toSet())
+            assertEquals(configured, auth.getBoolean("configured"))
+            val settings = document.getJSONObject("settings")
+            assertEquals(if (origin == null) emptySet() else setOf("ha_url"), settings.keys().asSequence().toSet())
+            if (origin != null) assertEquals(origin, settings.getString("ha_url"))
+        }
+
+        assertOff(read(savedAccount), "unsigned saved-account read")
+        assertAccount(configured = false)
+        assertTrue(config.durableCommit { putString("ha_token", "access-secret") })
+        assertAccount(configured = true, origin = "https://ha.test:8123")
+        assertTrue(config.durableCommit {
+            remove("ha_token")
+            putString("ha_refresh_token", "refresh-secret")
+        })
+        assertAccount(configured = true, origin = "https://ha.test:8123")
+        assertTrue(config.durableCommit { putString("ha_url", "https://user:password@ha.test:8123/private-path") })
+        assertAccount(configured = true)
+
+        assertOff(signed(configPath), "signed full config read")
+        assertOff(signed("$savedAccount&lang=en"), "signed config with an extra query parameter")
+        assertOff(signed("$savedAccount&saved_account=1"), "signed config with a repeated query parameter")
+        assertOff(signed(savedAccount, HttpMethod.Post), "signed config write")
+
+        peer("127.0.0.1")
+        val full = read(configPath)
+        assertApi(full, "existing local config read")
+        val document = JSONObject(full.bodyAsText())
+        assertTrue(document.getJSONObject("ha_auth").getBoolean("configured"))
+        assertEquals(config.friendlyName, document.getString("friendly_name"))
+    }
+
     @Test fun `signed commit still needs Hardened approval for the staged APK`() = served { config, fixture, _ ->
         assertTrue(config.setSecurityMode(Config.SecurityMode.HARDENED))
         grant(config)
