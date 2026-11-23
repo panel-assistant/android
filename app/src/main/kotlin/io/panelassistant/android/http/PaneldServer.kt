@@ -64,6 +64,7 @@ import io.panelassistant.android.util.guardDbAppStaging
 import io.panelassistant.android.util.HaLink
 import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.Json
+import io.panelassistant.android.storage.PanelStorageUsage
 import io.panelassistant.android.util.GenerationSingleFlight
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.panelassistant.android.util.UpdateChecker
@@ -680,7 +681,10 @@ class PaneldServer internal constructor(
      * Binding the HTTP control plane itself remains free of privileged or hardware probes.
      * The caller supplies the existing IO scope so post-critical work can remain intentionally ordered.
      */
-    internal fun prewarm() = managementObservations.prewarm { config.setHaBaseUrl(it) }
+    internal fun prewarm() {
+        storageUsage.snapshot()
+        managementObservations.prewarm { config.setHaBaseUrl(it) }
+    }
 
     /** True when every directly owned HTTP resource proves terminal. Ktor request jobs are children of
      * the service scope and are proved separately by the service's terminal scope drain. */
@@ -756,10 +760,12 @@ class PaneldServer internal constructor(
             webView = webViewUpdate::observe,
             screenLockSecure = system::screenLockSecure,
             backupFingerprint = { backupFingerprint() },
+            storageUsage = storageUsage.snapshot(),
         )
     }
 
 
+    private val storageUsage = PanelStorageUsage(appContext, scope) { stopping }
     private val screenshots = ScreenshotCache(appContext.filesDir)
 
     // ---- dashboard snapshot (probe results) + hydration ---------------------------------------------

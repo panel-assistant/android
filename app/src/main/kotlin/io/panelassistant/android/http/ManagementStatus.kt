@@ -25,6 +25,7 @@ import io.panelassistant.android.RendererAdmissionPresentation
 import io.panelassistant.android.sensors.HaNetworkPathRuntime
 import io.panelassistant.android.sensors.PathProbeRuntime
 import io.panelassistant.android.control.zigbeeHealthPresentation
+import io.panelassistant.android.storage.StorageUsageSample
 import org.json.JSONObject
 
 /** Health inputs and live observations read at their original positions in the status response. */
@@ -66,6 +67,7 @@ internal fun managementStatusJson(
     /** The fingerprint of what a backup taken now would hold ([BackupFingerprint]); null, or a failed read, omits
      *  the `backup` object rather than report a value that may be wrong. */
     backupFingerprint: () -> String? = { null },
+    storageUsage: StorageUsageSample? = null,
 ): String {
     val vendorMetadata = if (includeVendorPackages) null else
         PublicVendorMetadata.from(vendorSoftware, config.profile?.vendorHomePackages.orEmpty())
@@ -197,6 +199,7 @@ internal fun managementStatusJson(
             )
         }," +
         "\"zigbee_gateway\":$zigbee,\"storage_health\":${storage.statusJson()}," +
+        (storageUsage?.let { "\"storage_usage\":${it.json()}," } ?: "") +
         // `ha_network` follows the same unconditional rule: idle with measuring=false when no
         // socket is held, never absent.
         "\"ha_network\":${HaNetworkPathRuntime.statusJson()}," +
