@@ -177,17 +177,17 @@ class HaTrustedCertificatesAdmissionTest {
                 val fallbackUrl = "http://127.0.0.1:${fallback.address.port}"
                 val handover = mapOf("ha_url_handover" to primaryUrl, HANDOVER_ALTERNATES_KEY to fallbackUrl)
                 post(lanPeer, handover, { config, response ->
-                    assertTrue(response.status.value in 200..299, response.bodyAsText())
+                    assertTrue(JSONObject(response.bodyAsText()).getString("status").startsWith("saved"), response.bodyAsText())
                     assertEquals(fallbackUrl, config.haUrl)
                 })
                 post(lanPeer, handover + (key to delivered), { config, response ->
-                    assertTrue(response.status.value in 200..299, response.bodyAsText())
+                    assertTrue(JSONObject(response.bodyAsText()).getString("status").startsWith("saved"), response.bodyAsText())
                     assertEquals(primaryUrl, config.haUrl)
                     assertEquals(delivered, config.certificates())
                 })
                 primaryAnswers.set(false)
                 post(lanPeer, handover + (key to delivered), { config, response ->
-                    assertTrue(response.status.value in 200..299, response.bodyAsText())
+                    assertTrue(JSONObject(response.bodyAsText()).getString("status").startsWith("saved"), response.bodyAsText())
                     assertEquals(fallbackUrl, config.haUrl)
                     assertEquals("", config.certificates())
                 })
@@ -217,7 +217,7 @@ class HaTrustedCertificatesAdmissionTest {
     @Test fun `a corrected setup address cannot inherit a different host's pending certificate`() {
         for (url in listOf("https://127.0.0.1:8123", "http://127.0.0.1:8123", "https://ha.example:8123")) {
             post(lanPeer, mapOf("ha_url" to url), { config, response ->
-                assertTrue(response.status.value in 200..299, response.bodyAsText())
+                assertTrue(JSONObject(response.bodyAsText()).getString("status").startsWith("saved"), response.bodyAsText())
                 assertEquals(url, config.haUrl)
                 assertEquals(if (url == "https://127.0.0.1:8123") stored("selfB") else "", config.certificates())
             }) {

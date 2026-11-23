@@ -14,7 +14,6 @@ import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
-import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.panelassistant.android.HaAuthSnapshot
 import io.panelassistant.android.HaCredentialManager
 import io.panelassistant.android.LoopbackHa
@@ -324,12 +323,7 @@ class ConfigBundleRoutesTest {
             val config = fixture.config
             assertTrue(config.setHaConnection("https://ha.example:8123", "access-token"))
             testApplication {
-                application {
-                    intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
-                        context.mutableOriginConnectionPoint.remoteAddress = peer
-                    }
-                    mountConfigBundleRoutes(fixture)
-                }
+                application { mountConfigBundleRoutes(fixture, peer = { peer }) }
                 val imported = client.post("/api/v1/config/import") {
                     header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
                     setBody(ConfigBundle.fromValues(mapOf(key to pem("selfB"), "dark_mode" to "false")).serialize())
@@ -355,12 +349,7 @@ class ConfigBundleRoutesTest {
             assertTrue(config.setHaConnection("https://ha.example:8123", "access-token"))
             val values = if (query.isEmpty()) mapOf(key to selfB) else mapOf(key to selfB, "dark_mode" to "false")
             testApplication {
-                application {
-                    intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
-                        context.mutableOriginConnectionPoint.remoteAddress = "192.168.50.20"
-                    }
-                    mountConfigBundleRoutes(fixture)
-                }
+                application { mountConfigBundleRoutes(fixture, peer = { "192.168.50.20" }) }
                 val imported = client.post("/api/v1/config/import$query") {
                     header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
                     setBody(ConfigBundle.fromValues(values).serialize())
@@ -384,12 +373,7 @@ class ConfigBundleRoutesTest {
             assertTrue(config.setHaConnection("https://ha.example:8123", "access-token"))
             var peer = "127.0.0.1"
             testApplication {
-                application {
-                    intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
-                        context.mutableOriginConnectionPoint.remoteAddress = peer
-                    }
-                    mountConfigBundleRoutes(fixture)
-                }
+                application { mountConfigBundleRoutes(fixture, peer = { peer }) }
                 suspend fun import(name: String) = client.post("/api/v1/config/import") {
                     header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
                     setBody(ConfigBundle.fromValues(mapOf(key to stored(name))).serialize())
@@ -423,12 +407,7 @@ class ConfigBundleRoutesTest {
             assertTrue(config.setHaConnection("https://ha.example:8123", "access-token"))
             config.setRaw(requireNotNull(SettingsRegistry.spec(key)), selfA)
             testApplication {
-                application {
-                    intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
-                        context.mutableOriginConnectionPoint.remoteAddress = "192.168.50.20"
-                    }
-                    mountConfigBundleRoutes(fixture)
-                }
+                application { mountConfigBundleRoutes(fixture, peer = { "192.168.50.20" }) }
                 val imported = client.post("/api/v1/config/import") {
                     header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
                     setBody(ConfigBundle.fromValues(mapOf("ha_url" to "https://other.example:8123")).serialize())
