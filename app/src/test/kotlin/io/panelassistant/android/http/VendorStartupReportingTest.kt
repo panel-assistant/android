@@ -51,10 +51,11 @@ import sun.misc.Unsafe
 class VendorStartupReportingTest {
     @Test fun diagnosticsInventoryReportsOnlyRegularCacheFilesAndFailsSoft() {
         PaneldServerHttpFixture().use { fixture ->
-            VendorReportStore(fixture).use { vendorStore ->
+            var cacheDirectory = { fixture.directory }
+            VendorReportStore(fixture, cacheDirectory = { cacheDirectory() }).use { vendorStore ->
                 withBuildFields(LIVE_FINGERPRINT, LIVE_DISPLAY) {
-                    fun inventory(context: Context = vendorStore.context): String = DiagReader.dump(
-                        context, fakeProfile(),
+                    fun inventory(): String = DiagReader.dump(
+                        vendorStore.context, fakeProfile(),
                         privilege = PrivilegedRouteObservation(false, false),
                         capabilityRows = emptyList(), english = catalogue.strings(AppLocale.ENGLISH),
                     ).lineSequence().single { it.startsWith("[adb recovery cache]") }
@@ -85,12 +86,10 @@ class VendorStartupReportingTest {
                         Files.delete(recovery.toPath())
                     }
 
-                    assertEquals("[adb recovery cache] state=inaccessible", inventory(object : ContextWrapper(vendorStore.context) {
-                        override fun getCacheDir(): File = throw SecurityException()
-                    }))
-                    assertEquals("[adb recovery cache] state=unknown", inventory(object : ContextWrapper(vendorStore.context) {
-                        override fun getCacheDir(): File = error("Unavailable")
-                    }))
+                    cacheDirectory = { throw SecurityException() }
+                    assertEquals("[adb recovery cache] state=inaccessible", inventory())
+                    cacheDirectory = { error("Unavailable") }
+                    assertEquals("[adb recovery cache] state=unknown", inventory())
                 }
             }
         }
@@ -370,13 +369,17 @@ internal fun PaneldServerHttpFixture.configureVendorStatus(profile: DeviceProfil
 }
 
 /** Backs the real AppState namespace preferences with pre-existing test data instead of Android SQLite. */
-internal class VendorReportStore(fixture: PaneldServerHttpFixture, record: String? = null) : AutoCloseable {
+internal class VendorReportStore(
+    fixture: PaneldServerHttpFixture,
+    record: String? = null,
+    cacheDirectory: () -> File = { fixture.directory },
+) : AutoCloseable {
     val context = object : ContextWrapper(fixture.context) {
         override fun getApplicationContext(): Context = this
         override fun getPackageName(): String = fixture.directory.name
         override fun getDatabasePath(name: String): File = File(fixture.directory, name)
         override fun getFilesDir(): File = fixture.directory
-        override fun getCacheDir(): File = fixture.directory
+        override fun getCacheDir(): File = cacheDirectory()
         override fun getNoBackupFilesDir(): File = fixture.directory
         override fun getContentResolver(): ContentResolver = object : ContentResolver(null) {}
         override fun getPackageManager(): PackageManager = error("Android package roster unavailable")
