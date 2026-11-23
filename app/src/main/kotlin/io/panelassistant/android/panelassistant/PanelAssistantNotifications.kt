@@ -178,11 +178,11 @@ internal class PanelAssistantNotifications(
                 Result.failure(failure)
             }
         } else null
-        val audioApplied = audioSubmission?.getOrNull() != null
+        val speechQueued = audio?.url != null && audioSubmission?.getOrNull() != null
         scope.launch {
             val code = when {
                 notification == null || deadline == null || event.relayed -> "invalid_value"
-                !admit() -> if (audioApplied) null else "expired"
+                !admit() -> if (speechQueued) null else "expired"
                 notification.message == null && event.audio != null -> when {
                     audio == null -> "invalid_value"
                     audioSubmission?.isFailure == true -> "failed"
@@ -191,14 +191,14 @@ internal class PanelAssistantNotifications(
                 }
                 else -> try {
                     withTimeout((deadline - (monotonicMillis() - received)).coerceAtLeast(1)) {
-                        sink.deliver(notification, credential, admit).takeUnless { audioApplied }
+                        sink.deliver(notification, credential, admit)
                     }
                 } catch (_: TimeoutCancellationException) {
-                    if (audioApplied) null else "expired"
+                    "expired"
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    if (audioApplied) null else "failed"
+                    "failed"
                 }
             }
             val answer = Answer(event.commandId, if (code == null) "applied" else if (code == "failed") "failed" else "refused", code, monotonicMillis())

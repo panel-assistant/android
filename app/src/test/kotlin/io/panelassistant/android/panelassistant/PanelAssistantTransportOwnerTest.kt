@@ -114,7 +114,8 @@ class PanelAssistantTransportOwnerTest {
             val chime = JSONObject().put("type", "chime")
             send("chime", "Laundry ready", chime)
             runCurrent()
-            assertEquals("applied", result("chime")!!.getString("outcome"))
+            assertEquals("refused", result("chime")!!.getString("outcome"))
+            assertEquals("hardware_unavailable", result("chime")!!.getString("code"))
             assertEquals(listOf<Pair<String?, Boolean>>(null to true), audio)
             assertEquals(listOf("chime"), visual)
             send("chime", "Laundry ready", chime)
@@ -175,6 +176,68 @@ class PanelAssistantTransportOwnerTest {
             runCurrent()
         }
         assertEquals(listOf(audioOwners.first()), retiredAudioOwners)
+    }
+
+    @Test fun `a chime that expires before speaker start does not hide renderer refusal`() = runTest {
+        val connection = FakeConnection(Ha.accepting(capabilities = listOf("notifications_v2", "notification_rich_v1")))
+        val speakerPrepared = CompletableDeferred<Unit>()
+        var preparations = 0
+        var chimesPlayed = 0
+        val factory = object : AudioPlaybackRunFactory {
+            override fun create(url: String): AudioPlaybackRun = error("unexpected announcement")
+
+            override fun createNotification(url: String?, route: NotificationAudioRoute, canStart: () -> Boolean) =
+                object : AudioPlaybackRun {
+                    override suspend fun execute() {
+                        assertNull(url)
+                        preparations++
+                        speakerPrepared.await()
+                        if (canStart()) chimesPlayed++
+                    }
+
+                    override fun cancel() = Unit
+                }
+        }
+        val lane = AudioPlaybackCoordinator(
+            factory, StandardTestDispatcher(testScheduler), notificationRoute = { NotificationAudioRoute.MEDIA },
+        )
+        val harness = harness(
+            connection,
+            notifications = PanelNotificationSink { notification, _, _ ->
+                if (notification.id == "unavailable") "hardware_unavailable" else null
+            },
+            notificationAudio = PanelNotificationAudioSink(lane::submitNotification),
+            retireNotificationAudio = lane::cancelNotifications,
+        )
+        fun sendChime(id: String) {
+            val notification = JSONObject().put("id", id).put("message", "Laundry ready")
+            val event = JSONObject().put("kind", "notification").put("command_id", id)
+                .put("session", "opaque-session").put("deadline_ms", 1_000).put("notification", notification)
+                .put("audio", JSONObject().put("type", "chime"))
+            connection.inbound.trySend(streamEvent(event))
+            runCurrent()
+        }
+        fun receipt(id: String) = connection.sent.map(::JSONObject).single { it.opt("command_id") == id }
+        try {
+            harness.owner.replaceDemand(DEMAND.copy(notificationAudioEnabled = true))
+            runCurrent()
+            sendChime("unavailable")
+            val refused = receipt("unavailable")
+            assertEquals("the chime entered the announcement lane", 1, preparations)
+            advanceTimeBy(1_000)
+            speakerPrepared.complete(Unit)
+            runCurrent()
+            assertEquals("the expired chime never started", 0, chimesPlayed)
+
+            sendChime("available")
+            assertEquals("applied", receipt("available").getString("outcome"))
+            assertEquals("the prepared speaker can play a fresh chime", 1, chimesPlayed)
+            assertEquals("refused", refused.getString("outcome"))
+            assertEquals("hardware_unavailable", refused.getString("code"))
+        } finally {
+            harness.owner.close()
+            lane.close(1_000)
+        }
     }
 
     @Test fun `hello retries without audio before dropping independent optional offers`() = runTest {
