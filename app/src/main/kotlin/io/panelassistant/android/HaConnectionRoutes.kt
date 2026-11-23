@@ -1,6 +1,7 @@
 package io.panelassistant.android
 
 import io.panelassistant.android.util.BoundedStreams
+import io.panelassistant.android.util.HaWebSocketClients
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
@@ -33,6 +34,7 @@ internal data class HaConnectionAdvertisement(val instanceId: String, val userId
 internal object HaConnectionRoutes {
     const val RECORD_KEY = "device_local_ha_connection_routes"
     const val EPOCH_KEY = "device_local_ha_route_epoch"
+    const val MANAGED_REFRESH_KEY = "device_local_ha_managed_refresh_hash"
     private const val TAG = "ha-paneld/routes"
     private const val CHECK_INTERVAL_MS = 60_000L
     private const val RETURN_HOLD_MS = 5 * 60_000L
@@ -63,12 +65,23 @@ internal object HaConnectionRoutes {
         } ?: -1, null, null, null).toASCIIString()
     }.getOrNull()
 
+    internal fun httpsOrigin(raw: String): String? = normalize(raw)?.takeIf { it.startsWith("https://") }
+
+    internal fun refreshFingerprint(refreshToken: String): String = digest(refreshToken)
+
+    internal fun isManaged(config: Config, owner: HaAuthOwner): Boolean {
+        val managed = config.managedHaRefreshFingerprint()
+        return managed.isNotEmpty() && owner.refreshToken.isNotEmpty() && managed == refreshFingerprint(owner.refreshToken)
+    }
+
     private fun fingerprint(owner: HaAuthOwner): String {
         val value = listOf(owner.url, owner.refreshToken, owner.clientId, owner.staticAccessToken)
             .joinToString("") { "${it.length}:$it" }
-        return MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
-            .joinToString("") { "%02x".format(it) }
+        return digest(value)
     }
+
+    private fun digest(value: String): String =
+        MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
 
     /** Non-secret key of the account a learned record belongs to; facts stored beside it carry the same key. */
     fun ownerKey(config: Config): String = fingerprint(config.haAuthSnapshot().stableOwner())
@@ -86,18 +99,22 @@ internal object HaConnectionRoutes {
         val advertisement = HaConnectionAdvertisement.parse(record?.optJSONObject("connection"))
         val selected = record?.optString("selected")
         val url = selected?.takeIf { it == owner.url || it in advertisement?.urls.orEmpty() } ?: owner.url
-        HaConnectionRoute(owner, url, config.haRouteEpoch())
+        val effective = if (isManaged(config, owner)) httpsOrigin(url) ?: httpsOrigin(owner.url).orEmpty() else url
+        HaConnectionRoute(owner, effective, config.haRouteEpoch())
     }
 
     fun isCurrent(config: Config, route: HaConnectionRoute): Boolean = current(config) == route
 
     fun hasLearned(config: Config): Boolean = record(config, config.haAuthSnapshot().stableOwner()) != null
 
-    fun verify(config: Config, route: HaConnectionRoute): Boolean {
-        if (!isCurrent(config, route)) return false
+    fun verify(config: Config, route: HaConnectionRoute, tls: HaWebSocketClients.TlsTrust? = null): Boolean {
+        if (route.url.isEmpty() || !isCurrent(config, route)) return false
         val known = HaConnectionAdvertisement.parse(record(config, route.owner)?.optJSONObject("connection"))
             ?: return true
-        return proves(route.url, known.instanceId) && isCurrent(config, route)
+        val client = tls?.let {
+            proofClient.newBuilder().sslSocketFactory(it.socketFactory, it.trustManager).build()
+        } ?: proofClient
+        return proves(route.url, known.instanceId, client) && isCurrent(config, route)
     }
 
     /**
@@ -121,7 +138,10 @@ internal object HaConnectionRoutes {
             if (known != null && (known.instanceId != advertisement.instanceId || known.userId != advertisement.userId)) {
                 return@synchronizedTransaction false
             }
-            val value = recordValue(route.owner, route.url, advertisement, entryId)
+            val admitted = if (isManaged(config, route.owner)) {
+                advertisement.copy(urls = advertisement.urls.mapNotNull(::httpsOrigin))
+            } else advertisement
+            val value = recordValue(route.owner, route.url, admitted, entryId)
             // First binding retires any pre-learning renderer whose origin policy still allowed an
             // HTTP-to-HTTPS upgrade. Thereafter only the proved effective origin inherits credentials.
             if (value.toString() == previous?.toString()) true
@@ -153,7 +173,7 @@ internal object HaConnectionRoutes {
         val current = current(config)
         val stored = record(config, current.owner)
         val known = HaConnectionAdvertisement.parse(stored?.optJSONObject("connection"))
-        val origin = normalize(current.url) ?: return@synchronizedTransaction null
+        val origin = httpsOrigin(current.url) ?: return@synchronizedTransaction null
         current.takeIf {
             known?.instanceId == instanceId && known.userId != candidateUserId &&
                 it.owner == sessionRoute.owner && origin == normalize(sessionRoute.url)
@@ -167,14 +187,16 @@ internal object HaConnectionRoutes {
     /** A bound endpoint proves its own instance before either an access or refresh token leaves. */
     fun resolve(config: Config): HaConnectionRoute? {
         val route = current(config)
-        val stored = record(config, route.owner) ?: return route
+        val managed = isManaged(config, route.owner)
+        val stored = record(config, route.owner) ?: return route.takeUnless { managed && route.url.isEmpty() }
         val known = HaConnectionAdvertisement.parse(stored.optJSONObject("connection")) ?: return null
         val now = System.nanoTime() / 1_000_000L
         val candidates = synchronized(selectionLock) {
             if (failureOwner != route.owner) { failureOwner = route.owner; failures.clear() }
             failures.entries.removeAll { it.value <= now }
             // A failed route yields to its peers but is never the reason nothing is tried.
-            (listOf(route.url, route.owner.url) + known.urls).distinct().sortedBy { it in failures }
+            val urls = listOf(route.url, route.owner.url) + known.urls
+            (if (managed) urls.mapNotNull(::httpsOrigin) else urls).distinct().sortedBy { it in failures }
         }
         // Network work never holds either the configuration lock or the route bookkeeping lock.
         for (url in candidates) {
@@ -202,7 +224,9 @@ internal object HaConnectionRoutes {
     /** Called at the native owner's existing ping cadence. Three spaced successes follow a quiet hold. */
     fun preferredCandidate(config: Config, nowMs: Long = System.nanoTime() / 1_000_000L): HaConnectionRoute? {
         val route = current(config)
-        if (route.url == route.owner.url) return null
+        if (route.url == route.owner.url ||
+            (isManaged(config, route.owner) && httpsOrigin(route.owner.url) == null)
+        ) return null
         val stored = record(config, route.owner) ?: return null
         val known = HaConnectionAdvertisement.parse(stored.optJSONObject("connection")) ?: return null
         synchronized(selectionLock) {
@@ -227,7 +251,9 @@ internal object HaConnectionRoutes {
                         nowMs: Long = System.nanoTime() / 1_000_000L): Boolean = synchronized(selectionLock) {
         successes = 0
         nextCheckMs = nowMs + RETURN_HOLD_MS
-        if (!authenticated || !isCurrent(config, expected)) return@synchronized false
+        if (!authenticated || !isCurrent(config, expected) ||
+            (isManaged(config, expected.owner) && httpsOrigin(expected.owner.url) == null)
+        ) return@synchronized false
         val stored = record(config, expected.owner) ?: return@synchronized false
         stored.put("selected", expected.owner.url)
         config.commitHaConnectionRecord(expected, stored.toString(), changedRoute = true)
@@ -241,13 +267,13 @@ internal object HaConnectionRoutes {
      * instant, and a concurrent proof can return another stale socket to the shared pool before the retry
      * takes one.
      */
-    private fun proves(base: String, instance: String): Boolean {
+    private fun proves(base: String, instance: String, client: okhttp3.OkHttpClient = proofClient): Boolean {
         val normalized = normalize(base) ?: return false
-        return prove(proofClient, normalized, instance) ?: run {
-            proofClient.connectionPool.evictAll()
+        return prove(client, normalized, instance) ?: run {
+            client.connectionPool.evictAll()
             // The retry also waits out one lost SYN: Linux resends it after 1 s and 3 s, and a Wi-Fi panel's
             // capture showed answers 1.3 to 2.8 s after the first SYN, past the 2 s window of a first attempt.
-            val fresh = proofClient.newBuilder()
+            val fresh = client.newBuilder()
                 .connectionPool(okhttp3.ConnectionPool(0, 1, java.util.concurrent.TimeUnit.MILLISECONDS))
                 .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
                 .readTimeout(3, java.util.concurrent.TimeUnit.SECONDS)

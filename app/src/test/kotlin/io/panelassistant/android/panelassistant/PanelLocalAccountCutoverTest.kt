@@ -19,6 +19,7 @@ import io.panelassistant.android.Config
 import io.panelassistant.android.HaConnectionAdvertisement
 import io.panelassistant.android.HaConnectionRoute
 import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.HaCredentialManager
 import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.haEffectiveUrl
@@ -32,9 +33,22 @@ import io.panelassistant.android.setHaSetupHandover
 import io.panelassistant.android.setHaRefreshedTokenIfOwned
 import io.panelassistant.android.setupRenderAttestation
 import io.panelassistant.android.testsupport.scratchDirectory
+import io.panelassistant.android.util.HaWebSocketClients
+import java.io.File
+import java.net.InetAddress
+import java.net.Socket
+import java.security.KeyStore
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
+import kotlin.concurrent.thread
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -51,7 +65,7 @@ class PanelLocalAccountCutoverTest {
             val liveRoute = config.haEffectiveUrl
             val commitsBefore = database.written.size
             val callback = mutableListOf<String>()
-            val cutover = PanelLocalAccountCutover(config) {
+            val cutover = PanelLocalAccountCutover(config, endpoint.trust) {
                 callback += reopened().haRefreshToken
             }
             BuiltinDashboard.recordConnected(10)
@@ -81,7 +95,7 @@ class PanelLocalAccountCutoverTest {
                     "ha_url", "ha_token", "ha_refresh_token", "ha_token_expiry", "ha_client_id",
                     HaConnectionRoutes.RECORD_KEY, HaConnectionRoutes.EPOCH_KEY,
                 )))
-                assertTrue(HaConnectionRoutes.verify(stored, HaConnectionRoutes.current(stored)))
+                assertTrue(HaConnectionRoutes.verify(stored, HaConnectionRoutes.current(stored), endpoint.trust))
                 assertEquals(listOf("refresh_token" to CANDIDATE, "client_id" to CLIENT),
                     endpoint.tokenArguments.single())
                 assertEquals(listOf(CANDIDATE_ACCESS, "auth/current_user"), endpoint.webSocketArguments)
@@ -104,7 +118,7 @@ class PanelLocalAccountCutoverTest {
                     PanelAssistantManagement.of(
                         read = { error("Unexpected status request") },
                         write = { _, _ -> error("Unexpected settings request") },
-                        localAccount = PanelLocalAccountManagement(config, PanelLocalAccountCutover(config) {}),
+                        localAccount = PanelLocalAccountManagement(config, PanelLocalAccountCutover(config, endpoint.trust) {}),
                     ),
                     session, { System.nanoTime() / 1_000_000 }, route = oldRoute,
                 )
@@ -145,7 +159,7 @@ class PanelLocalAccountCutoverTest {
     @Test fun `instance ambiguity and token redirects never reach another endpoint or commit`() =
         withCutover { endpoint, _, config, oldRoute, reopened ->
             val previous = reopened().haAuthSnapshot()
-            val cutover = PanelLocalAccountCutover(config) { error("Rejected offer committed") }
+            val cutover = PanelLocalAccountCutover(config, endpoint.trust) { error("Rejected offer committed") }
             endpoint.instance = "c".repeat(32)
             assertFalse(cutover.accept(oldRoute, INSTANCE, PANEL_USER, CANDIDATE, CLIENT) { true })
             assertTrue(endpoint.tokenArguments.isEmpty())
@@ -162,7 +176,7 @@ class PanelLocalAccountCutoverTest {
     @Test fun `wrong or administrator user cannot replace the old sign-in`() =
         withCutover { endpoint, _, config, oldRoute, reopened ->
             val previous = reopened().haAuthSnapshot()
-            val cutover = PanelLocalAccountCutover(config) { error("Rejected offer committed") }
+            val cutover = PanelLocalAccountCutover(config, endpoint.trust) { error("Rejected offer committed") }
             endpoint.userId = ADMIN_USER
             assertFalse(cutover.accept(oldRoute, INSTANCE, PANEL_USER, CANDIDATE, CLIENT) { true })
             endpoint.userId = PANEL_USER
@@ -176,7 +190,7 @@ class PanelLocalAccountCutoverTest {
         withCutover { endpoint, database, config, oldRoute, reopened ->
             val previous = reopened().haAuthSnapshot()
             val live = AtomicBoolean(true)
-            val cutover = PanelLocalAccountCutover(config) { error("Rejected offer committed") }
+            val cutover = PanelLocalAccountCutover(config, endpoint.trust) { error("Rejected offer committed") }
             endpoint.beforeUser = { live.set(false) }
             assertFalse(cutover.accept(oldRoute, INSTANCE, PANEL_USER, CANDIDATE, CLIENT, live::get))
             assertEquals(previous, config.haAuthSnapshot())
@@ -188,18 +202,71 @@ class PanelLocalAccountCutoverTest {
             assertEquals("old-render-attestation", reopened().setupRenderAttestation)
         }
 
+    @Test fun `HTTP setup session refuses the offer before any credential is sent`() =
+        withCutover(origin = Endpoint::httpUrl) { endpoint, _, config, route, reopened ->
+            val previous = reopened().haAuthSnapshot()
+            config.setHaSetupHandover(true)
+            val cutover = PanelLocalAccountCutover(config, endpoint.trust) { error("HTTP committed") }
+            val session = PanelAssistantSession(
+                5, "test-panel-session", listOf("management"), "1.1",
+                HaConnectionAdvertisement(INSTANCE, ADMIN_USER, listOf(endpoint.httpUrl)),
+            )
+            val management = PanelLocalAccountManagement(config, cutover)
+            assertFalse(management.request(PanelLocalAccountManagement.PROBE, null, session, route) { true })
+            assertFalse(cutover.accept(route, INSTANCE, PANEL_USER, CANDIDATE, CLIENT) { true })
+            assertEquals(previous, reopened().haAuthSnapshot())
+            assertEquals(0, endpoint.instanceRequests.get())
+            assertTrue(endpoint.tokenArguments.isEmpty())
+            assertTrue(endpoint.webSocketArguments.isEmpty())
+        }
+
+    @Test fun `certificate trust and hostname must be proved before exchanging the grant`() =
+        withCutover(origin = { it.url.replace("localhost", "127.0.0.1") }) { endpoint, _, config, route, reopened ->
+            val previous = reopened().haAuthSnapshot()
+            val cutover = PanelLocalAccountCutover(config, endpoint.trust) { error("Mismatched certificate committed") }
+            assertFalse(cutover.accept(route, INSTANCE, PANEL_USER, CANDIDATE, CLIENT) { true })
+            assertEquals(previous, reopened().haAuthSnapshot())
+            assertTrue(endpoint.tokenArguments.isEmpty())
+        }
+
+    @Test fun `managed refresh refuses an advertised HTTP route and keeps that policy without learned routes`() =
+        withCutover { endpoint, _, config, oldRoute, reopened ->
+            val cutover = PanelLocalAccountCutover(config, endpoint.trust) {}
+            assertTrue(cutover.accept(oldRoute, INSTANCE, PANEL_USER, CANDIDATE, CLIENT) { true })
+
+            val live = HaConnectionRoutes.current(config)
+            assertTrue(HaConnectionRoutes.learn(config, live,
+                HaConnectionAdvertisement(INSTANCE, PANEL_USER, listOf(endpoint.httpUrl))))
+            val requests = endpoint.instanceRequests.get()
+            // The real refresh caller cannot reach the serving HTTPS origin during this attempt.
+            // Its platform CA store deliberately does not include the fixture's certificate.
+            assertEquals(null, HaCredentialManager.resolve(reopened(), force = true).session)
+            assertEquals(requests, endpoint.instanceRequests.get())
+            assertEquals(1, endpoint.tokenArguments.size)
+
+            // A settings caller can discard route observations without replacing the durable refresh grant.
+            assertTrue(config.applyBatch { check(config.setHaConnection(endpoint.httpUrl, null)) })
+            val stored = reopened()
+            assertEquals(CANDIDATE, stored.haRefreshToken)
+            assertEquals("", stored.haEffectiveUrl)
+            assertEquals(null, HaCredentialManager.resolve(stored, force = true).session)
+            assertEquals(requests, endpoint.instanceRequests.get())
+            assertEquals(1, endpoint.tokenArguments.size)
+        }
+
     private fun withCutover(
+        origin: (Endpoint) -> String = Endpoint::url,
         block: suspend (Endpoint, JdbcStatePersistence, Config, HaConnectionRoute, () -> Config) -> Unit,
     ) {
         val directory = scratchDirectory("local-account-cutover").toFile()
         val writer = Executors.newSingleThreadExecutor()
         try {
-            Endpoint().use { endpoint ->
+            Endpoint(tlsFiles).use { endpoint ->
                 val persistence = JdbcStatePersistence(directory.resolve("ha-paneld.db"))
                 fun reopened() = Config(SqliteStatePreferences(persistence, writer))
                 val config = reopened()
                 assertTrue(config.applyBatch {
-                    config.setHaConnection("https://ha.example", "old-admin-access")
+                    config.setHaConnection(origin(endpoint), "old-admin-access")
                     config.setHaRefreshToken("old-admin-refresh")
                     config.setHaClientId(CLIENT)
                     config.setHomeDashboard("/dashboard-wall")
@@ -209,7 +276,6 @@ class PanelLocalAccountCutoverTest {
                 assertTrue(HaConnectionRoutes.learn(
                     config, initial, HaConnectionAdvertisement(INSTANCE, ADMIN_USER, listOf(endpoint.url)), "entry",
                 ))
-                assertEquals(endpoint.url, HaConnectionRoutes.resolve(config)?.url)
                 runBlocking { block(endpoint, persistence, config, HaConnectionRoutes.current(config), ::reopened) }
             }
         } finally {
@@ -218,19 +284,21 @@ class PanelLocalAccountCutoverTest {
         }
     }
 
-    private class Endpoint : AutoCloseable {
+    private class Endpoint(tlsFiles: TestTls) : AutoCloseable {
         @Volatile var instance = INSTANCE
         @Volatile var redirect = false
         @Volatile var userId = PANEL_USER
         @Volatile var isAdmin = false
         @Volatile var beforeUser: () -> Unit = {}
         val redirectFollowed = AtomicBoolean()
+        val instanceRequests = AtomicInteger()
         val tokenArguments = CopyOnWriteArrayList<List<Pair<String, String?>>>()
         val webSocketArguments = CopyOnWriteArrayList<String>()
         private val server = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
             install(WebSockets)
             routing {
                 get("/api/panel_assistant/instance") {
+                    instanceRequests.incrementAndGet()
                     call.respondText(JSONObject().put("instance_id", instance).toString())
                 }
                 post("/auth/token") {
@@ -264,11 +332,101 @@ class PanelLocalAccountCutoverTest {
                 }
             }
         }.start(wait = false)
-        val url = "http://127.0.0.1:" + runBlocking { server.engine.resolvedConnectors().single().port }
-        override fun close() { server.stop(50, 1_000) }
+        private val port = runBlocking { server.engine.resolvedConnectors().single().port }
+        private val proxy = TlsProxy(tlsFiles.serverContext, port)
+        val httpUrl = "http://127.0.0.1:$port"
+        val url = "https://localhost:${proxy.port}"
+        val trust = tlsFiles.trust
+
+        override fun close() {
+            proxy.close()
+            server.stop(50, 1_000)
+        }
+    }
+
+    private class TestTls {
+        private val keyStore = makeKeyStore()
+        val serverContext: SSLContext = SSLContext.getInstance("TLS").apply {
+            val keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
+            keys.init(keyStore, "test-password".toCharArray())
+            init(keys.keyManagers, null, null)
+        }
+        val trust: HaWebSocketClients.TlsTrust = run {
+            val managers = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+            managers.init(keyStore)
+            val manager = managers.trustManagers.filterIsInstance<X509TrustManager>().single()
+            val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(manager), null) }
+            HaWebSocketClients.TlsTrust(context.socketFactory, manager)
+        }
+
+        private fun makeKeyStore(): KeyStore {
+            val directory = scratchDirectory("panel-cutover-ca").toFile()
+            try {
+                val store = directory.resolve("localhost.p12")
+                val log = directory.resolve("keytool.log")
+                val tool = File(System.getProperty("java.home"), "bin/keytool")
+                val process = ProcessBuilder(
+                    tool.absolutePath, "-genkeypair", "-alias", "test", "-keyalg", "RSA",
+                    "-dname", "CN=localhost", "-ext", "SAN=dns:localhost", "-validity", "2",
+                    "-keystore", store.absolutePath, "-storetype", "PKCS12", "-storepass", "test-password",
+                ).redirectErrorStream(true).redirectOutput(log).start()
+                check(process.waitFor(20, TimeUnit.SECONDS)) {
+                    process.destroyForcibly()
+                    "keytool timed out"
+                }
+                check(process.exitValue() == 0) { log.readText() }
+                return KeyStore.getInstance("PKCS12").apply {
+                    store.inputStream().use { load(it, "test-password".toCharArray()) }
+                }
+            } finally {
+                directory.deleteRecursively()
+            }
+        }
+    }
+
+    /** CIO serves the real HTTP and WebSocket handlers; this listener adds loopback TLS in front of it. */
+    private class TlsProxy(context: SSLContext, private val httpPort: Int) : AutoCloseable {
+        private val loopback = InetAddress.getByName("127.0.0.1")
+        private val listener = context.serverSocketFactory.createServerSocket(0, 8, loopback)
+        private val openSockets = ConcurrentHashMap.newKeySet<Socket>()
+        private val workers = Executors.newCachedThreadPool { Thread(it, "cutover-tls-copy").apply { isDaemon = true } }
+        val port = listener.localPort
+        private val acceptor = thread(name = "cutover-tls-accept", isDaemon = true) {
+            while (!listener.isClosed) {
+                val client = runCatching { listener.accept() }.getOrNull() ?: break
+                openSockets += client
+                workers.execute { forward(client) }
+            }
+        }
+
+        private fun forward(client: Socket) {
+            try {
+                client.use {
+                    Socket(loopback, httpPort).use { upstream ->
+                        workers.execute {
+                            runCatching {
+                                client.getInputStream().copyTo(upstream.getOutputStream())
+                                upstream.shutdownOutput()
+                            }
+                        }
+                        runCatching { upstream.getInputStream().copyTo(client.getOutputStream()) }
+                    }
+                }
+            } finally {
+                openSockets -= client
+            }
+        }
+
+        override fun close() {
+            listener.close()
+            acceptor.join(1_000)
+            openSockets.forEach { it.close() }
+            workers.shutdownNow()
+        }
     }
 
     private companion object {
+        val tlsFiles by lazy { TestTls() }
         const val INSTANCE = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         const val ADMIN_USER = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
         const val PANEL_USER = "dddddddddddddddddddddddddddddddd"

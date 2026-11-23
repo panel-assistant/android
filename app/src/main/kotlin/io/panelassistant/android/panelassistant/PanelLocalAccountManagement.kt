@@ -2,6 +2,7 @@ package io.panelassistant.android.panelassistant
 
 import io.panelassistant.android.Config
 import io.panelassistant.android.HaConnectionRoute
+import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.haSetupHandover
 import io.panelassistant.android.stableOwner
@@ -26,7 +27,8 @@ internal class PanelLocalAccountManagement(
         admit: () -> Boolean,
     ): Boolean {
         val connection = session.connection ?: return false
-        if (!admit() || !config.haSetupHandover || route.owner.refreshToken.isBlank() ||
+        if (!admit() || !config.haSetupHandover || HaConnectionRoutes.httpsOrigin(route.url) == null ||
+            route.owner.refreshToken.isBlank() ||
             config.haAuthSnapshot().stableOwner() != route.owner
         ) return false
         if (op == PROBE) return args == null || args.length() == 0

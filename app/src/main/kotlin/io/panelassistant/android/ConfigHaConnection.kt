@@ -165,6 +165,9 @@ val Config.haClientId: String get() = stringPref("ha_client_id")
 
 internal val Config.haEffectiveUrl: String get() = HaConnectionRoutes.current(this).url
 
+internal fun Config.managedHaRefreshFingerprint(): String =
+    prefs.getString(HaConnectionRoutes.MANAGED_REFRESH_KEY, "").orEmpty()
+
 internal fun Config.haConnectionRecord(): String = prefs.getString(HaConnectionRoutes.RECORD_KEY, "").orEmpty()
 /** The last Home Assistant facts Panel Assistant stated, with the account they belong to ([io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore]). */
 internal fun Config.panelAssistantHaFactsRecord(): String =
@@ -338,6 +341,8 @@ internal fun Config.commitPanelLocalAccount(
     val committed = durableCommit {
         forgetHaRoutes(this)
         putString(HaConnectionRoutes.RECORD_KEY, record)
+        // The transport policy survives edits that discard learned routes while retaining this grant.
+        putString(HaConnectionRoutes.MANAGED_REFRESH_KEY, HaConnectionRoutes.refreshFingerprint(owner.refreshToken))
         stageDashboardEntityHaUrlChange(this, normalized)
         clearHaDeviceLink(this)
         clearSetupRenderAttestation(this)

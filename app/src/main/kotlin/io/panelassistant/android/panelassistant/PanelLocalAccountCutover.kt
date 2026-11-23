@@ -9,6 +9,7 @@ import io.panelassistant.android.commitPanelLocalAccount
 import io.panelassistant.android.sensors.KtorHaCurrentUserTransport
 import io.panelassistant.android.util.AddressFamilyPolicy
 import io.panelassistant.android.util.HaLink
+import io.panelassistant.android.util.HaWebSocketClients
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -27,9 +28,13 @@ import org.json.JSONObject
 /** Prove a replacement sign-in on the serving origin while the old sign-in still owns the panel. */
 internal class PanelLocalAccountCutover(
     private val config: Config,
+    private val tls: HaWebSocketClients.TlsTrust? = null,
     private val onCommitted: () -> Unit,
 ) {
-    private val userTransport = KtorHaCurrentUserTransport(includeLanguage = false) {
+    private val tokenClient = tls?.let {
+        defaultTokenClient.newBuilder().sslSocketFactory(it.socketFactory, it.trustManager).build()
+    } ?: defaultTokenClient
+    private val userTransport = KtorHaCurrentUserTransport(includeLanguage = false, tls = tls) {
         AddressFamilyPolicy.fromConfig(config.addressFamily)
     }
 
@@ -46,10 +51,10 @@ internal class PanelLocalAccountCutover(
         ) return@withContext false
         val expected = HaConnectionRoutes.localAccountCutoverRoute(config, route, instanceId, userId)
             ?: return@withContext false
-        val origin = HaConnectionRoutes.normalize(expected.url) ?: return@withContext false
+        val origin = HaConnectionRoutes.httpsOrigin(expected.url) ?: return@withContext false
         val request = currentCoroutineContext().job
         val admit = { request.isActive && isSessionCurrent() }
-        if (!admit() || !HaConnectionRoutes.verify(config, expected) || !admit()) return@withContext false
+        if (!admit() || !HaConnectionRoutes.verify(config, expected, tls) || !admit()) return@withContext false
 
         val tokens = exchange(origin, refreshToken, clientId) ?: return@withContext false
         val expiry = nowEpochSec() + tokens.expiresInSec
@@ -107,7 +112,7 @@ internal class PanelLocalAccountCutover(
         const val MAX_CLIENT_ID_CHARS = 2_048
         const val CURRENT_USER_TIMEOUT_MS = 10_000L
 
-        val tokenClient by lazy {
+        val defaultTokenClient by lazy {
             OkHttpClient.Builder()
                 .followRedirects(false)
                 .followSslRedirects(false)

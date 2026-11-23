@@ -131,6 +131,7 @@ internal class ConfigValueProjection(
         }
     }
 
+    /** Full in-memory state for restore fencing. [RevisionStore] excludes the HA connection on disk. */
     fun revisionValues(
         values: Map<String, String> = currentValues(),
         state: DashboardEntityBackupState = config.dashboardEntityBackupState(),
