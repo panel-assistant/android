@@ -303,9 +303,9 @@ internal class ServiceHaLinks(
                 }
             },
         )
-        filterObserverPublication = filterLoads?.let {
-            PanelAssistantFilterObserverRuntime.Publication(
-                panelAssistantTransport,
+        filterObserverPublication = filterLoads?.let { loads ->
+            PanelAssistantFilterObserverRuntime.Publication.forManagedLoads(
+                panelAssistantTransport, loads,
                 appliedAuthority = filterRuntime?.let { runtime -> runtime::appliedAuthority },
             ) {
                 !teardownBoundary.isStopping && runtime().isRunning()

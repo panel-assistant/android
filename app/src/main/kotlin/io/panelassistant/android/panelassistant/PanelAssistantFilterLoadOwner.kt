@@ -87,6 +87,8 @@ internal class PanelAssistantFilterLoadOwner(
 
     fun close() = synchronized(lock) { closeLocked() }
 
+    fun grantLife(): String? = synchronized(lock) { life }
+
     private fun closeLocked() {
         current?.let(::invalidate)
         pending?.let(::invalidate)
@@ -102,8 +104,14 @@ internal class PanelAssistantFilterLoadOwner(
      * when its emitted request must keep the sole typed slot until an answer or transport timeout.
      * The waiter is bounded independently of a socket send; this does not interrupt a blocked writer.
      */
-    suspend fun begin(dashboard: String, view: String, applied: PanelAssistantFilterReporter.Applied): Receipt? {
+    suspend fun begin(
+        dashboard: String,
+        view: String,
+        applied: PanelAssistantFilterReporter.Applied,
+        expectedLife: String? = null,
+    ): Receipt? {
         val attempt = synchronized(lock) {
+            if (expectedLife != null && expectedLife != life) return null
             current?.let(::invalidate)
             current = null
             if (session == null || !DASHBOARD.matches(dashboard) || view.length > 255 || !scalarString(view)) return null

@@ -13,6 +13,7 @@ internal class PanelAssistantEntityFilterRecovery(
     private val config: Config,
     private val release: (String, String, () -> Boolean) -> ServedEntityFilterResult,
     private val monotonicMillis: () -> Long,
+    private val releaseOnMissingGrant: Boolean = true,
 ) {
     internal data class Binding(val instance: String, val origin: String)
     internal class Attempt internal constructor(internal val binding: Binding, internal val admit: () -> Boolean)
@@ -42,7 +43,10 @@ internal class PanelAssistantEntityFilterRecovery(
     fun accepted(attempt: Attempt?, capabilities: Collection<String>): ServedEntityFilterResult? {
         if (attempt == null || !attempt.admit()) return null
         reset()
-        return if (PanelAssistantEntityFilterManagement.CAPABILITY in capabilities) null else release(attempt.binding, attempt.admit)
+        // Managed upgrades keep the last accepted set across a temporarily withdrawn grant.
+        // An explicitly compatibility-only build can still hand it back to its local learner.
+        if (!releaseOnMissingGrant || PanelAssistantEntityFilterManagement.CAPABILITY in capabilities) return null
+        return release(attempt.binding, attempt.admit)
     }
 
     /**

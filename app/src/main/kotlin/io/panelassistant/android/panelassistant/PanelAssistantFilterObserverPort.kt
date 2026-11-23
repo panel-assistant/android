@@ -14,8 +14,12 @@ import java.util.UUID
  */
 internal class PanelAssistantFilterObserverPort(
     private val owner: PanelAssistantFilterLoadOwner,
+    private val expectedLife: String?,
     private val applied: () -> PanelAssistantFilterReporter.Applied?,
 ) {
+    constructor(owner: PanelAssistantFilterLoadOwner, applied: () -> PanelAssistantFilterReporter.Applied?) :
+        this(owner, null, applied)
+
     private class Ticket {
         var waiter: Deferred<PanelAssistantFilterLoadOwner.Receipt?>? = null
         var acquired: PanelAssistantFilterLoadOwner.Receipt? = null
@@ -56,7 +60,7 @@ internal class PanelAssistantFilterObserverPort(
                     // UNDISPATCHED executes native reservation synchronously, before the first suspension.
                     // The child is cancelled with this caller; it adds no sender, allocator or socket.
                     ticket.waiter = async(start = CoroutineStart.UNDISPATCHED) {
-                        val ready = owner.begin(dashboard, view, status)
+                        val ready = owner.begin(dashboard, view, status, expectedLife)
                         synchronized(lock) {
                             if (closed || current !== ticket) {
                                 ready?.let { owner.sourceError(it.handle) }

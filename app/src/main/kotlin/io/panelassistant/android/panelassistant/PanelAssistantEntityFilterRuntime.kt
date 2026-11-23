@@ -27,7 +27,7 @@ internal class PanelAssistantEntityFilterRuntime(
     }
     val recovery = PanelAssistantEntityFilterRecovery(config, { instance, origin, admit ->
         manager.releaseServedFilter(instance, expectedOrigin = origin, admit = admit)
-    }, monotonicMillis)
+    }, monotonicMillis, releaseOnMissingGrant = false)
 
     /** Registration-backed evidence compares this accepted hash with its own captured document. */
     fun appliedAuthority(lease: EntityFilterTelemetry.Lease): EntityFilterAppliedAuthority? {

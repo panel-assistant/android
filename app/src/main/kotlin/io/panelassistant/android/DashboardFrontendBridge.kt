@@ -369,6 +369,7 @@ internal class DashboardFrontendBridge(
     /** One selected initial document replaces the legacy learner; it never installs both. */
     fun legacyEntityLearningScript(config: Config, origins: Collection<String>, featureCostsEnabled: Boolean): String? {
         if (!config.dashboardEntityLearningEnabled || observerDocument?.let { it.v2 === v2BridgeDocument } == true) return null
+        if (config.dashboardEntityServerManaged) return null
         return EntityLearningProtocol.documentStartScript(config.haEffectiveUrl, origins, featureCostsEnabled)
     }
 
@@ -387,10 +388,13 @@ internal class DashboardFrontendBridge(
         }
     }
 
-    /** Native reloads remove a legacy registration; an unavailable optional port stays stopped. */
+    /** Keep one learner across reloads while this panel still owns its filter. */
     fun installLearningScripts(view: WebView, config: Config) {
-        if (observerDocument != null) retireLegacyLearning()
+        if (observerDocument != null || config.dashboardEntityServerManaged) retireLegacyLearning()
         installObserver(view, config) { asset -> observerWebView.source(view, asset) }
+        if (observerDocument == null && legacyLearningScript == null && !config.dashboardEntityServerManaged) {
+            installLegacyLearning(view, config)
+        }
     }
 
     private fun retireLegacyLearning() {

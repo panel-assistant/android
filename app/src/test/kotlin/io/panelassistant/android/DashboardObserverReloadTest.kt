@@ -57,6 +57,24 @@ class DashboardObserverReloadTest {
         assertEquals(1, f.filterRegistrations)
     }
 
+    @Test fun lossOfTheObserverRestoresOnlyTheLocallyOwnedLearner() = Fixture().use { f ->
+        f.create()
+        f.available = false
+        f.reload()
+        val local = f.platform.active.single()
+        val instance = "managed-instance"
+        val ids = listOf("light.named")
+        assertEquals(instance, f.config.prepareDashboardEntityInstance(DashboardRendererRig.HA, "/lovelace", instance))
+        assertTrue(f.config.commitDashboardEntitySubscription(true, ids, applied = true))
+        assertEquals(ServedEntityFilterStatus.APPLIED,
+            f.config.commitServedEntityFilter(instance, ids, EntityFilterProtocol.hash(ids)).status)
+        f.reload()
+        assertTrue(local.removed)
+        assertTrue(f.platform.active.isEmpty())
+        assertEquals(ids, f.config.dashboardEntityFilterIds)
+        assertTrue(f.config.dashboardEntityServerManaged)
+    }
+
     @Test fun optionalFactoryOrRegistrationFailureDoesNotBlockReloadAndTheNextLoadCanRecover() {
         for (failure in listOf("factory", "registration")) Fixture().use { f ->
             f.create()
@@ -64,7 +82,9 @@ class DashboardObserverReloadTest {
             f.platform.failRegistration = failure == "registration"
             f.reload()
             assertEquals(listOf("reload"), f.view.calls)
-            assertTrue(f.platform.active.isEmpty())
+            // A refused optional factory restores the still-local learner. If all script registration
+            // fails, navigation completes and the next prospective load can recover.
+            assertEquals(if (failure == "factory") 1 else 0, f.platform.active.size)
             assertNull(f.supplied.first()())
             f.throwFactory = false
             f.platform.failRegistration = false

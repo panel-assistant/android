@@ -353,6 +353,109 @@ class PanelAssistantFilterObserverRuntimeTest {
         }
     }
 
+    @Test fun `managed documents can capture their observer only while native hello grants entity filtering`() = runTest {
+        val ungranted = Socket("ungranted", capabilities = emptyList())
+        val granted = Socket("granted")
+        val downgraded = Socket("downgraded", capabilities = emptyList())
+        val rig = rig(ungranted, granted, downgraded, connect = false)
+        val lease = EntityFilterTelemetry.stopped()
+        val authority = EntityFilterAppliedAuthority("panel", null)
+        val publication = PanelAssistantFilterObserverRuntime.Publication.forManagedLoads(
+            rig.owner, rig.loads, appliedAuthority = { authority }, available = { true },
+        )
+        try {
+            PanelAssistantFilterObserverRuntime.install(publication)
+            assertNull(PanelAssistantFilterObserverRuntime.captureDependencies())
+
+            rig.owner.replaceDemand(DEMAND)
+            runCurrent()
+            assertEquals(listOf("entity_filter"), ungranted.sent.first().getJSONArray("capabilities").strings())
+            assertEquals(PanelAssistantTransportPhase.CONNECTED, rig.owner.status.phase)
+            assertNull(PanelAssistantFilterObserverRuntime.captureDependencies())
+
+            rig.owner.replaceDemand(DEMAND.copy(routeEpoch = 1))
+            runCurrent()
+            val captured = requireNotNull(PanelAssistantFilterObserverRuntime.captureDependencies())
+            assertEquals(authority, captured.appliedAuthority(lease))
+            val port = requireNotNull(captured.factory { APPLIED })
+            val handle = bound(port, "granted", "main")
+            assertTrue(port.callback(handle, wrapper("light.granted")).getBoolean("accepted"))
+            runCurrent()
+            assertEquals("granted", granted.contexts().single().getString("session"))
+            assertEquals(listOf("light.granted"), granted.reports().single().getJSONArray("read").strings())
+
+            rig.owner.replaceDemand(DEMAND.copy(routeEpoch = 2))
+            assertNull(PanelAssistantFilterObserverRuntime.captureDependencies())
+            assertNull(captured.appliedAuthority(lease))
+            assertNull(captured.factory { error("revoked factory must not sample applied state") })
+            runCurrent()
+            assertEquals(PanelAssistantTransportPhase.CONNECTED, rig.owner.status.phase)
+            assertNull(PanelAssistantFilterObserverRuntime.captureDependencies())
+            assertFalse(port.callback(handle, wrapper("light.retired")).getBoolean("accepted"))
+            assertNull(port.begin("retired", "lovelace", "main"))
+            assertTrue(ungranted.contexts().isEmpty())
+            assertTrue(ungranted.reports().isEmpty())
+            assertTrue(downgraded.contexts().isEmpty())
+            assertTrue(downgraded.reports().isEmpty())
+        } finally {
+            PanelAssistantFilterObserverRuntime.install(null)
+            EntityFilterTelemetry.stop(lease)
+            rig.owner.close()
+            runCurrent()
+        }
+    }
+
+    @Test fun `a successor grant with the same session token requires a fresh document capture`() = runTest {
+        val initial = Socket("reused-token")
+        val successor = Socket("reused-token")
+        val rig = rig(initial, successor, connect = false)
+        val lease = EntityFilterTelemetry.stopped()
+        val authority = EntityFilterAppliedAuthority("panel", null)
+        val publication = PanelAssistantFilterObserverRuntime.Publication.forManagedLoads(
+            rig.owner, rig.loads, appliedAuthority = { authority }, available = { true },
+        )
+        try {
+            PanelAssistantFilterObserverRuntime.install(publication)
+            rig.owner.replaceDemand(DEMAND)
+            runCurrent()
+            val captured = requireNotNull(PanelAssistantFilterObserverRuntime.captureDependencies())
+            assertSame(captured, PanelAssistantFilterObserverRuntime.captureDependencies())
+            val previousPort = requireNotNull(captured.factory { APPLIED })
+            val previousHandle = bound(previousPort, "initial", "main")
+            assertEquals("reused-token", initial.contexts().single().getString("session"))
+
+            // Replace the session after this port's admission read, before native begin reserves a load.
+            val racingPort = requireNotNull(captured.factory {
+                rig.owner.replaceDemand(DEMAND.copy(routeEpoch = 1))
+                runCurrent()
+                assertEquals(PanelAssistantTransportPhase.CONNECTED, rig.owner.status.phase)
+                assertEquals("panel_assistant/hello", successor.sent.first().getString("type"))
+                APPLIED
+            })
+            assertNull(racingPort.begin("racing", "lovelace", "main"))
+            assertTrue(successor.contexts().isEmpty())
+
+            assertNull(captured.appliedAuthority(lease))
+            assertNull(captured.factory { error("previous grant's factory must not revive") })
+            val fresh = requireNotNull(PanelAssistantFilterObserverRuntime.captureDependencies())
+            assertEquals(authority, fresh.appliedAuthority(lease))
+            val port = requireNotNull(fresh.factory { APPLIED })
+            val handle = bound(port, "fresh", "main")
+
+            assertNull(previousPort.begin("stale", "lovelace", "main"))
+            assertFalse(previousPort.callback(previousHandle, wrapper("light.retired")).getBoolean("accepted"))
+            assertTrue(port.callback(handle, wrapper("light.fresh")).getBoolean("accepted"))
+            runCurrent()
+            assertEquals("reused-token", successor.contexts().single().getString("session"))
+            assertEquals(listOf("light.fresh"), successor.reports().single().getJSONArray("read").strings())
+        } finally {
+            PanelAssistantFilterObserverRuntime.install(null)
+            EntityFilterTelemetry.stop(lease)
+            rig.owner.close()
+            runCurrent()
+        }
+    }
+
     @Test fun `paired authority refuses service unavailability before and during sampling`() = runTest {
         val rig = rig(Socket("unavailable"), connect = false)
         val lease = EntityFilterTelemetry.stopped()
@@ -428,19 +531,17 @@ class PanelAssistantFilterObserverRuntimeTest {
         val loads: PanelAssistantFilterLoadOwner,
     )
 
-    private fun TestScope.rig(socket: Socket, connect: Boolean = true): Rig {
+    private fun TestScope.rig(vararg sockets: Socket, connect: Boolean = true): Rig {
         val reporter = PanelAssistantFilterReporter()
         var nonce = 0L
         val loads = PanelAssistantFilterLoadOwner(reporter,
             monotonicMillis = { testScheduler.currentTime }, nonce = { "nonce-${++nonce}" })
-        var connected = false
+        val remaining = sockets.toMutableList()
         val owner = PanelAssistantTransportOwner(
             scope = backgroundScope,
             auth = HaApiSessionProvider { HaApiSession("https://ha.example", "token", owner = CREDENTIAL) },
             connector = PanelAssistantTransportConnector { _, _ ->
-                if (connected) throw IOException("offline")
-                connected = true
-                socket
+                remaining.removeFirstOrNull() ?: throw IOException("offline")
             },
             workerDispatcher = StandardTestDispatcher(testScheduler),
             monotonicMillis = { testScheduler.currentTime }, jitter = { it }, log = {},
@@ -461,7 +562,11 @@ class PanelAssistantFilterObserverRuntimeTest {
         return handle
     }
 
-    private class Socket(val token: String, var answerContext: Boolean = true) : PanelAssistantTransportConnection {
+    private class Socket(
+        val token: String,
+        var answerContext: Boolean = true,
+        val capabilities: List<String> = listOf("entity_filter"),
+    ) : PanelAssistantTransportConnection {
         val inbound = Channel<String>(Channel.UNLIMITED)
         val sent = mutableListOf<JSONObject>()
         fun contexts() = sent.filter { it.getString("type") == "panel_assistant/filter_context" }
@@ -472,7 +577,7 @@ class PanelAssistantFilterObserverRuntimeTest {
             val id = frame.getLong("id")
             when (frame.getString("type")) {
                 "panel_assistant/hello" -> inbound.trySend(result(id, JSONObject().put("protocol", 5)
-                    .put("session", token).put("capabilities", JSONArray(listOf("entity_filter")))
+                    .put("session", token).put("capabilities", JSONArray(capabilities))
                     .put("integration", JSONObject().put("version", "1.1.0"))
                     .put("channels", JSONObject().put("accepted", 0).put("unknown", JSONArray()))))
                 "panel_assistant/filter_context" -> if (answerContext) inbound.trySend(contextResult(frame))

@@ -287,8 +287,13 @@ internal class PanelAssistantTransportOwner(
      */
     fun createFilterObserver(
         applied: () -> PanelAssistantFilterReporter.Applied?,
+    ): PanelAssistantFilterObserverPort? = createFilterObserver(null, applied)
+
+    fun createFilterObserver(
+        expectedLife: String?,
+        applied: () -> PanelAssistantFilterReporter.Applied?,
     ): PanelAssistantFilterObserverPort? = synchronized(lock) {
-        if (stopped) null else filterLoads?.let { PanelAssistantFilterObserverPort(it, applied) }
+        if (stopped) null else filterLoads?.let { PanelAssistantFilterObserverPort(it, expectedLife, applied) }
     }
 
     /** Start, replace or stop the session to match [next]. An equal demand is a no-op. */
