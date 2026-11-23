@@ -19,6 +19,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
@@ -585,6 +587,9 @@ internal class LocalAdbRuntime(
     }
 }
 
+internal const val LOCAL_ADB_CACHE_DIRECTORY = "adb-recovery"
+internal const val LOCAL_ADB_PUBLICATION_STAGE = ".helper-publish.tmp"
+
 internal class LocalAdbAsset(
     private val cacheDirectory: () -> File,
     private val readAsset: () -> ByteArray,
@@ -595,20 +600,41 @@ internal class LocalAdbAsset(
         context.assets.open(name).use { it.readBytes() }
     }, { file, mode -> android.system.Os.chmod(file.absolutePath, mode) })
 
-    @Synchronized fun prepare(): JSONObject {
+    // Service restarts can leave more than one runtime instance in the app process.
+    private companion object {
+        val publicationLock = Any()
+    }
+
+    fun prepare(): JSONObject = synchronized(publicationLock) {
         val bytes = readAsset()
         require(bytes.isNotEmpty() && bytes.size <= 8 * 1024 * 1024)
         val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-        val directory = File(cacheDirectory(), "adb-recovery")
+        val directory = File(cacheDirectory(), LOCAL_ADB_CACHE_DIRECTORY)
         check(directory.mkdirs() || directory.isDirectory)
-        check(!java.nio.file.Files.isSymbolicLink(directory.toPath()))
+        check(!Files.isSymbolicLink(directory.toPath()))
         // cache directories may inherit setgid; the bootstrap contract requires exact 0700.
         chmod(directory, 0x1c0)
         val path = File(directory, "helper-$hash")
-        check(!java.nio.file.Files.isSymbolicLink(path.toPath()))
-        java.io.FileOutputStream(path).use { it.write(bytes); it.fd.sync() }
-        chmod(path, 0x180)
-        return JSONObject().put("path", path.absolutePath).put("sha256", hash).put("build_id", BuildConfig.HELPER_BUILD_ID)
+        check(!Files.isSymbolicLink(path.toPath()))
+        // A killed publisher can leave at most one unpublished file. No caller receives this name.
+        val staged = File(directory, LOCAL_ADB_PUBLICATION_STAGE)
+        if (Files.exists(staged.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            check(Files.isRegularFile(staged.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+            Files.delete(staged.toPath())
+        }
+        Files.createFile(staged.toPath())
+        try {
+            java.io.FileOutputStream(staged).use { output ->
+                output.write(bytes)
+                chmod(staged, 0x180)
+                output.fd.sync()
+            }
+            // A caller may still be reading a path returned by an earlier prepare.
+            Files.move(staged.toPath(), path.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            staged.delete()
+        }
+        JSONObject().put("path", path.absolutePath).put("sha256", hash).put("build_id", BuildConfig.HELPER_BUILD_ID)
     }
 }
 

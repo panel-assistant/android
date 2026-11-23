@@ -32,6 +32,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
@@ -48,6 +49,53 @@ import sun.misc.Unsafe
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class VendorStartupReportingTest {
+    @Test fun diagnosticsInventoryReportsOnlyRegularCacheFilesAndFailsSoft() {
+        PaneldServerHttpFixture().use { fixture ->
+            VendorReportStore(fixture).use { vendorStore ->
+                withBuildFields(LIVE_FINGERPRINT, LIVE_DISPLAY) {
+                    fun inventory(context: Context = vendorStore.context): String = DiagReader.dump(
+                        context, fakeProfile(),
+                        privilege = PrivilegedRouteObservation(false, false),
+                        capabilityRows = emptyList(), english = catalogue.strings(AppLocale.ENGLISH),
+                    ).lineSequence().single { it.startsWith("[adb recovery cache]") }
+
+                    assertEquals(
+                        "[adb recovery cache] state=absent retained_count=0 retained_bytes=0 staging_count=0 staging_bytes=0",
+                        inventory(),
+                    )
+                    val recovery = File(fixture.directory, "adb-recovery").apply { mkdir() }
+                    val retained = File(recovery, "helper-${"a".repeat(64)}").apply { writeText("four") }
+                    File(recovery, "helper-${"b".repeat(64)}").writeText("five!")
+                    File(recovery, ".helper-publish.tmp").writeText("abc")
+                    File(recovery, "helper-partial").writeText("unrelated")
+                    File(recovery, ".helper-unrelated.tmp").writeText("unrelated")
+                    File(recovery, "helper-${"c".repeat(64)}").mkdir()
+                    Files.createSymbolicLink(File(recovery, "helper-${"d".repeat(64)}").toPath(), retained.toPath())
+                    assertEquals(
+                        "[adb recovery cache] state=present retained_count=2 retained_bytes=9 staging_count=1 staging_bytes=3",
+                        inventory(),
+                    )
+
+                    val moved = File(fixture.directory, "replacement")
+                    Files.move(recovery.toPath(), moved.toPath())
+                    Files.createSymbolicLink(recovery.toPath(), moved.toPath())
+                    try {
+                        assertEquals("[adb recovery cache] state=unknown", inventory())
+                    } finally {
+                        Files.delete(recovery.toPath())
+                    }
+
+                    assertEquals("[adb recovery cache] state=inaccessible", inventory(object : ContextWrapper(vendorStore.context) {
+                        override fun getCacheDir(): File = throw SecurityException()
+                    }))
+                    assertEquals("[adb recovery cache] state=unknown", inventory(object : ContextWrapper(vendorStore.context) {
+                        override fun getCacheDir(): File = error("Unavailable")
+                    }))
+                }
+            }
+        }
+    }
+
     @Test fun newUnlistedOwnerStaysPrivateBeforeObservationThroughFailedReadsAndRecovery() {
         val profile = object : DeviceProfile by fakeProfile(id = LIVE_OWNER) {
             override val vendorHomePackages = setOf("com.vendor.current.home")
