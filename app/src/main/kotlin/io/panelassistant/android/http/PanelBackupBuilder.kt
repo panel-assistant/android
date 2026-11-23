@@ -5,6 +5,8 @@ import android.util.Log
 import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardEntityBackupState
 import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.haAuthSnapshot
+import io.panelassistant.android.stableOwner
 import io.panelassistant.android.managedHaRefreshFingerprint
 import io.panelassistant.android.panelAssistantDiscoveryId
 import io.panelassistant.android.planOwnerChoices
@@ -113,7 +115,7 @@ internal class PanelBackupBuilder(
          * uses this, so a status read never reaches root and a governor the vendor moved is not a change.
          */
         val persistedSettings: Map<String, String>,
-        val managedRefreshHash: String?,
+        val managedSignIn: ArchivedManagedSignIn?,
         val exposures: Map<String, String>,
         /** The owner profile's id and revision, or null when none is applied. */
         val ownerProfile: Pair<String, String>?,
@@ -145,14 +147,18 @@ internal class PanelBackupBuilder(
             effectiveValue = { effectiveValue(it, live) },
         )
         val live = if (withLiveValues) configLiveValues() else emptyMap()
-        val (persistedSettings, settings, managedRefreshHash) = config.synchronizedTransaction {
+        val (persistedSettings, settings, managedSignIn) = config.synchronizedTransaction {
             val persisted = project(emptyMap())
             val effective = if (live.isEmpty()) persisted else project(live)
             val refresh = effective["ha_refresh_token"].orEmpty()
             val hash = config.managedHaRefreshFingerprint().takeIf {
                 refresh.isNotEmpty() && it == HaConnectionRoutes.refreshFingerprint(refresh)
             }
-            Triple(persisted, effective, hash)
+            val signIn = hash?.let {
+                val verified = HaConnectionRoutes.managedAccountConnection(config, config.haAuthSnapshot().stableOwner())
+                ArchivedManagedSignIn(hash, verified?.instanceId, verified?.userId)
+            }
+            Triple(persisted, effective, signIn)
         }
         val profileJson = profileAdmin?.exportBackup()?.toJson()?.toString()
         // A database that will not read must not cost the owner the rest of the backup, which still
@@ -185,7 +191,7 @@ internal class PanelBackupBuilder(
         return Capture(
             settings = settings,
             persistedSettings = persistedSettings,
-            managedRefreshHash = managedRefreshHash,
+            managedSignIn = managedSignIn,
             exposures = persistedExposureValues(config),
             ownerProfile = profile?.let { it.id to it.revision },
             entity = config.dashboardEntityBackupState(),
@@ -323,13 +329,11 @@ internal class PanelBackupBuilder(
             }
         val sb = StringBuilder("{\"kind\":\"ha-paneld-backup\",\"schema\":${SettingsRegistry.SCHEMA}")
         sb.append(",\"panel_id\":${Json.str(config.panelId)},\"created\":${Json.str(System.currentTimeMillis().toString())}")
-        // Which device and which application id wrote this archive: the pseudonyms Panel Assistant
-        // already sees, never the Android id. A restore proves the same device by the reinstall link.
+        // Record the installed app that wrote the archive, even if the owner later changes the panel name.
         sb.append(
             BackupIdentity.manifestFragment(
                 panelAssistantDiscoveryId(config.deviceUid),
                 appContext.packageName,
-                config.androidId.takeIf(String::isNotBlank)?.let(::panelAssistantDiscoveryId),
             ),
         )
         capture.ownerProfile?.let { (id, revision) ->
@@ -338,8 +342,11 @@ internal class PanelBackupBuilder(
         }
         sb.append(capture.ignoredFragment)
         sb.append(",\"config\":{").append(listOf(cfg, exposures).filter { it.isNotEmpty() }.joinToString(",")).append("}")
-        capture.managedRefreshHash?.let {
-            sb.append(",\"ha_sign_in\":{\"managed_refresh_hash\":").append(Json.str(it)).append('}')
+        capture.managedSignIn?.let { signIn ->
+            sb.append(",\"ha_sign_in\":{\"managed_refresh_hash\":").append(Json.str(signIn.refreshHash))
+            signIn.instanceId?.let { sb.append(",\"instance_id\":").append(Json.str(it)) }
+            signIn.userId?.let { sb.append(",\"user_id\":").append(Json.str(it)) }
+            sb.append('}')
         }
         sb.append(",\"entity_state\":").append(
             entityBackupArchiveJson(

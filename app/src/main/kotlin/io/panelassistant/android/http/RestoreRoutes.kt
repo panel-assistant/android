@@ -2,10 +2,7 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.canonicalHaOrigin
 import io.panelassistant.android.Config
-import io.panelassistant.android.HA_SIGN_IN_KEYS
-import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.planOwnerChoices
-import io.panelassistant.android.restoredSignIn
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.haUrl
@@ -57,7 +54,6 @@ internal class RestoreRoutes(
     private val executor: RestoreExecutor,
     private val wakeWords: io.panelassistant.android.assist.wakeword.WakeWordCatalog?,
     private val companionHelperReady: () -> Boolean = { false },
-    private val deviceLink: () -> String? = { panelAssistantDiscoveryId(config.androidId) },
 ) {
 
     /** Restore endpoint: decrypt + validate; ?dry_run=1 reports contents without writing. A real restore is
@@ -352,15 +348,9 @@ internal class RestoreRoutes(
                 ContentType.Application.Json,
                 HttpStatusCode.UnprocessableEntity,
             )
-            // New archives use the health protocol's reinstall link, sampled before configuration changes.
-            // Older archives retain their historical pre-restore panel-name classification.
-            val ownDeviceLink = deviceLink()
-            val samePanel = BackupIdentity.sameRestoreDevice(
-                obj,
-                ownDeviceLink,
-                obj.optString("panel_id").let { it.isNotEmpty() && it == config.panelId },
-            )
-            val restorableCalibrations = ProximityCalibrationBackup.restorable(obj, samePanel)
+            val samePanel = BackupIdentity.sameRestoreDevice(obj, panelAssistantDiscoveryId(config.deviceUid))
+            val archivedCalibrations = ProximityCalibrationBackup.restorable(obj, samePanel = true)
+            val restorableCalibrations = archivedCalibrations.takeIf { samePanel }.orEmpty()
             var archivedState = emptyList<ConfigVault.StateRow>()
             val restorableState = if (
                 archiveManifest != null && stateDisposition == StateArchiveSection.Disposition.RESTORABLE
@@ -388,8 +378,8 @@ internal class RestoreRoutes(
                     HttpStatusCode.UnprocessableEntity,
                 )
             } else emptyList()
-            val managedRefreshHash = try {
-                archivedManagedRefreshHash(obj, plannedConfig.values, archivedState)
+            val managedSignIn = try {
+                archivedManagedSignIn(obj, plannedConfig.values, archivedState)
             } catch (_: IllegalArgumentException) {
                 return call.respondText(
                     withInstallPresentation(
@@ -400,12 +390,10 @@ internal class RestoreRoutes(
                     HttpStatusCode.UnprocessableEntity,
                 )
             }
-            // Managed sign-in requires a positive reinstall link. An older archive's panel name
-            // can classify ordinary panel state, but a name is also part of the restorable settings.
-            val configPlan = if (managedRefreshHash != null && !BackupIdentity.matchesDeviceLink(obj, ownDeviceLink)) {
-                plannedConfig.copy(values = plannedConfig.values - HA_SIGN_IN_KEYS - "ha_url")
+            val configPlan = if (managedSignIn != null && !samePanel) {
+                plannedConfig.withoutArchivedManagedSignIn()
             } else {
-                plannedConfig.copy(managedRefreshHash = managedRefreshHash)
+                plannedConfig.copy(managedSignIn = managedSignIn)
             }
             val ownerProfile = obj.optJSONObject("owner_profile")
             val profileMatches = config.profile?.let { profile ->
@@ -425,7 +413,8 @@ internal class RestoreRoutes(
                 HttpStatusCode.UnprocessableEntity,
             )
             val restorableIssues = io.panelassistant.android.persistence.DashboardIssueBackup.admitted(archivedIssues, entityState)
-            val stateSkipped = ownerChoices.skipped.size + archivedIssues.size - restorableIssues.size +
+            val stateSkipped = archivedCalibrations.size - restorableCalibrations.size +
+                ownerChoices.skipped.size + archivedIssues.size - restorableIssues.size +
                 (StateBackupPolicy.restorableRows(archivedState, true).size -
                     StateBackupPolicy.restorableRows(archivedState, samePanel).size)
             val profilePayload = profilesObj?.let {
@@ -524,7 +513,10 @@ internal class RestoreRoutes(
                 )
             }
             if (dryRun) {
-                val preview = configPlan.withAvailableLiveSettings(capabilities(), config.adbKeepOff)
+                val preview = config.synchronizedTransaction {
+                    configPlan.withAvailableLiveSettings(capabilities(), config.adbKeepOff)
+                        .admitSignIn(config, System.currentTimeMillis() / 1000)
+                }
                 requestAccepted = true
                 return call.respondText(
                     """{"ok":true,"dry_run":true,"panel_id":${Json.str(obj.optString("panel_id"))},""" +
@@ -534,7 +526,7 @@ internal class RestoreRoutes(
             }
             if (!call.origin.canChangeHaBinding) {
                 val requiresOwner = config.synchronizedTransaction {
-                    val restored = restoredSignIn(configPlan.values, config.haAuthSnapshot(), System.currentTimeMillis() / 1000)
+                    val restored = configPlan.admitSignIn(config, System.currentTimeMillis() / 1000).values
                     config.importRequiresHaBindingOwner(restored)
                 }
                 if (requiresOwner) return call.respondHaBindingOwnerRequired()

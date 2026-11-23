@@ -4,17 +4,23 @@ import android.content.ContentResolver
 import io.panelassistant.android.Config
 import io.panelassistant.android.HaConnectionAdvertisement
 import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.HaCredentialManager
 import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.backup.PanelBackup
+import io.panelassistant.android.commitHaConnectionRecord
 import io.panelassistant.android.commitPanelLocalAccount
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.device.profile.*
 import io.panelassistant.android.haAuthSnapshot
+import io.panelassistant.android.haConnectionRecord
 import io.panelassistant.android.haUrl
 import io.panelassistant.android.panelAssistantDiscoveryId
+import io.panelassistant.android.panelassistant.PanelLocalAccountCutoverTest.Endpoint
+import io.panelassistant.android.panelassistant.PanelLocalAccountCutoverTest.TestTls
 import io.panelassistant.android.persistence.BackupIdentity
+import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.persistence.SqliteStatePreferences
 import io.panelassistant.android.platform.ActivityRef
 import io.panelassistant.android.platform.SystemEnv
@@ -22,6 +28,7 @@ import io.panelassistant.android.setHaClientId
 import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.setHaRefreshToken
 import io.panelassistant.android.setHaTokenExpiry
+import io.panelassistant.android.stableOwner
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.panelassistant.android.util.RendererPreparationState
@@ -56,33 +63,80 @@ class LegacyBackupRoundTripTest {
     @Test fun legacyCompanionBytesSurviveRestoreExportAndFreshRestore() = roundTrip(true)
 
     @Test fun fullBackupRestoresManagedSignInWithHttpsRequirement() =
-        signInRoundTrip(managedSource = true, keepLiveSignIn = false)
+        signInRoundTrip(managedSource = true, keepLiveSignIn = true)
 
     @Test fun fullBackupRestoresUnmanagedSignInWithHttpCompatibility() =
-        signInRoundTrip(managedSource = false, keepLiveSignIn = false,
-            sourceDeviceLink = null, targetDeviceLink = otherDeviceLink)
+        signInRoundTrip(managedSource = false, keepLiveSignIn = false, sameInstallation = false)
 
-    @Test fun expiredBackupPreservesLiveManagedSignInWithHttpsRequirement() =
-        signInRoundTrip(managedSource = false, keepLiveSignIn = true, sourceExpiry = 1L)
+    @Test fun fullBackupFromFactoryClonePreservesLiveManagedSignIn() =
+        signInRoundTrip(managedSource = true, keepLiveSignIn = true, sameInstallation = false,
+            carryPanelState = true, warning = "managed Home Assistant sign-in was skipped")
 
-    @Test fun fullBackupFromADifferentPanelPreservesLiveManagedSignIn() =
-        signInRoundTrip(managedSource = true, keepLiveSignIn = true, targetDeviceLink = otherDeviceLink,
-            targetOrigin = "https://other-ha.test")
+    @Test fun matchingPanelNameWithoutInstallationProofDoesNotRestoreManagedSignIn() =
+        signInRoundTrip(managedSource = true, keepLiveSignIn = true, omitInstallationProof = true,
+            warning = "managed Home Assistant sign-in was skipped")
 
-    @Test fun matchingPanelNameWithoutDeviceLinkDoesNotRestoreManagedSignIn() =
-        signInRoundTrip(managedSource = true, keepLiveSignIn = true, sourceDeviceLink = null)
+    @Test fun sameInstallationWithoutMatchingLiveCorePreservesLiveSignIn() =
+        signInRoundTrip(managedSource = true, keepLiveSignIn = true, liveInstance = "d".repeat(32),
+            warning = "managed Home Assistant sign-in was skipped")
 
-    @Test fun samePanelRestoreKeepsRefreshGrantWhenArchivedAccessTokenHasExpired() =
-        signInRoundTrip(managedSource = true, keepLiveSignIn = false, sourceExpiry = 1L)
+    @Test fun sameInstallationWithoutMatchingLiveUserPreservesLiveSignIn() =
+        signInRoundTrip(managedSource = true, keepLiveSignIn = true, liveUser = "e".repeat(32),
+            warning = "managed Home Assistant sign-in was skipped")
+
+    @Test fun sameInstallationRejectsSupersededManagedGrant() =
+        signInRoundTrip(managedSource = true, keepLiveSignIn = true, liveRefresh = "reissued-managed-refresh",
+            warning = "managed Home Assistant sign-in was skipped")
+
+    @Test fun sameInstallationRestoreKeepsSelectedHttpsPeerAndLearnedEntry() {
+        val tls = TestTls()
+        Endpoint(tls).use { configured ->
+            Endpoint(tls).use { peer ->
+                configured.tokenStatus = HttpStatusCode.Forbidden
+                signInRoundTrip(managedSource = true, keepLiveSignIn = true, sourceOrigin = configured.url,
+                    targetOrigin = configured.url, selectedPeer = peer.url) { restored ->
+                    val session = HaCredentialManager.resolve(restored, force = true, tls = peer.trust)
+                    assertEquals(peer.url, session.route?.url)
+                    assertNotNull(session.session)
+                    assertEquals(
+                        listOf("refresh_token" to "source-managed-refresh", "client_id" to "${configured.url}/"),
+                        peer.tokenArguments.single(),
+                    )
+                    assertTrue(configured.tokenArguments.isEmpty())
+                }
+            }
+        }
+    }
+
+    @Test fun ordinaryPreHandoffBackupPreservesLiveManagedSignIn() =
+        signInRoundTrip(managedSource = false, keepLiveSignIn = true, managedTarget = true,
+            targetOrigin = "https://new-origin.test",
+            warning = "The panel's managed Home Assistant sign-in was kept")
+
+    @Test fun sameInstallationWithoutLiveManagedAnchorPreservesLiveSignIn() =
+        signInRoundTrip(managedSource = true, keepLiveSignIn = true, managedTarget = false,
+            warning = "managed Home Assistant sign-in was skipped")
+
+    @Test fun sameInstallationRejectsAnotherHttpsOriginDespiteMatchingArchivedCore() =
+        signInRoundTrip(managedSource = true, keepLiveSignIn = true, targetOrigin = "https://other-ha.test",
+            warning = "managed Home Assistant sign-in was skipped")
+
+    @Test fun managedRestoreKeepsNewerLiveAccessTokenWhenArchivedAccessTokenHasExpired() =
+        signInRoundTrip(managedSource = true, keepLiveSignIn = true, sourceExpiry = 1L)
 
     @Test fun failedFullBackupRestoresPriorManagedSignInWithHttpsRequirement() =
-        signInRoundTrip(managedSource = true, keepLiveSignIn = false, rollback = true)
+        signInRoundTrip(managedSource = true, keepLiveSignIn = true, rollback = true)
+
+    @Test fun failedOrdinaryBackupRestoresPriorSignIn() =
+        signInRoundTrip(managedSource = false, keepLiveSignIn = false, rollback = true)
+
+    @Test fun failedOrdinaryBackupDoesNotUndoANewerManagedSignIn() =
+        signInRoundTrip(managedSource = false, keepLiveSignIn = false, rollback = true, cutoverDuringRestore = true)
 
     private val companionPackage = "io.homeassistant.companion.android.minimal"
     private val companionPath = "databases/HomeAssistantDB"
     private val companionBytes = "representative companion bytes".toByteArray()
-    private val sameDeviceLink = requireNotNull(panelAssistantDiscoveryId("same-hardware-id"))
-    private val otherDeviceLink = requireNotNull(panelAssistantDiscoveryId("different-hardware-id"))
+    private val factoryId = "9774d56d682e549c"
     private val facts = DeviceFacts("test-panel", "test-device", "fw-1")
     private val importedYaml = ProfileYaml.serialize(testProfileDocument(id = "community.backup.panel", facts = facts))
     private val importedRef = ProfileRef("community.backup.panel", ProfileYaml.sha256(importedYaml))
@@ -95,12 +149,22 @@ class LegacyBackupRoundTripTest {
         managedSource: Boolean,
         keepLiveSignIn: Boolean,
         rollback: Boolean = false,
-        sourceDeviceLink: String? = sameDeviceLink,
-        targetDeviceLink: String = sameDeviceLink,
-        targetOrigin: String = "https://ha.test",
+        sameInstallation: Boolean = true,
+        omitInstallationProof: Boolean = false,
+        sourceOrigin: String = "https://ha.test",
+        targetOrigin: String = sourceOrigin,
         sourceExpiry: Long = 4_102_444_800L,
+        targetExpiry: Long = 4_102_444_800L,
+        liveInstance: String = "a".repeat(32),
+        liveUser: String = "c".repeat(32),
+        managedTarget: Boolean = managedSource,
+        liveRefresh: String = "source-managed-refresh",
+        selectedPeer: String? = null,
+        carryPanelState: Boolean = false,
+        warning: String? = null,
+        cutoverDuringRestore: Boolean = false,
+        afterRestore: (Config) -> Unit = {},
     ) {
-        val sourceOrigin = "https://ha.test"
         PaneldServerHttpFixture().use { fixture ->
             val writer = Executors.newSingleThreadExecutor()
             try {
@@ -110,7 +174,10 @@ class LegacyBackupRoundTripTest {
                 seedSignIn(source, sourceOrigin, "source", sourceExpiry, managedSource)
                 val builder = fixture.backupBuilder(
                     wakeWords = null,
-                    exportState = { emptyList() },
+                    exportState = {
+                        if (carryPanelState) listOf(ConfigVault.StateRow("controller-state", "fixture", "string", "source", 1L))
+                        else emptyList()
+                    },
                     effectiveValue = { spec, live -> effectiveSettingValue(source, spec, live) },
                 )
                 val database = File(fixture.directory, "restored.sqlite")
@@ -120,37 +187,74 @@ class LegacyBackupRoundTripTest {
                     isAccessible = true
                     set(target, object : ContentResolver(null) {})
                 }
-                // Same hardware can have a new name, and a different panel can reuse the old one.
-                target.setPanelId(if (sourceDeviceLink == targetDeviceLink) "restore-target" else source.panelId)
-                val targetUid = target.ensureDeviceUid { "fresh-installation" }
-                assertNotEquals(sourceUid, targetUid)
-                assertTrue(target.haAuthSnapshot().refreshToken.isEmpty())
-                if (keepLiveSignIn || rollback) seedSignIn(target, targetOrigin, "live", 4_102_444_800L, managed = true)
+                target.setPanelId(if (sameInstallation && !omitInstallationProof) "renamed-panel" else source.panelId)
+                val targetUid = target.ensureDeviceUid { if (sameInstallation) sourceUid else "factory-clone-installation" }
+                assertEquals(sameInstallation, sourceUid == targetUid)
+                fun factoryLink(uid: String) = panelAssistantDiscoveryHealthToken(uid, factoryId)
+                    .substringAfter(" legacy_did=").substringBefore(' ')
+                assertTrue(factoryLink(sourceUid).isNotEmpty())
+                assertEquals(factoryLink(sourceUid), factoryLink(targetUid))
+                if (managedSource || keepLiveSignIn || rollback) {
+                    seedSignIn(target, targetOrigin, "live", targetExpiry, managedTarget, liveInstance, liveUser, liveRefresh)
+                }
+                if (selectedPeer != null) {
+                    val canonical = HaConnectionRoutes.current(target)
+                    val advertised = HaConnectionAdvertisement(liveInstance, liveUser, listOf(targetOrigin, selectedPeer))
+                    assertTrue(HaConnectionRoutes.learn(target, canonical, advertised, "entry-at-live-origin"))
+                    val peer = JSONObject(target.haConnectionRecord()).put("selected", selectedPeer)
+                    assertTrue(target.commitHaConnectionRecord(canonical, peer.toString(), changedRoute = true))
+                    assertEquals(selectedPeer, HaConnectionRoutes.current(target).url)
+                }
                 val archived = source.haAuthSnapshot()
-                val expected = if (keepLiveSignIn || rollback) target.haAuthSnapshot() else archived
+                var expected = if (keepLiveSignIn || rollback) target.haAuthSnapshot() else archived
+                val beforeFailure = if (managedSource) expected else archived
                 var forwardSignInCommitted = false
                 val preferences = TransientProfilePreferences()
-                builder.build(CompanionBackupRequest.EXCLUDED, "").use { archive ->
-                    val bytes = if (sourceDeviceLink == null) archive.file.readBytes()
-                        else archiveWithDeviceLink(archive.file, sourceDeviceLink)
+                val result = builder.build(CompanionBackupRequest.EXCLUDED, "").use { archive ->
+                    val bytes = archiveForFactoryImage(archive.file, omitInstallationProof)
                     restore(
                         fixture, registry(fixture, preferences), preferences, bytes, mutableMapOf(),
                         config = target,
-                        failAfterCommit = if (rollback) ({ forwardSignInCommitted = openTarget().haAuthSnapshot() == archived }) else null,
-                        deviceLink = { targetDeviceLink },
+                        failAfterCommit = if (rollback) ({
+                            forwardSignInCommitted = openTarget().haAuthSnapshot() == beforeFailure
+                            if (cutoverDuringRestore) {
+                                seedSignIn(target, sourceOrigin, "cutover", targetExpiry, managed = true)
+                                expected = target.haAuthSnapshot()
+                            }
+                        }) else null,
+                        rollbackSuperseded = cutoverDuringRestore,
+                        expectedSkippedState = if (carryPanelState) 1 else 0,
                     )
                 }
                 if (rollback) assertTrue("Backup sign-in must be durable before injecting failure", forwardSignInCommitted)
                 val reopened = openTarget()
                 assertEquals(targetUid, reopened.deviceUid)
                 assertEquals(expected, reopened.haAuthSnapshot())
-                assertEquals(if (rollback) "Before" else "Backup source", reopened.friendlyName)
+                val detail = result.getJSONObject("config").optString("detail")
+                if (warning != null) {
+                    assertTrue(detail, detail.contains(warning))
+                } else {
+                    assertFalse(detail, detail.contains("sign-in was skipped") || detail.contains("had expired"))
+                }
+                assertEquals(if (rollback && !cutoverDuringRestore) "Before" else "Backup source", reopened.friendlyName)
                 if (expected.url.isEmpty()) return@use
-                assertEquals(expected.url, HaConnectionRoutes.current(reopened).url)
+                assertEquals(selectedPeer ?: expected.url, HaConnectionRoutes.current(reopened).url)
+                if (selectedPeer != null) {
+                    assertEquals("entry-at-live-origin", HaConnectionRoutes.panelAssistantEntryId(reopened))
+                }
+                val managed = cutoverDuringRestore || (if (keepLiveSignIn || rollback) managedTarget else managedSource)
+                val anchor = HaConnectionRoutes.managedAccountConnection(reopened, reopened.haAuthSnapshot().stableOwner())
+                if (managed) {
+                    assertEquals(liveInstance, anchor?.instanceId)
+                    assertEquals(liveUser, anchor?.userId)
+                    if (selectedPeer != null) assertTrue(anchor?.urls?.contains(selectedPeer) == true)
+                } else assertNull(anchor)
+                afterRestore(reopened)
+                val signIn = reopened.haAuthSnapshot()
                 val http = expected.url.replaceFirst("https://", "http://")
                 assertTrue(reopened.setHaConnection(http, null))
-                assertEquals(expected.copy(url = http), reopened.haAuthSnapshot())
-                if (managedSource || keepLiveSignIn) {
+                assertEquals(signIn.copy(url = http), reopened.haAuthSnapshot())
+                if (managed) {
                     assertNull("Managed sign-in must have no HTTP route", HaConnectionRoutes.resolve(reopened))
                 } else {
                     assertEquals(http, HaConnectionRoutes.resolve(reopened)?.url)
@@ -165,33 +269,37 @@ class LegacyBackupRoundTripTest {
         }
     }
 
-    // The host Android Settings stub supplies no SSAID. Add the platform's health link to the
-    // exporter output while keeping the complete archive and its sign-in metadata intact.
-    private fun archiveWithDeviceLink(file: File, deviceLink: String): ByteArray = ZipFile(file).use { zip ->
+    // Older exporters included the same factory link both installed apps report to Core. The
+    // archive carries that valid link even in the case where the installed random identity differs.
+    private fun archiveForFactoryImage(file: File, omitInstallationProof: Boolean): ByteArray = ZipFile(file).use { zip ->
         val manifestEntry = zip.getEntry(PanelBackup.MANIFEST_ENTRY)
         val manifest = JSONObject(zip.getInputStream(manifestEntry).use { it.reader().readText() })
-            .put(BackupIdentity.DEVICE_LINK_KEY, deviceLink)
+            .put("legacy_did", panelAssistantDiscoveryId(factoryId))
+        if (omitInstallationProof) manifest.remove(BackupIdentity.DISCOVERY_ID_KEY)
         val entries = zip.entries().asSequence().filter { it.name != PanelBackup.MANIFEST_ENTRY }.map { entry ->
             entry.name to zip.getInputStream(entry).use { it.readBytes() }
         }.toList()
         ByteArrayOutputStream().also { PanelBackup.writeArchiveBytes(it, manifest.toString(), entries) }.toByteArray()
     }
 
-    private fun seedSignIn(config: Config, origin: String, label: String, expiry: Long, managed: Boolean) {
+    private fun seedSignIn(
+        config: Config, origin: String, label: String, expiry: Long, managed: Boolean,
+        instance: String = "a".repeat(32), user: String = "c".repeat(32),
+        managedRefresh: String = "$label-managed-refresh",
+    ) {
         assertTrue(config.setHaConnection(origin, "$label-access"))
         config.setHaRefreshToken("$label-refresh")
         config.setHaClientId("$origin/")
         config.setHaTokenExpiry(expiry)
         if (!managed) return
-        val instance = "a".repeat(32)
         assertTrue(HaConnectionRoutes.learn(
             config, HaConnectionRoutes.current(config),
             HaConnectionAdvertisement(instance, "b".repeat(32), listOf(origin)),
         ))
         assertTrue(config.commitPanelLocalAccount(
             HaConnectionRoutes.current(config),
-            config.haAuthSnapshot().copy(accessToken = "$label-managed-access", refreshToken = "$label-managed-refresh"),
-            instance, "c".repeat(32),
+            config.haAuthSnapshot().copy(accessToken = "$label-managed-access", refreshToken = managedRefresh),
+            instance, user,
         ) { true })
     }
 
@@ -292,8 +400,9 @@ class LegacyBackupRoundTripTest {
         bytes: ByteArray, companion: MutableMap<String, ByteArray>,
         config: Config = fixture.config,
         failAfterCommit: (() -> Unit)? = null,
-        deviceLink: () -> String? = { panelAssistantDiscoveryId(config.androidId) },
-    ) {
+        expectedSkippedState: Int = 0,
+        rollbackSuperseded: Boolean = false,
+    ): JSONObject {
         val failure = java.util.concurrent.atomic.AtomicReference<Throwable>()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default +
             kotlinx.coroutines.CoroutineExceptionHandler { _, error -> failure.set(error) })
@@ -352,8 +461,8 @@ class LegacyBackupRoundTripTest {
             profileAdmin = profiles, ensureCompanionHelper = { true }, companionHelperReady = { true },
             authorizeSensitive = { _, _, _, _ -> true }, rejectHardenedNetworkAdb = { _, _ -> false },
             capabilities = capabilities, scope = scope, executor = executor, wakeWords = null,
-            deviceLink = deviceLink,
         )
+        var operationResult = JSONObject()
         try {
             testApplication {
                 application { routing { post("/api/v1/restore") { route.handle(call.op()) } } }
@@ -365,13 +474,24 @@ class LegacyBackupRoundTripTest {
                 assertNull(failure.get()?.stackTraceToString(), failure.get())
                 val status = JSONObject(InstallProgress.json())
                 val result = status.getJSONObject("result")
+                operationResult = result
                 if (failAfterCommit == null) {
-                    assertEquals(status.toString(), "succeeded", result.optString("status"))
+                    val expectedStatus = if (expectedSkippedState == 0) "succeeded" else "partial"
+                    assertEquals(status.toString(), expectedStatus, result.optString("status"))
+                    if (expectedSkippedState > 0) {
+                        val state = result.getJSONObject("state")
+                        assertEquals("skipped", state.optString("status"))
+                        assertEquals("admitted=0; skipped=$expectedSkippedState; failed=0", state.optString("detail"))
+                    }
+                } else if (rollbackSuperseded) {
+                    assertEquals(status.toString(), "partial", result.optString("status"))
+                    assertEquals(status.toString(), "rollback_failed", result.optJSONObject("rollback")?.optString("status"))
                 } else {
                     assertEquals(status.toString(), "failed", result.optString("status"))
                     assertEquals(status.toString(), "rolled_back", result.optJSONObject("rollback")?.optString("status"))
                 }
             }
         } finally { scope.cancel() }
+        return operationResult
     }
 }

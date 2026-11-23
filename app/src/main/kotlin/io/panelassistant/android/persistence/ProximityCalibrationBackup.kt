@@ -11,8 +11,8 @@ import io.panelassistant.android.util.Json
 import org.json.JSONObject
 
 /**
- * The saved proximity calibration, carried in the backup manifest so a reinstall and restore of the same
- * panel keeps it.
+ * The saved proximity calibration, carried in the backup manifest so the original installation can
+ * recover a missing calibration.
  *
  * It lives in its own table, not `app_state`, so the state dump never held it. The section is inline in the
  * manifest rather than a new archive entry, because a build that predates it refuses any undeclared entry

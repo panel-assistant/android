@@ -192,7 +192,9 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
     @Test fun anExpiredArchivedSignInKeepsThePanelsCurrentOneWhole() = withFullReadServer { config, fixture ->
         signIn(config, "current-access", "current-refresh", expiry = now() + 1_800, client = "current-client")
         val before = config.haAuthSnapshot()
-        applyRestore(fixture, archivedSignIn(expiry = now() - 60) + ("friendly_name" to "After"))
+        val result = applyRestore(fixture, archivedSignIn(expiry = now() - 60) +
+            mapOf("friendly_name" to "After", "ha_refresh_token" to ""))
+        assertTrue(result.getJSONObject("config").optString("detail").contains("access token had expired"))
         assertEquals("the rest of the backup applies", "After", config.friendlyName)
         assertEquals(before, config.haAuthSnapshot())
     }
@@ -206,6 +208,18 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
             listOf("archived-access", "archived-refresh", expiry, "archived-client"),
             listOf(after.accessToken, after.refreshToken, after.tokenExpiry, after.clientId),
         )
+    }
+
+    @Test fun anExpiredArchivedAccessTokenStillRestoresItsRefreshGrant() = withFullReadServer { config, fixture ->
+        signIn(config, "current-access", "", expiry = now() - 10, client = "current-client")
+        val expiry = now() - 60
+        val result = applyRestore(fixture, archivedSignIn(expiry))
+        val after = config.haAuthSnapshot()
+        assertEquals(
+            listOf("archived-access", "archived-refresh", expiry, "archived-client"),
+            listOf(after.accessToken, after.refreshToken, after.tokenExpiry, after.clientId),
+        )
+        assertFalse(result.getJSONObject("config").optString("detail").contains("had expired"))
     }
 
     @Test fun aPanelWithNoSignInTakesTheArchivedOneWhateverItsExpiry() = withFullReadServer { config, fixture ->
@@ -229,7 +243,7 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
     @Test fun aLongLivedCurrentTokenIsKeptWholeWhenTheArchivedOneExpired() = withFullReadServer { config, fixture ->
         signIn(config, "current-static", "", expiry = 0, client = "")
         val before = config.haAuthSnapshot()
-        applyRestore(fixture, archivedSignIn(expiry = now() - 60))
+        applyRestore(fixture, archivedSignIn(expiry = now() - 60) + ("ha_refresh_token" to ""))
         assertEquals(before, config.haAuthSnapshot())
         assertTrue(signsIn(config.haAuthSnapshot()))
     }
@@ -252,12 +266,13 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
         }
     }
 
-    private fun applyRestore(fixture: PaneldServerHttpFixture, values: Map<String, String>) {
+    private fun applyRestore(fixture: PaneldServerHttpFixture, values: Map<String, String>): JSONObject {
         val reply = restore(fixture, backup(*values.toList().toTypedArray()), dryRun = "0")
         assertEquals(reply.toString(), "applied", reply.outcome)
         assertTrue(awaitCondition { !InstallProgress.running })
         val result = JSONObject(InstallProgress.json()).getJSONObject("result")
         assertTrue(result.toString(), result.optString("status") in setOf("succeeded", "partial"))
+        return result
     }
 
     private fun signIn(config: Config, access: String, refresh: String, expiry: Long, client: String) {

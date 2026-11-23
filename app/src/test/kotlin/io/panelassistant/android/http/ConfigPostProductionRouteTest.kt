@@ -966,13 +966,13 @@ class ConfigPostProductionRouteTest {
     )
 
     /**
-     * Backup on one install, reinstall (an empty model table), restore: the calibration comes back, the
-     * running runtime is told to take it up, and a calibration the new install already made is kept.
-     * Onto another panel, or from a row that will not load, nothing is written.
+     * The original install can recover a missing model and keeps an existing one.
+     * A factory image link with a different installation identity cannot transfer calibration.
      */
-    @Test fun `a reinstall and restore of the same panel brings its proximity calibration back`() =
+    @Test fun `the original installation can recover its proximity calibration after a rename`() =
         withFullReadServer { config, fixture ->
             config.setPanelId("calibrated_panel")
+            config.ensureDeviceUid { "original-calibrated-panel" }
             val saved = savedCalibration()
             val other = savedCalibration(source = "android-hal|other-sensor|build=fixture")
             val builder = fixture.backupBuilder(null, config, calibrations = CalibrationTable(saved, other)) { spec, live ->
@@ -999,9 +999,10 @@ class ConfigPostProductionRouteTest {
                         }
                     }
 
-                    val reinstalled = CalibrationTable()
-                    restore(artifact.file.readBytes(), reinstalled)
-                    assertEquals(mapOf(saved.fingerprint to saved, other.fingerprint to other), reinstalled.rows.toMap())
+                    config.setPanelId("renamed_panel")
+                    val empty = CalibrationTable()
+                    restore(artifact.file.readBytes(), empty)
+                    assertEquals(mapOf(saved.fingerprint to saved, other.fingerprint to other), empty.rows.toMap())
                     assertEquals(1, reloads)
 
                     // A calibration made on this install since is never replaced by the archive's older copy.
@@ -1021,10 +1022,18 @@ class ConfigPostProductionRouteTest {
                     restore(damaged, partial)
                     assertEquals(mapOf(saved.fingerprint to saved), partial.rows.toMap())
 
-                    // Another panel: its hardware is not this one's, so nothing is written.
-                    config.setPanelId("another_panel")
+                    val ambiguous = rewriteManifest(artifact.file) { manifest ->
+                        manifest.put("legacy_did", io.panelassistant.android.panelAssistantDiscoveryId("common-factory-id"))
+                        manifest.remove("discovery_id")
+                    }
+                    val noProof = CalibrationTable()
+                    restore(ambiguous, noProof)
+                    assertTrue(noProof.rows.isEmpty())
+                    val foreign = rewriteManifest(artifact.file) { manifest ->
+                        manifest.put("discovery_id", io.panelassistant.android.panelAssistantDiscoveryId("another-installation"))
+                    }
                     val elsewhere = CalibrationTable()
-                    restore(artifact.file.readBytes(), elsewhere)
+                    restore(foreign, elsewhere)
                     assertTrue(elsewhere.rows.isEmpty())
                 }
             }

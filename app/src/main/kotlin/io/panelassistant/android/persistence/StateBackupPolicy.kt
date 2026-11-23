@@ -28,8 +28,8 @@ object StateBackupPolicy {
 
         /**
          * Describes the hardware or environment of the panel that wrote it — prior device audio state,
-         * sensor calibration, a learned sleep model, a consent grant. Valuable across a reinstall of the
-         * same panel, wrong on a different one, so it returns only to the panel of origin.
+         * sensor calibration, a learned sleep model, a consent grant. Restore requires the
+         * original installation's persisted identity.
          */
         DEVICE_LOCAL,
 
@@ -81,7 +81,7 @@ object StateBackupPolicy {
     /**
      * The rows a restore may apply. [samePanel] is
      * [io.panelassistant.android.persistence.BackupIdentity.sameRestoreDevice]'s answer, which is what makes
-     * [Disposition.DEVICE_LOCAL] safe: the common real case is reinstalling onto the panel that
+     * [Disposition.DEVICE_LOCAL] safe: the persisted identity identifies the installation that
      * produced the backup.
      *
      * Unknown namespaces are withheld. Withholding a row loses a recoverable convenience; writing an

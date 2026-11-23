@@ -40,7 +40,11 @@ internal object BackupFingerprint {
         val records = ArrayList<Pair<String, String>>(capture.settings.size + 64)
         records += "fingerprint" to "1"
         capture.persistedSettings.filterKeys { it !in secretKeys }.toSortedMap().forEach { (key, value) -> records += "setting/$key" to value }
-        capture.managedRefreshHash?.let { records += "ha_sign_in/managed_refresh_hash" to it }
+        capture.managedSignIn?.let { signIn ->
+            records += "ha_sign_in/managed_refresh_hash" to signIn.refreshHash
+            signIn.instanceId?.let { records += "ha_sign_in/instance_id" to it }
+            signIn.userId?.let { records += "ha_sign_in/user_id" to it }
+        }
         capture.exposures.toSortedMap().forEach { (key, value) -> records += "exposure/$key" to value }
         capture.ownerProfile?.let { (id, revision) -> records += "owner_profile" to fields(id, revision) }
         with(capture.entity) {

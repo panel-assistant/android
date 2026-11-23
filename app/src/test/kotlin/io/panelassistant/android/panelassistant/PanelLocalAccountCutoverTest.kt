@@ -351,7 +351,7 @@ class PanelLocalAccountCutoverTest {
         }
     }
 
-    private class Endpoint(tlsFiles: TestTls) : AutoCloseable {
+    internal class Endpoint(tlsFiles: TestTls) : AutoCloseable {
         @Volatile var instance = INSTANCE
         @Volatile var redirect = false
         @Volatile var tokenStatus = HttpStatusCode.OK
@@ -416,7 +416,7 @@ class PanelLocalAccountCutoverTest {
         }
     }
 
-    private class TestTls {
+    internal class TestTls {
         private val keyStore = makeKeyStore()
         val serverContext: SSLContext = SSLContext.getInstance("TLS").apply {
             val keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())

@@ -244,20 +244,20 @@ internal val HA_SIGN_IN_KEYS = setOf("ha_token", "ha_refresh_token", "ha_token_e
  *   the address rule ([haSignInAfterOriginChange]) clears it, so the backup's group is the only one that can sign
  *   in there and is applied whatever its expiry.
  * - The panel holds no sign-in: the backup's group is its only chance and is applied.
- * - Otherwise the backup's group is applied when it works: a long-lived token, which has no expiry
- *   ([DashboardAuth]'s static model, `ha_token_expiry` 0), or an access token whose expiry is still ahead of
- *   [nowEpochSec]. A group that does not work is left out, so the panel keeps the group it held, untouched.
- * The rule for every restore path.
+ * - Otherwise the backup's group is applied when it holds a refresh grant or an access token that
+ *   has not expired. The access token's expiry says nothing about the separate refresh grant.
+ * The choice is made from stored fields without exchanging or sending either credential.
  */
 internal fun restoredSignIn(restored: Map<String, String>, current: HaAuthSnapshot, nowEpochSec: Long): Map<String, String> {
     if (HA_SIGN_IN_KEYS.none(restored::containsKey)) return restored
     if (haSignInAfterOriginChange(current.url, restored) != null) return restored
     if (current.accessToken.isEmpty() && current.refreshToken.isEmpty()) return restored
-    return if (restoredSignInWorks(restored, nowEpochSec)) restored else restored - HA_SIGN_IN_KEYS
+    return if (restoredSignInHasCredential(restored, nowEpochSec)) restored else restored - HA_SIGN_IN_KEYS
 }
 
-private fun restoredSignInWorks(restored: Map<String, String>, nowEpochSec: Long): Boolean {
-    if (restored["ha_token"].isNullOrEmpty() && restored["ha_refresh_token"].isNullOrEmpty()) return false
+internal fun restoredSignInHasCredential(restored: Map<String, String>, nowEpochSec: Long): Boolean {
+    if (!restored["ha_refresh_token"].isNullOrBlank()) return true
+    if (restored["ha_token"].isNullOrBlank()) return false
     val expiry = restored["ha_token_expiry"]?.toLongOrNull() ?: 0L
     return expiry <= 0L || expiry > nowEpochSec
 }
