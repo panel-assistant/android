@@ -295,9 +295,11 @@ internal class ConfigBundleRoutes(
             )
             return
         }
+        var executionRefused = false
         val applied = try {
             transaction.applyAccepted(
                 accepted, entityState = entityState, haBindingOwnerAuthorized = haBindingOwnerAuthorized,
+                admit = { call.origin.admitsExecution().also { executionRefused = !it } },
             )
         } catch (refused: ConfigLiveApplyRefused) {
             call.respondText(
@@ -306,6 +308,10 @@ internal class ConfigBundleRoutes(
                 ContentType.Application.Json,
                 if (refused.appliedKeys.isEmpty() && refused.pendingKeys.isEmpty()) HttpStatusCode.InternalServerError else HttpStatusCode.OK,
             )
+            return
+        }
+        if (executionRefused) {
+            call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
             return
         }
         if (applied == ApplyAcceptedResult.HaBindingOwnerRequired) {

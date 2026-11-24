@@ -105,10 +105,8 @@ internal data class PanelAssistantManageReply(val outcome: String, val code: Str
 /**
  * The settings Panel Assistant may write over the session, and the order they are checked in.
  *
- * The list is a security boundary. The session reaches the settings store without an HTTP request, so
- * none of the HTTP admission that binds a sensitive change to an approval on the panel applies here.
- * Every key on it must be one that admission never holds for approval; adding a key that it does
- * reopens that question.
+ * The list is a security boundary: the session reaches the settings store without an HTTP request, so
+ * a key belongs here only when Panel Assistant owns that setting (each entry says why).
  */
 internal object PanelAssistantManagedSettings {
     // voice_enabled: enabling the panel's Assist satellite entity in Home Assistant turns voice on.

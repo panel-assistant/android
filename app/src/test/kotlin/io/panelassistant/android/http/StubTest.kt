@@ -750,27 +750,6 @@ internal class StubTest : PanelRuntimeRig() {
         assertEquals(expected, actual)
     }
 
-    @Test fun aRouteAnsweringItsApprovalChallengeSettlesTheRequest() = testApplication {
-        val table = ManageTable()
-        application {
-            paneldRoot({ emptySet() }, { false }, { "/setup" }) {
-                serveOperations(table)
-                route("/api/v1") {
-                    ops { post("/held") { call.respondText("""{"error":"approval-required","approval_id":"a1"}""", io.ktor.http.ContentType.Application.Json, HttpStatusCode.Accepted) } }
-                }
-                stubRoutes({ rigs.last().commands }, StubBlobs(), health = { "health\n" }, diag = { "diag\n" })
-            }
-        }
-        startApplication()
-        managedRig(table)
-
-        val reply = socket { exchange(JSONObject().put("kind", "manage").put("command_id", "h1").put("op", "held")) }
-
-        // Final, as the same route's HTTP 202 is: the page is never left waiting for an answer that will not come.
-        assertEquals("pending_approval", reply.getString("outcome"))
-        assertFalse(reply.optBoolean("interim"))
-    }
-
     @Test fun aPageCommandReachesItsHandlerAsTheValuePanelAssistantWouldSend() = testApplication {
         val rig = rig(navbarAcknowledges = true, deviceSecure = false).also { it.start(); rigs += it }
         stub { rig.commands }

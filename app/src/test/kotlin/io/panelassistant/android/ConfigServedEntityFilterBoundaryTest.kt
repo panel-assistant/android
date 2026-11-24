@@ -57,7 +57,7 @@ class ConfigServedEntityFilterBoundaryTest {
         val localRevision = ConfigHash.of(projection.revisionValues())
 
         val unchanged = transaction.applyAccepted(
-            emptyMap(), expectedRevision = localRevision, entityState = localState,
+            emptyMap(), expectedRevision = localRevision, entityState = localState, admit = { true },
         )
         assertTrue(unchanged is ApplyAcceptedResult.Applied)
         assertEquals(localState, config.dashboardEntityBackupState())
@@ -73,7 +73,7 @@ class ConfigServedEntityFilterBoundaryTest {
         val served = requireNotNull(config.servedEntityFilterState())
 
         val stale = transaction.applyAccepted(
-            emptyMap(), expectedRevision = localRevision, entityState = localState,
+            emptyMap(), expectedRevision = localRevision, entityState = localState, admit = { true },
         )
 
         assertEquals(ApplyAcceptedResult.Stale, stale)

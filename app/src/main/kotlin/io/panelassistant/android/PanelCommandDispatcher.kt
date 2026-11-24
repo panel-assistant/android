@@ -199,7 +199,7 @@ internal class PanelCommandDispatcher(
 
     /**
      * Run one channel command from [origin]. Stateful commands conflate by channel; reload and reboot use the
-     * action queue. [done] receives exactly one result. Approvals a sensitive command needs bind to
+     * action queue. [done] receives exactly one result. The camera's on-panel approval binds to
      * [origin]'s approval key.
      */
     override fun submit(

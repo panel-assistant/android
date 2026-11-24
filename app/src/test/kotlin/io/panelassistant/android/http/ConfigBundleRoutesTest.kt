@@ -159,7 +159,10 @@ class ConfigBundleRoutesTest {
         val restApi = requireNotNull(SettingsRegistry.spec("rest_api"))
         assertTrue(config.commitRaw(restApi, "true"))
         val before = config.friendlyName
-        val revisions = RevisionStore(fixture.directory)
+        // The full-read mount shares the production server's own revision store, not one under the fixture directory.
+        val revisions = PaneldServer::class.java.getDeclaredField("revisions").apply {
+            isAccessible = true
+        }.get(fixture.server) as RevisionStore
         val write = prepare(revisions)
         val originalRevisions = revisions.list()
         val renderer = PaneldServer::class.java.getDeclaredField("rendererPreparation").apply {

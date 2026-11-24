@@ -115,8 +115,10 @@ internal class AcceptedConfigTransaction(
         onDurableRevision: (String, ApplyAcceptedResult.Applied, HaAuthOwner) -> Unit = { _, _, _ -> },
         afterCommitBeforeRenderer: (RendererConfigEffects, String) -> Unit = { _, _ -> },
         afterApply: () -> Unit = {},
-        /** Checked once every lock is held, immediately before the commit: false makes the whole call [ApplyAcceptedResult.Stale]. */
-        admit: () -> Boolean = { true },
+        /** The caller's authority, checked once every lock is held, immediately before the commit: false makes the
+         *  whole call [ApplyAcceptedResult.Stale]. Required so that no LAN-admitted caller silently commits after its
+         *  REST grant is withdrawn; a caller that owns its authority (an admitted restore, a rollback) says so. */
+        admit: () -> Boolean,
     ): ApplyAcceptedResult = withContext(Dispatchers.IO) {
         val accepted = withoutUnpairedSignInProvenance(requested)
         if (existingOperationTicket != null && !InstallProgress.owns(existingOperationTicket)) {
@@ -386,6 +388,8 @@ internal class AcceptedConfigTransaction(
                     onDurableRevision = onDurableRevision,
                     afterCommitBeforeRenderer = afterCommitBeforeRenderer,
                     afterApply = afterApply,
+                    // The restore claimed its authority with its operation ticket and owns its writes and rollback.
+                    admit = { true },
                 )
                 check(result is ApplyAcceptedResult.Applied) {
                     when (result) {
@@ -404,6 +408,7 @@ internal class AcceptedConfigTransaction(
                     existingOperationTicket = ticket,
                     expectedHaAuthOwner = expectedHaAuthOwner,
                     haBindingOwnerAuthorized = haBindingOwnerAuthorized,
+                    admit = { true },
                 ) is ApplyAcceptedResult.Applied
             },
             restoreCompanion = restoreCompanion,
