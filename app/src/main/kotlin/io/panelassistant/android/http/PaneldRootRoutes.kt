@@ -49,11 +49,14 @@ internal fun Application.paneldRoot(
     val restEpoch = AtomicLong()
     val restObserver = observeRestApi { restEpoch.incrementAndGet() }
     monitor.subscribe(ApplicationStopped) { restObserver.close() }
-    // Every direct answer leaves through here, so a LAN request admitted under a REST grant answers only while that
-    // grant lives: a grant withdrawn while the handler worked (and REST turned on again before it answered) refuses
-    // the answer, whatever the route read or wrote. Loopback keeps its own authority (the panel's own sign-in page
-    // starts while REST is off), and grants that never lapse (proved and recorded Home Assistant reads) release.
+    // Every direct read answer leaves through here, so a LAN read admitted under a REST grant answers only while that
+    // grant lives: a grant withdrawn while the handler read (and REST turned on again before it answered) refuses the
+    // answer, whatever the route gathered. Writes check the grant at their own commit and then report truthfully what
+    // landed, so their answers pass. Loopback keeps its own authority, and grants that never lapse (proved and
+    // recorded Home Assistant reads) always release.
     sendPipeline.intercept(ApplicationSendPipeline.Before) {
+        val method = call.request.httpMethod
+        if (method != HttpMethod.Get && method != HttpMethod.Head) return@intercept
         val origin = call.attributes.getOrNull(HttpCommandOrigin) ?: return@intercept
         if (origin.isLoopback || origin.admitsExecution()) return@intercept
         proceedWith(TextContent(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden))
