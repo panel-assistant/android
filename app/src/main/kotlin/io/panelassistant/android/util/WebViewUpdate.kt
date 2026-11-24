@@ -109,7 +109,12 @@ internal class WebViewUpdate(
         snapshot(observation, selected, pendingReadback)
     }
 
-    fun install(requestId: String?, artifactSha256: String?, blob: Blob? = null): Reply = synchronized(lock) {
+    fun install(
+        requestId: String?,
+        artifactSha256: String?,
+        blob: Blob? = null,
+        admit: () -> Boolean = { true },
+    ): Reply = synchronized(lock) {
         val observation = io.observe()
         val selected = candidate()
         val pendingReadback = loadAndReconcile(observation, selected?.second)
@@ -124,6 +129,7 @@ internal class WebViewUpdate(
         ) {
             return@synchronized answer(400, false, "invalid_request")
         }
+        if (!admit()) return@synchronized answer(403, false, "rest_api_off")
         maybeRebind(observation)
         (listOfNotNull(receipt) + retained).firstOrNull {
             it.optString("request_id") == requestId || requestId in priorRequestIds(it)
@@ -144,6 +150,7 @@ internal class WebViewUpdate(
         val unresolved = receipt?.takeIf {
             pendingReadback == InstalledApkReadback.DIFFERENT && it.optString("artifact_sha256") == spec.apkSha256
         }
+        if (!admit()) return@synchronized answer(403, false, "rest_api_off")
         val ticket = InstallProgress.start("WebView") ?: return@synchronized answer(409, false, "busy")
         try {
             // Publish custody before switching receipts. Recovery ignores a duplicate of the current digest.
@@ -156,7 +163,7 @@ internal class WebViewUpdate(
         }
         runCatching { retained = leases.reconcile(artifactSha256, artifactSha256) }
         active = ticket
-        val job = scope.launch(Dispatchers.IO) { runInstall(requestId, spec, ticket, blob, unresolved) }
+        val job = scope.launch(Dispatchers.IO) { runInstall(requestId, spec, ticket, blob, unresolved, admit) }
         // Completion also runs when a cancelled parent prevents the coroutine body from starting.
         job.invokeOnCompletion {
             synchronized(lock) {
@@ -263,6 +270,7 @@ internal class WebViewUpdate(
 
     private suspend fun runInstall(
         requestId: String, spec: WebViewSpec, ticket: InstallProgress.Ticket, blob: Blob?, unresolved: JSONObject?,
+        admit: () -> Boolean,
     ) {
         val completed = stage(spec)
         val partial = File(completed.path + ".part")
@@ -272,6 +280,10 @@ internal class WebViewUpdate(
         var supplied: String? = null
         var admissionRefusal: String? = null
         try {
+            if (!admit()) {
+                reason = "rest_api_off"
+                return
+            }
             io.directory.mkdirs()
             partial.delete()
             // A resumed complete stage is never trusted by presence, filename, or an old receipt.
@@ -305,6 +317,7 @@ internal class WebViewUpdate(
                     val refusal = if (candidate()?.second != spec) "candidate_changed"
                     else refusal(latest, spec, pendingReadback = unresolved?.let { io.installedReadback(spec) })
                     val blocked = refusal ?: "artifact_mismatch".takeUnless { validStage(completed, spec) }
+                        ?: "rest_api_off".takeUnless { admit() }
                     admissionRefusal = blocked
                     if (blocked != null) InstallOutcome.Retryable(blocked)
                     else try {
@@ -331,6 +344,7 @@ internal class WebViewUpdate(
                     reason = when {
                         outcome.mayHaveCommitted -> "reply_lost"
                         admissionRefusal == "readback_unavailable" -> "readback_unavailable"
+                        admissionRefusal == "rest_api_off" -> "rest_api_off"
                         unresolved != null && admissionRefusal == "artifact_mismatch" -> "artifact_mismatch"
                         else -> "install_unavailable"
                     }

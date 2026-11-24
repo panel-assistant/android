@@ -458,6 +458,44 @@ static void heartbeat_tests(void) {
     CHECK(network_is("running"),"current heartbeat renewal eventually expires");
     stop();
 }
+static void passive_renewal_tests(void) {
+    const char *other_nonce = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const char *outside_listener = "0: 00000000:15B3 00000000:0000 0A\n";
+    char command[100], response[160];
+
+    start(); arm();
+    long long armed_at = now_ms();
+    snprintf(command, sizeof command, "RENEW %s\n", other_nonce);
+    CHECK(!request(command, response, sizeof response) && !strcmp(response, "ERR"),
+          "an unrelated nonce cannot renew the recovery lease");
+    wait_until(armed_at + 350);
+    unlink(fixture_path("props.writes"));
+    snprintf(command, sizeof command, "RENEW %s\n", fixture_nonce);
+    CHECK(!request(command, response, sizeof response) && !strcmp(response, "OK"),
+          "the exact lease nonce renews while the listener is closed");
+    CHECK(access(fixture_path("props.writes"), F_OK) != 0, "passive renewal writes no property");
+    long long renewed_at = now_ms();
+    wait_until(armed_at + 750);
+    CHECK(network_is("stopped"), "passive renewal keeps ADB closed beyond the original lease");
+    wait_until(renewed_at + 850);
+    CHECK(network_is("running"), "passive renewal still expires when the app goes away");
+    stop();
+
+    start(); arm();
+    put("tcp", outside_listener);
+    unlink(fixture_path("props.writes"));
+    CHECK(!request(command, response, sizeof response) && !strcmp(response, "ERR"),
+          "passive renewal refuses a listener opened by another actor");
+    CHECK(!strcmp(get("tcp"), outside_listener) && access(fixture_path("props.writes"), F_OK) != 0,
+          "passive renewal leaves the outside listener untouched");
+    snprintf(command, sizeof command, "RECOVER %s\n", other_nonce);
+    CHECK(!request(command, response, sizeof response) && !strcmp(response, "OK"),
+          "intentional recovery still opens ADB");
+    snprintf(command, sizeof command, "RENEW %s\n", fixture_nonce);
+    CHECK(!request(command, response, sizeof response) && !strcmp(response, "ERR") && network_is("running"),
+          "a superseded nonce cannot interfere with intentional recovery");
+    stop();
+}
 static void absent_data_test(void) {
     fixture_lease_ms = 60000;
     start(); arm();
@@ -789,7 +827,7 @@ static void malformed_request_tests(void) {
     char overlong[400];memset(overlong,'S',sizeof overlong-2);overlong[sizeof overlong-2]='\n';overlong[sizeof overlong-1]=0;
     send_framed(overlong,NULL,0,&bad_reply);
     /* Deterministic pseudo-random lines over the protocol's own alphabet. */
-    static const char alphabet[]="SHELLARMBEATRECOVERSTATUS 0123456789abcdef\t-+x";
+    static const char alphabet[]="SHELLARMBEATRECOVERSTATUSRENEW 0123456789abcdef\t-+x";
     unsigned seed=0x5eed1234u;
     for(int i=0;i<300;i++){
         char line[200];size_t length=(seed=seed*1103515245u+12345u)%170;
@@ -1062,7 +1100,8 @@ int main(int argc,char **argv) {
     }
     retry_refused_incumbent_test(); retry_same_build_owner_test(); retry_custody_lock_test();
     ipc_peer_test(); occupied_main_test(); main_worker_loss_test(); guardian_drain_exec_test(); successor_guardian_test();
-    custody_tests(); steady_beat_tests(); heartbeat_tests(); reopen_diagnostic_tests(); absent_data_test(); managed_absent_trigger_test();
+    custody_tests(); steady_beat_tests(); heartbeat_tests(); passive_renewal_tests();
+    reopen_diagnostic_tests(); absent_data_test(); managed_absent_trigger_test();
     start();unauthorized_test();combined_frame_test();shell_tests();malformed_request_tests();worker_death_test();stop();start();arm();
     int slow=connect_owner();write_all(slow,"S",1);
     long long slow_deadline = now_ms() + 1200;

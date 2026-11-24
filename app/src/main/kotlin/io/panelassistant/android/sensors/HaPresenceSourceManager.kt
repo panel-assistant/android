@@ -134,7 +134,7 @@ internal data class HaPresenceResolution(
     val missingEntityIds: Set<String> = emptySet(),
 )
 
-internal enum class HaPresenceSourceUpdate { UPDATED, STALE, COMMIT_FAILED, UNAVAILABLE }
+internal enum class HaPresenceSourceUpdate { UPDATED, STALE, COMMIT_FAILED, UNAVAILABLE, REFUSED }
 
 internal interface HaPresenceExclusions {
     val scope: String
@@ -351,6 +351,7 @@ internal class HaPresenceSourceManager(
         override fun setIncluded(expectedScope: String, areaId: String, entityId: String, included: Boolean) = false
     },
     private val chosenSources: HaPresenceChosenSources = HaPresenceChosenSources.NONE,
+    private val writeConfiguration: (() -> HaPresenceSourceUpdate) -> HaPresenceSourceUpdate = { write -> write() },
 ) : AutoCloseable {
     constructor(
         config: Config,
@@ -372,6 +373,7 @@ internal class HaPresenceSourceManager(
         onRequestChanged = onRequestChanged,
         exclusions = ConfigHaPresenceExclusions(config),
         chosenSources = ConfigHaPresenceChosenSources(config),
+        writeConfiguration = config::synchronizedTransaction,
     )
 
     private val generation = AtomicLong()
@@ -472,7 +474,9 @@ internal class HaPresenceSourceManager(
         )
     }
 
-    fun setSourceIncluded(areaKey: String, sourceKey: String, included: Boolean): HaPresenceSourceUpdate {
+    fun setSourceIncluded(
+        areaKey: String, sourceKey: String, included: Boolean, admit: () -> Boolean = { true },
+    ): HaPresenceSourceUpdate {
         val target = synchronized(lock) {
             if (closed || !request.enabled) return HaPresenceSourceUpdate.UNAVAILABLE
             val current = selection ?: return HaPresenceSourceUpdate.UNAVAILABLE
@@ -484,25 +488,36 @@ internal class HaPresenceSourceManager(
                 ?: return HaPresenceSourceUpdate.STALE
             Triple(current.scope, current.areaId, entityId)
         }
-        val committed = runCatching {
-            exclusions.setIncluded(target.first, target.second, target.third, included)
-        }.getOrElse { return HaPresenceSourceUpdate.COMMIT_FAILED }
-        when (committed) {
-            null -> return HaPresenceSourceUpdate.STALE
-            false -> return HaPresenceSourceUpdate.COMMIT_FAILED
-            true -> Unit
+        val result = writeConfiguration {
+            if (!admit()) return@writeConfiguration HaPresenceSourceUpdate.REFUSED
+            val committed = runCatching {
+                exclusions.setIncluded(target.first, target.second, target.third, included)
+            }.getOrElse { return@writeConfiguration HaPresenceSourceUpdate.COMMIT_FAILED }
+            when (committed) {
+                null -> HaPresenceSourceUpdate.STALE
+                false -> HaPresenceSourceUpdate.COMMIT_FAILED
+                true -> HaPresenceSourceUpdate.UPDATED
+            }
         }
-        runCatching(::refresh)
-        return HaPresenceSourceUpdate.UPDATED
+        if (result == HaPresenceSourceUpdate.UPDATED) runCatching(::refresh)
+        return result
     }
 
     /** Replaces the owner's chosen sources (empty restores the Area guess); Panel Assistant is told at once. */
-    fun setChosenSources(entityIds: List<String>): HaPresenceSourceUpdate {
-        val committed = runCatching { chosenSources.setChosen(entityIds) }.getOrDefault(false)
-        if (!committed) return HaPresenceSourceUpdate.COMMIT_FAILED
-        runCatching(::refresh)
-        runCatching(onRequestChanged)
-        return HaPresenceSourceUpdate.UPDATED
+    fun setChosenSources(entityIds: List<String>, admit: () -> Boolean = { true }): HaPresenceSourceUpdate {
+        val result = writeConfiguration {
+            if (!admit()) return@writeConfiguration HaPresenceSourceUpdate.REFUSED
+            if (runCatching { chosenSources.setChosen(entityIds) }.getOrDefault(false)) {
+                HaPresenceSourceUpdate.UPDATED
+            } else {
+                HaPresenceSourceUpdate.COMMIT_FAILED
+            }
+        }
+        if (result == HaPresenceSourceUpdate.UPDATED) {
+            runCatching(::refresh)
+            runCatching(onRequestChanged)
+        }
+        return result
     }
 
     /** Every presence-class binary_sensor Panel Assistant lists for the owner's picker, with the active choice. */

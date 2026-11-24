@@ -10,8 +10,11 @@ import io.panelassistant.android.control.FakeDreamAccessibility
 import io.panelassistant.android.control.FakeRootShell
 import io.panelassistant.android.control.FakeScreenPower
 import io.panelassistant.android.control.FakeSystemEnv
+import io.panelassistant.android.platform.AccessibilityActions
 import io.panelassistant.android.platform.ActivityRef
 import io.panelassistant.android.platform.SystemEnv
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -24,8 +27,12 @@ import io.ktor.http.Parameters
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.ktor.server.testing.testApplication
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readText
+import kotlinx.coroutines.withTimeout
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
 import org.junit.Test
 import kotlin.test.assertEquals
@@ -108,6 +115,124 @@ class RemoteControlFullMountTest {
             } finally {
                 owner.closeAndJoin(1_000)
                 broker.pending().filter { it.id !in before }.forEach { broker.deny(it.id) }
+            }
+        }
+    }
+
+    @Test fun `Visit controls waiting in the worker lose authority across REST off and back on`() {
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            activateManagedRestPolicy(config)
+            val restApi = requireNotNull(SettingsRegistry.spec("rest_api"))
+            assertTrue(config.commitRaw(restApi, "true"))
+            val workerStarted = CountDownLatch(1)
+            val releaseWorker = CountDownLatch(1)
+            val workerDrained = CountDownLatch(1)
+            val effects = mutableListOf<String>()
+            val accessibility = object : AccessibilityActions {
+                override fun back() = false
+                override fun recents() = false
+                override fun tap(x: Int, y: Int): Boolean {
+                    effects += "tap $x $y"
+                    return true
+                }
+            }
+            val owner = RemoteControlRoutes(
+                config, InteractiveController(canSu = false, accessibility = accessibility),
+                SystemController(FakeSystemEnv(), FakeRootShell(onRun = { effects += it }), FakeDaemon(),
+                    isDeviceSecure = { false }),
+                stepVolume = { up ->
+                    if (up) {
+                        workerStarted.countDown()
+                        check(releaseWorker.await(10, TimeUnit.SECONDS))
+                    } else {
+                        workerDrained.countDown()
+                    }
+                },
+                stopping = { false }, cacheScreenshot = { null },
+            )
+            field(fixture.server, "remoteControlRoutes", owner)
+            try {
+                testApplication {
+                    application { fixture.server.mount(this) { "192.0.2.10" } }
+                    createClient { install(WebSockets) }.webSocket("/ui", request = { header(HttpHeaders.Host, "localhost") }) {
+                        suspend fun accepted(id: String, op: String, args: JSONObject = JSONObject()) {
+                            send(Frame.Text(JSONObject().put("kind", "manage").put("command_id", id)
+                                .put("op", op).put("args", args).toString()))
+                            val reply = withTimeout(5_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
+                            assertEquals(id, reply.getString("command_id"))
+                            assertEquals("applied", reply.getString("outcome"), reply.toString())
+                        }
+                        accepted("hold", "action", JSONObject().put("a", "volup"))
+                        assertTrue(workerStarted.await(5, TimeUnit.SECONDS))
+                        accepted("old-tap", "input", JSONObject().put("x", 10).put("y", 20))
+                        accepted("old-dashboard", "action.dashboard")
+                        assertTrue(config.commitRaw(restApi, "false"))
+                        assertTrue(config.commitRaw(restApi, "true"))
+                        accepted("fresh", "action", JSONObject().put("a", "voldn"))
+                        releaseWorker.countDown()
+                        assertTrue(workerDrained.await(5, TimeUnit.SECONDS))
+                        assertEquals(emptyList(), effects)
+                    }
+                }
+            } finally {
+                releaseWorker.countDown()
+                owner.closeAndJoin(1_000)
+            }
+        }
+    }
+
+    @Test fun `Visit tap capture refuses the frame and skips capture when REST is revoked during the tap`() {
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            activateManagedRestPolicy(config)
+            val restApi = requireNotNull(SettingsRegistry.spec("rest_api"))
+            assertTrue(config.commitRaw(restApi, "true"))
+            val tapStarted = CountDownLatch(1)
+            val releaseTap = CountDownLatch(1)
+            val screenshotCount = AtomicInteger()
+            val cacheCount = AtomicInteger()
+            val accessibility = object : AccessibilityActions {
+                override fun back() = false
+                override fun recents() = false
+                override fun tap(x: Int, y: Int): Boolean {
+                    tapStarted.countDown()
+                    return releaseTap.await(10, TimeUnit.SECONDS)
+                }
+                override fun canScreenshot() = true
+                override fun screenshot(timeoutMs: Long): ByteArray {
+                    screenshotCount.incrementAndGet()
+                    return byteArrayOf(1, 2, 3)
+                }
+            }
+            val owner = RemoteControlRoutes(
+                config, InteractiveController(canSu = false, daemon = FakeDaemon(available = false), accessibility = accessibility),
+                SystemController(FakeSystemEnv(), isDeviceSecure = { false }),
+                stepVolume = {}, stopping = { false }, cacheScreenshot = { cacheCount.incrementAndGet(); null },
+            )
+            field(fixture.server, "remoteControlRoutes", owner)
+            try {
+                testApplication {
+                    application { fixture.server.mount(this) { "192.0.2.10" } }
+                    createClient { install(WebSockets) }.webSocket("/ui", request = { header(HttpHeaders.Host, "localhost") }) {
+                        send(Frame.Text(JSONObject().put("kind", "manage").put("command_id", "revoked-capture")
+                            .put("op", "input").put("args", JSONObject().put("x", 10).put("y", 20).put("capture", "1"))
+                            .toString()))
+                        assertTrue(tapStarted.await(5, TimeUnit.SECONDS))
+                        assertTrue(config.commitRaw(restApi, "false"))
+                        assertTrue(config.commitRaw(restApi, "true"))
+                        releaseTap.countDown()
+                        val reply = withTimeout(5_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
+                        assertEquals("revoked-capture", reply.getString("command_id"))
+                        assertEquals(0, screenshotCount.get())
+                        assertEquals(0, cacheCount.get())
+                        assertEquals(403, reply.optInt("status"), reply.toString())
+                        assertEquals("rest_api_off", reply.getJSONObject("result").getString("error"))
+                    }
+                }
+            } finally {
+                releaseTap.countDown()
+                owner.closeAndJoin(1_000)
             }
         }
     }

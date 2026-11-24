@@ -51,7 +51,7 @@ class VoiceRoutesTest {
     )
     private val control = object : VoiceDiagnosticsControl {
         override fun diagnostics() = snapshot
-        override fun diagnosticsAction(action: String, sessionId: String): String? {
+        override fun diagnosticsAction(action: String, sessionId: String, admit: () -> Boolean): String? {
             actions += "$action/$sessionId"
             return refusal
         }

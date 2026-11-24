@@ -101,3 +101,5 @@ COMMAND(BEAT, cmd_adb_recovery)
 COMMAND(RECOVER, cmd_adb_recovery)
 COMMAND(STATUS, cmd_adb_recovery)
 COMMAND(SHELL, cmd_adb_recovery)
+// An exact-build client can extend a lease without reasserting adbd settings.
+COMMAND(RENEW, cmd_adb_recovery)

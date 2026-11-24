@@ -403,7 +403,10 @@ class HaPresenceSourceManagerTest {
         assertEquals("Room", history.areaName)
         assertEquals(presenceOpaqueKey("ha-instance", "source", "room", SECOND), history.sourceKeys.getValue(SECOND))
 
-        assertEquals(HaPresenceSourceUpdate.UPDATED, manager.setSourceIncluded(history.areaKey, history.sourceKeys.getValue(SECOND), true))
+        val sourceKey = history.sourceKeys.getValue(SECOND)
+        assertEquals(HaPresenceSourceUpdate.REFUSED, manager.setSourceIncluded(history.areaKey, sourceKey, true) { false })
+        assertEquals(setOf(SECOND), exclusions.excluded("room"))
+        assertEquals(HaPresenceSourceUpdate.UPDATED, manager.setSourceIncluded(history.areaKey, sourceKey, true))
         runCurrent()
         assertEquals(setOf(ENTITY, SECOND), exact.subscriptions.last())
         assertTrue(exclusions.excluded("room").isEmpty())
@@ -508,6 +511,10 @@ class HaPresenceSourceManagerTest {
         assertEquals(1, restated)
         manager.configure(request())
         assertEquals("an unchanged request is not restated", 1, restated)
+
+        assertEquals(HaPresenceSourceUpdate.REFUSED, manager.setChosenSources(listOf(HELPER)) { false })
+        assertEquals(emptyList<String>(), chosen.ids)
+        assertEquals(1, restated)
 
         assertEquals(HaPresenceSourceUpdate.UPDATED, manager.setChosenSources(listOf(HELPER)))
         assertEquals(listOf(HELPER), chosen.ids)

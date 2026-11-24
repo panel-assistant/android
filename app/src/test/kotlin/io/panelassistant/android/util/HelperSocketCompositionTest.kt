@@ -56,12 +56,17 @@ class HelperSocketCompositionTest {
                 assertEquals(FIXTURE_BUILD_ID, assertNotNull(endpoint.state()).buildId)
                 assertTrue(endpoint.arm(nonce))
                 assertTrue(endpoint.beat(nonce))
+                assertFalse(endpoint.renew("b".repeat(64)) { it(); true })
+                assertTrue(endpoint.renew(nonce) { it(); true })
                 val program = "printf '\\000\\nX'".toByteArray()
                 val shell = assertNotNull(endpoint.shell(program, 1_000) { it(); true })
                 assertEquals("AApY", shell.getString("stdout_b64"))
                 assertEquals(0, shell.getInt("exit_code"))
                 assertEquals(true, endpoint.recover(nonce) { it(); true })
-                assertEquals(listOf("STATUS", "ARM $nonce", "BEAT $nonce", "SHELL 1000 ${program.size}", "RECOVER $nonce"), sessions.map { it.last() })
+                assertEquals(listOf(
+                    "STATUS", "ARM $nonce", "BEAT $nonce", "RENEW ${"b".repeat(64)}",
+                    "RENEW $nonce", "SHELL 1000 ${program.size}", "RECOVER $nonce",
+                ), sessions.map { it.last() })
                 sessions.forEach { assertEquals(listOf("VERSION", "BUILDID"), it.take(2)); assertEquals(3, it.size) }
                 for (stale in listOf("VERSION", "BUILDID")) {
                     val sessions = mutableListOf<MutableList<String>>()

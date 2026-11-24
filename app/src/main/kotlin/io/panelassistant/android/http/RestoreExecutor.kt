@@ -75,6 +75,7 @@ internal class RestoreExecutor(
         ownerChoices: OwnerChoicesPlan = OwnerChoicesPlan(emptyMap()),
         restorableIssues: List<io.panelassistant.android.persistence.DashboardIgnoredIssue> = emptyList(),
         stateSkipped: Int = 0,
+        beforeApply: () -> Boolean = { true },
     ) {
         val (before, initialRoute) = config.synchronizedTransaction {
             currentValues() to HaConnectionRoutes.current(config)
@@ -130,7 +131,8 @@ internal class RestoreExecutor(
         var companionResult: CompanionApplyResult? = null
         var profileResult: ProfileBackupRestoreResult? = null
         var appliedRevisionHash: String? = null
-        // Before the first durable write below: if the process ends part way, the next start reports it.
+        // Claim authority after preparation. The admitted restore owns its journal, writes, and rollback.
+        if (!beforeApply()) return
         val alreadyInterrupted = journal.begin()
         // Before the configuration, so a restored `voice_wake_words` selecting an imported id finds
         // its model when the listener rearms. Additive and never fatal: a model the engine refuses is

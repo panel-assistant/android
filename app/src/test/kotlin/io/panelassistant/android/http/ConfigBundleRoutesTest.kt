@@ -1,5 +1,7 @@
 package io.panelassistant.android.http
 
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -14,6 +16,9 @@ import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readText
+import io.ktor.websocket.send
 import io.panelassistant.android.HaAuthSnapshot
 import io.panelassistant.android.HaCredentialManager
 import io.panelassistant.android.LoopbackHa
@@ -53,6 +58,79 @@ import java.security.KeyPairGenerator
 import java.security.spec.ECGenParameterSpec
 
 class ConfigBundleRoutesTest {
+    @Test fun `restoring REST cannot revive a Visit import waiting for the configuration lane`() {
+        withFullReadServer { config, fixture ->
+            activateManagedRestPolicy(config)
+            val restApi = requireNotNull(SettingsRegistry.spec("rest_api"))
+            assertTrue(config.commitRaw(restApi, "true"))
+            val before = config.friendlyName
+            val renderer = PaneldServer::class.java.getDeclaredField("rendererPreparation").apply {
+                isAccessible = true
+            }.get(fixture.server) as RendererPreparationCoordinator
+            val observations = PaneldServer::class.java.getDeclaredField("managementObservations").apply {
+                isAccessible = true
+            }.get(fixture.server) as ManagementObservations
+            val observedHardware = requireNotNull(observations.snapCache.peek())
+            val locked = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val holder = CompletableFuture.runAsync {
+                renderer.transaction {
+                    locked.countDown()
+                    check(release.await(20, TimeUnit.SECONDS))
+                }
+            }
+            var peer = "192.168.50.20"
+            try {
+                assertTrue(locked.await(10, TimeUnit.SECONDS))
+                testApplication {
+                    application { fixture.server.mount(this) { peer } }
+                    val browser = createClient { install(WebSockets) }
+                    fun importCommand(id: String, name: String): Frame.Text {
+                        val body = ConfigBundle.fromValues(mapOf("friendly_name" to name)).serialize()
+                        return Frame.Text(JSONObject().put("kind", "manage").put("op", "config.import")
+                            .put("command_id", id).put("args", JSONObject().put("body", body)).toString())
+                    }
+                    browser.webSocket("/ui", request = { header(HttpHeaders.Host, "localhost") }) {
+                        send(importCommand("revoked", "Revoked Visit import"))
+                        try {
+                            // The named route has reserved its mutation ticket and is waiting for the held renderer lock.
+                            withTimeout(10_000) {
+                                while (InstallProgress.whileIdle { true } != null) delay(5)
+                            }
+                            assertTrue(config.commitRaw(restApi, "false"))
+                            assertTrue(config.commitRaw(restApi, "true"))
+                        } finally {
+                            release.countDown()
+                        }
+                        val refused = withTimeout(5_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
+                        assertEquals("revoked", refused.getString("command_id"))
+                        assertEquals(refused.toString(), 403, refused.optInt("status"))
+                        assertEquals("rest_api_off", refused.getJSONObject("result").getString("error"))
+                        assertEquals(before, config.friendlyName)
+
+                        send(importCommand("fresh", "Fresh opted-in import"))
+                        val applied = withTimeout(5_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
+                        assertEquals(applied.toString(), "applied", applied.getString("outcome"))
+                        assertEquals("Fresh opted-in import", config.friendlyName)
+                    }
+                    assertTrue(config.commitRaw(restApi, "false"))
+                    // The successful import invalidated this fixture's snapshot. There is no panel to probe.
+                    observations.snapCache.set(observedHardware)
+                    peer = "127.0.0.1"
+                    browser.webSocket("/ui", request = { header(HttpHeaders.Host, "localhost") }) {
+                        send(importCommand("local", "Local import with REST off"))
+                        val applied = withTimeout(5_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
+                        assertEquals(applied.toString(), "applied", applied.getString("outcome"))
+                        assertEquals("Local import with REST off", config.friendlyName)
+                    }
+                }
+            } finally {
+                release.countDown()
+                holder.get(20, TimeUnit.SECONDS)
+            }
+        }
+    }
+
     @Test fun `managed config import requires owner authority for connection changes`() {
         PaneldServerHttpFixture().use { fixture ->
             val config = fixture.config

@@ -10,6 +10,7 @@ fun interface VoiceTestTrigger {
     sealed interface Result {
         /** The test run was started. */
         data object Accepted : Result
+        data object Revoked : Result
 
         /** Refused for a reason specific to this request (e.g. a run is already in progress). */
         data class Refused(val reason: String) : Result
@@ -18,5 +19,5 @@ fun interface VoiceTestTrigger {
         data class Unavailable(val reason: String) : Result
     }
 
-    fun trigger(): Result
+    fun trigger(admit: () -> Boolean): Result
 }

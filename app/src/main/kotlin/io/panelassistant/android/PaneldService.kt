@@ -882,11 +882,14 @@ class PaneldService internal constructor(
                 }
             },
             pressNetworkAdbOn = { origin -> pressNetworkAdbOn(runtime.current().commands, origin) },
-            onProximityCalibration = { action, id -> proximityWizard?.remote(action, id) == true },
+            onProximityCalibration = { action, id, admit ->
+                val wizard = proximityWizard
+                if (wizard == null) false else wizard.remote(action, id, admit)
+            },
             pendingLiveSettings = liveSettingAuthority::pendingSnapshot,
             stalledLiveSettings = liveSettingAuthority::pendingStalledSnapshot,
             assistPipelines = io.panelassistant.android.assist.HaAssistPipelineDirectory(config),
-            voiceTest = io.panelassistant.android.assist.VoiceTestTrigger { voiceAudio.voice.trigger() },
+            voiceTest = io.panelassistant.android.assist.VoiceTestTrigger { admit -> voiceAudio.voice.trigger(admit) },
             voiceDiagnostics = io.panelassistant.android.assist.VoiceDiagnosticsControl.following { voiceAudio.voice },
             voiceMicrophone = { voiceAudio.voice.microphoneStatus().copy(route = voiceAudio.captureRoute()) },
             wakeWords = voiceAudio.wakeWordCatalog,

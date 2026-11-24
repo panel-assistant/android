@@ -186,9 +186,11 @@ internal class ConfigBundleRoutes(
             call.respondHaBindingOwnerRequired()
             return
         }
+        var executionRefused = false
         val applyResult = try {
             transaction.applyAccepted(
                 accepted, expectedConfig.ifEmpty { null }, haBindingOwnerAuthorized = haBindingOwnerAuthorized,
+                admit = { call.origin.admitsExecution().also { executionRefused = !it } },
             )
         } catch (refused: ConfigLiveApplyRefused) {
             // External effects do not share the preference transaction. Report the durable ordinary
@@ -201,6 +203,10 @@ internal class ConfigBundleRoutes(
                 ContentType.Application.Json,
                 if (refused.appliedKeys.isEmpty() && refused.pendingKeys.isEmpty()) HttpStatusCode.InternalServerError else HttpStatusCode.OK,
             )
+            return
+        }
+        if (executionRefused) {
+            call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
             return
         }
         when (applyResult) {

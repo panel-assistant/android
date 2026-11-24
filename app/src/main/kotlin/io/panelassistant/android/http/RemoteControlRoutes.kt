@@ -2,6 +2,7 @@ package io.panelassistant.android.http
 
 import android.os.SystemClock
 import android.util.Log
+import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
 import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.control.InteractiveController
@@ -14,14 +15,11 @@ import io.panelassistant.android.util.Json
 import io.panelassistant.android.util.LatestDispatcher
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.application.ApplicationCall
-import io.ktor.server.application.call
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.post
 import io.ktor.server.routing.Route
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicLong
@@ -48,28 +46,42 @@ internal class RemoteControlRoutes(
         ) : RemoteControl("tap")
         class Action(val name: String) : RemoteControl(name)
     }
+    private data class PendingControl(val origin: CommandOrigin, val command: RemoteControl)
+
     private val remoteInputSequence = AtomicLong()
-    private val remoteControls: LatestDispatcher<String, RemoteControl> = LatestDispatcher(
+    private val remoteControls = LatestDispatcher<String, PendingControl>(
         threadName = "ha-paneld-remote-control",
         maxPendingKeys = 8,
-        consume = { _, command -> executeRemoteControl(command) },
-        onDiscard = { _, command ->
-            (command as? RemoteControl.Tap)?.completion?.complete(TapCaptureResult.NotExecuted)
+        consume = { _, pending -> executeRemoteControl(pending) },
+        onDiscard = { _, pending ->
+            (pending.command as? RemoteControl.Tap)?.completion?.complete(TapCaptureResult.NotExecuted)
         },
     )
 
-    private fun executeRemoteControl(command: RemoteControl) {
+    private fun executeRemoteControl(pending: PendingControl) {
+        val (origin, command) = pending
         FeatureCosts.registry.setBacklog(FeatureCostOperation.REMOTE_INPUT, remoteControls.pendingCount())
         val cost = FeatureCosts.registry.span(FeatureCostOperation.REMOTE_INPUT).work(units = 1)
+        if (!origin.admitsExecution()) {
+            (command as? RemoteControl.Tap)?.completion?.complete(TapCaptureResult.NotExecuted)
+            cost.outcome(FeatureCostOutcome.CANCELLED).close()
+            return
+        }
         val startedAt = SystemClock.elapsedRealtime()
         val ok = try {
             when (command) {
-                is RemoteControl.Tap -> executeRemoteTap(command)
+                is RemoteControl.Tap -> executeRemoteTap(command, origin)
                 is RemoteControl.Action -> if (executeRemoteDashboardAction(
                         command.name,
                         config.dashboardPackage,
-                        launch = { system.endDream(); system.launchHome(it) },
-                        reload = { system.endDream(); system.reloadDashboard(it) },
+                        launch = {
+                            system.endDream()
+                            if (origin.admitsExecution()) system.launchHome(it)
+                        },
+                        reload = {
+                            system.endDream()
+                            if (origin.admitsExecution()) system.reloadDashboard(it)
+                        },
                     )
                 ) true else when (command.name) {
                     "back" -> interactive.back()
@@ -96,7 +108,7 @@ internal class RemoteControlRoutes(
         }
     }
 
-    private fun executeRemoteTap(command: RemoteControl.Tap): Boolean {
+    private fun executeRemoteTap(command: RemoteControl.Tap, origin: CommandOrigin): Boolean {
         if (!command.capture) {
             return interactive.tapWithRoute(command.x, command.y) != null
         }
@@ -126,7 +138,7 @@ internal class RemoteControlRoutes(
                     false
                 }
             },
-            screenshot = interactive::screenshotOnceWithRoute,
+            screenshot = { waitMs -> interactive.screenshotOnceWithRoute(waitMs, origin.admitsExecution) },
         )
         command.completion?.complete(result)
         if (result is TapCaptureResult.Success) {
@@ -152,7 +164,13 @@ internal class RemoteControlRoutes(
                 completion = requestId?.let { CompletableDeferred() },
             )
         } else command
-        val admission = remoteControls.submit(admittedCommand.key, admittedCommand)
+        val admission = call.origin.runIfAdmitted {
+            remoteControls.submit(admittedCommand.key, PendingControl(call.origin, admittedCommand))
+        }
+        if (admission == null) {
+            call.refuseRestOptOut()
+            return
+        }
         when (admission) {
             LatestDispatcher.Admission.ACCEPTED -> Unit
             LatestDispatcher.Admission.COALESCED ->
@@ -194,6 +212,7 @@ internal class RemoteControlRoutes(
         requestId: Long,
         result: TapCaptureResult,
     ) {
+        if (!call.origin.admitsExecution()) return call.refuseRestOptOut()
         val outcome = when (result) {
             is TapCaptureResult.Success -> "success"
             is TapCaptureResult.TapFailed -> "tap-failed"
@@ -204,7 +223,9 @@ internal class RemoteControlRoutes(
         }
         Log.i(TAG, "remote input id=$requestId response=$outcome")
         respondTapCaptureResult(call, requestId, result, stopping()) { png ->
-            withContext(Dispatchers.IO) { cacheScreenshot(png) }
+            withContext(Dispatchers.IO) {
+                if (call.origin.admitsExecution()) cacheScreenshot(png) else null
+            }
         }
     }
 

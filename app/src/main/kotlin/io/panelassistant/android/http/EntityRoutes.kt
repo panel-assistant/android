@@ -78,23 +78,25 @@ internal class EntityRoutes(
                         "fingerprint and ignored are required\n", status = HttpStatusCode.BadRequest,
                     )
                 }
-                val response = runCatching {
-                    entityLearning.setIssueIgnored(obj.optString("fingerprint"), obj.optBoolean("ignored"))
-                }.getOrElse {
+                val response = call.entityMutation { checkAdmission ->
+                    entityLearning.setIssueIgnored(obj.optString("fingerprint"), obj.optBoolean("ignored"), checkAdmission)
+                }?.getOrElse {
                     return@localPost call.respondText("invalid issue override: ${it.message}\n", status = HttpStatusCode.BadRequest)
-                }
+                } ?: return@localPost
                 call.respondText(response, ContentType.Application.Json)
             }
             localPost("/dashboard/entities/sync", name = "dashboard.entities.sync.set") {
-                if (entityLearning.syncNow("manual")) {
+                val started = call.entityMutation { entityLearning.syncNow("manual", it) }?.getOrThrow()
+                    ?: return@localPost
+                if (started) {
                     call.respondText(entityLearning.statusJson(), ContentType.Application.Json, HttpStatusCode.Accepted)
                 } else call.respondText("synchronization already running\n", status = HttpStatusCode.Conflict)
             }
             localPost("/dashboard/entities/activate") {
                 val obj = receiveEntityAdminJson(call, allowBlank = true) ?: return@localPost
-                val response = runCatching { entityLearning.activate(obj.optBoolean("confirm", false)) }.getOrElse {
+                val response = call.entityMutation { entityLearning.activate(obj.optBoolean("confirm", false), it) }?.getOrElse {
                     return@localPost call.respondText("activation failed: ${it.message}\n", status = HttpStatusCode.BadRequest)
-                }
+                } ?: return@localPost
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
             }
@@ -103,22 +105,23 @@ internal class EntityRoutes(
                 if (!obj.has("auto_static") || !obj.has("auto_runtime")) {
                     return@localPost call.respondText("auto_static and auto_runtime are required\n", status = HttpStatusCode.BadRequest)
                 }
-                val response = runCatching {
-                    entityLearning.setPromotionPolicy(obj.optBoolean("auto_static"), obj.optBoolean("auto_runtime"))
-                }.getOrElse {
+                val response = call.entityMutation { checkAdmission ->
+                    entityLearning.setPromotionPolicy(obj.optBoolean("auto_static"), obj.optBoolean("auto_runtime"), checkAdmission)
+                }?.getOrElse {
                     return@localPost call.respondText("invalid policy: ${it.message}\n", status = HttpStatusCode.BadRequest)
-                }
+                } ?: return@localPost
                 call.respondText(response, ContentType.Application.Json)
             }
             localPost("/dashboard/entities/override") {
                 val obj = receiveEntityAdminJson(call) ?: return@localPost
-                val response = runCatching {
+                val response = call.entityMutation { checkAdmission ->
                     entityLearning.setOverride(
                         obj.optString("entity_id"), obj.optString("override"), obj.optBoolean("force", false),
+                        checkAdmission,
                     )
-                }.getOrElse {
+                }?.getOrElse {
                     return@localPost call.respondText("invalid override: ${it.message}\n", status = HttpStatusCode.BadRequest)
-                }
+                } ?: return@localPost
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
             }
@@ -127,26 +130,28 @@ internal class EntityRoutes(
                 val ids = obj.optJSONArray("entity_ids")?.let { array ->
                     (0 until array.length()).map { array.optString(it) }
                 }.orEmpty()
-                val response = runCatching {
+                val response = call.entityMutation { checkAdmission ->
                     entityLearning.setOverrides(
                         ids, obj.optBoolean("all_candidates", false), obj.optString("override"), obj.optBoolean("force", false),
+                        checkAdmission,
                     )
-                }.getOrElse {
+                }?.getOrElse {
                     return@localPost call.respondText("invalid bulk override: ${it.message}\n", status = HttpStatusCode.BadRequest)
-                }
+                } ?: return@localPost
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
             }
             localPost("/dashboard/entities/reset") {
                 val obj = receiveEntityAdminJson(call, allowBlank = true) ?: return@localPost
-                val response = runCatching {
+                val response = call.entityMutation { checkAdmission ->
                     entityLearning.resetEvidence(
                         confirm = obj.optBoolean("confirm", false),
                         clearFilter = obj.optBoolean("clear_filter", false),
+                        checkAdmission = checkAdmission,
                     )
-                }.getOrElse {
+                }?.getOrElse {
                     return@localPost call.respondText("reset failed: ${it.message}\n", status = HttpStatusCode.Conflict)
-                }
+                } ?: return@localPost
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
             }
@@ -193,7 +198,9 @@ internal class EntityRoutes(
             }
         if (update.mode == "automatic") {
             val requested = update.enabled ?: true
-            if (!entityLearning.setEnabled(requested)) {
+            val committed = entityLearning.setEnabled(requested, call.origin.admitsExecution)
+                ?: return call.refuseRestOptOut()
+            if (!committed) {
                 call.respondText("configuration commit failed\n", status = HttpStatusCode.InternalServerError)
                 return
             }
@@ -211,12 +218,15 @@ internal class EntityRoutes(
             return
         }
         val committed = withContext(Dispatchers.IO) {
-            if (update.mode == "manual" || update.entityIds != null) {
-                config.commitDashboardManualEntityFilter(enabled, ids)
-            } else {
-                config.setDashboardEntityFilter(enabled, ids)
+            config.synchronizedTransaction {
+                if (!call.origin.admitsExecution()) return@synchronizedTransaction null
+                if (update.mode == "manual" || update.entityIds != null) {
+                    config.commitDashboardManualEntityFilter(enabled, ids)
+                } else {
+                    config.setDashboardEntityFilter(enabled, ids)
+                }
             }
-        }
+        } ?: return call.refuseRestOptOut()
         if (!committed) {
             call.respondText("configuration commit failed\n", status = HttpStatusCode.InternalServerError)
             return
@@ -224,4 +234,17 @@ internal class EntityRoutes(
         call.respondText(entityFilterStatusJson(), ContentType.Application.Json)
         onFilterChanged()
     }
+}
+
+private class EntityRestAuthorityRevoked : RuntimeException()
+
+private suspend fun <T> OpCall.entityMutation(mutate: (() -> Unit) -> T): Result<T>? {
+    val result = runCatching {
+        mutate { if (!origin.admitsExecution()) throw EntityRestAuthorityRevoked() }
+    }
+    if (result.exceptionOrNull() is EntityRestAuthorityRevoked) {
+        refuseRestOptOut()
+        return null
+    }
+    return result
 }

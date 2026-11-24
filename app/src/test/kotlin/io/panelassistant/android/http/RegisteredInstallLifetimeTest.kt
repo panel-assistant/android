@@ -14,6 +14,7 @@ import io.ktor.server.testing.testApplication
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import io.ktor.websocket.send
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -45,6 +46,117 @@ class RegisteredInstallLifetimeTest {
 
     @Test fun aDirectVisitLeavesTheApkPendingIfRestIsTurnedOffBeforeClaim() =
         probeRestRevocationBeforeApkAdmission(commit = true)
+
+    @Test fun aDisconnectedDirectVisitCannotPublishAnApkAfterRestIsTurnedOffAndBackOn() =
+        probeDirectFetchAfterDisconnect(revokeRest = true)
+
+    @Test fun anAuthorizedDirectApkFetchIsStagedAndReplayedAfterDisconnect() =
+        probeDirectFetchAfterDisconnect(revokeRest = false)
+
+    private fun probeDirectFetchAfterDisconnect(revokeRest: Boolean) = testApplication {
+        val table = ManageTable()
+        val operations = ManageOperations(table)
+        val inspectionStarted = CompletableDeferred<Unit>()
+        val releaseInspection = CompletableDeferred<Unit>()
+        val socketClosed = CompletableDeferred<Unit>()
+        val firstReply = CompletableDeferred<Unit>()
+        val fetches = AtomicInteger()
+        val restOff = AtomicBoolean(false)
+        val restChanged = AtomicReference<() -> Unit>()
+        val stage = temporary.newFile("download.apk")
+        val pending = PendingUploadStore(monotonicMs = { 0 }, newToken = { "staged" }).apply { open() }
+        val routes = ControlPlaneRouteDependencies(
+            playAudio = { true }, installComponent = { _, _, _ -> false },
+            installedComponentVersion = { null }, buildBackup = { _, _ -> error("unused") },
+            backupFileStem = { "unused" },
+            apkUpload = ApkUploadRouteDependencies(
+                enabled = { true }, rootAvailable = { true }, ownPackage = "example.panel", pending = pending,
+                createStagingFile = { stage },
+                inspect = {
+                    inspectionStarted.complete(Unit)
+                    releaseInspection.await()
+                    UploadedApkIdentity("example.panel", "1.2.3", null)
+                },
+                startInstall = { _, _ -> error("no install requested") },
+                fetch = { _, target, _, _ ->
+                    fetches.incrementAndGet()
+                    target.writeText("downloaded APK bytes")
+                    AppInstaller.DownloadResult.Succeeded
+                },
+            ),
+        )
+        val dispatcher = operations.managementDoor()
+        val door = object : ManageDoor by dispatcher {
+            override fun manage(
+                commandId: String, op: String, args: JSONObject, origin: CommandOrigin,
+                blobs: ManageBlobs?, done: (ManageReply) -> Unit,
+            ) = dispatcher.manage(commandId, op, args, origin, blobs) { reply ->
+                done(reply)
+                firstReply.complete(Unit)
+            }
+
+            override fun closeOrigin(origin: CommandOrigin) {
+                dispatcher.closeOrigin(origin)
+                socketClosed.complete(Unit)
+            }
+        }
+        application {
+            routing {
+                serveOperations(table)
+                controlPlaneRoutes(routes)
+                stubRoutes(
+                    door = { door }, blobs = StubBlobs(), health = { "ok" }, diag = { "" },
+                    restApiOff = restOff::get, directPeer = { "192.168.50.20" },
+                    observeRestApi = { changed ->
+                        restChanged.set(changed)
+                        AutoCloseable { restChanged.set(null) }
+                    },
+                )
+            }
+        }
+        val browser = createClient { install(WebSockets) }
+        val args = JSONObject().put("url", "https://example.invalid/panel.apk").put("request", "receipt")
+        val request = JSONObject().put("kind", "manage").put("command_id", "apk")
+            .put("op", "install.apk.from_url").put("args", args).toString()
+        try {
+            browser.webSocket("/ui", request = { header(HttpHeaders.Host, "localhost") }) {
+                send(Frame.Text(request))
+                withTimeout(5_000) { inspectionStarted.await() }
+                assertNotNull("the route observed REST changes while the socket was open", restChanged.get())
+            }
+            withTimeout(5_000) { socketClosed.await() }
+            if (revokeRest) {
+                restOff.set(true)
+                restChanged.get()?.invoke()
+                restOff.set(false)
+                restChanged.get()?.invoke()
+            }
+            releaseInspection.complete(Unit)
+            withTimeout(5_000) { firstReply.await() }
+
+            browser.webSocket("/ui", request = { header(HttpHeaders.Host, "localhost") }) {
+                send(Frame.Text(request))
+                val replay = withTimeout(5_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
+                assertEquals("apk", replay.getString("command_id"))
+                val result = replay.getJSONObject("result")
+                assertEquals(1, fetches.get())
+                if (revokeRest) {
+                    assertNull("the revoked fetch leaves no pending APK", pending.pendingSummary())
+                    assertFalse("the revoked fetch removes its stage", stage.exists())
+                    assertFalse("a new socket cannot replay an APK token", result.has("token"))
+                    assertEquals(403, replay.getInt("status"))
+                    assertEquals("rest_api_off", result.getString("error"))
+                } else {
+                    assertEquals("staged", result.getString("token"))
+                    assertEquals("downloaded APK bytes", pending.peek("staged")?.file?.readText())
+                }
+            }
+        } finally {
+            releaseInspection.complete(Unit)
+            operations.stop()
+            pending.close()
+        }
+    }
 
     private fun probeRestRevocationBeforeApkAdmission(commit: Boolean) = testApplication {
         val table = ManageTable()

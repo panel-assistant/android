@@ -1,6 +1,12 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.ManageTable
+import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.control.CompanionDb
+import io.panelassistant.android.control.FakeSystemEnv
+import io.panelassistant.android.control.SystemController
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.statement.bodyAsText
@@ -8,7 +14,17 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.plugins.mutableOriginConnectionPoint
+import io.ktor.server.routing.route
+import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readText
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -54,6 +70,69 @@ class RendererMaintenanceRoutesTest {
                 assertEquals("""{"status":"busy"}""", busy.bodyAsText())
                 assertEquals(2, repairs)
                 assertTrue(fixture.companionCache.ageMs() < Long.MAX_VALUE)
+            }
+        }
+    }
+
+    @Test fun `Visit storage clear queued on the main thread loses authority after REST opt-out`() {
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            activateManagedRestPolicy(config)
+            val restApi = requireNotNull(SettingsRegistry.spec("rest_api"))
+            assertTrue(config.commitRaw(restApi, "true"))
+            val posted = java.util.concurrent.LinkedBlockingQueue<Runnable>()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            var storageClears = 0
+            try {
+                testApplication {
+                    application {
+                        routing {
+                            val table = ManageTable()
+                            serveOperations(table)
+                            route("/api/v1") {
+                                rendererMaintenanceRoutes(
+                                    fixture.context, config, SystemController(FakeSystemEnv(), isDeviceSecure = { false }),
+                                    scope, fixture.clearStorageGate, isStopping = { false },
+                                    onRepairCompanionUrl = { error("Unexpected Companion repair") },
+                                    invalidateCompanionObservation = {},
+                                    postStorageClear = posted::offer,
+                                    clearStorage = { storageClears++ },
+                                )
+                            }
+                            val door = tableDoor(table)
+                            stubRoutes(
+                                { door }, StubBlobs(), health = { "health" }, diag = { "diag" },
+                                restApiOff = { config.restApiAuthorization().off },
+                                directPeer = { "192.0.2.10" },
+                                observeRestApi = { changed ->
+                                    val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> changed() }
+                                    config.registerChangeListener(listener)
+                                    AutoCloseable { config.unregisterChangeListener(listener) }
+                                },
+                            )
+                        }
+                    }
+                    createClient { install(WebSockets) }.webSocket("/ui", request = { header(HttpHeaders.Host, "localhost") }) {
+                        suspend fun scheduleClear(id: String) {
+                            send(Frame.Text(JSONObject().put("kind", "manage").put("command_id", id)
+                                .put("op", "dashboard.clear_storage").toString()))
+                            val reply = withTimeout(5_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
+                            assertEquals(id, reply.getString("command_id"))
+                            assertEquals(reply.toString(), "applied", reply.getString("outcome"))
+                        }
+                        scheduleClear("old-clear")
+                        assertTrue(config.commitRaw(restApi, "false"))
+                        assertTrue(config.commitRaw(restApi, "true"))
+                        posted.remove().run()
+                        assertEquals(0, storageClears)
+
+                        scheduleClear("fresh-clear")
+                        posted.remove().run()
+                        assertEquals(1, storageClears)
+                    }
+                }
+            } finally {
+                scope.cancel()
             }
         }
     }

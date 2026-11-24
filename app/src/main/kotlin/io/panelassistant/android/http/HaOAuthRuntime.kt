@@ -38,14 +38,9 @@ internal class HaOAuthRuntime(
     fun routes(): HaOAuthRouteDependencies =
         HaOAuthRouteDependencies(
             panelPort = config.httpPort,
-            start = { haUrl, panelOrigin, ownerAuthorized ->
-                startHaOAuth(haUrl, panelOrigin, haBindingOwnerAuthorized = ownerAuthorized)
-            },
+            start = ::startHaOAuth,
             relayedPanelOrigin = {
                 LocalAdminEndpoint.externalUrl(localIpv4(), localIpv6(), config.httpPort)?.removeSuffix("/")
-            },
-            startWithContext = { haUrl, panelOrigin, context, ownerAuthorized ->
-                startHaOAuth(haUrl, panelOrigin, context, ownerAuthorized)
             },
             startContext = { selection ->
                 val strings = catalogueLoader().strings(selection.locale)
@@ -75,14 +70,26 @@ internal class HaOAuthRuntime(
     private fun startHaOAuth(
         haUrl: String,
         panelOrigin: String,
-        context: HaOAuthStartContext = HaOAuthStartContext.ENGLISH_CONFIGURE,
+        context: HaOAuthStartContext?,
         haBindingOwnerAuthorized: Boolean,
-    ): HaOAuthStart? = synchronized(haOAuthStartLock) {
+        admitsExecution: () -> Boolean,
+    ): HaOAuthStartResult = synchronized(haOAuthStartLock) {
+        var refused = false
         val authority = config.synchronizedTransaction {
-            if (haBindingOwnerAuthorized || !config.restApiAuthorization().off) config.beginHaOAuthAttempt()
-            else null
-        } ?: return@synchronized null
-        haOAuthFlow.start(haUrl, panelOrigin, authority, context, haBindingOwnerAuthorized)
+            refused = !admitsExecution()
+            if (refused) return@synchronizedTransaction null
+            if (!haBindingOwnerAuthorized && config.restApiAuthorization().off) {
+                return@synchronizedTransaction null
+            }
+            config.beginHaOAuthAttempt()
+        }
+        when {
+            refused -> HaOAuthStartResult.RestRefused
+            authority == null -> HaOAuthStartResult.OwnerRequired
+            else -> HaOAuthStartResult.Started(haOAuthFlow.start(
+                haUrl, panelOrigin, authority, context ?: HaOAuthStartContext.ENGLISH_CONFIGURE, haBindingOwnerAuthorized,
+            ))
+        }
     }
 
     private fun haOAuthCallbackCopy(strings: AppStrings): HaOAuthCallbackCopy = HaOAuthCallbackCopy(

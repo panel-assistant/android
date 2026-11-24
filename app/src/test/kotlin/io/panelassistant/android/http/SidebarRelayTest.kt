@@ -488,6 +488,7 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
 
     @Test fun aRelayedConfigImportOverTheFrameLimitReadsItsOneUseBlobOnce() {
         withFullReadServer { config, fixture ->
+            activateManagedRestPolicy(config)
             testApplication {
                 application { fixture.mount(this) }
                 startApplication()

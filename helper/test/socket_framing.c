@@ -128,6 +128,8 @@ int main(void) {
          "CAPTURE 9 10\nARM nonce");
     CASE("heartbeat terminal", "BEAT nonce\nPING\n", 0,
          "CAPTURE 10 10\nBEAT nonce");
+    CASE("passive renewal terminal", "RENEW nonce\nPING\n", 0,
+         "CAPTURE 11 10\nRENEW nonce");
     CASE("recovery terminal", "RECOVER nonce\nPING\n", 0,
          "CAPTURE 13 10\nRECOVER nonce");
     char request[1024], expected[1024];

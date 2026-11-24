@@ -108,7 +108,7 @@ class PaneldServer internal constructor(
     // so the service cannot lose it; only a test fixture that builds the server without its constructor has none,
     // and its ON is then the generic live-setting request.
     private val pressNetworkAdbOn: ((io.panelassistant.android.CommandOrigin) -> LiveSettingRequestOutcome)?,
-    private val onProximityCalibration: (String, String) -> Boolean = { _, _ -> false },
+    private val onProximityCalibration: (String, String, () -> Boolean) -> Boolean? = { _, _, _ -> false },
     private val pendingLiveSettings: () -> Map<String, String> = { emptyMap() },
     // The subset of the above whose apply path independent boots have found absent. Still durable, still
     // replayed; reported separately only so the Configure page can stop promising it is about to apply.
@@ -149,7 +149,7 @@ class PaneldServer internal constructor(
     // passive rendering derives capability from the bounded management snapshot instead.
     private val freshPowerSafetyRepairCapability: () -> PowerRepairCapability = { PowerRepairCapability.DEGRADED },
     // Explicit repair only. Per-step readback decides whether the result is complete.
-    private val onRepairPowerSafety: () -> PowerSafetyRepairResult,
+    private val onRepairPowerSafety: (() -> Boolean) -> PowerSafetyRepairResult?,
     // Bounded EFR32 health snapshot, or null when this panel has no radio gateway.
     private val radioStatus: () -> ZigbeeHealthSnapshot? = { null },
     // Reassert Repeater mode through the service-owned serialized Zigbee actuator. Admitted only when
@@ -434,11 +434,8 @@ class PaneldServer internal constructor(
                         (op == "subscribe" || op == "unsubscribe" || manageTable[op]?.kind == io.panelassistant.android.ManageKind.READ) &&
                             admitsLanVisitRead(op, args)
                     },
-                    observeRestApi = { changed ->
-                        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> changed() }
-                        config.registerChangeListener(listener)
-                        AutoCloseable { config.unregisterChangeListener(listener) }
-                    },
+                    observeRestApi = config::observeRestApiOptOut,
+                    serializeAdmission = config::synchronizedTransaction,
                 )
                 handBackHomeRoutes(handBackHomeDependencies(
                     config = config,
@@ -595,7 +592,9 @@ class PaneldServer internal constructor(
                     )
                     rendererMaintenanceRoutes(
                         appContext, config, system, scope, clearStorageGate, { stopping },
-                        { onRepairCompanionUrl { companionBackupOperations().repairInternalUrls() } },
+                        { origin ->
+                            onRepairCompanionUrl { companionBackupOperations().repairInternalUrls(origin.admitsExecution) }
+                        },
                         invalidateCompanionObservation = { managementObservations.companionServerCache.invalidate() },
                     )
                     remoteControlRoutes { remoteControlRoutes }

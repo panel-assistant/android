@@ -22,7 +22,7 @@ internal fun Route.powerSafetyRoutes(
     config: Config,
     powerSafety: () -> PowerSafetyAssessment,
     powerSafetyAdvisory: () -> PowerSafetyAdvisory,
-    onRepairPowerSafety: () -> PowerSafetyRepairResult,
+    onRepairPowerSafety: (() -> Boolean) -> PowerSafetyRepairResult?,
     freshPowerSafetyRepairCapability: () -> PowerRepairCapability,
     snapInvalidate: () -> Unit,
 ) {
@@ -35,7 +35,9 @@ internal fun Route.powerSafetyRoutes(
         )
     }
     post("/power-safety/repair") {
-        val result = withContext(Dispatchers.IO) { onRepairPowerSafety() }
+        val result = withContext(Dispatchers.IO) {
+            onRepairPowerSafety(call.origin.admitsExecution)
+        } ?: return@post call.refuseRestOptOut()
         snapInvalidate()
         val repairCapability = PowerRepairCapability.values()
             .firstOrNull { it.wireValue == result.privilegedPowerControl }
@@ -107,7 +109,10 @@ internal fun Route.powerSafetyRoutes(
             )
             PowerSafetyAcknowledgementDecision.ACCEPT -> {
                 val fingerprint = requireNotNull(current.acknowledgementFingerprint)
-                if (config.commitPowerSafetyAcknowledgement(fingerprint)) {
+                val committed = config.synchronizedTransaction {
+                    if (call.origin.admitsExecution()) config.commitPowerSafetyAcknowledgement(fingerprint) else null
+                } ?: return@post call.refuseRestOptOut()
+                if (committed) {
                     Triple(HttpStatusCode.OK, "", "This unchanged caution is hidden on panel web pages. Diagnostics and installer checks remain unchanged.")
                 } else {
                     Triple(HttpStatusCode.ServiceUnavailable, "persistence-failed", "The caution was not hidden because the acknowledgement could not be saved.")

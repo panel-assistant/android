@@ -59,6 +59,7 @@ internal fun Route.displayRoutes(
         val action = p["action"]                          // "reset" | "rec" (buttons)
         val d = p["density"]?.trim()?.toIntOrNull()       // custom density (Apply)
         val f = p["font"]?.trim()?.toFloatOrNull()        // custom font scale (Apply)
+        if (!call.origin.admitsExecution()) return@post call.refuseRestOptOut()
         val ok = when (action) {
             "reset" -> DensityController.allApplied(density.reset(), density.resetFontScale())
             "rec" -> DensityController.allApplied(

@@ -41,7 +41,8 @@ internal class ProximityWizardCoordinator(
 
     /** Called by the same-origin UI route on an IO dispatcher. */
     @Synchronized
-    fun remote(action: String, sessionId: String): Boolean {
+    fun remote(action: String, sessionId: String, admit: () -> Boolean): Boolean? {
+        if (!admit()) return null
         if (stopped.get()) return false
         return when (action) {
             "start" -> {

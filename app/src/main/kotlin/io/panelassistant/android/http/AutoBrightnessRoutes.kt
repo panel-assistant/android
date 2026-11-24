@@ -74,7 +74,9 @@ internal fun Route.autoBrightnessRoutes(
                 "entity_id must be a string or null\n", status = HttpStatusCode.BadRequest,
             )
         }
-        respondAutoBrightnessAction(call, api.selectHaSource(selected))
+        val action = api.selectHaSource(selected, call.origin.admitsExecution)
+            ?: return@post call.refuseRestOptOut()
+        respondAutoBrightnessAction(call, action)
     }
     post("/auto-brightness/reset") { respondAutoBrightnessAction(call, api.resetHistory()) }
     post("/auto-brightness/resume") { respondAutoBrightnessAction(call, api.resumeFullAuto()) }
@@ -88,7 +90,8 @@ internal interface AutoBrightnessHttpApi {
     fun historyJson(hours: Int = 168, sensitivity: Int? = null, minimumPercent: Int? = null, maximumPercent: Int? = null): String
     suspend fun haSourcesJson(query: String, limit: Int): String
     suspend fun validateHaSource(entityId: String): AutoBrightnessHttpValidation
-    suspend fun selectHaSource(entityId: String?): AutoBrightnessHttpAction
+    /** A null result means the request's execution authority was withdrawn before the write. */
+    suspend fun selectHaSource(entityId: String?, admit: () -> Boolean): AutoBrightnessHttpAction?
     fun resetHistory(): AutoBrightnessHttpAction
     fun resumeFullAuto(): AutoBrightnessHttpAction
 
@@ -109,7 +112,7 @@ internal interface AutoBrightnessHttpApi {
             override suspend fun validateHaSource(entityId: String): AutoBrightnessHttpValidation =
                 AutoBrightnessHttpValidation(AutoBrightnessHttpAction.unavailable())
 
-            override suspend fun selectHaSource(entityId: String?): AutoBrightnessHttpAction =
+            override suspend fun selectHaSource(entityId: String?, admit: () -> Boolean): AutoBrightnessHttpAction =
                 AutoBrightnessHttpAction.unavailable()
 
             override fun resetHistory(): AutoBrightnessHttpAction = AutoBrightnessHttpAction.unavailable()

@@ -80,9 +80,15 @@ internal fun Route.voiceRoutes(
                 ContentType.Application.Json, HttpStatusCode.BadRequest)
             return@post
         }
+        var admitted = true
         val refusal = voiceTestRefusal(hasMicrophone = hasMicrophone(), voiceEnabled = voiceEnabled())
             ?.takeIf { action != io.panelassistant.android.assist.VoiceDiagnosticsControl.ACTION_STOP }
-            ?: withContext(Dispatchers.IO) { voiceDiagnostics.diagnosticsAction(action, sessionId) }
+            ?: withContext(Dispatchers.IO) {
+                voiceDiagnostics.diagnosticsAction(action, sessionId) {
+                    call.origin.admitsExecution().also { admitted = it }
+                }
+            }
+        if (!admitted) return@post call.refuseRestOptOut()
         call.response.headers.append("Cache-Control", "no-store")
         if (refusal != null) {
             call.respondText("{\"error\":${Json.str(refusal)}}", ContentType.Application.Json, HttpStatusCode.Conflict)
@@ -107,7 +113,8 @@ internal fun Route.voiceRoutes(
             )
             return@post
         }
-        val (status, body) = voiceTestTriggerResponse(voiceTest.trigger())
+        if (!call.origin.admitsExecution()) return@post call.refuseRestOptOut()
+        val (status, body) = voiceTestTriggerResponse(voiceTest.trigger(call.origin.admitsExecution))
         call.respondText(body, ContentType.Application.Json, status)
     }
     // The wake words this panel can listen for, and the import of one a user trained: a
@@ -142,7 +149,7 @@ internal fun Route.voiceRoutes(
             return@post
         }
         val result = withContext(Dispatchers.IO) {
-            wakeWordImportResponse(catalog, received.toByteArray(), onWakeWordsChanged)
+            wakeWordImportResponse(catalog, received.toByteArray(), onWakeWordsChanged, call.origin.admitsExecution)
         }
         call.respondText(result.second, ContentType.Application.Json, result.first)
     }

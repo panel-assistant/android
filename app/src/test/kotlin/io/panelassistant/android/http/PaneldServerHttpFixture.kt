@@ -211,7 +211,7 @@ internal class PaneldServerHttpFixture(
             { error("Unexpected setup evaluation") },
         ))
         field("sensors", allocate(SensorReporter::class.java))
-        field("onProximityCalibration", { _: String, _: String -> false })
+        field("onProximityCalibration", { _: String, _: String, _: () -> Boolean -> false })
         field("autoBrightnessHttpApi", AutoBrightnessHttpApi.UNAVAILABLE)
         field("autoSleepHttpApi", AutoSleepHttpApi.UNAVAILABLE)
         field("radioStatus", { null })
@@ -221,7 +221,10 @@ internal class PaneldServerHttpFixture(
         if (logSystem != null) field("logSystem", logSystem)
         if (logWebView != null) field("logWebView", logWebView)
         field("powerSafety", powerSafety)
-        field("onRepairPowerSafety", repairPowerSafety)
+        val admittedRepair: (() -> Boolean) -> io.panelassistant.android.control.PowerSafetyRepairResult? = { admits ->
+            if (admits()) repairPowerSafety() else null
+        }
+        field("onRepairPowerSafety", admittedRepair)
         field("freshPowerSafetyRepairCapability", { io.panelassistant.android.control.PowerRepairCapability.APP_ONLY })
         val privilege = io.panelassistant.android.control.PrivilegedRouteObservation(
             directSuReady = true,

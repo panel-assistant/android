@@ -33,7 +33,10 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
@@ -71,12 +74,13 @@ class ControlPlaneDoorTest {
     private val installed = LinkedBlockingQueue<ByteArray>()
     private val inspections = AtomicInteger()
 
-    private fun upload(maxBytes: Long) = ApkUploadRouteDependencies(
+    private fun upload(maxBytes: Long, beforeInspection: suspend () -> Unit) = ApkUploadRouteDependencies(
         enabled = { true },
         rootAvailable = { true },
         pending = pending,
         createStagingFile = { File.createTempFile("upload-", ".apk", temporary.root) },
         inspect = {
+            beforeInspection()
             inspections.incrementAndGet()
             UploadedApkIdentity("com.example.panel", "2.4.1", "abcdef0123456789")
         },
@@ -87,7 +91,13 @@ class ControlPlaneDoorTest {
         maxBytes = maxBytes,
     )
 
-    private fun ApplicationTestBuilder.mount(peer: String? = null, maxBytes: Long = 1024) {
+    private fun ApplicationTestBuilder.mount(
+        peer: String? = null,
+        maxBytes: Long = 1024,
+        beforeInspection: suspend () -> Unit = {},
+        restOff: () -> Boolean = { false },
+        observeRest: ((() -> Unit) -> AutoCloseable)? = null,
+    ) {
         val routes = ControlPlaneRouteDependencies(
             playAudio = { true },
             installComponent = { _, _, _ -> true },
@@ -98,7 +108,7 @@ class ControlPlaneDoorTest {
                 })
             },
             backupFileStem = { "test-panel" },
-            apkUpload = upload(maxBytes),
+            apkUpload = upload(maxBytes, beforeInspection),
         )
         application {
             if (peer != null) intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
@@ -106,7 +116,12 @@ class ControlPlaneDoorTest {
             }
             paneldRoot({ emptySet() }, { false }, { "/setup" }) {
                 serveOperations(table)
-                stubRoutes({ door }, StubBlobs(), health = { "health\n" }, diag = { "diag\n" })
+                stubRoutes(
+                    { door }, StubBlobs(), health = { "health\n" }, diag = { "diag\n" },
+                    restApiOff = restOff,
+                    directPeer = { peer ?: "127.0.0.1" },
+                    observeRestApi = observeRest ?: { AutoCloseable {} },
+                )
                 controlPlaneRoutes(routes)
             }
         }
@@ -140,6 +155,48 @@ class ControlPlaneDoorTest {
         assertEquals(0, inspections.get())
         assertNull(pending.pendingSummary())
         assertFalse(InstallProgress.running)
+    }
+
+    @Test fun revokedVisitDoesNotPublishAnApkAfterInspection() = testApplication {
+        val inspecting = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val restOff = AtomicBoolean(false)
+        val changed = AtomicReference<() -> Unit>()
+        mount(
+            peer = "192.168.50.20",
+            beforeInspection = {
+                inspecting.complete(Unit)
+                resume.await()
+            },
+            restOff = restOff::get,
+            observeRest = { callback ->
+                changed.set(callback)
+                AutoCloseable { changed.set(null) }
+            },
+        )
+
+        val answer = socket {
+            val args = JSONObject().put("blob", upload(client, "the uploaded apk".toByteArray()))
+            send(Frame.Text(JSONObject().put("kind", "manage").put("command_id", "upload")
+                .put("op", "install.apk").put("args", args).toString()))
+            try {
+                withTimeout(5_000) { inspecting.await() }
+                restOff.set(true)
+                requireNotNull(changed.get()).invoke()
+                restOff.set(false)
+                requireNotNull(changed.get()).invoke()
+            } finally {
+                resume.complete(Unit)
+            }
+            withTimeout(5_000) {
+                JSONObject((incoming.receive() as Frame.Text).readText())
+            }
+        }
+        assertEquals("upload", answer.optString("command_id"))
+        assertEquals(403, answer.optInt("status"))
+        assertEquals("rest_api_off", resultOf(answer).optString("error"))
+        assertNull(pending.pendingSummary())
+        assertTrue("revoked staging is cleaned up", temporary.root.listFiles()?.isEmpty() == true)
     }
 
     @Test fun aCommitOverTheManagedDoorFromALanPeerInstallsTheStagedBytes() = testApplication {

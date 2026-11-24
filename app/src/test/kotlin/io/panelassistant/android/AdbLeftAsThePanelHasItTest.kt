@@ -138,6 +138,8 @@ internal class AdbLeftAsThePanelHasItTest : PanelRuntimeRig() {
             private set
         var recovers = 0
             private set
+        var renewals = 0
+            private set
         var refuseRecovery = false
         /** Runs after the reopen was submitted and before its reply returns. */
         var afterRecoverSubmit: () -> Unit = {}
@@ -173,6 +175,8 @@ internal class AdbLeftAsThePanelHasItTest : PanelRuntimeRig() {
             listening = false
             return true
         }
+        override fun renew(nonce: String, submit: (() -> Unit) -> Boolean): Boolean =
+            request("renew", submit, { renewals++ }) { managed && !hold && !listening && nonce == this.nonce }
         override fun recover(nonce: String, submit: (() -> Unit) -> Boolean): Boolean? {
             var answer = false
             if (!submit {

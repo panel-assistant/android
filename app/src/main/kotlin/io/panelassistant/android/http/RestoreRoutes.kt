@@ -23,6 +23,7 @@ import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.Json
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -58,6 +59,7 @@ internal class RestoreRoutes(
     /** Restore endpoint: decrypt + validate; ?dry_run=1 reports contents without writing. A real restore is
      *  DESTRUCTIVE (config rewrite + Companion force-stop/rewrite), run off-thread with InstallProgress. */
     suspend fun handle(call: OpCall, fetched: FetchedRestoreBody? = null) {
+        val origin = call.origin
         // Over HTTP the passphrase rides a header so it never lands in a query log; a managed request carries
         // it as `args.passphrase` and the archive as its `args.blob` (protocol section 20.5).
         val pw = call.args?.optString("passphrase")?.takeIf(String::isNotEmpty)
@@ -516,6 +518,7 @@ internal class RestoreRoutes(
                     configPlan.withAvailableLiveSettings(capabilities(), config.adbKeepOff)
                         .admitManagedSignIn(config)
                 }
+                if (!origin.admitsExecution()) return call.refuseRestOptOut()
                 requestAccepted = true
                 return call.respondText(
                     """{"ok":true,"dry_run":true,"panel_id":${Json.str(obj.optString("panel_id"))},""" +
@@ -523,25 +526,42 @@ internal class RestoreRoutes(
                     ContentType.Application.Json,
                 )
             }
-            if (!call.origin.canChangeHaBinding) {
+            if (!origin.canChangeHaBinding) {
                 val requiresOwner = config.synchronizedTransaction {
                     val restored = configPlan.admitSignIn(config, System.currentTimeMillis() / 1000).values
                     config.importRequiresHaBindingOwner(restored)
                 }
                 if (requiresOwner) return call.respondHaBindingOwnerRequired()
             }
-            if (companionPlan != null && !withContext(Dispatchers.IO) { ensureCompanionHelper() }) {
-                return call.respondText(
-                    withInstallPresentation(
-                        """{"ok":false,"error":"Companion restore needs the current Panel Assistant helper"}""",
-                        InstallPresentation("restore-companion-helper-required"),
-                    ),
-                    ContentType.Application.Json,
-                    HttpStatusCode.ServiceUnavailable,
-                )
+            if (companionPlan != null) {
+                val helperPrepared = withContext(Dispatchers.IO) {
+                    // Preparing the helper can provision it. Admit that work where it starts.
+                    if (origin.runIfAdmitted { true } == true) ensureCompanionHelper() else null
+                }
+                if (helperPrepared == null || !origin.admitsExecution()) return call.refuseRestOptOut()
+                if (!helperPrepared) {
+                    return call.respondText(
+                        withInstallPresentation(
+                            """{"ok":false,"error":"Companion restore needs the current Panel Assistant helper"}""",
+                            InstallPresentation("restore-companion-helper-required"),
+                        ),
+                        ContentType.Application.Json,
+                        HttpStatusCode.ServiceUnavailable,
+                    )
+                }
             }
             val applyTicket = requireNotNull(progress)
+            val admitted = CompletableDeferred<Boolean>()
+            fun resolveAdmission(authorized: Boolean): Boolean {
+                if (!authorized) finishRequest(applyTicket, accepted = false)
+                admitted.complete(authorized)
+                return authorized
+            }
             val job = scope.launch {
+                if (!origin.admitsExecution()) {
+                    resolveAdmission(false)
+                    return@launch
+                }
                 executor.execute(
                     configPlan, entityState, profilePayload, profilePlan, companionPlan,
                     restorableState, stateUnavailable,
@@ -551,36 +571,44 @@ internal class RestoreRoutes(
                     ownerChoices = ownerChoices,
                     restorableIssues = restorableIssues,
                     stateSkipped = stateSkipped,
+                    beforeApply = { resolveAdmission(origin.runIfAdmitted { true } == true) },
                 )
             }
-            job.invokeOnCompletion {
-                retainedCompanionPlan?.close()
-                restoreFiles.forEach(File::delete)
-            }
             transferredToJob = true
-            requestAccepted = true
             InstallProgress.finishOnFailure(applyTicket, job)
+            job.invokeOnCompletion { cause ->
+                try {
+                    retainedCompanionPlan?.close()
+                    restoreFiles.forEach(File::delete)
+                } finally {
+                    if (!admitted.isCompleted) {
+                        admitted.completeExceptionally(cause ?: IllegalStateException("Restore ended before admission"))
+                    }
+                }
+            }
+            if (!admitted.await()) {
+                job.join()
+                return call.refuseRestOptOut()
+            }
             call.respondText("""{"status":"started"}""", ContentType.Application.Json)
         } finally {
             if (!transferredToJob) {
                 // Rejected before any restore ran, for example due to an invalid bundle or missing helper.
                 retainedCompanionPlan?.close()
                 restoreFiles.forEach(File::delete)
-                val result = if (requestAccepted) {
-                    InstallProgress.OperationResult(InstallProgress.Outcome.SUCCEEDED)
-                } else {
-                    InstallProgress.OperationResult(InstallProgress.Outcome.FAILED)
-                }
-                if (progress != null) InstallProgress.finish(
-                    progress,
-                    if (requestAccepted) "Restore preview complete" else "Restore request rejected",
-                    result,
-                    InstallPresentation(
-                        if (requestAccepted) "restore-preview-complete" else "restore-request-rejected",
-                    ),
-                )
+                if (progress != null) finishRequest(progress, requestAccepted)
             }
         }
+    }
+
+    private fun finishRequest(ticket: InstallProgress.Ticket, accepted: Boolean) {
+        val outcome = if (accepted) InstallProgress.Outcome.SUCCEEDED else InstallProgress.Outcome.FAILED
+        InstallProgress.finish(
+            ticket,
+            if (accepted) "Restore preview complete" else "Restore request rejected",
+            InstallProgress.OperationResult(outcome),
+            InstallPresentation(if (accepted) "restore-preview-complete" else "restore-request-rejected"),
+        )
     }
 
     private fun profileIssueText(issue: io.panelassistant.android.device.profile.ProfileIssue): String =

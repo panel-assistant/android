@@ -23,6 +23,9 @@ internal data class CommandOrigin private constructor(
     val admitsManagedProfile: () -> Boolean = { true },
     /** Rechecked when a direct Visit request reaches the operation owner. */
     val admitsExecution: () -> Boolean = { true },
+    /** Already-owned transfers survive deliberate disconnect, but still require the original REST grant. */
+    val admitsRestExecution: () -> Boolean = admitsExecution,
+    private val serializeAdmission: (() -> Unit) -> Unit = { it() },
     /** Local approval acquired by a socket frame is usable only by the replay of that frame. */
     val approvalScope: String? = null,
 ) {
@@ -46,8 +49,26 @@ internal data class CommandOrigin private constructor(
 
     fun withManagedProfileAdmission(admit: () -> Boolean) = copy(admitsManagedProfile = admit)
 
-    fun withExecutionAdmission(admit: () -> Boolean, approvalScope: String? = null) =
-        copy(admitsExecution = admit, approvalScope = approvalScope)
+    fun withExecutionAdmission(
+        admit: () -> Boolean,
+        approvalScope: String? = null,
+        admitRest: () -> Boolean = admit,
+        serialize: (() -> Unit) -> Unit = { it() },
+    ) = copy(
+        admitsExecution = admit,
+        admitsRestExecution = admitRest,
+        approvalScope = approvalScope,
+        serializeAdmission = serialize,
+    )
+
+    /** Serialize a short, nonblocking effect with the owner's REST preference change. */
+    fun <T : Any> runIfAdmitted(effect: () -> T): T? {
+        var result: T? = null
+        serializeAdmission {
+            if (admitsExecution()) result = effect()
+        }
+        return result
+    }
 
     fun withRequestId(requestId: String?): CommandOrigin = copy(requestId = requestId)
 

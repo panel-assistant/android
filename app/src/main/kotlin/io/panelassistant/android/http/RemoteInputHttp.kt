@@ -49,15 +49,15 @@ internal suspend fun respondTapCaptureResult(
     }
     when (result) {
         is TapCaptureResult.Success -> {
+            val screenshotId = cacheScreenshot(result.png)
+            if (!call.origin.admitsExecution()) return call.refuseRestOptOut()
             inputRoute(result.inputRoute)
             call.response.headers.append(
                 "X-ha-paneld-Screenshot-Route",
                 result.screenshotRoute.name.lowercase(),
             )
             call.response.headers.append("Cache-Control", "no-store")
-            cacheScreenshot(result.png)?.let { id ->
-                call.response.headers.append("X-ha-paneld-Screenshot-Id", id)
-            }
+            screenshotId?.let { call.response.headers.append("X-ha-paneld-Screenshot-Id", it) }
             call.respondBytes(result.png, ContentType.Image.PNG, HttpStatusCode.OK)
         }
         is TapCaptureResult.TapFailed ->

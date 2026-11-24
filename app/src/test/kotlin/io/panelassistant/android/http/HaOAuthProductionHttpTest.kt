@@ -3,6 +3,7 @@ package io.panelassistant.android.http
 import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
 import io.panelassistant.android.ManageRequest
+import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.haRefreshToken
 import io.panelassistant.android.haToken
 import io.panelassistant.android.haUrl
@@ -10,6 +11,8 @@ import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.util.HaLink
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -19,9 +22,17 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.Parameters
 import io.ktor.http.Url
 import io.ktor.server.testing.testApplication
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readText
+import io.ktor.websocket.send
 import java.io.File
 import java.security.KeyPairGenerator
 import java.security.spec.ECGenParameterSpec
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,6 +40,54 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HaOAuthProductionHttpTest {
+    @Test fun `restoring REST cannot let a waiting Visit replace a sidebar sign-in`() {
+        val selectingCopy = CountDownLatch(1)
+        val releaseCopy = CountDownLatch(1)
+        withOAuth(beforeCatalogue = {
+            selectingCopy.countDown()
+            check(releaseCopy.await(15, TimeUnit.SECONDS))
+        }) { fixture, exchanges ->
+            assertTrue(fixture.config.setHaConnection("http://ha.example:8123", "original"))
+            activateRestOff(fixture.config)
+            val rest = requireNotNull(SettingsRegistry.spec("rest_api"))
+            assertTrue(fixture.config.commitRaw(rest, "true"))
+            testApplication {
+                application { fixture.server.mount(this) { "192.0.2.5" } }
+                startApplication()
+                val sidebar = startManagedSignIn(fixture, CommandOrigin.user("fixture-user"))
+                assertEquals(200, sidebar.status)
+                val state = Url((sidebar.result as JSONObject).getString("authorization_url")).parameters["state"]
+                val browser = createClient { install(WebSockets) }
+                browser.webSocket("/ui", request = { header(HttpHeaders.Host, "localhost:8888") }) {
+                    fun command(id: String) = JSONObject().put("kind", "manage").put("op", "ha.oauth.start")
+                        .put("command_id", id).put("args", JSONObject().put("ha_url", "http://ha.example:8123")
+                            .put("ui_locale", "en").put("return_surface", "configure"))
+                    try {
+                        send(command("revoked").toString())
+                        assertTrue(withContext(Dispatchers.IO) { selectingCopy.await(10, TimeUnit.SECONDS) })
+                        assertTrue(fixture.config.commitRaw(rest, "false"))
+                        assertTrue(fixture.config.commitRaw(rest, "true"))
+                    } finally {
+                        releaseCopy.countDown()
+                    }
+                    val refused = withTimeout(5_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
+                    assertEquals("revoked", refused.getString("command_id"))
+                    assertEquals(refused.toString(), 403, refused.optInt("status"))
+                    assertEquals("rest_api_off", refused.getJSONObject("result").getString("error"))
+
+                    client.get("/api/v1/ha/oauth/callback?state=$state&code=fixture-code") {
+                        header(HttpHeaders.Host, "127.0.0.1:8888")
+                    }
+                    assertEquals(listOf("http://ha.example:8123|fixture-code|http://127.0.0.1:8888/"), exchanges)
+                    send(command("fresh").toString())
+                    val started = withTimeout(5_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
+                    assertEquals(started.toString(), "applied", started.getString("outcome"))
+                    assertEquals("ha.example", Url(started.getJSONObject("result").getString("authorization_url")).host)
+                }
+            }
+        }
+    }
+
     @Test fun `native sign-in trusts local socket addresses for the chosen panel address`() {
         val panel = "192.0.2.4"
         assertTrue(ownsHaOAuthSocket("127.0.0.1", "127.0.0.1", null))
@@ -170,6 +229,7 @@ class HaOAuthProductionHttpTest {
     private fun withOAuth(
         exchangeResult: HaLink.AuthorizationCodeExchange = HaLink.AuthorizationCodeExchange.Rejected,
         apply: (Boolean) -> ApplyAcceptedResult = { error("Rejected exchange must not commit") },
+        beforeCatalogue: () -> Unit = {},
         block: (PaneldServerHttpFixture, MutableList<String>) -> Unit,
     ) {
         PaneldServerHttpFixture().use { fixture ->
@@ -185,7 +245,7 @@ class HaOAuthProductionHttpTest {
             // Source-text reason: exercise the production callback copy from the packaged catalogue.
             field("haOAuth", HaOAuthRuntime(
                 fixture.config,
-                { CatalogueLoader { File("src/main/assets", it).readText() } },
+                { beforeCatalogue(); CatalogueLoader { File("src/main/assets", it).readText() } },
                 exchange,
                 AutoBrightnessHttpApi.UNAVAILABLE,
                 { _, _, _, ownerAuthorized -> apply(ownerAuthorized) },

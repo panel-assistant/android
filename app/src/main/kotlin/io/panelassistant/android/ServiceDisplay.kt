@@ -408,11 +408,12 @@ internal class ServiceDisplay(
         override fun statusJson(): String = autoSleep.statusJson()
         override suspend fun historyJson(hours: Int): String = autoSleep.historyJson(hours)
         override suspend fun prerequisite() = autoSleep.prerequisite()
-        override fun setSourceIncluded(areaKey: String, sourceKey: String, included: Boolean) =
-            autoSleep.setSourceIncluded(areaKey, sourceKey, included)
+        override fun setSourceIncluded(
+            areaKey: String, sourceKey: String, included: Boolean, admit: () -> Boolean,
+        ) = autoSleep.setSourceIncluded(areaKey, sourceKey, included, admit)
         override suspend fun presenceSources() = presenceSourceManager?.sourceCatalog()
-        override fun setPresenceSources(entityIds: List<String>) =
-            presenceSourceManager?.setChosenSources(entityIds)
+        override fun setPresenceSources(entityIds: List<String>, admit: () -> Boolean) =
+            presenceSourceManager?.setChosenSources(entityIds, admit)
                 ?: io.panelassistant.android.sensors.HaPresenceSourceUpdate.UNAVAILABLE
         override fun noteAreaChanged() {
             refreshAutoSleepPresence()
@@ -552,7 +553,7 @@ internal class ServiceDisplay(
 
     /** Explicit power-safety repair. This is referenced by the HTTP server during startup but can execute
      * only after admission on an IO dispatcher, behind the service replacement fence. */
-    fun repairPowerSafety() = powerSafety.repair(
+    fun repairPowerSafety(admit: () -> Boolean = { true }) = powerSafety.repair(
         readKeepAwakeConfigured = { config().keepAwake },
         readPreventIdleDimConfigured = { config().preventIdleDim },
         persistKeepAwake = {
@@ -563,7 +564,8 @@ internal class ServiceDisplay(
             config().setPreventIdleDim(true)
             config().preventIdleDim && brightness.applyPreventIdleDim(true, config()).effective
         },
-    ).also {
+        admit = admit,
+    )?.also {
         // The repair may turn prevent_idle_dim on outside the dispatcher; report it now, not at the next audit.
         runCatching { core.reconcile("prevent_idle_dim") }
         runCatching { core.reconcile("screen_off_timeout") }

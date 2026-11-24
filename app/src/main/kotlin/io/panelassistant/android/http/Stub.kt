@@ -6,6 +6,7 @@ import io.ktor.http.decodeURLPart
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.ApplicationStopped
 import io.ktor.server.application.install
 import io.ktor.server.application.pluginOrNull
 import io.ktor.server.plugins.origin
@@ -33,6 +34,8 @@ import io.panelassistant.android.util.isLoopbackPeer
 import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ClosedSendChannelException
@@ -248,7 +251,12 @@ internal class StubBlobs(
      * when there is no such open upload. Throws [ByteLimitExceeded] past the limit, leaving nothing behind, and
      * [Busy] when as many uploads are already arriving as there are slots.
      */
-    fun fill(token: String, limit: Long, body: java.io.InputStream): JSONObject? {
+    fun fill(
+        token: String,
+        limit: Long,
+        body: java.io.InputStream,
+        publish: ((() -> Unit) -> Unit) = { it() },
+    ): JSONObject? {
         purge()
         val slot = slots[token]?.takeIf { it.upload && it.file == null && it.expiresAt > nowMs() } ?: return null
         if (filling.incrementAndGet() > MAX_SLOTS) {
@@ -256,13 +264,19 @@ internal class StubBlobs(
             throw Busy()
         }
         try {
-            return fillSlot(token, slot, limit, body)
+            return fillSlot(token, slot, limit, body, publish)
         } finally {
             filling.decrementAndGet()
         }
     }
 
-    private fun fillSlot(token: String, slot: Slot, limit: Long, body: java.io.InputStream): JSONObject? {
+    private fun fillSlot(
+        token: String,
+        slot: Slot,
+        limit: Long,
+        body: java.io.InputStream,
+        publish: (() -> Unit) -> Unit,
+    ): JSONObject? {
         dir?.mkdirs()
         val file = java.io.File.createTempFile("blob", ".part", dir)
         val digest = java.security.MessageDigest.getInstance("SHA-256")
@@ -273,20 +287,27 @@ internal class StubBlobs(
             throw error
         }
         val sha = digest.digest().joinToString("") { "%02x".format(it) }
-        synchronized(slot) {
-            if (slot.file != null || slots[token] !== slot) {
-                file.delete()
-                return null
+        var published = false
+        try {
+            publish {
+                synchronized(slot) {
+                    if (slot.file == null && slots[token] === slot) {
+                        slot.size = size
+                        slot.sha256 = sha
+                        slot.file = file
+                        published = true
+                    }
+                }
             }
-            slot.size = size
-            slot.sha256 = sha
-            slot.file = file
+        } finally {
+            if (!published) file.delete()
         }
-        return reference(token, size, sha, "application/octet-stream")
+        return if (published) reference(token, size, sha, "application/octet-stream") else null
     }
 
     /** As many uploads are arriving as there are slots; another is refused until one ends. */
     class Busy : IllegalStateException("too many uploads in progress")
+    class Revoked : IllegalStateException()
 
     companion object {
         /** The largest body an HTTP route accepts (an APK); each route still bounds its own body when it reads it. */
@@ -312,23 +333,39 @@ internal fun Route.stubRoutes(
     directPeer: (ApplicationCall) -> String = { it.request.local.remoteAddress },
     lanRead: (String, JSONObject) -> Boolean = { _, _ -> false },
     observeRestApi: (() -> Unit) -> AutoCloseable = { AutoCloseable {} },
+    serializeAdmission: (() -> Unit) -> Unit = { it() },
 ) {
+    // A transfer may outlive its socket. Keep the revocation epoch for this application, not the connection.
+    val restEpoch = AtomicLong()
+    val socketRechecks = CopyOnWriteArrayList<() -> Unit>()
+    val restObserver = observeRestApi {
+        restEpoch.incrementAndGet()
+        socketRechecks.forEach { it() }
+    }
+    application.monitor.subscribe(ApplicationStopped) { restObserver.close() }
+
     StubEndpoints.PAGES.forEach { (path, name) -> get(path) { call.answerPage(door, "page.$name") } }
     StubEndpoints.HEALTH.forEach { path -> get(path) { call.respondText(health(call)) } }
     StubEndpoints.DIAG.forEach { path -> get(path) { call.respondText(diag(), ContentType.Text.Plain) } }
     route(StubEndpoints.BLOB) {
         get {
-            if (restApiOff() && !isLoopbackPeer(directPeer(call))) {
-                return@get call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
+            val loopback = isLoopbackPeer(directPeer(call))
+            var found: Pair<ByteArray, String>? = null
+            var authorized = false
+            serializeAdmission {
+                authorized = loopback || !restApiOff()
+                if (authorized) found = blobs.download(call.parameters["token"].orEmpty())
             }
-            val found = blobs.download(call.parameters["token"].orEmpty())
+            if (!authorized) return@get call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
+            val (bytes, type) = found
                 ?: return@get call.respondText("no such blob\n", status = HttpStatusCode.NotFound)
-            call.respondBytes(found.first, ContentType.parse(found.second))
+            call.respondBytes(bytes, ContentType.parse(type))
         }
         put {
-            if (restApiOff() && !isLoopbackPeer(directPeer(call))) {
-                return@put call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
-            }
+            val loopback = isLoopbackPeer(directPeer(call))
+            val epoch = restEpoch.get()
+            fun authorized() = loopback || (!restApiOff() && restEpoch.get() == epoch)
+            if (!authorized()) return@put call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
             val token = call.parameters["token"].orEmpty()
             // The token first, then the declared length, so nothing is read for a request that cannot be accepted.
             val limit = blobs.uploadLimit(token)
@@ -336,7 +373,16 @@ internal fun Route.stubRoutes(
             val declared = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
             if (declared != null && declared > limit) return@put call.respondText("too large\n", status = HttpStatusCode.PayloadTooLarge)
             val reference = try {
-                call.receiveChannel().toInputStream().use { blobs.fill(token, limit, it) }
+                call.receiveChannel().toInputStream().use { body ->
+                    blobs.fill(token, limit, body) { publish ->
+                        serializeAdmission {
+                            if (!authorized()) throw StubBlobs.Revoked()
+                            publish()
+                        }
+                    }
+                }
+            } catch (_: StubBlobs.Revoked) {
+                return@put call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
             } catch (_: ByteLimitExceeded) {
                 return@put call.respondText("too large\n", status = HttpStatusCode.PayloadTooLarge)
             } catch (_: StubBlobs.Busy) {
@@ -347,7 +393,7 @@ internal fun Route.stubRoutes(
         }
     }
     route(StubEndpoints.UI, HttpMethod.Get) {
-        uiSocket(door, blobs, restApiOff, directPeer, lanRead, observeRestApi)
+        uiSocket(door, blobs, restApiOff, directPeer, lanRead, restEpoch::get, socketRechecks, serializeAdmission)
     }
 }
 
@@ -394,7 +440,9 @@ private fun Route.uiSocket(
     restApiOff: () -> Boolean,
     directPeer: (ApplicationCall) -> String,
     lanRead: (String, JSONObject) -> Boolean,
-    observeRestApi: (() -> Unit) -> AutoCloseable,
+    restEpoch: () -> Long,
+    socketRechecks: CopyOnWriteArrayList<() -> Unit>,
+    serializeAdmission: (() -> Unit) -> Unit,
 ) {
     application.pluginOrNull(WebSockets) ?: application.install(WebSockets) { maxFrameSize = MAX_FRAME_BYTES }
     webSocket {
@@ -417,27 +465,42 @@ private fun Route.uiSocket(
         val admitsWithoutRest: (String, String, JSONObject) -> Boolean = { kind, op, args ->
             loopback || (kind == "manage" && lanRead(op, args))
         }
-        fun enqueue(frame: JSONObject, after: () -> Unit, authorized: (() -> Boolean)?) {
-            if (queued.trySend(UiSocketOutput(frame, after, authorized)).isFailure) after()
+        fun enqueue(frame: JSONObject, after: () -> Unit, authorized: (() -> Boolean)?, revoked: JSONObject?) {
+            if (queued.trySend(UiSocketOutput(frame, after, authorized, revoked)).isFailure) after()
         }
         val frames = UiFrames(
             dispatcher, origin, this, uploads = blobs,
             admits = { kind, op, args -> admitsWithoutRest(kind, op, args) || !restApiOff() },
             admitsWithoutRest = admitsWithoutRest,
-            sendObservation = ::enqueue,
-        ) { frame, after -> enqueue(frame, after, null) }
+            restEpoch = restEpoch,
+            serializeAdmission = serializeAdmission,
+            sendGuarded = ::enqueue,
+        ) { frame, after -> enqueue(frame, after, null, null) }
         launch {
-            for ((frame, after, authorized) in queued) {
+            for ((frame, after, authorized, revoked) in queued) {
                 try {
                     val message = Frame.Text(frame.toString())
                     if (authorized == null) {
                         outgoing.send(message)
                     } else {
-                        // A suspended send could enqueue the observation after the permission was withdrawn.
-                        while (authorized()) {
-                            val sent = outgoing.trySend(message)
-                            if (sent.isSuccess || sent.isClosed) break
-                            delay(OBSERVATION_SEND_RETRY_MS)
+                        // Enqueue, without waiting for capacity, at the same boundary as REST preference writes.
+                        // Recheck after a full queue, before the next attempt can expose any data.
+                        while (true) {
+                            var allowed = false
+                            var finished = false
+                            serializeAdmission {
+                                allowed = authorized()
+                                if (allowed) {
+                                    val sent = outgoing.trySend(message)
+                                    finished = sent.isSuccess || sent.isClosed
+                                }
+                            }
+                            if (!allowed) {
+                                revoked?.let { outgoing.send(Frame.Text(it.toString())) }
+                                break
+                            }
+                            if (finished) break
+                            delay(AUTHORIZED_SEND_RETRY_MS)
                         }
                     }
                 } catch (_: ClosedSendChannelException) {
@@ -446,19 +509,15 @@ private fun Route.uiSocket(
                 }
             }
         }
-        val authObserver = if (loopback) null else observeRestApi {
-            if (restApiOff()) {
-                frames.revokeRestAuthority()
-                launch { frames.recheckSubscriptions() }
-            }
-        }
+        val recheck: () -> Unit = { launch { frames.recheckSubscriptions() } }
+        if (!loopback) socketRechecks += recheck
         try {
             for (frame in incoming) {
                 if (frame !is Frame.Text) continue
                 frames.handle(runCatching { JSONObject(frame.readText()) }.getOrNull(), blobs)
             }
         } finally {
-            authObserver?.close()
+            if (!loopback) socketRechecks -= recheck
             generationEnded.close()
             frames.close()
             queued.cancel()
@@ -467,7 +526,12 @@ private fun Route.uiSocket(
 }
 
 
-private data class UiSocketOutput(val frame: JSONObject, val after: () -> Unit, val authorized: (() -> Boolean)?)
+private data class UiSocketOutput(
+    val frame: JSONObject,
+    val after: () -> Unit,
+    val authorized: (() -> Boolean)?,
+    val revoked: JSONObject?,
+)
 
 /** Ordinary Visit reads for a direct LAN peer while the managed REST API is off. */
 internal fun admitsLanVisitRead(op: String, args: JSONObject): Boolean = when (op) {
@@ -491,4 +555,4 @@ private val LAN_VISIT_READS = setOf(
 
 /** Frames into the panel are capped at 2 MiB (section 20.1); larger bodies move as blobs. */
 private const val MAX_FRAME_BYTES = 2L * 1024 * 1024
-private const val OBSERVATION_SEND_RETRY_MS = 10L
+private const val AUTHORIZED_SEND_RETRY_MS = 10L

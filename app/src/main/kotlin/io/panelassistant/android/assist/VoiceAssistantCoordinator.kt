@@ -425,7 +425,7 @@ class VoiceAssistantCoordinator internal constructor(
     }
 
     /** Press-to-talk: start one run with the panel's existing pipeline selection. */
-    fun trigger(): VoiceTestTrigger.Result = trigger(pipelineId = null)
+    fun trigger(admit: () -> Boolean = { true }): VoiceTestTrigger.Result = trigger(pipelineId = null, admit = admit)
 
     internal fun triggerDashboardAssist(pipelineId: String?): VoiceTestTrigger.Result {
         if (pipelineId != null && !supportsPipelineSelection()) {
@@ -434,7 +434,7 @@ class VoiceAssistantCoordinator internal constructor(
         return trigger(pipelineId)
     }
 
-    private fun trigger(pipelineId: String?): VoiceTestTrigger.Result {
+    private fun trigger(pipelineId: String?, admit: () -> Boolean = { true }): VoiceTestTrigger.Result {
         if (closed.get()) return VoiceTestTrigger.Result.Unavailable("voice assistant is shut down")
         val current = settings()
         if (!current.enabled) return VoiceTestTrigger.Result.Refused("voice assistant is disabled")
@@ -448,7 +448,8 @@ class VoiceAssistantCoordinator internal constructor(
             MicrophoneCheck.NO_AUDIO -> return VoiceTestTrigger.Result.Unavailable(NO_AUDIO_REASON)
             else -> Unit
         }
-        return when (beginRun(activation = null, current, generation = null, pipelineId = pipelineId)) {
+        return when (beginRun(activation = null, current, generation = null, pipelineId = pipelineId, admit = admit)) {
+            RunAdmission.REVOKED -> VoiceTestTrigger.Result.Revoked
             RunAdmission.STARTED -> VoiceTestTrigger.Result.Accepted
             RunAdmission.BUSY -> VoiceTestTrigger.Result.Refused(BUSY_REASON)
             // The platform refused the microphone foreground service, which on recent Android happens
@@ -499,7 +500,7 @@ class VoiceAssistantCoordinator internal constructor(
     }
 
     /** Why a run was or was not admitted; the press-to-talk caller reports each of these differently. */
-    private enum class RunAdmission { STARTED, BUSY, FOREGROUND_REFUSED, NOT_ELIGIBLE }
+    private enum class RunAdmission { STARTED, BUSY, FOREGROUND_REFUSED, NOT_ELIGIBLE, REVOKED }
 
     /**
      * Cancels this feature and waits within [timeoutMs] for its run to release its capture lease.
@@ -610,6 +611,7 @@ class VoiceAssistantCoordinator internal constructor(
         generation: Long?,
         request: AnnouncementRequest? = null,
         pipelineId: String? = null,
+        admit: () -> Boolean = { true },
     ): RunAdmission {
         // Playing an announcement needs no microphone; listening afterwards does, and an announcement
         // still plays where the microphone has not proven itself.
@@ -631,6 +633,7 @@ class VoiceAssistantCoordinator internal constructor(
                 if (announcement == null) return RunAdmission.NOT_ELIGIBLE
                 listens = false
             }
+            if (!admit()) return RunAdmission.REVOKED
             if (listens && !claimForegroundLocked()) {
                 state.set(VoiceState.ERROR)
                 return RunAdmission.FOREGROUND_REFUSED
@@ -869,11 +872,12 @@ class VoiceAssistantCoordinator internal constructor(
         )
     }
 
-    override fun diagnosticsAction(action: String, sessionId: String): String? {
+    override fun diagnosticsAction(action: String, sessionId: String, admit: () -> Boolean): String? {
         if (closed.get()) return "voice assistant is shut down"
         if (sessionId.isBlank()) return "a session is required"
         val current = settings()
         synchronized(lock) {
+            if (!admit()) return null
             val owner = diagnosticsSession
             val owned = owner == sessionId
             if (owner != null && !owned && (levelLease != null || wakeTest != null)) {

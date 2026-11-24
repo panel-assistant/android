@@ -18,7 +18,6 @@ import io.panelassistant.android.security.LocalApprovalBroker
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -44,7 +43,9 @@ internal class UiFrames(
     private val uploads: StubBlobs? = null,
     private val admits: (kind: String, operation: String, args: JSONObject) -> Boolean = { _, _, _ -> true },
     private val admitsWithoutRest: (kind: String, operation: String, args: JSONObject) -> Boolean = { _, _, _ -> true },
-    private val sendObservation: ((frame: JSONObject, after: () -> Unit, admits: () -> Boolean) -> Unit)? = null,
+    private val restEpoch: () -> Long = { 0L },
+    private val serializeAdmission: (() -> Unit) -> Unit = { it() },
+    private val sendGuarded: ((frame: JSONObject, after: () -> Unit, admits: () -> Boolean, revoked: JSONObject?) -> Unit)? = null,
     private val send: (frame: JSONObject, after: () -> Unit) -> Unit,
 ) {
     private class Subscription(val handle: ManageSubscription, val args: JSONObject, val epoch: Long)
@@ -52,26 +53,31 @@ internal class UiFrames(
     private val subscriptions = ConcurrentHashMap<String, Subscription>()
     private val scopedApprovals = ConcurrentHashMap.newKeySet<String>()
     private val open = AtomicBoolean(true)
-    private val authorityEpoch = AtomicLong()
-
-    /** The production preference observer calls this synchronously when a committed change disables LAN REST. */
-    fun revokeRestAuthority() {
-        authorityEpoch.incrementAndGet()
-    }
-
     private fun admitsAt(epoch: Long, kind: String, op: String, args: JSONObject): Boolean =
-        admits(kind, op, args) && (authorityEpoch.get() == epoch || admitsWithoutRest(kind, op, args))
+        admits(kind, op, args) && (restEpoch() == epoch || admitsWithoutRest(kind, op, args))
 
     private fun send(frame: JSONObject) = send(frame) {}
 
-    private fun answer(commandId: String, reply: ManageReply) = send(
+    private fun replyFrame(commandId: String, reply: ManageReply) =
         JSONObject().put("command_id", commandId).put("outcome", reply.outcome)
             .apply { reply.code?.let { put("code", it) } }
             // The route's own status, when it did not succeed, as the HTTP transport reports it.
             .apply { if (reply.status !in 200..299) put("status", reply.status) }
             .apply { if (reply.result != null) put("result", reply.result) }
-            .apply { replyHeaders(reply)?.let { put("headers", it) } },
-    )
+            .apply { replyHeaders(reply)?.let { put("headers", it) } }
+
+    private fun answer(commandId: String, reply: ManageReply) = send(replyFrame(commandId, reply))
+
+    private fun answerNamed(commandId: String, reply: ManageReply, authorized: (() -> Boolean)?) {
+        if (authorized == null || sendGuarded == null) return answer(commandId, reply)
+        // An aborted URL transfer has an existing cancellation response with no request data.
+        val refusal = if (reply.status == 499 && reply.result is JSONObject &&
+            reply.result.optString("error") == "cancelled"
+        ) {
+            replyFrame(commandId, ManageReply(reply.outcome, reply.code, JSONObject().put("error", "cancelled"), status = 499))
+        } else replyFrame(commandId, RestApiGate.refusedReply())
+        sendGuarded.invoke(replyFrame(commandId, reply), {}, authorized, refusal)
+    }
 
     private fun answer(commandId: String, outcome: String, code: String? = null, result: Any? = null) =
         answer(commandId, ManageReply(outcome, code, result))
@@ -88,7 +94,7 @@ internal class UiFrames(
         if (request == null || commandId.isEmpty()) {
             return answer(commandId, PanelAssistantTransportProtocol.OUTCOME_REFUSED, PanelAssistantTransportProtocol.CODE_INVALID_FORMAT)
         }
-        val epoch = authorityEpoch.get()
+        val epoch = restEpoch()
         val kind = request.optString("kind")
         val op = request.optString("op")
         val args = request.optJSONObject("args") ?: JSONObject()
@@ -101,13 +107,23 @@ internal class UiFrames(
                     subscriptions.remove(args.optString("subscription"))?.handle?.close()
                     answer(commandId, PanelAssistantTransportProtocol.OUTCOME_APPLIED)
                 }
-                else -> if (op == "blob.upload" && uploads != null) {
-                    upload(commandId, uploads, args)
-                } else {
-                    val requestOrigin = if (origin.peerAddress != null && !origin.isLoopback) {
-                        origin.withExecutionAdmission({ admitsAt(epoch, kind, op, args) })
-                    } else origin
-                    dispatcher.manage(commandId, op, args, requestOrigin, blobs) { reply -> answer(commandId, reply) }
+                else -> {
+                    val requiresRest = !admitsWithoutRest(kind, op, args)
+                    val restAdmission = {
+                        admits(kind, op, args) && restEpoch() == epoch
+                    }
+                    val requestOrigin = if (requiresRest) origin.withExecutionAdmission(
+                        { open.get() && restAdmission() },
+                        admitRest = restAdmission,
+                        serialize = serializeAdmission,
+                    ) else origin
+                    val authorized = requestOrigin.admitsExecution.takeIf { requiresRest }
+                    val done: (ManageReply) -> Unit = { reply -> answerNamed(commandId, reply, authorized) }
+                    if (op == "blob.upload" && uploads != null) {
+                        upload(requestOrigin, uploads, args, done)
+                    } else {
+                        dispatcher.manage(commandId, op, args, requestOrigin, blobs, done)
+                    }
                 }
             }
             else -> answer(commandId, PanelAssistantTransportProtocol.OUTCOME_REFUSED, PanelAssistantTransportProtocol.CODE_INVALID_FORMAT)
@@ -234,6 +250,8 @@ internal class UiFrames(
     }
 
     private fun subscribe(commandId: String, args: JSONObject, epoch: Long) {
+        // A fresh request must not attach to a family worker whose earlier REST grant was revoked.
+        recheckSubscriptions()
         // The wire subscription ID is the command ID. Each live ID must name exactly one handle.
         if (subscriptions.containsKey(commandId)) {
             return answer(commandId, PanelAssistantTransportProtocol.OUTCOME_REFUSED, PanelAssistantCommandProcessor.CODE_INVALID_VALUE)
@@ -243,7 +261,12 @@ internal class UiFrames(
         val answered = CompletableDeferred<Subscription?>()
         // Every other argument reaches each read of the family (a visible wizard's presence).
         val familyArgs = JSONObject(args.toString()).apply { remove("family") }
-        val subscription = dispatcher.subscribe(family, origin, sink = ManageSink { value, known, delivered ->
+        val subscriptionOrigin = if (admitsWithoutRest("manage", "subscribe", args)) origin
+        else origin.withExecutionAdmission(
+            { open.get() && admitsAt(epoch, "manage", "subscribe", args) },
+            serialize = serializeAdmission,
+        )
+        val subscription = dispatcher.subscribe(family, subscriptionOrigin, sink = ManageSink { value, known, delivered ->
             val update = JSONObject().put("subscription", commandId).put(
                 "observations",
                 JSONArray().put(
@@ -257,7 +280,7 @@ internal class UiFrames(
                 val authorized = { active != null && admitsObservation(commandId, active) }
                 when {
                     !authorized() -> delivered()
-                    sendObservation != null -> sendObservation.invoke(update, delivered, authorized)
+                    sendGuarded != null -> sendGuarded.invoke(update, delivered, authorized, null)
                     else -> send(update, delivered)
                 }
             }
@@ -274,15 +297,18 @@ internal class UiFrames(
     }
 
     /** Section 20.5: the stub answers this itself, without reaching the panel's operations. */
-    private fun upload(commandId: String, slots: StubBlobs, args: JSONObject) = when (val minted = slots.mintUpload(
-        args.optString("type").ifEmpty { ContentType.Application.OctetStream.toString() },
-        args.optLong("size", -1).takeIf { it >= 0 },
-    )) {
-        null -> answer(
-            commandId, PanelAssistantTransportProtocol.OUTCOME_REFUSED, PanelAssistantCommandProcessor.CODE_INVALID_VALUE,
-            JSONObject().put("error", "too-large").put("max_size", StubBlobs.MAX_BYTES),
-        )
-        else -> answer(commandId, PanelAssistantTransportProtocol.OUTCOME_APPLIED, result = minted)
+    private fun upload(origin: CommandOrigin, slots: StubBlobs, args: JSONObject, done: (ManageReply) -> Unit) {
+        val reply = origin.runIfAdmitted {
+            val minted = slots.mintUpload(
+                args.optString("type").ifEmpty { ContentType.Application.OctetStream.toString() },
+                args.optLong("size", -1).takeIf { it >= 0 },
+            )
+            if (minted == null) ManageReply(
+                PanelAssistantTransportProtocol.OUTCOME_REFUSED, PanelAssistantCommandProcessor.CODE_INVALID_VALUE,
+                JSONObject().put("error", "too-large").put("max_size", StubBlobs.MAX_BYTES),
+            ) else ManageReply(PanelAssistantTransportProtocol.OUTCOME_APPLIED, code = null, result = minted)
+        }
+        done(reply ?: RestApiGate.refusedReply())
     }
 
     private companion object {

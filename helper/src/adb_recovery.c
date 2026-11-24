@@ -397,8 +397,8 @@ static pid_t start_guardian(int server) {
         for (;;) {
             int owner_dead = getppid() != owner;
             int expired = atomic_load(&lease->armed);
-            long long expiry_observed_at = now_ms();
             unsigned expiry_renewed_at = atomic_load(&lease->renewed);
+            long long expiry_observed_at = now_ms();
             expired = expired &&
                 (unsigned)((unsigned)expiry_observed_at - expiry_renewed_at) >= ADB_RECOVERY_LEASE_MS;
             if (owner_dead && !atomic_load(&lease->ever_armed)) _exit(0);
@@ -406,6 +406,17 @@ static pid_t start_guardian(int server) {
                 int expected = 0;
                 if (!owner_dead && !atomic_compare_exchange_strong(&lease->actuator, &expected, 2)) { usleep(20000); continue; }
                 if (owner_dead) atomic_store(&lease->actuator, 2);
+                else {
+                    // A renewal can complete after the expiry sample and before the actuator is acquired.
+                    expiry_renewed_at = atomic_load(&lease->renewed);
+                    expiry_observed_at = now_ms();
+                    if (!atomic_load(&lease->armed) ||
+                        (unsigned)((unsigned)expiry_observed_at - expiry_renewed_at) < ADB_RECOVERY_LEASE_MS) {
+                        atomic_store(&lease->actuator, 0);
+                        usleep(20000);
+                        continue;
+                    }
+                }
                 note_recovery_cause(owner_dead ? 2 : 1);
                 atomic_store(&lease->recovering, 1);
                 atomic_store(&lease->recovered, 1);
@@ -1295,6 +1306,13 @@ static void owner_tick(void) {
             else if (absent) retirement_after_ms = now_ms() + 1000;
         }
 }
+static int effective_managed(void) {
+    char service[32];
+    return managed && !hold && atomic_load(&lease->armed) &&
+        !atomic_load(&lease->recovering) && !atomic_load(&lease->recovered) &&
+        (unsigned)((unsigned)now_ms() - atomic_load(&lease->renewed)) < ADB_RECOVERY_LEASE_MS &&
+        !property("init.svc.adbd", service, sizeof service) && !strcmp(service, "stopped") && tcp_listener(0) == 0;
+}
 static void owner_request(int fd, const char *line, const unsigned char *prefix, size_t prefix_len) {
     struct timeval wait = { .tv_sec = 2 };
     (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &wait, sizeof wait);
@@ -1304,12 +1322,8 @@ static void owner_request(int fd, const char *line, const unsigned char *prefix,
         unsigned timeout; size_t bytes;
         const char *reply = "ERR\n";
         if (!strcmp(line, "STATUS")) {
-            char response[160], service[32];
-            int effective_managed = managed && !hold && atomic_load(&lease->armed) &&
-                !atomic_load(&lease->recovering) && !atomic_load(&lease->recovered) &&
-                (unsigned)((unsigned)now_ms() - atomic_load(&lease->renewed)) < ADB_RECOVERY_LEASE_MS &&
-                !property("init.svc.adbd", service, sizeof service) && !strcmp(service, "stopped") && tcp_listener(0) == 0;
-            int n = snprintf(response, sizeof response, "READY 1 %s %d %d %d\n", helper_build_id(), effective_managed, hold, atomic_load(&lease->security_unverified));
+            char response[160];
+            int n = snprintf(response, sizeof response, "READY 1 %s %d %d %d\n", helper_build_id(), effective_managed(), hold, atomic_load(&lease->security_unverified));
             (void)write_all(fd, response, (size_t)n);
         } else if (sscanf(line, "ARM %64s %c", candidate, &extra) == 1 && nonce_valid(candidate)) {
             if (strcmp(candidate, nonce)) {
@@ -1343,6 +1357,20 @@ static void owner_request(int fd, const char *line, const unsigned char *prefix,
                 atomic_store(&lease->actuator, 0);
             }
             else if (hold) reply = "HELD\n";
+            (void)write_all(fd, reply, strlen(reply));
+        } else if (sscanf(line, "RENEW %64s %c", candidate, &extra) == 1 && nonce_valid(candidate) && !strcmp(candidate, nonce)) {
+            // An existing owner-OFF lease can extend its deadline without taking control of adbd.
+            if (owner_actuator()) {
+                if (!recovery_pending && !atomic_load(&lease->security_unverified) && effective_managed()) {
+                    long long now = now_ms();
+                    if (now - renewed < ADB_RECOVERY_LEASE_MS) {
+                        renewed = now;
+                        atomic_store(&lease->renewed, (unsigned)renewed);
+                        reply = "OK\n";
+                    }
+                }
+                atomic_store(&lease->actuator, 0);
+            }
             (void)write_all(fd, reply, strlen(reply));
         } else if (sscanf(line, "RECOVER %64s %c", candidate, &extra) == 1 && nonce_valid(candidate)) {
             /* Recovery may also precede the first ARM, e.g. removal immediately after bootstrap. */
@@ -1380,7 +1408,7 @@ typedef struct {
     unsigned char prefix[256];
 } recovery_request;
 static unsigned recovery_operation(const char *line, size_t length) {
-    const char *verbs[] = {"ARM", "BEAT", "RECOVER", "STATUS", "SHELL"};
+    const char *verbs[] = {"ARM", "BEAT", "RECOVER", "STATUS", "SHELL", "RENEW"};
     for (unsigned i = 0; i < sizeof verbs / sizeof *verbs; i++) {
         size_t n = strlen(verbs[i]);
         if (length >= n && !memcmp(line, verbs[i], n) && (length == n || line[n] == ' ')) return i + 1;

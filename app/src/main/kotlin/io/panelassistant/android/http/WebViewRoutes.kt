@@ -39,10 +39,16 @@ internal fun Route.webViewRoutes(
     }
     post("/webview", name = "webview.install") {
         val parameters = receiveBoundedConfigParameters(call, 1024L) ?: return@post
-        val (status, body) = withContext(Dispatchers.IO) {
-            val answer = owner.install(parameters["request_id"], parameters["artifact_sha256"])
-            HttpStatusCode.fromValue(answer.status) to publicBody(answer.body)
-        }
+        val answer = withContext(Dispatchers.IO) {
+            if (!call.origin.admitsExecution()) return@withContext null
+            val reply = owner.install(
+                parameters["request_id"], parameters["artifact_sha256"],
+                admit = call.origin.admitsRestExecution,
+            )
+            if (reply.status == HttpStatusCode.Forbidden.value) return@withContext null
+            HttpStatusCode.fromValue(reply.status) to publicBody(reply.body)
+        } ?: return@post call.refuseRestOptOut()
+        val (status, body) = answer
         call.respondText(body, ContentType.Application.Json, status)
     }
 }

@@ -4,6 +4,9 @@ import io.panelassistant.android.device.profile.ProfileActivationPhase
 import io.panelassistant.android.device.profile.ProfileActivationState
 import io.panelassistant.android.device.profile.ProfileAdmin
 import io.panelassistant.android.device.profile.ProfileBackup
+import io.panelassistant.android.device.profile.ProfileBackupRestoreOutcome
+import io.panelassistant.android.device.profile.ProfileBackupRestorePlan
+import io.panelassistant.android.device.profile.ProfileBackupRestoreResult
 import io.panelassistant.android.device.profile.ProfileRef
 import io.panelassistant.android.device.profile.ProfileSelection
 import io.panelassistant.android.device.profile.ProfileStatus
@@ -23,8 +26,14 @@ import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertFalse
 import io.ktor.client.request.post
@@ -240,6 +249,85 @@ class PaneldServerBackupRestoreRoutesTest {
     }
 
     // ---- the same restore and backup over the stub socket (protocol section 20.5) ----
+
+    @Test fun `enabling REST again cannot revive a Visit restore waiting for validation`() {
+        withFullReadServer { config, fixture ->
+            fixture.enableRestoreCapabilityRefresh()
+            val restSetting = requireNotNull(SettingsRegistry.spec("rest_api"))
+            activateManagedRestPolicy(config)
+            assertTrue(config.commitRaw(restSetting, "true"))
+            val before = "Live panel"
+            assertTrue(config.commitRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), before))
+            val validating = CompletableDeferred<Unit>()
+            val releaseValidation = CountDownLatch(1)
+            val firstPlan = AtomicBoolean(true)
+            val profileApplies = AtomicInteger()
+            val status = ProfileStatus(1, ProfileSelection.Auto, null, ProfileActivationState(ProfileActivationPhase.ACTIVE))
+            val admin = object : ProfileAdmin {
+                override fun schema() = error("unused")
+                override fun drivers() = error("unused")
+                override fun status() = status
+                override fun list() = error("unused")
+                override fun preview(rawYaml: String) = error("unused")
+                override fun importProfile(rawYaml: String, previewToken: String) = error("unused")
+                override fun exportProfile(ref: ProfileRef) = error("unused")
+                override fun select(selection: ProfileSelection, expectedCatalogRevision: Long) = error("unused")
+                override fun rollbackToLastKnownGood(expectedCatalogRevision: Long) = error("unused")
+                override fun deleteProfile(ref: ProfileRef, expectedCatalogRevision: Long) = error("unused")
+                override fun planBackupRestore(payload: ProfileBackup): ProfileBackupRestorePlan {
+                    if (firstPlan.getAndSet(false)) {
+                        validating.complete(Unit)
+                        check(releaseValidation.await(10, TimeUnit.SECONDS))
+                    }
+                    return ProfileBackupRestorePlan(
+                        status, 1, true, emptyList(), emptyList(), emptyList(), false, payload.selection,
+                    )
+                }
+                override fun restoreBackup(payload: ProfileBackup, expectedCatalogRevision: Long): ProfileBackupRestoreResult {
+                    profileApplies.incrementAndGet()
+                    return ProfileBackupRestoreResult(
+                        ProfileBackupRestoreOutcome.SUCCEEDED, status, emptyList(), emptyList(), emptyList(),
+                        selectionStaged = false, restartRequired = false, message = "Profiles restored",
+                    )
+                }
+            }
+            val profiles = ProfileBackup(revisions = emptyList(), selection = ProfileSelection.Auto, active = null, lastKnownGood = null)
+            val bytes = JSONObject().put("kind", "ha-paneld-backup").put("schema", 15)
+                .put("config", JSONObject().put("friendly_name", "Restore candidate"))
+                .put("profiles", profiles.toJson()).toString().toByteArray()
+            testApplication {
+                application {
+                    fixture.server.mount(this) { "192.168.50.20" }
+                    PaneldServer::class.java.getDeclaredField("profileAdmin").apply { isAccessible = true }.set(fixture.server, admin)
+                }
+                socket {
+                    val args = JSONObject().put("blob", upload(client, bytes))
+                    val pending = async { manage("deferred-restore", "restore", args) }
+                    try {
+                        withTimeout(5_000) { validating.await() }
+                        assertTrue(config.commitRaw(restSetting, "false"))
+                        assertTrue(config.commitRaw(restSetting, "true"))
+                    } finally {
+                        releaseValidation.countDown()
+                    }
+
+                    val refused = pending.await()
+                    withTimeout(5_000) { while (InstallProgress.running) delay(10) }
+                    assertEquals(refused.toString(), before, config.friendlyName)
+                    assertEquals(0, profileApplies.get())
+                    assertEquals(refused.toString(), 403, refused.optInt("status"))
+                    assertEquals("rest_api_off", resultOf(refused).getString("error"))
+
+                    val fresh = manage("fresh-restore", "restore", JSONObject().put("blob", upload(client, bytes)))
+                    assertEquals(fresh.toString(), "applied", fresh.getString("outcome"))
+                    assertEquals("started", resultOf(fresh).getString("status"))
+                    withTimeout(5_000) { while (InstallProgress.running) delay(10) }
+                    assertEquals("Restore candidate", config.friendlyName)
+                    assertEquals(1, profileApplies.get())
+                }
+            }
+        }
+    }
 
     @Test fun `a sealed backup previews over the socket from a blob with its passphrase in args`() {
         PaneldServerHttpFixture().use { fixture ->

@@ -68,6 +68,9 @@ internal abstract class OpCall {
     )
 }
 
+internal suspend fun OpCall.refuseRestOptOut() =
+    respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
+
 internal class OpCallRequest(
     val queryParameters: Parameters,
     val headers: Headers,

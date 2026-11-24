@@ -191,26 +191,33 @@ internal class ServiceAutoBrightnessHttpApi(
             )
         }
 
-    override suspend fun selectHaSource(entityId: String?): AutoBrightnessHttpAction {
-        if (entityId != null) {
-            val previous = config().autoBrightnessHaEntity
-            val validation = validateHaSource(entityId)
-            if (validation.action.statusCode !in 200..299) return validation.action
-            val committed = config().synchronizedTransaction {
-                if (validation.authOwner == null || config().haAuthSnapshot().stableOwner() != validation.authOwner ||
-                    config().autoBrightnessHaEntity != previous
-                ) false else config().applyBatch { config().setAutoBrightnessHaEntity(entityId) }
+    override suspend fun selectHaSource(entityId: String?, admit: () -> Boolean): AutoBrightnessHttpAction? {
+        val config = config()
+        val previous = config.autoBrightnessHaEntity
+        val validation = entityId?.let { validateHaSource(it) }
+        val action = config.synchronizedTransaction {
+            if (!admit()) return@synchronizedTransaction null
+            if (entityId == null) {
+                config.setAutoBrightnessHaEntity("")
+                return@synchronizedTransaction AutoBrightnessHttpAction.ok()
             }
-            if (!committed) return AutoBrightnessHttpAction(
+
+            checkNotNull(validation)
+            if (validation.action.statusCode !in 200..299) return@synchronizedTransaction validation.action
+            if (validation.authOwner == null || config.haAuthSnapshot().stableOwner() != validation.authOwner ||
+                config.autoBrightnessHaEntity != previous ||
+                !config.applyBatch { config.setAutoBrightnessHaEntity(entityId) }
+            ) return@synchronizedTransaction AutoBrightnessHttpAction(
                 409,
                 """{"ok":false,"error":"ha-source-validation-stale","message":"Home Assistant settings changed during the check. Try again."}""",
             )
-        } else {
-            config().setAutoBrightnessHaEntity("")
+            AutoBrightnessHttpAction.ok()
+        } ?: return null
+        if (action.statusCode in 200..299) {
+            refreshInputs()
+            autoBright().reapplyLatest()
         }
-        refreshInputs()
-        autoBright().reapplyLatest()
-        return AutoBrightnessHttpAction.ok()
+        return action
     }
 
     override fun resetHistory(): AutoBrightnessHttpAction {

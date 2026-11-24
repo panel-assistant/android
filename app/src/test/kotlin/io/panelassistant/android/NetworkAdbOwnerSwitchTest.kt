@@ -8,6 +8,7 @@ import io.panelassistant.android.control.NetworkAdbDisableTransitionMarker
 import io.panelassistant.android.control.adbOpenedByHelper
 import io.panelassistant.android.control.liveOwnerDoor
 import io.panelassistant.android.control.networkAdbDiagnostic
+import io.panelassistant.android.panelassistant.AdbLeaseCustody
 import io.panelassistant.android.panelassistant.LocalAdbRuntime
 import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
 import io.panelassistant.android.platform.Daemon
@@ -307,6 +308,9 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
     @Volatile protected var stateUnreadable = 0
     /** BEATs the helper accepted (renewed the lease). */
     @Volatile protected var beatsRenewed = 0
+    @Volatile protected var passiveRenewalsAccepted = 0
+    protected lateinit var stopAdbRuntime: () -> Unit
+    protected var custodyBootIdentity: String? = null
 
     /** The panel's live-setting journal, shared by every request in one test, as the service keeps one. */
     protected lateinit var authority: LiveSettingAuthority
@@ -328,6 +332,8 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
     protected fun replay(rig: Rig) = authority.replay { key, value, previous ->
         applyLiveSetting(rig.config, rig.commands, key, value, previous) {}.initial
     }
+
+    protected lateinit var restartAdbRuntime: () -> LocalAdbRuntime
 
     protected fun keptOff(body: suspend TestScope.(Rig, AdbLeftAsThePanelHasItTest.Helper, LocalAdbRuntime) -> Unit) = panel { rig, helper, runtime ->
         assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
@@ -366,28 +372,42 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
         stateHook = {}
         stateUnreadable = 0
         beatsRenewed = 0
+        passiveRenewalsAccepted = 0
+        custodyBootIdentity = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
         // The helper as the runtime sees it: a STATUS exchange a test can slow down or fail, renewals counted.
         val endpoint = object : io.panelassistant.android.panelassistant.LocalAdbEndpoint by helper {
             override fun beat(nonce: String, submit: (() -> Unit) -> Boolean): Boolean =
                 helper.beat(nonce, submit).also { if (it) beatsRenewed++ }
+            override fun renew(nonce: String, submit: (() -> Unit) -> Boolean): Boolean =
+                helper.renew(nonce, submit).also { if (it) passiveRenewalsAccepted++ }
             override fun state(): io.panelassistant.android.panelassistant.LocalAdbState? {
                 stateHook()
                 if (stateUnreadable > 0) { stateUnreadable--; return null }
                 return helper.state()
             }
         }
-        val runtime = LocalAdbRuntime(
-            backgroundScope, endpoint, { JSONObject() }, { false },
+        var runtimeJob = kotlinx.coroutines.SupervisorJob(backgroundScope.coroutineContext[kotlinx.coroutines.Job])
+        fun newRuntime() = LocalAdbRuntime(
+            kotlinx.coroutines.CoroutineScope(backgroundScope.coroutineContext + runtimeJob), endpoint, { JSONObject() }, { false },
             StandardTestDispatcher(testScheduler), keepOff = { rig.config.adbKeepOff },
             helperOpened = { open -> adbOpenedByHelper(rig.config, open) },
             ownerChoices = { Config.adbOwnerChoiceEpoch.get() - choicesAtStart },
             migrationDue = { config.adbLeaseMigrationDue() && !rig.adb.hasPendingDisable() },
             migrationComplete = { config.completeAdbLeaseMigration() },
             ownerOff = { config.networkAdbExplicitOff },
+            leaseCustody = AdbLeaseCustody(rig.tmp) { custodyBootIdentity },
             healthy = healthy,
-        )
-        // Production installs the runtime as the lease owner where it is created, with the same reopen rule.
-        ManagedNetworkAdb.owner = runtime
+        ).also { ManagedNetworkAdb.owner = it }
+        val runtime = newRuntime()
+        stopAdbRuntime = { runtimeJob.cancel() }
+        restartAdbRuntime = {
+            stopAdbRuntime()
+            runtimeJob = kotlinx.coroutines.SupervisorJob(backgroundScope.coroutineContext[kotlinx.coroutines.Job])
+            ManagedNetworkAdb.managed = false
+            ManagedNetworkAdb.recoveryHold = false
+            ManagedNetworkAdb.panelAssistantHold = false
+            newRuntime()
+        }
         try {
             if (session) {
                 runtime.session("panel-assistant", true)
@@ -1108,7 +1128,7 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
     ) { rig, helper, _ ->
         assertFalse(helper.listening)
         advanceTimeBy(300_001L); runCurrent()
-        assertEquals(0, helper.arms + helper.beats + helper.recovers)
+        assertEquals(0, helper.arms + helper.beats + helper.renewals + helper.recovers)
         helper.lapse()
         assertTrue(rig.tmp.resolve("network-adb-recovery.fence").createNewFile())
         advanceTimeBy(65_000L); runCurrent()
@@ -1119,19 +1139,20 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
         assertTrue(helper.listening)
     }
 
-    @Test fun ownerOffRenewsOnlyTheLeaseThisProcessArmed() = keptOff { rig, helper, runtime ->
+    @Test fun ownerOffRenewsTheAcknowledgedLeaseAfterPaReconnects() = keptOff { rig, helper, runtime ->
         assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
         // Isolate the two saved choices from the Keep ADB off door's intentional give-back.
         assertTrue(rig.config.setAdbKeepOff(false))
         var lastRenewal = testScheduler.currentTime
         helper.duringRequest = { operation ->
-            if (operation == "beat") lastRenewal = testScheduler.currentTime
+            if (operation == "renew") lastRenewal = testScheduler.currentTime
         }
         runtime.session("reconnected", true)
         runCurrent()
         advanceTimeBy(300_001L); runCurrent()
         if (testScheduler.currentTime - lastRenewal >= 300_000L) helper.lapse()
-        assertTrue("the helper accepted the original nonce after reconnect", beatsRenewed > 0)
+        assertTrue("the helper accepted the original nonce after reconnect", passiveRenewalsAccepted > 0)
+        assertEquals(0, helper.beats)
         assertFalse(helper.listening)
         assertEquals(1, helper.arms)
         assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "network_adb", "true"))
@@ -1151,7 +1172,77 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
         assertTrue(rig.config.networkAdbExplicitOff)
         assertTrue(helper.listening)
         assertEquals(0, beatsRenewed)
+        assertEquals(0, helper.renewals)
         assertEquals(1, helper.arms)
+    }
+
+    @Test fun healthyProcessReplacementRenewsTheExistingOwnerOffLeaseBeforePaReconnects() = keptOff { rig, helper, _ ->
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
+        // Store Keep=false independently of the setting door that deliberately gives a lease back.
+        assertTrue(rig.config.setAdbKeepOff(false))
+        var lastRenewal = testScheduler.currentTime
+        helper.duringRequest = { operation ->
+            if (operation == "renew") lastRenewal = testScheduler.currentTime
+        }
+        restartAdbRuntime()
+        runCurrent()
+        assertEquals("renew immediately without a Panel Assistant session", 1, passiveRenewalsAccepted)
+        advanceTimeBy(300_001L); runCurrent()
+        if (testScheduler.currentTime - lastRenewal >= 300_000L) helper.lapse()
+        assertTrue("the new Android runtime renewed the original helper nonce", passiveRenewalsAccepted > 1)
+        assertEquals(0, helper.beats)
+        assertFalse(helper.listening)
+        assertEquals(1, helper.arms)
+        assertEquals(0, helper.recovers)
+        assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "network_adb", "true"))
+        val renewalsAfterOwnerOn = helper.renewals
+        advanceTimeBy(300_001L); runCurrent()
+        assertFalse(rig.config.networkAdbExplicitOff)
+        assertTrue(helper.listening)
+        assertEquals(1, helper.recovers)
+        assertEquals(renewalsAfterOwnerOn, helper.renewals)
+    }
+
+    @Test fun independentlyOpenedAdbStaysOpenWhenItRacesRenewalAfterProcessReplacement() = keptOff { rig, helper, _ ->
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
+        assertTrue(rig.config.setAdbKeepOff(false))
+        helper.actsAtReply = true
+        helper.duringRequest = { operation -> if (operation == "renew") helper.listening = true }
+        restartAdbRuntime()
+        runCurrent()
+        assertEquals(1, helper.renewals)
+        assertEquals(0, passiveRenewalsAccepted)
+        assertTrue(helper.listening)
+        assertEquals(1, helper.arms)
+        assertEquals(0, helper.beats + helper.recovers)
+    }
+
+    @Test fun appLossStillLetsTheHelperRecoverAndAProcessRestartLeavesItOpen() = keptOff { rig, helper, _ ->
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
+        assertTrue(rig.config.setAdbKeepOff(false))
+        stopAdbRuntime()
+        advanceTimeBy(300_001L); runCurrent()
+        assertEquals(0, helper.renewals)
+        helper.lapse()
+        restartAdbRuntime()
+        runCurrent()
+        advanceTimeBy(65_000L); runCurrent()
+        assertTrue(rig.config.networkAdbExplicitOff)
+        assertTrue(helper.listening)
+        assertEquals(1, helper.arms)
+        assertEquals(0, helper.renewals + helper.beats + helper.recovers)
+    }
+
+    @Test fun missingOrChangedBootIdentityCannotRenewAStoredLease() = keptOff { rig, helper, _ ->
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
+        assertTrue(rig.config.setAdbKeepOff(false))
+        for (boot in listOf(null, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")) {
+            custodyBootIdentity = boot
+            restartAdbRuntime()
+            runCurrent()
+            assertEquals(1, helper.arms)
+            assertEquals(0, helper.renewals + helper.beats + helper.recovers)
+        }
     }
 
     @Test fun upgradingDoesNotSendARecoveryWhileANetworkAdbDisableIsPending() = panel(

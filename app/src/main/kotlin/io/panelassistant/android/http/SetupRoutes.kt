@@ -1,6 +1,5 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.GuidedSetupPresence
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -11,22 +10,24 @@ import io.ktor.server.routing.post
 
 internal fun Route.setupRoutes(state: () -> SetupState) = ops {
     post("/setup/attest") {
-        state().attest()
+        if (!state().attest(call.origin.admitsExecution)) return@post call.refuseRestOptOut()
         call.respondText("{\"ok\":true}", ContentType.Application.Json)
     }
     post("/setup/identity") {
-        state().confirmIdentity()
+        if (!state().confirmIdentity(call.origin.admitsExecution)) return@post call.refuseRestOptOut()
         call.respondText("{\"ok\":true}", ContentType.Application.Json)
     }
     post("/setup/home-dashboard") {
-        if (!state().chooseHomeDashboard()) {
+        val recorded = state().chooseHomeDashboard(call.origin.admitsExecution) ?: return@post call.refuseRestOptOut()
+        if (!recorded) {
             call.respondText("configuration commit failed\n", status = HttpStatusCode.InternalServerError)
             return@post
         }
         call.respondText("{\"ok\":true}", ContentType.Application.Json)
     }
     post("/setup/entity-filter") {
-        if (!state().answerEntityFilter()) {
+        val recorded = state().answerEntityFilter(call.origin.admitsExecution) ?: return@post call.refuseRestOptOut()
+        if (!recorded) {
             return@post call.respondText("entity filter is managed by Panel Assistant\n", status = HttpStatusCode.Conflict)
         }
         call.respondText("{\"ok\":true}", ContentType.Application.Json)
@@ -40,8 +41,8 @@ internal fun Route.setupRoutes(state: () -> SetupState) = ops {
         // recovery restarts. Only the wizard UI sends this explicit heartbeat header.
         // One input on every door: the socket and the session carry it as `args.presence`, HTTP as the header.
         val presence = call.args?.optString("presence")?.takeIf(String::isNotEmpty) ?: call.request.headers[SETUP_PRESENCE_HEADER]
-        if (presence == SETUP_PRESENCE_ACTIVE) {
-            GuidedSetupPresence.noteHeartbeat(android.os.SystemClock.elapsedRealtime())
+        if (presence == SETUP_PRESENCE_ACTIVE && !state().noteGuidedPresence(call.origin.admitsExecution)) {
+            return@get call.refuseRestOptOut()
         }
         call.response.headers.append(HttpHeaders.CacheControl, "no-store")
         val body = if (call.http?.attributes?.contains(ReaddSetupRead) == true) {

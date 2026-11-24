@@ -797,13 +797,29 @@ class Config private constructor(
     private fun hasManagedRestApiPolicy(): Boolean = prefs.getBoolean(REST_API_MANAGED_PREF, false)
 
     /** The owner's REST API switch (setting `rest_api`); it takes effect after [restApiManaged]. */
-    val restApi: Boolean get() = boolPref("rest_api")
+    val restApi: Boolean get() = boolPref(REST_API_PREF)
+
+    /** The persistent flag and old-format verified grants both activate the owner's policy. */
+    private fun restApiIsOff(hasVerifier: () -> Boolean): Boolean =
+        !restApi && (hasManagedRestApiPolicy() || hasVerifier())
+
+    /** SQLite notifies synchronously while publishing a committed policy change. Do not acquire CONFIG_LOCK here. */
+    internal fun observeRestApiOptOut(onOptOut: () -> Unit): AutoCloseable {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key in REST_API_POLICY_PREFS && restApiIsOff {
+                    storedRestApiVerifier()?.let(PanelAssistantRestApiFallbackKey::decode) != null
+                }
+            ) onOptOut()
+        }
+        registerChangeListener(listener)
+        return AutoCloseable { unregisterChangeListener(listener) }
+    }
 
     /** Read the owner preference, verifier, and binding together with the fence used by accepted hellos. */
     internal fun restApiAuthorization(): RestApiAuthorization = synchronized(CONFIG_LOCK) {
         val verifier = restApiVerifier()
         RestApiAuthorization(
-            off = (hasManagedRestApiPolicy() || verifier != null) && !restApi,
+            off = restApiIsOff { verifier != null },
             fallbackKey = verifier,
             bindingEpoch = haRouteEpoch(),
             entryId = verifier?.let { HaConnectionRoutes.panelAssistantEntryId(this) },
@@ -814,11 +830,11 @@ class Config private constructor(
 
     private var decodedRestApiVerifier: Pair<String, ECPublicKey?>? = null
 
-    private fun restApiVerifier(): ECPublicKey? {
-        if (!prefs.getBoolean(REST_API_OPTIONAL_GRANTED_PREF, false)) return null
-        val encoded = prefs.getString(REST_API_FALLBACK_KEY_PREF, null) ?: return null
-        return decodeRestApiVerifier(encoded)
-    }
+    private fun storedRestApiVerifier(): String? = if (prefs.getBoolean(REST_API_OPTIONAL_GRANTED_PREF, false)) {
+        prefs.getString(REST_API_FALLBACK_KEY_PREF, null)
+    } else null
+
+    private fun restApiVerifier(): ECPublicKey? = storedRestApiVerifier()?.let(::decodeRestApiVerifier)
 
     private fun decodeRestApiVerifier(encoded: String): ECPublicKey? {
         val cached = decodedRestApiVerifier
@@ -1928,6 +1944,8 @@ class Config private constructor(
         private const val MANAGED_READD_PROOF_PREF = "device_local_managed_readd_proof"
         private const val MANAGED_READD_ARMED_PREF = "device_local_managed_readd_armed"
         private const val REST_API_FALLBACK_KEY_PREF = "device_local_rest_api_fallback_key"
+        private const val REST_API_PREF = "rest_api"
+        private val REST_API_POLICY_PREFS = setOf(REST_API_PREF, REST_API_MANAGED_PREF, REST_API_OPTIONAL_GRANTED_PREF, REST_API_FALLBACK_KEY_PREF)
         internal const val HA_SESSION_PEER_PREF = "ha_session_peer"
         /** Every Config wrapper addresses one process-wide SQLite namespace, so transaction ownership
          * must be process-wide as well. */
