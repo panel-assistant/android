@@ -312,11 +312,15 @@ internal fun Route.controlPlaneRoutes(dependencies: ControlPlaneRouteDependencie
 
 private suspend fun handleApkCommit(call: OpCall, dependencies: ApkUploadRouteDependencies) {
     val parameters = receiveBoundedFormParameters(call) ?: return
-    call.respond(commitApk(dependencies, parameters["token"].orEmpty()))
+    call.respond(commitApk(dependencies, parameters["token"].orEmpty(), call.origin.admitsExecution))
 }
 
 /** Claim the inspected staged APK only when the install lane is available. */
-internal fun commitApk(dependencies: ApkUploadRouteDependencies, token: String): ControlPlaneAnswer {
+internal fun commitApk(
+    dependencies: ApkUploadRouteDependencies,
+    token: String,
+    admit: () -> Boolean = { true },
+): ControlPlaneAnswer {
     if (!dependencies.enabled()) {
         return ControlPlaneAnswer(HttpStatusCode.Forbidden, """{"status":"disabled"}""")
     }
@@ -330,7 +334,21 @@ internal fun commitApk(dependencies: ApkUploadRouteDependencies, token: String):
         "APK",
         InstallPresentation("operation-working", mapOf("owner" to "apk")),
     ) ?: return ControlPlaneAnswer(HttpStatusCode.OK, """{"status":"busy"}""")
-    val claimed = dependencies.pending.claim(token)
+    // The admission check runs under the pending store's lock, immediately before custody transfers.
+    var executionRefused = false
+    val claimed = dependencies.pending.claimAfter(token) {
+        val admitted = admit()
+        executionRefused = !admitted
+        admitted
+    }
+    if (executionRefused) {
+        InstallProgress.finish(
+            progress,
+            "cancelled",
+            presentation = InstallPresentation("operation-cancelled"),
+        )
+        return ControlPlaneAnswer(HttpStatusCode.Forbidden, RestApiGate.OFF_BODY)
+    }
     if (claimed == null) {
         // The entry vanished between the initial check and the lane grant (discarded, replaced or
         // expired). Release the lane with an honest status rather than leaving it stranded busy.
@@ -528,7 +546,7 @@ private suspend fun handleApkFetchFromUrl(call: OpCall, routes: ControlPlaneRout
     }
     val echo = requestEcho(request)
     // An ended managed origin cannot admit a new transfer.
-    if ((call as? ManageOpCall)?.managed?.approval?.admit() == false) {
+    if ((call as? ManageOpCall)?.managed?.lifetime?.admit() == false) {
         call.respondText("""{"ok":false,"error":"cancelled"$echo}""", ContentType.Application.Json, CLIENT_CLOSED_REQUEST)
         return
     }

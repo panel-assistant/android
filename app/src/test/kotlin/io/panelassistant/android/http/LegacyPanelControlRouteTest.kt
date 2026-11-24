@@ -9,7 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
 
-internal class HardenedControlContractTest : PanelRuntimeRig() {
+internal class LegacyPanelControlRouteTest : PanelRuntimeRig() {
     private fun withLegacyMode(
         systemDaemon: FakeDaemon = FakeDaemon(),
         screenOffTimeout: ScreenTimeoutController? = null,

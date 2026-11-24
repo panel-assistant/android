@@ -383,6 +383,7 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
             ownerChoices = { Config.adbOwnerChoiceEpoch.get() - choicesAtStart },
             migrationDue = { config.adbLeaseMigrationDue() && !rig.adb.hasPendingDisable() },
             migrationComplete = { config.completeAdbLeaseMigration() },
+            ownerOff = { config.networkAdbExplicitOff },
             healthy = healthy,
         )
         // Production installs the runtime as the lease owner where it is created, with the same reopen rule.
@@ -1096,6 +1097,61 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
         assertFalse(rig.adb.isPersisted())
         assertFalse(helper.listening)
         assertEquals(0, helper.recovers)
+    }
+
+    @Test fun savedOwnerOffDoesNotAdoptAnIncumbentLeaseOrCloseItsEmergencyReopen() = panel(
+        before = { it.holdLeftByEarlierVersion() },
+        initialPreferences = mapOf(
+            "device_local_hardened_security" to true,
+            "device_local_network_adb_explicit_off" to true,
+        ),
+    ) { rig, helper, _ ->
+        assertFalse(helper.listening)
+        advanceTimeBy(300_001L); runCurrent()
+        assertEquals(0, helper.arms + helper.beats + helper.recovers)
+        helper.lapse()
+        assertTrue(rig.tmp.resolve("network-adb-recovery.fence").createNewFile())
+        advanceTimeBy(65_000L); runCurrent()
+        assertTrue("native emergency expiry can reopen an inherited lease", helper.listening)
+        assertTrue(rig.config.networkAdbExplicitOff)
+        assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "network_adb", "true"))
+        assertFalse(rig.config.networkAdbExplicitOff)
+        assertTrue(helper.listening)
+    }
+
+    @Test fun ownerOffRenewsOnlyTheLeaseThisProcessArmed() = keptOff { rig, helper, runtime ->
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
+        // Isolate the two saved choices from the Keep ADB off door's intentional give-back.
+        assertTrue(rig.config.setAdbKeepOff(false))
+        var lastRenewal = testScheduler.currentTime
+        helper.duringRequest = { operation ->
+            if (operation == "beat") lastRenewal = testScheduler.currentTime
+        }
+        runtime.session("reconnected", true)
+        runCurrent()
+        advanceTimeBy(300_001L); runCurrent()
+        if (testScheduler.currentTime - lastRenewal >= 300_000L) helper.lapse()
+        assertTrue("the helper accepted the original nonce after reconnect", beatsRenewed > 0)
+        assertFalse(helper.listening)
+        assertEquals(1, helper.arms)
+        assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "network_adb", "true"))
+        assertFalse(rig.config.networkAdbExplicitOff)
+        advanceTimeBy(300_001L); runCurrent()
+        assertTrue(helper.listening)
+        assertEquals(1, helper.recovers)
+    }
+
+    @Test fun intentionalRecoverySupersedesRenewalWithoutChangingOwnerOff() = keptOff { rig, helper, runtime ->
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
+        assertTrue(rig.config.setAdbKeepOff(false))
+        assertEquals("applied", runtime.request("adb.recover", JSONObject(), { true }).outcome)
+        runtime.session("reconnected", true)
+        runCurrent()
+        advanceTimeBy(65_000L); runCurrent()
+        assertTrue(rig.config.networkAdbExplicitOff)
+        assertTrue(helper.listening)
+        assertEquals(0, beatsRenewed)
+        assertEquals(1, helper.arms)
     }
 
     @Test fun upgradingDoesNotSendARecoveryWhileANetworkAdbDisableIsPending() = panel(

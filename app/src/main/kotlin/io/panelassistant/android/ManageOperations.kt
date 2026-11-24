@@ -1,6 +1,7 @@
 package io.panelassistant.android
 
 import android.util.Log
+import io.panelassistant.android.http.RestApiGate
 import io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import java.util.concurrent.ConcurrentHashMap
@@ -59,13 +60,14 @@ internal class ManageRequest(
     val args: JSONObject,
     val origin: CommandOrigin,
     val blobs: ManageBlobs?,
-    val approval: ManageApproval? = null,
+    val lifetime: ManageOperationLifetime? = null,
 )
 
-/** Serialize operation admission against the connection closing. */
-internal class ManageApproval(
+/** Serialize operation admission against the connection closing or losing permission. */
+internal class ManageOperationLifetime(
     private val lock: Any,
     val owner: String,
+    private val admitsExecution: () -> Boolean,
 ) {
     private var closed = false
     private var admitted = false
@@ -75,7 +77,9 @@ internal class ManageApproval(
     }
 
     fun admit(): Boolean = synchronized(lock) {
-        if (closed) false else { admitted = true; true }
+        if (closed) return@synchronized false
+        if (!admitted) admitted = admitsExecution()
+        admitted
     }
 }
 
@@ -207,7 +211,7 @@ internal class ManageOperations(
     private class Recorded(var answer: ManageReply?, val waiters: MutableList<(ManageReply) -> Unit>)
 
     private val lock = Any()
-    private val approvalHolders = mutableSetOf<ManageApproval>()
+    private val operationLifetimes = mutableSetOf<ManageOperationLifetime>()
     /** Command answers by origin approval key, then command ID, oldest first; a running command has none. */
     private val remembered = HashMap<String, LinkedHashMap<String, Recorded>>()
     private val subscriptions = HashMap<String, LinkedHashMap<String, FamilySubscription>>()
@@ -230,7 +234,7 @@ internal class ManageOperations(
             return done(ManageReply.refused(PanelAssistantCommandProcessor.CODE_UNKNOWN_COMMAND))
         }
         if (entry.kind == ManageKind.READ) {
-            val request = trackedRequest(op, args, origin, blobs)
+            val request = ManageRequest(op, args, origin, blobs)
             // Started even if this owner stops first, so a stop answers it as failed rather than dropping it.
             scope.launch(start = CoroutineStart.ATOMIC) {
                 val answer = try {
@@ -283,22 +287,22 @@ internal class ManageOperations(
     }
 
     private fun trackedRequest(op: String, args: JSONObject, origin: CommandOrigin, blobs: ManageBlobs?): ManageRequest {
-        val approval = synchronized(lock) {
-            ManageApproval(lock, origin.subscriptionOwner).also { approvalHolders += it }
+        val lifetime = synchronized(lock) {
+            ManageOperationLifetime(lock, origin.subscriptionOwner, origin.admitsExecution).also { operationLifetimes += it }
         }
-        return ManageRequest(op, args, origin, blobs, approval)
+        return ManageRequest(op, args, origin, blobs, lifetime)
     }
 
     private suspend fun run(entry: ManageTable.Entry, request: ManageRequest): ManageReply =
         try {
-            entry.handler.handle(request)
+            if (request.origin.admitsExecution()) entry.handler.handle(request) else RestApiGate.refusedReply()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             Log.w(TAG, "operation ${request.op} failed", error)
             ManageReply.failed()
         } finally {
-            request.approval?.let { lifetime -> synchronized(lock) { approvalHolders.remove(lifetime) } }
+            request.lifetime?.let { lifetime -> synchronized(lock) { operationLifetimes.remove(lifetime) } }
         }
 
     /**
@@ -336,14 +340,14 @@ internal class ManageOperations(
     /** End every subscription [origin]'s owner holds (that socket only, when it has one), as a door does when its connection closes. */
     fun closeOrigin(origin: CommandOrigin) {
         val held = synchronized(lock) {
-            approvalHolders.filter { it.owner == origin.subscriptionOwner }.forEach { it.close() }
+            operationLifetimes.filter { it.owner == origin.subscriptionOwner }.forEach { it.close() }
             subscriptions.remove(origin.subscriptionOwner)?.values?.toList().orEmpty()
         }
         held.forEach { it.stop() }
     }
 
     fun stop() {
-        synchronized(lock) { approvalHolders.toList().forEach { it.close() } }
+        synchronized(lock) { operationLifetimes.toList().forEach { it.close() } }
         job.cancel()
         // Commands still running are answered here or by their own cancellation, whichever takes them first.
         val unanswered = synchronized(lock) {

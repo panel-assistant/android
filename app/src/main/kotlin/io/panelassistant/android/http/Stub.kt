@@ -36,6 +36,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ClosedSendChannelException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONObject
@@ -411,25 +412,45 @@ private fun Route.uiSocket(
         val origin = CommandOrigin.peer(peerAddress).withConnection(UUID.randomUUID().toString())
             .withHeaders(doorHeaders(call.request.headers))
         // One sender, so frames leave in the order they were queued.
-        val queued = Channel<Pair<JSONObject, () -> Unit>>(Channel.UNLIMITED)
+        val queued = Channel<UiSocketOutput>(Channel.UNLIMITED, onUndeliveredElement = { it.after() })
         val loopback = isLoopbackPeer(peerAddress)
-        val frames = UiFrames(dispatcher, origin, this, uploads = blobs, admits = { kind, op, args ->
-            loopback || !restApiOff() || (kind == "manage" && lanRead(op, args))
-        }) { frame, after -> queued.trySend(frame to after) }
+        val admitsWithoutRest: (String, String, JSONObject) -> Boolean = { kind, op, args ->
+            loopback || (kind == "manage" && lanRead(op, args))
+        }
+        fun enqueue(frame: JSONObject, after: () -> Unit, authorized: (() -> Boolean)?) {
+            if (queued.trySend(UiSocketOutput(frame, after, authorized)).isFailure) after()
+        }
+        val frames = UiFrames(
+            dispatcher, origin, this, uploads = blobs,
+            admits = { kind, op, args -> admitsWithoutRest(kind, op, args) || !restApiOff() },
+            admitsWithoutRest = admitsWithoutRest,
+            sendObservation = if (loopback) null else ::enqueue,
+        ) { frame, after -> enqueue(frame, after, null) }
         launch {
-            for ((frame, after) in queued) {
+            for ((frame, after, authorized) in queued) {
                 try {
-                    val subscription = frame.optString("subscription")
-                    if (subscription.isEmpty() || frames.admitsObservation(subscription)) {
-                        outgoing.send(Frame.Text(frame.toString()))
+                    val message = Frame.Text(frame.toString())
+                    if (authorized == null) {
+                        outgoing.send(message)
+                    } else {
+                        // A suspended send could enqueue the observation after the permission was withdrawn.
+                        while (authorized()) {
+                            val sent = outgoing.trySend(message)
+                            if (sent.isSuccess || sent.isClosed) break
+                            delay(OBSERVATION_SEND_RETRY_MS)
+                        }
                     }
-                    after()
                 } catch (_: ClosedSendChannelException) {
+                } finally {
+                    after()
                 }
             }
         }
         val authObserver = if (loopback) null else observeRestApi {
-            if (restApiOff()) launch { frames.recheckSubscriptions() }
+            if (restApiOff()) {
+                frames.revokeRestAuthority()
+                launch { frames.recheckSubscriptions() }
+            }
         }
         try {
             for (frame in incoming) {
@@ -439,12 +460,14 @@ private fun Route.uiSocket(
         } finally {
             authObserver?.close()
             generationEnded.close()
-            queued.close()
             frames.close()
+            queued.cancel()
         }
     }
 }
 
+
+private data class UiSocketOutput(val frame: JSONObject, val after: () -> Unit, val authorized: (() -> Boolean)?)
 
 /** Ordinary Visit reads for a direct LAN peer while the managed REST API is off. */
 internal fun admitsLanVisitRead(op: String, args: JSONObject): Boolean = when (op) {
@@ -468,3 +491,4 @@ private val LAN_VISIT_READS = setOf(
 
 /** Frames into the panel are capped at 2 MiB (section 20.1); larger bodies move as blobs. */
 private const val MAX_FRAME_BYTES = 2L * 1024 * 1024
+private const val OBSERVATION_SEND_RETRY_MS = 10L

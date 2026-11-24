@@ -21,6 +21,10 @@ internal data class CommandOrigin private constructor(
     val headers: Map<String, String> = emptyMap(),
     /** Rechecked by managed profile admission after waiting for the registry owner. */
     val admitsManagedProfile: () -> Boolean = { true },
+    /** Rechecked when a direct Visit request reaches the operation owner. */
+    val admitsExecution: () -> Boolean = { true },
+    /** Local approval acquired by a socket frame is usable only by the replay of that frame. */
+    val approvalScope: String? = null,
 ) {
     val isPanelAssistant: Boolean get() = approvalKey == PANEL_ASSISTANT
     val isUser: Boolean get() = approvalKey.startsWith(USER_PREFIX)
@@ -41,6 +45,9 @@ internal data class CommandOrigin private constructor(
     val subscriptionOwner: String get() = connection?.let { "$approvalKey#$it" } ?: approvalKey
 
     fun withManagedProfileAdmission(admit: () -> Boolean) = copy(admitsManagedProfile = admit)
+
+    fun withExecutionAdmission(admit: () -> Boolean, approvalScope: String? = null) =
+        copy(admitsExecution = admit, approvalScope = approvalScope)
 
     fun withRequestId(requestId: String?): CommandOrigin = copy(requestId = requestId)
 

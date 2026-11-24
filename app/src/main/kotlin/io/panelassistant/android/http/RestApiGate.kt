@@ -1,5 +1,8 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.ManageReply
+import io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor
+import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import org.json.JSONObject
 import java.net.Inet4Address
 import java.net.Inet6Address
@@ -15,6 +18,13 @@ internal object RestApiGate {
         .put("error", "rest_api_off")
         .put("message", "The REST API is off. Turn it on in the panel's settings: System, REST API.")
         .toString()
+
+    fun refusedReply() = ManageReply(
+        PanelAssistantTransportProtocol.OUTCOME_REFUSED,
+        PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE,
+        JSONObject(OFF_BODY),
+        status = 403,
+    )
 
     /**
      * [host] as address bytes when it is an IP literal, IPv4-mapped IPv6 unmapped to IPv4; null for anything else.

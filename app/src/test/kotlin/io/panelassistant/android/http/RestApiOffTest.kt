@@ -781,6 +781,45 @@ class RestApiOffTest {
             }
         }
 
+    @Test fun `Visit rejects a reused live subscription id and lets it be used after unsubscribe`() =
+        served { config, _, _ ->
+            grant(config)
+            val browser = createClient { install(WebSockets) }
+            browser.webSocket("/ui", request = { header(HttpHeaders.Host, "localhost") }) {
+                suspend fun receive() =
+                    withTimeout(20_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
+
+                suspend fun request(id: String, op: String, args: JSONObject): JSONObject {
+                    send(Frame.Text(JSONObject().put("kind", "manage").put("command_id", id)
+                        .put("op", op).put("args", args).toString()))
+                    return receive().also { assertEquals(id, it.optString("command_id"), it.toString()) }
+                }
+
+                suspend fun subscribe(family: String) =
+                    request("visible", "subscribe", JSONObject().put("family", family))
+
+                suspend fun assertSubscription(family: String) {
+                    val sample = receive()
+                    assertEquals("visible", sample.getString("subscription"))
+                    assertEquals(family, sample.getJSONArray("observations").getJSONObject(0).getString("channel"))
+                }
+
+                val install = subscribe("install")
+                assertEquals("visible", install.getJSONObject("result").getString("subscription"))
+                assertSubscription("install")
+
+                val duplicate = subscribe("health")
+                assertEquals("refused", duplicate.getString("outcome"), duplicate.toString())
+                assertEquals("invalid_value", duplicate.getString("code"))
+
+                val removed = request("remove", "unsubscribe", JSONObject().put("subscription", "visible"))
+                assertEquals("applied", removed.getString("outcome"), removed.toString())
+                val health = subscribe("health")
+                assertEquals("visible", health.getJSONObject("result").getString("subscription"))
+                assertSubscription("health")
+            }
+        }
+
     @Test fun `managed REST opt-out protects existing direct blob downloads`() = served { config, fixture, peer ->
         val blob = fixture.stubBlobs.put("sample bytes".toByteArray(), "text/plain").getString("url")
         grant(config)

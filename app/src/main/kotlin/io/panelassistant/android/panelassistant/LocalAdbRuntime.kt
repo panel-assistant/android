@@ -82,6 +82,7 @@ internal class LocalAdbRuntime(
     // True while an optional upgrade give-back is still due and no durable OFF instruction supersedes it.
     private val migrationDue: () -> Boolean = { true },
     private val migrationComplete: () -> Unit = {},
+    private val ownerOff: () -> Boolean = { false },
     // How long an owner's press made while the helper is answering waits for its own result.
     private val pressWaitMs: Long = 5_000L,
     private val recoveryAsset: LocalAdbAsset? = null,
@@ -100,6 +101,8 @@ internal class LocalAdbRuntime(
     @Volatile private var granted = false
     @Volatile private var compatibleHistory = false
     @Volatile private var recoveryOwnerSeen = false
+    // Only accessed under effects. STATUS does not disclose the nonce required for renewal.
+    private var armedNonce: String? = null
 
     // A structural su refusal need not hide a compatible running ordinary helper. This short read-only
     // capability check runs per PA hello; the eventual action independently admits its carrying socket.
@@ -124,31 +127,32 @@ internal class LocalAdbRuntime(
                 if (generation.get() != current) return@withEffects
                 if (!granted) {
                     // A session that does not grant local ADB cannot arm; a lease the owner wants kept is kept.
-                    returnLegacyLease(current)
+                    if (ownerOff() && !keepOff()) {
+                        if (armedNonce != null && healthy()) maintainOwnerOffLocked(current, readOwnerState()) { leaseOperation = it }
+                    } else returnLegacyLease(current)
                     publish()
                     return@withEffects
                 }
                 val state = currentDaemon()
-                if (generation.get() == current && state != null && !keepOff()) {
-                    returnLegacyLease(current)
+                if (generation.get() == current && !keepOff()) {
+                    if (state == null) leaseDiagnostics.skip("state_unavailable", "startup")
+                    if (ownerOff()) {
+                        if (armedNonce != null && healthy()) maintainOwnerOffLocked(current, state) { leaseOperation = it }
+                    } else if (state != null) returnLegacyLease(current)
                     publish()
                 } else if (generation.get() == current && state != null && healthy()) {
                     leaseOperation = "arm"
-                    endpoint.arm(fresh) { write ->
-                        RemoteDebugSecurityTransitionGate.withLock {
-                            generation.get() == current && keepOff() && transition { write(); true }
-                        }
-                    }.also { if (it) { leaseDiagnostics.arm(); runCatching { helperOpened(false) } } else leaseDiagnostics.skip("arm_false", "arm") }
+                    armLocked(current, fresh)
                     leaseOperation = "publish"
                     publish()
                 } else if (state == null) leaseDiagnostics.skip("state_unavailable", "startup")
                   else if (generation.get() == current) leaseDiagnostics.skip("unhealthy", "startup")
             } } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
               catch (_: Exception) {
-                  if (leaseOperation == "state" || leaseOperation == "arm") leaseDiagnostics.skip("socket_error", leaseOperation)
+                  if (leaseOperation != "publish") leaseDiagnostics.skip("socket_error", leaseOperation)
                   publish()
               }
-            if ((granted || (retainExistingLease && keepOff())) && generation.get() == current) {
+            if ((granted || (retainExistingLease && (keepOff() || ownerOff()))) && generation.get() == current) {
                 while (scope.isActive && generation.get() == current) {
                     delay(30_000)
                     if (!healthy()) { leaseDiagnostics.skip("unhealthy"); continue }
@@ -179,6 +183,7 @@ internal class LocalAdbRuntime(
     private fun reconcileLocked(current: Long, fresh: String, periodic: Boolean, operation: (String) -> Unit) {
         val state = if (granted) currentDaemon() else readOwnerState()
         when {
+            !keepOff() && ownerOff() -> maintainOwnerOffLocked(current, state, operation)
             state == null -> {
                 // Structural su failure can coexist with an installed helper. A helper that has answered
                 // in this runtime can become temporarily unavailable, and its outages still matter.
@@ -189,25 +194,57 @@ internal class LocalAdbRuntime(
             !keepOff() -> returnLegacyLease(current)
             !state.managed && granted -> {
                 operation("arm")
-                endpoint.arm(fresh) { write ->
-                    RemoteDebugSecurityTransitionGate.withLock {
-                        generation.get() == current && keepOff() && transition { write(); true }
-                    }
-                }.also { if (it) { leaseDiagnostics.arm(); runCatching { helperOpened(false) } } else leaseDiagnostics.skip("arm_false", "arm") }
+                armLocked(current, fresh)
                 operation("publish")
                 publish()
             }
             else -> {
                 operation("beat")
-                if (endpoint.beat(fresh) { write -> RemoteDebugSecurityTransitionGate.withLock {
-                    if (generation.get() == current && nonce == fresh) { write(); true } else false
-                } }) leaseDiagnostics.beat() else leaseDiagnostics.skip("beat_false", "beat")
+                beatLocked(current, fresh) { nonce == fresh && keepOff() }
             }
         }
     }
 
+    private fun maintainOwnerOffLocked(current: Long, state: LocalAdbState?, operation: (String) -> Unit) {
+        // A released helper's STATUS cannot prove whose lease it holds. ARM can close an
+        // unrelated listener after an expiry, so only renew a lease this runtime actually armed.
+        val lease = armedNonce ?: return
+        if (state == null || state.securityUnverified) return
+        if (!state.managed || state.recoveryHold) {
+            armedNonce = null
+            return
+        }
+        operation("beat")
+        beatLocked(current, lease) {
+            armedNonce == lease && !keepOff() && ownerOff() && !ManagedNetworkAdb.panelAssistantHold
+        }
+    }
+
+    private fun armLocked(current: Long, fresh: String) {
+        val armed = endpoint.arm(fresh) { write ->
+            RemoteDebugSecurityTransitionGate.withLock {
+                generation.get() == current && granted && keepOff() && transition { write(); true }
+            }
+        }
+        if (armed) {
+            armedNonce = fresh
+            leaseDiagnostics.arm()
+            runCatching { helperOpened(false) }
+        } else leaseDiagnostics.skip("arm_false", "arm")
+    }
+
+    private fun beatLocked(current: Long, fresh: String, desired: () -> Boolean) {
+        val renewed = endpoint.beat(fresh) { write -> RemoteDebugSecurityTransitionGate.withLock {
+            if (generation.get() != current || !desired()) return@withLock false
+            write()
+            true
+        } }
+        // An absent acknowledgement cannot distinguish a rejected nonce from a connection loss.
+        if (renewed) leaseDiagnostics.beat() else leaseDiagnostics.skip("beat_false", "beat")
+    }
+
     private fun returnLegacyLease(current: Long) {
-        fun stillDue() = generation.get() == current && ownerChoices() == 0L && !keepOff() && migrationDue()
+        fun stillDue() = generation.get() == current && ownerChoices() == 0L && !keepOff() && !ownerOff() && migrationDue()
         if (stillDue() && giveBackLocked(::stillDue) && stillDue()) migrationComplete()
     }
 
@@ -222,7 +259,10 @@ internal class LocalAdbRuntime(
         if (!state.managed) return true
         val answer = endpoint.recover(newNonce()) { write ->
             RemoteDebugSecurityTransitionGate.withLock {
-                stillCurrent() && !keepOff() && transition { helperOpened(true); write(); true }
+                stillCurrent() && !keepOff() && transition {
+                    armedNonce = null
+                    helperOpened(true); write(); true
+                }
             }
         }
         val after = runCatching { readOwnerState() }.getOrNull()
@@ -407,7 +447,10 @@ internal class LocalAdbRuntime(
                         RemoteDebugSecurityTransitionGate.withLock {
                             when {
                                 !currentRequest() -> false
-                                op == "adb.recover" -> transition { helperOpened(true); write(); true }
+                                op == "adb.recover" -> transition {
+                                    armedNonce = null
+                                    helperOpened(true); write(); true
+                                }
                                 else -> { write(); true }
                             }
                         }
@@ -524,7 +567,9 @@ internal class LocalAdbRuntime(
                 helperOpened = { open -> io.panelassistant.android.control.adbOpenedByHelper(config, open) },
                 ownerChoices = { Config.adbOwnerChoiceEpoch.get() },
                 migrationDue = { config.adbLeaseMigrationDue() && !adb.hasPendingDisable() },
-                migrationComplete = { config.completeAdbLeaseMigration() }, recoveryAsset = staging,
+                migrationComplete = { config.completeAdbLeaseMigration() },
+                ownerOff = { config.networkAdbExplicitOff },
+                recoveryAsset = staging,
                 // Stock firmware can report EACCES from PATH lookup even when no su is executable.
                 hasExecutableSu = { suSearchPath().any { File(it, "su").canExecute() } })
                 .also { ManagedNetworkAdb.owner = it }

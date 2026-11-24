@@ -252,6 +252,8 @@ internal class PaneldServerHttpFixture(
 
     fun mount(application: Application) = server.mount(application)
 
+    fun useDoor(door: io.panelassistant.android.ManageDoor) = server.field("door", { door })
+
     fun useVoice(
         hasMicrophone: Boolean,
         enabled: Boolean = false,

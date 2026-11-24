@@ -520,10 +520,12 @@ internal class PanelCommandDispatcher(
      *  enable direction waits for a local approval first, so no remote message alone can put this panel's
      *  camera into service. Disabling ends a live session immediately. */
     private fun handleCameraEnabled(on: Boolean) {
-        requireCameraEnableAdmission(on, hasCamera() == true) {
-            requireCameraApproval()
+        val cameraAvailable = hasCamera() == true
+        config.synchronizedTransaction {
+            if (currentOrigin.get()?.admitsExecution?.invoke() == false) throw CommandAuthorityRevoked()
+            requireCameraEnableAdmission(on, cameraAvailable) { requireCameraApproval() }
+            check(config.commitCameraEnabled(on)) { "camera switch could not be persisted" }
         }
-        check(config.commitCameraEnabled(on)) { "camera switch could not be persisted" }
         // The same actuation the HTTP reconfigure path performs, so both routes converge on one owner.
         onCameraEnabledChanged()
         core.reconcile("camera_enabled")
@@ -754,8 +756,9 @@ internal class PanelCommandDispatcher(
     private fun requireCameraApproval() {
         val operation = SensitiveOperation.CAMERA_ENABLE
         val origin = checkNotNull(currentOrigin.get()) { "camera enable dispatched without an origin" }
+        val payload = origin.approvalScope?.let { "camera_enabled\u0000enable\u0000$it" } ?: "camera_enabled\u0000enable"
         val (decision, approvalId) = LocalApprovalBroker.instance.request(
-            operation, origin.approvalKey, "camera_enabled\u0000enable", "Serve this panel's camera to Home Assistant",
+            operation, origin.approvalKey, payload, "Serve this panel's camera to Home Assistant",
         )
         if (decision != ApprovalBroker.Decision.APPROVED) {
             throw SensitiveApprovalPendingException(
@@ -1478,13 +1481,15 @@ private object ZigbeeActuationCoordinators {
 /** A sensitive remote command is waiting for [approvalId] to be approved on the panel's own screen. */
 internal class SensitiveApprovalPendingException(val approvalId: String, message: String) : IllegalStateException(message)
 
+private class CommandAuthorityRevoked : IllegalStateException("command authority was revoked")
+
 internal class ScreenSleepRefusalException : IllegalStateException("screen off was refused")
 
 /** How a command handler's outcome reads on the native transport. */
 internal fun panelAssistantCommandResult(failure: Exception?): PanelAssistantCommandResult = when (failure) {
     null -> PanelAssistantCommandResult.Applied
     is SensitiveApprovalPendingException -> PanelAssistantCommandResult.ApprovalPending(failure.approvalId)
-    is DeviceCredentialRebootRefusalException ->
+    is DeviceCredentialRebootRefusalException, is CommandAuthorityRevoked ->
         PanelAssistantCommandResult.Refused(PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE)
     is ScreenSleepRefusalException ->
         PanelAssistantCommandResult.Refused(PanelAssistantCommandProcessor.CODE_HARDWARE_UNAVAILABLE)

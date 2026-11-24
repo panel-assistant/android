@@ -51,7 +51,7 @@ import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-class HardenedRelayInputTest {
+class RestOffRelayControlTest {
     private companion object {
         const val SESSION = "relay-session"
         const val LAN_PEER = "192.168.50.20"

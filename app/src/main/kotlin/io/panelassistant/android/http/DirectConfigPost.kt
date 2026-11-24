@@ -264,12 +264,17 @@ internal class DirectConfigPost(
         var ambientSourceValidationStale = false
         var autoSleepPrerequisiteStale = false
         var directAdmissionStale = false
+        var executionRefused = false
         var haBindingRefused = false
         var previous: ConfigBundle? = null
         val committed = withContext(Dispatchers.IO) {
             synchronized(directConfigMutationLock) {
                 val saved = rendererPreparation.transaction {
                     val persisted = config.synchronizedTransaction {
+                    if (!call.origin.admitsExecution()) {
+                        executionRefused = true
+                        return@synchronizedTransaction false
+                    }
                     val currentValues = directMutationValues()
                     if (io.panelassistant.android.config.ConfigHash.of(currentValues) != admissionBaselineHash ||
                         SettingsRegistry.automaticBrightnessBoundsError(
@@ -485,6 +490,10 @@ internal class DirectConfigPost(
                 }
                 saved
             }
+        }
+        if (executionRefused) {
+            call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
+            return
         }
         if (haBindingRefused) {
             respondHaBindingRefused(call)

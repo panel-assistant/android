@@ -7,7 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class HardenedApprovalAssetContractTest {
+class GuardDbApprovalAssetContractTest {
     // Source-text reason: the shipped OpenAPI asset is the public contract, parsed as data.
     private val document = JSONObject(TestSources.asset("openapi.json").readText())
     private val paths = document.getJSONObject("paths")
