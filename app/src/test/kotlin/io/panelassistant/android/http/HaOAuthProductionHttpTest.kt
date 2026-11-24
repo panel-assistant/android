@@ -11,6 +11,7 @@ import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.haRefreshToken
 import io.panelassistant.android.haToken
 import io.panelassistant.android.haUrl
+import io.panelassistant.android.haUrlHandover
 import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.security.HaServerTrust
@@ -38,6 +39,9 @@ import org.junit.Test
 class HaOAuthProductionHttpTest {
     @Test fun `OAuth rebinding removes the former Home Assistant certificate`() =
         signInWithStoredCertificate("https://replacement.example", keepCertificate = false)
+
+    @Test fun `first OAuth sign-in removes a certificate without an existing Home Assistant address`() =
+        signInWithStoredCertificate("https://replacement.example", keepCertificate = false, previousHaUrl = "")
 
     @Test fun `OAuth sign-in for the same Home Assistant keeps its certificate`() =
         signInWithStoredCertificate("https://ha.example/", keepCertificate = true)
@@ -163,13 +167,19 @@ class HaOAuthProductionHttpTest {
         }
     }
 
-    private fun signInWithStoredCertificate(haUrl: String, keepCertificate: Boolean) = withOAuth(
+    private fun signInWithStoredCertificate(
+        haUrl: String,
+        keepCertificate: Boolean,
+        previousHaUrl: String = "https://ha.example",
+    ) = withOAuth(
         exchangeResult = HaLink.AuthorizationCodeExchange.Success(HaLink.OAuthTokens("fixture", "fixture-refresh", 3600)),
     ) { fixture, _ ->
         val certificate = HaServerTrust.toPem(
             HaServerTrust.parsePem(requireNotNull(javaClass.getResource("/ha-server-trust/ca.pem")).readText()),
         )
-        assertTrue(fixture.config.setHaConnection("https://ha.example", "original"))
+        if (previousHaUrl.isNotBlank()) assertTrue(fixture.config.setHaConnection(previousHaUrl, "original"))
+        assertEquals(previousHaUrl, fixture.config.haUrl)
+        assertEquals("", fixture.config.haUrlHandover)
         fixture.values[HaServerTrust.SETTING_KEY] = certificate
         assertEquals(certificate, fixture.config.stringPref(HaServerTrust.SETTING_KEY))
         activateRestOff(fixture.config)

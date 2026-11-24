@@ -115,7 +115,7 @@ class HaCertificateRecoveryRouteTest {
             assertStatus(HttpStatusCode.Forbidden, recover(replacement, nonce, sign(pairing, nonce, replacement)))
             assertEquals(NEW_URL, config.haUrl)
             assertEquals("new-access", config.haToken)
-            assertEquals(canonical(original), config.certificates())
+            assertEquals("", config.certificates())
         }
     }
 

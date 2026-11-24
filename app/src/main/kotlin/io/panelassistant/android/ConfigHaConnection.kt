@@ -220,8 +220,8 @@ internal fun haTrustAddressChanges(
         else previousOrigin != canonicalHaOrigin(newUrl)
     }
     val pendingAddress = newUrl ?: newHandoverUrl ?: return false
-    return previousHandoverUrl.isNotBlank() &&
-        HaServerTrust.httpsHostOf(pendingAddress) != HaServerTrust.httpsHostOf(previousHandoverUrl)
+    if (previousHandoverUrl.isBlank()) return pendingAddress.isNotBlank()
+    return HaServerTrust.httpsHostOf(pendingAddress) != HaServerTrust.httpsHostOf(previousHandoverUrl)
 }
 
 /** The sign-in left after [incoming] moves the panel from [previousUrl] to another Home Assistant: each
