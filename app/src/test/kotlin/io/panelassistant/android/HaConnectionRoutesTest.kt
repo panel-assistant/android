@@ -344,8 +344,7 @@ class HaConnectionRoutesTest {
                 val route = HaConnectionRoutes.current(config)
                 val hello = PanelAssistantSession(
                     protocol = 5, token = "hello-token", integrationVersion = "1.1.0",
-                    capabilities = listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_RETIRED,
-                        PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL),
+                    capabilities = listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL),
                     connectedPeer = InetAddress.getByName("192.0.2.6"),
                     restApiFallbackKey = verifierHex,
                     connection = advertisement().takeIf { advertisesRoutes },
@@ -359,7 +358,7 @@ class HaConnectionRoutesTest {
                 var wroteBeforeLookup = false
                 val accepted = bindAcceptedHello(config, route, hello) {
                     lookedUp = true
-                    wroteBeforeLookup = config.restApiOptionalGranted || config.uiRoutesClosed ||
+                    wroteBeforeLookup = config.restApiOptionalGranted ||
                         HaConnectionRoutes.panelAssistantEntryId(config) != null
                     if (duringLookup) {
                         Thread(rebind).start()
@@ -376,7 +375,6 @@ class HaConnectionRoutesTest {
                 assertEquals(case, duringLookup, completedDuringLookup)
                 assertEquals(case, current, accepted)
                 assertEquals(case, current, config.restApiOptionalGranted)
-                assertEquals(case, current, config.uiRoutesClosed)
                 assertEquals(case, if (current) listOf("192.0.2.6", "192.168.50.8") else emptyList<String>(), config.haSessionPeers)
                 assertEquals(case, if (current && advertisesRoutes) "entry" else null, HaConnectionRoutes.panelAssistantEntryId(config))
                 assertEquals(case, if (current) "dev1" else null, PanelAssistantHaFactsStore.read(config)?.deviceId)

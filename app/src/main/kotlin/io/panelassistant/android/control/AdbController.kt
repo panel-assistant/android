@@ -68,7 +68,7 @@ class AdbController internal constructor(
         ),
         managedOff = {
             io.panelassistant.android.panelassistant.RootLocalAdbEndpoint().state()
-                ?.let { it.managed && !it.recoveryHold && !it.securityUnverified } == true
+                ?.managedOff == true
         },
     )
 
@@ -456,7 +456,7 @@ class AdbController internal constructor(
             directListenerRead: (String) -> String? = ::readTcpListenerInventoryDirect,
             managedOff: () -> Boolean = {
                 io.panelassistant.android.panelassistant.RootLocalAdbEndpoint().state()
-                    ?.let { it.managed && !it.recoveryHold } == true
+                    ?.managedOff == true
             },
             monotonicMs: () -> Long = SystemClock::elapsedRealtime,
             waitMs: (Long) -> Boolean = ::waitForNetworkAdb,

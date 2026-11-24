@@ -412,7 +412,6 @@ class PaneldServer internal constructor(
                 allowedHosts = { config.httpAllowedHosts + ownHostNames() },
                 setupNeedsUser = { setupState.setupNeedsUser() },
                 setupRedirectLocation = ::setupRedirectLocation,
-                uiRoutesClosed = { config.uiRoutesClosed },
                 localEntityEditsBlocked = { config.dashboardEntityServerManaged },
                 restApiAuthorization = config::restApiAuthorization,
                 restApiProof = restApiProof,

@@ -162,7 +162,7 @@ class ConfigPostProductionRouteTest {
                         send(Frame.Text(frame.put("kind", "manage").put("command_id", id).toString()))
                         while (id !in socket) {
                             val answer = JSONObject((incoming.receive() as Frame.Text).readText())
-                            if (answer.optString("outcome") != "pending_approval") socket[answer.getString("command_id")] = answer
+                            socket[answer.getString("command_id")] = answer
                         }
                     }
                 }

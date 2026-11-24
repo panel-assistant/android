@@ -1,5 +1,6 @@
 package io.panelassistant.android.panelassistant
 
+import io.panelassistant.android.security.ApprovalBroker
 import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
@@ -477,7 +478,7 @@ class PanelAssistantFilterTransportOwnerTest {
             requests = requests,
             commands = if (fullOffer) object : PanelAssistantCommandSink {
                 override fun submit(command: PanelAssistantCommand, done: (PanelAssistantCommandResult) -> Unit) = Unit
-                override fun approvalState(approvalId: String) = PanelAssistantApprovalState.ABSENT
+                override fun approvalState(approvalId: String) = ApprovalBroker.State.ABSENT
                 override fun withdrawApproval(approvalId: String) = Unit
             } else null,
             management = if (fullOffer) PanelAssistantManagement.of(

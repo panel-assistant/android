@@ -70,12 +70,10 @@ import io.panelassistant.android.http.ConfigDiscoverySuggestions
 import io.panelassistant.android.http.DiagReader
 import io.panelassistant.android.http.retainCompanionLeaseUntilHelperIdle
 import io.panelassistant.android.logship.LogCapture
-import io.panelassistant.android.security.ApprovalBroker
 import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.sensors.SensorReporter
 import io.panelassistant.android.sensors.SensorLightPublisher
 import io.panelassistant.android.sensors.submitIlluminanceIfExposed
-import io.panelassistant.android.panelassistant.PanelAssistantApprovalState
 import io.panelassistant.android.panelassistant.PanelAssistantCommand
 import io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor
 import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
@@ -436,8 +434,8 @@ class PaneldService internal constructor(
         } else io.panelassistant.android.panelassistant.PanelAssistantChannelCatalog.describe(wire)
     })
 
-    // Native transport commands reach the current runtime generation's ordered command authority and the
-    // same approval broker as every other remote command.
+    // Native transport commands reach the current runtime generation's ordered command authority; the camera's
+    // on-panel approval goes through the shared approval broker.
     private val panelAssistantCommands = object : PanelAssistantCommandSink {
         override fun submit(command: PanelAssistantCommand, done: (PanelAssistantCommandResult) -> Unit) {
             val commands = runCatching { runtime.current().commands }.getOrNull()
@@ -445,12 +443,7 @@ class PaneldService internal constructor(
             commands.submit(command, CommandOrigin.panelAssistant(command.requestId), done)
         }
 
-        override fun approvalState(approvalId: String): PanelAssistantApprovalState =
-            when (LocalApprovalBroker.instance.state(approvalId)) {
-                ApprovalBroker.State.PENDING -> PanelAssistantApprovalState.PENDING
-                ApprovalBroker.State.APPROVED -> PanelAssistantApprovalState.APPROVED
-                ApprovalBroker.State.ABSENT -> PanelAssistantApprovalState.ABSENT
-            }
+        override fun approvalState(approvalId: String) = LocalApprovalBroker.instance.state(approvalId)
 
         override fun withdrawApproval(approvalId: String) {
             LocalApprovalBroker.instance.deny(approvalId)

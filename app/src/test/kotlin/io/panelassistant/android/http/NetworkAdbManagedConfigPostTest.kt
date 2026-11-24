@@ -222,12 +222,11 @@ class NetworkAdbManagedConfigPostTest {
             assertTrue(keptOff.getBoolean("network_adb_managed"))
             assertFalse(keptOff.getJSONObject("apply_pending").has("network_adb"))
             assertEquals("false", keptOff.getJSONObject("apply_pending").getString("touch_sound"))
-            assertEquals("available", keptOff.getString("network_adb_owner_switch"), "one press opens ADB")
             assertFalse(keptOff.has("hardened_mode"))
+            assertFalse(keptOff.has("network_adb_owner_switch"))
 
             val firmwareOpen = values(false, external = true)
             assertFalse(firmwareOpen.getBoolean("network_adb_managed"))
-            assertTrue(firmwareOpen.isNull("network_adb_owner_switch"))
             assertTrue(firmwareOpen.getBoolean("network_adb_external"))
             assertEquals("true", firmwareOpen.getJSONObject("apply_pending").getString("network_adb"))
             assertFalse(values(true, external = true).getBoolean("network_adb_external"), "a held port is not open")

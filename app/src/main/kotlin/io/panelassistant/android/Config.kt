@@ -766,21 +766,6 @@ class Config private constructor(
         prefs.edit().putBoolean(PANEL_ASSISTANT_CONNECTION_SEEN_PREF, true).apply()
     }
 
-    /**
-     * Whether the `:8888` listener serves only the stub (protocol section 20.8): true once a hello from the
-     * bound Panel Assistant granted `rest_retired`, its promise that it makes no REST call to this panel. It
-     * persists through outages and restarts; a later accepted hello that does not grant it reopens the REST routes,
-     * and forgetting the Home Assistant binding reopens them until the new binding grants it.
-     */
-    val uiRoutesClosed: Boolean get() = prefs.getBoolean(UI_ROUTES_CLOSED_PREF, false)
-
-    /** Record the capabilities an accepted hello granted; the one writer of [uiRoutesClosed]. */
-    fun recordPanelAssistantGrant(capabilities: Collection<String>): Boolean {
-        val closed = io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol.CAPABILITY_REST_RETIRED in capabilities
-        if (closed == uiRoutesClosed) return true
-        return durableCommit { putBoolean(UI_ROUTES_CLOSED_PREF, closed) }
-    }
-
     /** Whether the current binding both granted REST fallback and supplied a usable public verifier. */
     val restApiOptionalGranted: Boolean get() = synchronized(CONFIG_LOCK) { restApiVerifier() != null }
 
@@ -1933,6 +1918,7 @@ class Config private constructor(
     companion object {
         internal const val TAG = "ha-paneld/config"
         internal const val PANEL_ASSISTANT_CONNECTION_SEEN_PREF = "migration_notice_connection_seen"
+        /** Retired: written by app 1.0.0 to 1.0.3 when a hello granted `rest_retired`, which none ever did. */
         internal const val UI_ROUTES_CLOSED_PREF = "ui_routes_closed"
         internal const val REST_API_OPTIONAL_GRANTED_PREF = "rest_api_optional_granted"
         private const val REST_API_MANAGED_PREF = "device_local_rest_api_managed"

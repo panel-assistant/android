@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.platform.DaemonLongResult
 import io.panelassistant.android.platform.DaemonStreamResult
 import io.panelassistant.android.control.RemoteDebugAuthorityResult
@@ -633,12 +634,12 @@ class GuardDbBootstrapRoutesTest {
             establishSecurityEpoch = { RemoteDebugSecurityTransitionGate.authorityEpoch().takeIf { debugOff } },
             securityReady = { expected -> debugOff && RemoteDebugSecurityTransitionGate.authorityEpoch() == expected },
             commitSentinel = { _, _ -> GuardDbSentinelCommit.SecurityRefused },
-            authorize = { call, operation, payload, summary ->
+            authorize = { call, payload, summary ->
                 authorizationCalls++
                 val authorized = authorizeSensitiveRequest(
                     call = call,
                     peer = call.request.origin.remoteAddress,
-                    operation = operation,
+                    operation = SensitiveOperation.GUARD_DB_MAINTENANCE,
                     payload = payload,
                     summary = summary,
                     broker = broker,
@@ -712,11 +713,11 @@ class GuardDbBootstrapRoutesTest {
                     is RemoteDebugAuthorityResult.Value -> commit.value
                 }
             },
-            authorize = { call, operation, payload, summary ->
+            authorize = { call, payload, summary ->
                 val authorized = authorizeSensitiveRequest(
                     call = call,
                     peer = call.request.origin.remoteAddress,
-                    operation = operation,
+                    operation = SensitiveOperation.GUARD_DB_MAINTENANCE,
                     payload = payload,
                     summary = summary,
                     broker = broker,

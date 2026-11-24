@@ -197,8 +197,7 @@ internal class PanelAssistantBlobs(
  * A relayed request's bodies (protocol section 20.5): an answer's bytes go up once through the request's own
  * upload [token], and a body the reader uploaded is fetched from the reference Panel Assistant minted and checked
  * before use. The download is written to a file in [dir] (the default temporary directory when null) and kept until
- * [release], once the request has its final answer: Panel Assistant serves a download once, and a request held for
- * its approval on the panel runs again once approved and must read the same body.
+ * [release], once the request has its final answer: Panel Assistant serves a download once.
  */
 internal class PanelAssistantRelayBlobs(
     private val blobs: PanelAssistantBlobs,

@@ -1,7 +1,6 @@
 package io.panelassistant.android.http
 
 import android.util.Log
-import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.control.RemoteDebugAuthorityResult
 import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
 import io.panelassistant.android.util.BoundedStreams
@@ -52,7 +51,8 @@ internal data class GuardDbBootstrapRouteDependencies(
     val establishSecurityEpoch: () -> Long?,
     val securityReady: (Long) -> Boolean,
     val commitSentinel: (Long, GuardDbStartupSentinel) -> GuardDbSentinelCommit,
-    val authorize: suspend (ApplicationCall, SensitiveOperation, String, String) -> Boolean,
+    /** The owner's on-panel approval for this Guard DB request: (call, payload, summary). */
+    val authorize: suspend (ApplicationCall, String, String) -> Boolean,
     val prepare: (GuardDbArmManifest, ((() -> Unit) -> Unit)) -> Boolean,
     val contain: () -> Unit,
     val terminalRetirement: GuardDbTerminalRetirementRouteDependencies? = null,
@@ -63,7 +63,8 @@ internal data class GuardDbTerminalRetirementRouteDependencies(
     val store: GuardDbTerminalRetirementStore,
     val establishSecurityEpoch: () -> Long?,
     val securityReady: (Long) -> Boolean,
-    val authorize: suspend (ApplicationCall, SensitiveOperation, String, String) -> Boolean,
+    /** The owner's on-panel approval for this Guard DB request: (call, payload, summary). */
+    val authorize: suspend (ApplicationCall, String, String) -> Boolean,
 )
 
 internal sealed interface GuardDbSentinelCommit {
@@ -300,7 +301,6 @@ private suspend fun retireGuardDbTerminalEvidence(
     )
     if (!dependencies.authorize(
             call,
-            SensitiveOperation.GUARD_DB_MAINTENANCE,
             exactHttpApprovalPayload(call, approvalDigest),
             "Retire exact Guard DB terminal evidence ${request.session.take(12)} " +
                 "${preview.observation.status.outcome}",
@@ -696,7 +696,6 @@ private suspend fun discardGuardDbCandidate(
     )
     if (!dependencies.authorize(
             call,
-            SensitiveOperation.GUARD_DB_MAINTENANCE,
             exactHttpApprovalPayload(call, approvalDigest),
             "Discard exact $role candidate vc${current.versionCode} ${current.sha256.take(12)}",
         )
@@ -752,7 +751,6 @@ private suspend fun stageGuardDbCandidate(
     )
     if (!dependencies.authorize(
             call,
-            SensitiveOperation.GUARD_DB_MAINTENANCE,
             exactHttpApprovalPayload(call, approvalDigest),
             "Claim exact ${request.role} candidate vc${inspection.versionCode} ${inspection.sha256.take(12)}",
         )
@@ -832,7 +830,6 @@ private suspend fun armGuardDbCanary(
     )
     if (!dependencies.authorize(
             call,
-            SensitiveOperation.GUARD_DB_MAINTENANCE,
             exactHttpApprovalPayload(call, approvalDigest),
             "ARM exact A/B database canary ${preview.a.versionCode}→${preview.b.versionCode} ${request.session.take(12)}",
         )

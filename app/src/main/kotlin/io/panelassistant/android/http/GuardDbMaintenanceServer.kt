@@ -162,24 +162,11 @@ internal class GuardDbMaintenanceServer(
                                 HttpStatusCode.PreconditionFailed,
                                 "hardened-debug-off-proof-required",
                             )
-                        val peer = call.request.origin.remoteAddress
                         val approvalPayload = exactHttpApprovalPayload(call, sha256Hex(
                             (body + "\u0000STATUS\u0000" + previewStatus.canonical() +
                                 "\u0000SECURITY_EPOCH\u0000$securityEpoch").toByteArray(Charsets.UTF_8),
                         ))
-                        val (decision, id) = broker.request(
-                            SensitiveOperation.GUARD_DB_MAINTENANCE,
-                            peer,
-                            approvalPayload,
-                            "${request.action} Guard DB generation ${request.generation}",
-                        )
-                        if (decision != ApprovalBroker.Decision.APPROVED) {
-                            return@post call.respondText(
-                                "{\"ok\":false,\"error\":\"approval-required\",\"approval_id\":${Json.str(id)}}",
-                                ContentType.Application.Json,
-                                HttpStatusCode.Accepted,
-                            )
-                        }
+                        if (!call.approvedOnPanel(broker, approvalPayload, "${request.action} Guard DB generation ${request.generation}")) return@post
                         mutation.withLock {
                             val secured = security.commit(securityEpoch) {
                                 val status = (client.statusProbe()
@@ -261,19 +248,7 @@ internal class GuardDbMaintenanceServer(
                 .toByteArray(Charsets.UTF_8),
         ))
         val peer = call.request.origin.remoteAddress
-        val (decision, id) = broker.request(
-            SensitiveOperation.GUARD_DB_MAINTENANCE,
-            peer,
-            payload,
-            "Export exact prepared baseline ${preview.prepared.databaseSha256.take(12)} for bootstrap sealing",
-        )
-        if (decision != ApprovalBroker.Decision.APPROVED) {
-            return call.respondText(
-                "{\"ok\":false,\"error\":\"approval-required\",\"approval_id\":${Json.str(id)}}",
-                ContentType.Application.Json,
-                HttpStatusCode.Accepted,
-            )
-        }
+        if (!call.approvedOnPanel(broker, payload, "Export exact prepared baseline ${preview.prepared.databaseSha256.take(12)} for bootstrap sealing")) return
         mutation.withLock {
             val secured = security.commit(securityEpoch) {
                 val current = dependencies.snapshot(securityEpoch)
@@ -443,19 +418,7 @@ internal class GuardDbMaintenanceServer(
                 .plus("\u0000SECURITY_EPOCH\u0000$securityEpoch")
                 .toByteArray(Charsets.UTF_8),
         ))
-        val (decision, id) = broker.request(
-            SensitiveOperation.GUARD_DB_MAINTENANCE,
-            call.request.origin.remoteAddress,
-            payload,
-            "Commit exact clean baseline ${prepared.databaseSha256.take(12)} to A/B custody",
-        )
-        if (decision != ApprovalBroker.Decision.APPROVED) {
-            return call.respondText(
-                "{\"ok\":false,\"error\":\"approval-required\",\"approval_id\":${Json.str(id)}}",
-                ContentType.Application.Json,
-                HttpStatusCode.Accepted,
-            )
-        }
+        if (!call.approvedOnPanel(broker, payload, "Commit exact clean baseline ${prepared.databaseSha256.take(12)} to A/B custody")) return
         mutation.withLock {
             val currentPrepared = (loadPrepared() as? GuardDbPreparedArmLoad.Valid)?.prepared
             val currentManifest = currentPrepared?.let(exactManifest)
@@ -546,19 +509,7 @@ internal class GuardDbMaintenanceServer(
                 .plus("\u0000SECURITY_EPOCH\u0000$securityEpoch")
                 .toByteArray(Charsets.UTF_8),
         ))
-        val (decision, id) = broker.request(
-            SensitiveOperation.GUARD_DB_MAINTENANCE,
-            call.request.origin.remoteAddress,
-            payload,
-            "Submit exact A-withheld refusal ${proof.aSha256.take(12)} while B remains installed",
-        )
-        if (decision != ApprovalBroker.Decision.APPROVED) {
-            return call.respondText(
-                "{\"ok\":false,\"error\":\"approval-required\",\"approval_id\":${Json.str(id)}}",
-                ContentType.Application.Json,
-                HttpStatusCode.Accepted,
-            )
-        }
+        if (!call.approvedOnPanel(broker, payload, "Submit exact A-withheld refusal ${proof.aSha256.take(12)} while B remains installed")) return
         mutation.withLock {
             val current = (client.statusProbe() as? GuardDbMaintenanceClient.StatusProbe.Valid)?.status
             val repeated = withContext(Dispatchers.IO) {
@@ -623,19 +574,7 @@ internal class GuardDbMaintenanceServer(
                 .plus("\u0000SECURITY_EPOCH\u0000$securityEpoch")
                 .toByteArray(Charsets.UTF_8),
         ))
-        val (decision, id) = broker.request(
-            SensitiveOperation.GUARD_DB_MAINTENANCE,
-            call.request.origin.remoteAddress,
-            payload,
-            "Cancel Guard DB before package/database custody generation ${status.generation}",
-        )
-        if (decision != ApprovalBroker.Decision.APPROVED) {
-            return call.respondText(
-                "{\"ok\":false,\"error\":\"approval-required\",\"approval_id\":${Json.str(id)}}",
-                ContentType.Application.Json,
-                HttpStatusCode.Accepted,
-            )
-        }
+        if (!call.approvedOnPanel(broker, payload, "Cancel Guard DB before package/database custody generation ${status.generation}")) return
         mutation.withLock {
             val secured = security.commit(securityEpoch) {
                 val current = (client.statusProbe() as? GuardDbMaintenanceClient.StatusProbe.Valid)?.status
@@ -977,3 +916,18 @@ private suspend fun ApplicationCall.respondJsonError(status: HttpStatusCode, err
     ContentType.Application.Json,
     status,
 )
+
+/**
+ * Ask for the owner's approval on the panel for [payload]. Until it is given, answer the 202 approval challenge and
+ * return false; the caller stops there.
+ */
+private suspend fun ApplicationCall.approvedOnPanel(broker: ApprovalBroker, payload: String, summary: String): Boolean {
+    val (decision, id) = broker.request(SensitiveOperation.GUARD_DB_MAINTENANCE, request.origin.remoteAddress, payload, summary)
+    if (decision == ApprovalBroker.Decision.APPROVED) return true
+    respondText(
+        "{\"ok\":false,\"error\":\"approval-required\",\"approval_id\":${Json.str(id)}}",
+        ContentType.Application.Json,
+        HttpStatusCode.Accepted,
+    )
+    return false
+}

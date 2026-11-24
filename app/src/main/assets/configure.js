@@ -219,8 +219,7 @@
     var body = reply && reply.result && typeof reply.result === "object" ? reply.result : {};
     var partial = body.status === "saved-partial" && Array.isArray(body.applied) && body.applied.indexOf(id) >= 0;
     if (!reply || (reply.outcome !== "applied" && !partial)) {
-      showRowMessage(key, !reply ? cfg.i18nText("configure.error.network", "Failed (network)")
-        : reply.outcome === "pending_approval" ? cfg.i18nText("configure.approval.retry", "Approve this request on the panel, then retry it.") : refusal(reply, body));
+      showRowMessage(key, !reply ? cfg.i18nText("configure.error.network", "Failed (network)") : refusal(reply, body));
       restore(key, expose);
       return;
     }

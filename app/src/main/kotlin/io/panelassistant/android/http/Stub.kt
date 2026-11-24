@@ -42,9 +42,8 @@ import org.json.JSONObject
 
 /**
  * The stub's closed endpoint list (protocol section 20.7), defined once. Paths are Ktor route templates: a
- * `{name}` segment is one path segment and a `{name...}` segment is the rest of the path. With the REST routes
- * closed (section 20.8, [io.panelassistant.android.Config.uiRoutesClosed]) every other request answers [GONE_BODY];
- * the step-1 retirements of section 20.8 answer it in every build.
+ * `{name}` segment is one path segment and a `{name...}` segment is the rest of the path. The step-1 retirements
+ * of section 20.8 answer [GONE_BODY].
  */
 internal object StubEndpoints {
     /** The rendered pages and the `page.<name>` each one answers. */
@@ -95,15 +94,10 @@ internal object StubEndpoints {
     fun normalize(rawPath: String): String =
         "/" + runCatching { rawPath.decodeURLPart() }.getOrDefault(rawPath).split('/').filter(String::isNotEmpty).joinToString("/")
 
-    /** Whether [rawPath] is gone: a step-1 retirement, or any path the stub does not serve once the routes close. */
-    fun gone(
-        method: HttpMethod,
-        rawPath: String,
-        routesClosed: Boolean,
-        localEntityEditsBlocked: () -> Boolean = { false },
-    ): Boolean {
+    /** Whether [rawPath] is gone: a step-1 retirement, or the local entity editor while the server manages it. */
+    fun gone(rawPath: String, localEntityEditsBlocked: () -> Boolean = { false }): Boolean {
         val path = normalize(rawPath)
-        return (path == "/entities" && localEntityEditsBlocked()) || path in RETIRED || (routesClosed && !admits(method, path))
+        return (path == "/entities" && localEntityEditsBlocked()) || path in RETIRED
     }
 
     private fun matches(template: String, path: String): Boolean {

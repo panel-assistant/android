@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
 import io.panelassistant.android.platform.DaemonLongResult
 import io.panelassistant.android.platform.DaemonStreamResult
@@ -616,11 +617,11 @@ class GuardDbTerminalRetirementRoutesTest {
             store = store,
             establishSecurityEpoch = { securityEpoch.takeIf { debugOff } },
             securityReady = { debugOff && it == securityEpoch },
-            authorize = { call, operation, payload, summary ->
+            authorize = { call, payload, summary ->
                 val authorized = authorizeSensitiveRequest(
                     call = call,
                     peer = call.request.origin.remoteAddress,
-                    operation = operation,
+                    operation = SensitiveOperation.GUARD_DB_MAINTENANCE,
                     payload = payload,
                     summary = summary,
                     broker = broker,

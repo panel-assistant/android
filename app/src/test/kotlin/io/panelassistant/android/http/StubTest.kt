@@ -14,17 +14,8 @@ import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
 import io.ktor.client.request.header
 import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpMethod
 import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.application.plugin
-import io.ktor.server.routing.HttpMethodRouteSelector
-import io.ktor.server.routing.PathSegmentConstantRouteSelector
-import io.ktor.server.routing.PathSegmentParameterRouteSelector
-import io.ktor.server.routing.PathSegmentTailcardRouteSelector
-import io.ktor.server.routing.RoutingNode
-import io.ktor.server.routing.RoutingRoot
-import io.ktor.server.routing.getAllRoutes
 import io.ktor.server.routing.route
 import io.ktor.server.routing.get
 import io.ktor.server.response.respondText
@@ -34,15 +25,12 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import io.panelassistant.android.CommandOrigin
-import io.panelassistant.android.Config
 import io.panelassistant.android.ManageFamily
 import io.panelassistant.android.ManageKind
 import io.panelassistant.android.ManageReply
 import io.panelassistant.android.ManageTable
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.navbarMode
-import io.panelassistant.android.panelassistant.PanelAssistantHelloOutcome
-import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.testsupport.PanelRuntimeRig
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
@@ -73,35 +61,6 @@ internal class StubTest : PanelRuntimeRig() {
 
     private fun managedRig(table: ManageTable, families: Map<String, ManageFamily> = emptyMap()): Rig =
         rig(manageTable = table, manageFamilies = families, deviceSecure = false).also { it.start(); rigs += it }
-
-    @Test fun withTheRoutesClosedOnlyTheClosedListServesAndEveryOtherPathIsCountedGone() {
-        PaneldServerHttpFixture().use { fixture ->
-            fixture.enablePages()
-            fixture.values[Config.UI_ROUTES_CLOSED_PREF] = true
-            fixture.useWarmDiagnostics("Panel diagnostics\n", stopping = true)
-            testApplication {
-                var root: RoutingNode? = null
-                application { fixture.mount(this); root = plugin(RoutingRoot) }
-                startApplication()
-                val gone = client.get("/api/v1/radio")
-                assertEquals(HttpStatusCode.Gone, gone.status)
-                assertEquals("gone", JSONObject(gone.bodyAsText()).getString("error"))
-                val diag = client.get("/diag").bodyAsText()
-                assertTrue(diag, diag.contains("GET /api/v1/radio 1\n"))
-
-                val registered = registeredRoutes(requireNotNull(root))
-                assertEquals("every closed endpoint is mounted", emptySet<Pair<HttpMethod, String>>(), StubEndpoints.ENDPOINTS - registered)
-
-                val serving = registered.filter { (method, template) -> probe(method, template) != HttpStatusCode.Gone }.toSet()
-
-                assertEquals(StubEndpoints.ENDPOINTS, serving)
-                // Closing the routes keeps panel sign-in: the WebView's start and Home Assistant's redirect back.
-                for (path in listOf("/api/v1/ha/oauth/panel-start", "/api/v1/ha/oauth/callback")) {
-                    assertTrue(path, client.get(path).status != HttpStatusCode.Gone)
-                }
-            }
-        }
-    }
 
     @Test fun withTheRoutesOpenRestAnswersAsBeforeAndOnlyTheStepOneRetirementsAreGone() {
         PaneldServerHttpFixture().use { fixture ->
@@ -187,38 +146,6 @@ internal class StubTest : PanelRuntimeRig() {
                 assertTrue(embedded.contains("data-theme=\"dark\""))
                 assertEquals("the named tabs are hidden, the rest stay", tabs(plain) - listOf("install", "logs"), tabs(embedded))
                 assertTrue("the explicit language still applies", embedded.contains("<html lang=\"de\""))
-            }
-        }
-    }
-
-    @Test fun grantingUiSubscribeAndUiBundleWithoutRestRetiredLeavesRestOpen() {
-        PaneldServerHttpFixture().use { fixture ->
-            val relayOnly = hello(PanelAssistantTransportProtocol.CAPABILITY_UI_SUBSCRIBE, PanelAssistantTransportProtocol.CAPABILITY_UI_BUNDLE, "management")
-            assertTrue(fixture.config.recordPanelAssistantGrant(relayOnly.capabilities))
-            assertFalse(fixture.config.uiRoutesClosed)
-            testApplication {
-                application { fixture.mount(this) }
-                assertEquals(HttpStatusCode.OK, client.get("/api/v1/radio").status)
-            }
-        }
-    }
-
-    @Test fun theGatePersistsAcrossARestartAndALaterHelloWithoutRestRetiredReopensIt() {
-        // The app no longer offers rest_retired (rest_api_optional took its slot), so no hello can grant it; the
-        // stored grant still drives the gate it always did.
-        val persisted = PaneldServerHttpFixture().use { first ->
-            assertTrue(first.config.recordPanelAssistantGrant(listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_RETIRED, "management")))
-            first.values.toMap()
-        }
-        PaneldServerHttpFixture().use { restarted ->
-            restarted.values.putAll(persisted)
-            testApplication {
-                application { restarted.mount(this) }
-                assertEquals(HttpStatusCode.Gone, client.get("/api/v1/radio").status)
-
-                assertTrue(restarted.config.recordPanelAssistantGrant(hello(PanelAssistantTransportProtocol.CAPABILITY_UI_SUBSCRIBE, PanelAssistantTransportProtocol.CAPABILITY_UI_BUNDLE).capabilities))
-
-                assertEquals(HttpStatusCode.OK, client.get("/api/v1/radio").status)
             }
         }
     }
@@ -727,37 +654,6 @@ internal class StubTest : PanelRuntimeRig() {
             @Suppress("UNREACHABLE_CODE") error("unreachable")
         }
     }
-
-    private fun registeredRoutes(root: RoutingNode): Set<Pair<HttpMethod, String>> {
-        return root.getAllRoutes().mapNotNull { leaf ->
-            val method = generateSequence(leaf) { it.parent }.firstNotNullOfOrNull { (it.selector as? HttpMethodRouteSelector)?.method }
-                ?: return@mapNotNull null
-            val segments = generateSequence(leaf) { it.parent }.toList().asReversed().mapNotNull { node ->
-                when (val selector = node.selector) {
-                    is PathSegmentConstantRouteSelector -> selector.value
-                    is PathSegmentParameterRouteSelector -> "{${selector.name}}"
-                    is PathSegmentTailcardRouteSelector -> "{${selector.name}...}"
-                    else -> null
-                }
-            }
-            method to "/" + segments.joinToString("/")
-        }.toSet()
-    }
-
-    private suspend fun ApplicationTestBuilder.probe(method: HttpMethod, template: String): HttpStatusCode {
-        val path = template.replace(Regex("\\{[^}]*\\}"), "x")
-        return client.request(path) { this.method = method }.status
-    }
-
-    private fun hello(vararg capabilities: String) = (PanelAssistantTransportProtocol.helloOutcome(
-        JSONObject().put("id", 1).put("type", "result").put("success", true).put(
-            "result",
-            JSONObject().put("protocol", 5).put("session", "opaque").put("capabilities", JSONArray(capabilities.toList()))
-                .put("integration", JSONObject().put("version", "1.0.0")),
-        ),
-        1L,
-        offered = PanelAssistantTransportProtocol.CAPABILITIES,
-    ) as PanelAssistantHelloOutcome.Accepted).session
 
     private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }

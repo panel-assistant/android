@@ -515,10 +515,11 @@ internal class PanelCommandDispatcher(
         }
     }
 
-    /** The camera master switch, commanded from Home Assistant. Enabling arms the camera and nothing more:
-     *  Android still withholds the camera until somebody grants the permission at the panel, and every
-     *  enable direction waits for a local approval first, so no remote message alone can put this panel's
-     *  camera into service. Disabling ends a live session immediately. */
+    /** The camera master switch as a command, from Home Assistant or a `/ui` frame. Enabling arms the camera and
+     *  nothing more: Android still withholds the camera until somebody grants the permission at the panel, and a
+     *  command waits for a local approval first. A settings write admitted under the owner's REST opt-in can set
+     *  `camera_enabled` without that approval; on a private network that is the opt-in's trust. Disabling ends a
+     *  live session immediately. */
     private fun handleCameraEnabled(on: Boolean) {
         requireCameraEnableAdmission(on, hasCamera() == true) {
             requireCameraApproval()
