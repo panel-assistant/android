@@ -252,11 +252,10 @@ internal class ConfigImportCapabilitiesTest : io.panelassistant.android.testsupp
         }
     }
 
-    /** A backup restored from the LAN is a LAN write: it may not change the certificate of a signed-in panel. */
-    @Test fun aLanBackupRestoreSkipsAChangedTrustedCertificate() {
+    @Test fun anUnsignedBackupRestorePreviewSkipsAChangedTrustedCertificate() {
         val key = io.panelassistant.android.security.HaServerTrust.SETTING_KEY
         val pem = org.json.JSONObject.quote(javaClass.getResource("/ha-server-trust/selfB.pem")!!.readText())
-        for ((peer, admitted) in listOf("192.168.50.20" to false, "127.0.0.1" to true)) withRealConfigFixture { config, fixture ->
+        for (peer in listOf("192.168.50.20", "127.0.0.1")) withRealConfigFixture { config, fixture ->
             assertTrue(config.setHaConnection("https://ha.example:8123", "access-token"))
             testApplication {
                 application {
@@ -270,8 +269,8 @@ internal class ConfigImportCapabilitiesTest : io.panelassistant.android.testsupp
                 }
                 assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
                 val body = JSONObject(response.bodyAsText())
-                assertEquals(!admitted, key in strings(body, "config_skipped"), peer)
-                assertEquals(if (admitted) 2 else 1, body.getInt("config_keys"), peer)
+                assertTrue(key in strings(body, "config_skipped"), peer)
+                assertEquals(1, body.getInt("config_keys"), peer)
             }
         }
     }

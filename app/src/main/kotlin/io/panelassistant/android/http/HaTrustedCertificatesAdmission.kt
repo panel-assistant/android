@@ -2,28 +2,26 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
+import io.panelassistant.android.HaAuthOwner
+import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.haOriginChanges
-import io.panelassistant.android.haRefreshToken
-import io.panelassistant.android.haToken
-import io.panelassistant.android.haUrl
 import io.panelassistant.android.haUrlHandover
 import io.panelassistant.android.security.HaServerTrust
+import io.panelassistant.android.stableOwner
 
 /**
  * Who may change the certificate the panel trusts for its Home Assistant (`ha_trusted_certificates`).
  *
- * Invariant: a peer on the network never changes the delivered certificate while the panel keeps sign-in
- * credentials for the same Home Assistant. Otherwise anyone on the LAN could make the panel trust their
- * certificate for the Home Assistant host and, with an address-spoofing position, read the session token.
+ * An ordinary peer write cannot change the delivered certificate for the current Home Assistant. Loopback
+ * also requires this restriction because an ADB connection can outlive its Home Assistant pairing.
  *
  * A change is admitted when it comes:
  *  - over the Home Assistant session (Panel Assistant's `settings` command, or a request it or a Home
  *    Assistant administrator relays), which has no peer address;
- *  - from the panel itself (a loopback peer, which is how ADB recovery reaches the panel);
- *  - from a LAN peer only in a write that also carries the Home Assistant address and leaves no credentials
+ *  - from a peer only in a write that also carries the Home Assistant address and leaves no credentials
  *    behind: the panel has no address and no sign-in yet (the install handover, `ha_url_handover`), or the
  *    same write moves `ha_url` to another origin, which clears the stored sign-in ([haOriginChanges]).
- * Every other LAN write that would change the value is refused with [REFUSAL_MESSAGE]. A write that carries the
+ * Every other peer write that would change the value is refused with [REFUSAL_MESSAGE]. A write that carries the
  * value already stored changes nothing and is always admitted, so an export imported back round-trips.
  *
  * The Configure POST, configuration import and backup restore use [refusal] and [clearsOnOriginChange].
@@ -36,18 +34,28 @@ internal object HaTrustedCertificatesAdmission {
     const val REFUSAL_CODE: String = "ha-trusted-certificates-refused"
 
     const val REFUSAL_MESSAGE: String =
-        "The Home Assistant certificate can be changed only by Panel Assistant over its Home Assistant session, " +
-            "in the install handover, with a change of Home Assistant address, or from the panel itself."
+        "The Home Assistant certificate can be changed through Panel Assistant, " +
+            "during the install handover, or when changing the Home Assistant address."
 
     /** What the panel holds now. */
-    data class Current(val haUrl: String, val handoverUrl: String, val certificates: String, val hasCredentials: Boolean) {
+    data class Current(
+        val haUrl: String,
+        val handoverUrl: String,
+        val certificates: String,
+        val hasCredentials: Boolean,
+        val owner: HaAuthOwner,
+    ) {
         companion object {
-            fun of(config: Config) = Current(
-                haUrl = config.haUrl,
-                handoverUrl = config.haUrlHandover,
-                certificates = config.stringPref(KEY),
-                hasCredentials = config.haToken.isNotBlank() || config.haRefreshToken.isNotBlank(),
-            )
+            fun of(config: Config) = config.synchronizedTransaction {
+                val auth = config.haAuthSnapshot()
+                Current(
+                    haUrl = auth.url,
+                    handoverUrl = config.haUrlHandover,
+                    certificates = config.stringPref(KEY),
+                    hasCredentials = auth.accessToken.isNotBlank() || auth.refreshToken.isNotBlank(),
+                    owner = auth.stableOwner(),
+                )
+            }
         }
     }
 
@@ -59,7 +67,7 @@ internal object HaTrustedCertificatesAdmission {
         val requested = incoming[KEY] ?: return null
         if (requested.trim() == current.certificates.trim()) return null
         // Panel Assistant and a relayed Home Assistant user reach the panel over its session and have no peer address.
-        if (origin.peerAddress == null || origin.isLoopback) return null
+        if (origin.peerAddress == null) return null
         val carriesAddress = incoming["ha_url"] != null || incoming["ha_url_handover"] != null
         if (carriesAddress && current.haUrl.isBlank() && !current.hasCredentials) return null
         if (haOriginChanges(current.haUrl, incoming["ha_url"])) return null

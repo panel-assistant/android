@@ -150,6 +150,8 @@ internal class DirectConfigPost(
             }
         }
         val postedValues = p.names().associateWith { p[it].orEmpty() }
+        val writesTrustBinding = "ha_url" in postedValues || "ha_url_handover" in postedValues ||
+            HaTrustedCertificatesAdmission.KEY in postedValues
         SettingsRegistry.automaticBrightnessBoundsError(
             postedValues, config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,
         )?.let { reason ->
@@ -360,7 +362,10 @@ internal class DirectConfigPost(
                 val saved = rendererPreparation.transaction {
                     val persisted = config.synchronizedTransaction {
                     val currentValues = directMutationValues()
-                    if (io.panelassistant.android.config.ConfigHash.of(currentValues) != admissionBaselineHash ||
+                    // The effective settings hash omits the pending handover address. Compare the
+                    // complete trust binding before using admission or its derived certificate clear.
+                    if ((writesTrustBinding && HaTrustedCertificatesAdmission.Current.of(config) != certificateBaseline) ||
+                        io.panelassistant.android.config.ConfigHash.of(currentValues) != admissionBaselineHash ||
                         SettingsRegistry.automaticBrightnessBoundsError(
                             postedValues, config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,
                         ) != null

@@ -19,6 +19,7 @@ import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.haRefreshToken
 import io.panelassistant.android.haToken
 import io.panelassistant.android.haUrl
+import io.panelassistant.android.haUrlHandover
 import io.panelassistant.android.panelassistant.PanelAssistantManagedSettings
 import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.setHaConnection
@@ -29,6 +30,7 @@ import java.net.InetSocketAddress
 import java.security.KeyStore
 import java.security.Security
 import java.security.cert.X509Certificate
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
@@ -42,9 +44,7 @@ import kotlin.test.assertTrue
 
 /**
  * Who may change `ha_trusted_certificates`, through the production Configure POST and the session's `settings`
- * command. Invariant: a LAN peer never changes the certificate while the panel keeps credentials for the same
- * Home Assistant. Each refusal case below passes only while that guard is in place, and each admitted case only
- * while its exemption is.
+ * command. An ordinary peer cannot replace the certificate for the current Home Assistant.
  */
 class HaTrustedCertificatesAdmissionTest {
     private val key = HaServerTrust.SETTING_KEY
@@ -114,12 +114,20 @@ class HaTrustedCertificatesAdmissionTest {
             assertEquals("", config.haRefreshToken)
         }) { bound() }
 
-    @Test fun `the panel itself may change the certificate, which is the ADB recovery route`() =
-        post("127.0.0.1", mapOf(key to pem("selfB")), { config, response ->
-            assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
-            assertEquals(stored("selfB"), config.certificates())
-            assertEquals("access-token", config.haToken)
-        }) { bound() }
+    @Test fun `unsigned loopback Configure cannot change the certificate for the bound Home Assistant`() {
+        for ((peer, token) in listOf("127.0.0.1" to "access-token", "::1" to "")) {
+            post(peer, mapOf("ha_url" to boundUrl, key to pem("selfB")), { config, response ->
+                assertEquals(HttpStatusCode.Forbidden, response.status, response.bodyAsText())
+                assertEquals(HaTrustedCertificatesAdmission.REFUSAL_CODE, JSONObject(response.bodyAsText()).getString("error"))
+                assertEquals(boundUrl, config.haUrl)
+                assertEquals(stored("selfA"), config.certificates())
+                assertEquals(token, config.haToken)
+            }) {
+                assertTrue(setHaConnection(boundUrl, token))
+                setRaw(requireNotNull(io.panelassistant.android.config.SettingsRegistry.spec(key)), stored("selfA"))
+            }
+        }
+    }
 
     @Test fun `a LAN save restating the stored certificate changes nothing and is admitted`() =
         post(lanPeer, mapOf(key to pem("selfA"), "friendly_name" to "Renamed"), { config, response ->
@@ -135,6 +143,30 @@ class HaTrustedCertificatesAdmissionTest {
             assertEquals(stored("selfB"), config.certificates())
             assertNull(response.headers["X-ha-paneld-Ignored"])
         })
+
+    @Test fun `an in-flight handover cannot overwrite a newer pending Home Assistant address`() {
+        val panel = AtomicReference<Config>()
+        val newerAddress = "https://current.example:8123"
+        val http = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            serveHaProviders {
+                panel.get().setHaUrlHandover(newerAddress)
+                true
+            }
+        }
+        try {
+            val offeredAddress = "http://127.0.0.1:${http.address.port}"
+            post(lanPeer, mapOf("ha_url_handover" to offeredAddress), { config, response ->
+                assertEquals(HttpStatusCode.Conflict, response.status, response.bodyAsText())
+                assertEquals("", config.haUrl)
+                assertEquals(newerAddress, config.haUrlHandover)
+            }) {
+                setHaUrlHandover("https://earlier.example:8123")
+                panel.set(this)
+            }
+        } finally {
+            http.stop(0)
+        }
+    }
 
     @Test fun `install probes the delivered certificate on HTTPS and keeps it only for the selected host`() {
         val keytool = File(System.getProperty("java.home"), "bin/keytool")

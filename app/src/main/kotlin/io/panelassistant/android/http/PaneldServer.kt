@@ -491,6 +491,7 @@ class PaneldServer internal constructor(
                 directPeer = directPeer,
                 goneCounts = goneCounts,
             ) {
+                haCertificateRecoveryRoute(restApiProof, directPeer, config::restApiAuthorization, ::applyManagedSettings)
                 serveOperations(manageTable)
                 stubRoutes(
                     door = door,
