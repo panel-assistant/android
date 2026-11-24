@@ -424,7 +424,7 @@ private fun Route.uiSocket(
             dispatcher, origin, this, uploads = blobs,
             admits = { kind, op, args -> admitsWithoutRest(kind, op, args) || !restApiOff() },
             admitsWithoutRest = admitsWithoutRest,
-            sendObservation = if (loopback) null else ::enqueue,
+            sendObservation = ::enqueue,
         ) { frame, after -> enqueue(frame, after, null) }
         launch {
             for ((frame, after, authorized) in queued) {
