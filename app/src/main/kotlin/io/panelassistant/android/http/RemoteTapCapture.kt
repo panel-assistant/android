@@ -6,7 +6,6 @@ import io.panelassistant.android.control.RoutedValue
 internal data class TapCaptureExecution(
     val x: Float,
     val y: Float,
-    val loopback: Boolean,
     val executeBeforeElapsedMs: Long,
     val completeBeforeElapsedMs: Long,
     val settleMs: Long,
@@ -16,14 +15,12 @@ internal data class TapCaptureExecution(
 /** One combined operation: at most one tap, followed by at most one screenshot. */
 internal fun performTapCapture(
     execution: TapCaptureExecution,
-    hardened: () -> Boolean,
     nowElapsedMs: () -> Long,
     tap: (Float, Float) -> PrivilegeRoute?,
     settle: (Long) -> Boolean,
     screenshot: (Long) -> RoutedValue<ByteArray>?,
 ): TapCaptureResult {
     if (nowElapsedMs() >= execution.executeBeforeElapsedMs) return TapCaptureResult.Expired
-    if (hardened() && !execution.loopback) return TapCaptureResult.HardenedRefusal
 
     val inputRoute = tap(execution.x, execution.y) ?: return TapCaptureResult.TapFailed()
     var remainingMs = execution.completeBeforeElapsedMs - nowElapsedMs()

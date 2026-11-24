@@ -5,27 +5,6 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 
 internal enum class SensitiveOperation(val label: String) {
-    LOCAL_ADB_MAINTENANCE("Run panel maintenance"),
-    APK_INSTALL("Install uploaded APK"),
-    APK_FETCH("Download an APK from a link"),
-    BACKUP_EXPORT("Export panel backup"),
-    CONFIG_SECRET_EXPORT("Export settings with secrets"),
-    CONFIG_IMPORT("Import panel settings"),
-    BACKUP_RESTORE("Restore panel backup"),
-    PACKAGE_UNINSTALL("Uninstall app"),
-    PROFILE_ACTIVATE("Activate hardware profile"),
-    DEVTOOLS_ENABLE("Expose WebView developer tools"),
-    WAKE_WORD_IMPORT("Import a wake-word model"),
-    REMOTE_MEDIA("Play a remote media URL"),
-    PACKAGE_TAME("Change vendor package state"),
-    HOME_ROLE_HAND_BACK("Hand the home screen back"),
-    DASHBOARD_RELOAD("Reload dashboard renderer"),
-    DEVICE_REBOOT("Reboot panel"),
-    COMPANION_REPAIR("Repair Companion configuration"),
-    DASHBOARD_STORAGE_CLEAR("Clear dashboard browsing data"),
-    DISPLAY_CONFIGURATION("Change display sizing"),
-    POWER_CONFIGURATION("Change panel power safety guards"),
-    POWER_SAFETY_ACKNOWLEDGEMENT("Hide one exact power safety caution"),
     GUARD_DB_MAINTENANCE("Advance database recovery"),
     CAMERA_ENABLE("Enable the panel camera"),
 }
@@ -64,8 +43,8 @@ internal class ApprovalBroker(
     @Volatile
     var onRequested: ((PendingApproval) -> Unit)? = null
 
-    fun request(operation: SensitiveOperation, peer: String, payload: String, summary: String, consumeApproved: Boolean = true): Pair<Decision, String> {
-        val (answer, created) = register(operation, peer, payload, summary, consumeApproved)
+    fun request(operation: SensitiveOperation, peer: String, payload: String, summary: String): Pair<Decision, String> {
+        val (answer, created) = register(operation, peer, payload, summary)
         created?.let { onRequested?.invoke(it) }
         return answer
     }
@@ -76,7 +55,6 @@ internal class ApprovalBroker(
         peer: String,
         payload: String,
         summary: String,
-        consumeApproved: Boolean,
     ): Pair<Pair<Decision, String>, PendingApproval?> {
         val now = monotonicMs()
         prune(now)
@@ -84,7 +62,7 @@ internal class ApprovalBroker(
         val match = records.values.firstOrNull { it.digest == digest }
         if (match != null) {
             if (match.approved) {
-                if (consumeApproved) records.remove(match.visible.id)
+                records.remove(match.visible.id)
                 return (Decision.APPROVED to match.visible.id) to null
             }
             return (Decision.PENDING to match.visible.id) to null
@@ -120,16 +98,6 @@ internal class ApprovalBroker(
 
     @Synchronized
     fun deny(id: String): Boolean = records.remove(id) != null
-
-    /** Final admission consumes only this original, still-live exact request; it never registers a retry. */
-    @Synchronized
-    fun consume(id: String, operation: SensitiveOperation, peer: String, payload: String): Boolean {
-        prune()
-        val record = records[id] ?: return false
-        if (!record.approved || record.digest != requestDigest(operation, peer, payload)) return false
-        records.remove(id)
-        return true
-    }
 
     @Synchronized
     fun clear() = records.clear()

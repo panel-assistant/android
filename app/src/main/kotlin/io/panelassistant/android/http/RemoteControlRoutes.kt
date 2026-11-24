@@ -10,7 +10,6 @@ import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.metrics.FeatureCosts
 import io.panelassistant.android.metrics.FeatureCostOperation
 import io.panelassistant.android.metrics.FeatureCostOutcome
-import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.util.Json
 import io.panelassistant.android.util.LatestDispatcher
 import io.ktor.http.ContentType
@@ -41,7 +40,6 @@ internal class RemoteControlRoutes(
         class Tap(
             val x: Float,
             val y: Float,
-            val loopback: Boolean = false,
             val capture: Boolean = false,
             val requestId: Long? = null,
             val executeBeforeElapsedMs: Long? = null,
@@ -100,7 +98,6 @@ internal class RemoteControlRoutes(
 
     private fun executeRemoteTap(command: RemoteControl.Tap): Boolean {
         if (!command.capture) {
-            if (config.hardenedSecurityEnabled && !command.loopback) return false
             return interactive.tapWithRoute(command.x, command.y) != null
         }
         val executeBefore = command.executeBeforeElapsedMs
@@ -113,13 +110,11 @@ internal class RemoteControlRoutes(
             execution = TapCaptureExecution(
                 command.x,
                 command.y,
-                command.loopback,
                 executeBefore,
                 completeBefore,
                 REMOTE_TAP_CAPTURE_SETTLE_MS,
                 REMOTE_SCREENSHOT_WAIT_MS,
             ),
-            hardened = { config.hardenedSecurityEnabled },
             nowElapsedMs = SystemClock::elapsedRealtime,
             tap = interactive::tapOnceWithRoute,
             settle = { waitMs ->
@@ -141,25 +136,11 @@ internal class RemoteControlRoutes(
         return result is TapCaptureResult.Success
     }
     private suspend fun respondRemoteAdmission(call: OpCall, command: RemoteControl) {
-        // Coordinate injection cannot be made self-approving: an approved tap could target the next
-        // approval dialog. Hardened mode therefore trusts taps only from loopback software already on
-        // the panel, on either door: a relayed Home Assistant administrator is remote and has no exemption
-        // here. Non-coordinate navigation remains routine; reboot has its own explicit gate below.
-        val loopback = call.origin.isLoopback
-        if (command is RemoteControl.Tap && config.hardenedSecurityEnabled && !loopback) {
-            call.respondText(
-                """{"ok":false,"error":"remote-input-disabled"}""",
-                ContentType.Application.Json,
-                HttpStatusCode.Forbidden,
-            )
-            return
-        }
         val admittedCommand = if (command is RemoteControl.Tap) {
             val requestId = if (command.capture) remoteInputSequence.incrementAndGet() else null
             RemoteControl.Tap(
                 x = command.x,
                 y = command.y,
-                loopback = loopback,
                 capture = command.capture,
                 requestId = requestId,
                 executeBeforeElapsedMs = requestId?.let {
@@ -218,7 +199,6 @@ internal class RemoteControlRoutes(
             is TapCaptureResult.TapFailed -> "tap-failed"
             is TapCaptureResult.ScreenshotFailed -> "screenshot-unavailable"
             is TapCaptureResult.CompletionUnknown -> "completion-unknown"
-            TapCaptureResult.HardenedRefusal -> "remote-input-disabled"
             TapCaptureResult.Expired -> "tap-expired"
             TapCaptureResult.NotExecuted -> if (stopping()) "control-plane-stopping" else "tap-superseded"
         }
@@ -231,7 +211,7 @@ internal class RemoteControlRoutes(
     suspend fun admitTap(call: OpCall, x: Float, y: Float, capture: Boolean) =
         respondRemoteAdmission(call, RemoteControl.Tap(x, y, capture = capture))
 
-    suspend fun allowReboot(call: OpCall): Boolean = try {
+    private suspend fun allowReboot(call: OpCall): Boolean = try {
         system.requireRebootAllowed()
         true
     } catch (refusal: DeviceCredentialRebootRefusalException) {
@@ -262,10 +242,7 @@ internal class RemoteControlRoutes(
     }
 }
 
-internal fun Route.remoteControlRoutes(
-    owner: () -> RemoteControlRoutes,
-    authorizeSensitive: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
-) {
+internal fun Route.remoteControlRoutes(owner: () -> RemoteControlRoutes) {
     // Inject a tap at device pixel (x,y). capture=1 is the Dashboard overlay PoC's
     // combined one-tap/settled-screenshot operation; omission preserves legacy 202 admission.
     ops { post("/input") {
@@ -285,18 +262,7 @@ internal fun Route.remoteControlRoutes(
     }
     // On-screen Controls card (software navbar) for panels with no physical nav bar.
     post("/action") {
-        handleRemoteAction(
-            call,
-            RemoteActionRouteDependencies(
-                authorizeSensitive = { request, operation, payload, summary ->
-                    if (operation == SensitiveOperation.DEVICE_REBOOT && !owner().allowReboot(request)) false
-                    else authorizeSensitive(request, operation, payload, summary)
-                },
-                admit = { request, action ->
-                    owner().admitAction(request, action)
-                },
-            ),
-        )
+        handleRemoteAction(call) { action -> owner().admitAction(call, action) }
     } }
     // Section 20.6 names the Controls card's Dashboard button `action.dashboard`: `action` with `a=dashboard`.
     manageTable()?.let { table ->

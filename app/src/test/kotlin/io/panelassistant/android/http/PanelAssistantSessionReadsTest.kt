@@ -47,7 +47,7 @@ class PanelAssistantSessionReadsTest {
                     scope,
                     PanelAssistantManagement.of(
                         { error("no snapshot") }, { _, _ -> error("no settings") }, { fixture.door },
-                        serve = { op, args, onPending -> fixture.server.managementRequest(op, args, onPending, auth) },
+                        serve = { op, args -> fixture.server.managementRequest(op, args, auth) },
                     ),
                     PanelAssistantSession(5, SESSION, listOf("management"), "1.0.0"),
                     { System.nanoTime() / 1_000_000 },

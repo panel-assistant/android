@@ -55,22 +55,17 @@ internal sealed interface LocalAdbCommandReply {
 /**
  * Session authority stays here; the root daemon only trusts this app's UID, never a remote token.
  *
- * The lease holds ADB off only while the owner asks for it: [keepOff] (the Keep ADB off setting) or
- * Hardened mode. Otherwise a lease the helper still holds (one a 1.0.x app armed by itself, or one the owner
- * has just switched off) is given back, so ADB is as the firmware and the owner have it. Panel Assistant's
+ * The lease holds ADB off while the owner asks for it through [keepOff] (the Keep ADB off setting).
+ * An obsolete lease is returned when a session starts and the owner's settings allow it. Panel Assistant's
  * own work uses this channel either way.
  */
 internal class LocalAdbRuntime(
     private val scope: CoroutineScope,
     private val endpoint: LocalAdbEndpoint,
-    private val hardened: () -> Boolean,
     private val prepare: () -> JSONObject,
     private val bootstrap: () -> Boolean,
     private val dispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
     private val securityTransition: (() -> Boolean) -> Boolean = { RemoteDebugSecurityTransitionGate.mutate(it) },
-    private val authorize: suspend (String, () -> Unit, () -> Boolean) -> io.panelassistant.android.http.DeferredSessionApproval =
-        { _, _, _ -> io.panelassistant.android.http.DeferredSessionApproval("not_commandable") },
-    private val onClosed: () -> Unit = {},
     private val healthy: suspend () -> Boolean = { true },
     private val rootKnownUnusable: () -> Boolean = { false },
     private val daemon: Daemon = HelperClient,
@@ -84,8 +79,9 @@ internal class LocalAdbRuntime(
     private val helperOpened: (Boolean) -> Unit = {},
     // ADB choices the owner has stored in this process: the one migration never runs after one.
     private val ownerChoices: () -> Long = { 0L },
-    // True at the first session after this build is installed, and never again (create() keeps it durably).
+    // True while an optional upgrade give-back is still due and no durable OFF instruction supersedes it.
     private val migrationDue: () -> Boolean = { true },
+    private val migrationComplete: () -> Unit = {},
     // How long an owner's press made while the helper is answering waits for its own result.
     private val pressWaitMs: Long = 5_000L,
     private val recoveryAsset: LocalAdbAsset? = null,
@@ -97,7 +93,6 @@ internal class LocalAdbRuntime(
     private val effects = Mutex()
     /** Owner presses made while a helper request held [effects], in the order they were made. */
     private val waitingPresses = java.util.concurrent.ConcurrentLinkedQueue<Waiting<*>>()
-    @Volatile private var releaseOwed = false
     /** Owner presses waiting for a helper request in flight; a test reads it to know a press arrived during one. */
     internal val pressesWaiting: Int get() = waitingPresses.size
     private val shells = Mutex()
@@ -105,9 +100,6 @@ internal class LocalAdbRuntime(
     @Volatile private var granted = false
     @Volatile private var compatibleHistory = false
     @Volatile private var recoveryOwnerSeen = false
-
-    /** The owner wants ADB held off: Keep ADB off, or Hardened mode. */
-    private fun keep(): Boolean = keepOff() || hardened()
 
     // A structural su refusal need not hide a compatible running ordinary helper. This short read-only
     // capability check runs per PA hello; the eventual action independently admits its carrying socket.
@@ -130,33 +122,25 @@ internal class LocalAdbRuntime(
             var leaseOperation = "state"
             try { withEffects {
                 if (generation.get() != current) return@withEffects
-                // The first session after this build is installed in which the helper answers gives back a lease an
-                // earlier version armed by itself, once. Later, only the owner ends a lease (Network ADB on, Keep
-                // ADB off off, Relaxed mode).
                 if (!granted) {
                     // A session that does not grant local ADB cannot arm; a lease the owner wants kept is kept.
-                    if (readOwnerState() != null && !keep() && ownerChoices() == 0L && migrationDue()) {
-                        giveBackLocked { generation.get() == current && ownerChoices() == 0L }
-                    }
+                    returnLegacyLease(current)
                     publish()
                     return@withEffects
                 }
                 val state = currentDaemon()
-                // Taken only when it can run: an owner choice first leaves it for the next process.
-                val migration = state != null && ownerChoices() == 0L && migrationDue()
-                if (generation.get() == current && state != null && !keep()) {
-                    if (migration) giveBackLocked { generation.get() == current && ownerChoices() == 0L }
+                if (generation.get() == current && state != null && !keepOff()) {
+                    returnLegacyLease(current)
                     publish()
                 } else if (generation.get() == current && state != null && healthy()) {
                     leaseOperation = "arm"
                     endpoint.arm(fresh) { write ->
                         RemoteDebugSecurityTransitionGate.withLock {
-                            generation.get() == current && keep() && transition { write(); true }
+                            generation.get() == current && keepOff() && transition { write(); true }
                         }
                     }.also { if (it) { leaseDiagnostics.arm(); runCatching { helperOpened(false) } } else leaseDiagnostics.skip("arm_false", "arm") }
                     leaseOperation = "publish"
                     publish()
-                    onClosed()
                 } else if (state == null) leaseDiagnostics.skip("state_unavailable", "startup")
                   else if (generation.get() == current) leaseDiagnostics.skip("unhealthy", "startup")
             } } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
@@ -164,7 +148,7 @@ internal class LocalAdbRuntime(
                   if (leaseOperation == "state" || leaseOperation == "arm") leaseDiagnostics.skip("socket_error", leaseOperation)
                   publish()
               }
-            if ((granted || (retainExistingLease && keep())) && generation.get() == current) {
+            if ((granted || (retainExistingLease && keepOff())) && generation.get() == current) {
                 while (scope.isActive && generation.get() == current) {
                     delay(30_000)
                     if (!healthy()) { leaseDiagnostics.skip("unhealthy"); continue }
@@ -189,10 +173,8 @@ internal class LocalAdbRuntime(
 
     /**
      * The renewal step, under the effects queue: renew a lease that holds, or arm one the owner wants and this
-     * session may arm. It never ends a lease. A lease ends only when the owner acts (Network ADB on, Keep ADB
-     * off turned off) or once when a session starts, synchronously in each, so nothing in the background can
-     * reopen ADB after the owner's last choice. The helper itself refuses to arm over a hold this session's own
-     * recovery made, so a removal in progress keeps ADB open.
+     * session may arm. An interrupted upgrade give-back can retry while no newer owner choice has taken
+     * precedence. The helper refuses to arm over a recovery hold made by this session.
      */
     private fun reconcileLocked(current: Long, fresh: String, periodic: Boolean, operation: (String) -> Unit) {
         val state = if (granted) currentDaemon() else readOwnerState()
@@ -204,22 +186,14 @@ internal class LocalAdbRuntime(
                     (rootKnownUnusable() || !hasExecutableSu())
                 leaseDiagnostics.skip("state_unavailable", record = !noRecoveryOwner)
             }
-            !state.managed && !keep() -> Unit
+            !keepOff() -> returnLegacyLease(current)
             !state.managed && granted -> {
                 operation("arm")
                 endpoint.arm(fresh) { write ->
                     RemoteDebugSecurityTransitionGate.withLock {
-                        generation.get() == current && keep() && transition { write(); true }
+                        generation.get() == current && keepOff() && transition { write(); true }
                     }
                 }.also { if (it) { leaseDiagnostics.arm(); runCatching { helperOpened(false) } } else leaseDiagnostics.skip("arm_false", "arm") }
-                operation("publish")
-                publish()
-                onClosed()
-            }
-            // The owner's Relaxed press whose give-back the helper refused, retried; any later press cancelled it.
-            releaseOwed && !keep() -> {
-                operation("recover")
-                if (giveBackLocked { generation.get() == current && releaseOwed && !keep() }) releaseOwed = false
                 operation("publish")
                 publish()
             }
@@ -230,6 +204,11 @@ internal class LocalAdbRuntime(
                 } }) leaseDiagnostics.beat() else leaseDiagnostics.skip("beat_false", "beat")
             }
         }
+    }
+
+    private fun returnLegacyLease(current: Long) {
+        fun stillDue() = generation.get() == current && ownerChoices() == 0L && !keepOff() && migrationDue()
+        if (stillDue() && giveBackLocked(::stillDue) && stillDue()) migrationComplete()
     }
 
     /**
@@ -243,7 +222,7 @@ internal class LocalAdbRuntime(
         if (!state.managed) return true
         val answer = endpoint.recover(newNonce()) { write ->
             RemoteDebugSecurityTransitionGate.withLock {
-                stillCurrent() && !keep() && transition { helperOpened(true); write(); true }
+                stillCurrent() && !keepOff() && transition { helperOpened(true); write(); true }
             }
         }
         val after = runCatching { readOwnerState() }.getOrNull()
@@ -254,8 +233,6 @@ internal class LocalAdbRuntime(
         if (reopened) ManagedNetworkAdb.panelAssistantHold = false else if (after?.managed == true) runCatching { helperOpened(false) }
         return reopened
     }
-
-    override fun hardened(): Boolean = hardened.invoke()
 
     /** Panel Assistant's recovery hold lasts only for the session that asked for it. */
     override fun sessionEnded(token: String) {
@@ -276,7 +253,7 @@ internal class LocalAdbRuntime(
     override fun reconcile() {
         check(effects.isLocked) { "the lease is armed for the owner only in an owner's turn" }
         val (current, fresh) = RemoteDebugSecurityTransitionGate.withLock { generation.get() to nonce }
-        if (fresh.isNotEmpty() && keep()) runCatching { reconcileLocked(current, fresh, periodic = false) {} }
+        if (fresh.isNotEmpty() && keepOff()) runCatching { reconcileLocked(current, fresh, periodic = false) {} }
         runCatching { publish() }
     }
 
@@ -363,20 +340,13 @@ internal class LocalAdbRuntime(
     /**
      * Straight before an owner's press: the helper's state is read again, and a helper that cannot be read leaves
      * the last state it gave, never "no lease", so a press never skips giving a held lease back on one failed
-     * read. Any press cancels a give-back owed by an earlier one ([oweRelease]).
+     * read.
      */
     private fun beforePress() {
-        releaseOwed = false
         runCatching { readOwnerState() }.getOrNull()?.let {
             ManagedNetworkAdb.managed = it.managed
             ManagedNetworkAdb.recoveryHold = it.recoveryHold
         }
-    }
-
-    /** The owner switched back to Relaxed mode and the helper refused to give back the lease Hardened mode held:
-     *  the renewal asks again, until it is given back or the owner presses anything else about ADB. */
-    override fun oweRelease() {
-        releaseOwed = true
     }
 
     private fun kick() {
@@ -411,7 +381,7 @@ internal class LocalAdbRuntime(
         ManagedNetworkAdb.recoveryHold = it?.recoveryHold == true
     }
 
-    override suspend fun request(op: String, args: JSONObject, admit: () -> Boolean, onPending: () -> Unit): PanelAssistantManageReply {
+    override suspend fun request(op: String, args: JSONObject, admit: () -> Boolean): PanelAssistantManageReply {
         fun refused(code: String = "invalid_value") = PanelAssistantManageReply("refused", code, null)
         // A held helper lock clears by itself, so Panel Assistant may send the same command again.
         // The wire code must be one the transport contract lists; the helper reason rides in the result.
@@ -430,80 +400,52 @@ internal class LocalAdbRuntime(
             !(op == "adb.ready" && args.length() == 1 && args.opt("include_build_id") is Boolean)) return refused()
         return withContext(dispatcher) {
             if (op == "adb.shell" || op == "adb.recover" || typed != null) {
-                fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-                // A typed approval binds the verb and its exact arguments, never only the op.
-                val payload = if (typed != null) "$op:$requestNonce:${typed.first}:${sha256(typed.second.joinToString("\n").toByteArray(Charsets.US_ASCII))}"
-                    else "$op:$requestNonce:$timeout:${sha256(command ?: ByteArray(0))}"
-                var approval: io.panelassistant.android.http.DeferredSessionApproval? = null
-                var approvalEpoch = 0L
-                try {
-                    while (true) {
-                        var needsApproval = false
-                        var refusal = "expired"
-                        // Shell execution has its own serial queue. Approval waits and long shell
-                        // replies must not hold healthy-app heartbeat or recovery behind this gate.
-                        fun attempt(): PanelAssistantManageReply? {
-                            if (!currentRequest()) return refused("expired")
-                            val submit: (() -> Unit) -> Boolean = { write ->
-                                RemoteDebugSecurityTransitionGate.withLock {
-                                    when {
-                                        !currentRequest() -> false
-                                        hardened() && approval == null -> {
-                                            needsApproval = true
-                                            approvalEpoch = RemoteDebugSecurityTransitionGate.authorityEpoch()
-                                            false
-                                        }
-                                        hardened() && (approvalEpoch != RemoteDebugSecurityTransitionGate.authorityEpoch() || approval?.consume?.invoke() != true) -> {
-                                            refusal = "approval_timeout"
-                                            false
-                                        }
-                                        op == "adb.recover" -> transition { helperOpened(true); write(); true }
-                                        else -> { write(); true }
-                                    }
-                                }
-                            }
-                            return try {
-                                if (typed != null) {
-                                    when (val answer = endpoint.command(typed.first, typed.second, submit)) {
-                                        is LocalAdbCommandReply.Fields -> PanelAssistantManageReply("applied", null,
-                                            JSONObject().put("ok", true).put("fields", JSONObject(answer.fields as Map<*, *>)))
-                                        LocalAdbCommandReply.Busy -> busy()
-                                        is LocalAdbCommandReply.Refused ->
-                                            if (answer.code == "busy") busy()
-                                            else PanelAssistantManageReply("refused", "failed", JSONObject().put("code", answer.code))
-                                        null -> if (needsApproval) null else refused(refusal)
-                                    }
-                                } else if (op == "adb.shell") {
-                                    val result = endpoint.shell(requireNotNull(command), requireNotNull(timeout).toInt(), submit)
-                                    if (result != null) PanelAssistantManageReply("applied", null, result)
-                                    else if (needsApproval) null else refused(refusal)
-                                } else {
-                                    when (endpoint.recover(requestNonce, submit)) {
-                                        true -> {
-                                            // Panel Assistant's own recovery (a removal) changes no owner setting.
-                                            ManagedNetworkAdb.panelAssistantHold = true
-                                            publish(); PanelAssistantManageReply("applied", null, JSONObject().put("enabled", true))
-                                        }
-                                        false -> {
-                                            if (runCatching { readOwnerState()?.managed }.getOrNull() == true) runCatching { helperOpened(false) }
-                                            PanelAssistantManageReply("failed", "local_adb_unavailable", null)
-                                        }
-                                        null -> if (needsApproval) null else refused(refusal)
-                                    }
-                                }
-                            } catch (_: Exception) {
-                                PanelAssistantManageReply("failed", "local_adb_unavailable", null)
+                // Shell execution has its own queue. Recheck session authority at the helper write boundary.
+                fun execute(): PanelAssistantManageReply {
+                    if (!currentRequest()) return refused("expired")
+                    val submit: (() -> Unit) -> Boolean = { write ->
+                        RemoteDebugSecurityTransitionGate.withLock {
+                            when {
+                                !currentRequest() -> false
+                                op == "adb.recover" -> transition { helperOpened(true); write(); true }
+                                else -> { write(); true }
                             }
                         }
-                        val reply = if (op == "adb.recover") withEffects { attempt() } else shells.withLock { attempt() }
-                        if (reply != null) return@withContext reply
-                        approval?.cancel?.invoke()
-                        approval = authorize(payload, onPending, ::currentRequest)
-                        approval.refusal?.let { return@withContext refused(it) }
                     }
-                } finally {
-                    approval?.cancel?.invoke()
+                    return try {
+                        when {
+                            typed != null -> when (val answer = endpoint.command(typed.first, typed.second, submit)) {
+                                is LocalAdbCommandReply.Fields -> PanelAssistantManageReply("applied", null,
+                                    JSONObject().put("ok", true).put("fields", JSONObject(answer.fields as Map<*, *>)))
+                                LocalAdbCommandReply.Busy -> busy()
+                                is LocalAdbCommandReply.Refused ->
+                                    if (answer.code == "busy") busy()
+                                    else PanelAssistantManageReply("refused", "failed", JSONObject().put("code", answer.code))
+                                null -> refused("expired")
+                            }
+                            op == "adb.shell" -> {
+                                val result = endpoint.shell(requireNotNull(command), requireNotNull(timeout).toInt(), submit)
+                                if (result != null) PanelAssistantManageReply("applied", null, result) else refused("expired")
+                            }
+                            else -> when (endpoint.recover(requestNonce, submit)) {
+                                true -> {
+                                    // Panel Assistant's own recovery (a removal) changes no owner setting.
+                                    ManagedNetworkAdb.panelAssistantHold = true
+                                    publish()
+                                    PanelAssistantManageReply("applied", null, JSONObject().put("enabled", true))
+                                }
+                                false -> {
+                                    if (runCatching { readOwnerState()?.managed }.getOrNull() == true) runCatching { helperOpened(false) }
+                                    PanelAssistantManageReply("failed", "local_adb_unavailable", null)
+                                }
+                                null -> refused("expired")
+                            }
+                        }
+                    } catch (_: Exception) {
+                        PanelAssistantManageReply("failed", "local_adb_unavailable", null)
+                    }
                 }
+                return@withContext if (op == "adb.recover") withEffects { execute() } else shells.withLock { execute() }
             }
             withEffects {
                 if (!currentRequest()) return@withEffects refused("expired")
@@ -563,38 +505,15 @@ internal class LocalAdbRuntime(
             "PA_HANDBACK" to 20_000,
         )
 
-        /** What the on-panel approval prompt says each typed command will do. */
-        val TYPED_COMMAND_SUMMARY: Map<String, String> = mapOf(
-            "PA_IDENTITY" to "Read the panel's identity for Panel Assistant",
-            "PA_REPAIR" to "Repair the panel app's permissions",
-            "PA_HOME" to "Make the panel app the home screen",
-            "PA_ADMIN" to "Make the panel app a device administrator",
-            "PA_VENDOR" to "Apply the panel maker's settings for the panel app",
-            "PA_RESTORE" to "Restore the panel's saved settings",
-            "PA_OBSERVE" to "Read the panel's app and home screen state",
-            "PA_HANDBACK" to "Give the home screen back before removal",
-        )
-
-        /** The verb of a typed command's approval payload, or null for any other payload. */
-        fun approvalSummary(payload: String): String {
-            val fields = payload.split(':')
-            return fields.takeIf { it.size == 4 && it[0] == "adb.cmd" }?.let { TYPED_COMMAND_SUMMARY[it[2]] }
-                ?: "Run Panel Assistant maintenance"
-        }
-
         fun create(context: Context, scope: CoroutineScope, config: Config, daemon: Daemon = HelperClient, dispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO): LocalAdbRuntime {
             val staging = LocalAdbAsset(context)
+            val adb = io.panelassistant.android.control.AdbController(context, config)
             val main = android.os.Handler(android.os.Looper.getMainLooper())
             val leaseDiagnostics = LocalAdbLeaseDiagnostics()
             LocalAdbLeaseDiagnosticHolder.install(leaseDiagnostics)
-            return LocalAdbRuntime(scope, RootLocalAdbEndpoint(daemon), { config.hardenedSecurityEnabled }, staging::prepare, {
+            return LocalAdbRuntime(scope, RootLocalAdbEndpoint(daemon), staging::prepare, {
                 daemon.supportsAdbRecovery()
-            }, dispatcher = dispatcher, authorize = { payload, pending, admitted ->
-                io.panelassistant.android.http.awaitSessionApproval(
-                    io.panelassistant.android.security.SensitiveOperation.LOCAL_ADB_MAINTENANCE,
-                    payload, approvalSummary(payload), io.panelassistant.android.security.LocalApprovalBroker.instance, pending, admitted = admitted,
-                )
-            }, onClosed = { io.panelassistant.android.control.AdbController(context, config).resealManagedHardened() }, healthy = {
+            }, dispatcher = dispatcher, healthy = {
                 kotlinx.coroutines.withTimeoutOrNull(1_000L) {
                     kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { acknowledgement ->
                         main.post { if (acknowledgement.isActive) acknowledgement.resume(true) }
@@ -604,7 +523,8 @@ internal class LocalAdbRuntime(
                 keepOff = { config.adbKeepOff },
                 helperOpened = { open -> io.panelassistant.android.control.adbOpenedByHelper(config, open) },
                 ownerChoices = { Config.adbOwnerChoiceEpoch.get() },
-                migrationDue = { config.takeAdbLeaseMigration() }, recoveryAsset = staging,
+                migrationDue = { config.adbLeaseMigrationDue() && !adb.hasPendingDisable() },
+                migrationComplete = { config.completeAdbLeaseMigration() }, recoveryAsset = staging,
                 // Stock firmware can report EACCES from PATH lookup even when no su is executable.
                 hasExecutableSu = { suSearchPath().any { File(it, "su").canExecute() } })
                 .also { ManagedNetworkAdb.owner = it }

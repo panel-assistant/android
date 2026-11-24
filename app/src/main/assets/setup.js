@@ -98,8 +98,7 @@
   function postFormAttempt(name, fields, retriesLeft) {
     return transport.request(name, fields).then(function (r) {
       var body = r.result && typeof r.result === "object" ? r.result : {};
-      if (r.outcome === "pending_approval") throw { approval: true, message: i18nText("setup.error.approval_required", "Approve this request on the panel, then save again.") };
-      if (r.outcome !== "applied") throw { message: body.error || body.message || i18nText("setup.error.http_refused", "The panel refused this (HTTP {status}).", { status: r.code || r.outcome }) };
+      if (r.outcome !== "applied") throw { message: body.error || body.message || i18nText("setup.error.http_refused", "The panel refused this (HTTP {status}).", { status: r.status || r.code || r.outcome }) };
       return body;
     }, function (networkError) {
       // A network-level failure rejects the fetch itself with a TypeError whose text is browser-specific

@@ -228,7 +228,7 @@ class PanelAssistantEntityFilterManagementSendTest {
                 read = { PanelAssistantManagementSnapshot("healthy", "{}") },
                 write = { _, _ -> error("Unexpected settings write") },
                 entityFilters = PanelAssistantEntityFilterManagement(config, manager),
-                serve = { _, _, _ -> PanelAssistantManageReply("applied", null, JSONObject()) },
+                serve = { _, _ -> PanelAssistantManageReply("applied", null, JSONObject()) },
             )
         }
 

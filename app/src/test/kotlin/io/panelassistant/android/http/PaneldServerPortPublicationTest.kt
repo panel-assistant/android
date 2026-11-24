@@ -1,17 +1,15 @@
 package io.panelassistant.android.http
 
 import android.content.ContextWrapper
-import android.content.SharedPreferences
 import io.panelassistant.android.Config
 import io.panelassistant.android.MdnsAdvertiser
-import io.panelassistant.android.Config.SecurityMode
 import io.panelassistant.android.persistence.SqliteStatePreferences
 import java.io.File
-import java.util.concurrent.Executors
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.URL
+import java.util.concurrent.Executors
 import javax.jmdns.JmDNS
 import javax.jmdns.ServiceInfo
 import javax.jmdns.ServiceListener
@@ -27,7 +25,7 @@ import org.junit.Test
 
 /** The actual server callback owns durable port selection; publication consumes its result. */
 class PaneldServerPortPublicationTest {
-    @Test fun actualServerPersistsFallbackBeforeStartupAndRebindPublication() =
+    @Test fun actualServerPersistsFallbackBeforeStartupPublication() =
         PaneldListenerPortTest.withDefaultPortLock {
             PortRig().use { rig ->
                 val name = "port-publication-${ProcessHandle.current().pid()}"
@@ -43,16 +41,8 @@ class PaneldServerPortPublicationTest {
                         if (info.port != 8888) assertHttp(info.port)
                     } },
                 )
-                val published = mutableListOf<Pair<Set<String>, Int>>()
-                rig.onReconfigure { keys ->
-                    // The production owner receives a durable choice, with HTTP already listening.
-                    val durablePort = rig.reconstructedPort()
-                    assertNotEquals("A collision rebind must publish a newly durable port",
-                        advertisements.last().port, durablePort)
-                    assertHttp(durablePort)
-                    published += keys to durablePort
-                    advertiser.ensureStarted()
-                }
+                val published = mutableListOf<Set<String>>()
+                rig.onReconfigure(published::add)
                 ServerSocket().use { occupiedDefault ->
                     occupiedDefault.bind(InetSocketAddress("127.0.0.1", 8888))
                     try {
@@ -60,28 +50,13 @@ class PaneldServerPortPublicationTest {
                         assertAdvertised(advertisements, name, listOf(8888))
                         val started = runCatching { rig.server.start() }
                         assertTrue("The actual server must start after collision: ${started.exceptionOrNull()}", started.isSuccess)
-                        val initialPort = rig.socketPort()
+                        val initialPort = rig.reconstructedPort()
                         assertNotEquals(8888, initialPort)
                         assertHttp(initialPort)
-                        assertEquals(initialPort, rig.reconstructedPort())
                         assertTrue("Initial startup must not rebuild its own owner", published.isEmpty())
                         // The service calls ensureStarted after server.start, consuming the persisted port.
                         advertiser.ensureStarted()
                         assertAdvertised(advertisements, name, listOf(8888, initialPort))
-
-                        // IPv4-specific HTTP can coexist with this IPv6 socket. Opening HTTP to ::
-                        // must collide with it and choose a new real connector during security rebind.
-                        ServerSocket().use { occupiedLanPort ->
-                            occupiedLanPort.bind(InetSocketAddress("::1", initialPort))
-                            assertTrue(rig.config.setSecurityMode(SecurityMode.RELAXED))
-                            assertTrue(rig.rebind())
-                            val reboundPort = rig.socketPort()
-                            assertNotEquals(initialPort, reboundPort)
-                            assertHttp(reboundPort)
-                            assertEquals(reboundPort, rig.reconstructedPort())
-                            assertEquals(listOf(setOf("http_port") to reboundPort), published)
-                            assertAdvertised(advertisements, name, listOf(8888, initialPort, reboundPort))
-                        }
                     } finally {
                         advertiser.stop()
                     }
@@ -114,7 +89,6 @@ class PaneldServerPortPublicationTest {
         private val writer = Executors.newSingleThreadExecutor()
         private val prefs = SqliteStatePreferences(persistence, writer).also {
             check(it.edit().putString("panel_id", "port-publication")
-                .putBoolean(Config.SECURITY_MODE_PREF, true)
                 .putBoolean(Config.UI_ROUTES_CLOSED_PREF, true).commit())
         }
         val config = Config(prefs)
@@ -123,26 +97,10 @@ class PaneldServerPortPublicationTest {
             server.field("config", config)
             server.field("scope", scope)
             server.field("haArea", HaAreaRuntime(config, scope, Any()) { false })
-            // This fixture drives the real listener rebind directly. Preference-event dispatch is
-            // outside this callback proof; registration still executes through server.start.
-            server.field("securityModeChanged", SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> })
         }
         fun onReconfigure(action: (Set<String>) -> Unit) = server.field("onReconfigure", action)
         fun reconstructedPort() = Config(SqliteStatePreferences(JdbcStatePersistence(database), writer)).httpPort
         fun rejectCommits() { persistence.failWrites = true }
-        fun rebind(): Boolean {
-            val worker = Executors.newSingleThreadExecutor()
-            try {
-                val result = runCatching {
-                    worker.submit<Boolean> { listener().rebind() }.get(20, java.util.concurrent.TimeUnit.SECONDS)
-                }
-                if (result.isFailure) listener().stop()
-                assertTrue("The server must finish rebind: ${result.exceptionOrNull()}", result.isSuccess)
-                return result.getOrThrow()
-            } finally { worker.shutdownNow() }
-        }
-        fun listener() = server.readField("listener") as PaneldListener
-        fun socketPort() = listener().readField("boundPort") as Int
         override fun close() {
             (server.readField("listener") as? PaneldListener)?.stop()
             scope.cancel()

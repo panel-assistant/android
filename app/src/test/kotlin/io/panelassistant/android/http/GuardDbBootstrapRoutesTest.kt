@@ -34,6 +34,8 @@ import java.security.SecureRandom
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -115,9 +117,9 @@ class GuardDbBootstrapRoutesTest {
         val role = GuardDbMaintenanceProtocol.Role.A
         val candidate = requireNotNull(fixture.staging.load(role))
         assertEquals(HttpStatusCode.Forbidden, discard("127.0.0.1").status)
-        fixture.hardened = false
+        fixture.debugOff = false
         assertEquals(HttpStatusCode.PreconditionFailed, discard().status)
-        fixture.hardened = true
+        fixture.debugOff = true
         assertTrue(fixture.broker.pending().isEmpty())
         assertTrue(candidate.file.exists())
         assertEquals(HttpStatusCode.Accepted, discard().status)
@@ -215,20 +217,29 @@ class GuardDbBootstrapRoutesTest {
         assertEquals(0, fixture.authorizationCalls)
     }
 
-    @Test fun `Relaxed mode cannot create or seed a stage approval`() = testApplication {
-        val fixture = stageFixture().apply { hardened = false }
+    @Test fun `unproven debug absence cannot create or seed a stage approval`() = testApplication {
+        val fixture = stageFixture().apply { debugOff = false }
         installRoutes(fixture)
 
         val refused = postStage(fixture.token, "A", DIRECT_PEER)
         assertEquals(HttpStatusCode.PreconditionFailed, refused.status)
-        assertTrue(refused.bodyAsText().contains("hardened-required"))
+        assertTrue(refused.bodyAsText().contains("hardened-debug-off-proof-required"))
         assertTrue(fixture.broker.pending().isEmpty())
         assertEquals(0, fixture.authorizationCalls)
 
-        fixture.hardened = true
+        fixture.debugOff = true
         assertEquals(HttpStatusCode.Accepted, postStage(fixture.token, "A", DIRECT_PEER).status)
         assertEquals(1, fixture.authorizationCalls)
         assertEquals(1, fixture.broker.pending().size)
+
+        assertTrue(fixture.broker.approve(fixture.broker.pending().single().id))
+        fixture.afterApproved = { fixture.debugOff = false }
+        assertEquals(HttpStatusCode.Conflict, postStage(fixture.token, "A", DIRECT_PEER).status)
+        assertNotNull(fixture.pending.peek(fixture.token))
+        assertNull(fixture.staging.load(GuardDbMaintenanceProtocol.Role.A))
+        fixture.debugOff = true
+        fixture.afterApproved = {}
+        assertEquals(HttpStatusCode.Accepted, postStage(fixture.token, "A", DIRECT_PEER).status)
     }
 
     @Test fun `ARM approval cannot be spent by changed session boot candidate or peer`() = testApplication {
@@ -348,7 +359,7 @@ class GuardDbBootstrapRoutesTest {
         assertEquals(HttpStatusCode.ServiceUnavailable, getEvidence("1".repeat(64), peer).status)
     }
 
-    @Test fun `Hardened to Relaxed to Hardened transition invalidates a staged approval`() = testApplication {
+    @Test fun `a debug transition invalidates approval even after debug is off again`() = testApplication {
         val fixture = stageFixture()
         installRoutes(fixture)
 
@@ -356,8 +367,8 @@ class GuardDbBootstrapRoutesTest {
         val stale = fixture.broker.pending().single()
         assertTrue(fixture.broker.approve(stale.id))
 
-        RemoteDebugSecurityTransitionGate.mutate { fixture.hardened = false }
-        RemoteDebugSecurityTransitionGate.mutate { fixture.hardened = true }
+        RemoteDebugSecurityTransitionGate.mutate { fixture.debugOff = false }
+        RemoteDebugSecurityTransitionGate.mutate { fixture.debugOff = true }
 
         val replay = postStage(fixture.token, "A", DIRECT_PEER)
         assertEquals(HttpStatusCode.Accepted, replay.status)
@@ -516,7 +527,7 @@ class GuardDbBootstrapRoutesTest {
     ) {
         val broker = ApprovalBroker(monotonicMs = { 1_000L }, random = SecureRandom())
         var authorizationCalls = 0
-        var hardened = true
+        var debugOff = true
         var afterApproved: () -> Unit = {}
         var inspection = GuardDbCandidateInspection(
             bytes = 4,
@@ -544,14 +555,13 @@ class GuardDbBootstrapRoutesTest {
             bootNonce = { null },
             monotonicMs = { 1_000L },
             httpPort = { 8888 },
-            hardened = { hardened },
-            securityEpoch = RemoteDebugSecurityTransitionGate::authorityEpoch,
+            establishSecurityEpoch = { RemoteDebugSecurityTransitionGate.authorityEpoch().takeIf { debugOff } },
+            securityReady = { expected -> debugOff && RemoteDebugSecurityTransitionGate.authorityEpoch() == expected },
             commitSentinel = { _, _ -> GuardDbSentinelCommit.SecurityRefused },
             authorize = { call, operation, payload, summary ->
                 authorizationCalls++
                 val authorized = authorizeSensitiveRequest(
                     call = call,
-                    hardened = true,
                     peer = call.request.origin.remoteAddress,
                     operation = operation,
                     payload = payload,
@@ -616,8 +626,8 @@ class GuardDbBootstrapRoutesTest {
             bootNonce = { boot },
             monotonicMs = { now },
             httpPort = { 8888 },
-            hardened = { true },
-            securityEpoch = { securityEpoch },
+            establishSecurityEpoch = { securityEpoch },
+            securityReady = { it == securityEpoch },
             commitSentinel = { expectedEpoch, _ ->
                 when (val commit = RemoteDebugSecurityTransitionGate.withEpoch(expectedEpoch) {
                     sentinelCommitCalls++
@@ -630,7 +640,6 @@ class GuardDbBootstrapRoutesTest {
             authorize = { call, operation, payload, summary ->
                 val authorized = authorizeSensitiveRequest(
                     call = call,
-                    hardened = true,
                     peer = call.request.origin.remoteAddress,
                     operation = operation,
                     payload = payload,

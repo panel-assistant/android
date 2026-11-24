@@ -12,7 +12,9 @@ import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import io.ktor.websocket.send
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -222,20 +224,14 @@ internal class ReplayHighWater {
 /**
  * The producer behind [LogCapture.webView]. It never starts the CDP relay: it attaches only while the
  * relay the user started from `/inspect` is listening on loopback, and backs off cheaply otherwise.
- * It stays idle unless [enabled] (outside Hardened mode) holds. It reads events and never evaluates
- * anything in the page; every emit is non-blocking, so a slow sink cannot back-pressure the dashboard.
+ * It reads events. Non-blocking emission keeps the dashboard responsive even if a sink is slow.
  */
 internal class WebViewConsoleStream(
-    private val enabled: () -> Boolean,
     private val port: Int = CdpRelay.PORT,
 ) {
     private val replay = ReplayHighWater()
 
     suspend fun run(emit: (String) -> Unit) {
-        if (!enabled()) {
-            delay(DISABLED_POLL_MS)
-            return
-        }
         val target = withContext(Dispatchers.IO) { pageTarget() }
         if (target == null) {
             delay(ABSENT_POLL_MS)
@@ -259,7 +255,7 @@ internal class WebViewConsoleStream(
                 session.send("""{"id":1,"method":"Runtime.enable"}""")
                 session.send("""{"id":2,"method":"Log.enable"}""")
                 Log.i(TAG, "attached to dashboard console")
-                while (enabled()) {
+                while (currentCoroutineContext().isActive) {
                     val received = withTimeoutOrNull(TICK_MS) { session.incoming.receiveCatching() }
                     if (received == null) {
                         coalescer.flush().forEach(emit)
@@ -306,7 +302,6 @@ internal class WebViewConsoleStream(
 
     companion object {
         private const val TAG = "ha-paneld/wvconsole"
-        private const val DISABLED_POLL_MS = 10_000L
         private const val ABSENT_POLL_MS = 15_000L
         private const val CONNECT_TIMEOUT_MS = 500L
         private const val READ_TIMEOUT_MS = 2_000

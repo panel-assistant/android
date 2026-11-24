@@ -619,13 +619,12 @@ class LogCapture(
             knownNoise = knownNoise,
         )
 
-        /** Dashboard WebView console over the CDP relay. [enabled] keeps it idle in Hardened mode; it
-         *  never starts the relay itself. */
-        fun webView(scope: CoroutineScope, enabled: () -> Boolean) = LogCapture(
+        /** Dashboard WebView console over an existing CDP relay. */
+        fun webView(scope: CoroutineScope) = LogCapture(
             scope,
             streamCmd = emptyList(),
             dumpCmd = { emptyList() },
-            lineStream = WebViewConsoleStream(enabled)::run,
+            lineStream = WebViewConsoleStream()::run,
         )
 
         // Conservative redaction — strip the obvious secret shapes before a line reaches ANY consumer

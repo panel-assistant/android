@@ -2,16 +2,6 @@
   "use strict";
 
   var SPEC_NAME = "openapi.json", specLink = null;
-  // Keyed by the spec path with its leading two segments (the versioned API prefix) removed.
-  var CONDITIONAL_APPROVAL_PATHS = Object.freeze({
-    "config": true,
-    "config/export": true,
-    "config/import": true,
-    "restore": true,
-    "voice/wake-words": true,
-    "action": true
-  });
-
   var t = window.HaI18n.t;
 
   function text(id, key, fallback, values) {
@@ -58,14 +48,9 @@
 
     text("api-intro-network", "api.intro.network", "No auth; LAN only.");
     text(
-      "hardened-approval-description",
-      "configure.hardened.action_approval",
-      "Requires physical on-panel approval for this action when Hardened mode is enabled."
-    );
-    text(
-      "hardened-approval-conditional-description",
-      "api.approval.conditional",
-      "Some request values require physical on-panel approval when Hardened mode is enabled; other values may be ordinary or unavailable."
+      "api-approval-description",
+      "configure.approval.retry",
+      "Approve this request on the panel, then retry it."
     );
   }
 
@@ -136,11 +121,6 @@
         root.appendChild(endpoint(entry.path, entry.method, entry.operation));
       });
     });
-    text(
-      "api-approval-key",
-      "shell.hardened.key",
-      "Shielded actions need physical approval on this panel in Hardened mode; they cannot be approved remotely."
-    );
   }
 
   function endpoint(path, method, operation) {
@@ -194,22 +174,16 @@
 
     var upperMethod = method.toUpperCase();
     var button = el("button", null, t("api.action.send", "Send {method}", { method: upperMethod }));
-    var approvalKind = JSON.stringify(operation.responses || {}).indexOf("ApprovalRequired") >= 0 ? "required" : null;
-    if (approvalKind && CONDITIONAL_APPROVAL_PATHS[path.replace(/^\/[^/]+\/[^/]+\//, "")]) approvalKind = "conditional";
-    if (approvalKind) {
-      var conditional = approvalKind === "conditional";
-      button.setAttribute("data-hardened-approval", conditional ? "conditional" : "");
-      button.setAttribute(
-        "aria-describedby",
-        conditional ? "hardened-approval-conditional-description" : "hardened-approval-description"
-      );
-      button.title = conditional ? t(
-        "api.approval.conditional",
-        "Some request values require physical on-panel approval when Hardened mode is enabled; other values may be ordinary or unavailable."
-      ) : t(
-        "configure.hardened.action_approval",
-        "Requires physical on-panel approval for this action when Hardened mode is enabled."
-      );
+    var accepted = operation.responses && operation.responses["202"];
+    var json = accepted && accepted.content && accepted.content["application/json"];
+    var schema = json && json.schema;
+    if (accepted && (accepted.$ref === "#/components/responses/ApprovalRequired" ||
+        (schema && (schema.oneOf || [schema]).some(function (option) {
+          return option.$ref === "#/components/schemas/ApprovalRequired";
+        })))) {
+      button.setAttribute("data-physical-approval", "");
+      button.setAttribute("aria-describedby", "api-approval-description");
+      button.title = t("configure.approval.retry", "Approve this request on the panel, then retry it.");
     }
 
     var status = el("div", "st");

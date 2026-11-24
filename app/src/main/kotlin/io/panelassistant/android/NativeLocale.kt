@@ -113,27 +113,6 @@ internal fun Context.nativeString(@StringRes id: Int, vararg formatArgs: Any): S
 
 internal fun Context.localizedLabel(operation: SensitiveOperation): String = getString(
     when (operation) {
-        SensitiveOperation.LOCAL_ADB_MAINTENANCE -> R.string.approval_op_local_adb
-        SensitiveOperation.APK_INSTALL -> R.string.approval_op_apk_install
-        SensitiveOperation.APK_FETCH -> R.string.approval_op_apk_fetch
-        SensitiveOperation.BACKUP_EXPORT -> R.string.approval_op_backup_export
-        SensitiveOperation.CONFIG_SECRET_EXPORT -> R.string.approval_op_secret_export
-        SensitiveOperation.WAKE_WORD_IMPORT -> R.string.approval_op_wake_word_import
-        SensitiveOperation.CONFIG_IMPORT -> R.string.approval_op_config_import
-        SensitiveOperation.BACKUP_RESTORE -> R.string.approval_op_backup_restore
-        SensitiveOperation.PACKAGE_UNINSTALL -> R.string.approval_op_package_uninstall
-        SensitiveOperation.PROFILE_ACTIVATE -> R.string.approval_op_profile_activate
-        SensitiveOperation.DEVTOOLS_ENABLE -> R.string.approval_op_devtools_enable
-        SensitiveOperation.REMOTE_MEDIA -> R.string.approval_op_remote_media
-        SensitiveOperation.PACKAGE_TAME -> R.string.approval_op_package_tame
-        SensitiveOperation.HOME_ROLE_HAND_BACK -> R.string.approval_op_home_hand_back
-        SensitiveOperation.DASHBOARD_RELOAD -> R.string.approval_op_dashboard_reload
-        SensitiveOperation.DEVICE_REBOOT -> R.string.approval_op_device_reboot
-        SensitiveOperation.COMPANION_REPAIR -> R.string.approval_op_companion_repair
-        SensitiveOperation.DASHBOARD_STORAGE_CLEAR -> R.string.approval_op_dashboard_storage_clear
-        SensitiveOperation.DISPLAY_CONFIGURATION -> R.string.approval_op_display_configuration
-        SensitiveOperation.POWER_CONFIGURATION -> R.string.approval_op_power_configuration
-        SensitiveOperation.POWER_SAFETY_ACKNOWLEDGEMENT -> R.string.approval_op_power_safety_ack
         SensitiveOperation.GUARD_DB_MAINTENANCE -> R.string.approval_op_guard_db
         SensitiveOperation.CAMERA_ENABLE -> R.string.approval_op_camera_enable
     },

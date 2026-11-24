@@ -1,11 +1,15 @@
 package io.panelassistant.android.http
 
+import com.sun.net.httpserver.HttpServer
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Parameters
@@ -15,14 +19,13 @@ import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
-import io.panelassistant.android.CommandOrigin
-import io.panelassistant.android.Config
-import io.panelassistant.android.ManageReply
+import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.control.FakeDaemon
 import io.panelassistant.android.control.FakeRootShell
 import io.panelassistant.android.control.FakeSystemEnv
 import io.panelassistant.android.control.InteractiveController
 import io.panelassistant.android.control.SystemController
+import io.panelassistant.android.panelassistant.PanelAssistantBlobs
 import io.panelassistant.android.panelassistant.PanelAssistantManagement
 import io.panelassistant.android.panelassistant.PanelAssistantManagementRequests
 import io.panelassistant.android.panelassistant.PanelAssistantSession
@@ -30,8 +33,11 @@ import io.panelassistant.android.panelassistant.PanelAssistantSessionEvent
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.platform.AccessibilityActions
 import io.panelassistant.android.security.LocalApprovalBroker
+import io.panelassistant.android.sensors.HaApiSession
+import io.panelassistant.android.sensors.HaApiSessionProvider
+import java.net.InetSocketAddress
+import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -45,43 +51,66 @@ import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/**
- * Who may inject a tap in Hardened mode, through the callers a panel really has: the Panel Assistant session
- * that relays a Home Assistant administrator's request, the page socket of software on the panel, and HTTP.
- * Every case reads the taps the input backend received, not only the answer.
- */
 class HardenedRelayInputTest {
     private companion object {
-        const val ADMINISTRATOR = "0123456789abcdef0123456789abcdef"
         const val SESSION = "relay-session"
         const val LAN_PEER = "192.168.50.20"
+        const val CAPTURE_TOKEN = "relay-capture-0001"
+        val SCREENSHOT = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47)
     }
 
-    @Test fun `a relayed administrator's tap is refused in Hardened mode and never injected`() = relayedTapIsRefused(capture = false)
-
-    @Test fun `a relayed administrator's tap and capture is refused in Hardened mode and never injected`() = relayedTapIsRefused(capture = true)
-
-    private fun relayedTapIsRefused(capture: Boolean) = rig(hardened = true) {
-        val answer = relayed("input", tapArgs(11, 22, capture))
-        settle()
-        assertEquals(emptyList(), taps, answer.toString())
-        assertEquals("refused", answer.getString("outcome"), answer.toString())
-        assertEquals("refused_hardened", answer.getString("code"), answer.toString())
-        assertEquals(403, answer.getInt("status"), answer.toString())
-        assertEquals("remote-input-disabled", answer.getJSONObject("result").getString("error"))
-    }
-
-    @Test fun `a relayed administrator's tap is injected in Relaxed mode`() = rig(hardened = false) {
-        val plain = relayed("input", tapArgs(11, 22, capture = false))
-        assertEquals("applied", plain.getString("outcome"), plain.toString())
+    @Test fun `an authenticated relayed tap reaches the input backend with REST off`() = rig {
+        val answer = relayed("input", tapArgs(11, 22, capture = false))
+        assertEquals("applied", answer.getString("outcome"), answer.toString())
+        assertEquals(202, answer.getInt("status"), answer.toString())
         settle()
         assertEquals(listOf(11 to 22), taps)
-        // The combined tap and capture answers once its screenshot is taken, so the tap has been injected by then.
-        relayed("input", tapArgs(33, 44, capture = true))
-        assertEquals(listOf(11 to 22, 33 to 44), taps)
+        assertEquals(0, captures.get())
     }
 
-    @Test fun `software on the panel still taps in Hardened mode over HTTP and its page socket`() = rig(hardened = true) {
+    @Test fun `an authenticated relayed tap and capture reaches both backends with REST off`() {
+        val uploaded = CopyOnWriteArrayList<ByteArray>()
+        val homeAssistant = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext(PanelAssistantBlobs.PATH + CAPTURE_TOKEN) { exchange ->
+                try {
+                    if (exchange.requestMethod != "PUT") {
+                        exchange.sendResponseHeaders(405, -1)
+                    } else {
+                        val bytes = exchange.requestBody.use { it.readBytes() }
+                        uploaded += bytes
+                        val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") {
+                            "%02x".format(it)
+                        }
+                        val receipt = JSONObject().put("size", bytes.size).put("sha256", hash)
+                            .toString().toByteArray()
+                        exchange.sendResponseHeaders(200, receipt.size.toLong())
+                        exchange.responseBody.use { it.write(receipt) }
+                    }
+                } finally {
+                    exchange.close()
+                }
+            }
+            start()
+        }
+        try {
+            val auth = HaApiSessionProvider { HaApiSession("http://127.0.0.1:${homeAssistant.address.port}", "token") }
+            rig(blobs = PanelAssistantBlobs(auth)) {
+                val answer = relayed("input", tapArgs(33, 44, capture = true).put("blob_token", CAPTURE_TOKEN))
+                assertEquals("applied", answer.getString("outcome"), answer.toString())
+                assertEquals(200, answer.getInt("status"), answer.toString())
+                val blob = answer.getJSONObject("result").getJSONObject("blob")
+                assertEquals("image/png", blob.getString("type"))
+                assertEquals(PanelAssistantBlobs.PATH + CAPTURE_TOKEN, blob.getString("url"))
+                assertEquals(listOf(33 to 44), taps)
+                assertEquals(1, captures.get())
+                assertEquals(SCREENSHOT.toList(), uploaded.single().toList())
+            }
+        } finally {
+            homeAssistant.stop(0)
+        }
+    }
+
+    @Test fun `software on the panel still taps over HTTP and its page socket with REST off`() = rig {
         val plain = http(11, 22, capture = false)
         assertEquals(HttpStatusCode.Accepted, plain.status, plain.bodyAsText())
         settle()
@@ -89,95 +118,99 @@ class HardenedRelayInputTest {
         val captured = http(33, 44, capture = true)
         assertEquals(HttpStatusCode.OK, captured.status, captured.bodyAsText())
         assertEquals(listOf(11 to 22, 33 to 44), taps)
+        assertEquals(1, captures.get())
         val socket = socket("input", tapArgs(55, 66, capture = false))
         assertEquals("applied", socket.getString("outcome"), socket.toString())
         settle()
         assertEquals(listOf(11 to 22, 33 to 44, 55 to 66), taps)
     }
 
-    @Test fun `a LAN peer's tap is refused in Hardened mode on either door`() = rig(hardened = true, lanPeer = true) {
-        for (capture in listOf(false, true)) {
-            val direct = http(11, 22, capture)
-            assertEquals(HttpStatusCode.Forbidden, direct.status)
-            assertEquals("remote-input-disabled", JSONObject(direct.bodyAsText()).getString("error"))
-            val managed = managed("input", tapArgs(11, 22, capture), CommandOrigin.peer(LAN_PEER))
-            assertEquals("refused_hardened", managed.code, managed.result.toString())
-            assertEquals(403, managed.status)
-        }
-        settle()
-        assertEquals(emptyList(), taps)
-    }
-
-    @Test fun `Panel Assistant's own origin never taps in Hardened mode`() = rig(hardened = true) {
-        for (capture in listOf(false, true)) {
-            val answer = managed("input", tapArgs(11, 22, capture), CommandOrigin.panelAssistant())
-            assertEquals("refused_hardened", answer.code, answer.result.toString())
-            assertEquals(403, answer.status)
-        }
-        settle()
-        assertEquals(emptyList(), taps)
-    }
-
-    @Test fun `a LAN peer's tap is injected in Relaxed mode`() = rig(hardened = false, lanPeer = true) {
-        val direct = http(11, 22, capture = false)
-        assertEquals(HttpStatusCode.Accepted, direct.status, direct.bodyAsText())
-        settle()
-        assertEquals(listOf(11 to 22), taps)
-    }
-
-    @Test fun `a relayed administrator still changes power safety and vendor packages in Hardened mode without approval`() =
+    @Test fun `a combined LAN config write needs REST opt-in and then persists both changes without approval`() =
         withFullReadServer { config, fixture ->
-            assertTrue(config.applyBatch { config.setKeepAwake(true) })
-            assertTrue(config.setSecurityMode(Config.SecurityMode.HARDENED))
-            LocalApprovalBroker.instance.clear()
+            assertTrue(config.applyBatch {
+                config.setKeepAwake(true)
+                config.edit { putBoolean("device_local_hardened_security", true) }
+            })
+            activateManagedRestPolicy(config)
+            val broker = LocalApprovalBroker.instance
+            val before = broker.pending().map { it.id }.toSet()
+            try {
+                testApplication {
+                    application {
+                        intercept(ApplicationCallPipeline.Setup) {
+                            context.mutableOriginConnectionPoint.remoteAddress = LAN_PEER
+                        }
+                        fixture.server.mount(this) { LAN_PEER }
+                    }
+                    suspend fun submit() = client.post("/api/v1/config") {
+                        header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                        setBody(
+                            JSONObject().put("keep_awake", false)
+                                .put("tame_vendor_packages", "com.example.vendor").toString(),
+                        )
+                    }
+
+                    val blocked = submit()
+                    assertEquals(HttpStatusCode.Forbidden, blocked.status, blocked.bodyAsText())
+                    assertEquals("rest_api_off", JSONObject(blocked.bodyAsText()).getString("error"))
+                    assertTrue(config.keepAwake)
+                    assertEquals(emptyList(), config.tameVendorPackages)
+                    assertEquals(before, broker.pending().map { it.id }.toSet())
+
+                    assertTrue(config.commitRaw(requireNotNull(SettingsRegistry.spec("rest_api")), "true"))
+                    val saved = submit()
+                    assertEquals(HttpStatusCode.OK, saved.status, saved.bodyAsText())
+                    assertEquals(false, config.keepAwake)
+                    assertEquals(listOf("com.example.vendor"), config.tameVendorPackages)
+                    assertEquals(before, broker.pending().map { it.id }.toSet())
+                }
+            } finally {
+                broker.pending().filter { it.id !in before }.forEach { broker.deny(it.id) }
+            }
+        }
+
+    @Test fun `an authenticated relayed administrator still changes power safety and vendor packages`() =
+        withFullReadServer { config, fixture ->
+            assertTrue(config.applyBatch {
+                config.setKeepAwake(true)
+                config.edit { putBoolean("device_local_hardened_security", true) }
+            })
+            val broker = LocalApprovalBroker.instance
+            val before = broker.pending().map { it.id }.toSet()
             val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
             val requests = relaySession(fixture, scope)
             try {
                 testApplication {
                     application { fixture.mount(this) }
                     startApplication()
-                    val power = relayed(requests, "settings", JSONObject().put("keep_awake", "false"))
-                    assertEquals("applied", power.getString("outcome"), power.toString())
-                    assertEquals(false, config.keepAwake)
-                    val packages = relayed(requests, "settings", JSONObject().put("tame_vendor_packages", "com.example.vendor"))
-                    assertEquals("applied", packages.getString("outcome"), packages.toString())
-                    assertEquals(listOf("com.example.vendor"), config.tameVendorPackages)
-                    assertTrue(config.applyBatch { config.setKeepAwake(true) })
                     val both = relayed(
                         requests, "settings",
-                        JSONObject().put("keep_awake", "false").put("tame_vendor_packages", "com.example.other"),
+                        JSONObject().put("keep_awake", "false").put("tame_vendor_packages", "com.example.vendor"),
                     )
                     assertEquals("applied", both.getString("outcome"), both.toString())
                     assertEquals(false, config.keepAwake)
-                    assertEquals(listOf("com.example.other"), config.tameVendorPackages)
-                    assertTrue(LocalApprovalBroker.instance.pending().isEmpty())
+                    assertEquals(listOf("com.example.vendor"), config.tameVendorPackages)
+                    assertEquals(before, broker.pending().map { it.id }.toSet())
                 }
             } finally {
                 requests.close()
                 scope.cancel()
-                LocalApprovalBroker.instance.clear()
+                broker.pending().filter { it.id !in before }.forEach { broker.deny(it.id) }
             }
         }
 
     private class Rig(
         private val test: ApplicationTestBuilder,
-        private val fixture: PaneldServerHttpFixture,
         private val requests: PanelAssistantManagementRequests,
         private val volume: Semaphore,
         val taps: List<Pair<Int, Int>>,
+        val captures: AtomicInteger,
     ) {
         fun tapArgs(x: Int, y: Int, capture: Boolean): JSONObject =
             JSONObject().put("x", x).put("y", y).apply { if (capture) put("capture", "1") }
 
         /** The production caller: a `manage` event of the Panel Assistant session that names the browser's user. */
         fun relayed(op: String, args: JSONObject): JSONObject = relayed(requests, op, args)
-
-        /** The managed door as the stub's pages and socket enter it, with the origin the door constructed. */
-        fun managed(op: String, args: JSONObject, origin: CommandOrigin): ManageReply {
-            val answer = LinkedBlockingQueue<ManageReply>()
-            fixture.door.manage(java.util.UUID.randomUUID().toString(), op, args, origin) { answer.put(it) }
-            return checkNotNull(answer.poll(20, TimeUnit.SECONDS)) { "no answer to managed $op" }
-        }
 
         suspend fun http(x: Int, y: Int, capture: Boolean): HttpResponse =
             test.client.submitForm("/api/v1/input", Parameters.build {
@@ -210,16 +243,20 @@ class HardenedRelayInputTest {
         }
     }
 
-    private fun rig(hardened: Boolean, lanPeer: Boolean = false, block: suspend Rig.() -> Unit) {
+    private fun rig(blobs: PanelAssistantBlobs? = null, block: suspend Rig.() -> Unit) {
         PaneldServerHttpFixture().use { fixture ->
             val taps = CopyOnWriteArrayList<Pair<Int, Int>>()
+            val captures = AtomicInteger()
             val volume = Semaphore(0)
             val accessibility = object : AccessibilityActions {
                 override fun back() = false
                 override fun recents() = false
                 override fun tap(x: Int, y: Int): Boolean { taps += x to y; return true }
                 override fun canScreenshot() = true
-                override fun screenshot(timeoutMs: Long) = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47)
+                override fun screenshot(timeoutMs: Long): ByteArray {
+                    captures.incrementAndGet()
+                    return SCREENSHOT
+                }
             }
             val owner = RemoteControlRoutes(
                 fixture.config,
@@ -233,19 +270,15 @@ class HardenedRelayInputTest {
                 stepVolume = { volume.release() }, stopping = { false }, cacheScreenshot = { null },
             )
             PaneldServer::class.java.getDeclaredField("remoteControlRoutes").apply { isAccessible = true }.set(fixture.server, owner)
-            if (hardened) assertTrue(fixture.config.setSecurityMode(Config.SecurityMode.HARDENED))
+            fixture.config.edit { putBoolean("device_local_hardened_security", true) }
+            activateManagedRestPolicy(fixture.config)
             val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-            val requests = relaySession(fixture, scope)
+            val requests = relaySession(fixture, scope, blobs)
             try {
                 testApplication {
-                    application {
-                        if (lanPeer) intercept(ApplicationCallPipeline.Setup) {
-                            context.mutableOriginConnectionPoint.remoteAddress = LAN_PEER
-                        }
-                        fixture.mount(this)
-                    }
+                    application { fixture.mount(this) }
                     startApplication()
-                    Rig(this, fixture, requests, volume, taps).block()
+                    Rig(this, requests, volume, taps, captures).block()
                 }
             } finally {
                 requests.close()
@@ -256,9 +289,13 @@ class HardenedRelayInputTest {
     }
 
     /** The session's own request handling over the fixture's production operations table. */
-    private fun relaySession(fixture: PaneldServerHttpFixture, scope: CoroutineScope) = PanelAssistantManagementRequests(
+    private fun relaySession(
+        fixture: PaneldServerHttpFixture,
+        scope: CoroutineScope,
+        blobs: PanelAssistantBlobs? = null,
+    ) = PanelAssistantManagementRequests(
         scope,
-        PanelAssistantManagement.of({ error("unused") }, { _, _ -> error("unused") }, { fixture.door }),
+        PanelAssistantManagement.of({ error("unused") }, { _, _ -> error("unused") }, { fixture.door }, blobs),
         PanelAssistantSession(5, SESSION, listOf("management", "ui_subscribe", "ui_bundle"), "1.0.0"),
         { System.nanoTime() / 1_000_000 },
     )

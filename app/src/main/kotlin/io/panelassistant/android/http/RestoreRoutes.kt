@@ -16,9 +16,7 @@ import io.panelassistant.android.persistence.StateArchiveSection
 import io.panelassistant.android.persistence.BackupIdentity
 import io.panelassistant.android.persistence.ProximityCalibrationBackup
 import io.panelassistant.android.persistence.StateBackupPolicy
-import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.util.BoundedStreams
-import io.panelassistant.android.util.isLoopbackPeer
 import io.panelassistant.android.util.ByteLimitExceeded
 import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.InstallProgress
@@ -31,7 +29,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
-import java.security.MessageDigest
 
 /**
  * A restore body the route fetches itself, of exactly [size] bytes: [fetch] writes it into the route's staging file
@@ -51,8 +48,6 @@ internal class RestoreRoutes(
     private val reader: BackupArchiveReader,
     private val profileAdmin: ProfileAdmin?,
     private val ensureCompanionHelper: () -> Boolean,
-    private val authorizeSensitive: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
-    private val rejectHardenedNetworkAdb: suspend (OpCall, String?) -> Boolean,
     private val capabilities: () -> Capabilities,
     private val scope: CoroutineScope,
     private val executor: RestoreExecutor,
@@ -503,8 +498,6 @@ internal class RestoreRoutes(
                 ContentType.Application.Json,
                 HttpStatusCode.ServiceUnavailable,
             )
-            // Security admission reads the original intent before capability omission in either mode.
-            if (rejectHardenedNetworkAdb(call, configPlan.values["network_adb"])) return
             if (companionPlan != null && !withContext(Dispatchers.IO) {
                     companionHelperReady() || capabilities().networkAdb
                 }
@@ -537,25 +530,6 @@ internal class RestoreRoutes(
                 }
                 if (requiresOwner) return call.respondHaBindingOwnerRequired()
             }
-            val restoreDigest = withContext(Dispatchers.IO) {
-                val digest = MessageDigest.getInstance("SHA-256")
-                receivedFile.inputStream().use { input ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        digest.update(buffer, 0, count)
-                    }
-                }
-                digest.digest().joinToString("") { "%02x".format(it) }
-            }
-            if (!authorizeSensitive(
-                    call,
-                    SensitiveOperation.BACKUP_RESTORE,
-                    exactHttpApprovalPayload(call, restoreDigest),
-                    "Restore this panel backup${if (companionPlan != null) " including the Companion login" else ""}",
-                )
-            ) return
             if (companionPlan != null && !withContext(Dispatchers.IO) { ensureCompanionHelper() }) {
                 return call.respondText(
                     withInstallPresentation(
@@ -589,7 +563,7 @@ internal class RestoreRoutes(
             call.respondText("""{"status":"started"}""", ContentType.Application.Json)
         } finally {
             if (!transferredToJob) {
-                // Rejected before any restore ran — a bad bundle, a refused approval, a missing helper.
+                // Rejected before any restore ran, for example due to an invalid bundle or missing helper.
                 retainedCompanionPlan?.close()
                 restoreFiles.forEach(File::delete)
                 val result = if (requestAccepted) {

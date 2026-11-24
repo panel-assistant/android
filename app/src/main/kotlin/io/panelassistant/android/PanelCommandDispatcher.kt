@@ -21,7 +21,6 @@ import io.panelassistant.android.control.NavbarModeApplyOutcome
 import io.panelassistant.android.control.NavbarModeApplyStatus
 import io.panelassistant.android.control.NavigateController
 import io.panelassistant.android.control.openForNetworkAdbOn
-import io.panelassistant.android.control.PowerSafetyMutationPolicy
 import io.panelassistant.android.control.RelayController
 import io.panelassistant.android.control.ScreenController
 import io.panelassistant.android.control.SystemController
@@ -114,16 +113,13 @@ internal class PanelCommandDispatcher(
     // The named operations the HTTP routes register (protocol section 20.3), served by [manage].
     manageTable: ManageTable = ManageTable(),
     manageFamilies: Map<String, ManageFamily> = ManageFamilies.DEFAULT,
-    approvalPollMs: Long = 1_000,
     // Where a command's outcome lines go; a test passes its own to read them.
     private val commandLog: CommandLog = CommandLog.Android,
 ) : LiveSettingHandlers, ManageDoor {
     enum class Kind { LATEST, ACTION }
 
     private val lifecycle = RetirableMutationGate()
-    private val operations = ManageOperations(
-        manageTable, { LocalApprovalBroker.instance }, manageFamilies, approvalPollMs = approvalPollMs,
-    )
+    private val operations = ManageOperations(manageTable, manageFamilies)
 
     /**
      * The one entry every door calls for a named read or command (protocol section 20.2): see
@@ -135,9 +131,8 @@ internal class PanelCommandDispatcher(
         args: org.json.JSONObject,
         origin: CommandOrigin,
         blobs: ManageBlobs?,
-        onPending: () -> Unit,
         done: (ManageReply) -> Unit,
-    ) = operations.manage(commandId, op, args, origin, blobs, onPending, done)
+    ) = operations.manage(commandId, op, args, origin, blobs, done)
 
     /** Follow a subscription family (protocol section 20.4); see [ManageOperations.subscribe]. */
     override fun subscribe(family: String, origin: CommandOrigin, args: org.json.JSONObject, sink: ManageSink): ManageSubscription? =
@@ -353,11 +348,6 @@ internal class PanelCommandDispatcher(
             "navigate" -> handleNavigate(value.expect<CommandValue.Text>(channel).text)
             "volume" -> handleVolume(value.expect<CommandValue.Quantity>(channel).value.toInt())
             "reload" -> {
-                authorizeRemoteSensitive(
-                    SensitiveOperation.DASHBOARD_RELOAD,
-                    PRESS_BINDING,
-                    "Reload the dashboard renderer from Home Assistant",
-                )
                 system.endDream()
                 if (!system.reloadDashboard(config.dashboardPackage)) throw LiveSettingUnavailableException("reload")
             }
@@ -378,11 +368,6 @@ internal class PanelCommandDispatcher(
             }
             "reboot" -> {
                 system.requireRebootAllowed()
-                authorizeRemoteSensitive(
-                    SensitiveOperation.DEVICE_REBOOT,
-                    PRESS_BINDING,
-                    "Reboot this panel from Home Assistant",
-                )
                 if (!system.reboot()) throw LiveSettingUnavailableException("reboot")
             }
             "buttons" -> if (hasButtonBacklight) handleButtons(value.expect(channel))
@@ -452,20 +437,7 @@ internal class PanelCommandDispatcher(
         core.reconcile("auto_sleep")
     }
 
-    override fun handlePreventIdleDim(on: Boolean, approvalRequired: Boolean) {
-        if (approvalRequired && PowerSafetyMutationPolicy.requestsSafetyReduction(
-                keepAwake = config.keepAwake,
-                requestedKeepAwake = null,
-                preventIdleDim = config.preventIdleDim,
-                requestedPreventIdleDim = on,
-            )
-        ) {
-            authorizeRemoteSensitive(
-                SensitiveOperation.POWER_CONFIGURATION,
-                "prevent_idle_dim\u0000${if (on) "on" else "off"}",
-                "Disable the panel's native screen-timeout guard from Home Assistant",
-            )
-        }
+    override fun handlePreventIdleDim(on: Boolean) {
         check(config.commitRaw(config.specOf("prevent_idle_dim"), on.toString())) {
             "prevent_idle_dim intent could not be persisted"
         }
@@ -549,12 +521,7 @@ internal class PanelCommandDispatcher(
      *  camera into service. Disabling ends a live session immediately. */
     private fun handleCameraEnabled(on: Boolean) {
         requireCameraEnableAdmission(on, hasCamera() == true) {
-            authorizeRemoteSensitive(
-                SensitiveOperation.CAMERA_ENABLE,
-                "camera_enabled\u0000enable",
-                "Serve this panel's camera to Home Assistant",
-                always = true,
-            )
+            requireCameraApproval()
         }
         check(config.commitCameraEnabled(on)) { "camera switch could not be persisted" }
         // The same actuation the HTTP reconfigure path performs, so both routes converge on one owner.
@@ -721,9 +688,6 @@ internal class PanelCommandDispatcher(
         val live = currentOrigin.get() != null
         // Any Network ADB request is an owner ADB choice: the one migration never runs after one.
         Config.adbOwnerChoiceEpoch.incrementAndGet()
-        if (on && config.hardenedSecurityEnabled) {
-            throw HardenedModeRefusalException("network ADB cannot be enabled while Hardened mode is active")
-        }
         // Only a live press ends a lease: Home Assistant's own command here (it carries its origin), the settings
         // page's ON as the same live command (pressNetworkAdbOn). A replayed, restored or imported
         // ON reaches this handler with no origin and never asks the helper to reopen ADB; while a lease holds it
@@ -779,29 +743,20 @@ internal class PanelCommandDispatcher(
                 if (config.networkAdbEnabled || config.adbOpenedByHelper) {
                     if (managed.managed) config.setNetworkAdbEnabled(false) else runCatching { adb.set(false) }
                 }
-            } else if (previousValue == "true" && managed.managed && !config.hardenedSecurityEnabled) {
+            } else if (previousValue == "true" && managed.managed) {
                 config.setAdbKeepOff(true)
             }
             core.reconcile("network_adb")
         }
     }
 
-    /** A sensitive command's one-shot panel approval binds to the approval key of the origin that sent it;
-     * service-side replays of already-approved HTTP writes bypass this helper. A dispatch with no origin is
-     * a programming error, never a reason to borrow another principal. */
-    private fun authorizeRemoteSensitive(
-        operation: SensitiveOperation,
-        payload: String,
-        summary: String,
-        always: Boolean = false,
-    ) {
-        if (!always && !config.hardenedSecurityEnabled) return
-        val origin = checkNotNull(currentOrigin.get()) { "sensitive ${operation.name} dispatched without an origin" }
-        // Protocol section 20.2: a loopback peer (the stub in hardened mode) is exempt, as it is over HTTP.
-        if (!always && origin.isLoopback) return
-        // A relayed Home Assistant administrator is exempt for the same operations as on the manage path.
-        if (!always && io.panelassistant.android.http.relayedAdministratorExempt(origin, operation)) return
-        val (decision, approvalId) = LocalApprovalBroker.instance.request(operation, origin.approvalKey, payload, summary)
+    /** A one-shot panel approval binds to the origin that requested camera activation. */
+    private fun requireCameraApproval() {
+        val operation = SensitiveOperation.CAMERA_ENABLE
+        val origin = checkNotNull(currentOrigin.get()) { "camera enable dispatched without an origin" }
+        val (decision, approvalId) = LocalApprovalBroker.instance.request(
+            operation, origin.approvalKey, "camera_enabled\u0000enable", "Serve this panel's camera to Home Assistant",
+        )
         if (decision != ApprovalBroker.Decision.APPROVED) {
             throw SensitiveApprovalPendingException(
                 approvalId,
@@ -977,7 +932,6 @@ internal class PanelCommandDispatcher(
                     key = key,
                     value = liveSettingValue(requireNotNull(SettingsRegistry.spec(key)), value),
                     previousValue = previousValue,
-                    sensitiveApprovalRequired = false,
                     handlers = this,
                 )
             } catch (e: LiveSettingUnavailableException) {
@@ -1079,8 +1033,6 @@ internal class PanelCommandDispatcher(
 
     companion object {
         private const val TAG = "ha-paneld/commands"
-        /** The approval binding of a press, which carries no value of its own. */
-        private const val PRESS_BINDING = "press"
         private const val MAX_DYNAMIC_COMMAND_INDEX = 64
         /** Channels whose commands conflate: the newest value for a channel is the one that runs. */
         private val STATE_CHANNELS = setOf(
@@ -1202,7 +1154,7 @@ internal interface LiveSettingHandlers {
     fun handleWakeOnWave(on: Boolean)
     fun handleAutoSleep(on: Boolean)
     fun handlePresenceMode(option: ChannelOption)
-    fun handlePreventIdleDim(on: Boolean, approvalRequired: Boolean = true)
+    fun handlePreventIdleDim(on: Boolean)
     fun handleWatchdog(on: Boolean)
     fun handleBluetoothProxy(on: Boolean)
     fun handleKiosk(on: Boolean)
@@ -1256,7 +1208,6 @@ internal fun dispatchLiveSetting(
     key: String,
     value: CommandValue,
     previousValue: String? = null,
-    sensitiveApprovalRequired: Boolean = true,
     handlers: LiveSettingHandlers,
 ) {
     fun on() = value.expect<CommandValue.Switch>(key).on
@@ -1275,7 +1226,7 @@ internal fun dispatchLiveSetting(
         LiveSettingEffectOwner.WAKE_ON_WAVE -> handlers.handleWakeOnWave(on())
         LiveSettingEffectOwner.AUTO_SLEEP -> handlers.handleAutoSleep(on())
         LiveSettingEffectOwner.PRESENCE_MODE -> handlers.handlePresenceMode(option())
-        LiveSettingEffectOwner.PREVENT_IDLE_DIM -> handlers.handlePreventIdleDim(on(), sensitiveApprovalRequired)
+        LiveSettingEffectOwner.PREVENT_IDLE_DIM -> handlers.handlePreventIdleDim(on())
         LiveSettingEffectOwner.WATCHDOG -> handlers.handleWatchdog(on())
         LiveSettingEffectOwner.KIOSK -> handlers.handleKiosk(on())
         LiveSettingEffectOwner.BOOT_CHIME -> handlers.handleSilenceBootChime(on())
@@ -1527,17 +1478,12 @@ private object ZigbeeActuationCoordinators {
 /** A sensitive remote command is waiting for [approvalId] to be approved on the panel's own screen. */
 internal class SensitiveApprovalPendingException(val approvalId: String, message: String) : IllegalStateException(message)
 
-/** A remote command Hardened mode refuses outright, with no approval that could allow it. */
-internal class HardenedModeRefusalException(message: String) : IllegalStateException(message)
-
 internal class ScreenSleepRefusalException : IllegalStateException("screen off was refused")
 
 /** How a command handler's outcome reads on the native transport. */
 internal fun panelAssistantCommandResult(failure: Exception?): PanelAssistantCommandResult = when (failure) {
     null -> PanelAssistantCommandResult.Applied
     is SensitiveApprovalPendingException -> PanelAssistantCommandResult.ApprovalPending(failure.approvalId)
-    is HardenedModeRefusalException ->
-        PanelAssistantCommandResult.Refused(PanelAssistantCommandProcessor.CODE_REFUSED_HARDENED)
     is DeviceCredentialRebootRefusalException ->
         PanelAssistantCommandResult.Refused(PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE)
     is ScreenSleepRefusalException ->

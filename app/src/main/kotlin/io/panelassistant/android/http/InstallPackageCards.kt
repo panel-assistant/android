@@ -25,10 +25,7 @@ internal fun apkCardHtml(root: Boolean, strings: AppStrings, config: Config): St
 <div id="apk-preview" style="margin-top:10px"></div>
 </div>"""
     }
-    // Both actions in this card are approval-gated in Hardened mode — fetching, because it aims the
-    // panel at a destination someone chose remotely, and installing — so the card title carries the
-    // shield rather than each control repeating it.
-    val title = if (root) hardenedApprovalCardTitle(esc(strings.get("install.apk.title")), strings = strings) else "<h2>${esc(strings.get("install.apk.title"))}</h2>"
+    val title = "<h2>${esc(strings.get("install.apk.title"))}</h2>"
     return """<div class="card" data-layout-key="apk-install">$title
 <p class="note">${esc(strings.get("install.apk.description"))}</p>
 $body
@@ -42,10 +39,10 @@ internal fun uninstallCardHtml(root: Boolean, strings: AppStrings): String {
     else """<p class="note">${esc(strings.get("install.uninstall.description_prefix"))} <a href="${localizedHref("install#cfg-tame", strings)}">${esc(strings.get("install.uninstall.tame_link"))}</a>${esc(strings.get("install.uninstall.description_suffix"))}</p>
 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
 <select id="uninst-pkg" style="max-width:100%;background:var(--uninstall-select-bg);color:var(--uninstall-select-fg);border:1px solid var(--uninstall-select-border);border-radius:7px;padding:5px 8px"><option>${esc(strings.get("install.shared.loading"))}</option></select>
-<button class="pbtn"${hardenedApprovalA11yAttrs(strings = strings)} onclick="doUninstall(this)">${esc(strings.get("install.uninstall.action"))}</button>
+<button class="pbtn" onclick="doUninstall(this)">${esc(strings.get("install.uninstall.action"))}</button>
 </div>
 <p class="note" id="uninst-msg"></p>"""
-    val title = if (root) hardenedApprovalCardTitle(esc(strings.get("install.uninstall.title")), strings = strings) else "<h2>${esc(strings.get("install.uninstall.title"))}</h2>"
+    val title = "<h2>${esc(strings.get("install.uninstall.title"))}</h2>"
     return """<div class="card" data-layout-key="uninstall-app">$title
 $body</div>"""
 }

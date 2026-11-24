@@ -491,7 +491,7 @@ internal class GuardDbMaintenanceServer(
                     return@withLock
                 }
                 GuardDbMaintenanceSecurityResult.Refused -> {
-                    Log.e(TAG, "Hardened/debug-off proof failed after ARM receipt; helper remains untouched")
+                    Log.e(TAG, "Debug-off proof failed after ARM receipt; helper remains untouched")
                     return@withLock
                 }
                 is GuardDbMaintenanceSecurityResult.Value -> secured.value ?: run {
@@ -728,7 +728,7 @@ internal sealed interface GuardDbMaintenanceSecurityResult<out T> {
 }
 
 internal interface GuardDbMaintenanceSecurityAuthority {
-    /** Atomic Hardened + durable-debug-off proof and the epoch it proved. */
+    /** Atomically prove live debug absence and return its durable epoch. */
     fun readyEpoch(): Long?
 
     /** Re-prove the same authority at the exact mutation boundary; no suspend is allowed inside. */

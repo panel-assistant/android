@@ -11,9 +11,6 @@
   var t = window.HaI18n.t;
   function localized(key) { return locale === 'en' || languages[key] === locale; }
   function repairMessage(body) {
-    if (body && body.error === 'approval-required') {
-      return t('runtime.power_safety.repair.approval', body.message || 'Approve this request physically on the panel, then tap Repair power safety again.');
-    }
     if (body && body.status === 'repaired') return t('runtime.power_safety.repair.repaired', body.message || 'Power safety repaired and verified.') + ' ' + t('runtime.power_safety.repair.refreshing', 'Refreshing…');
     if (body && body.status === 'partial') return t('runtime.power_safety.repair.partial', body.message || 'Power safety repair was partial. No reboot was attempted.');
     return t('runtime.power_safety.repair.failed_no_reboot', body && body.message || 'Power safety repair failed; no reboot was attempted.');
@@ -42,8 +39,7 @@
     if (button) {
       button.disabled = false;
       button.textContent = t('runtime.power_safety.button.hide', 'Hide this caution');
-      button.setAttribute('data-hardened-approval', '');
-      button.title = t('runtime.power_safety.button.hide_title', 'Hide this unchanged caution in panel web pages; Hardened mode requires physical approval');
+      button.removeAttribute('title');
     }
     var result = form.querySelector('.power-safety-repair-result');
     if (result) result.className = 'power-safety-acknowledge-result';
@@ -89,10 +85,6 @@
           var outcome = reply.reply.outcome;
           var body = reply.body;
           if (result) result.textContent = repairMessage(body);
-          if (outcome === 'pending_approval') {
-            if (button) button.disabled = false;
-            return;
-          }
           if (outcome !== 'applied' || (body.status !== 'repaired' && body.status !== 'partial')) {
             if (button) button.disabled = false;
             return;

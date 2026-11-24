@@ -39,10 +39,10 @@ class LoggingRoutesTest {
                 application { fixture.mount(this) }
                 val cases = listOf(
                     "app" to (HttpStatusCode.NotFound to "log viewer unavailable\n"),
-                    "webview" to (HttpStatusCode.ServiceUnavailable to "webview console is unavailable in Hardened mode\n"),
+                    "webview" to (HttpStatusCode.NotFound to "log viewer unavailable\n"),
                     "system" to (HttpStatusCode.ServiceUnavailable to "system log needs a LOGCAT helper\n"),
                     "app-raw" to (HttpStatusCode.NotFound to "log viewer unavailable\n"),
-                    "webview-raw" to (HttpStatusCode.ServiceUnavailable to "webview console is unavailable in Hardened mode\n"),
+                    "webview-raw" to (HttpStatusCode.NotFound to "log viewer unavailable\n"),
                     "system-raw" to (HttpStatusCode.ServiceUnavailable to "system log needs a LOGCAT helper\n"),
                     "invalid" to (HttpStatusCode.BadRequest to "unknown source 'invalid' (app|system|webview)\n"),
                 )
@@ -67,13 +67,11 @@ class LoggingRoutesTest {
             lineStream = { emit -> emit(line); awaitCancellation() },
         )
         val systemReadable = AtomicBoolean(true)
-        val consoleEnabled = AtomicBoolean(true)
         try {
             PaneldServerHttpFixture(
                 logApp = capture("app-source-line"),
                 logSystem = capture("system-source-line"),
                 logWebView = capture("webview-source-line"),
-                webViewConsoleEnabled = { consoleEnabled.get() },
                 systemLogAvailable = { systemReadable.get() },
             ).use { fixture ->
                 testApplication {
@@ -114,8 +112,7 @@ class LoggingRoutesTest {
                         }
 
                         systemReadable.set(false)
-                        consoleEnabled.set(false)
-                        for (source in listOf("system", "webview", "system-raw", "webview-raw", "invalid")) {
+                        for (source in listOf("system", "system-raw", "invalid")) {
                             val id = subscribe(source)
                             assertEquals(listOf("unavailable null"), observe(id) { it.startsWith("unavailable") })
                             unsubscribe(id)

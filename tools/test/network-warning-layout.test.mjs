@@ -15,8 +15,7 @@ const wording = (key) => english[key].text;
 
 function page(kind) {
   const content = kind === 'configure'
-    ? `<span id="hardened-approval-description"></span><span id="hardened-approval-conditional-description"></span>
-      <button id="tab-basic"></button><button id="tab-adv"></button><div id="cfg-status" class="muted"></div>
+    ? `<button id="tab-basic"></button><button id="tab-adv"></button><div id="cfg-status" class="muted"></div>
       <div id="cfg-groups" class="cards"></div><div id="proximity-learning-mount"></div>
       <div id="cfg-msg" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
       <script>window.CardColumnAlignment={attach:()=>()=>{}};</script>

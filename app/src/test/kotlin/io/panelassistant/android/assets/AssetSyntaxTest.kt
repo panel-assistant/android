@@ -142,9 +142,9 @@ class AssetSyntaxTest {
               cfg.invalidateAutoSleepData(true);historyResolve({ok:true,json:()=>Promise.resolve({available:true,segments:[],source_lanes:[]})});await flush();
               if(cfg.autoSleepHistory!==null)process.exit(11);
               // Stable client refusals are terminal and never enter automatic recovery; the page names the
-              // transport's refusal code (an HTTP 403 reads as refused_hardened).
+              // transport's refusal code for HTTP 403.
               timers.splice(0);statuses=[live];historyResults=[{status:403}];cfg.invalidateAutoSleepData();cfg.loadAutoSleepData();await flush();
-              if(!cfg.autoSleepHistoryError.includes('refused_hardened')||timers.some(timer=>!timer.cancelled))process.exit(12);
+              if(!cfg.autoSleepHistoryError.includes('forbidden')||timers.some(timer=>!timer.cancelled))process.exit(12);
               // A stable status client error is also terminal.
               timers.splice(0);statuses=[{httpStatus:403}];cfg.invalidateAutoSleepData();cfg.loadAutoSleepData();await flush();
               if(!cfg.autoSleepHistoryError.includes('HTTP 403')||timers.some(timer=>!timer.cancelled))process.exit(13);

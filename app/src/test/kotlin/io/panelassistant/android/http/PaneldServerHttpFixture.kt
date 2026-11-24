@@ -47,7 +47,6 @@ internal class PaneldServerHttpFixture(
     logApp: io.panelassistant.android.logship.LogCapture? = null,
     logSystem: io.panelassistant.android.logship.LogCapture? = null,
     logWebView: io.panelassistant.android.logship.LogCapture? = null,
-    webViewConsoleEnabled: () -> Boolean = { false },
     systemLogAvailable: () -> Boolean = { false },
     /** Whether the panel's system font replaces Roboto (PanelFont.bundled). */
     panelFont: Boolean = false,
@@ -71,11 +70,20 @@ internal class PaneldServerHttpFixture(
         override fun getSharedPreferences(name: String, mode: Int): SharedPreferences = preferences
     }
     internal val values = mutableMapOf<String, Any?>("panel_id" to "contract-panel")
+    private val preferenceListeners = java.util.concurrent.CopyOnWriteArraySet<SharedPreferences.OnSharedPreferenceChangeListener>()
     private val preferences = Proxy.newProxyInstance(
         SharedPreferences::class.java.classLoader,
         arrayOf(SharedPreferences::class.java),
     ) { _, method, args ->
         when (method.name) {
+            "registerOnSharedPreferenceChangeListener" -> {
+                preferenceListeners.add(args!![0] as SharedPreferences.OnSharedPreferenceChangeListener)
+                null
+            }
+            "unregisterOnSharedPreferenceChangeListener" -> {
+                preferenceListeners.remove(args!![0] as SharedPreferences.OnSharedPreferenceChangeListener)
+                null
+            }
             "contains" -> values.containsKey(args!![0])
             "getAll" -> values.toMap()
             "getString", "getInt", "getLong", "getFloat", "getBoolean", "getStringSet" -> values[args!![0]] ?: args[1]
@@ -90,6 +98,7 @@ internal class PaneldServerHttpFixture(
         }
     }
     val pending = PendingUploadStore().apply { open() }
+    val stubBlobs = StubBlobs()
     private var observations = ManagementObservations(
         context,
         density ?: io.panelassistant.android.control.DensityController(canSu = false),
@@ -105,12 +114,12 @@ internal class PaneldServerHttpFixture(
     val companionCache get() = observations.companionServerCache
     val manageTable = io.panelassistant.android.ManageTable()
     /** The stub's pages and socket enter these operations as a dispatcher would; channel commands are absent. */
-    private val operations = io.panelassistant.android.ManageOperations(manageTable, { io.panelassistant.android.security.LocalApprovalBroker.instance })
+    private val operations = io.panelassistant.android.ManageOperations(manageTable)
     val door: io.panelassistant.android.ManageDoor = object : io.panelassistant.android.ManageDoor {
         override fun manage(
             commandId: String, op: String, args: org.json.JSONObject, origin: io.panelassistant.android.CommandOrigin,
-            blobs: io.panelassistant.android.ManageBlobs?, onPending: () -> Unit, done: (io.panelassistant.android.ManageReply) -> Unit,
-        ) = operations.manage(commandId, op, args, origin, blobs, onPending, done)
+            blobs: io.panelassistant.android.ManageBlobs?, done: (io.panelassistant.android.ManageReply) -> Unit,
+        ) = operations.manage(commandId, op, args, origin, blobs, done)
         override fun submit(
             command: io.panelassistant.android.panelassistant.PanelAssistantCommand,
             origin: io.panelassistant.android.CommandOrigin,
@@ -125,7 +134,7 @@ internal class PaneldServerHttpFixture(
         field("manageTable", this@PaneldServerHttpFixture.manageTable)
         field("door", { door })
         field("goneCounts", GoneCounts())
-        field("stubBlobs", StubBlobs())
+        field("stubBlobs", stubBlobs)
         field("config", config)
         field("scope", scope)
         field("storageUsage", PanelStorageUsage(scope, { true }, { error("Storage observation was not enabled") }))
@@ -207,7 +216,6 @@ internal class PaneldServerHttpFixture(
         field("autoSleepHttpApi", AutoSleepHttpApi.UNAVAILABLE)
         field("radioStatus", { null })
         field("onZigbeeJoinRetry", { error("Unavailable radio must not join") })
-        field("webViewConsoleEnabled", webViewConsoleEnabled)
         field("systemLogAvailable", systemLogAvailable)
         if (logApp != null) field("logApp", logApp)
         if (logSystem != null) field("logSystem", logSystem)
@@ -546,9 +554,17 @@ internal class PaneldServerHttpFixture(
                 method.name == "remove" -> { pendingValues[args!![0] as String] = null; proxy }
                 method.name == "clear" -> { clear = true; proxy }
                 method.name == "apply" || method.name == "commit" -> {
+                    val previous = if (preferenceListeners.isEmpty()) emptyMap() else values.toMap()
                     if (clear) values.clear()
                     pendingValues.forEach { (key, value) ->
                         if (value == null) values.remove(key) else values[key] = value
+                    }
+                    if (preferenceListeners.isNotEmpty()) {
+                        for (key in previous.keys + values.keys) {
+                            if (previous[key] != values[key]) {
+                                preferenceListeners.forEach { it.onSharedPreferenceChanged(preferences, key) }
+                            }
+                        }
                     }
                     if (method.name == "commit") true else null
                 }

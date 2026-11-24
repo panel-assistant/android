@@ -6,7 +6,6 @@ import io.ktor.http.ContentType
 import io.ktor.server.routing.route
 import io.ktor.server.testing.testApplication
 import io.panelassistant.android.CommandOrigin
-import io.panelassistant.android.Config
 import io.panelassistant.android.LiveSettingApplyResult
 import io.panelassistant.android.ManageFamily
 import io.panelassistant.android.ManageLogSource
@@ -52,15 +51,14 @@ internal class ManageDoorTest : PanelRuntimeRig() {
         families: Map<String, ManageFamily> = emptyMap(),
         rebootSucceeds: Boolean = true,
         touchSound: TouchSoundHardware? = null,
-        configure: (Config) -> Unit = {},
+        hasCamera: Boolean = false,
     ): Rig = rig(
         manageTable = table,
         manageFamilies = families,
-        approvalPollMs = 20,
         rebootSucceeds = rebootSucceeds,
         deviceSecure = false,
         touchSoundHardware = touchSound,
-        configure = configure,
+        hasCamera = hasCamera,
     ).also { it.start(); rigs += it }
 
     private fun manage(rig: Rig, commandId: String, op: String, origin: CommandOrigin, args: JSONObject = JSONObject()): ManageReply {
@@ -130,16 +128,16 @@ internal class ManageDoorTest : PanelRuntimeRig() {
         assertEquals(2, runs.get())
     }
 
-    @Test fun anApprovalEarnedByOneOriginCannotBeConsumedByAnother() {
-        val rig = managedRig { it.setSecurityMode(Config.SecurityMode.HARDENED) }
+    @Test fun cameraApprovalEarnedByOneOriginCannotBeConsumedByAnother() {
+        val rig = managedRig(hasCamera = true)
         val earner = CommandOrigin.user("a")
 
-        val held = submit(rig, "reboot", "PRESS", earner) as PanelAssistantCommandResult.ApprovalPending
+        val held = submit(rig, "camera_enabled", "ON", earner) as PanelAssistantCommandResult.ApprovalPending
         assertTrue(LocalApprovalBroker.instance.approve(held.approvalId))
 
-        assertTrue(submit(rig, "reboot", "PRESS", CommandOrigin.panelAssistant()) is PanelAssistantCommandResult.ApprovalPending)
-        assertTrue(submit(rig, "reboot", "PRESS", CommandOrigin.peer("192.0.2.8")) is PanelAssistantCommandResult.ApprovalPending)
-        assertEquals(PanelAssistantCommandResult.Applied, submit(rig, "reboot", "PRESS", earner))
+        assertTrue(submit(rig, "camera_enabled", "ON", CommandOrigin.panelAssistant()) is PanelAssistantCommandResult.ApprovalPending)
+        assertTrue(submit(rig, "camera_enabled", "ON", CommandOrigin.peer("192.0.2.8")) is PanelAssistantCommandResult.ApprovalPending)
+        assertEquals(PanelAssistantCommandResult.Applied, submit(rig, "camera_enabled", "ON", earner))
     }
 
     @Test fun aFailedRebootFailsWhateverItsOrigin() {

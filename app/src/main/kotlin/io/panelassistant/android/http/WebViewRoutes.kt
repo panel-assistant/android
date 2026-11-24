@@ -1,7 +1,6 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.platform.PublicVendorMetadata
-import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.util.WebViewUpdate
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -26,7 +25,6 @@ internal fun PublicVendorMetadata.filterWebViewObservation(observation: JSONObje
 internal fun Route.webViewRoutes(
     owner: WebViewUpdate,
     publicMetadata: () -> PublicVendorMetadata = { PublicVendorMetadata.from(null, emptyList()) },
-    authorize: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
 ) = ops {
     fun publicBody(observation: JSONObject): String {
         publicMetadata().filterWebViewObservation(observation)
@@ -41,7 +39,6 @@ internal fun Route.webViewRoutes(
     }
     post("/webview", name = "webview.install") {
         val parameters = receiveBoundedConfigParameters(call, 1024L) ?: return@post
-        if (!authorize(call, SensitiveOperation.APK_INSTALL, exactHttpApprovalPayload(call, parameters.canonicalDigest()), "Update System WebView")) return@post
         val (status, body) = withContext(Dispatchers.IO) {
             val answer = owner.install(parameters["request_id"], parameters["artifact_sha256"])
             HttpStatusCode.fromValue(answer.status) to publicBody(answer.body)

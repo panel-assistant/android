@@ -251,25 +251,6 @@ window.ConfigurePage = {};
       })
       .catch(function () {});
   }
-  cfg.HARDENED_APPROVAL_SETTING_KEYS = {
-    keep_awake: true, prevent_idle_dim: true
-  };
-
-  function approvalMessage(body) {
-    return i18nText("configure.approval.retry", "Approve this request on the panel, then retry it.");
-  }
-
-  function approvalAware(reply) {
-    var body = reply.result && typeof reply.result === "object" ? reply.result : {};
-    if (reply.outcome === "pending_approval") {
-      var error = new Error(approvalMessage(body));
-      error.approvalRequired = true;
-      error.body = body;
-      throw error;
-    }
-    return body;
-  }
-
   function el(tag, attrs, kids) {
     var e = document.createElement(tag);
     attrs = attrs || {};
@@ -292,7 +273,5 @@ window.ConfigurePage = {};
   cfg.configSchemaArgs = configSchemaArgs;
   cfg.reloadForSavedUiLanguage = reloadForSavedUiLanguage;
   cfg.reloadSchemaForHaLanguage = reloadSchemaForHaLanguage;
-  cfg.approvalMessage = approvalMessage;
-  cfg.approvalAware = approvalAware;
   cfg.el = el;
 })(window.ConfigurePage);

@@ -496,7 +496,7 @@ for (const engine of ['Chromium', 'WebKit']) for (const [endpoint, fields] of [
   ['/api/v1/display/density', { density: '240', font: '1', action: 'reset' }],
   ['/api/v1/tame', { pkg: 'io.example.vendor', action: 'tame' }],
 ]) {
-  browserTest(`Protected forms ${endpoint} localize failures and preserve approval guidance in ${engine}`, async (t) => {
+  browserTest(`Install forms ${endpoint} show progress and localize failures in ${engine}`, async (t) => {
     for (const locale of ['de', 'es', 'fr', 'it', 'nl', 'pl', 'uk', 'cs', 'pt-BR', 'zh-Hans']) {
       await t.test(locale, async (t) => {
         const projection = await realCatalogueProjection(locale, ['install.']);
@@ -512,7 +512,7 @@ for (const engine of ['Chromium', 'WebKit']) for (const [endpoint, fields] of [
         for (const [kind, status, body, expected] of [
           ['network', 0, null, engine === 'WebKit' ? 'Load failed' : 'Failed to fetch'],
           ['rejected', 500, { message: diagnostic }, diagnostic],
-          ['challenge', 202, { error: 'approval-required' }, projection.strings['install.progress.approval_retry']],
+          ['rest-off', 403, { error: 'rest_api_off' }, 'rest_api_off'],
         ]) {
           const requests = [];
           let answer;
@@ -524,7 +524,7 @@ for (const engine of ['Chromium', 'WebKit']) for (const [endpoint, fields] of [
           });
           await button.click();
           assert.equal(await button.isDisabled(), true, `${locale}/${kind}: submission is held`);
-          assert.equal(await note.textContent(), projection.strings['install.approval.waiting']);
+          assert.equal(await note.textContent(), projection.strings['install.backup.dynamic.form_applying']);
           // The click dispatches the request asynchronously: on a busy machine it reaches the
           // route after the held state has rendered, so wait for it rather than assume it is there.
           for (const deadline = Date.now() + 5_000; !answer && Date.now() < deadline;) await page.waitForTimeout(20);
@@ -532,17 +532,12 @@ for (const engine of ['Chromium', 'WebKit']) for (const [endpoint, fields] of [
           answer();
           await button.waitFor({ state: 'visible' });
           await page.waitForFunction((action) => !document.querySelector(`form[action="${action}"] button`).disabled, endpoint);
-          if (kind === 'network' || kind === 'rejected') {
-            assert.equal(await note.locator('[lang="en"]').count(), 1, 'a failure keeps its exact diagnostic separate from localized framing');
-            assert.equal(await note.locator('span').first().textContent(), projection.strings['install.backup.dynamic.form_failed']);
-            assert.equal(await note.locator('[lang="en"]').textContent(), expected);
-            assert.equal(await note.getAttribute('lang'), null);
-            assert.equal(await note.locator('img').count(), 0);
-            assert.equal(await page.evaluate(() => window.__formOwned), undefined);
-          } else {
-            assert.equal(await note.textContent(), expected, `${locale}/${kind}: keep localized approval guidance`);
-            assert.equal(await note.locator('[lang="en"]').count(), 0);
-          }
+          assert.equal(await note.locator('[lang="en"]').count(), 1, 'a failure keeps its exact diagnostic separate from localized framing');
+          assert.equal(await note.locator('span').first().textContent(), projection.strings['install.backup.dynamic.form_failed']);
+          assert.equal(await note.locator('[lang="en"]').textContent(), expected);
+          assert.equal(await note.getAttribute('lang'), null);
+          assert.equal(await note.locator('img').count(), 0);
+          assert.equal(await page.evaluate(() => window.__formOwned), undefined);
           // Check for an immediate retry or navigation after the failed submission.
           await page.waitForTimeout(120);
           assert.deepEqual(requests, [{ method: 'POST', fields }]);
@@ -715,7 +710,6 @@ browserTest('Install power-safety alerts localize repair and acknowledgement sta
     'runtime.power_safety.repair.applying': 'LOC applying',
     'runtime.power_safety.repair.partial': 'LOC partial',
     'runtime.power_safety.button.hide': 'LOC hide caution',
-    'runtime.power_safety.button.hide_title': 'LOC hide title',
     'runtime.power_safety.ack.saving': 'LOC saving',
     'runtime.power_safety.ack.not_hidden': 'LOC not hidden',
   };
@@ -750,7 +744,7 @@ browserTest('Install power-safety alerts localize repair and acknowledgement sta
   await page.click('button[type="submit"]');
   await page.waitForFunction(() => document.querySelector('.power-safety-acknowledge-result')?.textContent === 'LOC partial');
   assert.equal(await page.locator('button[type="submit"]').textContent(), 'LOC hide caution');
-  assert.equal(await page.locator('button[type="submit"]').getAttribute('title'), 'LOC hide title');
+  assert.equal(await page.locator('button[type="submit"]').getAttribute('title'), null);
   await page.click('button[type="submit"]');
   await page.waitForFunction(() => document.querySelector('.power-safety-acknowledge-result')?.textContent === 'LOC not hidden');
   assert.deepEqual(calls, ['/api/v1/power-safety/repair', '/api/v1/power-safety/acknowledge']);

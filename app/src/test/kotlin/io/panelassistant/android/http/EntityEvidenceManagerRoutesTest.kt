@@ -444,9 +444,8 @@ class EntityEvidenceManagerRoutesTest {
             val operations = requireNotNull(field(fixture!!, "operations"))
             val manage = operations.javaClass.methods.single { it.name == "manage" }
             val reply = suspendCoroutine<Any> { continuation ->
-                val onPending: () -> Unit = { error("read unexpectedly requested approval") }
                 val done: (Any) -> Unit = { continuation.resume(it) }
-                manage.invoke(operations, "first-set-read", "dashboard.entities.evidence", args, origin, null, onPending, done)
+                manage.invoke(operations, "first-set-read", "dashboard.entities.evidence", args, origin, null, done)
             }
             return (reply.javaClass.getMethod("getStatus").invoke(reply) as Int) to
                 reply.javaClass.getMethod("getResult").invoke(reply)

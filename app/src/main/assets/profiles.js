@@ -47,7 +47,6 @@
   function jsonFetch(op, args) {
     return window.PaneldTransport.request(op, args).then(function (reply) {
       var body = reply.result || {};
-      // A successful staged restart is also 202; the transport outcome distinguishes approval.
       if (reply.outcome !== "applied") {
         var error = new Error(text(body.message || body.error) || text(reply.code || reply.outcome));
         error.body = body; error.status = reply.outcome;
@@ -140,7 +139,6 @@
       risks.length ? t("profiles.modal.risks_line", "Privileged/risk flags: {risks}", { risks: risks.join(", ") })
         : t("profiles.modal.no_risks_line", "Privileged/risk flags: none declared"),
       "", t("profiles.modal.restart_warning", "The panel service will restart. If the revision does not become healthy, Panel Assistant will return to the last-known-good profile."),
-      "", t("profiles.modal.hardened_body", "Shielded action: when Hardened mode is enabled, approve this request on the physical panel."),
     ].join("\n");
     var confirm = document.getElementById("profile-modal-confirm");
     confirm.textContent = isRollback ? t("profiles.action.confirm_rollback", "Confirm rollback") : t("profiles.action.confirm_restart", "Confirm and restart");
@@ -157,15 +155,12 @@
       }).catch(function (error) {
         model.busy = false;
         var body = error.body || {};
-        if (body.error === "approval-required") status.textContent = body.message || t("profiles.approval.retry", "Approve this request on the panel, then retry it.");
-        else {
-          var issue = body.issues && body.issues[0];
-          var reason = issue ? presentedText(issue, issue.message || issue.code) : presentedText(body, error.message);
-          status.textContent = error.status === "not_commandable"
-            ? presentedText(body, t("profiles.error.activation_catalog_changed", "The profile catalogue changed in another tab. Reload and confirm again."))
-            : t("profiles.error.activation_failed", "Activation failed: {error}", { error: reason });
-          model.catalogRevision = null;
-        }
+        var issue = body.issues && body.issues[0];
+        var reason = issue ? presentedText(issue, issue.message || issue.code) : presentedText(body, error.message);
+        status.textContent = error.status === "not_commandable"
+          ? presentedText(body, t("profiles.error.activation_catalog_changed", "The profile catalogue changed in another tab. Reload and confirm again."))
+          : t("profiles.error.activation_failed", "Activation failed: {error}", { error: reason });
+        model.catalogRevision = null;
       }).finally(updateActions);
     };
     modal.showModal(); document.getElementById("profile-modal-cancel").focus();

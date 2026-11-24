@@ -201,7 +201,6 @@ class VendorBrightnessRemovalTest {
             profileKnownPackages = { emptySet() },
             setHome = { true },
             ownPackage = { "io.panelassistant.android" },
-            authorize = { _, _, _, _ -> true },
         )
         assertEquals("unrestored", dependencies.restoreVendorBrightness())
         assertEquals("active:true", storage.instance.getString("device_local_vendor_brightness_custody", null))
@@ -216,7 +215,6 @@ class VendorBrightnessRemovalTest {
             tameController = { error("unused") },
             profileKnownPackages = { emptySet() },
             setHome = { true }, ownPackage = { "io.panelassistant.android" },
-            authorize = { _, _, _, _ -> true },
         )
         assertEquals("unknown", dependencies.restoreVendorBrightness())
         assertEquals("restoring:unknown", config.vendorBrightnessCustody().read())

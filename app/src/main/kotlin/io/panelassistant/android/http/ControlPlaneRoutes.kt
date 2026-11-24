@@ -13,7 +13,6 @@ import io.panelassistant.android.util.ReleaseCatalog
 import io.panelassistant.android.util.StreamDeadline
 import io.panelassistant.android.util.UpdateChecker
 import io.panelassistant.android.backup.PanelBackup
-import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.util.InstallOutcome
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -81,7 +80,6 @@ internal data class ControlPlaneRouteDependencies(
     /** The HTTP restore route's handler, for Panel Assistant's session `restore`, which fetches its own body. */
     val restore: suspend (OpCall, FetchedRestoreBody) -> Unit = { _, _ -> error("restore is not available here") },
     val apkUpload: ApkUploadRouteDependencies,
-    val authorize: suspend (OpCall, SensitiveOperation, String, String) -> Boolean = { _, _, _, _ -> true },
     /** The wake-word catalogue Panel Assistant installs a shared model into; null without a microphone. */
     val wakeWords: () -> io.panelassistant.android.assist.wakeword.WakeWordCatalog? = { null },
     /** Rearms the listener and tells Home Assistant after a model is installed. */
@@ -139,12 +137,6 @@ internal fun validApkFetchRequestId(raw: String): String? {
  * little else. Filtering destinations would break LAN-hosted mirrors, and could not be made sound
  * without pinning the connection to the vetted address, which is disproportionate for a convenience
  * feature on a home control panel.
- *
- * What IS enforced, because it is cheap: [SensitiveOperation.APK_FETCH] must be approved for the exact
- * URL before any socket opens, so Hardened mode's approval remains the boundary it is meant to be.
- * The residual accepted here is that an approved fetch may be redirected to a host the operator did
- * not name; the bytes are still inspected and never returned to the caller, and installing them needs
- * its own separate approval.
  */
 internal fun validApkFetchUrl(raw: String, maxChars: Int = APK_FETCH_URL_MAX_CHARS): String? {
     val trimmed = raw.trim()
@@ -178,41 +170,6 @@ internal suspend fun installUploadedApk(
     }
 } finally {
     entry.file.delete()
-}
-
-/** Builds the physical-approval text from untrusted APK metadata. Package and signer identity are
- * individually bounded and shown before the version field, so version metadata cannot hide them. */
-internal fun uploadedApkApprovalSummary(identity: UploadedApkIdentity): String {
-    val pkg = approvalDisplayField(identity.pkg, APK_APPROVAL_PACKAGE_CHARS)
-    val signer = identity.signerSha256
-        ?.let { approvalDisplayField(it, APK_APPROVAL_SIGNER_CHARS) }
-        ?: "unsigned"
-    val version = approvalDisplayField(identity.version, APK_APPROVAL_VERSION_CHARS)
-    return "Install $pkg (signer $signer) version $version"
-}
-
-/** Removes non-rendering controls and direction-changing format characters before text reaches the
- * local approval dialog. The character bound never splits a supplementary Unicode character. */
-private fun approvalDisplayField(value: String, maxChars: Int): String {
-    val result = StringBuilder(minOf(value.length, maxChars))
-    var offset = 0
-    var acceptedChars = 0
-    while (offset < value.length) {
-        val codePoint = value.codePointAt(offset)
-        val width = Character.charCount(codePoint)
-        offset += width
-        val type = Character.getType(codePoint)
-        if (type == Character.CONTROL.toInt() ||
-            type == Character.FORMAT.toInt() ||
-            type == Character.LINE_SEPARATOR.toInt() ||
-            type == Character.PARAGRAPH_SEPARATOR.toInt() ||
-            type == Character.SURROGATE.toInt()
-        ) continue
-        if (acceptedChars + width > maxChars) break
-        result.appendCodePoint(codePoint)
-        acceptedChars += width
-    }
-    return result.toString().trim().ifEmpty { "?" }
 }
 
 internal class BodyReceiptTimeout : IOException("request body receipt deadline exceeded")
@@ -347,69 +304,35 @@ internal fun Route.controlPlaneRoutes(dependencies: ControlPlaneRouteDependencie
         post("/install/apk/fetch/cancel") { handleApkFetchCancel(call, dependencies.apkUpload) }
         post("/install/apk/discard") { handleApkDiscard(call, dependencies.apkUpload) }
         get("/install/apk/pending") { handleApkPending(call, dependencies.apkUpload) }
-        post("/install/apk/commit") { handleApkCommit(call, dependencies) }
+        post("/install/apk/commit") { handleApkCommit(call, dependencies.apkUpload) }
         post("/backup") { handleBackup(call, dependencies) }
         }
     }
 }
 
-private suspend fun handleApkCommit(call: OpCall, routes: ControlPlaneRouteDependencies) {
+private suspend fun handleApkCommit(call: OpCall, dependencies: ApkUploadRouteDependencies) {
     val parameters = receiveBoundedFormParameters(call) ?: return
-    when (val commit = prepareApkCommit(routes, parameters["token"].orEmpty())) {
-        is ApkCommit.Answered -> call.respond(commit.answer)
-        is ApkCommit.Ready -> {
-            if (!routes.authorize(
-                    call,
-                    SensitiveOperation.APK_INSTALL,
-                    exactHttpApprovalPayload(call, parameters.canonicalDigest()),
-                    commit.summary,
-                )
-            ) return
-            call.respond(startApkCommit(routes, commit))
-        }
-    }
+    call.respond(commitApk(dependencies, parameters["token"].orEmpty()))
 }
 
-/** A commit request checked up to its approval: either already answered, or ready to approve and start. */
-internal sealed interface ApkCommit {
-    class Answered(val answer: ControlPlaneAnswer) : ApkCommit
-    class Ready(val token: String, val summary: String) : ApkCommit
-}
-
-/** Everything a commit checks before it asks for approval, the same for every door. */
-internal fun prepareApkCommit(
-    routes: ControlPlaneRouteDependencies,
-    token: String,
-): ApkCommit {
-    val dependencies = routes.apkUpload
-    fun answered(status: HttpStatusCode, body: String) = ApkCommit.Answered(ControlPlaneAnswer(status, body))
+/** Claim the inspected staged APK only when the install lane is available. */
+internal fun commitApk(dependencies: ApkUploadRouteDependencies, token: String): ControlPlaneAnswer {
     if (!dependencies.enabled()) {
-        return answered(HttpStatusCode.Forbidden, """{"status":"disabled"}""")
+        return ControlPlaneAnswer(HttpStatusCode.Forbidden, """{"status":"disabled"}""")
     }
-    val inspected = dependencies.pending.peek(token)
-        ?: return answered(HttpStatusCode.Conflict, """{"status":"stale-or-missing"}""")
-    val identitySummary = inspected.identity?.let(::uploadedApkApprovalSummary)
-        ?: "Install the inspected uploaded APK"
-    return ApkCommit.Ready(token, identitySummary)
-}
+    if (dependencies.pending.peek(token) == null) {
+        return ControlPlaneAnswer(HttpStatusCode.Conflict, """{"status":"stale-or-missing"}""")
+    }
 
-/** Claim the approved commit's staged APK and start installing it. */
-internal fun startApkCommit(routes: ControlPlaneRouteDependencies, commit: ApkCommit.Ready): ControlPlaneAnswer {
-    val dependencies = routes.apkUpload
-    val token = commit.token
-    // The operation lane is taken BEFORE the entry is claimed, so a claim is final: the entry leaves
-    // the store only when its install genuinely starts, and there is no "claimed but might come back"
-    // window for a discard to be lied to in — the busy answer below leaves the entry pending, visible
-    // to the probe and discardable throughout. The lane is taken after authorize(), never before:
-    // Hardened approval can block on a human, and holding the exclusive lane through that would
-    // starve every other operation. No suspension point sits between start() and claim().
+    // An install claims the entry only after taking the operation lane, so a busy reply leaves it
+    // pending and discardable. No suspension point sits between taking the lane and claiming it.
     val progress = InstallProgress.start(
         "APK",
         InstallPresentation("operation-working", mapOf("owner" to "apk")),
     ) ?: return ControlPlaneAnswer(HttpStatusCode.OK, """{"status":"busy"}""")
     val claimed = dependencies.pending.claim(token)
     if (claimed == null) {
-        // The entry vanished between the approved peek and the lane grant (discarded, replaced or
+        // The entry vanished between the initial check and the lane grant (discarded, replaced or
         // expired). Release the lane with an honest status rather than leaving it stranded busy.
         InstallProgress.finish(
             progress,
@@ -559,26 +482,9 @@ private suspend fun beginApkStaging(
 /** The request echo appended to every answer for a request-owned source. */
 private fun requestEcho(request: String): String = ""","request":${Json.str(request)}"""
 
-/** Names the destination for the physical approval. The URL is attacker-supplied, so it goes through
- *  the same control/format stripping and bounding as every other field shown on the panel. */
-internal fun apkFetchApprovalSummary(url: String): String {
-    val host = runCatching { URI(url).host }.getOrNull().orEmpty()
-    return "Download an APK from ${approvalDisplayField(host, APK_FETCH_HOST_CHARS)}"
-}
-
 /**
- * Fetches an operator-named APK so it can be reviewed exactly like an uploaded one.
- *
- * This is a *source* for the existing review flow, never an installer: it ends at the same staged file
- * and the same one-shot token, and installation still requires the unchanged commit route.
- *
- * **Authority is settled before the network is touched.** Making the panel originate a request is not
- * weaker than accepting an upload, and treating it as such was wrong: an upload requires the caller to
- * already hold the bytes, whereas a fetch aims a privileged device inside the network at a destination
- * the caller chooses, following redirects. In Hardened mode that must sit inside the approval boundary,
- * not outside it, so no socket opens until [SensitiveOperation.APK_FETCH] is approved for this exact
- * URL. Once past that gate the transfer is bounded by [AppInstaller.download] — HTTPS-only hops, a
- * redirect cap, a whole-operation deadline, and a byte ceiling enforced on bytes actually read.
+ * Fetches an operator-named APK into the same review flow as an upload. The one-shot staging token
+ * is required to commit those bytes. [AppInstaller.download] bounds HTTPS hops, redirects, time and bytes.
  *
  * The download is owned by the client-minted request identifier, so a cancel stops this fetch and only
  * this fetch, and releases the staging slot immediately rather than leaving it held until a timeout.
@@ -620,18 +526,8 @@ private suspend fun handleApkFetchFromUrl(call: OpCall, routes: ControlPlaneRout
         )
         return
     }
-    // The body digest binds the destination. Managed arguments are also canonical request parameters,
-    // so the sidebar's replay retains its request identifier as part of the exact approval identity.
-    if (!routes.authorize(
-            call,
-            SensitiveOperation.APK_FETCH,
-            exactHttpApprovalPayload(call, sha256Hex(url.toByteArray(Charsets.UTF_8))),
-            apkFetchApprovalSummary(url),
-        )
-    ) return
     val echo = requestEcho(request)
-    // Cancellation and approval admission share the existing request owner. A replay whose security
-    // mode changed must still be inert if Cancel retired it while the approval was waiting.
+    // An ended managed origin cannot admit a new transfer.
     if ((call as? ManageOpCall)?.managed?.approval?.admit() == false) {
         call.respondText("""{"ok":false,"error":"cancelled"$echo}""", ContentType.Application.Json, CLIENT_CLOSED_REQUEST)
         return
@@ -673,17 +569,7 @@ private suspend fun handleApkFetchCancel(call: OpCall, dependencies: ApkUploadRo
         )
         return
     }
-    val waiting = (call as? ManageOpCall)?.managed?.approval?.cancelPending(
-        "install.apk.from_url",
-        { it.optString("request").trim() == request },
-        manageReplyFor(
-            CLIENT_CLOSED_REQUEST.value,
-            org.json.JSONObject().put("ok", false).put("error", "cancelled").put("request", request),
-            ContentType.Application.Json.toString(),
-            emptyList(),
-        ),
-    ) == true
-    val cancelled = dependencies.pending.cancelPanelWork(request) || waiting
+    val cancelled = dependencies.pending.cancelPanelWork(request)
     call.respondText("""{"ok":true,"cancelled":$cancelled}""", ContentType.Application.Json)
 }
 
@@ -697,8 +583,7 @@ private suspend fun handleApkFetchCancel(call: OpCall, dependencies: ApkUploadRo
  * operation lane first), so "nothing pending" is always durable truth. Deliberately ungated, like the
  * fetch cancel above: it must keep working while the enable/root state changes around it, it removes
  * uncommitted bytes rather than installing anything, and it grants nothing a LAN client does not
- * already have, because a new upload already supersedes a staged entry. No Hardened-mode approval
- * either — cancellation must stay available there, and the physical boundary belongs to commit alone.
+ * already have, because a new upload already supersedes a staged entry.
  */
 private suspend fun handleApkDiscard(call: OpCall, dependencies: ApkUploadRouteDependencies) {
     val parameters = receiveBoundedFormParameters(call) ?: return
@@ -809,13 +694,6 @@ private suspend fun handlePlay(call: ApplicationCall, dependencies: ControlPlane
         call.respondText("no-url\n", status = HttpStatusCode.BadRequest)
         return
     }
-    if (!dependencies.authorize(
-            call.op(),
-            SensitiveOperation.REMOTE_MEDIA,
-            exactHttpApprovalPayload(call, sha256Hex(body.toByteArray(Charsets.UTF_8))),
-            "Play media from $url",
-        )
-    ) return
     if (!dependencies.playAudio(url)) {
         call.respondText("stopping\n", status = HttpStatusCode.ServiceUnavailable)
         return
@@ -869,13 +747,6 @@ private suspend fun handleComponentInstall(
             HttpStatusCode.Conflict,
         )
         else -> {
-            if (!dependencies.authorize(
-                    call,
-                    SensitiveOperation.APK_INSTALL,
-                    exactHttpApprovalPayload(call, parameters.canonicalDigest()),
-                    "Install ${name.ifEmpty { "component" }} ${version.ifEmpty { "latest" }}",
-                )
-            ) return
             val status = if (dependencies.installComponent(name, action, version)) "started" else "busy"
             call.respondText("""{"status":"$status"}""", ContentType.Application.Json)
         }
@@ -888,13 +759,6 @@ private suspend fun handleBackup(call: OpCall, dependencies: ControlPlaneRouteDe
         is BackupRequest.Refused -> return call.respond(parsed.answer)
         is BackupRequest.Accepted -> parsed
     }
-    if (!dependencies.authorize(
-            call,
-            SensitiveOperation.BACKUP_EXPORT,
-            exactHttpApprovalPayload(call, parameters.canonicalDigest()),
-            BACKUP_APPROVAL_SUMMARY,
-        )
-    ) return
     val refusal = buildAndDeliverBackup(dependencies, request) { built, release ->
         call.response.headers.append(
             "Content-Disposition",
@@ -910,8 +774,6 @@ private suspend fun handleBackup(call: OpCall, dependencies: ControlPlaneRouteDe
     }
     if (refusal != null) call.respond(refusal)
 }
-
-internal const val BACKUP_APPROVAL_SUMMARY = "Export a backup containing panel credentials"
 
 /** A backup request's parameters, or the answer refusing them, the same for every door. */
 internal sealed interface BackupRequest {
@@ -945,7 +807,7 @@ internal fun backupRequest(parameters: Parameters): BackupRequest {
 }
 
 /**
- * Build one approved backup in the operation lane and hand it to [deliver], which must call its `release`
+ * Build one backup in the operation lane and hand it to [deliver], which must call its `release`
  * once it no longer reads the file. Null once delivered, else the answer refusing it; a [deliver] that
  * throws has the artifact released here.
  */
@@ -1069,10 +931,6 @@ internal const val STANDARD_BODY_RECEIPT_DEADLINE_MS = 30_000L
 private const val APK_UPLOAD_RECEIPT_DEADLINE_MS = 600_000L
 internal const val APK_FETCH_URL_MAX_CHARS = 2048
 internal const val APK_FETCH_REQUEST_ID_MAX_CHARS = 64
-private const val APK_FETCH_HOST_CHARS = 64
 
 /** No standard status says "the operator stopped this"; 499 is the established convention for it. */
 private val CLIENT_CLOSED_REQUEST = HttpStatusCode(499, "Client Closed Request")
-private const val APK_APPROVAL_PACKAGE_CHARS = 64
-private const val APK_APPROVAL_SIGNER_CHARS = 64
-private const val APK_APPROVAL_VERSION_CHARS = 20

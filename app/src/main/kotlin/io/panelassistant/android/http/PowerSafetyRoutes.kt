@@ -7,7 +7,6 @@ import io.panelassistant.android.control.PowerSafetyAdvisory
 import io.panelassistant.android.control.PowerSafetyAdvisoryPolicy
 import io.panelassistant.android.control.PowerSafetyAssessment
 import io.panelassistant.android.control.PowerSafetyRepairResult
-import io.panelassistant.android.security.SensitiveOperation
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -26,7 +25,6 @@ internal fun Route.powerSafetyRoutes(
     onRepairPowerSafety: () -> PowerSafetyRepairResult,
     freshPowerSafetyRepairCapability: () -> PowerRepairCapability,
     snapInvalidate: () -> Unit,
-    authorizeSensitive: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
 ) {
     ops {
     get("/power-safety") {
@@ -37,13 +35,6 @@ internal fun Route.powerSafetyRoutes(
         )
     }
     post("/power-safety/repair") {
-        if (!authorizeSensitive(
-                call,
-                SensitiveOperation.POWER_CONFIGURATION,
-                exactHttpApprovalPayload(call, sha256Hex(ByteArray(0))),
-                "Enable and verify panel power-safety guards",
-            )
-        ) return@post
         val result = withContext(Dispatchers.IO) { onRepairPowerSafety() }
         snapInvalidate()
         val repairCapability = PowerRepairCapability.values()
@@ -86,13 +77,6 @@ internal fun Route.powerSafetyRoutes(
             )
             return@post
         }
-        if (!authorizeSensitive(
-                call,
-                SensitiveOperation.POWER_SAFETY_ACKNOWLEDGEMENT,
-                exactHttpApprovalPayload(call, parameters.canonicalDigest()),
-                "Hide one exact unchanged panel power-safety caution",
-            )
-        ) return@post
         // Re-observe after the request is materialized. The submitted value is only an
         // expected-state token; persisted truth always comes from this server observation.
         val current = withContext(Dispatchers.IO) {

@@ -28,11 +28,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Portable caller proof: all referenced production APIs also exist on the unchanged base. */
-internal class CdpHardenedResealCallerTest : PanelRuntimeRig() {
-    @Test fun weakRelayStatusCannotPublishHardenedAuthority() {
+internal class CdpGuardDebugOffCallerTest : PanelRuntimeRig() {
+    @Test fun weakRelayStatusCannotPublishGuardAuthority() {
         val rig = rig()
-        val directory = scratchDirectory("cdp-hardened-reseal").toFile()
+        val directory = scratchDirectory("cdp-guard-debug-off").toFile()
         try {
             RemoteDebugSecurityTransitionGate.withLock {
                 synchronized(CdpRelay) {
@@ -65,7 +64,6 @@ internal class CdpHardenedResealCallerTest : PanelRuntimeRig() {
                         storeField.set(null, store)
                         ManagedNetworkAdb.managed = true
                         ManagedNetworkAdb.recoveryHold = false
-                        assertTrue(rig.config.setSecurityMode(Config.SecurityMode.HARDENED))
                         assertTrue(rig.config.setNetworkAdbEnabled(false))
                         val controller = AdbController(
                             rig.config,
@@ -76,21 +74,23 @@ internal class CdpHardenedResealCallerTest : PanelRuntimeRig() {
 
                         // Run the positive control first: prove this fixture really publishes and
                         // reloads authority before relying on any rejection assertion.
-                        RemoteDebugSecurityTransitionGate.mutate { Unit }
-                        val positiveEpoch = RemoteDebugSecurityTransitionGate.authorityEpoch()
                         assertFalse(CdpRelay.running)
-                        assertTrue(controller.resealManagedHardened())
-                        assertEquals(positiveEpoch, RemoteDebugSecurityTransitionGate.hardenedAuthorityEpoch())
+                        val positiveEpoch = requireNotNull(RemoteDebugSecurityTransitionGate.establishDebugOffAuthority(
+                            CdpRelay::proveAbsent, controller::remoteDebugOff,
+                        ))
+                        assertEquals(positiveEpoch, RemoteDebugSecurityTransitionGate.debugOffAuthorityEpoch())
                         val sealed = store.load() as RemoteDebugSecurityAuthorityLoad.Valid
                         assertEquals(RemoteDebugSecurityState.HARDENED, sealed.authority.state)
 
                         for (exposure in listOf(RelayExposureState.UNKNOWN, RelayExposureState.PRESENT)) {
                             strictExposure = exposure
                             RemoteDebugSecurityTransitionGate.mutate { Unit }
-                            assertNull(RemoteDebugSecurityTransitionGate.hardenedAuthorityEpoch())
+                            assertNull(RemoteDebugSecurityTransitionGate.debugOffAuthorityEpoch())
                             assertFalse("weak status stays off for $exposure", CdpRelay.running)
-                            assertFalse("strict $exposure cannot authorize resealing", controller.resealManagedHardened())
-                            assertNull(RemoteDebugSecurityTransitionGate.hardenedAuthorityEpoch())
+                            assertNull("strict $exposure cannot authorize Guard", RemoteDebugSecurityTransitionGate.establishDebugOffAuthority(
+                                CdpRelay::proveAbsent, controller::remoteDebugOff,
+                            ))
+                            assertNull(RemoteDebugSecurityTransitionGate.debugOffAuthorityEpoch())
                             val unsealed = store.load() as RemoteDebugSecurityAuthorityLoad.Valid
                             assertEquals(RemoteDebugSecurityState.TRANSITION, unsealed.authority.state)
                         }

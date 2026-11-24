@@ -27,7 +27,7 @@ export const SECONDS = {
   'notification-actions-browser.test.mjs': 91,
   'configure-zoom-promotion.test.mjs': 91,
   'configure-density.test.mjs': 67,
-  'install-restore-approval.test.mjs': 63,
+  'install-relay-operations.test.mjs': 63,
   'dashboard-screenshot.test.mjs': 59,
   'configure-proximity-anchor.test.mjs': 57,
   'configure-network-adb-managed.test.mjs': 54,

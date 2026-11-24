@@ -36,6 +36,13 @@ import io.panelassistant.android.util.BorrowedRendererSettings
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.panelassistant.android.util.RendererPreparationState
 import io.panelassistant.android.util.InstallProgress
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -80,18 +87,46 @@ class ConfigBundleRoutesTest {
     @Test fun `import rechecks owner authority if REST policy activates before commit`() {
         PaneldServerHttpFixture().use { fixture ->
             assertTrue(fixture.config.setHaConnection("http://a.test:8123", "a-access"))
+            val locked = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            lateinit var renderer: RendererPreparationCoordinator
             testApplication {
                 application {
-                    mountConfigBundleRoutes(fixture, peer = { "192.0.2.10" }) {
-                        activateManagedRestPolicy(fixture.config)
+                    mountConfigBundleRoutes(fixture, peer = { "192.0.2.10" }, onRenderer = { renderer = it })
+                }
+                startApplication()
+                val holder = CompletableFuture.runAsync {
+                    renderer.transaction {
+                        locked.countDown()
+                        check(release.await(20, TimeUnit.SECONDS))
                     }
                 }
-                val denied = client.post("/api/v1/config/import") {
-                    setBody(ConfigBundle.fromValues(mapOf("ha_url" to "http://b.test:8123")).serialize())
+                try {
+                    assertTrue(locked.await(20, TimeUnit.SECONDS))
+                    coroutineScope {
+                        val request = async {
+                            client.post("/api/v1/config/import") {
+                                setBody(ConfigBundle.fromValues(mapOf("ha_url" to "http://b.test:8123")).serialize())
+                            }
+                        }
+                        try {
+                            // The import has passed its route-level owner check and waits for the renderer lock.
+                            withTimeout(10_000) {
+                                while (InstallProgress.whileIdle { true } != null) delay(5)
+                            }
+                            activateManagedRestPolicy(fixture.config)
+                        } finally {
+                            release.countDown()
+                        }
+                        val denied = request.await()
+                        assertEquals(denied.bodyAsText(), HttpStatusCode.Forbidden, denied.status)
+                    }
+                    assertEquals("http://a.test:8123", fixture.config.haAuthSnapshot().url)
+                    assertTrue(fixture.config.restApiOptionalGranted)
+                } finally {
+                    release.countDown()
+                    holder.get(20, TimeUnit.SECONDS)
                 }
-                assertEquals(denied.bodyAsText(), HttpStatusCode.Forbidden, denied.status)
-                assertEquals("http://a.test:8123", fixture.config.haAuthSnapshot().url)
-                assertTrue(fixture.config.restApiOptionalGranted)
             }
         }
     }
@@ -314,11 +349,11 @@ class ConfigBundleRoutesTest {
         }
     }
 
-    /** The production route owner over the fixture's real Config, with sensitive admission granted. */
+    /** The production route owner over the fixture's real Config. */
     private fun Application.mountConfigBundleRoutes(
         fixture: PaneldServerHttpFixture,
         peer: () -> String = { "127.0.0.1" },
-        onSensitiveAdmission: () -> Unit = {},
+        onRenderer: (RendererPreparationCoordinator) -> Unit = {},
     ) {
         intercept(ApplicationCallPipeline.Setup) { context.mutableOriginConnectionPoint.remoteAddress = peer() }
         val config = fixture.config
@@ -335,15 +370,17 @@ class ConfigBundleRoutesTest {
             powerSafetyJson = { error("No page render") },
             haAreaCatalogJson = { error("No page render") },
         )
+        val renderer = RendererPreparationCoordinator(
+            builtinPackage = "builtin",
+            state = { RendererPreparationState("builtin", "") },
+            borrow = { BorrowedRendererSettings("http://ha.test", "", "", 0, "", null) },
+            persist = { error("No built-in renderer") },
+        )
+        onRenderer(renderer)
         val transaction = AcceptedConfigTransaction(
             config = config,
             revisions = revisions,
-            rendererPreparation = RendererPreparationCoordinator(
-                builtinPackage = "builtin",
-                state = { RendererPreparationState("builtin", "") },
-                borrow = { BorrowedRendererSettings("http://ha.test", "", "", 0, "", null) },
-                persist = { error("No built-in renderer") },
-            ),
+            rendererPreparation = renderer,
             system = SystemController(object : SystemEnv {
                 override val ownPackage = "io.github.maxlyth.hapaneld"
                 override fun isInstalled(pkg: String) = false
@@ -369,8 +406,6 @@ class ConfigBundleRoutesTest {
                         revisions = revisions,
                         values = values,
                         transaction = transaction,
-                        authorizeSensitive = { _, _, _, _ -> onSensitiveAdmission(); true },
-                        rejectHardenedNetworkAdb = { _, _ -> false },
                         planEntityBackup = { error("No entity state") },
                         capabilities = { Capabilities(networkAdb = true) },
                     )

@@ -1,6 +1,5 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.Config
 import io.panelassistant.android.control.fakeProfile
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.platform.VendorApp
@@ -154,7 +153,6 @@ class VendorSoftwareStatusHttpTest {
             },
         ).use { fixture ->
             fixture.configureVendorStatus(profile)
-            fixture.config.setSecurityMode(Config.SecurityMode.RELAXED)
             VendorReportStore(fixture, record).use {
                 testApplication {
                     application { fixture.mount(this) }
@@ -184,7 +182,7 @@ class VendorSoftwareStatusHttpTest {
                         assertWebView(publicRejection, publicVersion, "?")
 
                         val nativeRejection = checkNotNull(fixture.server.managementRequest(
-                            "webview.install", JSONObject(), { error("Relaxed requests do not wait for approval") },
+                            "webview.install", JSONObject(),
                             HaApiSessionProvider { error("Invalid requests do not fetch blobs") },
                         ))
                         assertEquals("refused", nativeRejection.outcome)
@@ -207,7 +205,7 @@ class VendorSoftwareStatusHttpTest {
         listOf(authenticatedReply(fixture, "status"), JSONObject(fixture.server.managementSnapshot().status))
 
     private suspend fun authenticatedReply(fixture: PaneldServerHttpFixture, operation: String): JSONObject {
-        val reply = checkNotNull(fixture.server.managementRequest(operation, JSONObject(), {}, HaApiSessionProvider {
+        val reply = checkNotNull(fixture.server.managementRequest(operation, JSONObject(), HaApiSessionProvider {
             error("Observation moves no blobs")
         }))
         assertEquals(operation, "applied", reply.outcome)

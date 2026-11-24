@@ -115,12 +115,10 @@ internal const val PANEL_SIGN_IN_LOOPBACK_HOST = "127.0.0.1"
 /**
  * The host the on-panel sign-in is opened on. Home Assistant's sign-in page names the address it hands the
  * credential to, so on 127.0.0.1 the owner read "You're about to give http://127.0.0.1:8888 access", which says
- * nothing about which device is asking. The panel's LAN IPv4 address names the panel. Only while the `:8888`
- * listener answers the LAN ([io.panelassistant.android.http.listenerHost]): off the LAN it binds loopback
- * alone, and a LAN address would not load.
+ * nothing about which device is asking. The panel's LAN IPv4 address names the panel when it has one.
  */
-internal fun panelSignInHost(listenerOffLan: Boolean, lanIpv4: String?): String =
-    lanIpv4?.trim()?.takeIf { !listenerOffLan && isIpv4Literal(it) } ?: PANEL_SIGN_IN_LOOPBACK_HOST
+internal fun panelSignInHost(lanIpv4: String?): String =
+    lanIpv4?.trim()?.takeIf(::isIpv4Literal) ?: PANEL_SIGN_IN_LOOPBACK_HOST
 
 /** A dotted-quad IPv4 literal, never a host name. */
 internal fun isIpv4Literal(host: String): Boolean {

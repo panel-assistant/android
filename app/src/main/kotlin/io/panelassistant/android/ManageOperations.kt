@@ -3,7 +3,6 @@ package io.panelassistant.android
 import android.util.Log
 import io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
-import io.panelassistant.android.security.ApprovalBroker
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -50,7 +49,7 @@ internal data class ManageReply(
  */
 internal interface ManageBlobs {
     suspend fun put(bytes: ByteArray, type: String): JSONObject
-    /** The uploaded body [ref] names. A door whose request runs again once approved serves that run the same body. */
+    /** The uploaded body [ref] names. */
     suspend fun take(ref: JSONObject): java.io.InputStream?
 }
 
@@ -63,59 +62,20 @@ internal class ManageRequest(
     val approval: ManageApproval? = null,
 )
 
-/** Approval registration and consumption share the origin-close boundary. Started work is released. */
+/** Serialize operation admission against the connection closing. */
 internal class ManageApproval(
     private val lock: Any,
-    private val broker: () -> ApprovalBroker,
     val owner: String,
-    private val holders: MutableSet<ManageApproval>,
-    private val op: String,
-    private val args: JSONObject,
 ) {
-    private var id: String? = null
     private var closed = false
     private var admitted = false
-    private var cancellation: ManageReply? = null
-
-    fun request(action: () -> Pair<ApprovalBroker.Decision, String>): Pair<ApprovalBroker.Decision, String> = synchronized(lock) {
-        check(!closed) { "request origin ended" }
-        action().also { (decision, approvalId) ->
-            id = approvalId
-            if (decision == ApprovalBroker.Decision.APPROVED) admitted = true
-        }
-    }
 
     fun close() = synchronized(lock) {
-        if (!admitted) {
-            closed = true
-            id?.let { approvalId ->
-                if (holders.none { it !== this && !it.closed && it.id == approvalId }) broker().deny(approvalId)
-            }
-        }
+        if (!admitted) closed = true
     }
 
-    /** Retire only this owner's matching approval waits; admitted work keeps its own cancellation. */
-    fun cancelPending(op: String, matches: (JSONObject) -> Boolean, answer: ManageReply): Boolean = synchronized(lock) {
-        val pending = holders.filter {
-            it.owner == owner && it.op == op && it.id != null && !it.closed && !it.admitted && matches(it.args)
-        }
-        pending.forEach { it.cancellation = answer; it.close() }
-        pending.isNotEmpty()
-    }
-
-    fun cancelledReply(): ManageReply? = synchronized(lock) { cancellation }
-
-    /** Also fence replay when security mode changes and authorization no longer asks the broker. */
     fun admit(): Boolean = synchronized(lock) {
         if (closed) false else { admitted = true; true }
-    }
-
-    fun release() = synchronized(lock) { holders.remove(this); Unit }
-
-    /** Settlement and cancellation cannot both win: a settled request is no longer cancellable. */
-    fun finish(answer: ManageReply): ManageReply = synchronized(lock) {
-        holders.remove(this)
-        cancellation ?: answer
     }
 }
 
@@ -135,7 +95,6 @@ internal interface ManageDoor {
         args: JSONObject,
         origin: CommandOrigin,
         blobs: ManageBlobs? = null,
-        onPending: () -> Unit = {},
         done: (ManageReply) -> Unit,
     )
     fun submit(
@@ -154,9 +113,6 @@ internal interface ManageDoor {
      */
     fun onStopped(action: () -> Unit): AutoCloseable
 }
-
-/** A sensitive operation from Panel Assistant is waiting for [approvalId] on the panel's own screen. */
-internal class ManageApprovalPending(val approvalId: String) : RuntimeException("approval pending")
 
 /** The captures the `logs` family follows: the same ones, under the same checks, the Server-Sent Events stream reads. */
 internal fun interface ManageLogSources {
@@ -241,10 +197,7 @@ internal interface ManageSubscription : AutoCloseable {
  */
 internal class ManageOperations(
     private val table: ManageTable,
-    private val approvals: () -> ApprovalBroker,
     private val families: Map<String, ManageFamily> = ManageFamilies.DEFAULT,
-    private val approvalPollMs: Long = 1_000,
-    private val approvalTtlMs: Long = ApprovalBroker.DEFAULT_TTL_MS,
     private val maxRememberedPerOrigin: Int = 64,
     private val maxSubscriptionsPerOrigin: Int = 8,
 ) {
@@ -262,8 +215,7 @@ internal class ManageOperations(
     /**
      * Run [op] with [args] for [origin]; [done] receives exactly one final answer. An unknown name is
      * refused. A command whose [commandId] this origin already used answers that command's answer without
-     * running again. A sensitive command from Panel Assistant calls [onPending] once, waits for its approval
-     * on the panel, then answers its final outcome.
+     * running again.
      */
     fun manage(
         commandId: String,
@@ -271,7 +223,6 @@ internal class ManageOperations(
         args: JSONObject,
         origin: CommandOrigin,
         blobs: ManageBlobs? = null,
-        onPending: () -> Unit = {},
         done: (ManageReply) -> Unit,
     ) {
         val entry = table[op]
@@ -283,7 +234,7 @@ internal class ManageOperations(
             // Started even if this owner stops first, so a stop answers it as failed rather than dropping it.
             scope.launch(start = CoroutineStart.ATOMIC) {
                 val answer = try {
-                    run(entry, request, onPending)
+                    run(entry, request)
                 } catch (cancelled: CancellationException) {
                     done(ManageReply.failed())
                     throw cancelled
@@ -311,7 +262,7 @@ internal class ManageOperations(
         val request = trackedRequest(op, args, origin, blobs)
         scope.launch(start = CoroutineStart.ATOMIC) {
             val answer = try {
-                run(entry, request, onPending)
+                run(entry, request)
             } catch (cancelled: CancellationException) {
                 // This owner stopped mid-command: everyone waiting hears it failed, never nothing.
                 val waiters = synchronized(lock) {
@@ -333,67 +284,22 @@ internal class ManageOperations(
 
     private fun trackedRequest(op: String, args: JSONObject, origin: CommandOrigin, blobs: ManageBlobs?): ManageRequest {
         val approval = synchronized(lock) {
-            ManageApproval(lock, approvals, origin.subscriptionOwner, approvalHolders, op, args).also { approvalHolders += it }
+            ManageApproval(lock, origin.subscriptionOwner).also { approvalHolders += it }
         }
         return ManageRequest(op, args, origin, blobs, approval)
     }
 
-    private suspend fun run(entry: ManageTable.Entry, request: ManageRequest, onPending: () -> Unit): ManageReply {
-        val answer = try {
-            runActive(entry, request, onPending)
-        } catch (error: Throwable) {
-            request.approval?.release()
-            throw error
+    private suspend fun run(entry: ManageTable.Entry, request: ManageRequest): ManageReply =
+        try {
+            entry.handler.handle(request)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w(TAG, "operation ${request.op} failed", error)
+            ManageReply.failed()
+        } finally {
+            request.approval?.let { lifetime -> synchronized(lock) { approvalHolders.remove(lifetime) } }
         }
-        return request.approval?.finish(answer) ?: answer
-    }
-
-    private suspend fun runActive(entry: ManageTable.Entry, request: ManageRequest, onPending: () -> Unit): ManageReply {
-        var pendingSent = false
-        while (true) {
-            request.approval?.cancelledReply()?.let { return it }
-            val approvalId = try {
-                return entry.handler.handle(request)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (pending: ManageApprovalPending) {
-                pending.approvalId
-            } catch (e: Exception) {
-                request.approval?.cancelledReply()?.let { return it }
-                Log.w(TAG, "operation ${request.op} failed", e)
-                return ManageReply.failed()
-            }
-            request.approval?.cancelledReply()?.let { return it }
-            // Asked again after an approval was consumed: its record expired between the approval and
-            // the run. One interim answer per request, so this one is final.
-            if (pendingSent) {
-                return ManageReply.refused(PanelAssistantCommandProcessor.CODE_APPROVAL_TIMEOUT)
-            }
-            pendingSent = true
-            // Logged so a held command is visible in the panel's log: nothing else records it until it ends.
-            Log.i(TAG, "${request.op} for ${request.origin.approvalKey} waits for approval $approvalId on the panel")
-            onPending()
-            val heldAt = System.nanoTime()
-            while (true) {
-                delay(approvalPollMs)
-                request.approval?.cancelledReply()?.let { return it }
-                when (approvals().state(approvalId)) {
-                    ApprovalBroker.State.PENDING -> continue
-                    ApprovalBroker.State.APPROVED -> break
-                    // The broker keeps no denied state: gone before its lifetime ran out was denied.
-                    ApprovalBroker.State.ABSENT -> {
-                        val code = if ((System.nanoTime() - heldAt) / 1_000_000 >= approvalTtlMs) {
-                            PanelAssistantCommandProcessor.CODE_APPROVAL_TIMEOUT
-                        } else {
-                            PanelAssistantCommandProcessor.CODE_APPROVAL_DENIED
-                        }
-                        Log.i(TAG, "${request.op} approval $approvalId ended: $code")
-                        return ManageReply.refused(code)
-                    }
-                }
-            }
-        }
-    }
 
     /**
      * Follow [family] for [origin]. The first update carries the current value; later ones follow changes,
@@ -454,7 +360,7 @@ internal class ManageOperations(
     private suspend fun readFamily(definition: ManageFamily, origin: CommandOrigin, args: JSONObject): Any? {
         val values = definition.reads.map { name ->
             val entry = table[name] ?: return null
-            val reply = run(entry, ManageRequest(name, JSONObject(args.toString()), origin, null)) {}
+            val reply = run(entry, ManageRequest(name, JSONObject(args.toString()), origin, null))
             if (reply.outcome != PanelAssistantTransportProtocol.OUTCOME_APPLIED) return null
             name to reply.result
         }

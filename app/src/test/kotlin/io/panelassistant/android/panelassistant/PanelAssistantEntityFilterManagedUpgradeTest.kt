@@ -90,7 +90,7 @@ class PanelAssistantEntityFilterManagedUpgradeTest {
                     read = { error("Unexpected snapshot") },
                     write = { _, _ -> error("Unexpected generic settings write") },
                     entityFilters = runtime.management,
-                    serve = { _, _, _ -> error("Typed apply fell through") },
+                    serve = { _, _ -> error("Typed apply fell through") },
                 )
 
                 fun applyRequest(grants: List<String>): JSONObject {

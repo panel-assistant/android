@@ -43,7 +43,6 @@ internal class PanelCommandLogTest : PanelRuntimeRig() {
             hasCamera = true,
             deviceSecure = false,
             commandLog = log,
-            configure = { assertTrue(it.setSecurityMode(Config.SecurityMode.HARDENED)) },
         )
         try {
             val result = submit(rig, "camera_enabled", CommandValue.Switch(true), CommandOrigin.user("u1", "req-1"))

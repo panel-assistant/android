@@ -514,7 +514,6 @@ class GuardDbMaintenanceServerRoutesTest {
             settingsAuthoritySha256 = "c".repeat(64),
             securityAuthorityEpoch = 41L,
             httpPort = 8888,
-            hardened = true,
         )
         val prepared = GuardDbPreparedArm(
             session = session,

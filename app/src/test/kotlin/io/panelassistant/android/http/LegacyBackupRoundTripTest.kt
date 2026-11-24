@@ -460,7 +460,6 @@ class LegacyBackupRoundTripTest {
         val route = RestoreRoutes(
             cacheDir = fixture.directory, config = config, reader = BackupArchiveReader(fixture.directory) { setOf(companionPackage) },
             profileAdmin = profiles, ensureCompanionHelper = { true }, companionHelperReady = { true },
-            authorizeSensitive = { _, _, _, _ -> true }, rejectHardenedNetworkAdb = { _, _ -> false },
             capabilities = capabilities, scope = scope, executor = executor, wakeWords = null,
         )
         var operationResult = JSONObject()

@@ -235,11 +235,6 @@ button{background:var(--primary);border-color:var(--primary);color:var(--primary
 .pbtn.danger{border-color:var(--profile-danger-border);color:var(--profile-danger-fg)}   /* a quiet button whose action cannot be taken back */
 .pbtn:disabled{opacity:.4;cursor:not-allowed}   /* capability missing (no a11y / no root) — shown but inert */
 /* component:end */
-[data-hardened-approval]::after{content:"";display:inline-block;width:.81rem;height:.95rem;background:currentColor;clip-path:polygon(50% 0,95% 18%,82% 72%,50% 100%,18% 72%,5% 18%);opacity:.72;vertical-align:-.18rem}
-.hardened-label-tail{white-space:nowrap}.hardened-label-tail::after{margin-left:.34rem}
-.pbtn[data-hardened-approval]::after{width:.68rem;height:.8rem;margin-left:.34rem;vertical-align:-.14rem}
-.hardened-approval-key{color:var(--dim);font-size:.72rem;line-height:1.4;margin:18px 2px 4px;padding-top:10px;border-top:1px solid var(--border);display:flex;align-items:center;gap:.42rem}.hardened-approval-key::before{content:"";display:inline-block;flex:0 0 auto;width:.81rem;height:.95rem;background:currentColor;clip-path:polygon(50% 0,95% 18%,82% 72%,50% 100%,18% 72%,5% 18%);opacity:.72}
-.hardened-approval-key.top{margin:10px 2px 18px;padding:0 0 10px;border-top:0;border-bottom:1px solid var(--border)}
 .sr-only{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}
 @media (max-width:600px){.prox-learning-actions{display:grid;grid-template-columns:1fr}.prox-learning-actions .pbtn{width:100%;text-align:center}}
 /* Root-gated features are never hidden — shown, greyed, with a visible reason (a tooltip is invisible on
@@ -304,7 +299,6 @@ body.revealed input.secret,input.secret:focus,input.secret.shown{color:var(--tex
 .screenshot-dialog-frame{display:flex;align-items:center;justify-content:center;max-width:calc(100vw - 26px);max-height:calc(100vh - 112px);overflow:hidden;background:var(--screenshot-frame-bg)}
 .screenshot-dialog-frame img{display:block;width:auto;height:auto;max-width:calc(100vw - 26px);max-height:calc(100vh - 112px);object-fit:contain;cursor:pointer;user-select:none}
 .screenshot-dialog-frame img.pending{cursor:progress;opacity:.82}
-.screenshot-dialog.view-only .screenshot-dialog-frame img{cursor:default}
 .screenshot-dialog-status{box-sizing:border-box;min-height:2.15rem;margin:0;padding:7px 12px;color:var(--dim);font-size:.78rem;border-top:1px solid var(--divider)}
 .screenshot-dialog-status.error{color:var(--screenshot-error)}
 @media(max-width:480px){

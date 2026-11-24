@@ -103,7 +103,7 @@ class PanelHaSignInClientTest {
             override fun retryLater(view: WebView, delayMs: Long) { restarts += delayMs }
             override fun showUnreachable() { unreachable++ }
             override fun onSignedIn(view: WebView) { signedIn++ }
-        }, panelHost = panelSignInHost(listenerOffLan = false, lanIpv4 = "192.168.1.20"))
+        }, panelHost = panelSignInHost("192.168.1.20"))
 
         assertTrue(lan.startUrl, lan.startUrl.startsWith("http://192.168.1.20:8889/api/v1/ha/oauth/panel-start?"))
 

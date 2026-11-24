@@ -9,13 +9,9 @@
       id: "cfg-" + f.key + "-secret-note",
       text: cfg.i18nText("configure.secret.blank_keeps_current", "blank keeps current")
     }) : null;
-    var protectedSetting = !!cfg.HARDENED_APPROVAL_SETTING_KEYS[f.key];
     var isAdvanced = cfg.advancedField(f);
     var labelText = cfg.el("span", { lang: f.labelLanguage });
-    // The last word of the label, the hardened shield, the advanced diamond and the help button share
-    // one non-wrapping run, so a wrapped label takes its last word to the new line with them and the
-    // button never sits on a line by itself. The shield is a pseudo-element, so a non-breaking space
-    // alone would not bind it in older WebViews.
+    // Keep the last word of a wrapped label with the advanced marker and help button.
     // A hyphenated last word ("Panel-Benachrichtigungen") keeps its line break at the hyphen: only the part
     // after the last hyphen joins the run, or the whole compound plus the icons outgrows a phone row. A
     // short side ("Wi-Fi", "IP-адреса") stays whole.
@@ -25,34 +21,23 @@
     var lead = words.length ? words.join(" ") + " " : "";
     if (hyphen >= 3 && last.length - hyphen > 3) { lead += last.slice(0, hyphen + 1); last = last.slice(hyphen + 1); }
     if (lead) labelText.appendChild(document.createTextNode(lead));
-    var lastWord = cfg.el("span", { class: protectedSetting ? "hardened-label-tail" : "flabel-word", text: last });
-    if (protectedSetting) {
-      lastWord.setAttribute("data-hardened-approval", "conditional");
-      lastWord.setAttribute("aria-describedby", "hardened-approval-conditional-description");
-      lastWord.setAttribute("title", cfg.i18nText("configure.hardened.setting_approval", "Changing this setting may require physical on-panel approval when Hardened mode is enabled."));
-    }
+    var lastWord = cfg.el("span", { class: "flabel-word", text: last });
     var advancedMark = isAdvanced ? cfg.el("span", {
       class: "adv-mark", role: "img", text: "\u25C6",
       title: cfg.i18nText("configure.advanced.marker", "Advanced setting"),
       "aria-label": cfg.i18nText("configure.advanced.marker", "Advanced setting")
     }) : null;
     labelText.appendChild(cfg.el("span", { class: "flabel-tail" }, [lastWord, advancedMark, cfg.helpButton(f)]));
-    // The two ADB rows explain the state of ADB, never block the owner. While Keep ADB off holds ADB, the
-    // Network ADB switch still works and says what one press does; only Hardened mode, the owner's own
-    // choice, keeps it from opening. ADB that the firmware opened is named, with the option that closes it.
+    // Explain the owner's choices when Keep ADB off holds ADB or when the firmware opened it.
     var adbHeld = f.key === "network_adb" && cfg.networkAdbManaged === true;
-    var adbManaged = adbHeld && cfg.networkAdbOwnerSwitch !== "available";
-    var keepOffHardened = f.key === "adb_keep_off" && cfg.hardenedMode === true;
     var keepOffChosen = cfg.values.adb_keep_off === "true";
-    var adbNoteText = adbHeld ? (adbManaged ?
-          cfg.i18nText("configure.network_adb.hardened", "Hardened mode keeps ADB off. Switch to Relaxed mode at the panel to turn on Network ADB.")
-        : keepOffChosen ? cfg.i18nText("configure.network_adb.kept_off", "ADB is off because Keep ADB off is on. Turning this on switches that option off and opens ADB.")
+    var adbNoteText = adbHeld ? (keepOffChosen ?
+          cfg.i18nText("configure.network_adb.kept_off", "ADB is off because Keep ADB off is on. Turning this on switches that option off and opens ADB.")
         : null)
-      : f.key === "adb_keep_off" && keepOffChosen && cfg.hardenedMode !== true ?
+      : f.key === "adb_keep_off" && keepOffChosen ?
         cfg.i18nText("configure.adb_keep_off.waiting", "Keep ADB off is on. ADB closes when the panel connects to Home Assistant.")
       : f.key === "network_adb" && cfg.networkAdbExternal === true && cfg.values.network_adb !== "true" ?
         cfg.i18nText("configure.network_adb.external", "ADB is open on this panel: its own system opened it. Anyone on your network can use it without a password. Keep ADB off below closes it.")
-      : keepOffHardened ? cfg.i18nText("configure.adb_keep_off.hardened", "Hardened mode keeps ADB off. Switch to Relaxed mode at the panel to change this.")
       : null;
     var managedNote = adbNoteText ? cfg.el("small", { id: "cfg-" + f.key + "-managed", class: "managed-status", text: adbNoteText }) : null;
     var label = cfg.el("div", { class: "flabel" }, [
@@ -60,7 +45,7 @@
       summary,
       secretNote,
       managedNote,
-      adbManaged ? null : Object.prototype.hasOwnProperty.call(cfg.applyPending, f.key) ?
+      Object.prototype.hasOwnProperty.call(cfg.applyPending, f.key) ?
         cfg.el("small", { class: "apply-pending-status", text: cfg.applyPendingStatusText(f.key) })
       : cfg.rendererPending[f.key] === true ?
         cfg.el("small", { class: "renderer-pending-status", text: cfg.i18nText("configure.renderer.pending", "Saved; not on the dashboard yet.") }) : null,
@@ -68,22 +53,9 @@
     ]);
     // Read-only rows (diagnostic sensors) have no editable value — just the expose-to-HA pip.
     var valueControl = f.readOnly ? null : cfg.control(f);
-    if (valueControl && (adbManaged || keepOffHardened)) {
-      // A copy keeps the switch's look and drops its handlers, so it reads as Hardened mode holds it and
-      // cannot be changed here.
-      valueControl = valueControl.cloneNode(true);
-      valueControl.classList.toggle("on", keepOffHardened);
-      valueControl.classList.add("blocked");
-      valueControl.setAttribute("aria-checked", keepOffHardened ? "true" : "false");
-      valueControl.setAttribute("aria-disabled", "true");
-    }
     if (valueControl) {
       if (!valueControl.getAttribute("aria-label")) valueControl.setAttribute("aria-label", f.label);
       valueControl.setAttribute("lang", f.labelLanguage);
-      if (protectedSetting) {
-        valueControl.setAttribute("aria-describedby", "hardened-approval-conditional-description");
-        valueControl.setAttribute("title", cfg.i18nText("configure.hardened.setting_approval", "Changing this setting may require physical on-panel approval when Hardened mode is enabled."));
-      }
       if (secretNote) valueControl.setAttribute("aria-describedby", ((valueControl.getAttribute("aria-describedby") || "") + " " + secretNote.id).trim());
       if (managedNote) valueControl.setAttribute("aria-describedby", ((valueControl.getAttribute("aria-describedby") || "") + " " + managedNote.id).trim());
     }
@@ -402,24 +374,17 @@
           }, 4000);
         }
         var btn = cfg.el("button", {
-          class: "pbtn", text: cfg.i18nText("configure.renderer.clear_storage", "Clear renderer storage"),
-          "aria-describedby": "hardened-approval-description",
-          title: cfg.i18nText("configure.hardened.action_approval", "Requires physical on-panel approval for this action when Hardened mode is enabled.")
+          class: "pbtn", text: cfg.i18nText("configure.renderer.clear_storage", "Clear renderer storage")
         });
         btn.onclick = function () {
           setClearStatus(cfg.i18nText("configure.renderer.clearing", "Clearing…"), false);
           window.PaneldTransport.request("dashboard.clear_storage")
-            .then(function (r) { cfg.approvalAware(r); return r; })
             .then(function (r) { var ok = r.outcome === "applied"; setClearStatus(ok ? cfg.i18nText("configure.renderer.clear_requested", "Clear requested.") : cfg.i18nText("configure.error.http", "Failed (HTTP {status})", { status: r.code || r.outcome }), ok); })
-            .catch(function (error) { setClearStatus(error && error.approvalRequired ? cfg.approvalMessage(error.body) : cfg.i18nText("configure.error.network", "Failed (network)"), false); });
+            .catch(function () { setClearStatus(cfg.i18nText("configure.error.network", "Failed (network)"), false); });
         };
         card.appendChild(cfg.el("div", { class: "frow frow-action" }, [
           cfg.el("div", { class: "flabel" }, [
-            cfg.el("span", {
-              text: cfg.i18nText("configure.renderer.storage", "Renderer storage"), "data-hardened-approval": "",
-              "aria-describedby": "hardened-approval-description",
-              title: cfg.i18nText("configure.hardened.action_approval", "Requires physical on-panel approval for this action when Hardened mode is enabled.")
-            }),
+            cfg.el("span", { text: cfg.i18nText("configure.renderer.storage", "Renderer storage") }),
             cfg.el("small", { text: cfg.i18nText("configure.renderer.clear_storage_help", "Clear cached dashboard data. Keeps sign-in.") }),
           ]),
           cfg.el("div", { class: "fctl" }, [btn, st]),

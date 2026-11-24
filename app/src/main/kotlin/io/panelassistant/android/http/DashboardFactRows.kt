@@ -66,7 +66,6 @@ internal fun factLabel(key: String, strings: AppStrings): String {
         "HTTP port" -> "http_port"
         "Local IP" -> "local_ip"
         "Local IPv6" -> "local_ipv6"
-        "Security mode" -> "security_mode"
         "mDNS" -> "mdns"
         "Platform" -> "platform"
         "SoC" -> "soc"

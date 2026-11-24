@@ -60,7 +60,7 @@ internal fun tameRowHtml(
     val control = if (!c.removable)
         """<span style="font-size:.8em;color:var(--pkg-protected);white-space:nowrap">${esc(strings.get("install.tame.state.protected"))}</span>"""
     else
-        """<form method="post" action="${localizedHref("api/v1/tame", strings)}" style="margin:0"><input type="hidden" name="pkg" value="${esc(c.pkg)}"><input type="hidden" name="action" value="$action"><button type="submit"$btn${hardenedApprovalA11yAttrs(strings = strings)} style="white-space:nowrap"${if (disabled) " disabled" else ""}>${esc(label)}</button></form>"""
+        """<form method="post" action="${localizedHref("api/v1/tame", strings)}" style="margin:0"><input type="hidden" name="pkg" value="${esc(c.pkg)}"><input type="hidden" name="action" value="$action"><button type="submit"$btn style="white-space:nowrap"${if (disabled) " disabled" else ""}>${esc(label)}</button></form>"""
     return """  <div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--pkg-divider)">
    <span style="flex:1;min-width:0;overflow:hidden">${esc(c.label)}$recBadge$tags<br><small style="color:var(--fg-muted)">${esc(c.pkg)}</small>$note</span>
    $state
@@ -97,8 +97,7 @@ internal fun tameCardHtml(rootReady: Boolean, strings: AppStrings, candidates: (
     val dis = if (locked) " disabled" else ""
     val lock = if (locked) rootLockBanner(strings.get("install.tame.root_required"), strings) else ""
     val titleText = esc(strings.get("install.card.vendor_packages"))
-    val title = if (!locked) hardenedApprovalCardTitle(titleText, conditional = true, strings = strings)
-        else "<h2>$titleText</h2>"
+    val title = "<h2>$titleText</h2>"
     return """<div class="card" id="cfg-tame" data-layout-key="vendor-packages">$title
 $lock<p class="note">${esc(strings.get("install.tame.description"))}</p>
 $body
@@ -108,7 +107,7 @@ $body
   <label for="tame-pkg" style="grid-column:1/-1">${esc(strings.get("install.tame.package_name"))}</label>
   <input id="tame-pkg" name="pkg" autocapitalize="none" autocorrect="off" spellcheck="false" required pattern="[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*" maxlength="255" aria-describedby="tame-pkg-hint" placeholder="io.example.app" style="min-width:0"$dis oninput="updateTamePackageSubmit()">
   <input type="hidden" name="action" value="tame">
-  <button id="tame-package-submit" type="submit"${hardenedApprovalA11yAttrs(strings = strings)}$dis>${esc(strings.get("install.tame.action.tame"))}</button>
+  <button id="tame-package-submit" type="submit"$dis>${esc(strings.get("install.tame.action.tame"))}</button>
   <small id="tame-pkg-hint" class="note" style="grid-column:1/-1">${esc(strings.get("install.tame.package_hint"))}</small>
  </form>
 </div>
@@ -117,11 +116,11 @@ $body
  <p class="note" style="margin:0 0 4px">${esc(strings.get("install.tame.hand_back.description"))}</p>
  <p class="note" style="margin:0 0 4px"><strong>${esc(strings.get("install.tame.hand_back.warning"))}</strong></p>
  <p class="note" style="margin:0 0 8px">${esc(strings.get("install.tame.hand_back.scope"))}</p>
- <button id="hand-back-home-button" type="button" onclick="handBackHome()"${hardenedApprovalA11yAttrs(strings = strings)}$dis>${esc(strings.get("install.tame.hand_back.action"))}</button>
+ <button id="hand-back-home-button" type="button" onclick="handBackHome()"$dis>${esc(strings.get("install.tame.hand_back.action"))}</button>
  <p id="hand-back-home-status" class="note" role="status" aria-live="polite" style="margin:8px 0 0"></p>
 </div>
 <dialog id="pkgdlg" style="background:var(--pkg-dialog-bg);color:var(--pkg-dialog-fg);border:1px solid var(--pkg-dialog-border);border-radius:12px;max-width:520px;width:92%;padding:16px">
- <h3 data-hardened-approval="conditional" aria-describedby="hardened-approval-section-conditional-description" title="${esc(strings.get("shell.hardened.section_conditional"))}" style="margin:0 0 4px">${esc(strings.get("install.tame.dialog.title"))}</h3>
+ <h3 style="margin:0 0 4px">${esc(strings.get("install.tame.dialog.title"))}</h3>
  <p class="note" style="margin:0 0 8px">${esc(strings.get("install.tame.dialog.description"))}</p>
  <div id="pkgdlgbody" style="max-height:55vh;overflow:auto">${esc(strings.get("install.shared.loading"))}</div>
  <form method="dialog" style="margin-top:12px;text-align:right"><button>${esc(strings.get("install.shared.close"))}</button></form>

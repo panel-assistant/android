@@ -62,7 +62,6 @@ import io.panelassistant.android.panelassistant.PanelAssistantEntityFilterProtot
 import io.panelassistant.android.util.DashboardTheme
 import io.panelassistant.android.util.HaTransportEvidence
 import io.panelassistant.android.util.localIpv4
-import io.panelassistant.android.http.listenerOffLan
 import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1821,7 +1820,7 @@ class DashboardActivity private constructor(
         val generation = rendererGate.open()
         // One host for the whole sign-in: the start page, every restart and the callback check. The LAN address
         // names this panel on Home Assistant's sign-in page; loopback is the fallback (panelSignInHost).
-        val panelHost = panelSignInHost(listenerOffLan(activityConfig), localIpv4())
+        val panelHost = panelSignInHost(localIpv4())
         lateinit var signIn: PanelHaSignInClient
         signIn = PanelHaSignInClient(haUrl, activityConfig.httpPort, object : PanelHaSignInClient.Host {
             override fun isCurrent(view: WebView) = rendererCurrent(generation, view)
@@ -2234,9 +2233,7 @@ class DashboardActivity private constructor(
         // The page carries a live HA session, so only expose the WebView's DevTools socket when network
         // adb is deliberately on (a debug posture) — not by default. The CDP relay (also off by default)
         // is the LAN publisher on top of this.
-        WebView.setWebContentsDebuggingEnabled(
-            shouldEnableWebViewDebugging(config.networkAdbEnabled, config.hardenedSecurityEnabled),
-        )
+        updateDashboardWebViewDebugging(config)
         // A rebuild (renderer crash) discards the old root that held any fullscreen (onShowCustomView)
         // view. Clear the stale references so the crash didn't leave customView non-null — otherwise every
         // future onShowCustomView would be rejected and fullscreen video would be permanently broken.

@@ -12,8 +12,8 @@ export function profilesBody(s, managementKey = 'profiles.management.central') {
     <dl id="profile-runtime"></dl>
     <div id="profile-catalog-issues"></div>
     <p>
-      <button class="pbtn" id="profile-auto" type="button" data-hardened-approval aria-describedby="hardened-approval-description" disabled>${t('profiles.action.use_automatic')}</button>
-      <button class="pbtn" id="profile-rollback" type="button" data-hardened-approval aria-describedby="hardened-approval-description" disabled>${t('profiles.action.rollback')}</button>
+      <button class="pbtn" id="profile-auto" type="button" disabled>${t('profiles.action.use_automatic')}</button>
+      <button class="pbtn" id="profile-rollback" type="button" disabled>${t('profiles.action.rollback')}</button>
       <button class="pbtn" id="profile-export" type="button" disabled>${t('profiles.action.export')}</button>
     </p>
   </section>
@@ -21,7 +21,7 @@ export function profilesBody(s, managementKey = 'profiles.management.central') {
 <dialog id="profile-modal" aria-labelledby="profile-modal-title">
   <h2 id="profile-modal-title"></h2><p id="profile-modal-detail" style="white-space:pre-wrap;overflow-wrap:anywhere"></p>
   <p><button class="pbtn" id="profile-modal-cancel" type="button">${t('profiles.action.cancel')}</button>
-  <button class="pbtn primary" id="profile-modal-confirm" type="button" data-hardened-approval aria-describedby="hardened-approval-description">${t('profiles.action.confirm')}</button></p>
+  <button class="pbtn primary" id="profile-modal-confirm" type="button">${t('profiles.action.confirm')}</button></p>
 </dialog>
 <script src="assets/profiles.js"></script>`;
 }

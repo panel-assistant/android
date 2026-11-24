@@ -8,11 +8,6 @@
    "sourceHash": "7365a088061c87f7f525e3a06863526ab9eafcf28af995c47c8854f5cf927e6a",
    "state": "machine-cross-checked"
   },
-  "api.approval.conditional": {
-   "text": "Niektóre wartości żądań wymagają fizycznego zatwierdzenia na panelu, gdy włączony jest tryb Hardened; inne wartości mogą być standardowe lub niedostępne.",
-   "sourceHash": "2916fbdbb0372eb477cc499739145c72bd292b53044ea30adc345777c4be1bf9",
-   "state": "machine-cross-checked"
-  },
   "api.error.load_spec": {
    "text": "Nie udało się załadować {path}: {error}",
    "sourceHash": "a1a41d5d73294149e5c159405074dafa40e17ff4a15a341e44f36671c0a84c65",
@@ -1061,16 +1056,6 @@
   "configure.group.voice": {
    "text": "Głos",
    "sourceHash": "87bf2bc08589f0bd4a078db145c34ad5e14b8fda53c3ae65b78601294913df95",
-   "state": "machine-cross-checked"
-  },
-  "configure.hardened.action_approval": {
-   "text": "Jeśli włączony jest tryb Hardened, ta akcja wymaga fizycznego zatwierdzenia na panelu.",
-   "sourceHash": "767aa74fd80b54cf8f98cff7e097ab3c8344984f69e496be02fefc7fe4cb51aa",
-   "state": "machine-cross-checked"
-  },
-  "configure.hardened.setting_approval": {
-   "text": "Zmiana tego ustawienia może wymagać fizycznego zatwierdzenia na panelu, gdy włączony jest tryb Hardened.",
-   "sourceHash": "945c00063ff9caeec6ab547988a7285b401de138fdd0090be0531f103d74f5f9",
    "state": "machine-cross-checked"
   },
   "configure.help.about": {
@@ -2138,11 +2123,6 @@
    "sourceHash": "cae7d57bc067a514b8e34c9589631a95c7dc051638ddd2a190773269279a99df",
    "state": "machine-cross-checked"
   },
-  "dashboard.actions.approve_on_panel": {
-   "text": "Zatwierdź to żądanie na panelu, a potem spróbuj ponownie.",
-   "sourceHash": "be7545a353d7b786a59ce8893679e105d9fe23794cee284b5127c4037408f353",
-   "state": "machine-cross-checked"
-  },
   "dashboard.actions.confirm_reboot": {
    "text": "Chcesz teraz zrestartować ten panel?",
    "sourceHash": "1005666f1c1eb74e930eede648c7fbab791726a9211b7a9aee33d912b79a31a3",
@@ -2156,16 +2136,6 @@
   "dashboard.actions.failed_network": {
    "text": "Operacja nie powiodła się (problem z siecią).",
    "sourceHash": "2b0dade9b2c0baf781c16069035169f50760e7c1fc1dd275c5b3b034a6e00cd0",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.actions.hardened_approval": {
-   "text": "W trybie Hardened ta czynność wymaga fizycznego zatwierdzenia na tym panelu; nie można jej zatwierdzić zdalnie.",
-   "sourceHash": "7cebbbb063c4ee4afd81e5f244967f8c1c8d281e01b51785e00b8e97f7618d4e",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.actions.remote_input_disabled": {
-   "text": "Zdalne dotknięcia ekranu wysyłane przez klientów sieciowych są wyłączone w trybie Hardened.",
-   "sourceHash": "3aaa115bb156e96c5f3b2f9a1daa5d19806a92e5f1a47f6cd80066b36cc9e209",
    "state": "machine-cross-checked"
   },
   "dashboard.banner.auth_rejected.action": {
@@ -3463,11 +3433,6 @@
    "sourceHash": "ff84d5159927d35667e17745a56a937ad177ed6cac7decd6706a7ba2a8761954",
    "state": "machine-cross-checked"
   },
-  "dashboard.fact.security_mode": {
-   "text": "Tryb bezpieczeństwa",
-   "sourceHash": "8612eb7c794913308500198a622fb2dfe8be0515a9a944ae23e715c1ddc03b88",
-   "state": "machine-cross-checked"
-  },
   "dashboard.fact.soc": {
    "text": "SoC",
    "sourceHash": "2600f7e4db554c9760c141813188c03fb71f9694f085ca541eba178333899c5c",
@@ -3531,11 +3496,6 @@
   "dashboard.inspect.enable_in_companion": {
    "text": "Najpierw włącz tę funkcję w aplikacji Companion na panelu wyświetlającym pulpit: Companion → Ustawienia → Rozwiązywanie problemów → „Zdalne debugowanie WebView”, a potem uruchom ponownie pulpit i ponownie naciśnij „Włącz”.",
    "sourceHash": "760752b57777587b23fb91a39c73f1865016cc24324d3bf3e64d4d55fb5fcc74",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.inspect.hardened_disabled": {
-   "text": "Niedostępne, gdy włączony jest tryb Hardened. Przed udostępnieniem narzędzi programistycznych WebView w sieci LAN przełącz się na tryb Relaxed.",
-   "sourceHash": "ee70f4d65d45904d8878a2146235add5ac0fc61183d50fc2d7c7369eb52b0970",
    "state": "machine-cross-checked"
   },
   "dashboard.inspect.instructions": {
@@ -3786,11 +3746,6 @@
   "dashboard.proximity.waiting_readings": {
    "text": "Oczekiwanie na wiarygodne odczyty zbliżenia",
    "sourceHash": "b2803f401b72d6508d6f33e032bfaeee7cb22ae465701f8ff614d8dcadf427c9",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.remote_webview.hardened_unavailable": {
-   "text": "Niedostępne, gdy włączony jest tryb Hardened",
-   "sourceHash": "c033a99023a02ded9ca4812bb3edd59772517da8470986440a9fd03cebf32722",
    "state": "machine-cross-checked"
   },
   "dashboard.renderer.core_percent": {
@@ -4223,16 +4178,6 @@
    "sourceHash": "b65f8770c0d567f700d2f20e7e522d6afeb982ebe8210b632c41f937c7f5d599",
    "state": "machine-cross-checked"
   },
-  "dashboard.runtime.security_hardened": {
-   "text": "Hardened · działania zdalne o dużym wpływie wymagają fizycznego zatwierdzenia na panelu",
-   "sourceHash": "b227adf21bf39d75dc6caf09d98bb407d924a63fb17dfc7c83d9e1bcba6aaaa6",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.runtime.security_relaxed": {
-   "text": "Tryb Relaxed",
-   "sourceHash": "43ddd4ca77f3867dc868038ee29f599d6827cea28b5d00e7ad1827fa9373b76d",
-   "state": "machine-cross-checked"
-  },
   "dashboard.screenshot.alt": {
    "text": "zrzut ekranu panelu",
    "sourceHash": "3fd1aece0d335af6c5ec4a5aa8f59b5d74fe77ce9035967bd8de4c2572c851fa",
@@ -4293,11 +4238,6 @@
    "sourceHash": "35f2bb7b769820ffaac1665e2b02f1f6527413c71a61954dbb52e2e200a66f4d",
    "state": "machine-cross-checked"
   },
-  "dashboard.screenshot.remote_input_disabled": {
-   "text": "W trybie Hardened zdalne wprowadzanie danych jest wyłączone.",
-   "sourceHash": "5d609daee3c51423c9b0ebb999e71eed684b12917155d781cab803d35bfefda9",
-   "state": "machine-cross-checked"
-  },
   "dashboard.screenshot.sending_tap": {
    "text": "Wysyłanie dotknięcia…",
    "sourceHash": "81ec0be711d2fc286778b6320d32278ae3c709ce29782268fa59d706a44b7ba6",
@@ -4321,11 +4261,6 @@
   "dashboard.screenshot.updated": {
    "text": "Zrzut ekranu zaktualizowany.",
    "sourceHash": "1c710725855d308099b76fe9e35300237c2df62e6739c4f30082bb2c2ede523e",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.screenshot.view_only": {
-   "text": "Tylko podgląd — zdalne wprowadzanie jest wyłączone w trybie Hardened.",
-   "sourceHash": "2f4ca77457f5d3fc7b1c457c80ca61dc1db05f16d7b5682219a71740c6866fed",
    "state": "machine-cross-checked"
   },
   "dashboard.secrets.hide": {
@@ -6788,11 +6723,6 @@
    "sourceHash": "7ec0261b8e8aa3e0b1affde5f18ca1930ae73d81a5303d667aae9ffd2803cbc7",
    "state": "machine-cross-checked"
   },
-  "install.progress.approval_retry": {
-   "text": "Zatwierdź tę prośbę na panelu, a potem spróbuj ponownie.",
-   "sourceHash": "be7545a353d7b786a59ce8893679e105d9fe23794cee284b5127c4037408f353",
-   "state": "machine-cross-checked"
-  },
   "install.progress.audit_checking": {
    "text": "Sprawdzanie…",
    "sourceHash": "ec963ffc911b840134fc738b41a8bb0493489c402a4a761efd36c16dea7d984b",
@@ -7336,11 +7266,6 @@
   "profiles.activation.pending": {
    "text": "oczekujące",
    "sourceHash": "62a2fed3d6e08c44835fce71f02210b1ddabfb066e39edf1e6c261988f824dd3",
-   "state": "machine-cross-checked"
-  },
-  "profiles.approval.retry": {
-   "text": "Zatwierdź to żądanie na panelu, a potem spróbuj ponownie.",
-   "sourceHash": "be7545a353d7b786a59ce8893679e105d9fe23794cee284b5127c4037408f353",
    "state": "machine-cross-checked"
   },
   "profiles.catalog.healthy": {
@@ -8228,16 +8153,6 @@
    "sourceHash": "795b8e62bdfa34949363beec88f202c706bb44d841c8b027264d5720134e7405",
    "state": "machine-cross-checked"
   },
-  "profiles.modal.hardened_body": {
-   "text": "Działanie chronione: gdy tryb Hardened jest włączony, zatwierdź to żądanie fizycznie na panelu.",
-   "sourceHash": "d7a635498b39f7becc2aeedb410c1f6903cc6cc9206021ed223f22c500009274",
-   "state": "machine-cross-checked"
-  },
-  "profiles.modal.hardened_title": {
-   "text": "Ta czynność wymaga fizycznego zatwierdzenia na panelu, gdy tryb Hardened jest włączony.",
-   "sourceHash": "767aa74fd80b54cf8f98cff7e097ab3c8344984f69e496be02fefc7fe4cb51aa",
-   "state": "machine-cross-checked"
-  },
   "profiles.modal.no_risks_line": {
    "text": "Flagi uprawnień/ryzyka: żadne nie zostały zadeklarowane",
    "sourceHash": "058a077a112bcaf6030b110fcaf3f2dec2df3d44093026b3b2f5fd48b07eeead",
@@ -9053,11 +8968,6 @@
    "sourceHash": "65150e117bf29d5f27999ac819fbee19c26f1709364a6873d7a8519e4c4fe04c",
    "state": "machine-cross-checked"
   },
-  "runtime.power_safety.button.hide_title": {
-   "text": "Ukryj to niezmienione ostrzeżenie na stronach internetowych panelu; tryb Hardened wymaga fizycznego zatwierdzenia",
-   "sourceHash": "b813ee640e36ac9f14fe39e0c557cae18c1b9fbc1daed8a0d5aea590d20c1a84",
-   "state": "machine-cross-checked"
-  },
   "runtime.power_safety.button.repair": {
    "text": "Napraw zabezpieczenia zasilania",
    "sourceHash": "78117082fe884a581b10c60db104c3165410016e0970ffad2e7ea68bd0ed29c8",
@@ -9086,11 +8996,6 @@
   "runtime.power_safety.repair.applying": {
    "text": "Stosowanie i weryfikacja…",
    "sourceHash": "0a4d00786291e3748e44cb8c56ceb349eda167603ba5e2bc79779a6c46ee8447",
-   "state": "machine-cross-checked"
-  },
-  "runtime.power_safety.repair.approval": {
-   "text": "Zatwierdź to żądanie fizycznie na panelu, a potem ponownie dotknij „Napraw zabezpieczenia zasilania”.",
-   "sourceHash": "9854df3fa47cffaa031f533eca3ae94ef3a434487c78482f5810ca91afbbac8b",
    "state": "machine-cross-checked"
   },
   "runtime.power_safety.repair.endpoint_failed": {
@@ -10493,11 +10398,6 @@
    "sourceHash": "c6ad1bbcbe7c666057dd4fb83add8e06c1d7b2d57ec8fd18222ab62bed902316",
    "state": "machine-cross-checked"
   },
-  "setup.error.approval_required": {
-   "text": "Zatwierdź to żądanie na panelu, a potem zapisz jeszcze raz.",
-   "sourceHash": "f13edc21eed9b6db17aafc75e5fdd3e20121e23c18732d4ececf3bc3a40d3f99",
-   "state": "machine-cross-checked"
-  },
   "setup.error.http_refused": {
    "text": "Panel to odrzucił (HTTP {status}).",
    "sourceHash": "d643704f298cf69c67b9220ee7cc8736b29796a7ad39cffb95b424da6dc3842e",
@@ -11071,21 +10971,6 @@
   "shell.microphone_on": {
    "text": "Mikrofon włączony",
    "sourceHash": "891fd461293ab50a940b8a7db6d1513909268125ef98bd74d8c803639719c098",
-   "state": "machine-cross-checked"
-  },
-  "shell.hardened.key": {
-   "text": "Chronione działania wymagają fizycznego zatwierdzenia na tym panelu w trybie Hardened; nie można ich zatwierdzić zdalnie.",
-   "sourceHash": "1cad2d18d4f0144e285115b035fa35f596fd66292288a07b1e25dd45b569f51a",
-   "state": "machine-cross-checked"
-  },
-  "shell.hardened.section": {
-   "text": "Czynności w tej sekcji wymagają fizycznego zatwierdzenia na panelu, gdy włączony jest tryb Hardened.",
-   "sourceHash": "7d68d1ace31daad34bfbf4b938bf1533316b87dd4c607a7e2a62db4fa5569085",
-   "state": "machine-cross-checked"
-  },
-  "shell.hardened.section_conditional": {
-   "text": "Niektóre czynności w tej sekcji wymagają fizycznego zatwierdzenia na panelu, gdy włączony jest tryb Hardened.",
-   "sourceHash": "d1dfc54a70bcb22ca82d3019290ef1a41372f7e12c9ac81e97948543baa0e1f7",
    "state": "machine-cross-checked"
   },
   "shell.menu.label": {
@@ -11703,11 +11588,6 @@
    "sourceHash": "31e392d1c0378beca611de66c0f4c71cba29159905cc54242d9bddee5b23d851",
    "state": "machine-cross-checked"
   },
-  "install.display.approval": {
-   "text": "Trwała zmiana gęstości wyświetlania lub rozmiaru tekstu",
-   "sourceHash": "815c1f48a68f28f90917791a55c702e08b9b4acf37701d75caaa925a6a29ae73",
-   "state": "machine-cross-checked"
-  },
   "install.display.badge.experimental": {
    "text": "eksperymentalne",
    "sourceHash": "748be63c87c9fad252fbd0a2e16d0bdd446d2f7acb456b820ed417e9b1f451df",
@@ -11861,16 +11741,6 @@
   "install.tame.action.tame": {
    "text": "Poskrom",
    "sourceHash": "c85a15907c0bd6abe4808730c7d422f32a57b8247f11402e47f72ef842b049ed",
-   "state": "machine-cross-checked"
-  },
-  "install.tame.approval.package": {
-   "text": "{action} pakiet dostawcy {package}",
-   "sourceHash": "699fa472f4a1b392599fc62e2cbbd912a7658ef16b5276c0d156da5090153d15",
-   "state": "machine-cross-checked"
-  },
-  "install.tame.approval.recommended": {
-   "text": "Poskrom zalecane przez profil pakiety dostawcy",
-   "sourceHash": "3a77da60cbcfc809f72b7fd8d18d38f88119734d8ec517da65b2653c1bdcc833",
    "state": "machine-cross-checked"
   },
   "install.tame.badge.recommended": {
@@ -12573,21 +12443,6 @@
    "sourceHash": "c947e038fffab8a5ec7abf38c5198354fe76061a2d636673487d485d7172730a",
    "state": "machine-cross-checked"
   },
-  "install.approval.waiting": {
-   "text": "Zatwierdź to na ekranie panelu. Panel czeka na to do 10 minut.",
-   "sourceHash": "18d37aa301c3d51358478f0194c3d317cbb9e1c29702910c567daf08b9f03579",
-   "state": "machine-cross-checked"
-  },
-  "install.approval.denied": {
-   "text": "Nie rozpoczęto: odrzucono to na panelu. Nic nie zostało zmienione.",
-   "sourceHash": "5d07f4dc1083f9adea785dd045ca0d230d1a3e37bd574e141f2dded6ffaa327c",
-   "state": "machine-cross-checked"
-  },
-  "install.approval.expired": {
-   "text": "Nie rozpoczęto: nie zatwierdzono tego na panelu na czas. Nic nie zostało zmienione.",
-   "sourceHash": "e07cad6b74d46511394598dd94d73f230e86d71c2c4e5ede5891d53694ce85b1",
-   "state": "machine-cross-checked"
-  },
   "shell.runtime.ha_network_echo_evidence": {
    "text": "p95 {p95Ms} ms, {missCount} z {probeCount} kontroli sieci bez odpowiedzi w {burstCount} seriach",
    "sourceHash": "e0be4e0f11a38e2bb80f14fc572e87f6c58ed19239d135c9ab19a13748b4b00c",
@@ -12708,19 +12563,9 @@
    "sourceHash": "ddeaab442a03d6c16a7808ed57f5f1fdf5490efc0fec43acaa57fcdf2271c369",
    "state": "machine-cross-checked"
   },
-  "configure.adb_keep_off.hardened": {
-   "text": "Hardened mode keeps ADB off. Switch to Relaxed mode at the panel to change this.",
-   "sourceHash": "f704d983d727c746f0c4b8ac8c894eadfca06968c6ea6e48c63640b09d9d7389",
-   "state": "english-fallback"
-  },
   "configure.network_adb.external": {
    "text": "ADB is open on this panel: its own system opened it. Anyone on your network can use it without a password. Keep ADB off below closes it.",
    "sourceHash": "3669c6c188b598c1cb00dd5c27c7061ba1dbf393555e1b6f507a49e579e0e7bf",
-   "state": "english-fallback"
-  },
-  "configure.network_adb.hardened": {
-   "text": "Hardened mode keeps ADB off. Switch to Relaxed mode at the panel to turn on Network ADB.",
-   "sourceHash": "d7f1c233561f6c39879253427c1d0830b804c38bba2f48d5e92a9d348d89c605",
    "state": "english-fallback"
   },
   "configure.network_adb.kept_off": {

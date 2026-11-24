@@ -6,7 +6,6 @@ import io.ktor.http.decodeURLPart
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
-import io.ktor.server.application.createRouteScopedPlugin
 import io.ktor.server.application.install
 import io.ktor.server.application.pluginOrNull
 import io.ktor.server.plugins.origin
@@ -35,8 +34,6 @@ import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.launch
@@ -310,48 +307,46 @@ internal fun Route.stubRoutes(
     blobs: StubBlobs,
     health: suspend (ApplicationCall) -> String,
     diag: suspend () -> String,
-    /** Hardened mode: the door and blobs, which did not exist before, never answer a LAN peer (section 20.7). */
-    hardened: () -> Boolean = { false },
+    restApiOff: () -> Boolean = { false },
+    directPeer: (ApplicationCall) -> String = { it.request.local.remoteAddress },
+    lanRead: (String, JSONObject) -> Boolean = { _, _ -> false },
+    observeRestApi: (() -> Unit) -> AutoCloseable = { AutoCloseable {} },
 ) {
     StubEndpoints.PAGES.forEach { (path, name) -> get(path) { call.answerPage(door, "page.$name") } }
     StubEndpoints.HEALTH.forEach { path -> get(path) { call.respondText(health(call)) } }
     StubEndpoints.DIAG.forEach { path -> get(path) { call.respondText(diag(), ContentType.Text.Plain) } }
-    // Checked after routing, on the routes themselves, so every spelling of a path that reaches them is covered.
-    val loopbackOnly = createRouteScopedPlugin("StubLoopbackOnly") {
-        onCall { call ->
-            if (hardened() && !isLoopbackPeer(call.request.origin.remoteAddress)) {
-                call.respondText("loopback only in hardened mode\n", status = HttpStatusCode.Forbidden)
+    route(StubEndpoints.BLOB) {
+        get {
+            if (restApiOff() && !isLoopbackPeer(directPeer(call))) {
+                return@get call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
             }
+            val found = blobs.download(call.parameters["token"].orEmpty())
+                ?: return@get call.respondText("no such blob\n", status = HttpStatusCode.NotFound)
+            call.respondBytes(found.first, ContentType.parse(found.second))
+        }
+        put {
+            if (restApiOff() && !isLoopbackPeer(directPeer(call))) {
+                return@put call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
+            }
+            val token = call.parameters["token"].orEmpty()
+            // The token first, then the declared length, so nothing is read for a request that cannot be accepted.
+            val limit = blobs.uploadLimit(token)
+                ?: return@put call.respondText("no such upload\n", status = HttpStatusCode.NotFound)
+            val declared = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+            if (declared != null && declared > limit) return@put call.respondText("too large\n", status = HttpStatusCode.PayloadTooLarge)
+            val reference = try {
+                call.receiveChannel().toInputStream().use { blobs.fill(token, limit, it) }
+            } catch (_: ByteLimitExceeded) {
+                return@put call.respondText("too large\n", status = HttpStatusCode.PayloadTooLarge)
+            } catch (_: StubBlobs.Busy) {
+                call.response.headers.append(HttpHeaders.RetryAfter, "5")
+                return@put call.respondText("too many uploads in progress\n", status = HttpStatusCode.ServiceUnavailable)
+            } ?: return@put call.respondText("no such upload\n", status = HttpStatusCode.NotFound)
+            call.respondText(reference.toString(), ContentType.Application.Json)
         }
     }
-    route(StubEndpoints.BLOB) {
-    install(loopbackOnly)
-    get {
-        val found = blobs.download(call.parameters["token"].orEmpty())
-            ?: return@get call.respondText("no such blob\n", status = HttpStatusCode.NotFound)
-        call.respondBytes(found.first, ContentType.parse(found.second))
-    }
-    put {
-        val token = call.parameters["token"].orEmpty()
-        // The token first, then the declared length, so nothing is read for a request that cannot be accepted.
-        val limit = blobs.uploadLimit(token)
-            ?: return@put call.respondText("no such upload\n", status = HttpStatusCode.NotFound)
-        val declared = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
-        if (declared != null && declared > limit) return@put call.respondText("too large\n", status = HttpStatusCode.PayloadTooLarge)
-        val reference = try {
-            call.receiveChannel().toInputStream().use { blobs.fill(token, limit, it) }
-        } catch (_: ByteLimitExceeded) {
-            return@put call.respondText("too large\n", status = HttpStatusCode.PayloadTooLarge)
-        } catch (_: StubBlobs.Busy) {
-            call.response.headers.append(HttpHeaders.RetryAfter, "5")
-            return@put call.respondText("too many uploads in progress\n", status = HttpStatusCode.ServiceUnavailable)
-        } ?: return@put call.respondText("no such upload\n", status = HttpStatusCode.NotFound)
-        call.respondText(reference.toString(), ContentType.Application.Json)
-    }
-    }
     route(StubEndpoints.UI, HttpMethod.Get) {
-        install(loopbackOnly)
-        uiSocket(door, blobs, hardened)
+        uiSocket(door, blobs, restApiOff, directPeer, lanRead, observeRestApi)
     }
 }
 
@@ -390,9 +385,16 @@ private fun doorHeaders(headers: io.ktor.http.Headers): Map<String, String> = bu
 /**
  * `GET /ui`: the stub's door (protocol section 20.2). One text frame per request object, handled by [UiFrames];
  * the origin is the peer's address whatever the frame says. Closing the socket ends every subscription its origin
- * holds; turning hardened mode on closes a LAN peer's socket.
+ * holds. A managed REST opt-out limits LAN frames even on an already-open socket.
  */
-private fun Route.uiSocket(door: () -> ManageDoor?, blobs: StubBlobs, hardened: () -> Boolean) {
+private fun Route.uiSocket(
+    door: () -> ManageDoor?,
+    blobs: StubBlobs,
+    restApiOff: () -> Boolean,
+    directPeer: (ApplicationCall) -> String,
+    lanRead: (String, JSONObject) -> Boolean,
+    observeRestApi: (() -> Unit) -> AutoCloseable,
+) {
     application.pluginOrNull(WebSockets) ?: application.install(WebSockets) { maxFrameSize = MAX_FRAME_BYTES }
     webSocket {
         // A cross-site page opening the socket is the WebSocket form of the cross-site write OriginGuard refuses.
@@ -405,39 +407,37 @@ private fun Route.uiSocket(door: () -> ManageDoor?, blobs: StubBlobs, hardened: 
         val generationEnded = dispatcher.onStopped {
             launch { close(CloseReason(CloseReason.Codes.GOING_AWAY, "panel runtime restarted")) }
         }
-        val peerAddress = call.request.origin.remoteAddress
-        // Approvals bind to the peer; subscriptions belong to this socket alone; every operation reads the upgrade
-        // request's headers as its own.
+        val peerAddress = directPeer(call)
         val origin = CommandOrigin.peer(peerAddress).withConnection(UUID.randomUUID().toString())
             .withHeaders(doorHeaders(call.request.headers))
-        // Hardened mode keeps the door to loopback: a LAN socket open when it turns on is closed at once.
-        if (!isLoopbackPeer(peerAddress)) launch {
-            while (isActive) {
-                if (hardened()) {
-                    close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "loopback only in hardened mode"))
-                    break
-                }
-                delay(HARDENED_CHECK_MS)
-            }
-        }
         // One sender, so frames leave in the order they were queued.
         val queued = Channel<Pair<JSONObject, () -> Unit>>(Channel.UNLIMITED)
+        val loopback = isLoopbackPeer(peerAddress)
+        val frames = UiFrames(dispatcher, origin, this, uploads = blobs, admits = { kind, op, args ->
+            loopback || !restApiOff() || (kind == "manage" && lanRead(op, args))
+        }) { frame, after -> queued.trySend(frame to after) }
         launch {
             for ((frame, after) in queued) {
                 try {
-                    outgoing.send(Frame.Text(frame.toString()))
+                    val subscription = frame.optString("subscription")
+                    if (subscription.isEmpty() || frames.admitsObservation(subscription)) {
+                        outgoing.send(Frame.Text(frame.toString()))
+                    }
                     after()
                 } catch (_: ClosedSendChannelException) {
                 }
             }
         }
-        val frames = UiFrames(dispatcher, origin, this, uploads = blobs) { frame, after -> queued.trySend(frame to after) }
+        val authObserver = if (loopback) null else observeRestApi {
+            if (restApiOff()) launch { frames.recheckSubscriptions() }
+        }
         try {
             for (frame in incoming) {
                 if (frame !is Frame.Text) continue
                 frames.handle(runCatching { JSONObject(frame.readText()) }.getOrNull(), blobs)
             }
         } finally {
+            authObserver?.close()
             generationEnded.close()
             queued.close()
             frames.close()
@@ -445,7 +445,26 @@ private fun Route.uiSocket(door: () -> ManageDoor?, blobs: StubBlobs, hardened: 
     }
 }
 
-private const val HARDENED_CHECK_MS = 500L
+
+/** Ordinary Visit reads for a direct LAN peer while the managed REST API is off. */
+internal fun admitsLanVisitRead(op: String, args: JSONObject): Boolean = when (op) {
+    "unsubscribe" -> true
+    "subscribe" -> args.optString("family") in LAN_VISIT_FAMILIES && args.length() == 1
+    "status" -> STATUS_ACTIVE_ARGS.none(args::has)
+    "setup" -> !args.has("presence")
+    else -> op in LAN_VISIT_READS
+}
+
+private val STATUS_ACTIVE_ARGS = setOf("refresh", "database_observation_nonce", "home_proof", "setup_foreground")
+
+// Keep both lists explicit: subscription reads bypass the request dispatcher and receive the caller's args.
+private val LAN_VISIT_FAMILIES = setOf("camera", "config", "health", "install", "microphone", "proximity", "radio", "sensors")
+private val LAN_VISIT_READS = setOf(
+    "apps", "auto_brightness", "auto_brightness.sources", "auto_sleep", "camera.status",
+    "config", "config.schema", "config.values", "health", "info",
+    "inspect", "install.apk.pending", "install.status", "packages", "peers", "proximity",
+    "radio", "sensors", "voice.microphone",
+)
 
 /** Frames into the panel are capped at 2 MiB (section 20.1); larger bodies move as blobs. */
 private const val MAX_FRAME_BYTES = 2L * 1024 * 1024

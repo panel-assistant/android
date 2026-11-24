@@ -23,7 +23,6 @@ import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.device.profile.ProfileAdmin
 import io.panelassistant.android.dashboard.EntityLearningManager
-import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.ktor.server.application.ApplicationCall
@@ -72,8 +71,6 @@ internal class AcceptedConfigTransaction(
         autoBrightnessHttpApi: AutoBrightnessHttpApi,
         onboarding: DirectConfigOnboarding,
         capabilities: () -> Capabilities,
-        authorizeSensitive: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
-        rejectHardenedNetworkAdb: suspend (OpCall, String?) -> Boolean,
         onHaAreaCommitted: () -> Unit,
         pressNetworkAdbOn: (io.panelassistant.android.CommandOrigin) -> LiveSettingRequestOutcome = { applySetting("network_adb", "true") },
     ): DirectConfigPost = DirectConfigPost(
@@ -87,8 +84,6 @@ internal class AcceptedConfigTransaction(
         capabilities = capabilities,
         directMutationValues = { values.directMutationValues() },
         revisionValues = { values.revisionValues() },
-        authorizeSensitive = authorizeSensitive,
-        rejectHardenedNetworkAdb = rejectHardenedNetworkAdb,
         applySetting = applySetting,
         pressNetworkAdbOn = pressNetworkAdbOn,
         applyRendererEffects = ::applyRendererEffects,

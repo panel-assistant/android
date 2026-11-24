@@ -86,11 +86,6 @@ class RemoteInputHttpTest {
             "completion-unknown",
             "accessibility",
         )
-        assertFailure(
-            TapCaptureResult.HardenedRefusal,
-            HttpStatusCode.Forbidden,
-            "remote-input-disabled",
-        )
         assertFailure(TapCaptureResult.Expired, HttpStatusCode.GatewayTimeout, "tap-expired")
         assertFailure(TapCaptureResult.NotExecuted, HttpStatusCode.Conflict, "tap-superseded")
         assertFailure(

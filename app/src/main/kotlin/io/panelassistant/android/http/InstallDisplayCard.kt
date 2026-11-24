@@ -27,10 +27,10 @@ internal fun displayCardHtml(
         ?: strings.get("install.display.reset_default")
     val dis = if (locked) " disabled" else ""
     val rec = if (!locked && (recommendedDensity != null || recommendedFontScale != null))
-        """ <button type="submit" name="action" value="rec"${hardenedApprovalA11yAttrs(strings = strings)} formnovalidate>${esc(strings.get("install.display.ha_optimised"))}</button>""" else ""
+        """ <button type="submit" name="action" value="rec" formnovalidate>${esc(strings.get("install.display.ha_optimised"))}</button>""" else ""
     val lock = if (locked) privilegedLockBanner(strings.get("install.display.root_required"), strings) else ""
     val badge = """<span class="pill">${esc(strings.get("install.display.badge.experimental"))}</span>"""
-    val title = if (!locked) hardenedApprovalCardTitle(esc(strings.get("install.display.title")), badge, strings = strings) else "<h2>${esc(strings.get("install.display.title"))}$badge</h2>"
+    val title = "<h2>${esc(strings.get("install.display.title"))}$badge</h2>"
     return """<div class="card" id="cfg-display" data-layout-key="display-sizing">$title
 $lock<p class="note">${esc(strings.get("install.display.description"))}</p>
 <form method="post" action="${localizedHref("api/v1/display/density", strings)}" class="${if (locked) "locked" else ""}" style="display:flex;flex-direction:column;gap:10px">
@@ -43,8 +43,8 @@ $lock<p class="note">${esc(strings.get("install.display.description"))}</p>
   <input name="font" type="number" step="0.05" min="${DensityController.MIN_FONT}" max="${DensityController.MAX_FONT}" value="$fs" style="width:96px"$dis>
  </label>
  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:2px">
-  <button type="submit"${hardenedApprovalA11yAttrs(strings = strings)}$dis>${esc(strings.get("install.display.apply"))}</button>$rec
-  <button type="submit" name="action" value="reset" aria-describedby="hardened-approval-description" formnovalidate title="${esc(resetTitle)} · ${esc(strings.get("configure.hardened.action_approval"))}"$dis>${esc(strings.get("install.display.reset"))}</button>
+  <button type="submit"$dis>${esc(strings.get("install.display.apply"))}</button>$rec
+  <button type="submit" name="action" value="reset" formnovalidate title="${esc(resetTitle)}"$dis>${esc(strings.get("install.display.reset"))}</button>
  </div>
 </form></div>"""
 }

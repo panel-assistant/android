@@ -33,8 +33,8 @@ class HaPaneldApp : Application() {
             startElapsed,
         )
         io.panelassistant.android.control.Su.installBootHistory(base.noBackupFilesDir)
-        // Installed before providers/components: every security/debug mutation publishes a durable
-        // TRANSITION epoch, and maintenance successors can authenticate HARDENED without opening DB.
+        // Install before providers and components so debug mutations publish a durable transition
+        // epoch and Guard maintenance successors can verify the sealed epoch without opening the DB.
         RemoteDebugSecurityTransitionGate.install(base.noBackupFilesDir)
         // This is earlier than ContentProvider creation. Merely finding a valid or corrupt marker
         // closes ordinary DB/service admission until onCreate reconciles the root journal.

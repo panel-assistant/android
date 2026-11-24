@@ -26,7 +26,6 @@ import io.ktor.server.routing.RoutingNode
 import io.ktor.server.routing.RoutingRoot
 import io.ktor.server.routing.getAllRoutes
 import io.ktor.server.routing.route
-import io.ktor.server.routing.routing
 import io.ktor.server.routing.get
 import io.ktor.server.response.respondText
 import io.ktor.server.testing.ApplicationTestBuilder
@@ -40,27 +39,15 @@ import io.panelassistant.android.ManageFamily
 import io.panelassistant.android.ManageKind
 import io.panelassistant.android.ManageReply
 import io.panelassistant.android.ManageTable
+import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.navbarMode
-import io.panelassistant.android.panelassistant.CommandValue
-import io.panelassistant.android.panelassistant.PanelAssistantCommand
-import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
 import io.panelassistant.android.panelassistant.PanelAssistantHelloOutcome
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
-import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.testsupport.PanelRuntimeRig
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.NetworkInterface
-import java.net.ServerSocket
-import java.net.Socket
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -71,24 +58,21 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
  * The `:8888` stub of protocol section 20.7 through the production root and its real dispatcher: the closed
- * list and its 410s (section 20.9 check 6), the gate of section 20.8, the `/ui` door's origins, blobs, and
- * hardened mode's loopback-only listener (check 3).
+ * list and its 410s (section 20.9 check 6), the gate of section 20.8, the `/ui` door's origins, and blobs.
  */
 internal class StubTest : PanelRuntimeRig() {
     private val rigs = mutableListOf<Rig>()
 
     @After fun tearDown() {
         rigs.forEach { it.close() }
-        LocalApprovalBroker.instance.clear()
     }
 
-    private fun managedRig(table: ManageTable, families: Map<String, ManageFamily> = emptyMap(), configure: (Config) -> Unit = {}): Rig =
-        rig(manageTable = table, manageFamilies = families, approvalPollMs = 20, deviceSecure = false, configure = configure).also { it.start(); rigs += it }
+    private fun managedRig(table: ManageTable, families: Map<String, ManageFamily> = emptyMap()): Rig =
+        rig(manageTable = table, manageFamilies = families, deviceSecure = false).also { it.start(); rigs += it }
 
     @Test fun withTheRoutesClosedOnlyTheClosedListServesAndEveryOtherPathIsCountedGone() {
         PaneldServerHttpFixture().use { fixture ->
@@ -136,37 +120,32 @@ internal class StubTest : PanelRuntimeRig() {
         }
     }
 
-    @Test fun aPageNamesTheSocketOnlyWhenItsPeerMayOpenIt() {
+    @Test fun theLanConfigurePageNamesTheSocketWithRestOffOrOn() {
         PaneldServerHttpFixture().use { fixture ->
             fixture.enablePages()
             fixture.enableConfigurePage(false)
-            var peer = "192.168.50.20"
+            activateManagedRestPolicy(fixture.config)
+            val peer = "192.168.50.20"
             testApplication {
                 application {
                     intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
                         context.mutableOriginConnectionPoint.remoteAddress = peer
                     }
-                    fixture.mount(this)
+                    fixture.server.mount(this) { peer }
                 }
-                suspend fun socketNamed(): Boolean {
+
+                suspend fun assertSocketNamed() {
                     val page = client.get("/configure") { header(HttpHeaders.Cookie, "wiz_escape=1") }
                     val html = page.bodyAsText()
                     assertEquals(html.take(300), HttpStatusCode.OK, page.status)
-                    return html.contains("data-ui-socket=\"ui\"")
+                    assertTrue("Configure uses the UI socket", html.contains("data-ui-socket=\"ui\""))
                 }
 
-                suspend fun hardenedNamed(): Boolean = Regex("<body[^>]*data-hardened").containsMatchIn(
-                    client.get("/configure") { header(HttpHeaders.Cookie, "wiz_escape=1") }.bodyAsText(),
-                )
-
-                assertTrue("relaxed: a LAN page uses the socket", socketNamed())
-                assertFalse("relaxed: the page is not marked Hardened", hardenedNamed())
-                assertTrue(fixture.config.setSecurityMode(Config.SecurityMode.HARDENED))
-                assertFalse("hardened: a LAN page stays on HTTP, which it may use", socketNamed())
-                // Its scripts say at once to approve a held request on the panel only when they know the mode.
-                assertTrue("hardened: the page says so, for its approval notices", hardenedNamed())
-                peer = "127.0.0.1"
-                assertTrue("hardened: the panel's own loopback page uses the socket", socketNamed())
+                assertSocketNamed()
+                assertEquals(HttpStatusCode.Forbidden, client.get("/api/v1/radio").status)
+                assertTrue(fixture.config.commitRaw(requireNotNull(SettingsRegistry.spec("rest_api")), "true"))
+                assertSocketNamed()
+                assertEquals(HttpStatusCode.OK, client.get("/api/v1/radio").status)
             }
         }
     }
@@ -275,8 +254,8 @@ internal class StubTest : PanelRuntimeRig() {
             val noSession = io.panelassistant.android.sensors.HaApiSessionProvider { error("no Home Assistant session in this test") }
 
             val (served, unknown) = kotlinx.coroutines.runBlocking {
-                fixture.server.managementRequest("probe.origin", JSONObject(), {}, noSession) to
-                    fixture.server.managementRequest("no.such.operation", JSONObject(), {}, noSession)
+                fixture.server.managementRequest("probe.origin", JSONObject(), noSession) to
+                    fixture.server.managementRequest("no.such.operation", JSONObject(), noSession)
             }
 
             assertEquals("applied", served?.outcome)
@@ -357,7 +336,7 @@ internal class StubTest : PanelRuntimeRig() {
                 assertEquals(1, restarts)
                 fixture.manageTable.register("unrelated.mutation", ManageKind.COMMAND) { error("unrelated mutation ran") }
                 val noSession = io.panelassistant.android.sensors.HaApiSessionProvider { error("no session needed") }
-                val refused = kotlinx.coroutines.runBlocking { fixture.server.managementRequest("unrelated.mutation", JSONObject(), {}, noSession) }!!
+                val refused = kotlinx.coroutines.runBlocking { fixture.server.managementRequest("unrelated.mutation", JSONObject(), noSession) }!!
                 assertEquals("not_commandable", refused.code)
                 assertEquals(null, kotlinx.coroutines.runBlocking { fixture.server.managedProfileRequest("unrelated.mutation", JSONObject()) { true } })
             } finally { directory.deleteRecursively() }
@@ -375,8 +354,8 @@ internal class StubTest : PanelRuntimeRig() {
                 val bundle = io.panelassistant.android.config.ConfigBundle.fromValues(mapOf("friendly_name" to "Written by Panel Assistant")).serialize()
 
                 val (imported, read) = kotlinx.coroutines.runBlocking {
-                    fixture.server.managementRequest("config.import", JSONObject().put("body", bundle), {}, noSession) to
-                        fixture.server.managementRequest("radio", JSONObject(), {}, noSession)
+                    fixture.server.managementRequest("config.import", JSONObject().put("body", bundle), noSession) to
+                        fixture.server.managementRequest("radio", JSONObject(), noSession)
                 }
 
                 assertEquals(listOf("refused", "not_commandable"), listOf(imported?.outcome, imported?.code))
@@ -672,7 +651,7 @@ internal class StubTest : PanelRuntimeRig() {
         startApplication()
         val rig = managedRig(table)
         val expected = mapOf(
-            200 to ("applied" to null), 403 to ("refused" to "refused_hardened"), 404 to ("refused" to "unknown_command"),
+            200 to ("applied" to null), 403 to ("refused" to "not_commandable"), 404 to ("refused" to "unknown_command"),
             405 to ("refused" to "unknown_command"), 410 to ("refused" to "unknown_command"), 409 to ("refused" to "not_commandable"),
             423 to ("refused" to "not_commandable"), 429 to ("refused" to "not_commandable"), 400 to ("refused" to "invalid_value"),
             413 to ("refused" to "invalid_value"), 503 to ("failed" to "hardware_unavailable"), 500 to ("failed" to "failed"),
@@ -726,58 +705,6 @@ internal class StubTest : PanelRuntimeRig() {
         assertEquals("Swipe reveal", rig.config.navbarMode)
     }
 
-    @Test fun aHeldChannelCommandAnswersInterimThenItsOutcomeOnceApproved() = testApplication {
-        val rig = managedRig(ManageTable()) { it.setSecurityMode(Config.SecurityMode.HARDENED) }
-        // A LAN peer's sensitive command is held for approval (this stub is mounted without the door's own
-        // hardened check, so the dispatcher's approval rule is what runs).
-        stub(peer = "192.168.50.20") { rig.commands }
-
-        val frames = socket {
-            send(Frame.Text(JSONObject().put("kind", "command").put("command_id", "c1").put("channel", "reboot").toString()))
-            val held = JSONObject((incoming.receive() as Frame.Text).readText())
-            assertTrue(LocalApprovalBroker.instance.approve(held.getJSONObject("result").getString("approval_id")))
-            held to withTimeout(10_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
-        }
-
-        assertEquals("pending_approval", frames.first.getString("outcome"))
-        assertTrue(frames.first.getBoolean("interim"))
-        assertEquals("c1", frames.second.getString("command_id"))
-        assertEquals("applied", frames.second.getString("outcome"))
-    }
-
-    @Test fun turningHardenedModeOnClosesALanSocketAtOnce() {
-        val lan = NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
-            .flatMap { it.inetAddresses.toList() }
-            .firstOrNull { it is java.net.Inet4Address && !it.isLinkLocalAddress && io.panelassistant.android.util.isLocalSource(it.hostAddress) }
-        assumeTrue("needs a private-range LAN IPv4 address", lan != null)
-        val table = ManageTable()
-        table.register("probe.origin", ManageKind.READ) { ManageReply("applied", null, JSONObject().put("ok", true)) }
-        val rig = managedRig(table)
-        val port = ServerSocket(0).use { it.localPort }
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val listener = PaneldListener(scope, { port }, { listenerOffLan(rig.config) }) {
-            paneldRoot({ emptySet() }, { false }, { "/setup" }) {
-                stubRoutes({ rig.commands }, StubBlobs(), health = { "health\n" }, diag = { "diag\n" }, hardened = { rig.config.hardenedSecurityEnabled })
-            }
-        }
-        val http = io.ktor.client.HttpClient(io.ktor.client.engine.okhttp.OkHttp) { install(ClientWebSockets) }
-        try {
-            listener.start(closeIngress = {})
-            val closed = kotlinx.coroutines.runBlocking {
-                http.webSocket("ws://${lan!!.hostAddress}:$port/ui") {
-                    assertEquals("applied", exchange(JSONObject().put("kind", "manage").put("command_id", "l1").put("op", "probe.origin")).getString("outcome"))
-                    assertTrue(rig.config.setSecurityMode(Config.SecurityMode.HARDENED))
-                    withTimeout(3_000) { runCatching { while (true) incoming.receive() }.exceptionOrNull() }
-                }
-            }
-            assertTrue("the open LAN socket was closed", closed != null)
-        } finally {
-            http.close()
-            listener.stop()
-            scope.cancel()
-        }
-    }
-
     @Test fun aCrossSitePageCannotOpenTheSocket() = testApplication {
         val rig = managedRig(ManageTable())
         stub { rig.commands }
@@ -794,115 +721,8 @@ internal class StubTest : PanelRuntimeRig() {
         assertTrue("a cross-site upgrade gets no answer: $answered", answered !is Frame.Text)
     }
 
-    @Test fun inHardenedModeAPanelAssistantSensitiveCommandWaitsForApprovalWhileALoopbackPeerIsExempt() {
-        val rig = managedRig(ManageTable()) { it.setSecurityMode(Config.SecurityMode.HARDENED) }
-
-        assertTrue(submit(rig, "reboot", CommandOrigin.panelAssistant()) is PanelAssistantCommandResult.ApprovalPending)
-        assertTrue(submit(rig, "reboot", CommandOrigin.peer("192.0.2.7")) is PanelAssistantCommandResult.ApprovalPending)
-        assertEquals(PanelAssistantCommandResult.Applied, submit(rig, "reboot", CommandOrigin.peer("127.0.0.1")))
-    }
-
-    @Test fun inHardenedModeTheLanKeepsRestUntilTheRoutesCloseButNeverReachesTheDoorOrBlobs() {
-        val lan = NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
-            .flatMap { it.inetAddresses.toList() }
-            .firstOrNull { it is java.net.Inet4Address && !it.isLinkLocalAddress && io.panelassistant.android.util.isLocalSource(it.hostAddress) }
-        assumeTrue("needs a private-range LAN IPv4 address", lan != null)
-        val lanHost = lan!!.hostAddress
-        val table = ManageTable()
-        table.register("probe.origin", ManageKind.READ) { ManageReply("applied", null, JSONObject().put("ok", true)) }
-        val rig = managedRig(table) { it.setSecurityMode(Config.SecurityMode.HARDENED) }
-        val port = ServerSocket(0).use { it.localPort }
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val listener = PaneldListener(scope, { port }, { listenerOffLan(rig.config) }) {
-            paneldRoot({ emptySet() }, { false }, { "/setup" }, uiRoutesClosed = { rig.config.uiRoutesClosed }) {
-                stubRoutes({ rig.commands }, StubBlobs(), health = { "health\n" }, diag = { "diag\n" }, hardened = { rig.config.hardenedSecurityEnabled })
-                route("/api/v1") { discoveryRoutes({ """{"peers":[]}""" }, { """{"apps":[]}""" }) }
-            }
-        }
-        val http = io.ktor.client.HttpClient(io.ktor.client.engine.okhttp.OkHttp) { install(ClientWebSockets); expectSuccess = false }
-        try {
-            listener.start(closeIngress = {})
-            kotlinx.coroutines.runBlocking {
-                // Routes open: the LAN keeps REST, health and diag as today.
-                val peers = http.get("http://$lanHost:$port/api/v1/peers")
-                assertEquals(peers.bodyAsText(), HttpStatusCode.OK, peers.status)
-                assertEquals(HttpStatusCode.OK, http.get("http://$lanHost:$port/health").status)
-                assertEquals(HttpStatusCode.OK, http.get("http://$lanHost:$port/diag").status)
-                // ...but never the door or blobs, which loopback still reaches.
-                assertEquals(HttpStatusCode.Forbidden, http.get("http://$lanHost:$port/blob/x").status)
-                assertEquals(HttpStatusCode.NotFound, http.get("http://127.0.0.1:$port/blob/x").status)
-                // An admitted socket would answer this frame at once; a refused upgrade never opens.
-                val lanDoor = runCatching {
-                    withTimeout(10_000) {
-                        http.webSocket("ws://$lanHost:$port/ui") {
-                            exchange(JSONObject().put("kind", "manage").put("command_id", "lan").put("op", "probe.origin"))
-                        }
-                    }
-                }
-                assertTrue("a LAN peer cannot open the door in hardened mode", lanDoor.isFailure)
-                var reply: JSONObject? = null
-                http.webSocket("ws://127.0.0.1:$port/ui") {
-                    reply = exchange(JSONObject().put("kind", "manage").put("command_id", "h1").put("op", "probe.origin"))
-                }
-                assertEquals("applied", reply?.getString("outcome"))
-            }
-            // Every spelling of the door and blob paths that routing resolves is refused to a LAN peer as well.
-            for (path in listOf("//ui", "/%75i")) {
-                assertEquals(path, 403, rawStatus(lan, port, path, upgrade = true))
-            }
-            assertEquals(101, rawStatus(InetAddress.getByName("127.0.0.1"), port, "/%75i", upgrade = true))
-            assertEquals(403, rawStatus(lan, port, "/%62lob/x", upgrade = false))
-            assertTrue("routes open: the LAN connects", connects(lan, port))
-
-            assertTrue(rig.config.recordPanelAssistantGrant(listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_RETIRED)))
-            assertTrue(listener.rebind())
-
-            assertFalse("routes closed in hardened mode: no LAN connection", connects(lan, port))
-            kotlinx.coroutines.runBlocking {
-                assertEquals(HttpStatusCode.OK, http.get("http://127.0.0.1:$port/health").status)
-            }
-        } finally {
-            http.close()
-            listener.stop()
-            scope.cancel()
-        }
-    }
-
-    @Test fun aRebindWithAnOccupiedLanPortPublishesAnotherReachablePort() {
-        val lan = NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
-            .flatMap { it.inetAddresses.toList() }.firstOrNull { it is java.net.Inet4Address && !it.isLinkLocalAddress }
-        assumeTrue("needs a non-loopback IPv4 address", lan != null)
-        val port = ServerSocket(0).use { it.localPort }
-        var actualPort = port
-        var offLan = true
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val listener = PaneldListener(scope, { port }, { offLan }, onBound = { actualPort = it }) {
-            routing { get("/") { call.respondText("ok") } }
-        }
-        try {
-            listener.start(closeIngress = {})
-            ServerSocket().apply { bind(InetSocketAddress(lan, port)) }.use {
-                offLan = false
-                assertTrue(listener.rebind())
-                assertTrue(listener.bound())
-                assertTrue(actualPort in 1024..32767)
-                assertTrue(actualPort != port)
-                assertTrue(connects(lan!!, actualPort))
-                assertTrue(connects(InetAddress.getByName("127.0.0.1"), actualPort))
-            }
-        } finally {
-            listener.stop()
-            scope.cancel()
-        }
-    }
-
-    // ---- helpers ----
-
-    private fun ApplicationTestBuilder.stub(peer: String? = null, door: () -> io.panelassistant.android.ManageDoor?) {
+    private fun ApplicationTestBuilder.stub(door: () -> io.panelassistant.android.ManageDoor?) {
         application {
-            if (peer != null) intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
-                context.mutableOriginConnectionPoint.remoteAddress = peer
-            }
             paneldRoot({ emptySet() }, { false }, { "/setup" }) {
                 stubRoutes(door, StubBlobs(), health = { "health\n" }, diag = { "diag\n" })
             }
@@ -959,29 +779,6 @@ internal class StubTest : PanelRuntimeRig() {
         1L,
         offered = PanelAssistantTransportProtocol.CAPABILITIES,
     ) as PanelAssistantHelloOutcome.Accepted).session
-
-    private fun submit(rig: Rig, channel: String, origin: CommandOrigin): PanelAssistantCommandResult {
-        val answer = LinkedBlockingQueue<PanelAssistantCommandResult>()
-        rig.commands.submit(PanelAssistantCommand(channel, CommandValue.Press, admit = { null }), origin) { answer.put(it) }
-        return requireNotNull(answer.poll(20, TimeUnit.SECONDS)) { "$channel answered" }
-    }
-
-    /** The status a raw HTTP/1.1 GET of [path] answers, sent byte for byte so no client normalizes the path. */
-    private fun rawStatus(address: InetAddress, port: Int, path: String, upgrade: Boolean): Int = Socket().use { socket ->
-        socket.connect(InetSocketAddress(address, port), 2_000)
-        socket.soTimeout = 5_000
-        val headers = buildString {
-            append("GET ").append(path).append(" HTTP/1.1\r\nHost: ").append(address.hostAddress).append(':').append(port).append("\r\n")
-            if (upgrade) append("Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n")
-            append("\r\n")
-        }
-        socket.getOutputStream().apply { write(headers.toByteArray(Charsets.US_ASCII)); flush() }
-        socket.getInputStream().bufferedReader(Charsets.US_ASCII).readLine().split(' ')[1].toInt()
-    }
-
-    private fun connects(address: InetAddress, port: Int): Boolean = runCatching {
-        Socket().use { it.connect(InetSocketAddress(address, port), 2_000) }
-    }.isSuccess
 
     private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }

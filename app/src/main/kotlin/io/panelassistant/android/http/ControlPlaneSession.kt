@@ -6,7 +6,6 @@ import io.panelassistant.android.panelassistant.PanelAssistantBlobs
 import io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor
 import io.panelassistant.android.panelassistant.PanelAssistantManageReply
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
-import io.panelassistant.android.security.SensitiveOperation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -15,8 +14,7 @@ import java.io.File
 /**
  * The update and backup routes Panel Assistant asks for over its session (protocol section 20.3, Epic E
  * slice 5), named by the REST path they mirror. Each runs the same code its HTTP route runs; only the
- * bytes move differently, through Panel Assistant's blob view ([PanelAssistantBlobs]), and approval, where an
- * operation needs one, comes from [authorize], which answers null to go ahead or the refusal code.
+ * bytes move differently, through Panel Assistant's blob view ([PanelAssistantBlobs]).
  */
 internal object ControlPlaneSessionOps {
     private val reclaimPreview = kotlinx.coroutines.sync.Mutex()
@@ -36,15 +34,10 @@ internal object ControlPlaneSessionOps {
         args: JSONObject,
         routes: ControlPlaneRouteDependencies,
         blobs: PanelAssistantBlobs,
-        authorize: suspend (SensitiveOperation, String, String) -> String?,
     ): PanelAssistantManageReply? = when (op) {
         INSTALL_APK -> reply(stageFromBlob(routes.apkUpload, args, blobs))
         INSTALL_APK_DISCARD -> reply(discardApk(routes.apkUpload, args.optString("token")))
-        INSTALL_APK_COMMIT -> when (val commit = prepareApkCommit(routes, args.optString("token"))) {
-            is ApkCommit.Answered -> reply(commit.answer)
-            is ApkCommit.Ready -> authorize(SensitiveOperation.APK_INSTALL, "$op\u0000${commit.token}", commit.summary)
-                ?.let(::refused) ?: reply(startApkCommit(routes, commit))
-        }
+        INSTALL_APK_COMMIT -> reply(commitApk(routes.apkUpload, args.optString("token")))
         BACKUP, AUTOMATIC_BACKUP -> backup(args, routes, blobs, automatic = op == AUTOMATIC_BACKUP)
         "backup_reclaim_preview" -> {
             if (reclaimPreview.tryLock()) {
@@ -64,7 +57,7 @@ internal object ControlPlaneSessionOps {
      * Fetch the model the blob names, which must match its size and SHA-256, and install it as the
      * Configure import does, except that a model the owner imported here under the same id is kept
      * ([io.panelassistant.android.assist.wakeword.WakeWordCatalog.importShared]). Models are untrusted
-     * native input; this authenticated Home Assistant distribution path keeps its existing exemption.
+     * native input and arrive through the authenticated Home Assistant session.
      */
     private suspend fun importWakeWord(routes: ControlPlaneRouteDependencies, args: JSONObject, blobs: PanelAssistantBlobs): ControlPlaneAnswer {
         val catalog = routes.wakeWords()
@@ -126,8 +119,7 @@ internal object ControlPlaneSessionOps {
     }
 
     /**
-     * Panel Assistant's backup. It asks for no approval at the panel: Panel Assistant's backups and restores run
-     * with no step there (maintainer, 2026-11-18), while the panel's own HTTP backup route keeps its approval.
+     * Panel Assistant's backup.
      * The plaintext, Companion-free archive Panel Assistant asks for is written straight into the upload from
      * memory, with no staging file and no free-space reservation; any other request is staged as the HTTP
      * route's is.
@@ -187,7 +179,7 @@ internal object ControlPlaneSessionOps {
      * Restore the archive the blob names, which must match its size and SHA-256, through the HTTP restore route's
      * own code, which fetches it as its body once admitted ([FetchedRestoreBody]); `dry_run` "1" previews while "0"
      * applies. The route's answer is the result (a preview's summary, or `{"status":"started"}`), and a refusal,
-     * busy included, carries its `error` or `status`. It asks for no approval at the panel ([PANEL_ASSISTANT_EXEMPT]); the HTTP route keeps its own.
+     * busy included, carries its `error` or `status`.
      */
     private suspend fun restore(
         args: JSONObject,
@@ -241,8 +233,6 @@ internal object ControlPlaneSessionOps {
         }
         return PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_REFUSED, code, body)
     }
-
-    private fun refused(code: String) = PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_REFUSED, code, null)
 
     private const val BACKUP_TYPE = "application/octet-stream"
 }

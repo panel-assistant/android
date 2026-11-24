@@ -34,10 +34,9 @@ internal interface PanelAssistantManagement {
 
     /**
      * Run the request named [op] with [args], a name per REST path (protocol section 20.3); null when this
-     * build serves no such name. [onPending] sends the interim `pending_approval` answer while a sensitive
-     * request waits for its approval on the panel.
+     * build serves no such name.
      */
-    suspend fun request(op: String, args: JSONObject, onPending: () -> Unit): PanelAssistantManageReply?
+    suspend fun request(op: String, args: JSONObject): PanelAssistantManageReply?
 
     suspend fun reclaimRequest(
         op: String, args: JSONObject, authenticated: HaApiSession, admit: BackupReclaimAdmission,
@@ -72,7 +71,7 @@ internal interface PanelAssistantManagement {
             entityFilters: PanelAssistantEntityFilterManagement? = null,
             reclaim: suspend (String, JSONObject, HaApiSession, BackupReclaimAdmission) -> PanelAssistantManageReply? = { _, _, _, _ -> null },
             localAccount: PanelLocalAccountManagement? = null,
-            serve: suspend (String, JSONObject, () -> Unit) -> PanelAssistantManageReply? = { _, _, _ -> null },
+            serve: suspend (String, JSONObject) -> PanelAssistantManageReply? = { _, _ -> null },
         ): PanelAssistantManagement = object : PanelAssistantManagement {
             override val localAdb = localAdb
             override val entityFilters = entityFilters
@@ -81,7 +80,7 @@ internal interface PanelAssistantManagement {
 
             override suspend fun applySettings(settings: Map<String, String>, admit: () -> Boolean) = write(settings, admit)
 
-            override suspend fun request(op: String, args: JSONObject, onPending: () -> Unit) = serve(op, args, onPending)
+            override suspend fun request(op: String, args: JSONObject) = serve(op, args)
 
             override suspend fun reclaimRequest(
                 op: String, args: JSONObject, authenticated: HaApiSession, admit: BackupReclaimAdmission,
@@ -395,14 +394,9 @@ internal class PanelAssistantManagementRequests(
             if (PanelAssistantTransportProtocol.CAPABILITY_LOCAL_ADB !in session.capabilities) return refused("not_commandable")
             if (event.op == "adb.cmd" && PanelAssistantTransportProtocol.CAPABILITY_LOCAL_ADB_COMMANDS !in session.capabilities) return refused("not_commandable")
             val channel = management.localAdb ?: return refused("not_commandable")
-            var waitingForApproval = false
-            val reply = channel.request(event.op, event.args ?: JSONObject(),
-                { !closed && monotonicMillis() - receivedAt <= deadline + if (waitingForApproval) 600_000L else 0L },
-                {
-                    waitingForApproval = true
-                    enqueue(Answer(event.commandId, "pending_approval", null, null))
-                },
-            )
+            val reply = channel.request(event.op, event.args ?: JSONObject()) {
+                !closed && monotonicMillis() - receivedAt <= deadline
+            }
             return Answer(event.commandId, reply.outcome, reply.code, reply.result)
         }
         if (event.op == "profiles.managed_apply" || event.op == "profiles.managed_status") {
@@ -472,9 +466,8 @@ internal class PanelAssistantManagementRequests(
                 Answer(event.commandId, reply.outcome, reply.code, reply.result)
             }
             else -> {
-                val reply = management.request(event.op, event.args ?: JSONObject()) {
-                    enqueue(Answer(event.commandId, PanelAssistantTransportProtocol.OUTCOME_PENDING_APPROVAL, null, null))
-                } ?: return refused(PanelAssistantCommandProcessor.CODE_UNKNOWN_COMMAND)
+                val reply = management.request(event.op, event.args ?: JSONObject())
+                    ?: return refused(PanelAssistantCommandProcessor.CODE_UNKNOWN_COMMAND)
                 Answer(event.commandId, reply.outcome, reply.code, reply.result)
             }
         }

@@ -2,7 +2,6 @@ package io.panelassistant.android
 
 import io.panelassistant.android.control.AdbController
 import io.panelassistant.android.control.FakeRootShell
-import io.panelassistant.android.control.HardenedNetworkAdbAdmission
 import io.panelassistant.android.control.ManagedNetworkAdb
 import io.panelassistant.android.control.NetworkAdbDisableTransitionMarker
 import io.panelassistant.android.testsupport.PanelRuntimeRig
@@ -12,7 +11,7 @@ import org.junit.Test
 import java.io.File
 
 internal class ManagedNetworkAdbAdmissionTest : PanelRuntimeRig() {
-    @Test fun managedBootFallbackNeedsFreshIndependentOffProofForEveryHardenedAdmission() {
+    @Test fun managedBootFallbackNeedsFreshIndependentOffProofForEveryGuardAdmission() {
         val rig = rig()
         val directory = scratchDirectory("managed-adb").toFile()
         var nativeProof = true
@@ -20,12 +19,12 @@ internal class ManagedNetworkAdbAdmissionTest : PanelRuntimeRig() {
         try {
             assertTrue(rig.config.setNetworkAdbEnabled(true))
             ManagedNetworkAdb.managed = true
-            val result = controller.commitHardenedWhenRemoteAdbInactive { rig.config.setSecurityMode(Config.SecurityMode.HARDENED) }
-            assertEquals(HardenedNetworkAdbAdmission.APPLIED, result)
-            assertFalse(rig.config.networkAdbEnabled)
-            assertTrue(controller.hardenedRemoteDebugOff())
+            assertFalse("Guard does not clear a saved Network ADB choice", controller.remoteDebugOff())
+            assertTrue(rig.config.networkAdbEnabled)
+            assertTrue(rig.config.setNetworkAdbEnabled(false))
+            assertTrue(controller.remoteDebugOff())
             nativeProof = false
-            assertFalse("stale managed flag cannot authorize Guard after recovery opened", controller.hardenedRemoteDebugOff())
+            assertFalse("stale managed flag cannot authorize Guard after recovery opened", controller.remoteDebugOff())
         } finally {
             ManagedNetworkAdb.managed = false
             ManagedNetworkAdb.recoveryHold = false

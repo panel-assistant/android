@@ -41,8 +41,8 @@ internal class DashboardPageHandler(
      *  is where the probe cost actually lands — once per TTL). */
     fun json(strings: AppStrings): String {
         val s = managementObservations.snapCache.get()
-        // The sidebar's cold shell leaves out the security mode, the camera card and the profile note; they arrive here.
-        val sidebar = """"hardened":${config.hardenedSecurityEnabled},"camera":${jsonStr(dashboardCameraCard(cameraPresent(), strings))},""" +
+        // The sidebar's cold shell receives its camera card and profile note during hydration.
+        val sidebar = """"camera":${jsonStr(dashboardCameraCard(cameraPresent(), strings))},""" +
             """"profileNote":${jsonStr(dashboardProfileNote(profile.profileLinks, strings))},"""
         // One health snapshot for this render — the banner, facts card and diagnostics rows below all read
         // the same WebView/renderer verdict rather than each re-probing (which could otherwise disagree).
@@ -62,7 +62,7 @@ internal class DashboardPageHandler(
 
     private fun cameraPresent() = camera.presentation().state != CameraState.ABSENT
 
-    fun html(strings: AppStrings, embed: EmbedMode? = null, peer: String? = null): String {
+    fun html(strings: AppStrings, embed: EmbedMode? = null): String {
         // Stale-while-revalidate: render the last-known snapshot instantly (placeholders if none yet)
         // and let the page hydrate/refresh from /api/v1/info when the snapshot is missing or old.
         // The sidebar's embed link is the only credential its page loads carry, so a page rendered for
@@ -88,17 +88,15 @@ internal class DashboardPageHandler(
             active = "dashboard",
             sectionTitle = null,
             bodyAttrs = if (embed != null) """data-build="${buildToken()}" data-hydrate="cold"""" else
-                """data-ver="${Config.VERSION}" data-build="${buildToken()}" data-hydrate="${if (s == null) "cold" else if (hydrate) "1" else "0"}" data-hardened="${if (config.hardenedSecurityEnabled) "1" else "0"}"""",
+                """data-ver="${Config.VERSION}" data-build="${buildToken()}" data-hydrate="${if (s == null) "cold" else if (hydrate) "1" else "0"}"""",
             rightControls = rightControls,
             embed = embed,
-            peer = peer,
             extraScripts = """<script src="assets/card-size-memory.js"></script>
 <script src="assets/card-column-alignment.js"></script>
 <script src="info.js"></script>
 """,
             body = dashboardBody(
                 config, strings, profNote, shotCard, cameraCard,
-                hardened = embed == null && config.hardenedSecurityEnabled,
                 banners = s?.let { advisories.render(it, h, strings) } ?: "",
                 controls = rows.controls(s, strings),
                 rowHtml = { id -> s?.let { rows.render(id, it, h, strings) } },

@@ -423,7 +423,7 @@ class LocalAdbAssetTest {
         if (buildId != BuildConfig.HELPER_BUILD_ID) {
             wire.reply = { "READY 1 $buildId 0 0 0\n".toByteArray() }
         }
-        return LocalAdbRuntime(this, RootLocalAdbEndpoint(wire.client), { false }, asset::prepare, { false },
+        return LocalAdbRuntime(this, RootLocalAdbEndpoint(wire.client), asset::prepare, { false },
             migrationDue = { false }, recoveryAsset = asset).apply { session("granted", true) }
     }
 
@@ -449,7 +449,6 @@ class LocalAdbAssetTest {
     private fun CoroutineScope.runtime(asset: LocalAdbAsset) = LocalAdbRuntime(
         scope = this,
         endpoint = RootLocalAdbEndpoint(MainRecoveryWireFixture().client),
-        hardened = { false },
         prepare = asset::prepare,
         bootstrap = { error("preparing the asset must not bootstrap the helper") },
         migrationDue = { false },

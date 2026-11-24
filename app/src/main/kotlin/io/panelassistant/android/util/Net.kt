@@ -82,11 +82,7 @@ private fun isLanLocal(addr: InetAddress): Boolean =
     addr.isLoopbackAddress || addr.isLinkLocalAddress || addr.isSiteLocalAddress || addr.isAnyLocalAddress ||
         (addr is Inet6Address && (addr.address[0].toInt() and 0xfe) == 0xfc) // fc00::/7 ULA
 
-/**
- * True if [host] parses to a loopback address. Unparseable values return false. Used by the hardened-mode
- * gate that trusts only software already on the panel (loopback), where a broader LAN-local match would be
- * too permissive.
- */
+/** True if [host] parses to a loopback address. */
 fun isLoopbackPeer(host: String): Boolean = parseAddress(host)?.isLoopbackAddress ?: false
 
 /**

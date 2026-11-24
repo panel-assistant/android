@@ -26,8 +26,6 @@ import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.Validation
-import io.panelassistant.android.control.PowerSafetyMutationPolicy
-import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.Json
 import io.panelassistant.android.util.RendererPreparationCoordinator
@@ -50,8 +48,6 @@ internal class DirectConfigPost(
     private val capabilities: () -> Capabilities,
     private val directMutationValues: () -> Map<String, String>,
     private val revisionValues: () -> Map<String, String>,
-    private val authorizeSensitive: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
-    private val rejectHardenedNetworkAdb: suspend (OpCall, String?) -> Boolean,
     private val applySetting: (String, String) -> LiveSettingRequestOutcome,
     // The owner's Network ADB ON from this page, made as Home Assistant's switch makes it: one live command.
     private val pressNetworkAdbOn: (io.panelassistant.android.CommandOrigin) -> LiveSettingRequestOutcome,
@@ -88,7 +84,7 @@ internal class DirectConfigPost(
         }
         // Fence every baseline-dependent admission decision below. The direct mutation lane rechecks
         // this complete effective snapshot before persistence, so a concurrent save cannot bypass an
-        // Area prerequisite or hardened approval by changing the value while this request waits. It is
+        // Area prerequisite by changing the value while this request waits. It is
         // taken before the handover probe, which waits on the network: a save that lands during the
         // probe (an address typed while the handover was checking its own) must refuse this commit
         // rather than become its baseline and be overwritten.
@@ -114,7 +110,6 @@ internal class DirectConfigPost(
             call.respondText("$reason\n", status = HttpStatusCode.BadRequest)
             return
         }
-        if (rejectHardenedNetworkAdb(call, p["network_adb"])) return
         if (rejectOwnerOnlySettings(call, postedValues, admissionBaseline)) return
         val requestedAutoSleepSource = p[PresenceMode.KEY] ?: config.presenceMode.wire
         val requestedAutoSleep = p["auto_sleep"]?.let(SettingValue::parseBool) ?: config.autoSleep
@@ -210,7 +205,7 @@ internal class DirectConfigPost(
         if (builtinRendererNeedsConnection(
                 currentPackage = config.dashboardPackage,
                 currentHaUrl = config.haUrl,
-                // The commit clears the stored credentials on an origin change in every security mode.
+                // The commit clears the stored credentials on an origin change.
                 currentHasCredentials = (config.haToken.isNotBlank() || config.haRefreshToken.isNotBlank()) &&
                     !haOriginChanges(config.haUrl, p["ha_url"]),
                 requestedPackage = dashboardPackage,
@@ -235,48 +230,6 @@ internal class DirectConfigPost(
                 HttpStatusCode.BadRequest,
             )
             return
-        }
-        val tamePackagesChanged = p["tame_vendor_packages"]?.split(' ')?.filter(String::isNotBlank)?.toSet()
-            ?.let { requested -> requested != config.tameVendorPackages.toSet() } == true
-        val powerSafetyReduction = PowerSafetyMutationPolicy.requestsSafetyReduction(
-            keepAwake = config.keepAwake,
-            requestedKeepAwake = p["keep_awake"]?.let(SettingValue::parseBool),
-            preventIdleDim = config.preventIdleDim,
-            requestedPreventIdleDim = p["prevent_idle_dim"]?.let(SettingValue::parseBool),
-        )
-        val sensitiveOperations = buildList {
-            if (powerSafetyReduction) add(SensitiveOperation.POWER_CONFIGURATION)
-            if (tamePackagesChanged) add(SensitiveOperation.PACKAGE_TAME)
-        }
-        val approvalPayload = exactHttpApprovalPayload(call, p.canonicalDigest())
-        when (ConfigSensitiveAdmission.authorize(
-            hardenedSecurityEnabled = config.hardenedSecurityEnabled,
-            loopbackPeer = call.origin.isLoopback,
-            requestedOperations = sensitiveOperations,
-            exempt = { operation -> relayedAdministratorExempt(call.origin, operation) },
-            authorize = { operation ->
-                authorizeSensitive(
-                    call,
-                    operation,
-                    approvalPayload,
-                    when (operation) {
-                        SensitiveOperation.POWER_CONFIGURATION -> "Disable a panel power-safety guard"
-                        SensitiveOperation.PACKAGE_TAME -> "Change the persistent vendor package blocklist"
-                        else -> error("Unexpected Configure approval operation")
-                    },
-                )
-            },
-        )) {
-            ConfigSensitiveAdmissionResult.SEPARATE_SENSITIVE_CHANGES -> {
-                call.respondText(
-                    """{"ok":false,"error":"separate-sensitive-changes","message":"Save power-safety reductions separately from vendor-package changes."}""",
-                    ContentType.Application.Json,
-                    HttpStatusCode.Conflict,
-                )
-                return
-            }
-            ConfigSensitiveAdmissionResult.DENIED -> return
-            ConfigSensitiveAdmissionResult.AUTHORIZED -> Unit
         }
         val configMutationTicket = InstallProgress.startConfigMutation()
         if (configMutationTicket == null) {

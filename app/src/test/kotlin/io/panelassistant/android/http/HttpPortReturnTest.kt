@@ -1,6 +1,5 @@
 package io.panelassistant.android.http
 
-import android.content.SharedPreferences
 import io.panelassistant.android.Config
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
@@ -20,7 +19,7 @@ class HttpPortReturnTest {
             withFullReadServer { config, fixture ->
                 val server = fixture.server
                 prepare(server, config)
-                val fallback = holdingDefault { startedPort(server) }
+                val fallback = holdingDefault { startedPort(server, config) }
                 assertNotEquals(Config.DEFAULT_PORT, fallback)
                 assertEquals(fallback, config.httpPort)
 
@@ -31,7 +30,7 @@ class HttpPortReturnTest {
                     assertEquals("The running listener keeps answering where it is", "ok", answer(fallback))
                     assertEquals("Nothing reads the new port before it answers", fallback, config.httpPort)
 
-                    assertEquals(Config.DEFAULT_PORT, restart(server))
+                    assertEquals(Config.DEFAULT_PORT, restart(server, config))
                     assertEquals(Config.DEFAULT_PORT, config.httpPort)
                     assertEquals("ok", answer(Config.DEFAULT_PORT))
                     assertNull("The request is consumed by the start", config.httpPortRequest)
@@ -45,11 +44,11 @@ class HttpPortReturnTest {
                 val server = fixture.server
                 prepare(server, config)
                 holdingDefault {
-                    val fallback = startedPort(server)
+                    val fallback = startedPort(server, config)
                     try {
                         val (status, body) = postPort(fallback, "8888")
                         assertEquals(body, 200, status)
-                        val next = restart(server)
+                        val next = restart(server, config)
                         assertNotEquals(Config.DEFAULT_PORT, next)
                         assertEquals(next, config.httpPort)
                         assertEquals("ok", answer(next))
@@ -66,7 +65,7 @@ class HttpPortReturnTest {
                 prepare(server, config)
                 // Kept off the default port so no other test here finds it with lingering connections.
                 holdingDefault {
-                    val port = startedPort(server)
+                    val port = startedPort(server, config)
                     try {
                         val (status, body) = postPort(port, "9999")
                         assertEquals(body, 400, status)
@@ -79,7 +78,6 @@ class HttpPortReturnTest {
 
     private fun prepare(server: PaneldServer, config: Config) {
         server.field("haArea", HaAreaRuntime(config, server.readField("scope") as kotlinx.coroutines.CoroutineScope, Any()) { false })
-        server.field("securityModeChanged", SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> })
     }
 
     private fun <T> holdingDefault(block: () -> T): T =
@@ -88,15 +86,15 @@ class HttpPortReturnTest {
             block()
         }
 
-    private fun startedPort(server: PaneldServer): Int {
+    private fun startedPort(server: PaneldServer, config: Config): Int {
         server.start()
-        return (server.readField("listener") as PaneldListener).readField("boundPort") as Int
+        return config.httpPort
     }
 
     /** The service builds a new server per generation; a fresh listener reads the saved port the same way. */
-    private fun restart(server: PaneldServer): Int {
+    private fun restart(server: PaneldServer, config: Config): Int {
         stopListener(server)
-        return startedPort(server)
+        return startedPort(server, config)
     }
 
     private fun stopListener(server: PaneldServer) {

@@ -9,50 +9,34 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalApprovalBrokerTest {
-    @Test fun deferredConsumptionRequiresTheOriginalLiveApprovedExactRecord() {
-        var now = 0L
-        val broker = ApprovalBroker({ now }, ttlMs = 1000)
-        val operation = SensitiveOperation.LOCAL_ADB_MAINTENANCE
-        val (_, id) = broker.request(operation, "panel_assistant", "session:script", "maintenance", consumeApproved = false)
-        assertFalse(broker.consume(id, operation, "panel_assistant", "session:script"))
-        assertTrue(broker.approve(id))
-        assertFalse(broker.consume(id, operation, "other", "session:script"))
-        assertFalse(broker.consume(id, SensitiveOperation.DEVICE_REBOOT, "panel_assistant", "session:script"))
-        assertFalse(broker.consume(id, operation, "panel_assistant", "other-script"))
-        now = 1000
-        assertFalse(broker.consume(id, operation, "panel_assistant", "session:script"))
-        val (_, replacement) = broker.request(operation, "panel_assistant", "session:script", "maintenance", consumeApproved = false)
-        assertTrue(broker.approve(replacement))
-        assertFalse(broker.consume(id, operation, "panel_assistant", "session:script"))
-        assertTrue(broker.consume(replacement, operation, "panel_assistant", "session:script"))
-        assertFalse(broker.consume(replacement, operation, "panel_assistant", "session:script"))
-        assertTrue(broker.pending().isEmpty())
-    }
-
     @Test
     fun approvalIsBoundToExactPeerPayloadAndConsumedOnce() {
         var now = 1_000L
         val broker = ApprovalBroker({ now }, SecureRandom(), ttlMs = 1_000L)
 
-        val first = broker.request(SensitiveOperation.APK_INSTALL, "192.0.2.1", "sha256:a", "package a")
+        val first = broker.request(SensitiveOperation.GUARD_DB_MAINTENANCE, "192.0.2.1", "sha256:a", "candidate a")
         assertEquals(ApprovalBroker.Decision.PENDING, first.first)
         assertTrue(broker.approve(first.second))
+        assertEquals(
+            ApprovalBroker.Decision.PENDING,
+            broker.request(SensitiveOperation.CAMERA_ENABLE, "192.0.2.1", "sha256:a", "candidate a").first,
+        )
 
         assertEquals(
             ApprovalBroker.Decision.PENDING,
-            broker.request(SensitiveOperation.APK_INSTALL, "192.0.2.2", "sha256:a", "package a").first,
+            broker.request(SensitiveOperation.GUARD_DB_MAINTENANCE, "192.0.2.2", "sha256:a", "candidate a").first,
         )
         assertEquals(
             ApprovalBroker.Decision.PENDING,
-            broker.request(SensitiveOperation.APK_INSTALL, "192.0.2.1", "sha256:b", "package b").first,
+            broker.request(SensitiveOperation.GUARD_DB_MAINTENANCE, "192.0.2.1", "sha256:b", "candidate b").first,
         )
         assertEquals(
             ApprovalBroker.Decision.APPROVED,
-            broker.request(SensitiveOperation.APK_INSTALL, "192.0.2.1", "sha256:a", "package a").first,
+            broker.request(SensitiveOperation.GUARD_DB_MAINTENANCE, "192.0.2.1", "sha256:a", "candidate a").first,
         )
         assertEquals(
             ApprovalBroker.Decision.PENDING,
-            broker.request(SensitiveOperation.APK_INSTALL, "192.0.2.1", "sha256:a", "package a").first,
+            broker.request(SensitiveOperation.GUARD_DB_MAINTENANCE, "192.0.2.1", "sha256:a", "candidate a").first,
         )
     }
 
@@ -77,10 +61,10 @@ class LocalApprovalBrokerTest {
         )
         assertEquals(ApprovalBroker.State.ABSENT, broker.state(id))
 
-        val (_, denied) = broker.request(SensitiveOperation.DEVICE_REBOOT, "panel_assistant", "", "reboot")
+        val (_, denied) = broker.request(SensitiveOperation.GUARD_DB_MAINTENANCE, "192.0.2.10", "stage", "Stage candidate")
         assertTrue(broker.deny(denied))
         assertEquals(ApprovalBroker.State.ABSENT, broker.state(denied))
-        val (_, expiring) = broker.request(SensitiveOperation.DEVICE_REBOOT, "panel_assistant", "x", "reboot")
+        val (_, expiring) = broker.request(SensitiveOperation.GUARD_DB_MAINTENANCE, "192.0.2.10", "discard", "Discard candidate")
         now += 1_000L
         assertEquals(ApprovalBroker.State.ABSENT, broker.state(expiring))
     }
@@ -89,13 +73,13 @@ class LocalApprovalBrokerTest {
     fun pendingAndApprovedRequestsExpire() {
         var now = 1_000L
         val broker = ApprovalBroker({ now }, SecureRandom(), ttlMs = 100L)
-        val request = broker.request(SensitiveOperation.DEVTOOLS_ENABLE, "local", "start", "start")
+        val request = broker.request(SensitiveOperation.GUARD_DB_MAINTENANCE, "local", "stage", "stage")
         assertTrue(broker.approve(request.second))
         now += 100L
         assertFalse(broker.approve(request.second))
         assertEquals(
             ApprovalBroker.Decision.PENDING,
-            broker.request(SensitiveOperation.DEVTOOLS_ENABLE, "local", "start", "start").first,
+            broker.request(SensitiveOperation.GUARD_DB_MAINTENANCE, "local", "stage", "stage").first,
         )
     }
 
@@ -103,7 +87,7 @@ class LocalApprovalBrokerTest {
     fun backwardClockExpiresApprovalInsteadOfExtendingIt() {
         var now = 1_000L
         val broker = ApprovalBroker({ now }, SecureRandom(), ttlMs = 100L)
-        val request = broker.request(SensitiveOperation.DEVICE_REBOOT, "local", "reboot", "reboot")
+        val request = broker.request(SensitiveOperation.GUARD_DB_MAINTENANCE, "local", "arm", "arm")
         assertTrue(broker.approve(request.second))
 
         now = 999L
@@ -111,7 +95,7 @@ class LocalApprovalBrokerTest {
         assertFalse(broker.approve(request.second))
         assertEquals(
             ApprovalBroker.Decision.PENDING,
-            broker.request(SensitiveOperation.DEVICE_REBOOT, "local", "reboot", "reboot").first,
+            broker.request(SensitiveOperation.GUARD_DB_MAINTENANCE, "local", "arm", "arm").first,
         )
     }
 
@@ -120,33 +104,33 @@ class LocalApprovalBrokerTest {
         val broker = ApprovalBroker(random = SecureRandom())
         fun payload(
             method: String = "POST",
-            query: List<Pair<String, String>> = listOf("mode" to "fleet", "strict" to "1"),
-            body: String = "config-a",
-        ) = exactHttpApprovalPayload(method, "/api/v1/config/import", query, sha256Hex(body.toByteArray()))
+            query: List<Pair<String, String>> = listOf("generation" to "1", "session" to "guard-a"),
+            body: String = "arm-a",
+        ) = exactHttpApprovalPayload(method, "/api/v1/guard-db/arm", query, sha256Hex(body.toByteArray()))
 
-        val approved = broker.request(SensitiveOperation.CONFIG_IMPORT, "192.0.2.10", payload(), "import")
+        val approved = broker.request(SensitiveOperation.GUARD_DB_MAINTENANCE, "192.0.2.10", payload(), "Arm candidate")
         assertTrue(broker.approve(approved.second))
 
         assertEquals(
             ApprovalBroker.Decision.PENDING,
-            broker.request(SensitiveOperation.CONFIG_IMPORT, "192.0.2.10", payload(method = "PUT"), "import").first,
+            broker.request(SensitiveOperation.GUARD_DB_MAINTENANCE, "192.0.2.10", payload(method = "PUT"), "Arm candidate").first,
         )
         assertEquals(
             ApprovalBroker.Decision.PENDING,
             broker.request(
-                SensitiveOperation.CONFIG_IMPORT,
+                SensitiveOperation.GUARD_DB_MAINTENANCE,
                 "192.0.2.10",
-                payload(query = listOf("mode" to "restore", "strict" to "1")),
-                "import",
+                payload(query = listOf("generation" to "2", "session" to "guard-a")),
+                "Arm candidate",
             ).first,
         )
         assertEquals(
             ApprovalBroker.Decision.PENDING,
-            broker.request(SensitiveOperation.CONFIG_IMPORT, "192.0.2.10", payload(body = "config-b"), "import").first,
+            broker.request(SensitiveOperation.GUARD_DB_MAINTENANCE, "192.0.2.10", payload(body = "arm-b"), "Arm candidate").first,
         )
         assertEquals(
             ApprovalBroker.Decision.APPROVED,
-            broker.request(SensitiveOperation.CONFIG_IMPORT, "192.0.2.10", payload(), "import").first,
+            broker.request(SensitiveOperation.GUARD_DB_MAINTENANCE, "192.0.2.10", payload(), "Arm candidate").first,
         )
     }
 
@@ -154,53 +138,32 @@ class LocalApprovalBrokerTest {
     fun canonicalHttpApprovalIgnoresParameterOrderButRetainsDuplicateValues() {
         val first = exactHttpApprovalPayload(
             "POST",
-            "/api/v1/install/component",
-            listOf("name" to "paneld", "allow_downgrade" to "true", "name" to "paneld"),
+            "/api/v1/guard-db/arm",
+            listOf("session" to "guard-a", "generation" to "1", "session" to "guard-b"),
             "body",
         )
         val reordered = exactHttpApprovalPayload(
             "post",
-            "/api/v1/install/component",
-            listOf("name" to "paneld", "name" to "paneld", "allow_downgrade" to "true"),
+            "/api/v1/guard-db/arm",
+            listOf("session" to "guard-a", "session" to "guard-b", "generation" to "1"),
             "body",
         )
         val oneName = exactHttpApprovalPayload(
             "POST",
-            "/api/v1/install/component",
-            listOf("name" to "paneld", "allow_downgrade" to "true"),
+            "/api/v1/guard-db/arm",
+            listOf("session" to "guard-a", "generation" to "1"),
+            "body",
+        )
+
+        val reorderedDuplicates = exactHttpApprovalPayload(
+            "POST",
+            "/api/v1/guard-db/arm",
+            listOf("session" to "guard-b", "session" to "guard-a", "generation" to "1"),
             "body",
         )
 
         assertEquals(first, reordered)
         assertFalse(first == oneName)
-    }
-
-    @Test
-    fun powerApprovalIsExactPeerPayloadBoundAndOneShot() {
-        val broker = ApprovalBroker(random = SecureRandom())
-        val payload = "prevent_idle_dim\u0000OFF"
-        val pending = broker.request(SensitiveOperation.POWER_CONFIGURATION, "external", payload, "disable guard")
-        assertTrue(broker.approve(pending.second))
-
-        assertEquals(
-            ApprovalBroker.Decision.PENDING,
-            broker.request(SensitiveOperation.POWER_CONFIGURATION, "other", payload, "disable guard").first,
-        )
-        assertEquals(
-            ApprovalBroker.Decision.PENDING,
-            broker.request(SensitiveOperation.POWER_CONFIGURATION, "external", "prevent_idle_dim\u0000off", "disable guard").first,
-        )
-        assertEquals(
-            ApprovalBroker.Decision.PENDING,
-            broker.request(SensitiveOperation.PACKAGE_TAME, "external", payload, "disable guard").first,
-        )
-        assertEquals(
-            ApprovalBroker.Decision.APPROVED,
-            broker.request(SensitiveOperation.POWER_CONFIGURATION, "external", payload, "disable guard").first,
-        )
-        assertEquals(
-            ApprovalBroker.Decision.PENDING,
-            broker.request(SensitiveOperation.POWER_CONFIGURATION, "external", payload, "disable guard").first,
-        )
+        assertFalse(first == reorderedDuplicates)
     }
 }

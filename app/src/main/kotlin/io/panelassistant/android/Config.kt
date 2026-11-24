@@ -119,8 +119,6 @@ class Config private constructor(
     private val deviceStatePrefs: SharedPreferences,
     internal val resources: Resources?,
 ) {
-    enum class SecurityMode { RELAXED, HARDENED }
-
     // Captured before startup migrations materialise defaults. Missing custody on an existing
     // installation cannot reconstruct what older versions changed in the vendor.
     private val vendorBrightnessFreshInstall by lazy { prefs.all.isEmpty() }
@@ -188,24 +186,6 @@ class Config private constructor(
     internal fun setHttpPortRequest(value: Int?) {
         edit { if (value == null) remove(HTTP_PORT_REQUEST_PREF) else putInt(HTTP_PORT_REQUEST_PREF, value) }
     }
-
-    /**
-     * Device-local control-plane posture. This key deliberately lives outside SettingsRegistry, so a
-     * remote config import, backup restore, HTTP request, or Home Assistant command cannot enable or disable it.
-     * The non-exported native settings activity is the only UI that changes it.
-     */
-    val securityMode: SecurityMode
-        get() = if (prefs.getBoolean(SECURITY_MODE_PREF, false)) SecurityMode.HARDENED else SecurityMode.RELAXED
-
-    /** Hardened mode and ha-paneld-owned network ADB are mutually exclusive. The check and mode
-     * commit share [CONFIG_LOCK] with network-ADB ownership so concurrent local/network requests
-     * cannot cross and leave both durable authorities enabled. */
-    fun setSecurityMode(mode: SecurityMode): Boolean = synchronized(CONFIG_LOCK) {
-        if (mode == SecurityMode.HARDENED && networkAdbEnabled) return@synchronized false
-        durableCommit { putBoolean(SECURITY_MODE_PREF, mode == SecurityMode.HARDENED) }
-    }
-
-    val hardenedSecurityEnabled: Boolean get() = securityMode == SecurityMode.HARDENED
 
     /**
      * Whether this panel's light sensor has delivered a reading on this install. Once true, the
@@ -420,9 +400,7 @@ class Config private constructor(
         edit { putString("update_ignored", raw) }
     }
 
-    /** Whether the Install tab may install an arbitrary user-uploaded APK over root. Default ON (the turnkey
-     *  LAN-trust posture — see the Install-tab security note), but flippable per-panel so a hardened
-     *  deployment can disable this high-impact, unauthenticated capability until token auth lands. */
+    /** Owner preference for installing an arbitrary user-uploaded APK over root. */
     val apkUploadAllowed: Boolean get() = prefs.getBoolean("allow_apk_upload", true)
     fun setApkUploadAllowed(on: Boolean) { edit { putBoolean("allow_apk_upload", on) } }
 
@@ -713,7 +691,6 @@ class Config private constructor(
     val networkAdbEnabled: Boolean
         get() = boolPref("network_adb")
     fun setNetworkAdbEnabled(on: Boolean, replacementAfterTakeover: String? = null): Boolean = synchronized(CONFIG_LOCK) {
-        if (on && prefs.getBoolean(SECURITY_MODE_PREF, false)) return@synchronized false
         durableCommit {
             putBoolean("network_adb", on)
             if (on) {
@@ -761,11 +738,18 @@ class Config private constructor(
         durableCommit { putBoolean("adb_keep_off", on) }
     }
 
-    /** True once per install: the first Panel Assistant session gives back a lease an earlier version armed by
-     *  itself. Device-local and unregistered, so a restore never repeats it. */
-    fun takeAdbLeaseMigration(): Boolean = synchronized(CONFIG_LOCK) {
-        if (prefs.getBoolean(ADB_LEASE_MIGRATION_PREF, false)) false
-        else durableCommit { putBoolean(ADB_LEASE_MIGRATION_PREF, true) }
+    /** Earlier app versions could leave a managed lease behind. An outstanding give-back is eligible
+     *  while no explicit Network ADB OFF supersedes it. Both migration keys are device-local. */
+    internal fun adbLeaseMigrationDue(): Boolean = synchronized(CONFIG_LOCK) {
+        !networkAdbExplicitOff && (prefs.getBoolean(LEGACY_HARDENED_MODE_PREF, false) ||
+            !prefs.getBoolean(ADB_LEASE_MIGRATION_PREF, false))
+    }
+
+    internal fun completeAdbLeaseMigration(): Boolean = synchronized(CONFIG_LOCK) {
+        durableCommit {
+            remove(LEGACY_HARDENED_MODE_PREF)
+            putBoolean(ADB_LEASE_MIGRATION_PREF, true)
+        }
     }
 
 
@@ -1506,7 +1490,6 @@ class Config private constructor(
             "navbar_mode" -> resolveNavbarMode(declared, caps ?: navbarCapabilities())
             PresenceMode.KEY -> declared
                 ?: (caps ?: PresenceCapabilityHint.capabilities)?.let(spec::defaultFor) ?: spec.default
-            "network_adb" -> if (hardenedSecurityEnabled) "false" else declared ?: spec.default
             // A panel whose profile declares a microphone is a voice satellite out of the box.
             "voice_enabled" -> declared ?: if (profile?.microphoneDeclared == true) "true" else spec.default
             // A profile's capture route names its source; an owner's stored choice still wins.
@@ -1949,8 +1932,8 @@ class Config private constructor(
         /** Every Config wrapper addresses one process-wide SQLite namespace, so transaction ownership
          * must be process-wide as well. */
         internal val CONFIG_LOCK = Any()
-        internal const val SECURITY_MODE_PREF = "device_local_hardened_security"
-        internal const val ADB_LEASE_MIGRATION_PREF = "device_local_adb_lease_given_back_v1"
+        private const val LEGACY_HARDENED_MODE_PREF = "device_local_hardened_security"
+        private const val ADB_LEASE_MIGRATION_PREF = "device_local_adb_lease_given_back_v1"
         /** Counts every owner store of Keep ADB off on (never a refusal's revert), process-wide: a Home Assistant Network ADB ON admitted before
          *  the latest one loses to it (PanelCommandDispatcher.handleNetAdb). */
         internal val adbKeepOffOnEpoch = java.util.concurrent.atomic.AtomicLong()

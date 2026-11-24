@@ -466,7 +466,7 @@ class PanelAssistantEntityFilterManagementAdmissionTest {
                 read = { error("Entity-filter management must not read a status snapshot") },
                 write = { _, _ -> error("Entity-filter management must not use generic settings") },
                 entityFilters = handler,
-                serve = { _, _, _ -> error("Entity-filter management must not fall through to generic routes") },
+                serve = { _, _ -> error("Entity-filter management must not fall through to generic routes") },
             )
             requests = PanelAssistantManagementRequests(
                 scope, management, PanelAssistantSession(5, SESSION, grants, "1", connection = connection), now::get,

@@ -94,7 +94,7 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
         val blob = JSONObject().put("url", PanelAssistantBlobs.PATH + token).put("size", backup.size)
             .put("sha256", sha256(backup)).put("type", "application/octet-stream")
         return runBlocking {
-            fixture.server.managementRequest(operation, JSONObject().put("blob", blob).put("dry_run", dryRun), {}) {
+            fixture.server.managementRequest(operation, JSONObject().put("blob", blob).put("dry_run", dryRun)) {
                 HaApiSession("http://127.0.0.1:${homeAssistant.address.port}", "panel-token")
             }
         }!!
@@ -168,30 +168,32 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
         assertEquals("not a Panel Assistant backup", (reply.result as JSONObject).optString("error"))
     }
 
-    @Test fun aHardenedPanelsSessionRestoreAsksNoApprovalWhileTheHttpRouteStillDoes() = withFullReadServer { config, fixture ->
-        assertTrue(config.setSecurityMode(Config.SecurityMode.HARDENED))
+    @Test fun anOldModePreferenceDoesNotHoldRestOrSessionRestoresForApproval() = withFullReadServer { config, fixture ->
+        config.edit { putBoolean("device_local_hardened_security", true) }
+        activateManagedRestPolicy(config)
+        assertTrue(config.commitRaw(requireNotNull(SettingsRegistry.spec("rest_api")), "true"))
         config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Before")
+        val lan = "192.168.50.20"
         testApplication {
             application {
                 intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
-                    context.mutableOriginConnectionPoint.remoteAddress = "192.168.50.20"
+                    context.mutableOriginConnectionPoint.remoteAddress = lan
                 }
-                fixture.mount(this)
+                fixture.server.mount(this) { lan }
             }
             val http = client.post("/api/v1/restore") { setBody(backup("friendly_name" to "Over HTTP")) }
-            assertEquals(HttpStatusCode.Accepted, http.status)
-            assertEquals("approval-required", JSONObject(http.bodyAsText()).optString("error"))
+            val body = http.bodyAsText()
+            assertEquals(body, HttpStatusCode.OK, http.status)
+            assertEquals("started", JSONObject(body).optString("status"))
+            assertTrue(awaitCondition { !InstallProgress.running })
+            assertEquals("Over HTTP", config.friendlyName)
         }
-        LocalApprovalBroker.instance.clear()
-        assertTrue(awaitCondition { !InstallProgress.running })
 
-        // A request that waited for approval would end here in a pending-approval exception.
-        val answered = runCatching { restore(fixture, backup("friendly_name" to "After"), dryRun = "0") }
-        assertEquals(null, answered.exceptionOrNull()?.toString())
-        assertEquals(answered.toString(), "applied", answered.getOrNull()?.outcome)
-        assertTrue("nothing waits on the panel", LocalApprovalBroker.instance.pending().isEmpty())
+        val reply = restore(fixture, backup("friendly_name" to "Over the session"), dryRun = "0")
+        assertEquals(reply.toString(), "applied", reply.outcome)
         assertTrue(awaitCondition { !InstallProgress.running })
-        assertEquals("After", config.friendlyName)
+        assertEquals("Over the session", config.friendlyName)
+        assertTrue("no restore waits on local approval", LocalApprovalBroker.instance.pending().isEmpty())
     }
 
     @Test fun aRestoreWhileAnotherOperationHoldsAdmissionAnswersBusyAndFetchesNothing() = withFullReadServer { config, fixture ->

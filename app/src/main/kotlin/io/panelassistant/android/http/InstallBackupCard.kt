@@ -18,14 +18,14 @@ internal fun backupCardHtml(
     }
     val descriptionKey = if (companion.showLoginChoice) "install.backup.description.with_companion" else "install.backup.description.config_only"
     val restoreKey = if (companion.showLoginChoice) "install.backup.restore.description.with_companion" else "install.backup.restore.description.config_only"
-    return """<div class="card" data-layout-key="backup-restore">${hardenedApprovalCardTitle(esc(strings.get("install.backup.title")), conditional = true, strings = strings)}
+    return """<div class="card" data-layout-key="backup-restore"><h2>${esc(strings.get("install.backup.title"))}</h2>
 <p class="note">${esc(strings.get(descriptionKey))}</p>
 <div style="display:flex;flex-direction:column;gap:8px;max-width:440px">
 $compRow
 <label for="bk-pw">${esc(strings.get("install.backup.passphrase.placeholder"))}</label>
 <input type="password" id="bk-pw">
 <label style="display:flex;flex-direction:row;gap:8px;align-items:flex-start;font-size:.85rem;color:var(--backup-plain-warn)"><input type="checkbox" id="bk-plain"> ${esc(strings.get("install.backup.plaintext_zip"))}</label>
-<button class="pbtn"${hardenedApprovalA11yAttrs(strings = strings)} onclick="doBackup(this)">⭳ ${esc(strings.get("install.backup.download"))}</button>
+<button class="pbtn" onclick="doBackup(this)">⭳ ${esc(strings.get("install.backup.download"))}</button>
 </div>
 <hr style="border:0;border-top:1px solid var(--install-rule);margin:14px 0">
 <p class="note"><b>${esc(strings.get("install.backup.restore.title"))}</b> ${esc(strings.get(restoreKey))}</p>
@@ -39,8 +39,8 @@ $compRow
 <p class="note"><b>${esc(strings.get("install.backup.config_bundle.title"))}</b> ${esc(strings.get("install.backup.config_bundle.description"))}</p>
 <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
  <a class="pbtn" href="api/v1/config/export" data-op="config.export" data-file="config.json">⭳ ${esc(strings.get("install.backup.config_bundle.export"))}</a>
- <button class="pbtn" type="button"${hardenedApprovalA11yAttrs(strings = strings)} onclick="configExport(true,this)">⭳ ${esc(strings.get("install.backup.config_bundle.export_secrets"))}</button>
- <label class="pbtn"${hardenedApprovalA11yAttrs(strings = strings)} style="cursor:pointer">⭱ ${esc(strings.get("install.backup.config_bundle.import"))}<input type="file" id="cfg-import-file" accept="application/json" style="display:none" onchange="configImport(this)"></label>
+ <button class="pbtn" type="button" onclick="configExport(true,this)">⭳ ${esc(strings.get("install.backup.config_bundle.export_secrets"))}</button>
+ <label class="pbtn" style="cursor:pointer">⭱ ${esc(strings.get("install.backup.config_bundle.import"))}<input type="file" id="cfg-import-file" accept="application/json" style="display:none" onchange="configImport(this)"></label>
 </div>
 <p id="cfg-export-result" class="note" role="status" aria-live="polite"></p>
 <pre id="cfg-import-result" class="muted" style="white-space:pre-wrap;margin-top:10px"></pre></div>"""

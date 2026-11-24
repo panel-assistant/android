@@ -57,7 +57,7 @@ class LocalAdbLeaseDiagnosticsTest {
         var hasExecutableSu = true
         val lines = mutableListOf<String>()
         val diagnostics = LocalAdbLeaseDiagnostics({ scope.testScheduler.currentTime }, lines::add)
-        val runtime = LocalAdbRuntime(scope.backgroundScope, endpoint, { false }, { JSONObject() }, { false },
+        val runtime = LocalAdbRuntime(scope.backgroundScope, endpoint, { JSONObject() }, { false },
             StandardTestDispatcher(scope.testScheduler), { it() }, healthy = { healthy },
             rootKnownUnusable = { rootKnownUnusable }, leaseDiagnostics = diagnostics, keepOff = { true },
             hasExecutableSu = { hasExecutableSu })
@@ -232,7 +232,7 @@ class LocalAdbLeaseDiagnosticsTest {
         val diagnostics = LocalAdbLeaseDiagnostics({ uptime }, lines::add, { elapsed })
         val endpoint = Endpoint()
         var healthy = false
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { false }, { JSONObject() }, { false },
+        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, { false },
             StandardTestDispatcher(testScheduler), { it() }, healthy = { healthy }, leaseDiagnostics = diagnostics, keepOff = { true })
         runtime.session("pa", true); runCurrent()
         healthy = true; uptime = 30_000; elapsed = 330_000
@@ -258,7 +258,7 @@ class LocalAdbLeaseDiagnosticsTest {
         for (brokenClock in listOf(false, true)) {
             val endpoint = Endpoint()
             val diagnostics = LocalAdbLeaseDiagnostics({ if (brokenClock) error("clock") else testScheduler.currentTime }, { error("sink") })
-            val runtime = LocalAdbRuntime(backgroundScope, endpoint, { false }, { JSONObject().put("ok", true) }, { false },
+            val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject().put("ok", true) }, { false },
                 StandardTestDispatcher(testScheduler), { it() }, leaseDiagnostics = diagnostics, keepOff = { true })
             runtime.session("pa", true); runCurrent()
             advanceTimeBy(30_000); runCurrent()
@@ -294,7 +294,7 @@ class LocalAdbLeaseDiagnosticsTest {
         val lines = CopyOnWriteArrayList<String>()
         val diagnostics = LocalAdbLeaseDiagnostics(now::get, { lines += it; if (it.contains("event=beat ")) renewed.countDown() })
         val endpoint = Endpoint()
-        val runtime = LocalAdbRuntime(runtimeScope, endpoint, { false }, {
+        val runtime = LocalAdbRuntime(runtimeScope, endpoint, {
             entered.countDown(); check(release.await(5, TimeUnit.SECONDS)); JSONObject()
         }, { false }, dispatcher, { it() }, leaseDiagnostics = diagnostics, keepOff = { true })
         try {

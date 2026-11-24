@@ -322,7 +322,7 @@ class VendorStartupReportingTest {
     }
 
     private suspend fun authenticatedStatuses(fixture: PaneldServerHttpFixture): List<JSONObject> {
-        val reply = checkNotNull(fixture.server.managementRequest("status", JSONObject(), {}, HaApiSessionProvider {
+        val reply = checkNotNull(fixture.server.managementRequest("status", JSONObject(), HaApiSessionProvider {
             error("Status moves no blobs")
         }))
         assertEquals("applied", reply.outcome)

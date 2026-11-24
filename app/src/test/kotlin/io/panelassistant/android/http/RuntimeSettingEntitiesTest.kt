@@ -199,29 +199,16 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
         assertEquals("unavailable", session.state("dashboard_idle_return").getString("state"))
     }
 
-    /**
-     * Neither entity needs approval on the panel in Hardened mode, so neither is a setting the promise keeps off
-     * Home Assistant; turning Prevent idle dim off from the same session still asks.
-     */
-    @Test fun inHardenedModeTheNewEntitiesApplyWithoutAnApprovalWhilePreventIdleDimStillAsks() {
-        val rig = started { assertTrue(it.setSecurityMode(Config.SecurityMode.HARDENED)) }
-        val broker = LocalApprovalBroker.instance
-        val before = broker.pending().map { it.id }.toSet()
-        try {
-            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "dashboard_theme", "light"))
-            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "dashboard_idle_return", "5"))
-            assertEquals(emptyList<String>(), broker.pending().map { it.id }.filter { it !in before })
-
-            val reduction = submitNative(rig, "prevent_idle_dim", "OFF")
-            assertTrue("$reduction", reduction is PanelAssistantCommandResult.ApprovalPending)
-        } finally {
-            broker.pending().filter { it.id !in before }.forEach { broker.deny(it.id) }
-        }
+    @Test fun dashboardSettingsAndIdleGuardApplyWithLegacyPreference() {
+        val rig = started { it.edit { putBoolean("device_local_hardened_security", true) } }
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "dashboard_theme", "light"))
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "dashboard_idle_return", "5"))
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "prevent_idle_dim", "OFF"))
     }
 
     /**
      * Prevent idle dim holds Android's screen-off timeout at "never", so the number is unavailable while it is on
-     * and follows the timeout both ways once it is off; turning it off stays the approval-gated step.
+     * and follows the timeout both ways once it is off.
      */
     @Test fun theScreenOffTimeoutFollowsAndroidBothWaysOnlyWhilePreventIdleDimIsOff() {
         val rig = started()
@@ -242,10 +229,10 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
         session.value("screen_off_timeout", 900)
     }
 
-    @Test fun inHardenedModeTheScreenOffTimeoutAppliesWithoutAnApprovalOncePreventIdleDimIsOff() {
+    @Test fun screenOffTimeoutAppliesWithLegacyPreferenceOncePreventIdleDimIsOff() {
         val rig = started {
             it.setRaw(requireNotNull(SettingsRegistry.spec("prevent_idle_dim")), "false")
-            assertTrue(it.setSecurityMode(Config.SecurityMode.HARDENED))
+            it.edit { putBoolean("device_local_hardened_security", true) }
         }
         val broker = LocalApprovalBroker.instance
         val before = broker.pending().map { it.id }.toSet()

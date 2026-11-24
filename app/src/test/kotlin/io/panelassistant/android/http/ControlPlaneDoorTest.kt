@@ -28,7 +28,6 @@ import io.panelassistant.android.ManageTable
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.panelassistant.PanelAssistantCommand
 import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
-import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.util.InstallProgress
 import java.io.File
 import java.security.MessageDigest
@@ -37,7 +36,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
-import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -51,20 +49,18 @@ import org.junit.rules.TemporaryFolder
 /**
  * APK upload and commit, and the backup download, as named operations (protocol section 20.6): the production
  * control-plane routes under the production root, reached over HTTP, over the `/ui` socket with bodies as blobs,
- * and through the managed door with the caller's own origin, with the production sensitive-request decision.
+ * and through the managed door with the caller's own origin.
  */
 class ControlPlaneDoorTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    @After fun clearApprovals() = LocalApprovalBroker.instance.clear()
-
     private val table = ManageTable()
-    private val operations = ManageOperations(table, { LocalApprovalBroker.instance })
+    private val operations = ManageOperations(table)
     private val door = object : ManageDoor {
         override fun manage(
             commandId: String, op: String, args: JSONObject, origin: CommandOrigin,
-            blobs: ManageBlobs?, onPending: () -> Unit, done: (ManageReply) -> Unit,
-        ) = operations.manage(commandId, op, args, origin, blobs, onPending, done)
+            blobs: ManageBlobs?, done: (ManageReply) -> Unit,
+        ) = operations.manage(commandId, op, args, origin, blobs, done)
         override fun submit(command: PanelAssistantCommand, origin: CommandOrigin, done: (PanelAssistantCommandResult) -> Unit) =
             done(PanelAssistantCommandResult.Failed("failed"))
         override fun subscribe(family: String, origin: CommandOrigin, args: JSONObject, sink: ManageSink) = operations.subscribe(family, origin, args, sink)
@@ -74,7 +70,6 @@ class ControlPlaneDoorTest {
     private val pending = PendingUploadStore { "apk-token" }.apply { open() }
     private val installed = LinkedBlockingQueue<ByteArray>()
     private val inspections = AtomicInteger()
-    private var hardened = false
 
     private fun upload(maxBytes: Long) = ApkUploadRouteDependencies(
         enabled = { true },
@@ -104,10 +99,6 @@ class ControlPlaneDoorTest {
             },
             backupFileStem = { "test-panel" },
             apkUpload = upload(maxBytes),
-            // What the server's own authorizeSensitive decides, with this test's security mode.
-            authorize = { call, operation, payload, summary ->
-                authorizeSensitiveRequest(call, hardened, operation, payload, summary, LocalApprovalBroker.instance)
-            },
         )
         application {
             if (peer != null) intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
@@ -115,7 +106,7 @@ class ControlPlaneDoorTest {
             }
             paneldRoot({ emptySet() }, { false }, { "/setup" }) {
                 serveOperations(table)
-                stubRoutes({ door }, StubBlobs(), health = { "health\n" }, diag = { "diag\n" }, hardened = { hardened })
+                stubRoutes({ door }, StubBlobs(), health = { "health\n" }, diag = { "diag\n" })
                 controlPlaneRoutes(routes)
             }
         }
@@ -151,28 +142,26 @@ class ControlPlaneDoorTest {
         assertFalse(InstallProgress.running)
     }
 
-    @Test fun aCommitOverTheManagedDoorFromALanPeerInHardenedModeWaitsForApprovalAndInstallsNothing() = testApplication {
-        hardened = true
+    @Test fun aCommitOverTheManagedDoorFromALanPeerInstallsTheStagedBytes() = testApplication {
         mount()
         startApplication()
         stage()
 
         val answer = LinkedBlockingQueue<ManageReply>()
-        door.manage("c1", "install.apk.commit", JSONObject().put("token", "apk-token"), CommandOrigin.peer("192.0.2.9"), null, {}) {
+        door.manage("c1", "install.apk.commit", JSONObject().put("token", "apk-token"), CommandOrigin.peer("192.0.2.9"), null) {
             answer.put(it)
         }
         val reply = answer.poll(20, TimeUnit.SECONDS)
 
         assertNotNull("the commit answered", reply)
-        assertEquals("pending_approval", reply!!.outcome)
-        assertEquals("approval-required", (reply.result as? JSONObject)?.optString("error"))
-        assertNull("nothing was installed", installed.poll(200, TimeUnit.MILLISECONDS))
-        assertNotNull("the upload is still pending", pending.peek("apk-token"))
+        assertEquals("applied", reply!!.outcome)
+        assertEquals("started", (reply.result as? JSONObject)?.optString("status"))
+        assertArrayEquals("apk".toByteArray(), installed.poll(10, TimeUnit.SECONDS))
+        assertNull("the commit used the staged token", pending.peek("apk-token"))
         assertFalse(InstallProgress.running)
     }
 
-    @Test fun aCommitOverHttpFromALanPeerInHardenedModeAnswersTheApprovalChallengeAndInstallsNothing() = testApplication {
-        hardened = true
+    @Test fun aCommitOverHttpFromALanPeerInstallsTheStagedBytes() = testApplication {
         mount(peer = "192.168.50.20")
         stage()
 
@@ -182,10 +171,10 @@ class ControlPlaneDoorTest {
         }
 
         val text = response.bodyAsText()
-        assertEquals(text, HttpStatusCode.Accepted, response.status)
-        assertEquals("approval-required", JSONObject(text).optString("error"))
-        assertNull("nothing was installed", installed.poll(200, TimeUnit.MILLISECONDS))
-        assertNotNull("the upload is still pending", pending.peek("apk-token"))
+        assertEquals(text, HttpStatusCode.OK, response.status)
+        assertEquals("started", JSONObject(text).optString("status"))
+        assertArrayEquals("apk".toByteArray(), installed.poll(10, TimeUnit.SECONDS))
+        assertNull("the commit used the staged token", pending.peek("apk-token"))
         assertFalse(InstallProgress.running)
     }
 

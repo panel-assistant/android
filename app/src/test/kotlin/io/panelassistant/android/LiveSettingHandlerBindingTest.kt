@@ -18,8 +18,7 @@ class LiveSettingHandlerBindingTest {
         override fun handleWakeOnWave(on: Boolean) = record("handleWakeOnWave", on)
         override fun handleAutoSleep(on: Boolean) = record("handleAutoSleep", on)
         override fun handlePresenceMode(option: ChannelOption) = record("handlePresenceMode", option)
-        override fun handlePreventIdleDim(on: Boolean, approvalRequired: Boolean) =
-            record("handlePreventIdleDim", on, approvalRequired)
+        override fun handlePreventIdleDim(on: Boolean) = record("handlePreventIdleDim", on)
         override fun handleWatchdog(on: Boolean) = record("handleWatchdog", on)
         override fun handleBluetoothProxy(on: Boolean) = record("handleBluetoothProxy", on)
         override fun handleKiosk(on: Boolean) = record("handleKiosk", on)
@@ -54,7 +53,6 @@ class LiveSettingHandlerBindingTest {
             val key: String,
             val value: String,
             val previous: String? = null,
-            val approvalRequired: Boolean = false,
             val expected: Invocation,
         )
 
@@ -70,7 +68,7 @@ class LiveSettingHandlerBindingTest {
             Case(
                 "prevent_idle_dim",
                 "true",
-                expected = invocation("handlePreventIdleDim", true, false),
+                expected = invocation("handlePreventIdleDim", true),
             ),
             Case("watchdog_enabled", "true", expected = invocation("handleWatchdog", true)),
             Case("kiosk_lock", "true", expected = invocation("handleKiosk", true)),
@@ -135,22 +133,10 @@ class LiveSettingHandlerBindingTest {
                 key = case.key,
                 value = normalized(case.key, case.value),
                 previousValue = case.previous,
-                sensitiveApprovalRequired = case.approvalRequired,
                 handlers = RecordingHandlers(invocations),
             )
             assertEquals(case.key, listOf(case.expected), invocations)
         }
-    }
-
-    @Test fun `a remote prevent_idle_dim keeps its approval requirement`() {
-        val invocations = mutableListOf<Invocation>()
-        dispatchLiveSetting(
-            "prevent_idle_dim",
-            CommandValue.Switch(false),
-            sensitiveApprovalRequired = true,
-            handlers = RecordingHandlers(invocations),
-        )
-        assertEquals(listOf(Invocation("handlePreventIdleDim", listOf(false, true))), invocations)
     }
 
     @Test fun `a value of the wrong shape fails before any handler runs`() {

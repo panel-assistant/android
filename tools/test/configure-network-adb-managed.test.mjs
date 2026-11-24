@@ -1,7 +1,6 @@
 // The Network ADB and Keep ADB off rows explain the state of ADB and never block the owner. The real Configure
-// scripts read a projection of each state: Keep ADB off holding ADB (the switch still works and says what one
-// press does), Hardened mode holding it (both rows say so and cannot change), ADB the firmware opened (the row
-// names it and points at Keep ADB off), and nothing held (an ordinary switch, with its pending line).
+// scripts read each state: Keep ADB off holding ADB, ADB opened by the firmware, and an ordinary switch with
+// its pending line. A legacy mode flag has no effect on either switch.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -20,7 +19,6 @@ const PENDING_TEXT = 'Saved desired value; hardware application is pending.';
 function page() {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <link rel="stylesheet" href="/info.css">${i18nBridge()}</head><body>
-    <span id="hardened-approval-conditional-description"></span>
     <div id="cfg-status" class="muted"></div><div id="cfg-msg" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
     <div id="cfg-all-cards"><div id="cfg-groups" class="cards"></div></div>
     <div id="cfg-help" class="cfg-help" popover="manual"><div class="cfg-help-head"><b id="cfg-help-title"></b><button id="cfg-help-close" type="button">x</button></div><div id="cfg-help-body" class="cfg-help-body"></div><div class="cfg-help-foot"><a id="cfg-help-more"></a></div></div>
@@ -110,25 +108,22 @@ for (const engine of engines) {
     assert.equal(h.posts[0].network_adb, 'true');
   });
 
-  engineTest(`${engine.name}: in Hardened mode both rows say Hardened mode keeps ADB off and neither can be changed here`, async (t) => {
-    const h = await open(engine, t, { managed: true, ownerSwitch: null, hardened: true,
-      applyPending: { network_adb: 'true' } });
+  engineTest(`${engine.name}: a legacy security projection does not block either ADB switch`, async (t) => {
+    const h = await open(engine, t, { managed: true, ownerSwitch: null, hardened: true });
     const adb = h.p.locator('#cfg-network_adb');
-    const adbToggle = adb.locator('[role=switch]');
-    assert.equal(await adbToggle.getAttribute('aria-disabled'), 'true');
-    assert.equal(await adbToggle.getAttribute('aria-checked'), 'false');
-    assert.match(await adb.innerText(), /Hardened mode keeps ADB off\. Switch to Relaxed mode at the panel to turn on Network ADB\./);
-    assert.doesNotMatch(await adb.innerText(), /hardware application is pending/, 'a queued ON never reads as pending');
     const keep = h.p.locator('#cfg-adb_keep_off');
-    const keepToggle = keep.locator('[role=switch]');
-    assert.equal(await keepToggle.getAttribute('aria-disabled'), 'true');
-    assert.equal(await keepToggle.getAttribute('aria-checked'), 'true', 'Hardened mode keeps it on');
-    assert.match(await keep.innerText(), /Hardened mode keeps ADB off\. Switch to Relaxed mode at the panel to change this\./);
-    await adbToggle.click({ force: true });
-    await keepToggle.click({ force: true });
-    await adbToggle.press('Enter');
-    await h.p.waitForTimeout(300);
-    assert.deepEqual(h.posts, [], 'a press sends nothing');
+    const adbToggle = adb.getByRole('switch');
+    const keepToggle = keep.getByRole('switch');
+    assert.equal(await adbToggle.getAttribute('aria-disabled'), 'false');
+    assert.equal(await keepToggle.getAttribute('aria-disabled'), 'false');
+    assert.equal(await keepToggle.getAttribute('aria-checked'), 'false');
+    for (const toggle of [adbToggle, keepToggle]) {
+      await Promise.all([
+        h.p.waitForResponse((response) => response.request().method() === 'POST'),
+        toggle.click(),
+      ]);
+    }
+    assert.deepEqual(h.posts, [{ network_adb: 'true' }, { adb_keep_off: 'true' }]);
   });
 
   engineTest(`${engine.name}: ADB the firmware opened is named under Network ADB, with the option that closes it`, async (t) => {

@@ -2,7 +2,7 @@ package io.panelassistant.android.control
 
 /**
  * Whether the helper's lease holds ADB off on this panel. The lease runs only because the owner chose it:
- * the Keep ADB off setting, or Hardened mode. Panel Assistant never closes ADB on its own; its work goes
+ * the Keep ADB off setting. Panel Assistant never closes ADB on its own; its work goes
  * over its own connection. Saved manual intent (the Network ADB switch) remains separate.
  */
 internal object ManagedNetworkAdb {
@@ -18,20 +18,12 @@ internal object ManagedNetworkAdb {
     /** The app leaves ADB to the helper: the lease holds it off, or Panel Assistant's recovery holds it open. */
     fun ownsRuntime(): Boolean = managed || (recoveryHold && panelAssistantHold)
 
-    /** The owner's Network ADB switch opens ADB now: nothing holds it off, or only Keep ADB off does.
-     *  Hardened mode keeps it off until the owner switches to Relaxed mode. */
-    fun ownerSwitchWorks(): Boolean = !managed || owner?.hardened() != true
-
     /** Gives the lease back so ADB reopens, straight away; false leaves everything as it was. Only inside an
      *  owner's [turn]; blocks briefly on the helper, so a caller must not hold the transition gate. */
-    fun releaseForOwner(): Boolean = !managed || (ownerSwitchWorks() && owner?.release() == true)
-
-    /** [releaseForOwner] for the owner's Relaxed press, nobody waiting on its answer: refused, the renewal asks
-     *  again until the lease is given back or the owner presses anything else about ADB. */
-    fun releaseForRelaxed(): Boolean = releaseForOwner().also { if (!it && ownerSwitchWorks()) owner?.oweRelease() }
+    fun releaseForOwner(): Boolean = !managed || owner?.release() == true
 
     /**
-     * Every owner press that changes ADB (Network ADB, Keep ADB off, Relaxed mode) runs as [press] in its turn on
+     * Every owner press that changes ADB (Network ADB or Keep ADB off) runs as [press] in its turn on
      * the lease's one queue, so it never acts while a helper request it would race is in flight, and it decides
      * on state read from the helper just before it. A press made during a request runs straight after it, in the
      * order presses were made. [waiting] is the answer when the press could not wait for its own result: one
@@ -42,21 +34,16 @@ internal object ManagedNetworkAdb {
         return if (runtime != null) runtime.turn(refuseIfLate, waiting, press) else press()
     }
 
-    /** `"network_adb":{…}` for the status document: whether the lease holds ADB off, and whether the owner's
-     *  own switch opens it now (0) or not at all while things stand (null, Hardened mode). */
+    /** `"network_adb":{…}` for the status document. The owner's switch can immediately release a held lease. */
     fun statusJson(): String =
-        "{\"managed\":$managed,\"owner_switch_wait_s\":${if (managed && ownerSwitchWorks()) "0" else "null"}}"
+        "{\"managed\":$managed,\"owner_switch_wait_s\":${if (managed) "0" else "null"}}"
 
     interface Owner {
-        /** Hardened mode keeps the lease whatever Keep ADB off says. */
-        fun hardened(): Boolean
         /** Ends a held lease now so ADB reopens; true once the helper no longer holds it. Only in a [turn]. */
         fun release(): Boolean
         /** Arms the lease now when the owner wants it held. Never ends a lease. Only in a [turn]. */
         fun reconcile()
         /** Runs the owner's [press] in its turn on the lease's queue (see [ManagedNetworkAdb.turn]). */
         fun <T> turn(refuseIfLate: Boolean, waiting: T, press: () -> T): T
-        /** A give-back the owner's Relaxed press asked for was refused: the renewal retries it. Only in a [turn]. */
-        fun oweRelease() {}
     }
 }

@@ -205,15 +205,13 @@ ${extraScripts}<script src="assets/power-safety.js"></script>
 /** Mirror of PaneldServer.page(): the tabbed-page wrapper around pageShell(). */
 export function tabbedPage(options) {
   const { s, active, body } = options;
-  const description = `<span id="hardened-approval-description" class="sr-only">${s.t('configure.hardened.action_approval')}</span><span id="hardened-approval-conditional-description" class="sr-only">${s.t('configure.hardened.setting_approval')}</span><span id="hardened-approval-section-description" class="sr-only">${s.t('shell.hardened.section')}</span><span id="hardened-approval-section-conditional-description" class="sr-only">${s.t('shell.hardened.section_conditional')}</span>`;
-  const key = ['configure', 'install'].includes(active) ? `<p class="hardened-approval-key${active === 'install' ? ' top' : ''}">${s.t('shell.hardened.key')}</p>` : '';
   const ghLink = `<a class="gh" href="https://example.invalid/repository" target="_blank" rel="noopener" title="${s.t('shell.github.title')}" aria-label="GitHub"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 0 0-3 19.5v-3.4c-2.8.6-3.4-1.2-3.4-1.2-.4-1.1-1.1-1.4-1.1-1.4-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 3 .8.1-.6.3-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9v2.8A10 10 0 0 0 12 2z"/></svg></a>`;
   const haLink = `<a class="pbtn" href="https://example.invalid/home-assistant" target="_blank" rel="noopener">${s.t('shell.open_in_ha')}</a>`;
   return shellHtml({
     ...options,
     rightControls: options.rightControls ?? `${haLink}${ghLink}`,
     bodyAttrs: `${options.bodyAttrs || ''}data-build="layout-gate"`,
-    body: `${description}\n${active === 'install' ? key : ''}\n${body}\n${active !== 'install' ? key : ''}`,
+    body,
     prefixes: options.prefixes || ['shell.', `${active}.`, 'runtime.'],
   });
 }

@@ -7,7 +7,6 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import io.panelassistant.android.LiveSettingApplyResult
 import io.panelassistant.android.LiveSettingAuthority
@@ -37,12 +36,11 @@ class NetworkAdbManagedConfigPostTest {
     }
 
     /** The lease owner as the door sees it; [releases] counts how often the door asked for the lease back. */
-    private class Owner(private val gives: Boolean, private val hardened: Boolean = false, private val onRelease: () -> Unit = {}) : ManagedNetworkAdb.Owner {
+    private class Owner(private val gives: Boolean) : ManagedNetworkAdb.Owner {
         var releases = 0
-        override fun hardened() = hardened
         override fun release(): Boolean {
             releases++
-            if (gives) { ManagedNetworkAdb.managed = false; onRelease() }
+            if (gives) ManagedNetworkAdb.managed = false
             return gives
         }
         override fun reconcile() {}
@@ -123,29 +121,21 @@ class NetworkAdbManagedConfigPostTest {
             }
         }
 
-    @Test fun `a Configure ON while Hardened mode holds ADB never asks for the lease`() =
+    @Test fun `a Configure ON on a formerly Hardened panel is a live Network ADB press`() =
         withFullReadServer { config, fixture ->
             capabilities(fixture, Capabilities(appCanSu = true, networkAdb = true))
             val applied = mutableListOf<String>()
-            setField(fixture.server, "applySetting", { _: String, value: String -> applied += value; false })
+            setField(fixture.server, "applySetting", { _: String, value: String -> applied += value; LiveSettingRequestOutcome.APPLIED })
             setField(fixture.server, "onReconfigure", { _: Set<String> -> })
             val pageOn = PageOn(LiveSettingRequestOutcome.APPLIED)
             setField(fixture.server, "pressNetworkAdbOn", pageOn)
-            assertTrue(config.setSecurityMode(io.panelassistant.android.Config.SecurityMode.HARDENED))
+            assertTrue(config.prefs.edit().putBoolean("device_local_hardened_security", true).commit())
             ManagedNetworkAdb.managed = true
-            val owner = Owner(gives = true, hardened = true)
-            ManagedNetworkAdb.owner = owner
             testApplication {
                 application { fixture.mount(this) }
-                val response = client.post("/api/v1/config") {
-                    header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
-                    setBody(JSONObject(mapOf("network_adb" to true)).toString())
-                }
-                val text = response.bodyAsText()
-                assertEquals(HttpStatusCode.Conflict, response.status, text)
-                assertEquals("network-adb-incompatible-with-hardened-mode", JSONObject(text).getString("error"))
-                assertEquals(0, owner.releases)
-                assertTrue(pageOn.origins.isEmpty(), "Hardened mode refuses the ON before it is pressed")
+                val text = postConfig(mapOf("network_adb" to true)).bodyAsText()
+                assertTrue(JSONObject(text).getBoolean("ok"), text)
+                assertEquals(1, pageOn.origins.size)
                 assertTrue(applied.isEmpty())
             }
         }
@@ -223,9 +213,9 @@ class NetworkAdbManagedConfigPostTest {
             val live = mapOf("panel_id" to "test_panel", "friendly_name" to "Test panel")
             // A desired ON an older version journalled while its lease already held ADB.
             val queued = mapOf("network_adb" to "true", "touch_sound" to "false")
-            fun values(managed: Boolean, works: Boolean = true, external: Boolean = false) = JSONObject(ConfigValueProjection(
+            fun values(managed: Boolean, external: Boolean = false) = JSONObject(ConfigValueProjection(
                 config, { live }, { live }, { queued }, { emptySet() }, { "{}" }, { "{}" }, { null },
-                networkAdbManaged = { managed }, networkAdbOwnerSwitchWorks = { works }, networkAdbExternal = { external },
+                networkAdbManaged = { managed }, networkAdbExternal = { external },
             ).valuesJson(null))
 
             val keptOff = values(true)
@@ -233,9 +223,7 @@ class NetworkAdbManagedConfigPostTest {
             assertFalse(keptOff.getJSONObject("apply_pending").has("network_adb"))
             assertEquals("false", keptOff.getJSONObject("apply_pending").getString("touch_sound"))
             assertEquals("available", keptOff.getString("network_adb_owner_switch"), "one press opens ADB")
-            assertFalse(keptOff.getBoolean("hardened_mode"))
-
-            assertTrue(values(true, works = false).isNull("network_adb_owner_switch"), "Hardened mode holds it")
+            assertFalse(keptOff.has("hardened_mode"))
 
             val firmwareOpen = values(false, external = true)
             assertFalse(firmwareOpen.getBoolean("network_adb_managed"))

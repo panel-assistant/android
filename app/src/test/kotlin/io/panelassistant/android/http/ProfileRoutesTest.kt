@@ -336,31 +336,6 @@ class ProfileRoutesTest {
     }
 
     @Test
-    fun activationApprovalSummaryNamesPinnedAndRollbackTargets() = testApplication {
-        val admin = FakeProfileAdmin()
-        val summaries = mutableListOf<String>()
-        application {
-            routing {
-                route("/api/v1") {
-                    profileRoutes(ProfileRouteDependencies(admin, authorize = { _, _, _, summary ->
-                        summaries += summary
-                        true
-                    }))
-                }
-            }
-        }
-        val select = """{"id":"${admin.local.ref.id}","revision":"${admin.local.ref.revision}","expected_catalog_revision":3,"confirm":true}"""
-        assertEquals(HttpStatusCode.Accepted, postJson("/api/v1/profiles/select", select).status)
-        val rollback = """{"expected_catalog_revision":3,"confirm":true}"""
-        assertEquals(HttpStatusCode.Accepted, postJson("/api/v1/profiles/rollback", rollback).status)
-
-        assertTrue(summaries[0].contains(admin.local.ref.id))
-        assertTrue(summaries[0].contains(admin.local.ref.revision.take(16)))
-        assertTrue(summaries[1].contains(admin.bundled.ref.id))
-        assertTrue(summaries[1].contains(admin.bundled.ref.revision.take(16)))
-    }
-
-    @Test
     fun activationIsAbortedWhenDestructiveLaneIsBusyOrRestartSchedulingFails() = testApplication {
         val admin = FakeProfileAdmin()
         var aborts = 0

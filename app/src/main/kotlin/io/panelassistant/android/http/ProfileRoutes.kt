@@ -14,7 +14,6 @@ import io.panelassistant.android.device.profile.ProfileSelection
 import io.panelassistant.android.device.profile.ProfileStatus
 import io.panelassistant.android.device.profile.ProfileSummary
 import io.panelassistant.android.device.profile.ProfileSoc
-import io.panelassistant.android.security.SensitiveOperation
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -50,7 +49,6 @@ internal data class ProfileRouteDependencies(
     val abortPendingRestart: (String) -> Boolean = { false },
     val readOnly: ProfileRouteReadOnlyProviders = ProfileRouteReadOnlyProviders(),
     val hardMaxYamlBytes: Long = MAX_PROFILE_YAML_BYTES,
-    val authorize: suspend (OpCall, SensitiveOperation, String, String) -> Boolean = { _, _, _, _ -> true },
 )
 
 internal data class ProfileRestartRejection(
@@ -254,20 +252,6 @@ private suspend fun handleSelection(
         }
         ProfileSelection.Pinned(ref)
     }
-    val approvalTarget = if (rollback) dependencies.admin.status().lastKnownGood else selection
-    val targetSummary = when (approvalTarget) {
-        ProfileSelection.Auto -> "automatic device matching"
-        is ProfileSelection.Pinned ->
-            "${approvalTarget.ref.id}@${approvalTarget.ref.revision.take(16)}"
-        null -> "no recorded last-known-good profile"
-    }
-    if (!dependencies.authorize(
-            call,
-            SensitiveOperation.PROFILE_ACTIVATE,
-            exactHttpApprovalPayload(call, sha256Hex(request.toString().toByteArray(Charsets.UTF_8))),
-            if (rollback) "Roll back to $targetSummary" else "Activate $targetSummary and restart Panel Assistant",
-        )
-    ) return
     val mutation = if (rollback) {
         dependencies.admin.rollbackToLastKnownGood(expectedRevision)
     } else {

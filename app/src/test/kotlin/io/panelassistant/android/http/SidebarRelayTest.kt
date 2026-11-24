@@ -96,7 +96,7 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
     /** One session's management requests, fed events as Home Assistant sends them and drained as the session loop does. */
     private inner class Session(
         door: () -> io.panelassistant.android.ManageDoor?,
-        serve: suspend (String, JSONObject, () -> Unit) -> io.panelassistant.android.panelassistant.PanelAssistantManageReply? = { _, _, _ -> null },
+        serve: suspend (String, JSONObject) -> io.panelassistant.android.panelassistant.PanelAssistantManageReply? = { _, _ -> null },
     ) : AutoCloseable {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val requests = PanelAssistantManagementRequests(
@@ -222,7 +222,7 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
                 origins += request.origin
                 ManageReply("applied", null, JSONObject().put("written", true))
             }
-            Session({ fixture.door }) { op, args, onPending -> fixture.server.managementRequest(op, args, onPending, auth) }.use { session ->
+            Session({ fixture.door }) { op, args -> fixture.server.managementRequest(op, args, auth) }.use { session ->
                 session.deliver(manage("w1", "probe.write"))
                 session.deliver(manage("w2", "probe.write", relayed = false))
 
@@ -240,7 +240,7 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
         // The page gives backup, restore, config import and APK install two minutes (deadline_ms 120000).
         PaneldServerHttpFixture().use { fixture ->
             fixture.manageTable.register("probe.long", ManageKind.COMMAND) { ManageReply("applied", null, JSONObject()) }
-            Session({ fixture.door }) { op, args, onPending -> fixture.server.managementRequest(op, args, onPending, auth) }.use { session ->
+            Session({ fixture.door }) { op, args -> fixture.server.managementRequest(op, args, auth) }.use { session ->
                 session.deliver(manage("l1", "probe.long").put("deadline_ms", 120_000))
                 assertEquals("applied", session.answer("l1").getString("outcome"))
             }
@@ -250,7 +250,7 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
     @Test fun aMalformedOriginNeverRunsAndNeverAsPanelAssistant() {
         val ran = AtomicInteger()
         val table = ManageTable().apply { register("probe.write", ManageKind.COMMAND) { ran.incrementAndGet(); ManageReply("applied", null) } }
-        Session({ tableDoor(table) }) { _, _, _ -> ran.incrementAndGet(); null }.use { session ->
+        Session({ tableDoor(table) }) { _, _ -> ran.incrementAndGet(); null }.use { session ->
             session.deliver(manage("m1", "probe.write").put("origin", JSONObject().put("user", "x y")))
             val answer = session.answer("m1")
             assertEquals(listOf("refused", "invalid_format"), listOf(answer.getString("outcome"), answer.getString("code")))
@@ -261,7 +261,7 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
     @Test fun aRelayConnectionEndsWithItsDispatcherGenerationAndItsNextRequestReachesTheLiveOne() {
         val generations = mutableListOf<String>()
         val table = ManageTable()
-        fun generation(name: String) = io.panelassistant.android.ManageOperations(table, { LocalApprovalBroker.instance }).also {
+        fun generation(name: String) = io.panelassistant.android.ManageOperations(table).also {
             generations += name
         }
         table.register("probe.read", ManageKind.READ) { ManageReply("applied", null, JSONObject().put("generation", generations.last())) }
@@ -281,81 +281,23 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
         }
     }
 
-    @Test fun inHardenedModeARelayedExemptOperationRunsAndANonExemptOneAnswersInterimPendingApproval() = testApplication {
-        val table = ManageTable()
-        application {
-            paneldRoot({ emptySet() }, { false }, { "/setup" }) {
-                serveOperations(table)
-                route("/api/v1") {
-                    ops {
-                        for ((path, operation) in listOf("exempt" to SensitiveOperation.DISPLAY_CONFIGURATION, "guarded" to SensitiveOperation.BACKUP_EXPORT)) {
-                            post("/probe/$path") {
-                                if (!authorizeSensitiveRequest(call, true, operation, path, path, LocalApprovalBroker.instance)) return@post
-                                call.respondText("""{"ok":true}""", ContentType.Application.Json)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        startApplication()
-        Session({ tableDoor(table, approvalPollMs = 20) }).use { session ->
-            session.deliver(manage("e1", "probe.exempt"))
-            assertEquals("applied", session.answer("e1").getString("outcome"))
-
-            session.deliver(manage("g1", "probe.guarded"))
-            val interim = session.await("interim answer") { it.optString("command_id") == "g1" }
-            assertEquals(listOf("pending_approval", "true"), listOf(interim.getString("outcome"), interim.get("interim").toString()))
-            val pending = LocalApprovalBroker.instance.pending().single()
-            assertEquals(listOf(SensitiveOperation.BACKUP_EXPORT, "user:$USER"), listOf(pending.operation, pending.peer))
-            assertTrue(LocalApprovalBroker.instance.approve(pending.id))
-            assertEquals("applied", session.answer("g1").getString("outcome"))
-        }
-    }
-
-    @Test fun inHardenedModeARelayedReloadCommandRunsAndARelayedRebootAnswersInterimPendingApprovalBoundToItsUser() {
-        val rig = rig(deviceSecure = false, configure = { assertTrue(it.setSecurityMode(io.panelassistant.android.Config.SecurityMode.HARDENED)) })
+    @Test fun aRelayedCameraDenialAnswersItsRequesterAndLeavesTheCameraOff() {
+        val rig = rig(hasCamera = true, deviceSecure = false)
         try {
             Session({ rig.commands }).use { session ->
-                session.deliver(command("c1", "reload"))
-                assertEquals("applied", session.answer("c1").getString("outcome"))
-
-                session.deliver(command("c2", "reboot"))
-                val interim = session.await("interim answer") { it.optString("command_id") == "c2" }
+                session.deliver(command("d1", "camera_enabled", true))
+                val interim = session.await("interim answer to d1") { it.optString("command_id") == "d1" }
                 assertEquals(listOf("pending_approval", "true"), listOf(interim.getString("outcome"), interim.get("interim").toString()))
                 val pending = LocalApprovalBroker.instance.pending().single()
-                assertEquals(listOf(SensitiveOperation.DEVICE_REBOOT, "user:$USER"), listOf(pending.operation, pending.peer))
-            }
-        } finally {
-            rig.close()
-        }
-    }
-
-    // A release check once reported that Deny on the approval card left the requester without an answer.
-    @Test fun inHardenedModeDenyingARelayedCommandsApprovalOnThePanelAnswersItsRequesterRefusedApprovalDenied() {
-        val rig = rig(
-            hasCamera = true,
-            deviceSecure = false,
-            configure = { assertTrue(it.setSecurityMode(io.panelassistant.android.Config.SecurityMode.HARDENED)) },
-        )
-        try {
-            Session({ rig.commands }).use { session ->
-                // The camera asks in either mode; a reboot asks only because the panel is Hardened.
-                for ((id, channel, value) in listOf(Triple("d1", "camera_enabled", true), Triple("d2", "reboot", null))) {
-                    session.deliver(command(id, channel, value))
-                    val interim = session.await("interim answer to $id") { it.optString("command_id") == id }
-                    assertEquals(listOf("pending_approval", "true"), listOf(interim.getString("outcome"), interim.get("interim").toString()))
-                    val pending = LocalApprovalBroker.instance.pending().single()
-                    assertEquals("user:$USER", pending.peer)
-                    // What the card's Deny button does.
-                    assertTrue(LocalApprovalBroker.instance.deny(pending.id))
-                    val answer = session.answer(id)
-                    assertEquals(
-                        "$channel answers its requester once denied",
-                        listOf(TOKEN, "refused", "approval_denied"),
-                        listOf(answer.getString("session"), answer.getString("outcome"), answer.getString("code")),
-                    )
-                }
+                assertEquals(SensitiveOperation.CAMERA_ENABLE, pending.operation)
+                assertEquals("user:$USER", pending.peer)
+                // What the approval card's Deny button does.
+                assertTrue(LocalApprovalBroker.instance.deny(pending.id))
+                val answer = session.answer("d1")
+                assertEquals(
+                    listOf(TOKEN, "refused", "approval_denied"),
+                    listOf(answer.getString("session"), answer.getString("outcome"), answer.getString("code")),
+                )
                 assertFalse("a denied camera stays off", rig.config.cameraEnabled)
             }
         } finally {
@@ -513,8 +455,7 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
         }
     }
 
-    /** Send [op] with a body the reader uploaded, from a relayed user on a Hardened panel, approve it on the panel, and give the final answer. */
-    private fun relayedApprovedBodyRequest(fixture: PaneldServerHttpFixture, op: String, body: ByteArray, token: String, repeated: Boolean = false): JSONObject {
+    private fun relayedBodyRequest(fixture: PaneldServerHttpFixture, op: String, body: ByteArray, token: String, repeated: Boolean = false): JSONObject {
         served[token] = body
         val blob = JSONObject().put("url", PanelAssistantBlobs.PATH + token).put("size", body.size)
             .put("sha256", sha256(body)).put("type", "application/octet-stream")
@@ -522,27 +463,21 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
         val before = kept()
         return Session({ fixture.door }).use { session ->
             session.deliver(manage("a1", op, JSONObject().put("blob", blob).put("blob_token", "answer-token-00001")))
-            val interim = session.await("interim answer") { it.optString("command_id") == "a1" }
-            assertEquals(interim.toString(), "pending_approval", interim.getString("outcome"))
-            // Panel Assistant sending the same request again while it waits joins the held run.
             if (repeated) session.deliver(manage("a1", op, JSONObject().put("blob", blob).put("blob_token", "answer-token-00002")))
-            val pending = LocalApprovalBroker.instance.pending().single()
-            assertEquals("user:$USER", pending.peer)
-            assertTrue(LocalApprovalBroker.instance.approve(pending.id))
             session.answer("a1").also { assertEquals("the body is deleted with the final answer", emptySet<java.io.File>(), kept() - before) }
         }
     }
 
-    @Test fun aRelayedRestoreOnAHardenedPanelRunsAfterItsApprovalHavingReadItsOneUseBlobOnce() {
+    @Test fun aRelayedRestoreReadsItsOneUseBlobOnce() {
         withFullReadServer { config, fixture ->
-            assertTrue(config.setSecurityMode(io.panelassistant.android.Config.SecurityMode.HARDENED))
             testApplication {
                 application { fixture.mount(this) }
                 startApplication()
                 val backup = """{"kind":"ha-paneld-backup","schema":15,"config":{"friendly_name":"Restored from the sidebar"}}"""
-                val reply = relayedApprovedBodyRequest(fixture, "restore", backup.toByteArray(), "reader-token-restore1", repeated = true)
+                val reply = relayedBodyRequest(fixture, "restore", backup.toByteArray(), "reader-token-restore1", repeated = true)
 
                 assertEquals(reply.toString(), "applied", reply.getString("outcome"))
+                assertTrue(LocalApprovalBroker.instance.pending().isEmpty())
                 assertEquals(1, downloads["reader-token-restore1"]?.get())
                 val until = System.nanoTime() + 15_000_000_000L
                 while (config.friendlyName != "Restored from the sidebar" && System.nanoTime() < until) Thread.sleep(20)
@@ -551,49 +486,17 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
         }
     }
 
-    // Seen on a Hardened panel: the restore waited for an approval only Settings listed, so nobody saw it and it expired.
-    @Test fun aRelayedRestoreOnAHardenedPanelRaisesItsApprovalOnThePanelsScreenOnceAndApprovingItThereRunsIt() {
-        val screen = CopyOnWriteArrayList<String>()
-        val broker = LocalApprovalBroker.instance
-        io.panelassistant.android.ApprovalPrompt(
-            broker,
-            wake = { screen += "wake" },
-            launch = { screen += "prompt: " + broker.pending().joinToString { "${it.operation} for ${it.peer}" }; true },
-            post = { it() },
-        ).use {
-            withFullReadServer { config, fixture ->
-                assertTrue(config.setSecurityMode(io.panelassistant.android.Config.SecurityMode.HARDENED))
-                testApplication {
-                    application { fixture.mount(this) }
-                    startApplication()
-                    val backup = """{"kind":"ha-paneld-backup","schema":15,"config":{"friendly_name":"Approved on the panel"}}"""
-                    val reply = relayedApprovedBodyRequest(fixture, "restore", backup.toByteArray(), "reader-token-restore2", repeated = true)
-
-                    assertEquals(reply.toString(), "applied", reply.getString("outcome"))
-                    val until = System.nanoTime() + 15_000_000_000L
-                    while (config.friendlyName != "Approved on the panel" && System.nanoTime() < until) Thread.sleep(20)
-                    assertEquals("Approved on the panel", config.friendlyName)
-                }
-            }
-        }
-        assertEquals(
-            "the panel wakes and shows the restore's approval once, though the request arrived twice",
-            listOf("wake", "prompt: ${SensitiveOperation.BACKUP_RESTORE} for user:$USER"),
-            screen,
-        )
-    }
-
-    @Test fun aRelayedConfigImportOverTheFrameLimitOnAHardenedPanelAppliesAfterItsApprovalHavingReadItsOneUseBlobOnce() {
+    @Test fun aRelayedConfigImportOverTheFrameLimitReadsItsOneUseBlobOnce() {
         withFullReadServer { config, fixture ->
-            assertTrue(config.setSecurityMode(io.panelassistant.android.Config.SecurityMode.HARDENED))
             testApplication {
                 application { fixture.mount(this) }
                 startApplication()
                 // Over the 256 KiB a frame carries, so the sidebar sends it as a blob.
                 val bundle = """{"kind":"ha-paneld-config","schema":1,"values":{"friendly_name":"Imported from the sidebar"}}""" + " ".repeat(300 * 1024)
-                val reply = relayedApprovedBodyRequest(fixture, "config.import", bundle.toByteArray(), "reader-token-import01")
+                val reply = relayedBodyRequest(fixture, "config.import", bundle.toByteArray(), "reader-token-import01")
 
                 assertEquals(reply.toString(), "applied", reply.getString("outcome"))
+                assertTrue(LocalApprovalBroker.instance.pending().isEmpty())
                 assertEquals(1, downloads["reader-token-import01"]?.get())
                 assertEquals("Imported from the sidebar", config.friendlyName)
             }
@@ -608,7 +511,7 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
                 startApplication()
                 val reply = requireNotNull(kotlinx.coroutines.runBlocking {
                     fixture.server.managementRequest(
-                        PanelAssistantTransportProtocol.MANAGE_BUNDLE, JSONObject().put("build", "old").put("blob_token", "bundle-token-0001"), {}, auth,
+                        PanelAssistantTransportProtocol.MANAGE_BUNDLE, JSONObject().put("build", "old").put("blob_token", "bundle-token-0001"), auth,
                     )
                 })
                 assertEquals("applied", reply.outcome)

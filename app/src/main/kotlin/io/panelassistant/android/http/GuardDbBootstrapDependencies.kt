@@ -7,6 +7,7 @@ import io.panelassistant.android.control.AdbController
 import io.panelassistant.android.control.CdpRelay
 import io.panelassistant.android.control.RemoteDebugAuthorityResult
 import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
+import io.panelassistant.android.guardDbMaintenanceSecurityReady
 import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.util.GuardDbAppStaging
 import io.panelassistant.android.util.GuardDbArmCoordinator
@@ -30,7 +31,7 @@ internal fun guardDbBootstrapDependencies(
     scope: CoroutineScope,
     pendingApks: PendingUploadStore,
     guardDbStaging: GuardDbAppStaging,
-    remoteDebugOff: () -> Boolean = { AdbController(appContext, config).hardenedRemoteDebugOff() },
+    remoteDebugOff: () -> Boolean = { AdbController(appContext, config).remoteDebugOff() },
 ): GuardDbBootstrapRouteDependencies = GuardDbBootstrapRouteDependencies(
     pendingUploads = pendingApks,
     staging = guardDbStaging,
@@ -46,31 +47,15 @@ internal fun guardDbBootstrapDependencies(
     bootNonce = ::guardDbBootNonce,
     monotonicMs = SystemClock::elapsedRealtime,
     httpPort = { config.httpPort },
-    hardened = { config.hardenedSecurityEnabled },
-    securityEpoch = {
-        RemoteDebugSecurityTransitionGate.withLock {
-            val epoch = RemoteDebugSecurityTransitionGate.hardenedAuthorityEpoch()
-                ?: return@withLock null
-            epoch.takeIf {
-                config.hardenedSecurityEnabled && CdpRelay.proveAbsent() &&
-                    remoteDebugOff() && config.hardenedSecurityEnabled &&
-                    CdpRelay.proveAbsent() &&
-                    RemoteDebugSecurityTransitionGate.hardenedAuthorityEpoch() == epoch
-            }
-        }
+    establishSecurityEpoch = {
+        RemoteDebugSecurityTransitionGate.establishDebugOffAuthority(CdpRelay::proveAbsent, remoteDebugOff)
     },
+    securityReady = { expectedEpoch -> guardDbSecurityReady(expectedEpoch, remoteDebugOff) },
     commitSentinel = { expectedEpoch, sentinel ->
         when (val authority = RemoteDebugSecurityTransitionGate.withEpoch(expectedEpoch) {
-            if (sentinel.securityAuthorityEpoch != expectedEpoch ||
-                RemoteDebugSecurityTransitionGate.hardenedAuthorityEpoch() != expectedEpoch ||
-                !config.hardenedSecurityEnabled || !CdpRelay.proveAbsent()
-            ) {
+            if (sentinel.securityAuthorityEpoch != expectedEpoch || !guardDbSecurityReady(expectedEpoch, remoteDebugOff)) {
                 return@withEpoch GuardDbSentinelCommit.SecurityRefused
             }
-            if (!remoteDebugOff() || !config.hardenedSecurityEnabled ||
-                !CdpRelay.proveAbsent() ||
-                RemoteDebugSecurityTransitionGate.hardenedAuthorityEpoch() != expectedEpoch
-            ) return@withEpoch GuardDbSentinelCommit.SecurityRefused
             val store = guardDbSentinelStore(appContext)
             val written = store.write(sentinel)
             val load = store.load()
@@ -89,7 +74,6 @@ internal fun guardDbBootstrapDependencies(
     authorize = { call, operation, payload, summary ->
         authorizeSensitiveRequest(
             call = call,
-            hardened = true,
             peer = call.request.origin.remoteAddress,
             operation = operation,
             payload = payload,
@@ -119,23 +103,13 @@ internal fun guardDbBootstrapDependencies(
     terminalRetirement = GuardDbTerminalRetirementRouteDependencies(
         client = GuardDbMaintenance.client,
         store = guardDbTerminalRetirementStore(appContext),
-        hardened = { config.hardenedSecurityEnabled },
-        securityEpoch = {
-            RemoteDebugSecurityTransitionGate.withLock {
-                val epoch = RemoteDebugSecurityTransitionGate.hardenedAuthorityEpoch()
-                    ?: return@withLock null
-                epoch.takeIf {
-                    config.hardenedSecurityEnabled && CdpRelay.proveAbsent() &&
-                        remoteDebugOff() && config.hardenedSecurityEnabled &&
-                        CdpRelay.proveAbsent() &&
-                        RemoteDebugSecurityTransitionGate.hardenedAuthorityEpoch() == epoch
-                }
-            }
+        establishSecurityEpoch = {
+            RemoteDebugSecurityTransitionGate.establishDebugOffAuthority(CdpRelay::proveAbsent, remoteDebugOff)
         },
+        securityReady = { expectedEpoch -> guardDbSecurityReady(expectedEpoch, remoteDebugOff) },
         authorize = { call, operation, payload, summary ->
             authorizeSensitiveRequest(
                 call = call,
-                hardened = true,
                 peer = call.request.origin.remoteAddress,
                 operation = operation,
                 payload = payload,
@@ -145,3 +119,12 @@ internal fun guardDbBootstrapDependencies(
         },
     ),
 )
+
+/** The caller holds the transition gate and must only verify the epoch bound to approval. */
+private fun guardDbSecurityReady(expectedEpoch: Long, remoteDebugOff: () -> Boolean): Boolean =
+    guardDbMaintenanceSecurityReady(
+        expectedEpoch = expectedEpoch,
+        durableDebugOffEpoch = RemoteDebugSecurityTransitionGate::debugOffAuthorityEpoch,
+        relayAbsent = CdpRelay::proveAbsent,
+        remoteDebugOff = remoteDebugOff,
+    )

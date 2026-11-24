@@ -66,7 +66,10 @@ class AdbController internal constructor(
         disableMarker = NetworkAdbDisableTransitionMarker(
             context.applicationContext.noBackupFilesDir.resolve(NETWORK_ADB_DISABLE_MARKER_FILE),
         ),
-        managedOff = { io.panelassistant.android.panelassistant.RootLocalAdbEndpoint().state()?.let { it.managed && !it.recoveryHold } == true },
+        managedOff = {
+            io.panelassistant.android.panelassistant.RootLocalAdbEndpoint().state()
+                ?.let { it.managed && !it.recoveryHold && !it.securityUnverified } == true
+        },
     )
 
     /** Root present — required to set the props and restart adbd. */
@@ -81,17 +84,12 @@ class AdbController internal constructor(
 
     private fun clearOwnership(): Boolean = config.setNetworkAdbEnabled(false) && config.setAdbOpenedByHelper(false)
 
-    /** Exact Hardened/Guard admission: durable OFF marker settled, ownership false, and live state
+    /** Guard admission requires a settled durable OFF marker, no ownership, and live state
      * repeatedly proven inactive. Caller composes this under [RemoteDebugSecurityTransitionGate]. */
-    internal fun hardenedRemoteDebugOff(): Boolean = !owned() &&
-        disableMarker.isAbsentDurably() && (managedOffProof() || proveInactive())
+    internal fun remoteDebugOff(): Boolean = !owned() && disableMarker.isAbsentDurably() &&
+        ((ManagedNetworkAdb.managed && managedOff()) || proveInactive())
 
-    private fun managedOffProof(): Boolean = ManagedNetworkAdb.managed && managedOff()
-
-    internal fun resealManagedHardened(): Boolean = RemoteDebugSecurityTransitionGate.withLock {
-        if (!config.hardenedSecurityEnabled || !managedOffProof() || !CdpRelay.proveAbsent() || !disableMarker.isAbsentDurably()) false
-        else clearOwnership() && RemoteDebugSecurityTransitionGate.sealHardened()
-    }
+    internal fun hasPendingDisable(): Boolean = disableMarker.isPending()
 
     /** App-readable positive observations remain authoritative; unknown reads use one fixed helper
      * observation on its admitted connection. Missing or refused helpers remain unknown. */
@@ -299,13 +297,12 @@ class AdbController internal constructor(
         val listener = replacementListener()
         if (listener == false) return config.recordNetworkAdbReplacement(null)
         if (listener != true) return false
-        val recordedOutcome = if (!ownerOff && !config.hardenedSecurityEnabled) config.setAdbOpenedByHelper(true)
+        val recordedOutcome = if (!ownerOff) config.setAdbOpenedByHelper(true)
         else RemoteDebugSecurityTransitionGate.mutate {
             // The old runtime's ManagedNetworkAdb state may still refer to the retired helper.
             // The normal durable OFF marker keeps an interrupted teardown eligible for recovery.
             if (disableMarker.arm()) {
-                if (completeDisableTransition()) resealHardenedAuthorityIfExact()
-                else Log.w("ha-paneld/adb", "Network ADB disable remains unsettled after helper replacement")
+                if (!completeDisableTransition()) Log.w("ha-paneld/adb", "Network ADB disable remains unsettled after helper replacement")
                 true
             } else {
                 Log.w("ha-paneld/adb", "Could not persist Network ADB disable after helper replacement")
@@ -361,9 +358,7 @@ class AdbController internal constructor(
         // socket. Closing the global WebView debugging surface before the potentially slow root teardown
         // prevents a previously-created WebView from remaining debuggable until its next rebuild.
         closeWebViewDebugging()
-        val complete = completeDisableTransition()
-        if (complete) resealHardenedAuthorityIfExact()
-        if (complete) ControlApplyOutcome.APPLIED else ControlApplyOutcome.FAILED
+        if (completeDisableTransition()) ControlApplyOutcome.APPLIED else ControlApplyOutcome.FAILED
     }
 
     /**
@@ -381,7 +376,6 @@ class AdbController internal constructor(
                 // unavailable, so a later reconnect retries instead of enabling TCP.
                 closeWebViewDebugging()
                 if (available()) completeDisableTransition()
-                resealHardenedAuthorityIfExact()
                 return@mutate
             }
             if (ManagedNetworkAdb.ownsRuntime()) return@mutate
@@ -394,30 +388,8 @@ class AdbController internal constructor(
                     listening = if (persisted && rootAvailable) listenerState() else null,
                 )
             ) apply()
-            resealHardenedAuthorityIfExact()
         }
     }
-
-    /** Commit Hardened only inside the same process-wide critical section that proves remote ADB
-     * inactive and removes any disable marker. */
-    internal fun commitHardenedWhenRemoteAdbInactive(commit: () -> Boolean): HardenedNetworkAdbAdmission =
-        RemoteDebugSecurityTransitionGate.mutate {
-            closeWebViewDebugging()
-            if (managedOffProof()) {
-                if (!clearOwnership() || !disableMarker.clear() || !disableMarker.isAbsentDurably()) return@mutate HardenedNetworkAdbAdmission.DISABLE_FAILED
-                return@mutate if (commit()) HardenedNetworkAdbAdmission.APPLIED else HardenedNetworkAdbAdmission.COMMIT_FAILED
-            }
-            val disableRequired = owned() || disableMarker.isPending()
-            completeHardenedNetworkAdbAdmission(
-                disableRequired = disableRequired,
-                finishDisable = ::completeDisableTransition,
-                proveInactive = ::proveInactive,
-                activeReadback = ::activeState,
-                ownershipEnabled = ::owned,
-                disableAbsentDurably = disableMarker::isAbsentDurably,
-                commitHardened = commit,
-            )
-        }
 
     /**
      * WebView refuses the debugging toggle off its UI thread ("Toggling of Web Contents Debugging must
@@ -452,20 +424,11 @@ class AdbController internal constructor(
     private fun apply(): Boolean =
         root.run(networkAdbEnableCommand())
 
-    private fun resealHardenedAuthorityIfExact() {
-        if (config.hardenedSecurityEnabled && CdpRelay.proveAbsent() && hardenedRemoteDebugOff()) {
-            check(RemoteDebugSecurityTransitionGate.sealHardened()) {
-                "durable Hardened security authority publication failed"
-            }
-        }
-    }
-
     /** UI status — ha-paneld-persisted vs merely externally-active vs off. */
     fun statusText(): String {
         val active = activeState()
         return when {
             ManagedNetworkAdb.managed -> when {
-                config.hardenedSecurityEnabled -> "off (Hardened mode)"
                 config.adbKeepOff -> "off (Keep ADB off)"
                 else -> "off (held; the Network ADB switch opens it)"
             }
@@ -512,8 +475,8 @@ class AdbController internal constructor(
     }
 }
 
-/** One process-wide lock serializes remote-debug proof and security-mode authority changes. Callers that
- * compose CdpRelay state, ADB state, Hardened/Relaxed config, or an ARM sentinel must hold this gate for
+/** One process-wide lock serializes remote-debug proof and authority changes. Callers that
+ * compose CdpRelay state, ADB state, or an ARM sentinel must hold this gate for
  * the complete proof-and-commit sequence. JVM monitors are reentrant, so gated compositions may call the
  * AdbController methods above without changing lock order. */
 internal object RemoteDebugSecurityTransitionGate {
@@ -530,14 +493,25 @@ internal object RemoteDebugSecurityTransitionGate {
 
     fun authorityEpoch(): Long = synchronized(lock) { epoch }
 
-    fun hardenedAuthorityEpoch(): Long? = synchronized(lock) {
+    fun debugOffAuthorityEpoch(): Long? = synchronized(lock) {
         val authority = (authorityStore?.load() as? RemoteDebugSecurityAuthorityLoad.Valid)?.authority
         authority?.epoch?.takeIf { authority.state == RemoteDebugSecurityState.HARDENED && it == epoch }
     }
 
-    fun sealHardened(): Boolean = synchronized(lock) {
+    fun sealDebugOff(): Boolean = synchronized(lock) {
         val store = authorityStore ?: return@synchronized false
-        store.publishHardened(epoch) && hardenedAuthorityEpoch() == epoch
+        store.publishHardened(epoch) && debugOffAuthorityEpoch() == epoch
+    }
+
+    /** Guard may establish authority only with fresh, passive proof that both debug routes are off. */
+    fun establishDebugOffAuthority(relayAbsent: () -> Boolean, remoteDebugOff: () -> Boolean): Long? = synchronized(lock) {
+        val store = authorityStore ?: return@synchronized null
+        val existing = debugOffAuthorityEpoch()
+        if (!relayAbsent() || !remoteDebugOff() || !relayAbsent()) return@synchronized null
+        if (existing != null) return@synchronized existing.takeIf { debugOffAuthorityEpoch() == it }
+        val transition = store.publishTransition() ?: return@synchronized null
+        epoch = transition.epoch
+        epoch.takeIf { sealDebugOff() }
     }
 
     fun <T> mutate(action: () -> T): T = synchronized(lock) {
@@ -561,14 +535,6 @@ internal object RemoteDebugSecurityTransitionGate {
 internal sealed interface RemoteDebugAuthorityResult<out T> {
     data object Changed : RemoteDebugAuthorityResult<Nothing>
     data class Value<T>(val value: T) : RemoteDebugAuthorityResult<T>
-}
-
-internal enum class HardenedNetworkAdbAdmission {
-    APPLIED,
-    DISABLE_FAILED,
-    ACTIVE,
-    UNVERIFIED,
-    COMMIT_FAILED,
 }
 
 /** A regular marker with unexpected contents is still pending. A directory, symlink, unreadable entry,
@@ -600,7 +566,7 @@ internal class NetworkAdbDisableTransitionMarker(private val file: File) {
     }
 
     /** Directory fsync makes a prior unlink authoritative even when its original clear call died or
-     * reported failure after removing the entry. Hardened admission requires this stronger absence. */
+     * reported failure after removing the entry. Guard admission requires this stronger absence. */
     fun isAbsentDurably(): Boolean {
         if (isPending()) return false
         return runCatching {
@@ -650,38 +616,11 @@ internal fun completeNetworkAdbDisableTransition(
     return !disablePending()
 }
 
-/** Hardened admission consumes the same disable state machine. A completed disable already includes the
- * settled property + IPv4/IPv6 listener proof; an externally-owned/absent transition needs a fresh proof. */
-internal fun completeHardenedNetworkAdbAdmission(
-    disableRequired: Boolean,
-    finishDisable: () -> Boolean,
-    proveInactive: () -> Boolean,
-    activeReadback: () -> Boolean?,
-    ownershipEnabled: () -> Boolean,
-    disableAbsentDurably: () -> Boolean,
-    commitHardened: () -> Boolean,
-): HardenedNetworkAdbAdmission {
-    val settledInactive = if (disableRequired) finishDisable() else proveInactive()
-    if (!settledInactive) {
-        if (disableRequired) return HardenedNetworkAdbAdmission.DISABLE_FAILED
-        return when (activeReadback()) {
-            true -> HardenedNetworkAdbAdmission.ACTIVE
-            else -> HardenedNetworkAdbAdmission.UNVERIFIED
-        }
-    }
-    if (ownershipEnabled() || !disableAbsentDurably()) return HardenedNetworkAdbAdmission.DISABLE_FAILED
-    return if (commitHardened()) {
-        HardenedNetworkAdbAdmission.APPLIED
-    } else {
-        HardenedNetworkAdbAdmission.COMMIT_FAILED
-    }
-}
-
 /**
  * The first step of every Network ADB ON, whatever its door (the settings page, Home Assistant's switch, a
  * restore), straight before it is applied: the owner's switch always works, so an ON switches Keep ADB off
- * off and has the helper's lease give ADB back now. True when nothing holds ADB off afterwards. Hardened mode
- * is refused before this, at each door. It runs in the owner's turn (ManagedNetworkAdb.turn), blocks briefly
+ * off and has the helper's lease give ADB back now. True when nothing holds ADB off afterwards.
+ * It runs in the owner's turn (ManagedNetworkAdb.turn), blocks briefly
  * on the helper and must not hold the transition gate.
  */
 internal fun openForNetworkAdbOn(config: Config): Boolean {
@@ -695,20 +634,9 @@ internal fun openForNetworkAdbOn(config: Config): Boolean {
 
 /** Set just before this app asks its root helper to reopen ADB, under the same gate, so an owner's OFF that runs
  *  after the reopen finds the port this app's own and closes it; cleared when that reopen failed or a lease has
- *  closed ADB again. Hardened mode never reopens ADB. */
+ *  closed ADB again. */
 internal fun adbOpenedByHelper(config: Config, open: Boolean) {
-    if (!open || !config.hardenedSecurityEnabled) config.setAdbOpenedByHelper(open)
-}
-
-/**
- * The owner has switched the panel back to Relaxed mode, at the panel: a lease Hardened mode held that Keep ADB
- * off does not want ends now, so nothing ends it later in the background. True when nothing holds ADB off
- * afterwards that the owner does not want. Runs in the owner's turn; blocks briefly on the helper and must not
- * hold the transition gate. Nobody reads its answer, so it is never withdrawn: while the helper answers an
- * earlier request it runs straight after.
- */
-internal fun endLeaseOnRelaxed(config: Config): Boolean = ManagedNetworkAdb.turn(refuseIfLate = false, waiting = true) {
-    config.hardenedSecurityEnabled || config.adbKeepOff || ManagedNetworkAdb.releaseForRelaxed()
+    config.setAdbOpenedByHelper(open)
 }
 
 /**
@@ -725,11 +653,11 @@ internal fun liveOwnerDoor(config: Config, key: String, value: String): Boolean 
 
 /**
  * The settings page's Keep ADB off OFF, straight before it is applied: the lease gives ADB back now, or the OFF
- * is refused there and never queued. True when nothing holds ADB off afterwards, or Hardened mode does (which
- * the OFF does not change). Blocks briefly on the helper; must not hold the transition gate.
+ * is refused there and never queued. True when nothing holds ADB off afterwards. Blocks briefly on the helper;
+ * must not hold the transition gate.
  */
 internal fun openForKeepAdbOffOff(config: Config): Boolean {
-    if (!ManagedNetworkAdb.managed || !ManagedNetworkAdb.ownerSwitchWorks()) return true
+    if (!ManagedNetworkAdb.managed) return true
     if (!config.setAdbKeepOff(false)) return false
     if (ManagedNetworkAdb.releaseForOwner()) {
         // An explicit successful give-back supersedes a previous switch OFF.
@@ -751,10 +679,8 @@ internal fun networkAdbDiagnostic(
     persisted: Boolean,
     active: Boolean?,
     managed: Boolean = false,
-    hardened: Boolean = false,
     replacementOwnershipPending: Boolean = false,
 ): String = when {
-    managed && hardened -> "off (Hardened mode)"
     managed -> "off (Keep ADB off; the Network ADB switch opens it)"
     persisted && active == true -> "persistent (5555) · listening"
     persisted && active == false -> "persistent (5555) · NOT listening; Panel Assistant re-asserts it when it next starts"
@@ -799,8 +725,8 @@ internal fun networkAdbActiveState(
 }
 
 /** Properties describe adbd's requested transports; the kernel socket tables prove that the classic
- *  listener they are meant to control has actually disappeared. Either positive wins, and Hardened
- *  admission receives false only when both independent observations are authoritatively inactive. */
+ *  listener they are meant to control has actually disappeared. Either positive wins. Guard maintenance
+ *  receives false only when both independent observations are authoritatively inactive. */
 internal fun remoteAdbActiveState(propertyState: Boolean?, listenerState: Boolean?): Boolean? = when {
     propertyState == true || listenerState == true -> true
     propertyState == false && listenerState == false -> false

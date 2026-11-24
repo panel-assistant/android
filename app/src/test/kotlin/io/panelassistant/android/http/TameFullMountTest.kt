@@ -2,7 +2,6 @@ package io.panelassistant.android.http
 
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
-import io.panelassistant.android.Config
 import io.panelassistant.android.control.TameController
 import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.panelassistant.PanelAssistantManagement
@@ -10,7 +9,6 @@ import io.panelassistant.android.panelassistant.PanelAssistantManagementRequests
 import io.panelassistant.android.panelassistant.PanelAssistantSession
 import io.panelassistant.android.panelassistant.PanelAssistantSessionEvent
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
-import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.ktor.client.request.header
 import io.ktor.client.request.get
@@ -69,32 +67,27 @@ class TameFullMountTest {
         }
     }
 
-    @Test fun `hand back and record routes retain real approval before package ownership access`() {
+    @Test fun `an old mode preference never blocks the hand back and record ownership checks`() {
         PaneldServerHttpFixture().use { fixture ->
             prepare(fixture)
-            assertTrue(fixture.config.setSecurityMode(Config.SecurityMode.HARDENED))
-            LocalApprovalBroker.instance.clear()
-            try {
-                testApplication {
-                    application {
-                        intercept(ApplicationCallPipeline.Setup) {
-                            context.mutableOriginConnectionPoint.remoteAddress = "192.168.50.20"
-                        }
-                        fixture.mount(this)
+            fixture.values["device_local_hardened_security"] = true
+            testApplication {
+                application {
+                    intercept(ApplicationCallPipeline.Setup) {
+                        context.mutableOriginConnectionPoint.remoteAddress = "192.168.50.20"
                     }
-                    for (path in listOf("hand-back-home", "tame/record")) {
-                        val pending = client.post("/api/v1/$path") {
-                            header(HttpHeaders.ContentType, ContentType.Application.FormUrlEncoded.toString())
-                            setBody("pkg=com.vendor.keep")
-                        }
-                        assertEquals(HttpStatusCode.Accepted, pending.status)
-                        assertEquals("approval-required", JSONObject(pending.bodyAsText()).getString("error"))
-                        LocalApprovalBroker.instance.clear()
-                    }
-                    assertEquals(emptyList(), fixture.config.tameVendorPackages)
+                    fixture.mount(this)
                 }
-            } finally {
-                LocalApprovalBroker.instance.clear()
+                val handBack = client.post("/api/v1/hand-back-home")
+                assertEquals(HttpStatusCode.Conflict, handBack.status)
+                assertEquals("package-state-unknown", JSONObject(handBack.bodyAsText()).getString("error"))
+                val record = client.post("/api/v1/tame/record") {
+                    header(HttpHeaders.ContentType, ContentType.Application.FormUrlEncoded.toString())
+                    setBody("pkg=com.vendor.keep")
+                }
+                assertEquals(HttpStatusCode.ServiceUnavailable, record.status)
+                assertEquals("unknown", JSONObject(record.bodyAsText()).getString("result"))
+                assertEquals(emptyList(), fixture.config.tameVendorPackages)
             }
         }
     }
@@ -148,29 +141,25 @@ class TameFullMountTest {
         }
     }
 
-    @Test fun `full mount requires physical approval before enabling a vendor package`() {
+    @Test fun `recommended taming starts on the first request with an old mode preference`() {
         PaneldServerHttpFixture().use { fixture ->
             prepare(fixture)
-            assertTrue(fixture.config.setSecurityMode(Config.SecurityMode.HARDENED))
-            LocalApprovalBroker.instance.clear()
-            try {
-                testApplication {
-                    application {
-                        intercept(ApplicationCallPipeline.Setup) {
-                            context.mutableOriginConnectionPoint.remoteAddress = "192.168.50.20"
-                        }
-                        fixture.mount(this)
+            fixture.values["device_local_hardened_security"] = true
+            testApplication {
+                application {
+                    intercept(ApplicationCallPipeline.Setup) {
+                        context.mutableOriginConnectionPoint.remoteAddress = "192.168.50.20"
                     }
-                    val pending = client.post("/api/v1/tame") {
-                        header(HttpHeaders.ContentType, ContentType.Application.FormUrlEncoded.toString())
-                        setBody("action=untame&pkg=com.vendor.keep")
-                    }
-                    assertEquals(HttpStatusCode.Accepted, pending.status)
-                    assertEquals("approval-required", JSONObject(pending.bodyAsText()).getString("error"))
-                    assertEquals(emptyList(), fixture.config.tameVendorPackages)
+                    fixture.mount(this)
                 }
-            } finally {
-                LocalApprovalBroker.instance.clear()
+                val accepted = client.post("/api/v1/tame") {
+                    header(HttpHeaders.ContentType, ContentType.Application.FormUrlEncoded.toString())
+                    header(HttpHeaders.Accept, ContentType.Application.Json.toString())
+                    setBody("action=recommended")
+                }
+                assertEquals(HttpStatusCode.OK, accepted.status)
+                assertEquals("started", JSONObject(accepted.bodyAsText()).getString("status"))
+                assertEquals(emptyList(), fixture.config.tameVendorPackages)
             }
         }
     }
@@ -217,7 +206,7 @@ class TameFullMountTest {
                     scope,
                     PanelAssistantManagement.of(
                         { error("no snapshot") }, { _, _ -> error("no settings") }, { fixture.door },
-                        serve = { op, args, onPending -> fixture.server.managementRequest(op, args, onPending, auth) },
+                        serve = { op, args -> fixture.server.managementRequest(op, args, auth) },
                     ),
                     PanelAssistantSession(5, SESSION, listOf("management", "local_adb"), "1.0.0"),
                     { System.nanoTime() / 1_000_000 },
@@ -273,75 +262,55 @@ class TameFullMountTest {
         }
     }
 
-    /**
-     * Panel Assistant asks for the hand back over its session first, and falls back to HTTP only when the
-     * session cannot carry it. In hardened mode the session's request passes the same check as the HTTP route:
-     * it waits for Approve on the panel, the panel's package ownership is not read until then, and once
-     * approved it reaches the same route.
-     */
-    @Test fun `in hardened mode Panel Assistant's session hand back waits for approval on the panel as HTTP does`() {
+    @Test fun `Panel Assistant session hand back reaches the ownership check without a pending reply`() {
         PaneldServerHttpFixture().use { fixture ->
             var observations = 0
             prepare(fixture) { observations++ }
-            assertTrue(fixture.config.setSecurityMode(Config.SecurityMode.HARDENED))
-            LocalApprovalBroker.instance.clear()
-            try {
-                testApplication {
-                    application { fixture.mount(this) }
-                    startApplication()
-                    val auth = HaApiSessionProvider { error("Hand back moves no blobs") }
-                    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-                    val requests = PanelAssistantManagementRequests(
-                        scope,
-                        PanelAssistantManagement.of(
-                            { error("no snapshot") }, { _, _ -> error("no settings") }, { fixture.door },
-                            serve = { op, args, onPending -> fixture.server.managementRequest(op, args, onPending, auth) },
-                        ),
-                        PanelAssistantSession(5, SESSION, listOf("management"), "1.0.0"),
-                        { System.nanoTime() / 1_000_000 },
-                    )
-                    var messageId = 2L
-                    // The waiting answer is a pending_approval for the same command, ahead of its final answer.
-                    suspend fun next(commandId: String, pending: Boolean): JSONObject {
-                        val until = System.nanoTime() + 15_000_000_000L
-                        while (System.nanoTime() < until) {
-                            while (true) {
-                                val sent = JSONObject(requests.next(messageId++) ?: break)
-                                if (sent.optString("command_id") == commandId &&
-                                    (sent.optString("outcome") == PanelAssistantTransportProtocol.OUTCOME_PENDING_APPROVAL) == pending
-                                ) return sent
-                            }
-                            delay(10)
+            fixture.values["device_local_hardened_security"] = true
+            testApplication {
+                application { fixture.mount(this) }
+                startApplication()
+                val auth = HaApiSessionProvider { error("Hand back moves no blobs") }
+                val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+                val requests = PanelAssistantManagementRequests(
+                    scope,
+                    PanelAssistantManagement.of(
+                        { error("no snapshot") }, { _, _ -> error("no settings") }, { fixture.door },
+                        serve = { op, args -> fixture.server.managementRequest(op, args, auth) },
+                    ),
+                    PanelAssistantSession(5, SESSION, listOf("management"), "1.0.0"),
+                    { System.nanoTime() / 1_000_000 },
+                )
+                var messageId = 2L
+                suspend fun next(commandId: String): JSONObject {
+                    val until = System.nanoTime() + 15_000_000_000L
+                    while (System.nanoTime() < until) {
+                        while (true) {
+                            val sent = JSONObject(requests.next(messageId++) ?: break)
+                            if (sent.optString("command_id") == commandId) return sent
                         }
-                        throw AssertionError("no ${if (pending) "waiting" else "final"} answer to $commandId")
+                        delay(10)
                     }
-                    try {
-                        // As Panel Assistant's session_carrier sends it: the op, empty args and a deadline.
-                        val frame = JSONObject().put("id", 1).put("type", "event").put(
-                            "event",
-                            JSONObject().put("kind", "manage").put("command_id", "h1").put("session", SESSION)
-                                .put("op", "hand_back_home").put("args", JSONObject()).put("deadline_ms", 30_000),
-                        )
-                        requests.onRequest(PanelAssistantTransportProtocol.sessionEvent(frame, 1L) as PanelAssistantSessionEvent.Manage)
-
-                        val waiting = next("h1", pending = true)
-                        assertEquals("pending_approval", waiting.optString("outcome"))
-                        val pending = LocalApprovalBroker.instance.pending()
-                        assertEquals(listOf(io.panelassistant.android.security.SensitiveOperation.HOME_ROLE_HAND_BACK), pending.map { it.operation })
-                        assertEquals(0, observations, "Nothing about the panel's packages is read before approval")
-
-                        assertTrue(LocalApprovalBroker.instance.approve(pending.single().id))
-                        val handed = next("h1", pending = false)
-                        // Approved, it reaches the route, whose fixture refusal only the route itself writes.
-                        assertEquals("package-state-unknown", handed.optJSONObject("result")?.optString("error"))
-                        assertTrue(observations > 0)
-                    } finally {
-                        requests.close()
-                        scope.cancel()
-                    }
+                    throw AssertionError("no answer to $commandId")
                 }
-            } finally {
-                LocalApprovalBroker.instance.clear()
+                try {
+                    // As Panel Assistant's session_carrier sends it: the op, empty args and a deadline.
+                    val frame = JSONObject().put("id", 1).put("type", "event").put(
+                        "event",
+                        JSONObject().put("kind", "manage").put("command_id", "h1").put("session", SESSION)
+                            .put("op", "hand_back_home").put("args", JSONObject()).put("deadline_ms", 30_000),
+                    )
+                    requests.onRequest(PanelAssistantTransportProtocol.sessionEvent(frame, 1L) as PanelAssistantSessionEvent.Manage)
+
+                    val handed = next("h1")
+                    assertEquals("refused", handed.optString("outcome"))
+                    assertEquals(false, handed.optBoolean("interim"))
+                    assertEquals("package-state-unknown", handed.optJSONObject("result")?.optString("error"))
+                    assertTrue(observations > 0)
+                } finally {
+                    requests.close()
+                    scope.cancel()
+                }
             }
         }
     }

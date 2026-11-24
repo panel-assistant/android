@@ -372,7 +372,6 @@ internal class PanelAssistantCommandProcessor(
         const val CODE_EXPIRED = "expired"
         const val CODE_APPROVAL_DENIED = "approval_denied"
         const val CODE_APPROVAL_TIMEOUT = "approval_timeout"
-        const val CODE_REFUSED_HARDENED = "refused_hardened"
         const val CODE_HARDWARE_UNAVAILABLE = "hardware_unavailable"
         const val CODE_FAILED = "failed"
     }

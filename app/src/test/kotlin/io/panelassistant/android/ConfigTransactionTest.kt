@@ -298,8 +298,6 @@ class ConfigTransactionTest {
         assertTrue(config.networkAdbEnabled)
         assertTrue(config.zigbeeRouterEnabled)
         assertTrue(config.zigbeeRouterConfigured)
-        assertFalse(config.setSecurityMode(Config.SecurityMode.HARDENED))
-        assertEquals(Config.SecurityMode.RELAXED, config.securityMode)
         for ((key, expected) in mapOf(
             "dark_mode" to "false", "room_temp_offset" to "1.25", "camera_resolution" to "1080p",
             "network_adb" to "true", "zigbee_router" to "true",
@@ -345,10 +343,10 @@ class ConfigTransactionTest {
         assertEquals("1080p", undeclared.cameraResolution.wire)
         assertEquals("Dark", undeclared.getRaw(SettingsRegistry.spec("dashboard_theme")!!))
         assertEquals("1080p", undeclared.getRaw(SettingsRegistry.spec("camera_resolution")!!))
-        val hardened = Config(fakePreferences(initial = mapOf("device_local_hardened_security" to true)).instance)
-        hardened.attachProfile(profile)
-        assertFalse(hardened.networkAdbEnabled)
-        assertEquals("false", hardened.getRaw(SettingsRegistry.spec("network_adb")!!))
+        val upgraded = Config(fakePreferences(initial = mapOf("device_local_hardened_security" to true)).instance)
+        upgraded.attachProfile(profile)
+        assertTrue(upgraded.networkAdbEnabled)
+        assertEquals("true", upgraded.getRaw(SettingsRegistry.spec("network_adb")!!))
     }
 
     private fun profileProjection(config: Config) = ConfigValueProjection(
@@ -1042,23 +1040,6 @@ class ConfigTransactionTest {
         assertEquals(4, config.autoBrightnessMinimumPercent)
         config.setAutoBrightnessMinimumPercent(100)
         assertEquals(99, config.autoBrightnessMinimumPercent)
-    }
-
-    @Test fun hardenedSecurityAndOwnedNetworkAdbAreDurablyMutuallyExclusive() {
-        val prefs = fakePreferences()
-        val config = Config(prefs.instance)
-
-        assertTrue(config.setNetworkAdbEnabled(true))
-        assertFalse(config.setSecurityMode(Config.SecurityMode.HARDENED))
-        assertEquals(Config.SecurityMode.RELAXED, config.securityMode)
-
-        assertTrue(config.setNetworkAdbEnabled(false))
-        assertTrue(config.setSecurityMode(Config.SecurityMode.HARDENED))
-        assertFalse(config.setNetworkAdbEnabled(true))
-        assertFalse(config.networkAdbEnabled)
-
-        assertTrue(config.setSecurityMode(Config.SecurityMode.RELAXED))
-        assertTrue(config.setNetworkAdbEnabled(true))
     }
 
     @Test fun adaptiveLearnerConsumesCurrentProfileCaptureOnceAndRetiresAllOldCalibration() {

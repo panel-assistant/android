@@ -5,7 +5,6 @@ import android.util.Log
 import io.panelassistant.android.Config
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.control.Su
-import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.CompanionInstaller
 import io.panelassistant.android.util.ConfirmedSelfInstaller
@@ -26,7 +25,6 @@ internal fun controlPlaneDependencies(
     onInstallComponent: (String, String, String) -> Boolean,
     buildBackupArtifact: (CompanionBackupRequest, String) -> PanelBackup.Artifact,
     streamableBackup: () -> PanelBackupBuilder.Streamable,
-    authorizeSensitive: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
 ): ControlPlaneRouteDependencies = ControlPlaneRouteDependencies(
     playAudio = playAudio,
     installComponent = onInstallComponent,
@@ -50,7 +48,6 @@ internal fun controlPlaneDependencies(
     streamableBackup = { withContext(Dispatchers.IO) { streamableBackup() } },
     backupFileStem = { config.panelId },
     supersededBackups = { io.panelassistant.android.dashboard.SupersededDatabaseBackups(appContext) },
-    authorize = authorizeSensitive,
     apkUpload = ApkUploadRouteDependencies(
         enabled = { config.apkUploadAllowed },
         rootAvailable = { HelperClient.available() || Su.availableCachedIsolated() },

@@ -42,7 +42,7 @@ class PanelAssistantEntityFilterManagementTest {
         var genericRequests = 0
         val management = PanelAssistantManagement.of(
             read = { error("not a snapshot") }, write = { _, _ -> error("not settings") },
-            serve = { _, _, _ -> genericRequests++; error("typed operation fell through") },
+            serve = { _, _ -> genericRequests++; error("typed operation fell through") },
         )
         val requests = PanelAssistantManagementRequests(backgroundScope, management,
             PanelAssistantSession(5, "session", listOf("management", "entity_filter"), "1"), { 0L })

@@ -42,17 +42,15 @@ class SidebarPageHttpTest {
         return html.replaceRange(body.range, body.value.replace(Regex(" data-build=\"[^\"]*\""), ""))
     }
 
-    private val hardenedAttribute = Regex("""\sdata-hardened(?!-)""")
-
     @Test fun `pages served for the sidebar's embed link carry no panel identity build address or panel state`() {
         PaneldServerHttpFixture().use { fixture ->
+            fixture.values["device_local_hardened_security"] = true
             fixture.enablePages()
             fixture.enableWarmDashboard()
             fixture.enableEntityPage()
             fixture.config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Sentinel <panel>")
             val present = io.panelassistant.android.camera.CameraPresentation.absent().copy(state = io.panelassistant.android.camera.CameraState.DISABLED)
             fun panelState(on: Boolean) {
-                assertTrue(fixture.config.setSecurityMode(if (on) Config.SecurityMode.HARDENED else Config.SecurityMode.RELAXED))
                 fixture.profileLinks = if (on) listOf(io.panelassistant.android.device.profile.ProfileLink("Sentinel sheet", "https://sentinel-profile.example/sheet")) else emptyList()
                 fixture.useCamera(if (!on) io.panelassistant.android.camera.AbsentCameraSurface else object : io.panelassistant.android.camera.CameraSurface {
                     override fun presentation() = present
@@ -71,25 +69,29 @@ class SidebarPageHttpTest {
                 // Each value is in a LAN page, so its absence below is a finding. The warm LAN Dashboard leaves out a
                 // profile card with no rows, so the profile note is shown present by the relayed read at the end.
                 (identity + "id=\"camtbl\"").forEach { value -> assertTrue("a LAN page carries $value", lan.values.any { it.contains(value) }) }
-                assertTrue(lan.values.all { hardenedAttribute.containsMatchIn(it) })
+                lan.forEach { (page, html) ->
+                    assertFalse("direct $page contains retired mode markup", html.contains("data-hardened"))
+                    assertTrue("direct $page uses the local UI socket", html.contains("data-ui-socket=\"ui\""))
+                }
 
                 val on = relayedPages(fixture).mapValues { (_, html) -> withoutBodyBuild(html) }
                 on.forEach { (page, html) ->
                     identity.forEach { value -> assertFalse("page.$page names $value", html.contains(value)) }
                     dashboardState.forEach { value -> assertFalse("page.$page carries $value", html.contains(value)) }
-                    // The Install page's body is still rendered from the panel's state, its mode included.
-                    if (page != "install") assertFalse("page.$page carries the security mode", hardenedAttribute.containsMatchIn(html))
+                    assertFalse("page.$page contains retired mode markup", html.contains("data-hardened"))
+                    assertTrue("page.$page uses the sidebar relay", html.contains("data-ui-relay"))
+                    assertFalse("page.$page opens a direct UI socket", html.contains("data-ui-socket"))
                 }
                 panelState(on = false)
                 val off = relayedPages(fixture).mapValues { (_, html) -> withoutBodyBuild(html) }
                 (pages.keys - "install").forEach { page ->
-                    assertEquals("page.$page is the same document whatever the panel's mode, camera and profile", off.getValue(page), on.getValue(page))
+                    assertEquals("page.$page is the same document whatever the panel's camera and profile", off.getValue(page), on.getValue(page))
                 }
 
                 // What the pages need still arrives over the administrator's connection.
                 panelState(on = true)
                 val info = JSONObject(relay(fixture, "info", JSONObject().put("lang", "en")).result.toString())
-                assertTrue(info.getBoolean("hardened"))
+                assertFalse(info.has("hardened"))
                 assertTrue(info.getString("camera").contains("id=\"camtbl\""))
                 assertTrue(info.getString("profileNote").contains("https://sentinel-profile.example/sheet"))
                 // install.js names a download from the panel's own name, which it asks for at download time.

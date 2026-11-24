@@ -162,9 +162,6 @@
   // Shared only as a frozen renderer so browser tests and future Install-owned fragments exercise the
   // same fail-closed contract rather than copying validation logic.
   window.HaPaneldInstallPresentation = Object.freeze({ present: presentation, set: setPresented, renderRestoreResult: renderRestoreResult });
-  var hardenedApprovalTitle = t('configure.hardened.action_approval', 'Requires physical on-panel approval for this action when Hardened mode is enabled.');
-  var hardenedApprovalAttrs = ' data-hardened-approval aria-describedby="hardened-approval-description" title="' + esc(hardenedApprovalTitle) + '"';
-  var hardenedApprovalA11yAttrs = ' aria-describedby="hardened-approval-description" title="' + esc(hardenedApprovalTitle) + '"';
   var scheduleInstallColumnAlignment = function () {};
   var installCardMemoryReady = false, installInitialLoadsComplete = false;
   var msg = function (t) {
@@ -180,19 +177,6 @@
     if (installInitialLoadsComplete && !installCardMemoryReady) { installCardMemoryReady = true; scheduleInstallColumnAlignment(); }
   }
 
-  function approvalMessage(body) {
-    return body && body.message || t('install.progress.approval_retry', 'Approve this request on the panel, then retry it.');
-  }
-
-  function approvalError(body) {
-    var error = new Error(approvalMessage(body));
-    error.approvalRequired = true;
-    error.body = body || {};
-    return error;
-  }
-
-  // HTTP 202 is also used for ordinary asynchronous work, so only the structured
-  // approval-required body stops the success path.
   var transport = window.PaneldTransport;
   // The name a download is saved under. The LAN page names the panel in its header; the sidebar's page does
   // not, so there the panel is asked for it over the same connection the download came through.
@@ -210,29 +194,6 @@
     return body && typeof body === 'object' ? body : {};
   }
   function api(op, args) { return transport.request(op, args).then(replyBody); }
-  function approvalAwareJson(reply) {
-    var body = replyBody(reply);
-    if (reply.outcome === 'pending_approval') throw approvalError(body);
-    return body;
-  }
-  // Panel Assistant's sidebar relay answers a request a Hardened panel holds only once its approval ends, so
-  // nothing reaches the page while the panel waits: on a panel rendered in Hardened mode, `show` is told at once
-  // where to approve it. An approval that is denied or runs out ends as an approval error with its own message.
-  function guarded(op, args, show) {
-    var body = document.body;
-    if (show && body && body.hasAttribute && body.hasAttribute('data-hardened')) {
-      show(t('install.approval.waiting', 'Approve this on the panel\'s screen. The panel waits up to 10 minutes for it.'));
-    }
-    return transport.request(op, args).then(function (reply) {
-      if (reply.outcome !== 'refused' || (reply.code !== 'approval_denied' && reply.code !== 'approval_timeout')) return reply;
-      var ended = new Error(reply.code === 'approval_denied'
-        ? t('install.approval.denied', 'Not started: it was denied on the panel. Nothing was changed.')
-        : t('install.approval.expired', 'Not started: it was not approved on the panel in time. Nothing was changed.'));
-      ended.approvalRequired = true;
-      throw ended;
-    });
-  }
-  function approved(op, args, show) { return guarded(op, args, show).then(approvalAwareJson); }
 
   // Follows install/status through the install family until the operation finishes; gives up when the
   // panel stays unreachable for lostAfterMs.
@@ -248,10 +209,6 @@
       if (d.running) { onRunning(d); return; }
       handle.close(); onDone(d);
     });
-  }
-
-  function requestFailure(error, fallback) {
-    return error && error.approvalRequired ? error.message : fallback;
   }
 
   // Release metadata comes from the GitHub API. Keep link navigation on GitHub HTTPS even if an
@@ -363,11 +320,11 @@
     var fields = { name: name };
     if (extra.action) fields.action = extra.action;
     if (extra.version) fields.version = extra.version;
-    approved('install.component', fields, msg).then(function (d) {
+    api('install.component', fields).then(function (d) {
         if (d.status === 'busy') { msg(t('install.progress.busy', 'Another install is already running — try again shortly.')); if (btn) btn.disabled = false; return; }
         if (d.status !== 'started') { var status = d.status || 'error'; msg(t('install.progress.could_not_start', 'Could not start: {status}', { status: closedToken(COMPONENT_STATUS, status) })); if (btn) btn.disabled = false; return; }
         pollInstall();
-      }).catch(function (error) { msg(requestFailure(error, t('install.progress.start_failed', 'Failed to start — check root/daemon.'))); if (btn) btn.disabled = false; });
+      }).catch(function () { msg(t('install.progress.start_failed', 'Failed to start — check root/daemon.')); if (btn) btn.disabled = false; });
   }
 
   function pollInstall() {
@@ -387,10 +344,12 @@
   window.repairCompUrl = function (btn) {
     btn.disabled = true; var s = document.getElementById('cu-fix');
     if (s) s.textContent = t('install.progress.companion_repairing', 'Repairing + relaunching Home Assistant Companion…');
-    approved('companion.repair_url', {}, function (text) { if (s) s.textContent = text; }).then(function (d) {
+    transport.request('companion.repair_url', {}).then(function (reply) {
+      var d = replyBody(reply);
       if (d.status === 'busy') { if (s) s.textContent = t('install.progress.operation_busy', 'Another operation is running — try again shortly.'); btn.disabled = false; return; }
+      if (reply.outcome !== 'applied') throw new Error(d.message || d.error || reply.code || reply.outcome);
       if (s) setPresented(s, d.presentation, t('install.progress.companion_repair_started', 'Repair started — Home Assistant Companion will relaunch; refresh this page in a few seconds to confirm.'));
-    }).catch(function (error) { if (s) s.textContent = requestFailure(error, t('install.progress.companion_repair_failed', 'Failed to start — check root.')); btn.disabled = false; });
+    }).catch(function () { if (s) s.textContent = t('install.progress.companion_repair_failed', 'Failed to start — check root.'); btn.disabled = false; });
   };
 
   // On-demand health audit: force a fresh update check + re-probe, render the warnings inline.
@@ -452,7 +411,7 @@
     return key && localized(key) ? t(key, fallback) : fallback;
   }
 
-  // Render the inspected identity + the approval-marked Confirm-install button. Shared by both APK
+  // Render the inspected identity + the Confirm-install button. Shared by both APK
   // sources so a fetched APK gets exactly the review an uploaded one does, from the same token.
   // Cancel sits beside Install because the identity shown here is the moment the operator learns they
   // picked the wrong file — the original report navigated Back here, and Back abandons the staged
@@ -469,7 +428,7 @@
       '<tr><th>' + esc(t('install.shared.version', 'Version')) + '</th><td>' + esc(d.version) + '</td></tr>' +
       '<tr><th>' + esc(t('install.apk.dynamic.signer', 'Signer SHA-256')) + '</th><td style="word-break:break-all">' + esc(d.signer) + '</td></tr></table>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">' +
-      '<button class="pbtn"' + hardenedApprovalAttrs + ' data-token="' + esc(d.token) + '" onclick="apkInstall(this)">⬇ ' + esc(t('install.apk.dynamic.install', 'Install {package}', { package: d.package })) + '</button>' +
+      '<button class="pbtn" data-token="' + esc(d.token) + '" onclick="apkInstall(this)">⬇ ' + esc(t('install.apk.dynamic.install', 'Install {package}', { package: d.package })) + '</button>' +
       (locale === 'en' ? '<button class="pbtn" data-token="' + esc(d.token) + '" onclick="apkDiscard(this)">✕ Cancel</button>' : '<button class="pbtn" data-token="' + esc(d.token) + '" onclick="apkDiscard(this)">✕ ' + esc(t('install.apk.dynamic.cancel', 'Cancel')) + '</button>') +
       '</div>' +
       '<p class="note">' + esc(t('install.apk.dynamic.wrong_apk', 'Wrong APK? Cancel deletes it from the panel — or just choose another file or link, which replaces it.')) + '</p>';
@@ -562,7 +521,7 @@
         '<button class="pbtn" style="margin-top:8px" onclick="apkCancelFetch()">' + esc(t('install.apk.dynamic.cancel', 'Cancel')) + '</button>';
       scheduleInstallColumnAlignment();
     }
-    approved('install.apk.from_url', { url: url, request: request }, apkMsg).then(function (d) {
+    api('install.apk.from_url', { url: url, request: request }).then(function (d) {
       if (mine !== apkPreviewGeneration) return;
       apkMsg('');
       apkFetchRequest = null;
@@ -571,12 +530,12 @@
         return;
       }
       renderApkPreview(prev, d, t('install.apk.dynamic.download_failed', 'Download failed'));
-    }).catch(function (error) {
+    }).catch(function () {
       if (mine !== apkPreviewGeneration) return;
       apkMsg('');
       apkFetchRequest = null;
       if (prev) {
-        prev.innerHTML = '<p class="note">' + esc(requestFailure(error, t('install.apk.dynamic.download_failed_sentence', 'Download failed.'))) + '</p>';
+        prev.innerHTML = '<p class="note">' + esc(t('install.apk.dynamic.download_failed_sentence', 'Download failed.')) + '</p>';
         scheduleInstallColumnAlignment();
       }
     });
@@ -628,23 +587,23 @@
         scheduleInstallColumnAlignment();
       }
       apkProbePending();
-    }).catch(function (error) {
+    }).catch(function () {
       btn.disabled = false;
       if (mine !== apkPreviewGeneration) return;
-      apkMsg(requestFailure(error, t('install.apk.dynamic.discard_failed', 'Failed to discard.')));
+      apkMsg(t('install.apk.dynamic.discard_failed', 'Failed to discard.'));
     });
   };
 
   window.apkInstall = function (btn) {
     btn.disabled = true; apkMsg(t('install.apk.dynamic.installing', 'Installing…'));
-    approved('install.apk.commit', { token: btn.getAttribute('data-token') || '' }, apkMsg).then(function (d) {
+    api('install.apk.commit', { token: btn.getAttribute('data-token') || '' }).then(function (d) {
       if (d.status === 'busy') { apkMsg(t('install.apk.dynamic.install_busy', 'Another install is running — try again shortly.')); btn.disabled = false; return; }
       if (d.status === 'stale-or-missing') { apkMsg(t('install.apk.dynamic.stale', 'This APK was replaced or expired — choose or fetch it again.')); btn.disabled = false; return; }
       if (d.status !== 'started') { var status = d.status || 'error'; apkMsg(t('install.progress.could_not_start', 'Could not start: {status}', { status: apkErrorText(status) })); btn.disabled = false; return; }
       var prev = document.getElementById('apk-preview');
       if (prev) prev.querySelectorAll('button').forEach(function (action) { action.disabled = true; });
       pollApk();
-    }).catch(function (error) { apkMsg(requestFailure(error, t('install.apk.dynamic.start_failed', 'Failed to start.'))); btn.disabled = false; });
+    }).catch(function () { apkMsg(t('install.apk.dynamic.start_failed', 'Failed to start.')); btn.disabled = false; });
   };
 
   function pollApk() {
@@ -671,13 +630,13 @@
     var pkg = sel && sel.value; if (!pkg) return;
     if (!confirm(t('install.uninstall.dynamic.confirm', 'Uninstall {package}? This removes the app and its data.', { package: pkg }))) return;
     btn.disabled = true; if (msg) msg.textContent = t('install.uninstall.dynamic.working', 'Uninstalling {package}…', { package: pkg });
-    approved('uninstall', { pkg: pkg }, function (text) { if (msg) msg.textContent = text; }).then(function (d) {
+    api('uninstall', { pkg: pkg }).then(function (d) {
         if (msg) {
           var compatibility = d.ok ? ('Uninstalled ' + pkg) : ('Failed: ' + (d.result || d.error || 'error'));
           renderPresentedEvidence(msg, d.presentation, compatibility);
         }
         btn.disabled = false; if (d.ok) loadPackages();
-      }).catch(function (error) { if (msg) msg.textContent = requestFailure(error, t('install.uninstall.dynamic.request_failed', 'Failed.')); btn.disabled = false; });
+      }).catch(function () { if (msg) msg.textContent = t('install.uninstall.dynamic.request_failed', 'Failed.'); btn.disabled = false; });
   };
   var initialPackagesLoad = loadPackages();
 
@@ -738,11 +697,9 @@
       return;
     }
     btn.disabled = true; bkMsg(pw ? t('install.backup.dynamic.building_encrypted', 'Building encrypted backup…') : t('install.backup.dynamic.building_plain', 'Building unencrypted ZIP…'));
-    guarded('backup', { passphrase: pw, allow_plaintext: plain ? '1' : '0', include_companion: comp && comp.checked ? '1' : '0' }, bkMsg)
+    transport.request('backup', { passphrase: pw, allow_plaintext: plain ? '1' : '0', include_companion: comp && comp.checked ? '1' : '0' })
       .then(function (r) {
-        // An approval body is not an archive. Check it before the blob branch so it can never be
-        // saved with an .hpb or .zip filename.
-        var d = approvalAwareJson(r);
+        var d = replyBody(r);
         if (r.outcome === 'applied' && r.result instanceof Blob) return r.result;
         if (r.outcome === 'applied') throw new Error(d.message || d.error || t('install.backup.dynamic.accepted_without_archive', 'Backup was accepted without an archive.'));
         var failure = new Error(d.message || d.error || t('install.backup.dynamic.request_failed', 'request failed'));
@@ -760,24 +717,19 @@
         document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
         bkMsg(pw ? t('install.backup.dynamic.downloaded_encrypted', 'Backup downloaded (encrypted) — keep the passphrase.') : t('install.backup.dynamic.downloaded_plain', 'Backup downloaded (unencrypted ZIP).')); btn.disabled = false;
       }).catch(function (e) {
-        if (e && e.approvalRequired) bkMsg(e.message);
-        else {
-          if (e && e.presentation) renderPresentedEvidence(document.getElementById('bk-msg'), e.presentation, e.message, 'install.backup.dynamic.backup_failed_prefix', 'Backup failed:');
-          else renderFailure(document.getElementById('bk-msg'), 'install.backup.dynamic.backup_failed_prefix', 'Backup failed:', e && e.message);
-          scheduleInstallColumnAlignment();
-        }
+        if (e && e.presentation) renderPresentedEvidence(document.getElementById('bk-msg'), e.presentation, e.message, 'install.backup.dynamic.backup_failed_prefix', 'Backup failed:');
+        else renderFailure(document.getElementById('bk-msg'), 'install.backup.dynamic.backup_failed_prefix', 'Backup failed:', e && e.message);
+        scheduleInstallColumnAlignment();
         btn.disabled = false;
       });
   };
 
-  // Secret-inclusive config export is approval-gated in Hardened mode. Keep the request in-page so
-  // an HTTP 202 challenge is rendered as guidance instead of navigating the browser to a JSON body.
   window.configExport = function (includeSecrets, btn) {
     var out = document.getElementById('cfg-export-result');
     if (btn) btn.disabled = true;
     if (out) out.textContent = includeSecrets ? t('install.backup.dynamic.export_requesting_secrets', 'Requesting credential-inclusive export…') : t('install.backup.dynamic.export_building', 'Building configuration export…');
-    guarded('config.export', includeSecrets ? { include_secrets: 1 } : {}, includeSecrets ? function (text) { if (out) out.textContent = text; } : null).then(function (r) {
-      var d = approvalAwareJson(r);
+    transport.request('config.export', includeSecrets ? { include_secrets: 1 } : {}).then(function (r) {
+      var d = replyBody(r);
       if (r.outcome !== 'applied') throw new Error(d.message || d.error || (r.code || r.outcome));
       if (r.result instanceof Blob) return r.result;
       if (!r.result || typeof r.result !== 'object' || !Object.keys(r.result).length) throw new Error(t('install.backup.dynamic.export_accepted_without_download', 'Export was accepted without a download.'));
@@ -793,8 +745,7 @@
       if (out) out.textContent = includeSecrets ? t('install.backup.dynamic.export_downloaded_secrets', 'Configuration export downloaded with stored credentials.') : t('install.backup.dynamic.export_downloaded', 'Configuration export downloaded.');
       if (btn) btn.disabled = false;
     }).catch(function (error) {
-      if (error && error.approvalRequired) { if (out) out.textContent = error.message; }
-      else renderFailure(out, 'install.backup.dynamic.export_failed_prefix', 'Export failed:', error && error.message);
+      renderFailure(out, 'install.backup.dynamic.export_failed_prefix', 'Export failed:', error && error.message);
       if (btn) btn.disabled = false;
     });
   };
@@ -819,7 +770,7 @@
           // warning cannot become background furniture the owner stops reading.
           (d.state_unavailable ? '<p class="note">⚠ ' + esc(t('install.backup.dynamic.preview_state_unavailable', 'This backup carries no panel state: the panel it came from could not read its own database. Restoring it will not bring panel state back.')) + '</p>' : '') +
           (d.config_warnings || []).map(function (warning) { return '<p class="note">⚠ ' + esc(warning) + '</p>'; }).join('') +
-          '<button class="pbtn"' + hardenedApprovalA11yAttrs + ' style="margin-top:8px" onclick="restoreConfirm(this)">⚠ ' + esc(t('install.backup.dynamic.restore_now', 'Restore this bundle now')) + '</button>';
+          '<button class="pbtn" style="margin-top:8px" onclick="restoreConfirm(this)">⚠ ' + esc(t('install.backup.dynamic.restore_now', 'Restore this bundle now')) + '</button>';
         rsPreview = selection;
         scheduleInstallColumnAlignment();
       }).catch(function () {
@@ -837,11 +788,11 @@
     if (!input || input.files[0] !== selection.file || pw !== selection.passphrase) { invalidateRestorePreview(); return; }
     if (!confirm(t('install.backup.dynamic.restore_confirm', 'Restore overwrites this panel\'s config and Home Assistant Companion login. Continue?'))) return;
     btn.disabled = true; bkMsg(t('install.backup.dynamic.restoring', 'Restoring…'));
-    approved('restore', { passphrase: selection.passphrase, blob: selection.file }, bkMsg).then(function (d) {
+    api('restore', { passphrase: selection.passphrase, blob: selection.file }).then(function (d) {
         if (d.status === 'busy') { bkMsg(t('install.progress.operation_busy', 'Another operation is running — try again shortly.')); btn.disabled = false; return; }
         if (d.status !== 'started') { setPresented(document.getElementById('bk-msg'), d.presentation, t('install.progress.could_not_start', 'Could not start: {status}', { status: closedToken(COMPONENT_STATUS, d.status || 'error') })); scheduleInstallColumnAlignment(); btn.disabled = false; return; }
         pollRestore();
-      }).catch(function (error) { bkMsg(requestFailure(error, t('install.backup.dynamic.restore_start_failed', 'Restore failed to start.'))); btn.disabled = false; });
+      }).catch(function () { bkMsg(t('install.backup.dynamic.restore_start_failed', 'Restore failed to start.')); btn.disabled = false; });
   };
 
   function pollRestore() {
@@ -867,8 +818,8 @@
             if (out) out.textContent = t('install.backup.dynamic.import_cancelled', 'Import cancelled.');
             return;
           }
-          return guarded('config.import', { expected_cfg: dry.expected_cfg || '', body: bodyText }, function (text) { if (out) out.textContent = text; })
-            .then(function (r) { return { ok: r.outcome === 'applied', code: r.code || r.outcome, body: approvalAwareJson(r) }; })
+          return transport.request('config.import', { expected_cfg: dry.expected_cfg || '', body: bodyText })
+            .then(function (r) { return { ok: r.outcome === 'applied', code: r.code || r.outcome, body: replyBody(r) }; })
             .then(function (response) {
               if (response.code === 'not_commandable') {
                 if (out) out.textContent = t('install.backup.dynamic.import_changed', 'Import not applied: panel settings changed after the preview. Preview the file again.');
@@ -892,14 +843,12 @@
             });
         });
     }).catch(function (e) {
-      if (e && e.approvalRequired) { if (out) out.textContent = e.message; }
-      else renderFailure(out, 'install.backup.dynamic.import_failed_prefix', 'Import failed:', String(e == null ? 'request failed' : e));
+      renderFailure(out, 'install.backup.dynamic.import_failed_prefix', 'Import failed:', String(e == null ? 'request failed' : e));
     });
     input.value = '';
   };
 
-  // Vendor taming and display sizing are server-rendered forms. Submit them in place so a Hardened-mode
-  // approval challenge stays on the current page with the same approve-then-retry guidance as the JS cards.
+  // Show progress and results beside the server-rendered vendor taming and display forms.
   if (document.addEventListener) document.addEventListener('submit', function (event) {
     var form = event.target;
     if (!form || form.tagName !== 'FORM') return;
@@ -921,8 +870,8 @@
     }
     note.textContent = t('install.backup.dynamic.form_applying', 'Applying…');
     if (submitter) submitter.disabled = true;
-    guarded(path, fields, function (text) { note.textContent = text; }).then(function (response) {
-      var result = approvalAwareJson(response);
+    transport.request(path, fields).then(function (response) {
+      var result = replyBody(response);
       if (response.outcome !== 'applied' || result.ok !== true) {
         throw new Error(result.message || result.error || (response.code || response.outcome));
       }
@@ -933,8 +882,7 @@
       var target = installCardHref(path === tame ? '#cfg-tame' : '#cfg-display');
       setTimeout(function () { location.href = target; }, path === tame ? 1800 : 900);
     }).catch(function (error) {
-      if (error && error.approvalRequired) note.textContent = error.message;
-      else renderFailure(note, 'install.backup.dynamic.form_failed', 'Could not apply this change.', error && error.message ? error.message : error);
+      renderFailure(note, 'install.backup.dynamic.form_failed', 'Could not apply this change.', error && error.message ? error.message : error);
       if (submitter && submitter.id === 'tame-package-submit' && typeof updateTamePackageSubmit === 'function') {
         updateTamePackageSubmit();
       } else if (submitter) submitter.disabled = false;

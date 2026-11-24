@@ -89,15 +89,32 @@ internal class AdbLeftAsThePanelHasItTest : PanelRuntimeRig() {
         assertEquals(0, helper.arms + helper.beats)
     }
 
-    private fun panel(firmwareOpen: Boolean, body: suspend TestScope.(Rig, Helper, LocalAdbRuntime) -> Unit) = runTest {
+    @Test fun aFormerlyHardenedInstallationLeavesUnheldAdbAsThePanelHasIt() {
+        for (firmwareOpen in listOf(false, true)) panel(firmwareOpen, legacyHardened = true) { _, helper, runtime ->
+            runtime.session("panel-assistant", true)
+            runCurrent()
+            advanceTimeBy(95_000)
+            assertEquals(firmwareOpen, helper.listening)
+            assertEquals(0, helper.arms + helper.beats + helper.recovers)
+        }
+    }
+
+    private fun panel(
+        firmwareOpen: Boolean,
+        legacyHardened: Boolean = false,
+        body: suspend TestScope.(Rig, Helper, LocalAdbRuntime) -> Unit,
+    ) = runTest {
         val helper = Helper(firmwareOpen)
         val root = FakeRootShell(available = true, runResult = true, onRun = { command ->
             if (command.contains("setprop persist.adb.tcp.port 5555")) helper.listening = true
         })
-        val rig = rig(adbRoot = root, configure = { assertTrue(it.setSecurityMode(Config.SecurityMode.RELAXED)) })
+        val config = Config(proxy(mutableMapOf("device_local_hardened_security" to legacyHardened)))
+        val rig = rig(sharedConfig = config, adbRoot = root)
         val runtime = LocalAdbRuntime(
-            backgroundScope, helper, { rig.config.hardenedSecurityEnabled }, { JSONObject() }, { false },
+            backgroundScope, helper, { JSONObject() }, { false },
             StandardTestDispatcher(testScheduler),
+            migrationDue = { config.adbLeaseMigrationDue() },
+            migrationComplete = { config.completeAdbLeaseMigration() },
         )
         try {
             body(rig, helper, runtime)

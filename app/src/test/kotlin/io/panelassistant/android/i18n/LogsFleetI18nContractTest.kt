@@ -65,7 +65,7 @@ class LogsFleetI18nContractTest {
     @Test fun `Logs and Fleet language accounting exposes shared per-key English fallback`() {
         val targetJson = JSONObject(File(assets, "i18n/de.json").readText())
         targetJson.getJSONObject("strings")
-            .getJSONObject("configure.hardened.action_approval")
+            .getJSONObject("shell.menu.label")
             .put("state", "machine-draft")
         val target = TargetCatalogue.parse(targetJson.toString(), sourceCatalogue)
         val strings = Strings(source = sourceCatalogue, target = target)
@@ -74,7 +74,7 @@ class LogsFleetI18nContractTest {
             assertEquals(
                 "shared hidden fallback must be represented for /$surface",
                 listOf("de", "en"),
-                strings.languages(setOf("shell.", "configure.hardened.", "$surface.")),
+                strings.languages(setOf("shell.", "$surface.")),
             )
         }
     }

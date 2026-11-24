@@ -43,7 +43,7 @@ internal fun adHocWarnings(
     when (val w = CompanionDb.warning(config.dashboardPackage, companion, directSuReady)) {
         is CompanionDb.Warning.NeedsRepair -> {
             val action = if (inlineRepair)
-                """<button class="pbtn"${hardenedApprovalAttrs(strings = catalogueLoader.strings(AppLocale.ENGLISH))} onclick="repairCompUrl(this)">${esc(strings.get("dashboard.banner.companion_url.repair"))}</button> <span id="cu-fix" class="muted"></span>"""
+                """<button class="pbtn" onclick="repairCompUrl(this)">${esc(strings.get("dashboard.banner.companion_url.repair"))}</button> <span id="cu-fix" class="muted"></span>"""
             else """<a href="${localizedHref("install", strings)}">${esc(strings.get("dashboard.banner.companion_url.install_action"))}</a>"""
             val summaryKey = if (w.affected == 1) {
                 "dashboard.banner.companion_url.summary_one"

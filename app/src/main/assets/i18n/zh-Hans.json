@@ -8,11 +8,6 @@
       "state": "machine-cross-checked",
       "text": "发送 {method} 请求"
     },
-    "api.approval.conditional": {
-      "sourceHash": "2916fbdbb0372eb477cc499739145c72bd292b53044ea30adc345777c4be1bf9",
-      "state": "machine-cross-checked",
-      "text": "启用强化模式时，某些请求值需在面板上亲自批准；其他值可能无需批准，也可能不可用。"
-    },
     "api.error.load_spec": {
       "sourceHash": "a1a41d5d73294149e5c159405074dafa40e17ff4a15a341e44f36671c0a84c65",
       "state": "machine-cross-checked",
@@ -1222,16 +1217,6 @@
       "sourceHash": "87bf2bc08589f0bd4a078db145c34ad5e14b8fda53c3ae65b78601294913df95",
       "state": "machine-cross-checked",
       "text": "语音"
-    },
-    "configure.hardened.action_approval": {
-      "sourceHash": "767aa74fd80b54cf8f98cff7e097ab3c8344984f69e496be02fefc7fe4cb51aa",
-      "state": "machine-cross-checked",
-      "text": "启用强化模式时，此操作需在面板上亲自批准。"
-    },
-    "configure.hardened.setting_approval": {
-      "sourceHash": "945c00063ff9caeec6ab547988a7285b401de138fdd0090be0531f103d74f5f9",
-      "state": "machine-cross-checked",
-      "text": "启用强化模式时，更改此设置可能需在面板上亲自批准。"
     },
     "configure.help.about": {
       "text": "关于{label}",
@@ -2468,11 +2453,6 @@
       "state": "machine-cross-checked",
       "text": "停止"
     },
-    "dashboard.actions.approve_on_panel": {
-      "sourceHash": "be7545a353d7b786a59ce8893679e105d9fe23794cee284b5127c4037408f353",
-      "state": "machine-cross-checked",
-      "text": "请在面板上批准此请求，然后重试。"
-    },
     "dashboard.actions.confirm_reboot": {
       "sourceHash": "1005666f1c1eb74e930eede648c7fbab791726a9211b7a9aee33d912b79a31a3",
       "state": "machine-cross-checked",
@@ -2487,16 +2467,6 @@
       "sourceHash": "2b0dade9b2c0baf781c16069035169f50760e7c1fc1dd275c5b3b034a6e00cd0",
       "state": "machine-cross-checked",
       "text": "操作失败（网络错误）。"
-    },
-    "dashboard.actions.hardened_approval": {
-      "sourceHash": "7cebbbb063c4ee4afd81e5f244967f8c1c8d281e01b51785e00b8e97f7618d4e",
-      "state": "machine-cross-checked",
-      "text": "强化模式要求直接在此面板上批准，无法远程批准。"
-    },
-    "dashboard.actions.remote_input_disabled": {
-      "sourceHash": "3aaa115bb156e96c5f3b2f9a1daa5d19806a92e5f1a47f6cd80066b36cc9e209",
-      "state": "machine-cross-checked",
-      "text": "强化模式下，网络客户端无法进行远程点击操作。"
     },
     "dashboard.banner.auth_rejected.action": {
       "sourceHash": "521df20fbc23f0d26403dd8d82708d66019af14cc2081330ea88e5f3854d719a",
@@ -3798,11 +3768,6 @@
       "state": "machine-cross-checked",
       "text": "GitHub 上的发布版本"
     },
-    "dashboard.fact.security_mode": {
-      "sourceHash": "8612eb7c794913308500198a622fb2dfe8be0515a9a944ae23e715c1ddc03b88",
-      "state": "machine-cross-checked",
-      "text": "安全模式"
-    },
     "dashboard.fact.soc": {
       "sourceHash": "2600f7e4db554c9760c141813188c03fb71f9694f085ca541eba178333899c5c",
       "state": "machine-cross-checked",
@@ -3867,11 +3832,6 @@
       "text": "请先在仪表盘中启用：配套应用 → 设置 → 故障排除 →“WebView 远程调试”，然后重新启动仪表盘并再次按“启用”。",
       "sourceHash": "760752b57777587b23fb91a39c73f1865016cc24324d3bf3e64d4d55fb5fcc74",
       "state": "machine-cross-checked"
-    },
-    "dashboard.inspect.hardened_disabled": {
-      "sourceHash": "ee70f4d65d45904d8878a2146235add5ac0fc61183d50fc2d7c7369eb52b0970",
-      "state": "machine-cross-checked",
-      "text": "强化模式启用时不可用。请先切换到宽松模式，再向 LAN 开放 WebView 开发者工具。"
     },
     "dashboard.inspect.instructions": {
       "text": "如需深入检查，请打开 chrome://inspect → Configure…，添加 {host}，然后按“启用”。配套应用还需启用“设置 → 故障排除 → WebView 远程调试”，并重新启动仪表盘。中继需要 root 权限。",
@@ -4127,11 +4087,6 @@
       "sourceHash": "b2803f401b72d6508d6f33e032bfaeee7cb22ae465701f8ff614d8dcadf427c9",
       "state": "machine-cross-checked",
       "text": "正在等待可信的接近感应读数"
-    },
-    "dashboard.remote_webview.hardened_unavailable": {
-      "sourceHash": "c033a99023a02ded9ca4812bb3edd59772517da8470986440a9fd03cebf32722",
-      "state": "machine-cross-checked",
-      "text": "启用 Hardened 模式时不可用"
     },
     "dashboard.renderer.core_percent": {
       "sourceHash": "6768dbdc201c72ab2e61e69193ae0470f855a0171afd83ed0cc67d1c1fbcc6cc",
@@ -4593,16 +4548,6 @@
       "sourceHash": "b65f8770c0d567f700d2f20e7e522d6afeb982ebe8210b632c41f937c7f5d599",
       "state": "machine-cross-checked"
     },
-    "dashboard.runtime.security_hardened": {
-      "sourceHash": "b227adf21bf39d75dc6caf09d98bb407d924a63fb17dfc7c83d9e1bcba6aaaa6",
-      "state": "machine-cross-checked",
-      "text": "强化 · 高影响远程操作需在面板上亲自批准"
-    },
-    "dashboard.runtime.security_relaxed": {
-      "sourceHash": "43ddd4ca77f3867dc868038ee29f599d6827cea28b5d00e7ad1827fa9373b76d",
-      "state": "machine-cross-checked",
-      "text": "宽松"
-    },
     "dashboard.screenshot.alt": {
       "sourceHash": "3fd1aece0d335af6c5ec4a5aa8f59b5d74fe77ce9035967bd8de4c2572c851fa",
       "state": "machine-cross-checked",
@@ -4663,11 +4608,6 @@
       "state": "machine-cross-checked",
       "text": "正在刷新截图…"
     },
-    "dashboard.screenshot.remote_input_disabled": {
-      "sourceHash": "5d609daee3c51423c9b0ebb999e71eed684b12917155d781cab803d35bfefda9",
-      "state": "machine-cross-checked",
-      "text": "强化模式下远程输入已禁用。"
-    },
     "dashboard.screenshot.sending_tap": {
       "sourceHash": "81ec0be711d2fc286778b6320d32278ae3c709ce29782268fa59d706a44b7ba6",
       "state": "machine-cross-checked",
@@ -4697,11 +4637,6 @@
       "sourceHash": "1c710725855d308099b76fe9e35300237c2df62e6739c4f30082bb2c2ede523e",
       "state": "machine-cross-checked",
       "text": "截图已更新。"
-    },
-    "dashboard.screenshot.view_only": {
-      "sourceHash": "2f4ca77457f5d3fc7b1c457c80ca61dc1db05f16d7b5682219a71740c6866fed",
-      "state": "machine-cross-checked",
-      "text": "仅查看 — 强化模式下远程输入已禁用。"
     },
     "dashboard.secrets.hide": {
       "sourceHash": "ac20a57bfde0bbc40bfe70895eb1cfacc944aaff06ca784053623c569b3e1b3d",
@@ -6863,11 +6798,6 @@
       "state": "machine-cross-checked",
       "text": "应用"
     },
-    "install.display.approval": {
-      "sourceHash": "815c1f48a68f28f90917791a55c702e08b9b4acf37701d75caaa925a6a29ae73",
-      "state": "machine-cross-checked",
-      "text": "永久更改显示密度或文字大小"
-    },
     "install.display.badge.experimental": {
       "sourceHash": "748be63c87c9fad252fbd0a2e16d0bdd446d2f7acb456b820ed417e9b1f451df",
       "state": "machine-cross-checked",
@@ -7498,11 +7428,6 @@
       "state": "machine-cross-checked",
       "text": "升级"
     },
-    "install.progress.approval_retry": {
-      "sourceHash": "be7545a353d7b786a59ce8893679e105d9fe23794cee284b5127c4037408f353",
-      "state": "machine-cross-checked",
-      "text": "请在面板上批准此请求，然后重试。"
-    },
     "install.progress.audit_checking": {
       "sourceHash": "ec963ffc911b840134fc738b41a8bb0493489c402a4a761efd36c16dea7d984b",
       "state": "machine-cross-checked",
@@ -7757,16 +7682,6 @@
       "sourceHash": "c85a15907c0bd6abe4808730c7d422f32a57b8247f11402e47f72ef842b049ed",
       "state": "machine-cross-checked",
       "text": "停用"
-    },
-    "install.tame.approval.package": {
-      "sourceHash": "699fa472f4a1b392599fc62e2cbbd912a7658ef16b5276c0d156da5090153d15",
-      "state": "machine-cross-checked",
-      "text": "{action}厂商软件包 {package}"
-    },
-    "install.tame.approval.recommended": {
-      "sourceHash": "3a77da60cbcfc809f72b7fd8d18d38f88119734d8ec517da65b2653c1bdcc833",
-      "state": "machine-cross-checked",
-      "text": "停用配置文件建议的厂商软件包"
     },
     "install.tame.badge.recommended": {
       "sourceHash": "dd6d876548037ec722252b45795206575e7040eba1ca076cf1732a4a903cadba",
@@ -8327,11 +8242,6 @@
       "sourceHash": "62a2fed3d6e08c44835fce71f02210b1ddabfb066e39edf1e6c261988f824dd3",
       "state": "machine-cross-checked",
       "text": "待处理"
-    },
-    "profiles.approval.retry": {
-      "sourceHash": "be7545a353d7b786a59ce8893679e105d9fe23794cee284b5127c4037408f353",
-      "state": "machine-cross-checked",
-      "text": "请在面板上批准此请求，然后重试。"
     },
     "profiles.catalog.healthy": {
       "text": "配置文件目录和当前运行状态均正常。",
@@ -9348,16 +9258,6 @@
       "state": "machine-cross-checked",
       "text": "删除未激活的配置文件修订版？"
     },
-    "profiles.modal.hardened_body": {
-      "sourceHash": "d7a635498b39f7becc2aeedb410c1f6903cc6cc9206021ed223f22c500009274",
-      "state": "machine-cross-checked",
-      "text": "受保护的操作：启用 Hardened 模式时，请直接在实体面板上批准此请求。"
-    },
-    "profiles.modal.hardened_title": {
-      "sourceHash": "767aa74fd80b54cf8f98cff7e097ab3c8344984f69e496be02fefc7fe4cb51aa",
-      "state": "machine-cross-checked",
-      "text": "启用 Hardened 模式时，此操作需要直接在实体面板上批准。"
-    },
     "profiles.modal.no_risks_line": {
       "sourceHash": "058a077a112bcaf6030b110fcaf3f2dec2df3d44093026b3b2f5fd48b07eeead",
       "state": "machine-cross-checked",
@@ -10173,11 +10073,6 @@
       "sourceHash": "65150e117bf29d5f27999ac819fbee19c26f1709364a6873d7a8519e4c4fe04c",
       "state": "machine-cross-checked"
     },
-    "runtime.power_safety.button.hide_title": {
-      "text": "在面板网页中隐藏此项未变化的注意事项；Hardened 模式需要在面板上亲自批准",
-      "sourceHash": "b813ee640e36ac9f14fe39e0c557cae18c1b9fbc1daed8a0d5aea590d20c1a84",
-      "state": "machine-cross-checked"
-    },
     "runtime.power_safety.button.repair": {
       "text": "修复电源安全",
       "sourceHash": "78117082fe884a581b10c60db104c3165410016e0970ffad2e7ea68bd0ed29c8",
@@ -10207,11 +10102,6 @@
       "sourceHash": "0a4d00786291e3748e44cb8c56ceb349eda167603ba5e2bc79779a6c46ee8447",
       "state": "machine-cross-checked",
       "text": "正在应用并验证…"
-    },
-    "runtime.power_safety.repair.approval": {
-      "text": "请在面板上亲自批准此请求，然后再次点击“修复电源安全”。",
-      "sourceHash": "9854df3fa47cffaa031f533eca3ae94ef3a434487c78482f5810ca91afbbac8b",
-      "state": "machine-cross-checked"
     },
     "runtime.power_safety.repair.endpoint_failed": {
       "sourceHash": "00806a21056ce5e3b5faab1e9e31ac1d324b0fef358891ee76b07f9dbfca386c",
@@ -11643,11 +11533,6 @@
       "state": "machine-cross-checked",
       "text": "✓ 此面板已设置完成"
     },
-    "setup.error.approval_required": {
-      "sourceHash": "f13edc21eed9b6db17aafc75e5fdd3e20121e23c18732d4ececf3bc3a40d3f99",
-      "state": "machine-cross-checked",
-      "text": "请在面板上批准此请求，然后再次保存。"
-    },
     "setup.error.http_refused": {
       "sourceHash": "d643704f298cf69c67b9220ee7cc8736b29796a7ad39cffb95b424da6dc3842e",
       "state": "machine-cross-checked",
@@ -12223,21 +12108,6 @@
       "sourceHash": "891fd461293ab50a940b8a7db6d1513909268125ef98bd74d8c803639719c098",
       "state": "machine-cross-checked"
     },
-    "shell.hardened.key": {
-      "sourceHash": "1cad2d18d4f0144e285115b035fa35f596fd66292288a07b1e25dd45b569f51a",
-      "state": "machine-cross-checked",
-      "text": "受保护的操作在 Hardened 模式下需在此面板上亲自批准；无法远程批准。"
-    },
-    "shell.hardened.section": {
-      "sourceHash": "7d68d1ace31daad34bfbf4b938bf1533316b87dd4c607a7e2a62db4fa5569085",
-      "state": "machine-cross-checked",
-      "text": "启用 Hardened 模式时，本节中的操作均需在面板上亲自批准。"
-    },
-    "shell.hardened.section_conditional": {
-      "sourceHash": "d1dfc54a70bcb22ca82d3019290ef1a41372f7e12c9ac81e97948543baa0e1f7",
-      "state": "machine-cross-checked",
-      "text": "启用 Hardened 模式时，本节中的部分操作需在面板上亲自批准。"
-    },
     "shell.menu.label": {
       "sourceHash": "99af6606ff9d6cd5154d4d4e9c21e325086d3e904677cdb41d363c8a3480f862",
       "state": "machine-cross-checked",
@@ -12563,21 +12433,6 @@
       "sourceHash": "c947e038fffab8a5ec7abf38c5198354fe76061a2d636673487d485d7172730a",
       "state": "machine-cross-checked"
     },
-    "install.approval.waiting": {
-      "text": "请在面板屏幕上批准此操作。面板最多等待 10 分钟。",
-      "sourceHash": "18d37aa301c3d51358478f0194c3d317cbb9e1c29702910c567daf08b9f03579",
-      "state": "machine-cross-checked"
-    },
-    "install.approval.denied": {
-      "text": "未开始：已在面板上被拒绝。未做任何更改。",
-      "sourceHash": "5d07f4dc1083f9adea785dd045ca0d230d1a3e37bd574e141f2dded6ffaa327c",
-      "state": "machine-cross-checked"
-    },
-    "install.approval.expired": {
-      "text": "未开始：未在面板上及时批准。未做任何更改。",
-      "sourceHash": "e07cad6b74d46511394598dd94d73f230e86d71c2c4e5ede5891d53694ce85b1",
-      "state": "machine-cross-checked"
-    },
     "shell.runtime.ha_network_echo_evidence": {
       "text": "第95百分位 {p95Ms} 毫秒，在 {burstCount} 轮中有 {missCount} 次网络检查未收到回复，共 {probeCount} 次",
       "sourceHash": "e0be4e0f11a38e2bb80f14fc572e87f6c58ed19239d135c9ab19a13748b4b00c",
@@ -12708,19 +12563,9 @@
       "state": "machine-draft",
       "text": "将附近的 Bluetooth 广播转发给 Home Assistant。"
     },
-    "configure.adb_keep_off.hardened": {
-      "text": "Hardened mode keeps ADB off. Switch to Relaxed mode at the panel to change this.",
-      "sourceHash": "f704d983d727c746f0c4b8ac8c894eadfca06968c6ea6e48c63640b09d9d7389",
-      "state": "english-fallback"
-    },
     "configure.network_adb.external": {
       "text": "ADB is open on this panel: its own system opened it. Anyone on your network can use it without a password. Keep ADB off below closes it.",
       "sourceHash": "3669c6c188b598c1cb00dd5c27c7061ba1dbf393555e1b6f507a49e579e0e7bf",
-      "state": "english-fallback"
-    },
-    "configure.network_adb.hardened": {
-      "text": "Hardened mode keeps ADB off. Switch to Relaxed mode at the panel to turn on Network ADB.",
-      "sourceHash": "d7f1c233561f6c39879253427c1d0830b804c38bba2f48d5e92a9d348d89c605",
       "state": "english-fallback"
     },
     "configure.network_adb.kept_off": {

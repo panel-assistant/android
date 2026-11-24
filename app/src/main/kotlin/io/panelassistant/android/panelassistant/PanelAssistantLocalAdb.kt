@@ -9,5 +9,5 @@ internal interface PanelAssistantLocalAdb {
     fun session(token: String, granted: Boolean)
     /** The accepted session [token] ended, however it ended; nothing is known about when the next one comes. */
     fun sessionEnded(token: String) {}
-    suspend fun request(op: String, args: JSONObject, admit: () -> Boolean, onPending: () -> Unit = {}): PanelAssistantManageReply
+    suspend fun request(op: String, args: JSONObject, admit: () -> Boolean): PanelAssistantManageReply
 }

@@ -87,7 +87,7 @@ browserTest('In the sidebar a failed live capture still shows the last capture',
       ? { status: 200, headers: { 'content-type': 'image/png' }, body: initialScreenshot }
       : { status: 503, headers: { 'content-type': 'text/plain' }, body: 'screenshot-unavailable\n' }),
   }), () => screenshotFixture()
-    .replace('<body data-hardened="0">', '<body data-hardened="0" data-hydrate="1" data-ui-relay><div id="bannerzone"></div>')
+    .replace('<body>', '<body data-hydrate="1" data-ui-relay><div id="bannerzone"></div>')
     .replace('<img src="/initial.png" ', '<img '));
   const browser = await chromium.launch({ executablePath: chrome, headless: true });
   const page = await browser.newPage();
@@ -111,7 +111,7 @@ browserTest('In the sidebar a warm Dashboard shows the last capture when the liv
       ? { status: 200, headers: { 'content-type': 'image/png' }, body: initialScreenshot }
       : { status: 503, headers: { 'content-type': 'text/plain' }, body: 'screenshot-unavailable\n' }),
   }), () => screenshotFixture()
-    .replace('<body data-hardened="0">', '<body data-hardened="0" data-ui-relay>')
+    .replace('<body>', '<body data-ui-relay>')
     .replace('data-capture-ok="0">', `data-capture-ok="1" data-cached-shot="api/v1/screenshot.png?cached=${id}">`)
     .replace('<img src="/initial.png" ', '<img '));
   const browser = await chromium.launch({ executablePath: chrome, headless: true });
@@ -156,7 +156,7 @@ browserTest('Missing, modified and unsupported screenshot activations retain the
   assert.equal(calls.filter((call) => call.path === '/api/v1/input').length, 0);
 });
 
-browserTest('Hardened mode opens a view-only overlay and refuses browser input', async (t) => {
+browserTest('A legacy security marker does not disable screenshot taps', async (t) => {
   const calls = [];
   const harness = await startHarness(screenshotRoutes({ calls }), () => screenshotFixture({ hardened: true }));
   const browser = await chromium.launch({ executablePath: chrome, headless: true });
@@ -166,15 +166,15 @@ browserTest('Hardened mode opens a view-only overlay and refuses browser input',
   await page.goto(harness.url, { waitUntil: 'load', timeout: 5_000 });
   await page.locator('#shotcard .shot').click();
   await page.locator('#screenshot-dialog').waitFor({ state: 'visible' });
-  assert.equal(await page.locator('#screenshot-dialog-status').textContent(), 'View only — remote input is disabled in Hardened mode.');
+  assert.equal(await page.locator('#screenshot-dialog-status').textContent(), 'Click the screenshot to tap the panel.');
   await page.locator('#screenshot-dialog-image').click({ position: { x: 5, y: 5 } });
-  await page.waitForTimeout(100);
-  assert.equal(calls.filter((call) => call.path === '/api/v1/input').length, 0);
+  await page.getByText('Screenshot updated.').waitFor();
+  assert.equal(calls.filter((call) => call.path === '/api/v1/input').length, 1);
 });
 
 browserTest('Tap admission failure retains the image and does not capture or retry', async (t) => {
   const calls = [];
-  const harness = await startHarness(screenshotRoutes({ calls, input: async () => json({ error: 'remote-input-disabled' }, 403) }), () => screenshotFixture());
+  const harness = await startHarness(screenshotRoutes({ calls, input: async () => json({ error: 'rest_api_off' }, 403) }), () => screenshotFixture());
   const browser = await chromium.launch({ executablePath: chrome, headless: true });
   const page = await browser.newPage();
   t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
@@ -182,10 +182,44 @@ browserTest('Tap admission failure retains the image and does not capture or ret
   const original = await page.locator('#shotcard img').getAttribute('src');
   await page.locator('#shotcard .shot').click();
   await page.locator('#screenshot-dialog-image').click({ position: { x: 8, y: 8 } });
-  await page.getByText('Remote input is disabled in Hardened mode.').waitFor();
+  await page.getByText('Tap was not accepted.').waitFor({ timeout: 2000 });
   assert.equal(await page.locator('#shotcard img').getAttribute('src'), original);
   assert.equal(calls.filter((call) => call.path === '/api/v1/input').length, 1);
   assert.equal(calls.filter((call) => call.path === '/api/v1/screenshot.png').length, 0);
+});
+
+browserTest('The local socket reports admission refusals without retrying a tap or using HTTP', async (t) => {
+  const calls = [];
+  const harness = await startHarness(screenshotRoutes({ calls }), () => screenshotFixture()
+    .replace('<body>', '<body data-ui-socket="ui">')
+    .replace('<div id="ctlzone"></div>', `<div id="ctlzone"><button onclick="act('dashboard')">Show dashboard</button></div>`));
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  const page = await browser.newPage();
+  t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+  const ops = [];
+  await page.routeWebSocket('**/ui', (socket) => {
+    socket.onMessage((raw) => {
+      const { op, command_id } = JSON.parse(raw);
+      ops.push(op);
+      if (op === 'input' || op === 'action.dashboard') {
+        socket.send(JSON.stringify({ command_id, outcome: 'refused', code: 'not_commandable', status: 403, result: { error: 'rest_api_off' } }));
+      } else {
+        socket.send(JSON.stringify({ command_id, outcome: 'applied', result: {} }));
+      }
+    });
+  });
+  await page.goto(harness.url, { waitUntil: 'load', timeout: 5_000 });
+  const original = await page.locator('#shotcard img').getAttribute('src');
+  await page.locator('#shotcard .shot').click();
+  await page.locator('#screenshot-dialog-image').click({ position: { x: 8, y: 8 } });
+  await page.getByText('Tap was not accepted.').waitFor({ timeout: 2000 });
+  assert.equal(await page.locator('#shotcard img').getAttribute('src'), original);
+  assert.equal(ops.filter((op) => op === 'input').length, 1);
+  assert.equal(ops.filter((op) => op === 'screenshot').length, 0);
+  assert.deepEqual(calls, []);
+  await page.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('button', { name: 'Show dashboard' }).click();
+  await page.getByText('Action failed (HTTP 403).').waitFor({ timeout: 2000 });
 });
 
 browserTest('Confirmed capture failure performs one delayed safe GET and never retries the tap', async (t) => {
@@ -243,7 +277,7 @@ browserTest('An expired queued tap is reported as not accepted without a fallbac
   await page.goto(harness.url, { waitUntil: 'load', timeout: 5_000 });
   await page.locator('#shotcard .shot').click();
   await page.locator('#screenshot-dialog-image').click({ position: { x: 8, y: 8 } });
-  await page.getByText('Tap was not accepted.').waitFor();
+  await page.getByText('Tap was not accepted.').waitFor({ timeout: 2000 });
   assert.equal(calls.filter((call) => call.path === '/api/v1/input').length, 1);
   assert.equal(calls.filter((call) => call.path === '/api/v1/screenshot.png').length, 0);
 });

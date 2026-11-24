@@ -484,7 +484,7 @@ class PanelAssistantFilterTransportOwnerTest {
                 { PanelAssistantManagementSnapshot("{}", "{}") }, { _, _ -> null },
                 localAdb = object : PanelAssistantLocalAdb {
                     override fun session(token: String, granted: Boolean) = Unit
-                    override suspend fun request(op: String, args: JSONObject, admit: () -> Boolean, onPending: () -> Unit) =
+                    override suspend fun request(op: String, args: JSONObject, admit: () -> Boolean) =
                         PanelAssistantManageReply("refused", "not_commandable", null)
                 },
             ) else null,

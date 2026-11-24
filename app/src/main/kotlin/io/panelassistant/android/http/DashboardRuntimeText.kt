@@ -11,9 +11,6 @@ private fun runtimeValue(value: String, strings: AppStrings): String = when (val
     "unknown" -> strings.get("dashboard.value.unknown")
     "none" -> strings.get("dashboard.value.none")
     "unavailable" -> strings.get("dashboard.common.unavailable")
-    "Relaxed" -> strings.get("dashboard.runtime.security_relaxed")
-    "Hardened · high-impact remote actions need physical on-panel approval" ->
-        strings.get("dashboard.runtime.security_hardened")
     "idle" -> strings.get("dashboard.runtime.audio_idle")
     "queued" -> strings.get("dashboard.runtime.audio_queued")
     "active" -> strings.get("dashboard.runtime.audio_active")

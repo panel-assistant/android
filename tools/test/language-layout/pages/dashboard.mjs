@@ -146,7 +146,6 @@ function contextRows(s) {
     row(fact(s, 'ha_renderer'), f('dashboard.runtime.renderer.admitted_age', { status: s.format('dashboard.runtime.renderer.builtin', { summary: s.text('dashboard.runtime.renderer.rendered_cached') }), age: '3m' })),
     row(fact(s, 'local_state_sync'), 'in sync · 38 entities'),
     row(fact(s, 'app_database'), esc([s.format('dashboard.runtime.database.schema', { version: 42 }), s.format('dashboard.runtime.database.used', { bytes: '1.2 MB' }), s.format('dashboard.runtime.database.on_disk', { bytes: '1.6 MB' })].join(' · '))),
-    row(fact(s, 'security_mode'), s.t('dashboard.runtime.security_hardened')),
     row(fact(s, 'audio_playback'), f('dashboard.runtime.audio_failed_detail', { detail: 'HTTP 404 from media source' })),
     row(fact(s, 'camera'), f('dashboard.runtime.camera.live_many_streaming', { count: 2, streaming: 1, stream: s.format('dashboard.runtime.camera.stream_url', { url: 'http://192.0.2.10:8889/stream.mjpeg' }) })),
     `<tr><th>${esc(fact(s, 'ha_lifecycle'))}</th><td id="halifecell"></td></tr>`,
@@ -307,7 +306,7 @@ export default {
     const haLink = `<a class="pbtn" href="https://example.invalid/home-assistant" target="_blank" rel="noopener" title="${s.t('dashboard.open_in_ha.title')}">${s.t('shell.open_in_ha')}</a>`;
     return shellHtml({
       ...context, active: 'dashboard', sectionTitle: null, prefixes: ['shell.', 'dashboard.', 'runtime.'],
-      bodyAttrs: 'data-ver="0.9.8" data-build="layout-gate" data-hydrate="cold" data-hardened="1"',
+      bodyAttrs: 'data-ver="0.9.8" data-build="layout-gate" data-hydrate="cold"',
       rightControls: `${haLink}${revealBtn} ${ghLink(s)}`,
       body: body(s),
       extraScripts: '<script src="assets/card-size-memory.js"></script>\n<script src="assets/card-column-alignment.js"></script>\n<script src="info.js"></script>\n',

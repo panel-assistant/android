@@ -99,9 +99,7 @@ function builders(s, locale) {
     const fragment = at < 0 ? '' : path.slice(at);
     return `${address}${address.includes('?') ? '&' : '?'}lang=${locale}${fragment}`;
   };
-  const a11y = (conditional = false) => ` aria-describedby="${conditional ? 'hardened-approval-conditional-description' : 'hardened-approval-description'}" title="${s.t(conditional ? 'configure.hardened.setting_approval' : 'configure.hardened.action_approval')}"`;
-  const approval = (conditional = false) => ` data-hardened-approval${conditional ? '="conditional"' : ''}${a11y(conditional)}`;
-  const cardTitle = (title, badge = '', conditional = false) => `<h2 data-hardened-approval${conditional ? '="conditional"' : ''} aria-describedby="${conditional ? 'hardened-approval-section-conditional-description' : 'hardened-approval-section-description'}" title="${s.t(conditional ? 'shell.hardened.section_conditional' : 'shell.hardened.section')}">${title}${badge}</h2>`;
+  const cardTitle = (title, badge = '') => `<h2>${title}${badge}</h2>`;
   const installed = (version) => (version != null ? `${s.t('install.shared.installed')} <span class="cver">${version}</span>` : `<span class="cver">${s.t('install.shared.not_installed')}</span>`);
   // pickerRow(installer = true)
   const pickerRow = (name, label, version) => `<div class="fact comprow" data-name="${name}">
@@ -110,20 +108,20 @@ function builders(s, locale) {
 <label class="muted">${s.t('install.components.channel')} ${`<select class="cchan" onchange="loadVersions('${name}')"><option value="stable" selected>${s.t('install.components.stable')}</option><option value="prerelease">${s.t('install.components.prerelease')}</option></select>`}</label>
 <label class="muted">${s.t('install.shared.version')} <select class="cvsel" onchange="verChanged('${name}')"><option value="">${s.t('install.shared.loading')}</option></select></label>
 <a class="gh gh-inline cnotes" target="_blank" rel="noopener" title="${s.t('install.components.release_notes')}" aria-label="${s.t('install.components.release_notes')}" style="visibility:hidden"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${GH_ICON}"/></svg></a>
-<button class="pbtn cinstall"${a11y()} onclick="installSel('${name}',this)" data-root="1" disabled>${s.t('install.components.install')}</button>
+<button class="pbtn cinstall" onclick="installSel('${name}',this)" data-root="1" disabled>${s.t('install.components.install')}</button>
 <span class="muted cvreason" hidden></span>
 </div></div>`;
   const simpleRow = (label, version, action) => `<div class="fact comprow">
 <div class="compname"><b>${label}</b> <span class="muted">${installed(version)}</span></div>
 <div class="comppick">${action}</div></div>`;
-  return { href, a11y, approval, cardTitle, pickerRow, simpleRow };
+  return { href, cardTitle, pickerRow, simpleRow };
 }
 
 // powerSafetyNotice(REPAIR, direct_root, inlineRepair) — the catalogue path for every locale.
 function powerBanner(s) {
   return noticeRow(s, 'action_needed', s.t('runtime.power_safety.level.at_risk'),
     `${s.t('runtime.power_safety.summary.at_risk')} ${s.t('runtime.power_safety.action.repair_direct')}`,
-    `<form method="post" action="api/v1/power-safety/repair" data-power-safety-repair style="display:inline"><button class="pbtn" type="submit" data-hardened-approval title="${s.t('runtime.power_safety.button.repair_title')}">${s.t('runtime.power_safety.button.repair')}</button> <span class="power-safety-repair-result" role="status" aria-live="polite"></span></form>`,
+    `<form method="post" action="api/v1/power-safety/repair" data-power-safety-repair style="display:inline"><button class="pbtn" type="submit" title="${s.t('runtime.power_safety.button.repair_title')}">${s.t('runtime.power_safety.button.repair')}</button> <span class="power-safety-repair-result" role="status" aria-live="polite"></span></form>`,
     ' data-power-safety-banner');
 }
 
@@ -131,7 +129,7 @@ function warnings(s, b) {
   // adHocWarnings(inlineRepair = true): Companion internal URL needing repair, with the inline repair button.
   const companion = noticeRow(s, 'action_needed', s.t('dashboard.banner.companion_url.title'),
     `${s.t('dashboard.banner.companion_url.summary_many', { count: 2 })} <i>"Missing 'Host' header"</i>. ${s.t('dashboard.banner.companion_url.explanation')}`,
-    `<button class="pbtn"${b.approval()} onclick="repairCompUrl(this)">${s.t('dashboard.banner.companion_url.repair')}</button> <span id="cu-fix" class="muted"></span>`);
+    `<button class="pbtn" onclick="repairCompUrl(this)">${s.t('dashboard.banner.companion_url.repair')}</button> <span id="cu-fix" class="muted"></span>`);
   // installWarning(WEBVIEW_OLD) → webviewOldNotice(manageInstall = false)
   const webview = noticeRow(s, 'action_needed', s.t('dashboard.banner.webview_old.title'),
     `(Chromium 95.0.4638.74) ${s.t('dashboard.banner.webview_old.explanation')} ${s.t('dashboard.banner.webview_old.target', { version: 120 })}.`,
@@ -140,7 +138,7 @@ function warnings(s, b) {
 }
 
 function componentsCard(s, b) {
-  return `<div class="card" data-layout-key="managed-components">${b.cardTitle(s.t('install.components.title'), '', true)}
+  return `<div class="card" data-layout-key="managed-components">${b.cardTitle(s.t('install.components.title'))}
 ${b.pickerRow('companion', 'HA Companion', '2026.9.4-minimal')}
 
 <p class="note" id="comp-msg"></p></div>`;
@@ -165,7 +163,7 @@ function uninstallCard(s, b) {
 <p class="note">${s.t('install.uninstall.description_prefix')} <a href="${b.href('install#cfg-tame')}">${s.t('install.uninstall.tame_link')}</a>${s.t('install.uninstall.description_suffix')}</p>
 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
 <select id="uninst-pkg" style="max-width:100%;background:#1c1c1c;color:#eee;border:1px solid #444;border-radius:7px;padding:5px 8px"><option>${s.t('install.shared.loading')}</option></select>
-<button class="pbtn"${b.a11y()} onclick="doUninstall(this)">${s.t('install.uninstall.action')}</button>
+<button class="pbtn" onclick="doUninstall(this)">${s.t('install.uninstall.action')}</button>
 </div>
 <p class="note" id="uninst-msg"></p></div>`;
 }
@@ -191,7 +189,7 @@ function tameRow(s, b, { label, pkg, tags = [], recommended = false, note = '', 
   const btn = tamed ? '' : 'background:#7a2e2e;border-color:#7a2e2e';
   const control = !removable
     ? `<span style="font-size:.8em;color:#777;white-space:nowrap">${s.t('install.tame.state.protected')}</span>`
-    : `<form method="post" action="${b.href('api/v1/tame')}" style="margin:0"><input type="hidden" name="pkg" value="${pkg}"><input type="hidden" name="action" value="${tamed ? 'untame' : 'tame'}"><button type="submit"${b.a11y()} style="${btn};white-space:nowrap">${s.t(tamed ? 'install.tame.action.reenable' : 'install.tame.action.tame')}</button></form>`;
+    : `<form method="post" action="${b.href('api/v1/tame')}" style="margin:0"><input type="hidden" name="pkg" value="${pkg}"><input type="hidden" name="action" value="${tamed ? 'untame' : 'tame'}"><button type="submit" style="${btn};white-space:nowrap">${s.t(tamed ? 'install.tame.action.reenable' : 'install.tame.action.tame')}</button></form>`;
   return `  <div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid #222">
    <span style="flex:1;min-width:0;overflow:hidden">${label}${rec}${tagHtml}<br><small style="color:#888">${pkg}</small>${noteHtml}</span>
 
@@ -206,7 +204,7 @@ function tameCard(s, b) {
     tameRow(s, b, { label: 'Vendor update service', pkg: 'com.example.vendor.updater', tags: ['vendor', 'overlay'], tamed: true }),
     tameRow(s, b, { label: 'System settings', pkg: 'com.example.settings', tags: ['core'], removable: false }),
   ].join('\n');
-  return `<div class="card" id="cfg-tame" data-layout-key="vendor-packages">${b.cardTitle(s.t('install.card.vendor_packages'), '', true)}
+  return `<div class="card" id="cfg-tame" data-layout-key="vendor-packages">${b.cardTitle(s.t('install.card.vendor_packages'))}
 <p class="note">${s.t('install.tame.description')}</p>
 ${rows}
 <div style="display:flex;flex-direction:column;gap:8px;margin-top:12px" class="">
@@ -215,7 +213,7 @@ ${rows}
   <label for="tame-pkg" style="grid-column:1/-1">${s.t('install.tame.package_name')}</label>
   <input id="tame-pkg" name="pkg" autocapitalize="none" autocorrect="off" spellcheck="false" required pattern="[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)*" maxlength="255" aria-describedby="tame-pkg-hint" placeholder="io.example.app" style="min-width:0" oninput="updateTamePackageSubmit()">
   <input type="hidden" name="action" value="tame">
-  <button id="tame-package-submit" type="submit"${b.a11y()}>${s.t('install.tame.action.tame')}</button>
+  <button id="tame-package-submit" type="submit">${s.t('install.tame.action.tame')}</button>
   <small id="tame-pkg-hint" class="note" style="grid-column:1/-1">${s.t('install.tame.package_hint')}</small>
  </form>
 </div>
@@ -224,11 +222,11 @@ ${rows}
  <p class="note" style="margin:0 0 4px">${s.t('install.tame.hand_back.description')}</p>
  <p class="note" style="margin:0 0 4px"><strong>${s.t('install.tame.hand_back.warning')}</strong></p>
  <p class="note" style="margin:0 0 8px">${s.t('install.tame.hand_back.scope')}</p>
- <button id="hand-back-home-button" type="button" onclick="handBackHome()"${b.a11y()}>${s.t('install.tame.hand_back.action')}</button>
+ <button id="hand-back-home-button" type="button" onclick="handBackHome()">${s.t('install.tame.hand_back.action')}</button>
  <p id="hand-back-home-status" class="note" role="status" aria-live="polite" style="margin:8px 0 0"></p>
 </div>
 <dialog id="pkgdlg" style="background:#1a1a1a;color:#eee;border:1px solid #333;border-radius:12px;max-width:520px;width:92%;padding:16px">
- <h3 data-hardened-approval="conditional" aria-describedby="hardened-approval-section-conditional-description" title="${s.t('shell.hardened.section_conditional')}" style="margin:0 0 4px">${s.t('install.tame.dialog.title')}</h3>
+ <h3 style="margin:0 0 4px">${s.t('install.tame.dialog.title')}</h3>
  <p class="note" style="margin:0 0 8px">${s.t('install.tame.dialog.description')}</p>
  <div id="pkgdlgbody" style="max-height:55vh;overflow:auto">${s.t('install.shared.loading')}</div>
  <form method="dialog" style="margin-top:12px;text-align:right"><button>${s.t('install.shared.close')}</button></form>
@@ -252,22 +250,22 @@ function displayCard(s, b) {
   <input name="font" type="number" step="0.05" min="0.85" max="1.3" value="1.0" style="width:96px">
  </label>
  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:2px">
-  <button type="submit"${b.a11y()}>${s.t('install.display.apply')}</button> <button type="submit" name="action" value="rec"${b.a11y()} formnovalidate>${s.t('install.display.ha_optimised')}</button>
-  <button type="submit" name="action" value="reset" aria-describedby="hardened-approval-description" formnovalidate title="${s.t('install.display.reset_default_with_dpi', { value: 240 })} · ${s.t('configure.hardened.action_approval')}">${s.t('install.display.reset')}</button>
+  <button type="submit">${s.t('install.display.apply')}</button> <button type="submit" name="action" value="rec" formnovalidate>${s.t('install.display.ha_optimised')}</button>
+  <button type="submit" name="action" value="reset" formnovalidate title="${s.t('install.display.reset_default_with_dpi', { value: 240 })}">${s.t('install.display.reset')}</button>
  </div>
 </form></div>`;
 }
 
 // backupCardHtml(companionHelper = true, companionInstalled = true): the login choice is offered.
 function backupCard(s, b) {
-  return `<div class="card" data-layout-key="backup-restore">${b.cardTitle(s.t('install.backup.title'), '', true)}
+  return `<div class="card" data-layout-key="backup-restore">${b.cardTitle(s.t('install.backup.title'))}
 <p class="note">${s.t('install.backup.description.with_companion')}</p>
 <div style="display:flex;flex-direction:column;gap:8px;max-width:440px">
 <label style="display:flex;flex-direction:row;gap:8px;align-items:center;font-size:.85rem"><input type="checkbox" id="bk-comp" checked> ${s.t('install.backup.companion.include_login')}</label>
 <label for="bk-pw">${s.t('install.backup.passphrase.placeholder')}</label>
 <input type="password" id="bk-pw">
 <label style="display:flex;flex-direction:row;gap:8px;align-items:flex-start;font-size:.85rem;color:#c88"><input type="checkbox" id="bk-plain"> ${s.t('install.backup.plaintext_zip')}</label>
-<button class="pbtn"${b.a11y()} onclick="doBackup(this)">⭳ ${s.t('install.backup.download')}</button>
+<button class="pbtn" onclick="doBackup(this)">⭳ ${s.t('install.backup.download')}</button>
 </div>
 <hr style="border:0;border-top:1px solid #2a2a2a;margin:14px 0">
 <p class="note"><b>${s.t('install.backup.restore.title')}</b> ${s.t('install.backup.restore.description.with_companion')}</p>
@@ -281,8 +279,8 @@ function backupCard(s, b) {
 <p class="note"><b>${s.t('install.backup.config_bundle.title')}</b> ${s.t('install.backup.config_bundle.description')}</p>
 <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
  <a class="pbtn" href="api/v1/config/export">⭳ ${s.t('install.backup.config_bundle.export')}</a>
- <button class="pbtn" type="button"${b.a11y()} onclick="configExport(true,this)">⭳ ${s.t('install.backup.config_bundle.export_secrets')}</button>
- <label class="pbtn"${b.a11y()} style="cursor:pointer">⭱ ${s.t('install.backup.config_bundle.import')}<input type="file" id="cfg-import-file" accept="application/json" style="display:none" onchange="configImport(this)"></label>
+ <button class="pbtn" type="button" onclick="configExport(true,this)">⭳ ${s.t('install.backup.config_bundle.export_secrets')}</button>
+ <label class="pbtn" style="cursor:pointer">⭱ ${s.t('install.backup.config_bundle.import')}<input type="file" id="cfg-import-file" accept="application/json" style="display:none" onchange="configImport(this)"></label>
 </div>
 <p id="cfg-export-result" class="note" role="status" aria-live="polite"></p>
 <pre id="cfg-import-result" class="muted" style="white-space:pre-wrap;margin-top:10px"></pre></div>`;
@@ -308,7 +306,7 @@ ${backupCard(s, b)}
 <script src="assets/card-size-memory.js"></script>
 <script src="assets/card-column-alignment.js"></script>
 <script src="assets/install.js"></script>`;
-    return tabbedPage({ ...context, active: 'install', sectionTitle: s.text('shell.nav.install'), body, prefixes: ['shell.', 'configure.hardened.', 'dashboard.banner.', 'install.', 'runtime.'] });
+    return tabbedPage({ ...context, active: 'install', sectionTitle: s.text('shell.nav.install'), body, prefixes: ['shell.', 'dashboard.banner.', 'install.', 'runtime.'] });
   },
   api(url, method) { return payload(url, method); },
   async ready(frame) {

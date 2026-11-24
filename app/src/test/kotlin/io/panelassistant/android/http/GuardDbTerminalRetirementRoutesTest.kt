@@ -148,7 +148,7 @@ class GuardDbTerminalRetirementRoutesTest {
             HttpStatusCode.PayloadTooLarge,
             postRetirement("{" + "x".repeat(4096) + "}", DIRECT_PEER).status,
         )
-        fixture.hardened = false
+        fixture.debugOff = false
         assertEquals(HttpStatusCode.PreconditionFailed, postRetirement(fixture.body, DIRECT_PEER).status)
         assertTrue(fixture.broker.pending().isEmpty())
         assertTrue(fixture.transport.longCommands.isEmpty())
@@ -582,18 +582,17 @@ class GuardDbTerminalRetirementRoutesTest {
             "{\"session\":\"$session\",\"generation\":20,\"evidence_sha256\":\"$evidenceSha256\"}"
         val retireCommand = "GUARDRETIRE TERMINAL $session 20 $evidenceSha256"
         val broker = ApprovalBroker(monotonicMs = { 1_000L }, random = SecureRandom())
-        var hardened = true
+        var debugOff = true
         var afterApproved: () -> Unit = {}
 
         fun dependencies() = GuardDbTerminalRetirementRouteDependencies(
             client = GuardDbMaintenanceClient(transport),
             store = store,
-            hardened = { hardened },
-            securityEpoch = { securityEpoch },
+            establishSecurityEpoch = { securityEpoch.takeIf { debugOff } },
+            securityReady = { debugOff && it == securityEpoch },
             authorize = { call, operation, payload, summary ->
                 val authorized = authorizeSensitiveRequest(
                     call = call,
-                    hardened = true,
                     peer = call.request.origin.remoteAddress,
                     operation = operation,
                     payload = payload,

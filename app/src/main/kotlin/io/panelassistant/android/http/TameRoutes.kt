@@ -8,7 +8,6 @@ import io.panelassistant.android.config.Validation
 import io.panelassistant.android.control.TameController
 import io.panelassistant.android.device.TameCandidate
 import io.panelassistant.android.i18n.Strings as AppStrings
-import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.util.AndroidInput
 import io.panelassistant.android.util.Json
 import io.ktor.http.ContentType
@@ -30,7 +29,6 @@ internal class TameRoutes(
     private val snapInvalidate: () -> Unit,
     private val requestStrings: (OpCall) -> AppStrings,
     private val localizedHref: (String, AppStrings) -> String,
-    private val authorizeSensitive: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
     private val respondInstallFormError: suspend (OpCall, AppStrings, String, String, HttpStatusCode) -> Unit,
 ) {
     // Per-package vendor taming from the Vendor packages card. action=tame adds the package to
@@ -47,15 +45,6 @@ internal class TameRoutes(
         // it; write-ahead overlay ownership makes an interrupted profile restart retryable.
         if (p["action"]?.trim() == "recommended") {
             val recommendedSelections = tame.recommendedSelections(tameProfileCandidates)
-            val recommended = recommendedSelections.joinToString("\u0000")
-            val digest = sha256Hex((p.canonicalDigest() + "\u0000" + recommended).toByteArray())
-            if (!authorizeSensitive(
-                    call,
-                    SensitiveOperation.PACKAGE_TAME,
-                    exactHttpApprovalPayload(call, digest),
-                    strings.get("install.tame.approval.recommended"),
-                )
-            ) return
             val committed = withContext(Dispatchers.IO) {
                 updateTameSelection { it.addAll(recommendedSelections) }
             }
@@ -102,18 +91,6 @@ internal class TameRoutes(
             )
             return
         }
-        if (!authorizeSensitive(
-                call,
-                SensitiveOperation.PACKAGE_TAME,
-                exactHttpApprovalPayload(call, p.canonicalDigest()),
-                formattedString(
-                    strings,
-                    "install.tame.approval.package",
-                    "action" to strings.get(if (untame) "install.tame.action.reenable" else "install.tame.action.tame"),
-                    "package" to pkg,
-                ),
-            )
-        ) return
         if (untame && !withContext(Dispatchers.IO) { tame.reenable(pkg) }) {
             respondInstallFormError(
                 call,

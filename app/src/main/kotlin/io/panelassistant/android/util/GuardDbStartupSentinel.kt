@@ -30,7 +30,6 @@ internal data class GuardDbStartupSentinel(
     val settingsAuthoritySha256: String,
     val securityAuthorityEpoch: Long,
     val httpPort: Int,
-    val hardened: Boolean,
 ) {
     init {
         require(GuardDbMaintenanceProtocol.validSession(session))
@@ -44,7 +43,6 @@ internal data class GuardDbStartupSentinel(
         require(GuardDbMaintenanceProtocol.validSha256(settingsAuthoritySha256))
         require(securityAuthorityEpoch > 0L)
         require(httpPort in 1..65535)
-        require(hardened)
     }
 }
 
@@ -66,6 +64,7 @@ internal fun encodeGuardDbSentinel(sentinel: GuardDbStartupSentinel): ByteArray 
             "${sentinel.settingsAuthoritySha256}\n")
         append("SECURITY_EPOCH ${sentinel.securityAuthorityEpoch}\n")
         append("HTTP_PORT ${sentinel.httpPort}\n")
+        // The v1 format marks a sentinel bound to a sealed debug-off epoch.
         append("HARDENED 1\n")
     }
     return (payload + "CHECKSUM ${guardDbSentinelDigest(payload.toByteArray(Charsets.US_ASCII))}\n")
@@ -121,7 +120,6 @@ internal fun parseGuardDbSentinel(bytes: ByteArray?): GuardDbStartupSentinel? {
             settingsAuthoritySha256 = settings[2],
             securityAuthorityEpoch = securityEpoch,
             httpPort = port,
-            hardened = true,
         )
     }.getOrNull()
 }

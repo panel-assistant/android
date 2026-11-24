@@ -74,7 +74,7 @@ for (const engine of ['chromium', 'webkit']) {
     assert.deepEqual(errors, []);
   });
 
-  test(`Profiles confirms local recovery, handles approval and follows restart · ${engine}`, async t => {
+  test(`Profiles confirms local recovery, follows restart after confirmation · ${engine}`, async t => {
     const recovery = {id:'recovery.panel',revision:'c'.repeat(64)};
     const data = {catalog_revision:43,active:{ref:{id:'active.panel',revision:'a'.repeat(64)}},selection:{mode:'pinned'},rollback_ref:recovery};
     const {page, errors} = await rig(t, engine, data);
@@ -85,12 +85,6 @@ for (const engine of ['chromium', 'webkit']) {
     assert.equal(await page.evaluate(() => window.profileRequests.length), 1);
     await page.locator('#profile-modal-cancel').click();
     assert.equal(await page.evaluate(() => window.profileRequests.length), 1);
-    await page.evaluate(() => { window.profileReplies['profiles.select'] = [{outcome:'refused',code:202,result:{error:'approval-required',message:'Physical approval required'}}]; });
-    await page.locator('#profile-auto').click();
-    await page.locator('#profile-modal-confirm').click();
-    await page.waitForFunction(() => document.querySelector('#profile-status').textContent === 'Physical approval required');
-    assert.deepEqual(await page.evaluate(() => window.profileRequests.at(-1)), {op:'profiles.select',args:{expected_catalog_revision:43,confirm:true,auto:true}});
-    assert.equal(await page.evaluate(() => window.profileRequests.some(request => request.op === 'health')), false);
     await page.evaluate(data => {
       window.profileReplies['profiles.select'] = [{outcome:'applied',code:202,result:{restart_required:true}}];
       window.profileReplies.health = [{outcome:'applied',result:{}}];
@@ -99,6 +93,8 @@ for (const engine of ['chromium', 'webkit']) {
     await page.locator('#profile-auto').click();
     await page.locator('#profile-modal-confirm').click();
     await page.waitForFunction(() => document.querySelector('#profile-auto').disabled);
+    assert.deepEqual(await page.evaluate(() => window.profileRequests.at(-1)), {op:'profiles.select',args:{expected_catalog_revision:43,confirm:true,auto:true}});
+    assert.equal(await page.evaluate(() => window.profileRequests.some(request => request.op === 'health')), false);
     await page.clock.runFor(1100);
     await page.waitForFunction(() => document.querySelector('#profile-status').textContent === 'Profile is active and healthy.');
     assert.equal(await page.evaluate(() => window.profileRequests.filter(request => request.op === 'health').length), 1);
@@ -126,10 +122,10 @@ for (const engine of ['chromium', 'webkit']) {
     assert.equal(Buffer.concat(chunks).toString('utf8'), yaml);
     assert.equal(download.suggestedFilename(), 'local.panel.yaml');
     assert.deepEqual(await page.evaluate(() => window.profileRequests.at(-1)), {op:'profiles.revision',args:active});
-    await page.evaluate(() => { window.profileReplies['profiles.rollback'] = [{outcome:'refused',code:202,result:{error:'approval-required'}}]; });
+    await page.evaluate(() => { window.profileReplies['profiles.rollback'] = [{outcome:'refused',code:'rest_api_off',result:{error:'rest_api_off',message:'REST API access is off.'}}]; });
     await page.locator('#profile-rollback').click();
     await page.locator('#profile-modal-confirm').click();
-    await page.waitForFunction(() => document.querySelector('#profile-status').textContent.includes('Approve this request'));
+    await page.waitForFunction(() => document.querySelector('#profile-status').textContent.includes('Activation failed: REST API access is off.'));
     assert.deepEqual(await page.evaluate(() => window.profileRequests.at(-1)), {op:'profiles.rollback',args:{expected_catalog_revision:7,confirm:true,auto:true}});
     assert.equal(await page.locator('#profile-auto').isDisabled(), true);
     assert.deepEqual(errors, []);

@@ -117,10 +117,10 @@ internal fun powerSafetyNotice(
     val control = when {
         !inlineRepair -> """<a href="${localizedHref("configure#cfg-keep_awake", strings)}">${esc(strings.get("shell.nav.configure"))} →</a>"""
         advisory.action == PowerSafetyAdvisoryAction.REPAIR ->
-            """<form method="post" action="api/v1/power-safety/repair" data-power-safety-repair style="display:inline"><button class="pbtn" type="submit" data-hardened-approval title="${esc(strings.get("runtime.power_safety.button.repair_title"))}">${esc(strings.get("runtime.power_safety.button.repair"))}</button> <span class="power-safety-repair-result" role="status" aria-live="polite"></span></form>"""
+            """<form method="post" action="api/v1/power-safety/repair" data-power-safety-repair style="display:inline"><button class="pbtn" type="submit" title="${esc(strings.get("runtime.power_safety.button.repair_title"))}">${esc(strings.get("runtime.power_safety.button.repair"))}</button> <span class="power-safety-repair-result" role="status" aria-live="polite"></span></form>"""
         advisory.action == PowerSafetyAdvisoryAction.ACKNOWLEDGE -> {
             val fingerprint = requireNotNull(advisory.acknowledgementFingerprint)
-            """<form method="post" action="api/v1/power-safety/acknowledge" data-power-safety-acknowledge style="display:inline"><input type="hidden" name="fingerprint" value="${esc(fingerprint)}"><button class="pbtn" type="submit" data-hardened-approval title="${esc(strings.get("runtime.power_safety.button.hide_title"))}">${esc(strings.get("runtime.power_safety.button.hide"))}</button> <span class="power-safety-acknowledge-result" role="status" aria-live="polite"></span></form>"""
+            """<form method="post" action="api/v1/power-safety/acknowledge" data-power-safety-acknowledge style="display:inline"><input type="hidden" name="fingerprint" value="${esc(fingerprint)}"><button class="pbtn" type="submit">${esc(strings.get("runtime.power_safety.button.hide"))}</button> <span class="power-safety-acknowledge-result" role="status" aria-live="polite"></span></form>"""
         }
         else -> ""
     }

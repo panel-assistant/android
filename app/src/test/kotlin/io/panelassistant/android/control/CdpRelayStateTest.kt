@@ -163,36 +163,6 @@ class CdpRelayStateTest {
         assertNull(CdpRelay.selectDevToolsSocket("@webview_devtools_remote_111", emptySet()))
     }
 
-    @Test fun `never-rooted panel without a listener can enter Hardened mode`() {
-        assertTrue(
-            noRootRelayAbsent(
-                priorRelayArtifact = false,
-                listenerProbes = listOf(LocalRelayListenerState.ABSENT, LocalRelayListenerState.ABSENT),
-            ),
-        )
-    }
-
-    @Test fun `no-root admission rejects prior relay evidence listener and probe failure`() {
-        assertFalse(
-            noRootRelayAbsent(
-                priorRelayArtifact = true,
-                listenerProbes = listOf(LocalRelayListenerState.ABSENT, LocalRelayListenerState.ABSENT),
-            ),
-        )
-        assertFalse(
-            noRootRelayAbsent(
-                priorRelayArtifact = false,
-                listenerProbes = listOf(LocalRelayListenerState.ABSENT, LocalRelayListenerState.PRESENT),
-            ),
-        )
-        assertFalse(
-            noRootRelayAbsent(
-                priorRelayArtifact = false,
-                listenerProbes = listOf(LocalRelayListenerState.ABSENT, LocalRelayListenerState.UNKNOWN),
-            ),
-        )
-    }
-
     @Test fun `process exit ignores stale source artifact only after repeated listener absence`() {
         assertTrue(
             noRootRelayInactiveForProcessExit(

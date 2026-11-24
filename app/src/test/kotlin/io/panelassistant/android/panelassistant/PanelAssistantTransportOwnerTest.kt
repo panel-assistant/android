@@ -1655,7 +1655,7 @@ class PanelAssistantTransportOwnerTest {
                 override fun shell(command: ByteArray, timeoutMs: Int, submit: (() -> Unit) -> Boolean): JSONObject? = null
             }
             val runtime = LocalAdbRuntime(
-                backgroundScope, endpoint, { false }, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() },
+                backgroundScope, endpoint, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() },
                 rootKnownUnusable = { rootKnownUnusable }, daemon = wire.client, keepOff = { true })
             val management = object : PanelAssistantManagement by FakeManagement() {
                 override val localAdb: PanelAssistantLocalAdb = runtime
@@ -1747,7 +1747,7 @@ class PanelAssistantTransportOwnerTest {
     @Test fun privilegedShellWithoutNegotiatedCapabilityNeverReachesManagement() = runTest {
         val management = FakeManagement()
         val seen = mutableListOf<String>()
-        management.serve = { op, _, _ ->
+        management.serve = { op, _ ->
             seen += op
             PanelAssistantManageReply("applied", null, JSONObject())
         }
@@ -1763,14 +1763,13 @@ class PanelAssistantTransportOwnerTest {
         harness.owner.close()
     }
 
-    @Test fun aNamedRequestCarriesItsArgumentsAndAnswersPendingApprovalBeforeItsResult() = runTest {
+    @Test fun aNamedRequestCarriesItsArgumentsAndAnswersItsResult() = runTest {
         val management = FakeManagement()
-        val approved = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
         val seen = mutableListOf<Pair<String, String>>()
-        management.serve = { op, args, onPending ->
+        management.serve = { op, args ->
             seen += op to args.toString()
-            onPending()
-            approved.await()
+            release.await()
             PanelAssistantManageReply("applied", null, JSONObject().put("status", "started"))
         }
         val connection = FakeConnection(Ha.accepting(capabilities = listOf("management")))
@@ -1781,17 +1780,16 @@ class PanelAssistantTransportOwnerTest {
         connection.inbound.trySend(Ha.manage("c1", "install.apk.commit", args = JSONObject().put("token", "t-1")))
         runCurrent()
         assertEquals(listOf("install.apk.commit" to """{"token":"t-1"}"""), seen)
-        val interim = JSONObject(connection.sent.last())
-        assertEquals(listOf("c1", "pending_approval"), listOf("command_id", "outcome").map(interim::optString))
+        assertTrue(connection.sent.none { JSONObject(it).optString("command_id") == "c1" })
 
-        approved.complete(Unit)
+        release.complete(Unit)
         runCurrent()
         val final = JSONObject(connection.sent.last())
         assertEquals(listOf("c1", "applied"), listOf("command_id", "outcome").map(final::getString))
         assertEquals("started", final.getJSONObject("result").getString("status"))
 
         // A name this build does not serve is refused, as any unknown request is.
-        management.serve = { _, _, _ -> null }
+        management.serve = { _, _ -> null }
         connection.inbound.trySend(Ha.manage("c2", "install.component", args = JSONObject()))
         runCurrent()
         val refused = JSONObject(connection.sent.last())
@@ -2637,9 +2635,9 @@ class PanelAssistantTransportOwnerTest {
             return null
         }
 
-        var serve: suspend (String, JSONObject, () -> Unit) -> PanelAssistantManageReply? = { _, _, _ -> null }
+        var serve: suspend (String, JSONObject) -> PanelAssistantManageReply? = { _, _ -> null }
 
-        override suspend fun request(op: String, args: JSONObject, onPending: () -> Unit) = serve(op, args, onPending)
+        override suspend fun request(op: String, args: JSONObject) = serve(op, args)
     }
 
     private class ImmediateSink(private val result: PanelAssistantCommandResult = PanelAssistantCommandResult.Applied) :

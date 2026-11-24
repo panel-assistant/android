@@ -287,7 +287,7 @@ internal class ServiceHaLinks(
                     }
                     refreshPanelAssistantTransport()
                 })),
-            ) { op, args, onPending -> server().managementRequest(op, args, onPending, haSessionAuthority) },
+            ) { op, args -> server().managementRequest(op, args, haSessionAuthority) },
             withReclaimBinding = { demand, action -> config.withBackupReclaimOwner(teardownBoundary, demand, action) },
             onConnected = config::markPanelAssistantConnected,
             onLifecycleNotice = { notice -> haLifecycle.onNativeNotice(notice) },

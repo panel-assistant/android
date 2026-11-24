@@ -19,20 +19,6 @@
       "softMaxChars": 28,
       "hardMaxChars": 48
     },
-    "api.approval.conditional": {
-      "text": "Some request values require physical on-panel approval when Hardened mode is enabled; other values may be ordinary or unavailable.",
-      "sourceHash": "2916fbdbb0372eb477cc499739145c72bd292b53044ea30adc345777c4be1bf9",
-      "surface": "api",
-      "context": "Tooltip and screen-reader explanation for API actions whose approval requirement depends on the request value.",
-      "risk": "consequential",
-      "siblings": [
-        "configure.hardened.action_approval"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 176,
-      "hardMaxChars": 240
-    },
     "api.error.load_spec": {
       "text": "Could not load {path}: {error}",
       "sourceHash": "a1a41d5d73294149e5c159405074dafa40e17ff4a15a341e44f36671c0a84c65",
@@ -196,20 +182,6 @@
       "frozen": [],
       "softMaxChars": 24,
       "hardMaxChars": 40
-    },
-    "configure.adb_keep_off.hardened": {
-      "text": "Hardened mode keeps ADB off. Switch to Relaxed mode at the panel to change this.",
-      "sourceHash": "f704d983d727c746f0c4b8ac8c894eadfca06968c6ea6e48c63640b09d9d7389",
-      "surface": "configure",
-      "context": "Configure > System > Keep ADB off: shown under the switch, which reads on and is disabled, while Hardened mode keeps ADB off.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [
-        "ADB"
-      ],
-      "softMaxChars": 100,
-      "hardMaxChars": 133
     },
     "configure.adb_keep_off.waiting": {
       "text": "Keep ADB off is on. ADB closes when the panel connects to Home Assistant.",
@@ -3643,30 +3615,6 @@
       "softMaxChars": 24,
       "hardMaxChars": 40
     },
-    "configure.hardened.action_approval": {
-      "text": "Requires physical on-panel approval for this action when Hardened mode is enabled.",
-      "sourceHash": "767aa74fd80b54cf8f98cff7e097ab3c8344984f69e496be02fefc7fe4cb51aa",
-      "surface": "configure",
-      "context": "hardened",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 103,
-      "hardMaxChars": 148
-    },
-    "configure.hardened.setting_approval": {
-      "text": "Changing this setting may require physical on-panel approval when Hardened mode is enabled.",
-      "sourceHash": "945c00063ff9caeec6ab547988a7285b401de138fdd0090be0531f103d74f5f9",
-      "surface": "configure",
-      "context": "hardened",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 114,
-      "hardMaxChars": 164
-    },
     "configure.help.about": {
       "text": "About {label}",
       "sourceHash": "865cb604bf97d2ebd9a36bc4166170c23c9c36bd26c9da89e9d909e15d83df11",
@@ -3759,21 +3707,6 @@
       ],
       "softMaxChars": 170,
       "hardMaxChars": 227
-    },
-    "configure.network_adb.hardened": {
-      "text": "Hardened mode keeps ADB off. Switch to Relaxed mode at the panel to turn on Network ADB.",
-      "sourceHash": "d7f1c233561f6c39879253427c1d0830b804c38bba2f48d5e92a9d348d89c605",
-      "surface": "configure",
-      "context": "Configure > System > Network ADB: shown under the disabled switch while Hardened mode keeps ADB off.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [
-        "ADB",
-        "Network ADB"
-      ],
-      "softMaxChars": 110,
-      "hardMaxChars": 146
     },
     "configure.network_adb.kept_off": {
       "text": "ADB is off because Keep ADB off is on. Turning this on switches that option off and opens ADB.",
@@ -6915,18 +6848,6 @@
       "softMaxChars": 10,
       "hardMaxChars": 20
     },
-    "dashboard.actions.approve_on_panel": {
-      "text": "Approve this request on the panel, then retry it.",
-      "sourceHash": "be7545a353d7b786a59ce8893679e105d9fe23794cee284b5127c4037408f353",
-      "surface": "dashboard",
-      "context": "Dynamic Dashboard actions text; preserve runtime values and render as text, not HTML.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 69,
-      "hardMaxChars": 98
-    },
     "dashboard.actions.confirm_reboot": {
       "text": "Reboot this panel now?",
       "sourceHash": "1005666f1c1eb74e930eede648c7fbab791726a9211b7a9aee33d912b79a31a3",
@@ -6967,30 +6888,6 @@
       "frozen": [],
       "softMaxChars": 34,
       "hardMaxChars": 48
-    },
-    "dashboard.actions.hardened_approval": {
-      "text": "Hardened mode requires physical approval on this panel; it cannot be approved remotely.",
-      "sourceHash": "7cebbbb063c4ee4afd81e5f244967f8c1c8d281e01b51785e00b8e97f7618d4e",
-      "surface": "dashboard",
-      "context": "Dynamic Dashboard actions text; preserve runtime values and render as text, not HTML.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 122,
-      "hardMaxChars": 174
-    },
-    "dashboard.actions.remote_input_disabled": {
-      "text": "Remote tap input is disabled for network clients in Hardened mode.",
-      "sourceHash": "3aaa115bb156e96c5f3b2f9a1daa5d19806a92e5f1a47f6cd80066b36cc9e209",
-      "surface": "dashboard",
-      "context": "Dynamic Dashboard actions text; preserve runtime values and render as text, not HTML.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 93,
-      "hardMaxChars": 132
     },
     "dashboard.banner.auth_rejected.action": {
       "text": "Configure → Home Assistant connection",
@@ -10820,18 +10717,6 @@
       "softMaxChars": 28,
       "hardMaxChars": 56
     },
-    "dashboard.fact.security_mode": {
-      "text": "Security mode",
-      "sourceHash": "8612eb7c794913308500198a622fb2dfe8be0515a9a944ae23e715c1ddc03b88",
-      "surface": "dashboard",
-      "context": "Runtime-diagnostics row label",
-      "risk": "ordinary",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 22,
-      "hardMaxChars": 44
-    },
     "dashboard.fact.soc": {
       "text": "SoC",
       "sourceHash": "2600f7e4db554c9760c141813188c03fb71f9694f085ca541eba178333899c5c",
@@ -11009,21 +10894,6 @@
       ],
       "softMaxChars": 216,
       "hardMaxChars": 308
-    },
-    "dashboard.inspect.hardened_disabled": {
-      "text": "Unavailable while Hardened mode is enabled. Switch to Relaxed mode before exposing WebView developer tools to the LAN.",
-      "sourceHash": "ee70f4d65d45904d8878a2146235add5ac0fc61183d50fc2d7c7369eb52b0970",
-      "surface": "dashboard",
-      "context": "Dynamic Dashboard inspect text; preserve runtime values and render as text, not HTML.",
-      "risk": "setup",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [
-        "WebView",
-        "LAN"
-      ],
-      "softMaxChars": 166,
-      "hardMaxChars": 236
     },
     "dashboard.inspect.instructions": {
       "text": "For deeper inspection, open chrome://inspect → Configure…, add {host}, then press Enable. Companion also requires Settings → Troubleshooting → WebView remote debugging and a dashboard relaunch. The relay needs root.",
@@ -11785,20 +11655,6 @@
       "frozen": [],
       "softMaxChars": 59,
       "hardMaxChars": 84
-    },
-    "dashboard.remote_webview.hardened_unavailable": {
-      "text": "Unavailable while Hardened mode is enabled",
-      "sourceHash": "c033a99023a02ded9ca4812bb3edd59772517da8470986440a9fd03cebf32722",
-      "surface": "dashboard",
-      "context": "Disabled remote-debug action tooltip",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [
-        "Hardened"
-      ],
-      "softMaxChars": 60,
-      "hardMaxChars": 120
     },
     "dashboard.renderer.core_percent": {
       "text": "{percent}% of one core",
@@ -13216,34 +13072,6 @@
       "softMaxChars": 58,
       "hardMaxChars": 92
     },
-    "dashboard.runtime.security_hardened": {
-      "text": "Hardened · high-impact remote actions need physical on-panel approval",
-      "sourceHash": "b227adf21bf39d75dc6caf09d98bb407d924a63fb17dfc7c83d9e1bcba6aaaa6",
-      "surface": "dashboard",
-      "context": "Runtime diagnostics closed-state value; preserve the exact state distinction and render as text, not HTML.",
-      "risk": "ordinary",
-      "siblings": [
-        "dashboard.runtime.security_relaxed"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 97,
-      "hardMaxChars": 138
-    },
-    "dashboard.runtime.security_relaxed": {
-      "text": "Relaxed",
-      "sourceHash": "43ddd4ca77f3867dc868038ee29f599d6827cea28b5d00e7ad1827fa9373b76d",
-      "surface": "dashboard",
-      "context": "Runtime diagnostics closed-state value; preserve the exact state distinction and render as text, not HTML.",
-      "risk": "ordinary",
-      "siblings": [
-        "dashboard.runtime.security_hardened"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 11,
-      "hardMaxChars": 15
-    },
     "dashboard.screenshot.alt": {
       "text": "panel screenshot",
       "sourceHash": "3fd1aece0d335af6c5ec4a5aa8f59b5d74fe77ce9035967bd8de4c2572c851fa",
@@ -13388,18 +13216,6 @@
       "softMaxChars": 31,
       "hardMaxChars": 44
     },
-    "dashboard.screenshot.remote_input_disabled": {
-      "text": "Remote input is disabled in Hardened mode.",
-      "sourceHash": "5d609daee3c51423c9b0ebb999e71eed684b12917155d781cab803d35bfefda9",
-      "surface": "dashboard",
-      "context": "Dynamic Dashboard screenshot text; preserve runtime values and render as text, not HTML.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 59,
-      "hardMaxChars": 84
-    },
     "dashboard.screenshot.sending_tap": {
       "text": "Sending tap…",
       "sourceHash": "81ec0be711d2fc286778b6320d32278ae3c709ce29782268fa59d706a44b7ba6",
@@ -13471,18 +13287,6 @@
       "frozen": [],
       "softMaxChars": 27,
       "hardMaxChars": 38
-    },
-    "dashboard.screenshot.view_only": {
-      "text": "View only — remote input is disabled in Hardened mode.",
-      "sourceHash": "2f4ca77457f5d3fc7b1c457c80ca61dc1db05f16d7b5682219a71740c6866fed",
-      "surface": "dashboard",
-      "context": "Dynamic Dashboard screenshot text; preserve runtime values and render as text, not HTML.",
-      "risk": "ordinary",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 76,
-      "hardMaxChars": 108
     },
     "dashboard.secrets.hide": {
       "text": "Hide",
@@ -18970,42 +18774,6 @@
       "softMaxChars": 42,
       "hardMaxChars": 76
     },
-    "install.approval.denied": {
-      "text": "Not started: it was denied on the panel. Nothing was changed.",
-      "sourceHash": "5d07f4dc1083f9adea785dd045ca0d230d1a3e37bd574e141f2dded6ffaa327c",
-      "surface": "install",
-      "context": "Install operation result shown to the panel administrator.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 79,
-      "hardMaxChars": 122
-    },
-    "install.approval.expired": {
-      "text": "Not started: it was not approved on the panel in time. Nothing was changed.",
-      "sourceHash": "e07cad6b74d46511394598dd94d73f230e86d71c2c4e5ede5891d53694ce85b1",
-      "surface": "install",
-      "context": "Install operation result shown to the panel administrator.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 97,
-      "hardMaxChars": 150
-    },
-    "install.approval.waiting": {
-      "text": "Approve this on the panel's screen. The panel waits up to 10 minutes for it.",
-      "sourceHash": "18d37aa301c3d51358478f0194c3d317cbb9e1c29702910c567daf08b9f03579",
-      "surface": "install",
-      "context": "Install operation result shown to the panel administrator.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 98,
-      "hardMaxChars": 152
-    },
     "install.audit.description": {
       "text": "Re-check this panel for problems that stop the dashboard rendering — old WebView, no dashboard app, available updates.",
       "sourceHash": "1f0badfb07dade0f2e55b2e777f6b2f670f8fb38c5e9fa1445fed2f0fb5b800e",
@@ -20224,18 +19992,6 @@
       "frozen": [],
       "softMaxChars": 12,
       "hardMaxChars": 24
-    },
-    "install.display.approval": {
-      "text": "Change persistent display density or text size",
-      "sourceHash": "815c1f48a68f28f90917791a55c702e08b9b4acf37701d75caaa925a6a29ae73",
-      "surface": "install",
-      "context": "Static panel administration interface copy.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 92,
-      "hardMaxChars": 184
     },
     "install.display.badge.experimental": {
       "text": "experimental",
@@ -21955,18 +21711,6 @@
       "softMaxChars": 60,
       "hardMaxChars": 100
     },
-    "install.progress.approval_retry": {
-      "text": "Approve this request on the panel, then retry it.",
-      "sourceHash": "be7545a353d7b786a59ce8893679e105d9fe23794cee284b5127c4037408f353",
-      "surface": "install",
-      "context": "Install operation result shown to the panel administrator.",
-      "risk": "ordinary",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 49,
-      "hardMaxChars": 89
-    },
     "install.progress.audit_checking": {
       "text": "Checking…",
       "sourceHash": "ec963ffc911b840134fc738b41a8bb0493489c402a4a761efd36c16dea7d984b",
@@ -22611,33 +22355,6 @@
       "frozen": [],
       "softMaxChars": 12,
       "hardMaxChars": 24
-    },
-    "install.tame.approval.package": {
-      "text": "{action} vendor package {package}",
-      "sourceHash": "699fa472f4a1b392599fc62e2cbbd912a7658ef16b5276c0d156da5090153d15",
-      "surface": "install",
-      "context": "Static panel administration interface copy.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [
-        "{action}",
-        "{package}"
-      ],
-      "frozen": [],
-      "softMaxChars": 66,
-      "hardMaxChars": 132
-    },
-    "install.tame.approval.recommended": {
-      "text": "Tame the profile's recommended vendor packages",
-      "sourceHash": "3a77da60cbcfc809f72b7fd8d18d38f88119734d8ec517da65b2653c1bdcc833",
-      "surface": "install",
-      "context": "Static panel administration interface copy.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 92,
-      "hardMaxChars": 184
     },
     "install.tame.badge.recommended": {
       "text": "recommended",
@@ -24398,21 +24115,6 @@
       "frozen": [],
       "softMaxChars": 32,
       "hardMaxChars": 64
-    },
-    "profiles.approval.retry": {
-      "text": "Approve this request on the panel, then retry it.",
-      "sourceHash": "be7545a353d7b786a59ce8893679e105d9fe23794cee284b5127c4037408f353",
-      "surface": "profiles",
-      "context": "shielded request fallback",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.modal.hardened_body",
-        "profiles.modal.hardened_title"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 180,
-      "hardMaxChars": 360
     },
     "profiles.catalog.healthy": {
       "text": "Catalogue and active runtime are healthy.",
@@ -27836,40 +27538,6 @@
       "softMaxChars": 80,
       "hardMaxChars": 150
     },
-    "profiles.modal.hardened_body": {
-      "text": "Shielded action: when Hardened mode is enabled, approve this request on the physical panel.",
-      "sourceHash": "d7a635498b39f7becc2aeedb410c1f6903cc6cc9206021ed223f22c500009274",
-      "surface": "profiles",
-      "context": "appended modal warning",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.approval.retry",
-        "profiles.modal.hardened_title"
-      ],
-      "placeholders": [],
-      "frozen": [
-        "Hardened"
-      ],
-      "softMaxChars": 180,
-      "hardMaxChars": 360
-    },
-    "profiles.modal.hardened_title": {
-      "text": "Requires physical on-panel approval for this action when Hardened mode is enabled.",
-      "sourceHash": "767aa74fd80b54cf8f98cff7e097ab3c8344984f69e496be02fefc7fe4cb51aa",
-      "surface": "profiles",
-      "context": "confirm-button title",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.approval.retry",
-        "profiles.modal.hardened_body"
-      ],
-      "placeholders": [],
-      "frozen": [
-        "Hardened"
-      ],
-      "softMaxChars": 180,
-      "hardMaxChars": 360
-    },
     "profiles.modal.no_risks_line": {
       "text": "Privileged/risk flags: none declared",
       "sourceHash": "058a077a112bcaf6030b110fcaf3f2dec2df3d44093026b3b2f5fd48b07eeead",
@@ -30957,20 +30625,6 @@
       "softMaxChars": 20,
       "hardMaxChars": 40
     },
-    "runtime.power_safety.button.hide_title": {
-      "text": "Hide this unchanged caution in panel web pages; Hardened mode requires physical approval",
-      "sourceHash": "b813ee640e36ac9f14fe39e0c557cae18c1b9fbc1daed8a0d5aea590d20c1a84",
-      "surface": "install",
-      "context": "Install operation result shown to the panel administrator.",
-      "risk": "ordinary",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [
-        "Hardened"
-      ],
-      "softMaxChars": 88,
-      "hardMaxChars": 159
-    },
     "runtime.power_safety.button.repair": {
       "text": "Repair power safety",
       "sourceHash": "78117082fe884a581b10c60db104c3165410016e0970ffad2e7ea68bd0ed29c8",
@@ -31056,22 +30710,6 @@
       "softMaxChars": 23,
       "hardMaxChars": 42
     },
-    "runtime.power_safety.repair.approval": {
-      "text": "Approve this request physically on the panel, then tap Repair power safety again.",
-      "sourceHash": "9854df3fa47cffaa031f533eca3ae94ef3a434487c78482f5810ca91afbbac8b",
-      "surface": "install",
-      "context": "Server-rendered runtime warning; rendered as escaped text with server-owned icon, markup, and actions.",
-      "risk": "consequential",
-      "siblings": [
-        "runtime.power_safety.repair.failed_no_reboot",
-        "runtime.power_safety.repair.partial",
-        "runtime.power_safety.repair.repaired"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 81,
-      "hardMaxChars": 146
-    },
     "runtime.power_safety.repair.endpoint_failed": {
       "text": "Could not reach the repair endpoint; no repair was confirmed.",
       "sourceHash": "00806a21056ce5e3b5faab1e9e31ac1d324b0fef358891ee76b07f9dbfca386c",
@@ -31091,7 +30729,6 @@
       "context": "Server-rendered runtime warning; rendered as escaped text with server-owned icon, markup, and actions.",
       "risk": "consequential",
       "siblings": [
-        "runtime.power_safety.repair.approval",
         "runtime.power_safety.repair.partial",
         "runtime.power_safety.repair.repaired"
       ],
@@ -31107,7 +30744,6 @@
       "context": "Server-rendered runtime warning; rendered as escaped text with server-owned icon, markup, and actions.",
       "risk": "consequential",
       "siblings": [
-        "runtime.power_safety.repair.approval",
         "runtime.power_safety.repair.failed_no_reboot",
         "runtime.power_safety.repair.repaired"
       ],
@@ -31135,7 +30771,6 @@
       "context": "Server-rendered runtime warning; rendered as escaped text with server-owned icon, markup, and actions.",
       "risk": "consequential",
       "siblings": [
-        "runtime.power_safety.repair.approval",
         "runtime.power_safety.repair.failed_no_reboot",
         "runtime.power_safety.repair.partial"
       ],
@@ -35787,21 +35422,6 @@
       "softMaxChars": 40,
       "hardMaxChars": 64
     },
-    "setup.error.approval_required": {
-      "text": "Approve this request on the panel, then save again.",
-      "sourceHash": "f13edc21eed9b6db17aafc75e5fdd3e20121e23c18732d4ececf3bc3a40d3f99",
-      "surface": "setup",
-      "context": "Setup wizard frame, shared action, status, or progress copy; validation error.",
-      "risk": "consequential",
-      "siblings": [
-        "setup.error.http_refused",
-        "setup.error.panel_unreachable"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 100,
-      "hardMaxChars": 140
-    },
     "setup.error.http_refused": {
       "text": "The panel refused this (HTTP {status}).",
       "sourceHash": "d643704f298cf69c67b9220ee7cc8736b29796a7ad39cffb95b424da6dc3842e",
@@ -35809,7 +35429,6 @@
       "context": "Setup wizard frame, shared action, status, or progress copy; validation error.",
       "risk": "consequential",
       "siblings": [
-        "setup.error.approval_required",
         "setup.error.panel_unreachable"
       ],
       "placeholders": [
@@ -35828,7 +35447,6 @@
       "context": "Setup wizard frame, shared action, status, or progress copy; validation error.",
       "risk": "consequential",
       "siblings": [
-        "setup.error.approval_required",
         "setup.error.http_refused"
       ],
       "placeholders": [],
@@ -37753,57 +37371,6 @@
       "frozen": [],
       "softMaxChars": 32,
       "hardMaxChars": 48
-    },
-    "shell.hardened.key": {
-      "text": "Shielded actions need physical approval on this panel in Hardened mode; they cannot be approved remotely.",
-      "sourceHash": "1cad2d18d4f0144e285115b035fa35f596fd66292288a07b1e25dd45b569f51a",
-      "surface": "shell",
-      "context": "Shared shell accessibility explanation for Hardened-mode physical approval; preserve the conditional-versus-always distinction.",
-      "risk": "consequential",
-      "siblings": [
-        "shell.hardened.section",
-        "shell.hardened.section_conditional"
-      ],
-      "placeholders": [],
-      "frozen": [
-        "Hardened"
-      ],
-      "softMaxChars": 147,
-      "hardMaxChars": 210
-    },
-    "shell.hardened.section": {
-      "text": "Actions in this section require physical on-panel approval when Hardened mode is enabled.",
-      "sourceHash": "7d68d1ace31daad34bfbf4b938bf1533316b87dd4c607a7e2a62db4fa5569085",
-      "surface": "shell",
-      "context": "Shared shell accessibility explanation for Hardened-mode physical approval; preserve the conditional-versus-always distinction.",
-      "risk": "consequential",
-      "siblings": [
-        "shell.hardened.key",
-        "shell.hardened.section_conditional"
-      ],
-      "placeholders": [],
-      "frozen": [
-        "Hardened"
-      ],
-      "softMaxChars": 125,
-      "hardMaxChars": 178
-    },
-    "shell.hardened.section_conditional": {
-      "text": "Some actions in this section require physical on-panel approval when Hardened mode is enabled.",
-      "sourceHash": "d1dfc54a70bcb22ca82d3019290ef1a41372f7e12c9ac81e97948543baa0e1f7",
-      "surface": "shell",
-      "context": "Shared shell accessibility explanation for Hardened-mode physical approval; preserve the conditional-versus-always distinction.",
-      "risk": "consequential",
-      "siblings": [
-        "shell.hardened.key",
-        "shell.hardened.section"
-      ],
-      "placeholders": [],
-      "frozen": [
-        "Hardened"
-      ],
-      "softMaxChars": 132,
-      "hardMaxChars": 188
     },
     "shell.menu.label": {
       "text": "Menu",

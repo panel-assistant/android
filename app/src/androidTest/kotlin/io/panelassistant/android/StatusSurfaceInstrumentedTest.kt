@@ -480,9 +480,9 @@ class StatusSurfaceInstrumentedTest {
                             assertEquals(locale, activity.resources.configuration.locales[0].toLanguageTag())
                             assertEquals(scale, activity.resources.configuration.fontScale, 0.001f)
                             dialog = AlertDialog.Builder(activity)
-                                .setTitle(activity.getText(R.string.approval_op_backup_restore))
+                                .setTitle(activity.getText(R.string.approval_op_guard_db))
                                 .setMessage(activity.getString(R.string.approval_request_detail,
-                                    "Restore backup: 123456789 bytes; SHA-256: " + "a".repeat(64), "192.0.2.123"))
+                                    "Export exact prepared Guard DB baseline for bootstrap sealing. SHA-256: " + "a".repeat(64), "192.0.2.123"))
                                 .setPositiveButton(R.string.approve, null)
                                 .setNegativeButton(R.string.deny, null)
                                 .setNeutralButton(R.string.cancel, null)

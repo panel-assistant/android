@@ -24,7 +24,6 @@ class InstallationRoutesTest {
                 application { routing {
                     installationRoutes(fixture.context, fixture.config,
                         io.panelassistant.android.control.fakeProfile(), fixture.pending,
-                        authorizeSensitive = { _, _, _, _ -> error("No approval") },
                         versionCatalogue = { _, _ -> error("Retired picker must not read releases") })
                 } }
                 val response = client.get("/install/versions?name=paneld")
@@ -41,7 +40,6 @@ class InstallationRoutesTest {
                     routing {
                         installationRoutes(fixture.context, fixture.config,
                             io.panelassistant.android.control.fakeProfile(), fixture.pending,
-                            authorizeSensitive = { _, _, _, _ -> true },
                             versionCatalogue = { _, _ -> listOf(
                                 io.panelassistant.android.util.ReleaseCatalog.Version("1", "v1", "notes1", false),
                                 io.panelassistant.android.util.ReleaseCatalog.Version("3", "v3", "notes3", false,

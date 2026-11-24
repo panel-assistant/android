@@ -13,7 +13,6 @@ const chrome = process.env.CHROME || '/usr/bin/chromium';
 
 const translations = Object.freeze({
   'api.action.send': '发送 {method}',
-  'api.approval.conditional': '部分值需要面板确认',
   'api.error.load_spec': '无法加载 {path}：{error}',
   'api.group.other': '其他',
   'api.header.back_to_panel': '← 返回面板',
@@ -22,17 +21,16 @@ const translations = Object.freeze({
   'api.intro.network': '无需认证；仅限 LAN。',
   'api.request.body': '请求正文（{type}）',
   'api.status.error': '错误',
-  'configure.hardened.action_approval': '需要在面板上确认',
-  'shell.hardened.key': '带盾牌的操作必须在面板上确认',
+  'configure.approval.retry': '需要在面板上确认',
 });
 
-function operation({ tag = 'Fleet <img src=x onerror="window.__specOwned=1">', summary = 'Exact <svg onload="window.__specOwned=2"> summary', parameters = [], requestBody, approval } = {}) {
+function operation({ tag = 'Fleet <img src=x onerror="window.__specOwned=1">', summary = 'Exact <svg onload="window.__specOwned=2"> summary', parameters = [], requestBody, responses = { 200: { description: 'OK' } } } = {}) {
   return {
     ...(tag === null ? {} : { tags: [tag] }),
     summary,
     parameters,
     ...(requestBody ? { requestBody } : {}),
-    responses: approval ? { 428: { description: `ApprovalRequired ${approval}` } } : { 200: { description: 'OK' } },
+    responses,
   };
 }
 
@@ -50,13 +48,20 @@ function fixtureSpec() {
           parameter('filter', 'query', false, 'Exact query description'),
           parameter('X-Probe', 'header', false, 'Exact header description'),
         ],
-        approval: 'always',
       }) },
       '/api/v1/config': { post: operation({
-        tag: 'Configuration', summary: 'Update configuration', approval: 'depending on value',
+        tag: 'Configuration', summary: 'Update configuration', responses: { 202: { description: 'ApprovalRequired is not a schema reference here' } },
         requestBody: { content: { 'application/x-www-form-urlencoded': { schema: {
           type: 'object', required: ['mode'], properties: { mode: { type: 'string', enum: ['safe', 'fast'] }, note: { type: 'string' } },
         } } } },
+      }) },
+      '/api/v1/guard-db/bootstrap/export': { post: operation({
+        tag: 'Guard', summary: 'Create export lease', responses: { 202: { $ref: '#/components/responses/ApprovalRequired' } },
+      }) },
+      '/api/v1/guard-db/arm/commit': { post: operation({
+        tag: 'Guard', summary: 'Commit custody', responses: { 202: { content: { 'application/json': { schema: {
+          oneOf: [{ $ref: '#/components/schemas/ApprovalRequired' }, { type: 'object' }],
+        } } } } },
       }) },
       '/api/v1/json': { post: operation({ tag: 'Bodies', summary: 'Submit JSON', requestBody: { content: { 'application/json': { schema: { type: 'object' } } } } }) },
       '/api/v1/binary': { post: operation({ tag: 'Bodies', summary: 'Upload bytes', requestBody: { content: { 'application/octet-stream': { schema: { type: 'string', format: 'binary' } } } } }) },
@@ -130,7 +135,7 @@ async function rig(t, { strings = translations, spec = fixtureSpec(), failSpec =
   page.setDefaultTimeout(5_000);
   if (initScript) await page.addInitScript(initScript);
   await page.goto(`http://127.0.0.1:${server.address().port}/api?lang=zh-Hans`, { waitUntil: 'domcontentloaded' });
-  if (!failSpec) await page.waitForFunction(() => document.querySelectorAll('details.ep').length === 7);
+  if (!failSpec) await page.waitForFunction((count) => document.querySelectorAll('details.ep').length === count, Object.keys(fixtureSpec().paths).length);
   return { page, requests };
 }
 
@@ -145,8 +150,7 @@ test('API Explorer localizes all controlled chrome while preserving frozen techn
   assert.equal(await page.locator('#api-intro-import a').textContent(), 'openapi.json');
   // The spec is read through the page transport, so the import link carries that body as an object URL.
   assert.match(await page.locator('#api-intro-import a').getAttribute('href'), /^blob:/);
-  assert.equal(await page.locator('#hardened-approval-description').textContent(), translations['configure.hardened.action_approval']);
-  assert.equal(await page.locator('#api-approval-key').textContent(), translations['shell.hardened.key']);
+  assert.equal(await page.locator('#api-approval-description').textContent(), translations['configure.approval.retry']);
   assert.match(await page.locator('button').first().textContent(), /^发送 GET$/);
   assert.match(await page.locator('label').filter({ hasText: 'application/json' }).textContent(), /^请求正文（application\/json）$/);
 });
@@ -217,16 +221,17 @@ test('API Explorer serializes form, JSON and binary request bodies without alter
   assert.deepEqual([...binaryRequest.body], [0, 1, 2, 255]);
 });
 
-test('API Explorer distinguishes required and conditional Hardened approval accessibly', async (t) => {
+test('API Explorer labels Guard physical approval and leaves ordinary configuration unmarked', async (t) => {
   const { page } = await rig(t);
-  const required = page.locator('details').filter({ hasText: '/api/v1/items/{id}' }).locator('button');
-  assert.equal(await required.getAttribute('data-hardened-approval'), '');
-  assert.equal(await required.getAttribute('aria-describedby'), 'hardened-approval-description');
-  assert.equal(await required.getAttribute('title'), translations['configure.hardened.action_approval']);
-  const conditional = page.locator('details').filter({ hasText: '/api/v1/config' }).locator('button');
-  assert.equal(await conditional.getAttribute('data-hardened-approval'), 'conditional');
-  assert.equal(await conditional.getAttribute('aria-describedby'), 'hardened-approval-conditional-description');
-  assert.equal(await conditional.getAttribute('title'), translations['api.approval.conditional']);
+  for (const path of ['/api/v1/guard-db/bootstrap/export', '/api/v1/guard-db/arm/commit']) {
+    const send = page.locator('details').filter({ hasText: path }).locator('button');
+    assert.equal(await send.getAttribute('data-physical-approval'), '');
+    assert.equal(await send.getAttribute('aria-describedby'), 'api-approval-description');
+    assert.equal(await send.getAttribute('title'), translations['configure.approval.retry']);
+  }
+  const config = page.locator('details').filter({ hasText: '/api/v1/config' }).locator('button');
+  assert.equal(await config.getAttribute('data-physical-approval'), null);
+  assert.equal(await config.getAttribute('aria-describedby'), null);
 });
 
 test('API Explorer reports HTTP and network failures without interpreting response or browser evidence as markup', async (t) => {
@@ -273,5 +278,5 @@ test('API Explorer remains usable with exact English fallbacks when translations
   assert.equal(await page.locator('#api-back').textContent(), '← back to panel');
   assert.equal(await page.locator('h2').filter({ hasText: /^other$/ }).count(), 1);
   assert.match(await page.locator('button').first().textContent(), /^Send GET$/);
-  assert.equal(await page.locator('#api-approval-key').textContent(), 'Shielded actions need physical approval on this panel in Hardened mode; they cannot be approved remotely.');
+  assert.equal(await page.locator('#api-approval-description').textContent(), 'Approve this request on the panel, then retry it.');
 });

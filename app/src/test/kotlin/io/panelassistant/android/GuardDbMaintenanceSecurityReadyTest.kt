@@ -6,19 +6,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GuardDbMaintenanceSecurityReadyTest {
-    @Test fun `exact durable Hardened epoch and repeated relay proof admit DB free maintenance`() {
+    @Test fun `exact durable debug-off epoch and repeated relay proof admit DB free maintenance`() {
         val events = mutableListOf<String>()
 
         assertTrue(guardDbMaintenanceSecurityReady(
             expectedEpoch = 41L,
-            durableHardenedEpoch = { events += "epoch"; 41L },
+            durableDebugOffEpoch = { events += "epoch"; 41L },
             relayAbsent = { events += "relay"; true },
             remoteDebugOff = { events += "adb"; true },
         ))
-        assertEquals(listOf("epoch", "relay", "adb", "epoch", "relay"), events)
+        assertEquals(listOf("epoch", "relay", "adb", "relay", "epoch"), events)
     }
 
-    @Test fun `missing wrong or drifting Hardened epoch never admits maintenance`() {
+    @Test fun `missing wrong or drifting debug-off epoch never admits maintenance`() {
         listOf("absent", "corrupt", "TRANSITION").forEach { state ->
             assertFalse(state, guardDbMaintenanceSecurityReady(41L, { null }, { false }, { true }))
         }
@@ -30,7 +30,7 @@ class GuardDbMaintenanceSecurityReadyTest {
         var read = 0
         assertFalse(guardDbMaintenanceSecurityReady(
             expectedEpoch = 41L,
-            durableHardenedEpoch = { if (read++ == 0) 41L else 42L },
+            durableDebugOffEpoch = { if (read++ == 0) 41L else 42L },
             relayAbsent = { true },
             remoteDebugOff = { true },
         ))

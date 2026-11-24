@@ -8,11 +8,6 @@
       "sourceHash": "7365a088061c87f7f525e3a06863526ab9eafcf28af995c47c8854f5cf927e6a",
       "state": "machine-cross-checked"
     },
-    "api.approval.conditional": {
-      "text": "Certaines valeurs de la requête nécessitent une approbation physique sur le panneau lorsque le mode renforcé est activé ; d’autres peuvent ne pas nécessiter d’approbation ou être indisponibles.",
-      "sourceHash": "2916fbdbb0372eb477cc499739145c72bd292b53044ea30adc345777c4be1bf9",
-      "state": "machine-cross-checked"
-    },
     "api.error.load_spec": {
       "text": "Impossible de charger {path} : {error}",
       "sourceHash": "a1a41d5d73294149e5c159405074dafa40e17ff4a15a341e44f36671c0a84c65",
@@ -1246,16 +1241,6 @@
     "configure.group.voice": {
       "text": "Voix",
       "sourceHash": "87bf2bc08589f0bd4a078db145c34ad5e14b8fda53c3ae65b78601294913df95",
-      "state": "machine-cross-checked"
-    },
-    "configure.hardened.action_approval": {
-      "text": "Cette action nécessite une approbation physique sur le panneau lorsque le mode renforcé est activé.",
-      "sourceHash": "767aa74fd80b54cf8f98cff7e097ab3c8344984f69e496be02fefc7fe4cb51aa",
-      "state": "machine-cross-checked"
-    },
-    "configure.hardened.setting_approval": {
-      "text": "La modification de ce paramètre peut nécessiter une approbation physique sur le panneau lorsque le mode renforcé est activé.",
-      "sourceHash": "945c00063ff9caeec6ab547988a7285b401de138fdd0090be0531f103d74f5f9",
       "state": "machine-cross-checked"
     },
     "configure.help.about": {
@@ -2493,11 +2478,6 @@
       "sourceHash": "cae7d57bc067a514b8e34c9589631a95c7dc051638ddd2a190773269279a99df",
       "state": "machine-cross-checked"
     },
-    "dashboard.actions.approve_on_panel": {
-      "text": "Approuvez cette demande sur le panneau, puis réessayez.",
-      "sourceHash": "be7545a353d7b786a59ce8893679e105d9fe23794cee284b5127c4037408f353",
-      "state": "machine-cross-checked"
-    },
     "dashboard.actions.confirm_reboot": {
       "text": "Redémarrer ce panneau maintenant ?",
       "sourceHash": "1005666f1c1eb74e930eede648c7fbab791726a9211b7a9aee33d912b79a31a3",
@@ -2511,16 +2491,6 @@
     "dashboard.actions.failed_network": {
       "text": "Échec de l’action (réseau).",
       "sourceHash": "2b0dade9b2c0baf781c16069035169f50760e7c1fc1dd275c5b3b034a6e00cd0",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.actions.hardened_approval": {
-      "text": "Le mode renforcé exige une approbation physique sur ce panneau ; celle-ci ne peut pas être accordée à distance.",
-      "sourceHash": "7cebbbb063c4ee4afd81e5f244967f8c1c8d281e01b51785e00b8e97f7618d4e",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.actions.remote_input_disabled": {
-      "text": "Les appuis à distance des clients réseau sont désactivés en mode renforcé.",
-      "sourceHash": "3aaa115bb156e96c5f3b2f9a1daa5d19806a92e5f1a47f6cd80066b36cc9e209",
       "state": "machine-cross-checked"
     },
     "dashboard.banner.auth_rejected.action": {
@@ -3823,11 +3793,6 @@
       "sourceHash": "ff84d5159927d35667e17745a56a937ad177ed6cac7decd6706a7ba2a8761954",
       "state": "machine-cross-checked"
     },
-    "dashboard.fact.security_mode": {
-      "text": "Mode de sécurité",
-      "sourceHash": "8612eb7c794913308500198a622fb2dfe8be0515a9a944ae23e715c1ddc03b88",
-      "state": "machine-cross-checked"
-    },
     "dashboard.fact.soc": {
       "text": "SoC",
       "sourceHash": "2600f7e4db554c9760c141813188c03fb71f9694f085ca541eba178333899c5c",
@@ -3891,11 +3856,6 @@
     "dashboard.inspect.enable_in_companion": {
       "text": "Activez-la d’abord dans le tableau de bord : Companion → Paramètres → Dépannage → « Débogage WebView à distance », puis relancez le tableau de bord et appuyez de nouveau sur Activer.",
       "sourceHash": "760752b57777587b23fb91a39c73f1865016cc24324d3bf3e64d4d55fb5fcc74",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.inspect.hardened_disabled": {
-      "text": "Indisponible lorsque le mode renforcé est activé. Passez en mode assoupli avant d’exposer les outils de développement WebView au LAN.",
-      "sourceHash": "ee70f4d65d45904d8878a2146235add5ac0fc61183d50fc2d7c7369eb52b0970",
       "state": "machine-cross-checked"
     },
     "dashboard.inspect.instructions": {
@@ -4151,11 +4111,6 @@
     "dashboard.proximity.waiting_readings": {
       "text": "En attente de mesures de proximité fiables",
       "sourceHash": "b2803f401b72d6508d6f33e032bfaeee7cb22ae465701f8ff614d8dcadf427c9",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.remote_webview.hardened_unavailable": {
-      "text": "Indisponible lorsque le mode Hardened est activé",
-      "sourceHash": "c033a99023a02ded9ca4812bb3edd59772517da8470986440a9fd03cebf32722",
       "state": "machine-cross-checked"
     },
     "dashboard.renderer.core_percent": {
@@ -4618,16 +4573,6 @@
       "sourceHash": "b65f8770c0d567f700d2f20e7e522d6afeb982ebe8210b632c41f937c7f5d599",
       "state": "machine-cross-checked"
     },
-    "dashboard.runtime.security_hardened": {
-      "text": "Renforcé · les actions distantes critiques exigent une approbation physique sur le panneau",
-      "sourceHash": "b227adf21bf39d75dc6caf09d98bb407d924a63fb17dfc7c83d9e1bcba6aaaa6",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.runtime.security_relaxed": {
-      "text": "Assoupli",
-      "sourceHash": "43ddd4ca77f3867dc868038ee29f599d6827cea28b5d00e7ad1827fa9373b76d",
-      "state": "machine-cross-checked"
-    },
     "dashboard.screenshot.alt": {
       "text": "capture d’écran du panneau",
       "sourceHash": "3fd1aece0d335af6c5ec4a5aa8f59b5d74fe77ce9035967bd8de4c2572c851fa",
@@ -4688,11 +4633,6 @@
       "sourceHash": "35f2bb7b769820ffaac1665e2b02f1f6527413c71a61954dbb52e2e200a66f4d",
       "state": "machine-cross-checked"
     },
-    "dashboard.screenshot.remote_input_disabled": {
-      "text": "La saisie à distance est désactivée en mode renforcé.",
-      "sourceHash": "5d609daee3c51423c9b0ebb999e71eed684b12917155d781cab803d35bfefda9",
-      "state": "machine-cross-checked"
-    },
     "dashboard.screenshot.sending_tap": {
       "text": "Envoi de l’appui…",
       "sourceHash": "81ec0be711d2fc286778b6320d32278ae3c709ce29782268fa59d706a44b7ba6",
@@ -4721,11 +4661,6 @@
     "dashboard.screenshot.updated": {
       "text": "Capture d’écran actualisée.",
       "sourceHash": "1c710725855d308099b76fe9e35300237c2df62e6739c4f30082bb2c2ede523e",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.screenshot.view_only": {
-      "text": "Consultation uniquement — la saisie à distance est désactivée en mode renforcé.",
-      "sourceHash": "2f4ca77457f5d3fc7b1c457c80ca61dc1db05f16d7b5682219a71740c6866fed",
       "state": "machine-cross-checked"
     },
     "dashboard.secrets.hide": {
@@ -6888,11 +6823,6 @@
       "state": "machine-cross-checked",
       "text": "Appliquer"
     },
-    "install.display.approval": {
-      "sourceHash": "815c1f48a68f28f90917791a55c702e08b9b4acf37701d75caaa925a6a29ae73",
-      "state": "machine-cross-checked",
-      "text": "Modifier durablement la densité d’affichage ou la taille du texte"
-    },
     "install.display.badge.experimental": {
       "sourceHash": "748be63c87c9fad252fbd0a2e16d0bdd446d2f7acb456b820ed417e9b1f451df",
       "state": "machine-cross-checked",
@@ -7523,11 +7453,6 @@
       "sourceHash": "7ec0261b8e8aa3e0b1affde5f18ca1930ae73d81a5303d667aae9ffd2803cbc7",
       "state": "machine-cross-checked"
     },
-    "install.progress.approval_retry": {
-      "text": "Approuvez cette demande sur le panneau, puis réessayez.",
-      "sourceHash": "be7545a353d7b786a59ce8893679e105d9fe23794cee284b5127c4037408f353",
-      "state": "machine-cross-checked"
-    },
     "install.progress.audit_checking": {
       "text": "Vérification…",
       "sourceHash": "ec963ffc911b840134fc738b41a8bb0493489c402a4a761efd36c16dea7d984b",
@@ -7782,16 +7707,6 @@
       "sourceHash": "c85a15907c0bd6abe4808730c7d422f32a57b8247f11402e47f72ef842b049ed",
       "state": "machine-cross-checked",
       "text": "Neutraliser"
-    },
-    "install.tame.approval.package": {
-      "sourceHash": "699fa472f4a1b392599fc62e2cbbd912a7658ef16b5276c0d156da5090153d15",
-      "state": "machine-cross-checked",
-      "text": "{action} le paquet fournisseur {package}"
-    },
-    "install.tame.approval.recommended": {
-      "sourceHash": "3a77da60cbcfc809f72b7fd8d18d38f88119734d8ec517da65b2653c1bdcc833",
-      "state": "machine-cross-checked",
-      "text": "Neutraliser les paquets fournisseur recommandés par le profil"
     },
     "install.tame.badge.recommended": {
       "sourceHash": "dd6d876548037ec722252b45795206575e7040eba1ca076cf1732a4a903cadba",
@@ -8351,11 +8266,6 @@
     "profiles.activation.pending": {
       "text": "en attente",
       "sourceHash": "62a2fed3d6e08c44835fce71f02210b1ddabfb066e39edf1e6c261988f824dd3",
-      "state": "machine-cross-checked"
-    },
-    "profiles.approval.retry": {
-      "text": "Approuvez cette demande sur le panneau, puis réessayez.",
-      "sourceHash": "be7545a353d7b786a59ce8893679e105d9fe23794cee284b5127c4037408f353",
       "state": "machine-cross-checked"
     },
     "profiles.catalog.healthy": {
@@ -9373,16 +9283,6 @@
       "sourceHash": "795b8e62bdfa34949363beec88f202c706bb44d841c8b027264d5720134e7405",
       "state": "machine-cross-checked"
     },
-    "profiles.modal.hardened_body": {
-      "text": "Action protégée : lorsque le mode Hardened est activé, approuvez cette demande sur le panneau physique.",
-      "sourceHash": "d7a635498b39f7becc2aeedb410c1f6903cc6cc9206021ed223f22c500009274",
-      "state": "machine-cross-checked"
-    },
-    "profiles.modal.hardened_title": {
-      "text": "Cette action nécessite une approbation sur le panneau physique lorsque le mode Hardened est activé.",
-      "sourceHash": "767aa74fd80b54cf8f98cff7e097ab3c8344984f69e496be02fefc7fe4cb51aa",
-      "state": "machine-cross-checked"
-    },
     "profiles.modal.no_risks_line": {
       "text": "Indicateurs de privilège/risque : aucun indicateur déclaré",
       "sourceHash": "058a077a112bcaf6030b110fcaf3f2dec2df3d44093026b3b2f5fd48b07eeead",
@@ -10198,11 +10098,6 @@
       "sourceHash": "65150e117bf29d5f27999ac819fbee19c26f1709364a6873d7a8519e4c4fe04c",
       "state": "machine-cross-checked"
     },
-    "runtime.power_safety.button.hide_title": {
-      "text": "Masquer cet avertissement inchangé dans les pages web du panneau ; le mode Hardened nécessite une approbation physique",
-      "sourceHash": "b813ee640e36ac9f14fe39e0c557cae18c1b9fbc1daed8a0d5aea590d20c1a84",
-      "state": "machine-cross-checked"
-    },
     "runtime.power_safety.button.repair": {
       "text": "Réparer la gestion de l’alimentation",
       "sourceHash": "78117082fe884a581b10c60db104c3165410016e0970ffad2e7ea68bd0ed29c8",
@@ -10231,11 +10126,6 @@
     "runtime.power_safety.repair.applying": {
       "text": "Application et vérification…",
       "sourceHash": "0a4d00786291e3748e44cb8c56ceb349eda167603ba5e2bc79779a6c46ee8447",
-      "state": "machine-cross-checked"
-    },
-    "runtime.power_safety.repair.approval": {
-      "text": "Approuvez physiquement cette demande sur le panneau, puis touchez à nouveau « Réparer la gestion de l’alimentation ».",
-      "sourceHash": "9854df3fa47cffaa031f533eca3ae94ef3a434487c78482f5810ca91afbbac8b",
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.repair.endpoint_failed": {
@@ -11643,11 +11533,6 @@
       "sourceHash": "c6ad1bbcbe7c666057dd4fb83add8e06c1d7b2d57ec8fd18222ab62bed902316",
       "state": "machine-cross-checked"
     },
-    "setup.error.approval_required": {
-      "text": "Approuvez cette demande sur le panneau, puis enregistrez à nouveau.",
-      "sourceHash": "f13edc21eed9b6db17aafc75e5fdd3e20121e23c18732d4ececf3bc3a40d3f99",
-      "state": "machine-cross-checked"
-    },
     "setup.error.http_refused": {
       "text": "Le panneau a refusé cette demande (HTTP {status}).",
       "sourceHash": "d643704f298cf69c67b9220ee7cc8736b29796a7ad39cffb95b424da6dc3842e",
@@ -12223,21 +12108,6 @@
       "sourceHash": "891fd461293ab50a940b8a7db6d1513909268125ef98bd74d8c803639719c098",
       "state": "machine-cross-checked"
     },
-    "shell.hardened.key": {
-      "text": "Les actions protégées nécessitent une approbation physique sur ce panneau en mode Hardened ; elles ne peuvent pas être approuvées à distance.",
-      "sourceHash": "1cad2d18d4f0144e285115b035fa35f596fd66292288a07b1e25dd45b569f51a",
-      "state": "machine-cross-checked"
-    },
-    "shell.hardened.section": {
-      "text": "Les actions de cette section nécessitent une approbation physique sur le panneau lorsque le mode Hardened est activé.",
-      "sourceHash": "7d68d1ace31daad34bfbf4b938bf1533316b87dd4c607a7e2a62db4fa5569085",
-      "state": "machine-cross-checked"
-    },
-    "shell.hardened.section_conditional": {
-      "text": "Certaines actions de cette section nécessitent une approbation physique sur le panneau lorsque le mode Hardened est activé.",
-      "sourceHash": "d1dfc54a70bcb22ca82d3019290ef1a41372f7e12c9ac81e97948543baa0e1f7",
-      "state": "machine-cross-checked"
-    },
     "shell.menu.label": {
       "text": "Ouvrir le menu",
       "sourceHash": "99af6606ff9d6cd5154d4d4e9c21e325086d3e904677cdb41d363c8a3480f862",
@@ -12563,21 +12433,6 @@
       "sourceHash": "c947e038fffab8a5ec7abf38c5198354fe76061a2d636673487d485d7172730a",
       "state": "machine-cross-checked"
     },
-    "install.approval.waiting": {
-      "text": "Approuvez-le sur l’écran du panneau. Le panneau attend jusqu’à 10 minutes.",
-      "sourceHash": "18d37aa301c3d51358478f0194c3d317cbb9e1c29702910c567daf08b9f03579",
-      "state": "machine-cross-checked"
-    },
-    "install.approval.denied": {
-      "text": "Non démarré : refusé sur le panneau. Rien n’a été modifié.",
-      "sourceHash": "5d07f4dc1083f9adea785dd045ca0d230d1a3e37bd574e141f2dded6ffaa327c",
-      "state": "machine-cross-checked"
-    },
-    "install.approval.expired": {
-      "text": "Non démarré : non approuvé sur le panneau à temps. Rien n’a été modifié.",
-      "sourceHash": "e07cad6b74d46511394598dd94d73f230e86d71c2c4e5ede5891d53694ce85b1",
-      "state": "machine-cross-checked"
-    },
     "shell.runtime.ha_network_echo_evidence": {
       "text": "p95 {p95Ms} ms, {missCount} contrôles réseau sur {probeCount} sans réponse sur {burstCount} séries",
       "sourceHash": "e0be4e0f11a38e2bb80f14fc572e87f6c58ed19239d135c9ab19a13748b4b00c",
@@ -12708,19 +12563,9 @@
       "sourceHash": "c4b61d39684323920aaa2696c582c651797e96ceb7d666548cefba0bf8be1517",
       "state": "machine-draft"
     },
-    "configure.adb_keep_off.hardened": {
-      "text": "Hardened mode keeps ADB off. Switch to Relaxed mode at the panel to change this.",
-      "sourceHash": "f704d983d727c746f0c4b8ac8c894eadfca06968c6ea6e48c63640b09d9d7389",
-      "state": "english-fallback"
-    },
     "configure.network_adb.external": {
       "text": "ADB is open on this panel: its own system opened it. Anyone on your network can use it without a password. Keep ADB off below closes it.",
       "sourceHash": "3669c6c188b598c1cb00dd5c27c7061ba1dbf393555e1b6f507a49e579e0e7bf",
-      "state": "english-fallback"
-    },
-    "configure.network_adb.hardened": {
-      "text": "Hardened mode keeps ADB off. Switch to Relaxed mode at the panel to turn on Network ADB.",
-      "sourceHash": "d7f1c233561f6c39879253427c1d0830b804c38bba2f48d5e92a9d348d89c605",
       "state": "english-fallback"
     },
     "configure.network_adb.kept_off": {

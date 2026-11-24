@@ -810,11 +810,10 @@ browserTest('Setup binds its effective locale and closed return surface to brows
   assert.equal(explicitEnglish.get('preserve_explicit_english'), '1');
 });
 
-browserTest('Setup distinguishes a saved apply-pending 202 from a physical approval challenge', async (t) => {
+browserTest('Setup distinguishes a saved apply-pending 202 from a refused save', async (t) => {
   const translations = {
     'setup.ha_url.title': 'HA 地址',
     'setup.sign_in.title': 'HA 登录',
-    'setup.error.approval_required': '请在面板上批准，然后再次保存。',
   };
   const accepted = await openRig(t, {
     initialJourney: journey('ha_url'),
@@ -836,24 +835,24 @@ browserTest('Setup distinguishes a saved apply-pending 202 from a physical appro
   assert.equal(await accepted.page.locator('#wiz-err').count(), 1);
   assert.equal(await accepted.page.locator('#wiz-err').textContent(), '');
 
-  const challenged = await openRig(t, {
+  const refused = await openRig(t, {
     initialJourney: journey('ha_url'),
     translations,
     discovery: { ha_url: 'http://homeassistant.local:8123' },
     route(url, request) {
       if (url.pathname === '/api/v1/config' && request.method === 'POST') {
-        return json({ ok: false, error: 'approval-required', message: 'SERVER ENGLISH MUST NOT LEAK' }, 202);
+        return json({ ok: false, error: 'rest_api_off', message: 'SERVER ENGLISH MUST NOT LEAK' }, 403);
       }
     },
   });
-  await challenged.page.locator('#wiz-ha_url').fill('http://homeassistant.local:8123');
-  await challenged.page.locator('button.wiz-primary').click();
+  await refused.page.locator('#wiz-ha_url').fill('http://homeassistant.local:8123');
+  await refused.page.locator('button.wiz-primary').click();
   assert.equal(await eventually(
-    () => challenged.page.locator('#wiz-err').textContent(),
+    () => refused.page.locator('#wiz-err').textContent(),
     (value) => value.length > 0,
-  ), '请在面板上批准，然后再次保存。');
-  assert.doesNotMatch(await challenged.page.locator('#wiz-step').textContent(), /SERVER ENGLISH MUST NOT LEAK/);
-  assert.equal(await challenged.page.locator('.card h2').textContent(), 'HA 地址');
+  ), 'rest_api_off');
+  assert.doesNotMatch(await refused.page.locator('#wiz-step').textContent(), /SERVER ENGLISH MUST NOT LEAK/);
+  assert.equal(await refused.page.locator('.card h2').textContent(), 'HA 地址');
 
 });
 

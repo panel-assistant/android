@@ -49,8 +49,8 @@ internal data class GuardDbBootstrapRouteDependencies(
     val bootNonce: () -> String?,
     val monotonicMs: () -> Long,
     val httpPort: () -> Int,
-    val hardened: () -> Boolean,
-    val securityEpoch: () -> Long?,
+    val establishSecurityEpoch: () -> Long?,
+    val securityReady: (Long) -> Boolean,
     val commitSentinel: (Long, GuardDbStartupSentinel) -> GuardDbSentinelCommit,
     val authorize: suspend (ApplicationCall, SensitiveOperation, String, String) -> Boolean,
     val prepare: (GuardDbArmManifest, ((() -> Unit) -> Unit)) -> Boolean,
@@ -61,8 +61,8 @@ internal data class GuardDbBootstrapRouteDependencies(
 internal data class GuardDbTerminalRetirementRouteDependencies(
     val client: GuardDbMaintenanceClient,
     val store: GuardDbTerminalRetirementStore,
-    val hardened: () -> Boolean,
-    val securityEpoch: () -> Long?,
+    val establishSecurityEpoch: () -> Long?,
+    val securityReady: (Long) -> Boolean,
     val authorize: suspend (ApplicationCall, SensitiveOperation, String, String) -> Boolean,
 )
 
@@ -213,13 +213,10 @@ private suspend fun retireGuardDbTerminalEvidence(
     if (!guardDbDirectLanPeer(call.request.origin.remoteAddress)) {
         return call.guardDbError(HttpStatusCode.Forbidden, "direct-lan-required")
     }
-    if (!dependencies.hardened()) {
-        return call.guardDbError(HttpStatusCode.PreconditionFailed, "hardened-required")
-    }
     val body = call.guardDbBody() ?: return
     val request = parseTerminalRetirementRequest(body)
         ?: return call.guardDbError(HttpStatusCode.BadRequest, "invalid-retirement-request")
-    val securityEpoch = dependencies.securityEpoch()
+    val securityEpoch = dependencies.establishSecurityEpoch()
         ?: return call.guardDbError(HttpStatusCode.PreconditionFailed, "hardened-debug-off-proof-required")
     val laneKey = request.laneKey()
     var unresolvedIntent: GuardDbTerminalRetirement? = null
@@ -315,7 +312,7 @@ private suspend fun retireGuardDbTerminalEvidence(
     }
 
     val gated = RemoteDebugSecurityTransitionGate.withEpoch(securityEpoch) {
-        if (!dependencies.hardened() || dependencies.securityEpoch() != securityEpoch ||
+        if (!dependencies.securityReady(securityEpoch) ||
             !dependencies.client.supported()
         ) return@withEpoch GuardDbTerminalRetirementSettlement.Refused(
             HttpStatusCode.Conflict,
@@ -451,7 +448,7 @@ private suspend fun reconcileTerminalRetirementIntent(
     securityEpoch: Long,
 ): GuardDbTerminalRetirementSettlement {
     val gated = RemoteDebugSecurityTransitionGate.withEpoch(securityEpoch) {
-        if (!dependencies.hardened() || dependencies.securityEpoch() != securityEpoch) {
+        if (!dependencies.securityReady(securityEpoch)) {
             return@withEpoch GuardDbTerminalRetirementSettlement.Refused(
                 HttpStatusCode.Conflict,
                 "retirement-authority-changed",
@@ -684,15 +681,12 @@ private suspend fun discardGuardDbCandidate(
     if (!guardDbDirectLanPeer(call.request.origin.remoteAddress)) {
         return call.guardDbError(HttpStatusCode.Forbidden, "direct-lan-required")
     }
-    if (!dependencies.hardened()) {
-        return call.guardDbError(HttpStatusCode.PreconditionFailed, "hardened-required")
-    }
     val body = call.guardDbBody() ?: return
     val role = parseDiscardRequest(body)
         ?: return call.guardDbError(HttpStatusCode.BadRequest, "invalid-discard-request")
     val current = dependencies.staging.load(role)
         ?: return call.guardDbError(HttpStatusCode.Conflict, "candidate-not-staged")
-    val securityEpoch = dependencies.securityEpoch()
+    val securityEpoch = dependencies.establishSecurityEpoch()
         ?: return call.guardDbError(HttpStatusCode.PreconditionFailed, "hardened-debug-off-proof-required")
     val approvalDigest = sha256Hex(
         (body + "\u0000" + current.canonical() + "\u0000SECURITY_EPOCH\u0000$securityEpoch")
@@ -709,7 +703,7 @@ private suspend fun discardGuardDbCandidate(
         ?: return call.guardDbError(HttpStatusCode.Conflict, "operation-busy")
     try {
         val cleared = RemoteDebugSecurityTransitionGate.withEpoch(securityEpoch) {
-            dependencies.securityEpoch() == securityEpoch && dependencies.hardened() &&
+            dependencies.securityReady(securityEpoch) &&
                 dependencies.staging.load(role) == current && dependencies.staging.clear(role)
         }
         when (cleared) {
@@ -737,9 +731,6 @@ private suspend fun stageGuardDbCandidate(
     if (!guardDbDirectLanPeer(call.request.origin.remoteAddress)) {
         return call.guardDbError(HttpStatusCode.Forbidden, "direct-lan-required")
     }
-    if (!dependencies.hardened()) {
-        return call.guardDbError(HttpStatusCode.PreconditionFailed, "hardened-required")
-    }
     val body = call.guardDbBody() ?: return
     val request = parseStageRequest(body)
         ?: return call.guardDbError(HttpStatusCode.BadRequest, "invalid-stage-request")
@@ -748,7 +739,7 @@ private suspend fun stageGuardDbCandidate(
     val inspection = dependencies.inspectPending(pending.file)
         ?: return call.guardDbError(HttpStatusCode.UnprocessableEntity, "candidate-refused")
     val previous = dependencies.staging.load(request.role)
-    val securityEpoch = dependencies.securityEpoch()
+    val securityEpoch = dependencies.establishSecurityEpoch()
         ?: return call.guardDbError(HttpStatusCode.PreconditionFailed, "hardened-debug-off-proof-required")
     val approvalDigest = sha256Hex(
         (body + "\u0000" + inspection.canonical(request.role) + "\u0000PREVIOUS\u0000" +
@@ -769,7 +760,7 @@ private suspend fun stageGuardDbCandidate(
         ?: return call.guardDbError(HttpStatusCode.Conflict, "operation-busy")
     try {
         val claim = RemoteDebugSecurityTransitionGate.withEpoch(securityEpoch) {
-            if (dependencies.securityEpoch() != securityEpoch || !dependencies.hardened() ||
+            if (!dependencies.securityReady(securityEpoch) ||
                 dependencies.staging.load(request.role) != previous
             ) null
             else dependencies.staging.claim(
@@ -807,9 +798,6 @@ private suspend fun armGuardDbCanary(
     if (!guardDbDirectLanPeer(call.request.origin.remoteAddress)) {
         return call.guardDbError(HttpStatusCode.Forbidden, "direct-lan-required")
     }
-    if (!dependencies.hardened()) {
-        return call.guardDbError(HttpStatusCode.PreconditionFailed, "hardened-required")
-    }
     val body = call.guardDbBody() ?: return
     val request = parseArmRequest(body)
         ?: return call.guardDbError(HttpStatusCode.BadRequest, "invalid-arm-request")
@@ -818,7 +806,7 @@ private suspend fun armGuardDbCanary(
     }
     val boot = dependencies.bootNonce()
         ?: return call.guardDbError(HttpStatusCode.ServiceUnavailable, "boot-identity-unavailable")
-    val securityEpoch = dependencies.securityEpoch()
+    val securityEpoch = dependencies.establishSecurityEpoch()
         ?: return call.guardDbError(HttpStatusCode.PreconditionFailed, "hardened-debug-off-proof-required")
     val preview = exactArmManifest(
         dependencies, request.session, boot, request.overallBudgetMs, securityEpoch,
@@ -849,7 +837,7 @@ private suspend fun armGuardDbCanary(
     var shutdown: (() -> Unit)? = null
     try {
         // Reinspect every authority after approval and lane acquisition. A replacement candidate,
-        // helper generation, security mode, ADB state, or boot identity requires a new challenge.
+        // helper generation, debug authority, ADB state, or boot identity requires a new challenge.
         val exact = exactArmManifest(
             dependencies, request.session, boot, request.overallBudgetMs, securityEpoch,
         )
@@ -878,7 +866,6 @@ private suspend fun armGuardDbCanary(
             settingsAuthoritySha256 = exact.settingsAuthority.sha256,
             securityAuthorityEpoch = exact.securityAuthorityEpoch,
             httpPort = dependencies.httpPort(),
-            hardened = true,
         )
         val commit = dependencies.commitSentinel(securityEpoch, sentinel)
         val durable = when (commit) {

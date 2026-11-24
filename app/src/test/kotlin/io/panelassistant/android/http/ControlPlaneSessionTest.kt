@@ -2,12 +2,7 @@ package io.panelassistant.android.http
 
 import com.sun.net.httpserver.HttpServer
 import io.ktor.client.request.get
-import io.ktor.client.request.post
-import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
-import io.ktor.http.ContentType
-import io.ktor.http.contentType
-import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import io.panelassistant.android.Config
 import io.panelassistant.android.ServiceTeardownBoundary
@@ -36,8 +31,6 @@ import io.panelassistant.android.panelassistant.PanelAssistantManagement
 import io.panelassistant.android.panelassistant.PanelAssistantManagementRequests
 import io.panelassistant.android.panelassistant.PanelAssistantSession
 import io.panelassistant.android.panelassistant.PanelAssistantSessionEvent
-import io.panelassistant.android.security.ApprovalBroker
-import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.storage.DisposableDataClass
 import io.panelassistant.android.storage.DisposableFileSweeper
@@ -45,15 +38,11 @@ import io.panelassistant.android.storage.appOwnedDisposableFileRules
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.InstallProgress
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -214,8 +203,7 @@ class ControlPlaneSessionTest {
     private fun request(
         op: String,
         args: JSONObject,
-        authorize: suspend (SensitiveOperation, String, String) -> String? = { _, _, _ -> null },
-    ): PanelAssistantManageReply? = runBlocking { ControlPlaneSessionOps.request(op, args, routes(), blobs, authorize) }
+    ): PanelAssistantManageReply? = runBlocking { ControlPlaneSessionOps.request(op, args, routes(), blobs) }
 
     private fun offer(bytes: ByteArray, token: String = "download-token-0001", sha: String = sha256(bytes), size: Long = bytes.size.toLong()) =
         JSONObject().put(
@@ -697,7 +685,7 @@ class ControlPlaneSessionTest {
         assertTrue(artifact.isFile)
     }
 
-    @Test fun anUpdatePulledFromHomeAssistantStagesAndCommitsLikeAnUpload() {
+    @Test fun aCommitOverTheAuthenticatedSessionInstallsTheStagedBytes() {
         val apk = "1.0.1".toByteArray()
         val staged = request("install.apk", offer(apk))!!
         assertEquals("applied", staged.outcome)
@@ -711,6 +699,7 @@ class ControlPlaneSessionTest {
         val committed = request("install.apk.commit", JSONObject().put("token", "upload-token"))!!
         assertEquals("applied" to mapOf<String, Any?>("status" to "started"), committed.outcome to committed.body!!.fields())
         assertArrayEquals(apk, installed.single())
+        assertNull(pending.peek("upload-token"))
     }
 
     @Test fun sameArtifactRetrySurvivesAClockStepDuringReceiveStageAndInstall() {
@@ -950,51 +939,6 @@ class ControlPlaneSessionTest {
         assertTrue(received.isEmpty())
     }
 
-    /** Panel Assistant's backups need no step at the panel, even in hardened mode; the panel's own route still asks. */
-    @Test fun panelAssistantsBackupAsksForNoApprovalWhileTheHttpRouteStillDoes() {
-        val asked = mutableListOf<SensitiveOperation>()
-        val deny: suspend (SensitiveOperation, String, String) -> String? = { operation, _, _ -> asked += operation; "approval_denied" }
-        streamable = { PanelBackupBuilder.Streamable("0".repeat(64), stateUnavailable = false) { it.use { out -> out.write(BACKUP) } } }
-        val streamed = request(
-            "backup",
-            JSONObject().put("allow_plaintext", "1").put("include_companion", "false").put("blob_token", "upload-token-00001"),
-            deny,
-        )!!
-        val staged = request(
-            "backup",
-            JSONObject().put("passphrase", "pass phrase").put("include_companion", "false").put("blob_token", "upload-token-00002"),
-            deny,
-        )!!
-        assertEquals(listOf("applied", "applied"), listOf(streamed.outcome, staged.outcome))
-        assertTrue("nothing waited for the panel", asked.isEmpty())
-
-        testApplication {
-            application {
-                routing {
-                    controlPlaneRoutes(routes().copy(authorize = { _, operation, _, _ -> asked += operation; false }))
-                }
-            }
-            client.post("/api/v1/backup") {
-                contentType(ContentType.Application.FormUrlEncoded)
-                setBody("allow_plaintext=1&include_companion=false")
-            }
-        }
-        assertEquals(listOf(SensitiveOperation.BACKUP_EXPORT), asked)
-        assertEquals("the refused HTTP request built nothing", listOf(CompanionBackupRequest.EXCLUDED to "pass phrase"), backupRequests)
-    }
-
-    @Test fun aCommitAsksForTheSameApprovalAsTheHttpCommit() {
-        request("install.apk", offer("1.0.1".toByteArray()))
-        val asked = mutableListOf<Pair<SensitiveOperation, String>>()
-        val refused = request("install.apk.commit", JSONObject().put("token", "upload-token")) { operation, _, summary ->
-            asked += operation to summary
-            "approval_denied"
-        }!!
-        assertEquals("approval_denied", refused.code)
-        assertEquals(SensitiveOperation.APK_INSTALL, asked.single().first)
-        assertTrue(installed.isEmpty())
-    }
-
     @Test fun aSharedWakeWordIsFetchedCheckedAgainstItsDigestAndBecomesSelectable() {
         val model = byteArrayOf(7, 7, 7)
         // Panel Assistant asks again after a lost answer; the second request converges on the same model.
@@ -1050,38 +994,6 @@ class ControlPlaneSessionTest {
 
     @Test fun aNameThisBuildDoesNotServeIsLeftToTheUnknownCommandAnswer() {
         assertNull(request("install.component", JSONObject()))
-    }
-
-    @Test fun hardenedSessionRequestsWaitForTheirPhysicalApproval() = runTest {
-        val broker = ApprovalBroker(monotonicMs = { testScheduler.currentTime })
-        val pendingAnswers = mutableListOf<Unit>()
-        // Relaxed mode admits a session request as it admits a LAN one: nothing waits on the panel.
-        assertNull(authorizeSessionRequest(false, SensitiveOperation.APK_INSTALL, "p", "s", broker, onPending = { pendingAnswers += Unit }))
-        assertEquals(0, pendingAnswers.size)
-        assertTrue(broker.pending().isEmpty())
-
-        val approved = async { authorizeSessionRequest(true, SensitiveOperation.APK_INSTALL, "p", "s", broker, onPending = { pendingAnswers += Unit }) }
-        runCurrent()
-        assertEquals(1, pendingAnswers.size)
-        val record = broker.pending().single()
-        assertEquals(PANEL_ASSISTANT_APPROVAL_PEER, record.peer)
-        broker.approve(record.id)
-        advanceTimeBy(1_500)
-        assertNull(approved.await())
-        assertTrue(broker.pending().isEmpty())
-
-        val denied = async { authorizeSessionRequest(true, SensitiveOperation.BACKUP_EXPORT, "q", "s", broker, onPending = {}) }
-        runCurrent()
-        broker.deny(broker.pending().single().id)
-        advanceTimeBy(1_500)
-        assertEquals("approval_denied", denied.await())
-
-        // A wait the session abandons leaves nothing to approve on the panel.
-        val abandoned = async { authorizeSessionRequest(true, SensitiveOperation.BACKUP_EXPORT, "r", "s", broker, onPending = {}) }
-        runCurrent()
-        abandoned.cancel()
-        runCurrent()
-        assertTrue(broker.pending().isEmpty())
     }
 
     private companion object {

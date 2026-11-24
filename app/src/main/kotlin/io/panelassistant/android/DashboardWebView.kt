@@ -14,6 +14,7 @@ import android.widget.FrameLayout
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import io.panelassistant.android.control.BottomSwipeDetector
 import io.panelassistant.android.control.BuiltinDashboard
+import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
 import io.panelassistant.android.dashboard.InjectionScript
 import io.panelassistant.android.util.DashboardTheme
 
@@ -225,8 +226,12 @@ internal fun Context.applyDashboardForceDark(
     }
 }
 
-internal fun shouldEnableWebViewDebugging(networkAdbEnabled: Boolean, hardenedSecurityEnabled: Boolean): Boolean =
-    networkAdbEnabled && !hardenedSecurityEnabled
+internal fun updateDashboardWebViewDebugging(
+    config: Config,
+    setDebugging: (Boolean) -> Unit = WebView::setWebContentsDebuggingEnabled,
+) = RemoteDebugSecurityTransitionGate.withLock {
+    setDebugging(config.networkAdbEnabled)
+}
 
 /**
  * Which of the capture resources a page asked for may be handed to it.

@@ -7,7 +7,6 @@ import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.metrics.FeatureCostOperation
 import io.panelassistant.android.metrics.FeatureCostOutcome
 import io.panelassistant.android.metrics.FeatureCosts
-import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.util.GenerationSingleFlight
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -27,7 +26,6 @@ internal fun Route.rendererMaintenanceRoutes(
     isStopping: () -> Boolean,
     onRepairCompanionUrl: () -> Boolean,
     invalidateCompanionObservation: () -> Unit,
-    authorizeSensitive: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
 ) = ops {
     // Clear the built-in renderer's browsing data (localStorage/IndexedDB/caches/cookies)
     // — the remote heal for a corrupted-storage dashboard that survives plain reloads.
@@ -35,13 +33,6 @@ internal fun Route.rendererMaintenanceRoutes(
     // so this never logs the panel out. Relaunches the built-in renderer when it's the
     // active dashboard so it comes back on a clean slate. WebView APIs are UI-thread-only.
     post("/dashboard/clear-storage") {
-        if (!authorizeSensitive(
-                call,
-                SensitiveOperation.DASHBOARD_STORAGE_CLEAR,
-                exactHttpApprovalPayload(call, sha256Hex(ByteArray(0))),
-                "Clear the built-in dashboard's browsing data",
-            )
-        ) return@post
         val token = clearStorageGate.claim()
         if (token == null) {
             call.respondText(
@@ -111,13 +102,6 @@ internal fun Route.rendererMaintenanceRoutes(
     // header" incident). Fire-and-forget: the repair force-stops + relaunches the Companion
     // off-thread; invalidate the health cache so the warning clears on the next poll.
     post("/companion/repair-url") {
-        if (!authorizeSensitive(
-                call,
-                SensitiveOperation.COMPANION_REPAIR,
-                exactHttpApprovalPayload(call, sha256Hex(ByteArray(0))),
-                "Repair and relaunch the Home Assistant Companion",
-            )
-        ) return@post
         val started = onRepairCompanionUrl()
         if (started) invalidateCompanionObservation()
         call.respondText("""{"status":"${if (started) "started" else "busy"}"}""", ContentType.Application.Json)

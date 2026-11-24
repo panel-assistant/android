@@ -77,8 +77,6 @@ internal class RelayProcessState(
     }
 }
 
-internal enum class VerifiedRelayTransition { APPLIED, ACTION_FAILED, VERIFICATION_FAILED }
-
 internal enum class LocalRelayListenerState { PRESENT, ABSENT, UNKNOWN }
 
 /**
@@ -142,10 +140,6 @@ object CdpRelay {
     /** Status codes the HTTP layer maps to UI text. */
     fun start(ctx: Context): String = RemoteDebugSecurityTransitionGate.mutate {
         synchronized(this) {
-            // A DevTools relay would allow its LAN client to drive an authenticated browser after the one
-            // physical approval has been consumed. It is therefore incompatible with Hardened mode, and
-            // this check shares the transition lock so a Relaxed-mode request cannot race mode entry.
-            if (Config(ctx).hardenedSecurityEnabled) return@mutate "failed"
             if (!Su.available()) return@mutate "needs-root"
             val name = socketName(ctx) ?: return@mutate "no-socket" // WebView debugging not enabled
             val bin = extractBinary(ctx) ?: return@mutate "no-binary"
@@ -163,8 +157,8 @@ object CdpRelay {
     fun stop(): Boolean = RemoteDebugSecurityTransitionGate.mutate { synchronized(this) { stopLocked() } }
 
     /** Process exit needs proof that no relay is externally reachable, not proof that this app has never
-     * staged the immutable source binary. Keep Hardened-mode admission conservative while allowing a
-     * formerly rooted panel to restart after root disappears and repeated loopback probes refuse. */
+     * staged the immutable source binary. A formerly rooted panel may restart after root disappears
+     * and repeated loopback probes refuse. */
     internal fun stopAndVerifyForProcessExit(): Boolean = RemoteDebugSecurityTransitionGate.mutate {
         synchronized(this) {
             process.stopForRecovery(
@@ -179,22 +173,6 @@ object CdpRelay {
      * point shutdown may only prove relay absence; attempting a new stop would mutate that epoch after
      * approval. Any present/unknown exposure fails the clean handoff instead. */
     internal fun proveAbsentForGuardDbHandoff(): Boolean = proveAbsent()
-
-    /** Keep verified relay absence and the security-mode commit in one lifecycle critical section. */
-    internal fun stopAndVerifyThen(
-        ctx: Context,
-        action: () -> Boolean,
-    ): VerifiedRelayTransition = RemoteDebugSecurityTransitionGate.mutate {
-        synchronized(this) {
-            val verifiedAbsent = process.stopForRecovery(
-                rootKnownUnusable = Su::rootKnownUnusable,
-                noRootAbsent = { noRootRelayAbsent(File(ctx.filesDir, "cdprelay").exists(), listenerProbes()) },
-                terminate = ::terminateRelay,
-            )
-            if (!verifiedAbsent) return@mutate VerifiedRelayTransition.VERIFICATION_FAILED
-            if (action()) VerifiedRelayTransition.APPLIED else VerifiedRelayTransition.ACTION_FAILED
-        }
-    }
 
     private fun stopLocked(): Boolean = process.stop(::terminateRelay)
 
@@ -265,13 +243,6 @@ object CdpRelay {
     private const val NO_ROOT_LISTENER_PROBES = 2
     private const val NO_ROOT_LISTENER_PROBE_DELAY_MS = 50L
 }
-
-/** A no-root proof is valid only for a panel with no evidence this app ever staged the relay. */
-internal fun noRootRelayAbsent(
-    priorRelayArtifact: Boolean,
-    listenerProbes: List<LocalRelayListenerState>,
-): Boolean = !priorRelayArtifact && listenerProbes.size >= 2 &&
-    listenerProbes.all { it == LocalRelayListenerState.ABSENT }
 
 /** A surviving native relay binds before its long-lived pump loop, so repeated connection refusal is
  * sufficient process-exit evidence even when an old app-private extraction artifact remains. */

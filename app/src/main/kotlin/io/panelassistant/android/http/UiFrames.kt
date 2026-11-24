@@ -39,9 +39,12 @@ internal class UiFrames(
     private val origin: CommandOrigin,
     private val scope: CoroutineScope,
     private val uploads: StubBlobs? = null,
+    private val admits: (kind: String, operation: String, args: JSONObject) -> Boolean = { _, _, _ -> true },
     private val send: (frame: JSONObject, after: () -> Unit) -> Unit,
 ) {
-    private val subscriptions = ConcurrentHashMap<String, ManageSubscription>()
+    private data class Subscription(val handle: ManageSubscription, val args: JSONObject)
+
+    private val subscriptions = ConcurrentHashMap<String, Subscription>()
     private val open = AtomicBoolean(true)
 
     private fun send(frame: JSONObject) = send(frame) {}
@@ -58,9 +61,9 @@ internal class UiFrames(
     private fun answer(commandId: String, outcome: String, code: String? = null, result: Any? = null) =
         answer(commandId, ManageReply(outcome, code, result))
 
-    private fun interim(commandId: String, approvalId: String? = null) = send(
+    private fun interim(commandId: String, approvalId: String) = send(
         JSONObject().put("command_id", commandId).put("outcome", PanelAssistantTransportProtocol.OUTCOME_PENDING_APPROVAL)
-            .put("interim", true).apply { approvalId?.let { put("result", JSONObject().put("approval_id", it)) } },
+            .put("interim", true).put("result", JSONObject().put("approval_id", approvalId)),
     )
 
     /** Handle one request object; [request] is null when the frame was not one. [blobs] carry its bodies. */
@@ -70,28 +73,54 @@ internal class UiFrames(
         if (request == null || commandId.isEmpty()) {
             return answer(commandId, PanelAssistantTransportProtocol.OUTCOME_REFUSED, PanelAssistantTransportProtocol.CODE_INVALID_FORMAT)
         }
+        val kind = request.optString("kind")
+        val op = request.optString("op")
         val args = request.optJSONObject("args") ?: JSONObject()
-        when (request.optString("kind")) {
+        if (!admits(kind, op, args)) {
+            return answer(
+                commandId,
+                ManageReply(
+                    PanelAssistantTransportProtocol.OUTCOME_REFUSED,
+                    PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE,
+                    JSONObject(RestApiGate.OFF_BODY),
+                    status = 403,
+                ),
+            )
+        }
+        when (kind) {
             "command" -> command(commandId, request)
-            "manage" -> when (val op = request.optString("op")) {
+            "manage" -> when (op) {
                 "subscribe" -> subscribe(commandId, args)
                 "unsubscribe" -> {
-                    subscriptions.remove(args.optString("subscription"))?.close()
+                    subscriptions.remove(args.optString("subscription"))?.handle?.close()
                     answer(commandId, PanelAssistantTransportProtocol.OUTCOME_APPLIED)
                 }
                 else -> if (op == "blob.upload" && uploads != null) {
                     upload(commandId, uploads, args)
                 } else {
-                    dispatcher.manage(commandId, op, args, origin, blobs, onPending = { interim(commandId) }) { reply -> answer(commandId, reply) }
+                    dispatcher.manage(commandId, op, args, origin, blobs) { reply -> answer(commandId, reply) }
                 }
             }
             else -> answer(commandId, PanelAssistantTransportProtocol.OUTCOME_REFUSED, PanelAssistantTransportProtocol.CODE_INVALID_FORMAT)
         }
     }
 
+    fun admitsObservation(id: String): Boolean =
+        subscriptions[id]?.let { admits("manage", "subscribe", it.args) } == true
+
+    /** Stop subscriptions revoked by a change to the direct peer's authorization. */
+    @Synchronized fun recheckSubscriptions() {
+        subscriptions.forEach { (id, subscription) ->
+            if (!admits("manage", "subscribe", subscription.args) && subscriptions.remove(id, subscription)) {
+                subscription.handle.close()
+            }
+        }
+    }
+
     /** End the connection: its commands still waiting fail, and every subscription it holds ends. */
     @Synchronized fun close() {
         open.set(false)
+        subscriptions.clear()
         dispatcher.closeOrigin(origin)
     }
 
@@ -172,12 +201,16 @@ internal class UiFrames(
                 ),
             )
             // An update racing this subscription's unsubscribe is dropped, never sent after its answer.
-            scope.launch { answered.await(); if (subscriptions.containsKey(commandId)) send(update, delivered) else delivered() }
+            scope.launch {
+                answered.await()
+                if (admitsObservation(commandId)) send(update, delivered)
+                else delivered()
+            }
         }, args = familyArgs)
         if (subscription == null) {
             answer(commandId, PanelAssistantTransportProtocol.OUTCOME_REFUSED, PanelAssistantCommandProcessor.CODE_INVALID_VALUE)
         } else {
-            subscriptions[commandId] = subscription
+            subscriptions[commandId] = Subscription(subscription, args)
             answer(commandId, PanelAssistantTransportProtocol.OUTCOME_APPLIED, result = JSONObject().put("subscription", commandId))
             answered.complete(Unit)
         }

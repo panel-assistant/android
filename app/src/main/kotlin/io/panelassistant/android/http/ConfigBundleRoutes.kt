@@ -15,7 +15,6 @@ import io.panelassistant.android.config.Validation
 import io.panelassistant.android.config.withoutRevisionHaConnection
 import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.haUrl
-import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.stableOwner
 import io.panelassistant.android.util.Json
 import io.ktor.http.ContentType
@@ -35,21 +34,16 @@ internal class ConfigBundleRoutes(
     private val revisions: RevisionStore,
     private val values: ConfigValueProjection,
     private val transaction: AcceptedConfigTransaction,
-    private val authorizeSensitive: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
-    private val rejectHardenedNetworkAdb: suspend (OpCall, String?) -> Boolean,
     private val planEntityBackup: (org.json.JSONObject) -> DashboardEntityBackupState,
     private val capabilities: () -> Capabilities,
 ) {
     /** Export a versioned config bundle. `?include_secrets=1` can include portable credentials. */
     suspend fun handleConfigExport(call: OpCall) {
         val includeSecrets = call.request.queryParameters["include_secrets"] == "1"
-        if (includeSecrets && !authorizeSensitive(
-                call,
-                SensitiveOperation.CONFIG_SECRET_EXPORT,
-                exactHttpApprovalPayload(call, sha256Hex(ByteArray(0))),
-                "Export settings including stored credentials",
-            )
-        ) return
+        if (includeSecrets && config.restApiAuthorization().off && !call.origin.canChangeHaBinding) {
+            call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
+            return
+        }
         val live = values.liveValues()
         val bundle = config.synchronizedTransaction {
             // Read the login policy and its values in the same generation as cutover.
@@ -166,8 +160,6 @@ internal class ConfigBundleRoutes(
             call.respondText(importJson("rejected", emptyList(), skipped, warn, errors + reason), ContentType.Application.Json, HttpStatusCode.UnprocessableEntity)
             return
         }
-        // Security policy sees requested intent even if this hardware cannot apply the value.
-        if (rejectHardenedNetworkAdb(call, accepted["network_adb"])) return
         val unavailable = unavailableRestoreSettings(accepted, capabilities())
         unavailable.forEach { accepted.remove(it) }
         skipped += unavailable
@@ -194,14 +186,6 @@ internal class ConfigBundleRoutes(
             call.respondHaBindingOwnerRequired()
             return
         }
-        val importDigest = sha256Hex(bodyBytes)
-        if (!authorizeSensitive(
-                call,
-                SensitiveOperation.CONFIG_IMPORT,
-                exactHttpApprovalPayload(call, importDigest),
-                "Import ${accepted.size} panel setting${if (accepted.size == 1) "" else "s"}",
-            )
-        ) return
         val applyResult = try {
             transaction.applyAccepted(
                 accepted, expectedConfig.ifEmpty { null }, haBindingOwnerAuthorized = haBindingOwnerAuthorized,
@@ -282,7 +266,6 @@ internal class ConfigBundleRoutes(
             (SettingValue.validate(spec, raw) as? Validation.Ok)?.let { accepted[key] = it.normalized }
         }
         preserveUnconfiguredZigbeeOwnership(accepted, config.zigbeeRouterConfigured)
-        if (rejectHardenedNetworkAdb(call, accepted["network_adb"])) return
         val skipped = unavailableRestoreSettings(accepted, capabilities())
         skipped.forEach { accepted.remove(it) }
         val warnings = skipped.map { "$it: unavailable on this panel" }
@@ -291,14 +274,6 @@ internal class ConfigBundleRoutes(
             call.respondHaBindingOwnerRequired()
             return
         }
-        val revisionDigest = sha256Hex(bundle.serialize().toByteArray(Charsets.UTF_8))
-        if (!authorizeSensitive(
-                call,
-                SensitiveOperation.CONFIG_IMPORT,
-                exactHttpApprovalPayload(call, revisionDigest),
-                "Restore stored configuration revision $id",
-            )
-        ) return
         if (entityState == null && (
                 accepted["dashboard_entity_overrides"].orEmpty().isNotBlank() ||
                     accepted["dashboard_entity_learning_applied"] == "true"

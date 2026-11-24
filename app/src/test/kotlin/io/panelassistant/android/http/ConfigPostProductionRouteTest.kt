@@ -42,7 +42,6 @@ import io.panelassistant.android.sensors.ProximityCalibrationEngine
 import io.panelassistant.android.sensors.ProximityCalibrationRuntime
 import io.panelassistant.android.dashboard.EntityCatalogStore
 import io.panelassistant.android.persistence.ProximityCalibrationBackup
-import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.util.Cached
 import io.panelassistant.android.util.ConfigUpgradeBackup
 import io.panelassistant.android.util.InstallProgress
@@ -366,7 +365,6 @@ class ConfigPostProductionRouteTest {
                 config.setDashboardPackage(SystemController.BUILTIN_DASHBOARD)
                 config.setHaConnection("http://ha.test", "signed-in-token")
             })
-            assertEquals(Config.SecurityMode.RELAXED, config.securityMode)
             testApplication {
                 application {
                     paneldRoot({ emptySet() }, { false }, { "/setup" }) {
@@ -1193,41 +1191,6 @@ class ConfigPostProductionRouteTest {
                 assertEquals(HttpStatusCode.PayloadTooLarge, large.status)
                 assertEquals("request too large\n", large.bodyAsText())
                 assertEquals("Contract panel", config.friendlyName)
-            }
-        }
-
-    @Test fun `hardened production config requires exact one-shot approval before reducing power safety`() =
-        withRouteConfig { config, _, server, _ ->
-            assertTrue(config.applyBatch { config.setKeepAwake(true) })
-            assertTrue(config.setSecurityMode(Config.SecurityMode.HARDENED))
-            LocalApprovalBroker.instance.clear()
-            try {
-                testApplication {
-                    application {
-                        intercept(ApplicationCallPipeline.Setup) {
-                            context.mutableOriginConnectionPoint.remoteAddress = "192.168.50.20"
-                        }
-                        paneldRoot({ emptySet() }, { false }, { "/setup" }) {
-                            route("/api/v1") { with(server) { installDirectConfigPostRoute { Capabilities() } } }
-                        }
-                    }
-                    suspend fun save() = client.submitForm(
-                        "/api/v1/config", Parameters.build { append("keep_awake", "false") },
-                    ) { accept(ContentType.Application.Json) }
-                    val pending = save()
-                    val pendingBody = JSONObject(pending.bodyAsText())
-                    assertEquals(HttpStatusCode.Accepted, pending.status)
-                    assertEquals("approval-required", pendingBody.getString("error"))
-                    assertTrue(config.keepAwake)
-                    assertTrue(LocalApprovalBroker.instance.approve(pendingBody.getString("approval_id")))
-                    val accepted = save()
-                    assertEquals(HttpStatusCode.OK, accepted.status, accepted.bodyAsText())
-                    assertEquals("saved", JSONObject(accepted.bodyAsText()).getString("status"))
-                    assertEquals(false, config.keepAwake)
-                    assertTrue(LocalApprovalBroker.instance.pending().isEmpty())
-                }
-            } finally {
-                LocalApprovalBroker.instance.clear()
             }
         }
 

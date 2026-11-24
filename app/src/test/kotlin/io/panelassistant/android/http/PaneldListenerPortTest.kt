@@ -14,18 +14,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PaneldListenerPortTest {
-    @Test fun occupiedDefaultPortStartsRealHttpOnPublishedUserPortAndPreservesItOnRebind() = withDefaultPortLock {
+    @Test fun occupiedDefaultPortStartsRealHttpOnPublishedUserPort() = withDefaultPortLock {
         ServerSocket().apply { bind(InetSocketAddress("127.0.0.1", 8888)) }.use {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            var requestedPort = 8888
-            var offLan = true
             val published = mutableListOf<Int>()
             var ingressClosed = false
-            val listener = PaneldListener(scope, { requestedPort }, { offLan }, onBound = { port ->
+            val listener = PaneldListener(scope, { 8888 }, onBound = { port ->
                 // The callback is the publication boundary: HTTP must already answer here.
                 assertEquals("ready", get(port))
+                assertEquals("ready", get(port, "[::1]"))
                 published += port
-                requestedPort = port
             }) {
                 routing { get("/") { call.respondText("ready") } }
             }
@@ -38,43 +36,10 @@ class PaneldListenerPortTest {
                 assertTrue(actualPort in 1024..32767)
                 assertNotEquals(8888, actualPort)
                 assertFalse(ingressClosed)
-                offLan = false
-                assertTrue(listener.rebind())
-                assertEquals(listOf(actualPort, actualPort), published)
-                assertEquals("ready", get(actualPort))
             } finally {
                 listener.stop()
                 scope.cancel()
             }
-        }
-    }
-
-    @Test fun rebindWaitsForItsOwnPortInsteadOfMovingWhileThePortIsBrieflyHeld() {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val port = ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1")).use { it.localPort }
-        var offLan = true
-        val published = java.util.Collections.synchronizedList(mutableListOf<Int>())
-        val listener = PaneldListener(scope, { port }, { offLan }, onBound = { published += it }) {
-            routing { get("/") { call.respondText("ready") } }
-        }
-        try {
-            listener.start {}
-            assertEquals(listOf(port), published)
-            // A listener on another loopback address stands in for the old socket: it clashes with the
-            // wildcard bind that leaving hardened mode needs, until it closes a moment later.
-            val holder = ServerSocket().apply { bind(InetSocketAddress("127.0.0.2", port)) }
-            offLan = false
-            val rebound = java.util.concurrent.Executors.newSingleThreadExecutor().let { executor ->
-                executor.submit<Boolean> { listener.rebind() }.also { executor.shutdown() }
-            }
-            Thread.sleep(1_000)
-            holder.close()
-            assertTrue(rebound.get(10, java.util.concurrent.TimeUnit.SECONDS))
-            assertEquals(listOf(port, port), published)
-            assertEquals("ready", get(port))
-        } finally {
-            listener.stop()
-            scope.cancel()
         }
     }
 
@@ -103,7 +68,7 @@ class PaneldListenerPortTest {
         }
     }
 
-    private fun get(port: Int): String = URL("http://127.0.0.1:$port/").openConnection().apply {
+    private fun get(port: Int, host: String = "127.0.0.1"): String = URL("http://$host:$port/").openConnection().apply {
         connectTimeout = 2_000
         readTimeout = 2_000
     }.getInputStream().bufferedReader().use { it.readText() }

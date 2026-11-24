@@ -361,18 +361,23 @@ internal class ConfigImportCapabilitiesTest : io.panelassistant.android.testsupp
         }
     }
 
-    @Test fun hardenedImportPreviewAndApplyRefuseOriginalAdbIntentBeforeCapabilitySkipping() = withRealConfigFixture { config, fixture ->
-        assertTrue(config.setSecurityMode(Config.SecurityMode.HARDENED))
+    @Test fun legacyModeDoesNotOverrideImportCapabilitySkipping() = withRealConfigFixture { config, fixture ->
+        config.edit { putBoolean("device_local_hardened_security", true) }
         capabilities(fixture, Capabilities())
         testApplication {
             application { fixture.mount(this) }
-            val bundle = ConfigBundle.fromValues(mapOf("friendly_name" to "Must not apply", "network_adb" to "true")).serialize()
-            for (suffix in listOf("?dry_run=1", "")) {
-                val response = client.post("/api/v1/config/import$suffix") { setBody(bundle) }
-                assertEquals(HttpStatusCode.Conflict, response.status)
-                assertEquals("network-adb-incompatible-with-hardened-mode", JSONObject(response.bodyAsText()).getString("error"))
-                assertFalse(config.friendlyName == "Must not apply")
-            }
+            val bundle = ConfigBundle.fromValues(
+                mapOf("friendly_name" to "Imported", "network_adb" to "true"),
+            ).serialize()
+            val preview = client.post("/api/v1/config/import?dry_run=1") { setBody(bundle) }
+            assertEquals(HttpStatusCode.OK, preview.status, preview.bodyAsText())
+            assertTrue(strings(JSONObject(preview.bodyAsText()), "skipped").contains("network_adb"))
+            assertFalse(config.friendlyName == "Imported")
+            val applied = client.post("/api/v1/config/import") { setBody(bundle) }
+            assertEquals(HttpStatusCode.OK, applied.status, applied.bodyAsText())
+            assertTrue(strings(JSONObject(applied.bodyAsText()), "skipped").contains("network_adb"))
+            assertEquals("Imported", config.friendlyName)
+            assertFalse(config.networkAdbEnabled)
         }
     }
 

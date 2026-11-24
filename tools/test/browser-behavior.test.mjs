@@ -334,14 +334,14 @@ browserTest('Unrelated and refused sends preserve the supported browser language
 
 function localizedDashboardHydrationFixture(locale) {
   return screenshotFixture({ locale }).replace(
-    '<body data-hardened="0">',
-    '<body data-hardened="0" data-hydrate="1"><div id="bannerzone"></div>',
+    '<body>',
+    '<body data-hydrate="1"><div id="bannerzone"></div>',
   );
 }
 
 function controlsFixture() {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <link rel="stylesheet" href="/info.css">${i18nBridge()}</head><body data-hardened="0">
+    <link rel="stylesheet" href="/info.css">${i18nBridge()}</head><body>
     <canvas id="perfchart" width="600" height="96"></canvas><canvas id="respchart" width="600" height="150"></canvas>
     <table id="perf"></table><table id="smtbl"></table><table id="streamtbl"></table><table id="topproc"></table><table id="noisyentities"></table>
     <small id="smhdr"></small><small id="perfage"></small><small id="sensage"></small><small id="insthdr"></small><table id="senstbl"></table><p id="insthint"></p>
@@ -361,7 +361,7 @@ function cardMemoryFixture(cold) {
   return `<!doctype html><html><head><style>
     #dashboard-cards{width:820px}.card{box-sizing:border-box;width:400px;min-height:80px;border:1px solid transparent;padding:10px}
     .top-process-card tr{height:34px}
-  </style>${i18nBridge()}</head><body data-hydrate="${cold ? 'cold' : '0'}" data-hardened="0">
+  </style>${i18nBridge()}</head><body data-hydrate="${cold ? 'cold' : '0'}">
     <div id="bannerzone"></div><div id="dashboard-cards" data-card-size-page="dashboard" data-card-size-epoch="1" data-card-size-restore="1">
       <div class="card" data-layout-key="panel-info"${cold ? '' : ' style="height:220px"'}><table id="infotbl"><tr><td>reading…</td></tr></table></div>
       <div class="card" data-layout-key="live-metrics">
@@ -400,7 +400,7 @@ function installCardMemoryFixture(compact) {
 
 function powerSafetyFixture() {
   return `<!doctype html><html><head><meta charset="utf-8">${i18nBridge()}</head><body>
-    <div class="notice" data-severity="action_needed" data-power-safety-banner><span class="notice-pill">Action needed</span><span class="notice-text"><b class="notice-title">Panel power safety: at risk</b> <span class="notice-detail">Panel power safety needs attention.</span></span><span class="notice-action"><form method="post" action="/api/v1/power-safety/repair" data-power-safety-repair style="display:inline"><button class="pbtn" type="submit" data-hardened-approval>Repair power safety</button> <span class="power-safety-repair-result" role="status" aria-live="polite"></span></form></span></div>
+    <div class="notice" data-severity="action_needed" data-power-safety-banner><span class="notice-pill">Action needed</span><span class="notice-text"><b class="notice-title">Panel power safety: at risk</b> <span class="notice-detail">Panel power safety needs attention.</span></span><span class="notice-action"><form method="post" action="/api/v1/power-safety/repair" data-power-safety-repair style="display:inline"><button class="pbtn" type="submit">Repair power safety</button> <span class="power-safety-repair-result" role="status" aria-live="polite"></span></form></span></div>
     <script src="/power-safety.js"></script>
   </body></html>`;
 }
@@ -472,7 +472,7 @@ browserTest('Power safety partial repair offers and submits the exact acknowledg
   await acknowledgeForm.waitFor();
   assert.equal(await acknowledgeForm.locator('input[name="fingerprint"]').inputValue(), fingerprint);
   const hideButton = page.getByRole('button', { name: 'Hide this caution' });
-  assert.equal(await hideButton.getAttribute('data-hardened-approval'), '');
+  assert.equal(await hideButton.getAttribute('data-hardened-approval'), null);
   assert.equal(await hideButton.isEnabled(), true);
 
   await hideButton.click();
@@ -495,13 +495,13 @@ for (const scenario of [
     message: 'The app-owned guard could not be verified.',
   },
   {
-    name: '202 physical approval challenge',
+    name: '403 admission refusal',
     responses: [{
-      status: 202,
-      body: { error: 'approval-required', message: 'Approve this request physically on the panel.' },
+      status: 403,
+      body: { error: 'rest_api_off', message: 'REST API access is off.' },
     }],
     button: 'Repair power safety',
-    message: 'Approve this request physically on the panel.',
+    message: 'REST API access is off.',
   },
   {
     name: '409 stale acknowledgement',
@@ -1001,13 +1001,13 @@ browserTest('Sensitivity preview survives transient HA source loss after its sen
   assert.equal(await page.locator('[data-config-group="Display"]').count(), 1);
   assert.equal(sensitivity, '10');
 });
-browserTest('Configure shows a localized approval challenge on the row and puts the panel value back', async (t) => {
-  const schema = [{ key: 'ha_url', label: 'Home Assistant URL', group: 'Dashboard', type: 'STRING', available: true }];
+browserTest('Configure shows a localized camera approval challenge on the row and puts the panel value back', async (t) => {
+  const schema = [{ key: 'camera_enabled', label: 'Serve panel camera', group: 'System', type: 'BOOL', available: true }];
   const harness = await startHarness((path, request) => {
     if (path === '/api/v1/config/schema') return json(schema);
     if (path === '/api/v1/config') {
       if (request.method === 'POST') return json({ error: 'approval-required', message: 'Approve this change on the panel.' }, 202);
-      return json({ settings: { ha_url: 'http://ha.local:8123' }, ha_expose: {}, ha_auth: {} });
+      return json({ settings: { camera_enabled: false }, ha_expose: {}, ha_auth: {} });
     }
     if (path === '/api/v1/apps') return json({ apps: [] });
     if (path === '/api/v1/radio') return json({ present: false });
@@ -1018,13 +1018,12 @@ browserTest('Configure shows a localized approval challenge on the row and puts 
   page.setDefaultTimeout(1_500);
   t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
   await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
-  const address = page.locator('#cfg-ha_url input');
-  await address.fill('http://new-ha.local:8123');
-  await address.press('Tab');
+  const camera = page.locator('#cfg-camera_enabled [role="switch"]');
+  await camera.click();
   const challenge = '请在面板上批准此请求，然后重试。';
-  await page.locator('#cfg-ha_url .cfg-row-message').getByText(challenge, { exact: true }).waitFor();
+  await page.locator('#cfg-camera_enabled .cfg-row-message').getByText(challenge, { exact: true }).waitFor();
   await page.waitForFunction((text) => document.getElementById('cfg-msg').textContent === text, challenge);
-  assert.equal(await address.inputValue(), 'http://ha.local:8123', 'an unapproved change is not shown as the panel value');
+  assert.equal(await camera.getAttribute('aria-checked'), 'false', 'an unapproved change is not shown as the panel value');
 });
 
 browserTest('Configure preserves the selected locale in its Display Sizing deep link', async (t) => {
@@ -1638,7 +1637,6 @@ browserTest('dashboard scroll position survives a reload at every narrow width',
 function apkInstallCardFixture() {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <link rel="stylesheet" href="/info.css">${i18nBridge()}</head><body>
-    <span id="hardened-approval-description"></span>
     <div id="install-cards">
       <div class="card" data-layout-key="apk-install"><h2>Install an APK</h2>
         <label style="display:flex;flex-direction:row;gap:8px;align-items:center"><input type="checkbox" id="apk-allow" checked onchange="apkAllow(this)"> Enable APK install on this panel</label>
@@ -1684,9 +1682,8 @@ browserTest('APK preview offers Install and Cancel, and Cancel discards the exac
   const cancel = page.getByRole('button', { name: 'Cancel' });
   await install.waitFor();
   assert.equal(await cancel.count(), 1, 'the inspected preview must offer Cancel beside Install');
-  assert.equal(await install.getAttribute('data-hardened-approval'), '', 'installing is the approval-gated act');
-  assert.equal(await cancel.getAttribute('data-hardened-approval'), null,
-    'cancel removes uncommitted bytes and must stay available in Hardened mode');
+  assert.equal(await install.getAttribute('data-hardened-approval'), null);
+  assert.equal(await cancel.getAttribute('data-hardened-approval'), null);
   assert.match(await page.locator('#apk-preview').textContent(), /choose another file or link/);
 
   await cancel.click();

@@ -15,8 +15,8 @@ import org.junit.Test
 
 internal class PanelRebootCredentialTest : PanelRuntimeRig() {
     @Test fun aCredentialedPanelRefusesBeforeAnnouncingOrRebootingThroughEitherRoute() {
-        for (helper in listOf(true, false)) for (hardened in listOf(true, false)) {
-            checkReboot(secure = true, helper = helper, hardened = hardened)
+        for (helper in listOf(true, false)) for (legacyMode in listOf(true, false)) {
+            checkReboot(secure = true, helper = helper, legacyMode = legacyMode)
         }
     }
 
@@ -24,7 +24,7 @@ internal class PanelRebootCredentialTest : PanelRuntimeRig() {
         for (helper in listOf(true, false)) checkReboot(secure = false, helper = helper)
     }
 
-    private fun checkReboot(secure: Boolean, helper: Boolean, hardened: Boolean = false) {
+    private fun checkReboot(secure: Boolean, helper: Boolean, legacyMode: Boolean = false) {
         val power = FakeScreenPower(deviceSecure = secure)
         val daemon = FakeDaemon(replies = if (helper) mapOf("REBOOT AWAIT" to "OK") else emptyMap(), available = helper)
         val root = FakeRootShell()
@@ -34,7 +34,7 @@ internal class PanelRebootCredentialTest : PanelRuntimeRig() {
             beforeReboot = { notices += "reboot" }, isDeviceSecure = power::isDeviceSecure,
         )
         val rig = rig(configure = {
-            if (hardened) assertTrue(it.setSecurityMode(Config.SecurityMode.HARDENED))
+            if (legacyMode) it.edit { putBoolean("device_local_hardened_security", true) }
         })
         val broker = LocalApprovalBroker.instance
         val approvalsBefore = broker.pending().map { it.id }.toSet()

@@ -286,15 +286,3 @@ internal object PowerSafetyRepairPolicy {
         else -> "partial"
     }
 }
-
-/** Admission decisions shared by HTTP configuration and Panel Assistant commands. */
-internal object PowerSafetyMutationPolicy {
-    fun requestsSafetyReduction(
-        keepAwake: Boolean,
-        requestedKeepAwake: Boolean?,
-        preventIdleDim: Boolean,
-        requestedPreventIdleDim: Boolean?,
-    ): Boolean =
-        (keepAwake && requestedKeepAwake == false) ||
-            (preventIdleDim && requestedPreventIdleDim == false)
-}

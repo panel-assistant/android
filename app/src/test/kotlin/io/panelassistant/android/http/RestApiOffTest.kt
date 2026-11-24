@@ -149,6 +149,7 @@ class RestApiOffTest {
 
             peer(session)
             assertApi(read("/api/v1/config"), "the session's own address")
+            assertOff(read("/api/v1/config/export?include_secrets=1"), "unsigned credential export")
             peer("::ffff:$session")
             assertApi(read("/api/v1/config"), "the session's address in IPv4-mapped form")
             peer("192.168.50.10")
@@ -697,6 +698,129 @@ class RestApiOffTest {
         }
     }
 
+    @Test fun `a live LAN socket loses write and export access when the owner turns REST off`() = served { config, _, peer ->
+        grant(config)
+        peer(lan)
+        restSetting(config, true)
+        val browser = createClient { install(WebSockets) }
+        browser.webSocket("/ui", request = { header(HttpHeaders.Host, "localhost") }) {
+            suspend fun exchange(frame: JSONObject): JSONObject {
+                send(Frame.Text(frame.toString()))
+                return withTimeout(20_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
+            }
+            assertEquals("applied", exchange(settingsEvent("before-off", mapOf("friendly_name" to "Visit"))).getString("outcome"))
+            restSetting(config, false)
+            val denied = exchange(settingsEvent("after-off", mapOf("friendly_name" to "Refused")))
+            assertEquals("refused", denied.optString("outcome"), denied.toString())
+            assertEquals(403, denied.optInt("status"), denied.toString())
+            assertEquals("rest_api_off", denied.getJSONObject("result").getString("error"))
+            assertEquals("Visit", config.friendlyName)
+
+            fun manage(id: String, op: String) = JSONObject().put("kind", "manage").put("command_id", id).put("op", op)
+            assertEquals("applied", exchange(manage("visible-status", "health")).getString("outcome"))
+            assertEquals(403, exchange(manage("export", "config.export").put("args", JSONObject().put("include_secrets", "1"))).optInt("status"))
+            assertEquals(403, exchange(manage("upload", "blob.upload")).optInt("status"))
+            assertEquals(403, exchange(JSONObject().put("kind", "command").put("command_id", "restart")
+                .put("channel", "reboot")).optInt("status"))
+        }
+        peer("127.0.0.1")
+        assertEquals("applied", socketSettings(mapOf("friendly_name" to "Panel")).getString("outcome"))
+        assertEquals("Panel", config.friendlyName)
+    }
+
+    @Test fun `Visit keeps passive Install reads and refuses privileged operations over the direct socket`() =
+        served { config, _, _ ->
+            grant(config)
+            val browser = createClient { install(WebSockets) }
+            browser.webSocket("/ui", request = { header(HttpHeaders.Host, "localhost") }) {
+                suspend fun request(op: String, args: JSONObject = JSONObject()): JSONObject {
+                    val id = UUID.randomUUID().toString()
+                    send(Frame.Text(JSONObject().put("kind", "manage").put("op", op).put("command_id", id)
+                        .put("args", args).toString()))
+                    val reply = withTimeout(20_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
+                    assertEquals(id, reply.optString("command_id"), reply.toString())
+                    return reply
+                }
+                val pending = request("install.apk.pending")
+                assertEquals("applied", pending.getString("outcome"), pending.toString())
+                assertFalse(pending.getJSONObject("result").getBoolean("pending"))
+                val install = request("subscribe", JSONObject().put("family", "install"))
+                assertEquals("applied", install.getString("outcome"), install.toString())
+                val installId = install.getJSONObject("result").getString("subscription")
+                val initialInstall = withTimeout(20_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
+                assertEquals(installId, initialInstall.getString("subscription"))
+                assertTrue(initialInstall.getJSONArray("observations").getJSONObject(0)
+                    .getJSONObject("value").has("install.apk.pending"))
+                request("unsubscribe", JSONObject().put("subscription", installId))
+
+                assertEquals("applied", request("health").getString("outcome"))
+                for ((op, args) in listOf(
+                    "subscribe" to JSONObject().put("family", "logs"),
+                    "status" to JSONObject().put("refresh", 1),
+                    "status" to JSONObject().put("database_observation_nonce", "visit"),
+                    "status" to JSONObject().put("home_proof", 1).put("setup_foreground", 1),
+                    "setup" to JSONObject().put("presence", "active"),
+                    "ha.oauth.status" to JSONObject(),
+                    "subscribe" to JSONObject().put("family", "setup"),
+                    "screenshot" to JSONObject(),
+                    "profiles.probe" to JSONObject(),
+                    "dashboard.entities.export" to JSONObject(),
+                    "perf" to JSONObject(),
+                )) {
+                    val refused = request(op, args)
+                    assertEquals(403, refused.optInt("status"), "$op: $refused")
+                    assertEquals("rest_api_off", refused.getJSONObject("result").getString("error"))
+                }
+            }
+        }
+
+    @Test fun `managed REST opt-out protects existing direct blob downloads`() = served { config, fixture, peer ->
+        val blob = fixture.stubBlobs.put("sample bytes".toByteArray(), "text/plain").getString("url")
+        grant(config)
+        assertOff(read(blob), "existing direct blob")
+        peer("127.0.0.1")
+        val local = read(blob)
+        assertApi(local, "loopback can claim the same one-use blob")
+        assertEquals("sample bytes", local.bodyAsText())
+    }
+
+    @Test fun `turning REST off releases a live direct log follower without ending Visit`() =
+        served { config, fixture, _ ->
+            grant(config)
+            restSetting(config, true)
+            startApplication()
+            val closed = CompletableDeferred<Unit>()
+            fixture.manageTable.logSources = io.panelassistant.android.ManageLogSources {
+                object : io.panelassistant.android.ManageLogSource {
+                    override fun backlog(): List<String> = listOf("sample local log")
+                    override fun follow(onLine: (String) -> Unit): AutoCloseable = AutoCloseable { closed.complete(Unit) }
+                }
+            }
+            val browser = createClient { install(WebSockets) }
+            browser.webSocket("/ui", request = { header(HttpHeaders.Host, "localhost") }) {
+                val subscribe = JSONObject().put("kind", "manage").put("command_id", "follow")
+                    .put("op", "subscribe").put("args", JSONObject().put("family", "logs"))
+                send(Frame.Text(subscribe.toString()))
+                val admitted = withTimeout(20_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
+                assertEquals("applied", admitted.getString("outcome"), admitted.toString())
+                val sample = withTimeout(20_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
+                assertEquals("follow", sample.getString("subscription"))
+                assertTrue(sample.toString().contains("sample local log"))
+                assertFalse(closed.isCompleted)
+
+                restSetting(config, false)
+                withTimeout(5_000) { closed.await() }
+                send(Frame.Text(subscribe.put("command_id", "after-off").toString()))
+                val denied = withTimeout(20_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
+                assertEquals("after-off", denied.optString("command_id"), denied.toString())
+                assertEquals(403, denied.optInt("status"), denied.toString())
+                send(Frame.Text(JSONObject().put("kind", "manage").put("command_id", "health").put("op", "health").toString()))
+                val health = withTimeout(20_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
+                assertEquals("health", health.optString("command_id"), health.toString())
+                assertEquals("applied", health.getString("outcome"))
+            }
+        }
+
     @Test fun `ordinary settings saves preserve the owner's REST API setting`() = served { config, fixture, peer ->
         grant(config)
         val configPath = "/api/v1/config"
@@ -715,8 +839,14 @@ class RestApiOffTest {
                 assertOff(saved, "direct REST write with REST off")
             }
             val answer = socketSettings(mapOf("rest_api" to enabled, "friendly_name" to "Socket $enabled"))
-            assertEquals("applied", answer.getString("outcome"), answer.toString())
-            assertEquals("Socket $enabled", config.friendlyName)
+            if (enabled) {
+                assertEquals("applied", answer.getString("outcome"), answer.toString())
+                assertEquals("Socket $enabled", config.friendlyName)
+            } else {
+                assertEquals("refused", answer.getString("outcome"), answer.toString())
+                assertEquals("rest_api_off", answer.getJSONObject("result").getString("error"))
+                assertEquals(originalName, config.friendlyName)
+            }
             val relay = relaySettings(fixture, mapOf("friendly_name" to "Sidebar $enabled"))
             assertEquals("applied", relay.getString("outcome"), relay.toString())
             assertEquals("Sidebar $enabled", config.friendlyName)

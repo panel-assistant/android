@@ -78,26 +78,6 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
             if (outcome == LiveSettingRequestOutcome.APPLIED) listOf(false, true) else listOf(true, false),
             listOf(ManagedNetworkAdb.managed, helper.listening))
     }
-    protected fun r3c(unreadable: Boolean) = panel(hardened = true, firmwareOpen = true) { rig, helper, _ ->
-        assertTrue(ManagedNetworkAdb.managed)
-        assertTrue(rig.config.setSecurityMode(Config.SecurityMode.RELAXED))
-        if (unreadable) stateUnreadable = 1
-        val ended = io.panelassistant.android.control.endLeaseOnRelaxed(rig.config)
-        advanceTimeBy(5 * 60_000L); runCurrent()
-        assertEquals("endLeaseOnRelaxed=$ended recovers=${helper.recovers} beatsRenewed=$beatsRenewed keepOff=${rig.config.adbKeepOff} [managed, listening]",
-            listOf(false, true), listOf(ManagedNetworkAdb.managed, helper.listening))
-    }
-    protected fun r3d(refuse: Boolean) = panel(hardened = true, firmwareOpen = true) { rig, helper, _ ->
-        assertTrue(ManagedNetworkAdb.managed)
-        assertTrue(rig.config.setSecurityMode(Config.SecurityMode.RELAXED))
-        helper.refuseRecovery = refuse
-        val ended = io.panelassistant.android.control.endLeaseOnRelaxed(rig.config)
-        helper.refuseRecovery = false
-        val renewed = beatsRenewed
-        advanceTimeBy(5 * 60_000L); runCurrent()
-        assertEquals("endLeaseOnRelaxed=$ended BEATs accepted in the next five minutes=${beatsRenewed - renewed} keepOff=${rig.config.adbKeepOff} hardened=${rig.config.hardenedSecurityEnabled} [managed, listening]",
-            listOf(false, true), listOf(ManagedNetworkAdb.managed, helper.listening))
-    }
     protected enum class LastChoice {
         KEEP_OFF, KEEP_OFF_THEN_NETWORK_ON, KEEP_OFF_THEN_NETWORK_ON_THEN_OFF, REFUSED_NETWORK_ON,
         REFUSED_KEEP_OFF_OFF, REFUSED_OFF_THEN_NETWORK_OFF, QUEUED_ON_WHILE_HELD, RESTORED_ON_STILL_QUEUED,
@@ -328,9 +308,6 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
     /** BEATs the helper accepted (renewed the lease). */
     @Volatile protected var beatsRenewed = 0
 
-    /** The first session after install consumes the one migration, as Config.takeAdbLeaseMigration does. */
-    protected var migrationDue = true
-
     /** The panel's live-setting journal, shared by every request in one test, as the service keeps one. */
     protected lateinit var authority: LiveSettingAuthority
     protected lateinit var lastRoot: FakeRootShell
@@ -362,16 +339,15 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
     /** A panel (whose firmware opens ADB unless [firmwareOpen] is false) with a granted Panel Assistant session
      *  up throughout, unless [session] is false. [before] sets the helper up before the session. */
     protected fun panel(
-        hardened: Boolean = false,
         firmwareOpen: Boolean = true,
         session: Boolean = true,
         before: (AdbLeftAsThePanelHasItTest.Helper) -> Unit = {},
         settlesInstantly: Boolean = false,
         healthy: suspend () -> Boolean = { true },
         timeoutS: Long = 60,
+        initialPreferences: Map<String, Any> = emptyMap(),
         body: suspend TestScope.(Rig, AdbLeftAsThePanelHasItTest.Helper, LocalAdbRuntime) -> Unit,
     ) = runTest(timeout = kotlin.time.Duration.parse("${timeoutS}s")) {
-        migrationDue = true
         val choicesAtStart = Config.adbOwnerChoiceEpoch.get()
         val helper = AdbLeftAsThePanelHasItTest.Helper(firmwareOpen)
         before(helper)
@@ -384,8 +360,9 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
         lastRoot = root
         authority = LiveSettingAuthority(setOf("network_adb", "adb_keep_off"), bootIdentity = { "test-boot" })
         // As the service wires it: a command that supersedes a setting retires its queued HTTP value.
-        val rig = rig(adbRoot = root, adbListening = { helper.listening }, adbSettlesInstantly = settlesInstantly, onExternalSettingApplied = { authority.discard(it) },
-            configure = { assertTrue(it.setSecurityMode(if (hardened) Config.SecurityMode.HARDENED else Config.SecurityMode.RELAXED)) })
+        val config = Config(proxy(initialPreferences.toMutableMap()))
+        val rig = rig(sharedConfig = config, adbRoot = root, adbListening = { helper.listening },
+            adbSettlesInstantly = settlesInstantly, onExternalSettingApplied = { authority.discard(it) })
         stateHook = {}
         stateUnreadable = 0
         beatsRenewed = 0
@@ -400,11 +377,12 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
             }
         }
         val runtime = LocalAdbRuntime(
-            backgroundScope, endpoint, { rig.config.hardenedSecurityEnabled }, { JSONObject() }, { false },
+            backgroundScope, endpoint, { JSONObject() }, { false },
             StandardTestDispatcher(testScheduler), keepOff = { rig.config.adbKeepOff },
             helperOpened = { open -> adbOpenedByHelper(rig.config, open) },
             ownerChoices = { Config.adbOwnerChoiceEpoch.get() - choicesAtStart },
-            migrationDue = { migrationDue.also { migrationDue = false } },
+            migrationDue = { config.adbLeaseMigrationDue() && !rig.adb.hasPendingDisable() },
+            migrationComplete = { config.completeAdbLeaseMigration() },
             healthy = healthy,
         )
         // Production installs the runtime as the lease owner where it is created, with the same reopen rule.
@@ -427,35 +405,14 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
 
 /**
  * Keep ADB off is the owner's opt-in: while it is on the helper's lease holds ADB off, and the owner's Network
- * ADB switch still always works, at once and with no time limit, from every door. Only Hardened mode, also the
- * owner's own choice, keeps ADB off against the switch. Driven through the panel's own setting doors with the
+ * ADB switch works from every door. Driven through the panel's own setting doors with the
  * production runtime, dispatcher and controller; only the helper socket is a stand-in.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
-    // One failed STATUS read straight before a press, and one refused Relaxed give-back.
+    // An unreadable STATUS immediately before the owner's press.
     @Test fun r3a_keepAdbOffOffWithAnUnreadableStatusBeforeThePressEndsTheLease() = r3a(true)
     @Test fun r3a0_control_readable() = r3a(false)
-
-    @Test fun r3c_relaxedWithAnUnreadableStatusBeforeThePressEndsTheLease() = r3c(true)
-    @Test fun r3c0_control_readable() = r3c(false)
-
-    @Test fun r3d_relaxedWhoseGiveBackIsRefusedOnceLeavesNoLeaseRenewed() = r3d(true)
-    @Test fun r3d0_control_noRefusal() = r3d(false)
-
-    /** The Relaxed give-back retried at renewal never overturns a later owner choice: a Network ADB OFF made after
-     *  the refusal keeps ADB closed. */
-    @Test fun aRelaxedGiveBackOwedIsCancelledByALaterOwnerOff() = panel(hardened = true, firmwareOpen = false) { rig, helper, _ ->
-        assertTrue(rig.config.setSecurityMode(Config.SecurityMode.RELAXED))
-        helper.refuseRecovery = true
-        assertFalse(io.panelassistant.android.control.endLeaseOnRelaxed(rig.config))
-        helper.refuseRecovery = false
-        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
-        val before = helper.recovers
-        advanceTimeBy(5 * 60_000L); runCurrent()
-        assertEquals("nothing reopens ADB after the owner's later OFF", before, helper.recovers)
-        assertFalse(helper.listening)
-    }
 
     @Test fun anOwnersOffDuringALiveKeepOffReleaseReplyClosesAdb() = keptOff { rig, helper, _ ->
         helper.afterRecoverSubmit = {
@@ -593,19 +550,6 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
         assertFalse(ManagedNetworkAdb.ownsRuntime())
         assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "network_adb", "true"))
         assertTrue(rig.adb.isPersisted())
-    }
-
-    @Test fun hardenedModeKeepsAdbOffAndTheSwitchIsRefused() = panel(hardened = true) { rig, helper, runtime ->
-        runtime.session("hardened", true)
-        runCurrent()
-        assertTrue("Hardened mode holds ADB off without Keep ADB off", ManagedNetworkAdb.managed)
-        assertFalse(rig.config.adbKeepOff)
-        assertFalse(ManagedNetworkAdb.ownerSwitchWorks())
-        assertFalse(ManagedNetworkAdb.releaseForOwner())
-        assertNotEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "on"))
-        assertEquals(0, helper.recovers)
-        assertFalse(helper.listening)
-        assertEquals("{\"managed\":true,\"owner_switch_wait_s\":null}", ManagedNetworkAdb.statusJson())
     }
 
     @Test fun theStatusDocumentSaysTheOwnersSwitchWorksNowWhileKeepAdbOffHolds() = keptOff { _, _, _ ->
@@ -1103,23 +1047,92 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
         assertFalse(rig.config.adbKeepOff)
     }
 
-    @Test fun switchingBackToRelaxedEndsALeaseOnlyHardenedModeWanted() = panel(hardened = true, firmwareOpen = false) { rig, helper, _ ->
+    @Test fun upgradingWithAnExplicitKeepAdbOffChoiceKeepsItUntilTheOwnerTurnsNetworkAdbOn() = panel(
+        before = { it.holdLeftByEarlierVersion() },
+        initialPreferences = mapOf("device_local_hardened_security" to true, "adb_keep_off" to true),
+    ) { rig, helper, runtime ->
+        advanceTimeBy(95_000)
+        assertTrue(rig.config.adbKeepOff)
         assertTrue(ManagedNetworkAdb.managed)
-        assertTrue(rig.config.setSecurityMode(Config.SecurityMode.RELAXED))
-        assertTrue(io.panelassistant.android.control.endLeaseOnRelaxed(rig.config))
-        assertFalse(ManagedNetworkAdb.managed)
-        assertTrue(helper.listening)
-        assertTrue("the switch says so, and its OFF closes it", rig.adb.isPersisted())
-        advanceTimeBy(5 * 60_000L)
+        assertFalse(helper.listening)
+        assertEquals(0, helper.recovers)
+
+        assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "network_adb", "true"))
+        assertFalse(rig.config.adbKeepOff)
+        assertTrue(rig.adb.isPersisted())
+        runtime.session("reconnected", true)
+        runCurrent()
+        advanceTimeBy(95_000)
         assertTrue(helper.listening)
     }
 
-    @Test fun switchingBackToRelaxedKeepsALeaseKeepAdbOffWants() = panel(hardened = true, firmwareOpen = false) { rig, helper, _ ->
-        assertTrue(rig.config.setAdbKeepOff(true))
-        assertTrue(rig.config.setSecurityMode(Config.SecurityMode.RELAXED))
-        assertTrue(io.panelassistant.android.control.endLeaseOnRelaxed(rig.config))
-        assertTrue(ManagedNetworkAdb.managed)
+    @Test fun upgradingReturnsTheLegacyManagedLeaseEvenIfTheEarlierLeaseMigrationWasDone() = panel(
+        before = { it.holdLeftByEarlierVersion() },
+        initialPreferences = mapOf(
+            "device_local_hardened_security" to true,
+            "device_local_adb_lease_given_back_v1" to true,
+        ),
+    ) { rig, helper, runtime ->
+        assertFalse(rig.config.adbKeepOff)
+        assertTrue(helper.listening)
+        assertTrue(rig.adb.isPersisted())
+        assertEquals(1, helper.recovers)
+        runtime.session("reconnected", true)
+        runCurrent()
+        advanceTimeBy(95_000)
+        assertTrue(helper.listening)
+        assertEquals(1, helper.recovers)
+        assertEquals(0, helper.arms + helper.beats)
+    }
+
+    @Test fun upgradingDoesNotSendARecoveryAgainstAnExplicitNetworkAdbOff() = panel(
+        before = { it.holdLeftByEarlierVersion() },
+        initialPreferences = mapOf(
+            "device_local_hardened_security" to true,
+            "device_local_network_adb_explicit_off" to true,
+        ),
+    ) { rig, helper, _ ->
+        assertTrue(rig.config.networkAdbExplicitOff)
+        assertFalse(rig.adb.isPersisted())
         assertFalse(helper.listening)
+        assertEquals(0, helper.recovers)
+    }
+
+    @Test fun upgradingDoesNotSendARecoveryWhileANetworkAdbDisableIsPending() = panel(
+        session = false,
+        before = { it.holdLeftByEarlierVersion() },
+        initialPreferences = mapOf("device_local_hardened_security" to true),
+    ) { rig, helper, runtime ->
+        val marker = NetworkAdbDisableTransitionMarker(rig.tmp.resolve("network-adb-disable.v1"))
+        assertTrue(marker.arm())
+        runtime.session("after-upgrade", true)
+        runCurrent()
+        advanceTimeBy(95_000)
+        assertTrue(rig.adb.hasPendingDisable())
+        assertFalse(helper.listening)
+        assertEquals(0, helper.recovers)
+    }
+
+    @Test fun aRefusedLegacyGiveBackRetriesOnlyUntilAnOwnerMakesANewerChoice() {
+        for (ownerTurnsOff in listOf(false, true)) panel(
+            before = {
+                it.holdLeftByEarlierVersion()
+                it.refuseRecovery = true
+            },
+            initialPreferences = mapOf("device_local_hardened_security" to true),
+        ) { rig, helper, _ ->
+            assertEquals(1, helper.recovers)
+            assertFalse(helper.listening)
+            if (ownerTurnsOff) {
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
+                assertTrue(rig.config.networkAdbExplicitOff)
+            }
+            helper.refuseRecovery = false
+            advanceTimeBy(95_000)
+            assertEquals(if (ownerTurnsOff) 1 else 2, helper.recovers)
+            assertEquals(!ownerTurnsOff, helper.listening)
+            assertEquals(0, helper.arms + helper.beats)
+        }
     }
 
     @Test fun anImportCarryingKeepAdbOffOffNeverTurnsItOnOverALeaseNobodyChose() = panel(firmwareOpen = false, before = {
@@ -1355,29 +1368,6 @@ internal class NetworkAdbOwnerSwitchReviewTest : NetworkAdbOwnerSwitchRig() {
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class NetworkAdbOwnerSwitchSlowHelperTest : NetworkAdbOwnerSwitchRig() {
     // A slow or unreadable helper, inside its 20 s exchange budget.
-    @Test fun r2a_relaxedChosenDuringASlowRenewalEndsTheLeaseOnlyHardenedModeWanted() = panel(hardened = true, firmwareOpen = false) { rig, helper, _ ->
-        assertTrue(ManagedNetworkAdb.managed)
-        val relaxed = java.util.concurrent.CompletableFuture<Boolean>()
-        var armed = true
-        helper.duringRequest = { name ->
-            if (armed && name == "beat") {
-                armed = false
-                Thread {
-                    rig.config.setSecurityMode(Config.SecurityMode.RELAXED)
-                    relaxed.complete(io.panelassistant.android.control.endLeaseOnRelaxed(rig.config))
-                }.start()
-                Thread.sleep(6_000)
-            }
-        }
-        advanceTimeBy(30_000); runCurrent()
-        helper.duringRequest = {}
-        val ended = relaxed.get(20, java.util.concurrent.TimeUnit.SECONDS)
-        advanceTimeBy(5 * 60_000L); runCurrent()
-        assertFalse(rig.config.hardenedSecurityEnabled)
-        assertEquals("Relaxed chosen during a renewal: endLeaseOnRelaxed=$ended, [managed, listening]",
-            listOf(false, true), listOf(ManagedNetworkAdb.managed, helper.listening))
-    }
-
     @Test fun r2d_aRefusedRecoveryFollowedByAnUnreadableHelperKeepsThePortThisAppsToClose() = keptOff { rig, helper, runtime ->
         assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "false"))
         assertTrue(helper.listening)

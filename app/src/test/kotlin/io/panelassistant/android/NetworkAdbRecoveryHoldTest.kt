@@ -37,11 +37,10 @@ internal class NetworkAdbRecoveryHoldTest : PanelRuntimeRig() {
             if (command.contains("setprop")) endpoint.legacyTeardown()
         })
         val rig = rig(adbRoot = root, configure = {
-            assertTrue(it.setSecurityMode(Config.SecurityMode.RELAXED))
             if (savedIntent) assertTrue(it.setNetworkAdbEnabled(true))
         })
         val runtime = LocalAdbRuntime(
-            backgroundScope, endpoint, { rig.config.hardenedSecurityEnabled },
+            backgroundScope, endpoint,
             { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), keepOff = { true })
         try {
             assertEquals(savedIntent, rig.config.networkAdbEnabled)

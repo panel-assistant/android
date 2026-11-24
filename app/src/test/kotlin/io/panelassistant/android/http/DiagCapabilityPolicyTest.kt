@@ -334,7 +334,7 @@ class DiagCapabilityPolicyTest {
         val privateValue = "private-room-or-network.example"
         val facts = linkedMapOf(
             "ha-paneld" to "0.9.5-rc1 (build 294)",
-            "Security mode" to "Hardened · high-impact remote actions need physical on-panel approval",
+            "Security mode" to privateValue,
             "Prevent idle dim" to "on · timeout 60s (not applied)",
             "Platform" to privateValue,
             "Model" to privateValue,
@@ -347,7 +347,7 @@ class DiagCapabilityPolicyTest {
 
         val public = DiagReader.publicPanelFacts(facts)
 
-        assertEquals(listOf("ha-paneld", "Security mode", "Prevent idle dim"), public.keys.toList())
+        assertEquals(listOf("ha-paneld", "Prevent idle dim"), public.keys.toList())
         assertFalse(public.values.joinToString().contains(privateValue))
     }
 

@@ -17,11 +17,7 @@ internal fun componentsCardHtml(
         simpleRow("HA Companion", compCur, """<span class="muted">${esc(strings.get("install.components.play_managed"))}</span>""", strings)
     else pickerRow("companion", "HA Companion", compCur, installer, strings)
     val installNote = if (installer) "" else """<p class="note">⚠ ${esc(strings.get("install.components.privileged_unavailable"))}</p>"""
-    val title = if (installer) {
-        hardenedApprovalCardTitle(esc(strings.get("install.components.title")), conditional = true, strings = strings)
-    } else {
-        "<h2>${esc(strings.get("install.components.title"))}</h2>"
-    }
+    val title = "<h2>${esc(strings.get("install.components.title"))}</h2>"
     return """<div class="card" data-layout-key="managed-components">$title
 $compRow
 $installNote
@@ -44,7 +40,7 @@ private fun pickerRow(
 <label class="muted">${esc(strings.get("install.components.channel"))} $channelControl</label>
 <label class="muted">${esc(strings.get("install.shared.version"))} <select class="cvsel" onchange="verChanged('$name')"><option value="">${esc(strings.get("install.shared.loading"))}</option></select></label>
 <a class="gh gh-inline cnotes" target="_blank" rel="noopener" title="${esc(strings.get("install.components.release_notes"))}" aria-label="${esc(strings.get("install.components.release_notes"))}" style="visibility:hidden"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="$GH_ICON"/></svg></a>
-${if (installer) """<button class="pbtn cinstall"${hardenedApprovalA11yAttrs(strings = strings)} onclick="installSel('$name',this)" data-root="1" disabled>${esc(strings.get("install.components.install"))}</button>"""
+${if (installer) """<button class="pbtn cinstall" onclick="installSel('$name',this)" data-root="1" disabled>${esc(strings.get("install.components.install"))}</button>"""
         else """<a class="pbtn cdl" style="display:none" target="_blank" rel="noopener" title="${esc(strings.get("install.components.download_apk_help"))}">⬇ ${esc(strings.get("install.components.download_apk"))}</a>"""}
 <span class="muted cvreason" hidden></span>
 </div></div>"""

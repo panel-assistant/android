@@ -6,7 +6,6 @@ import io.panelassistant.android.Config
 import io.panelassistant.android.control.Su
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.device.DeviceProfile
-import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.util.AndroidInput
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.CompanionInstaller
@@ -31,7 +30,6 @@ internal fun Route.installationRoutes(
     config: Config,
     profile: DeviceProfile,
     pendingApks: PendingUploadStore,
-    authorizeSensitive: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
     versionCatalogue: (String, String) -> List<ReleaseCatalog.Version> = { name, channel ->
         when (name) {
             "companion" -> CompanionInstaller.versions(channel, maxVersion = profile.companionMaxVersion)
@@ -106,13 +104,6 @@ internal fun Route.installationRoutes(
         if (pkg.isEmpty() || protected || !AndroidInput.isPackage(pkg) ||
             pkg !in removablePackages(appContext, config).mapTo(hashSetOf()) { it.first })
             return@post call.respondText("""{"ok":false,"error":"bad-package"}""", ContentType.Application.Json, HttpStatusCode.BadRequest)
-        if (!authorizeSensitive(
-                call,
-                SensitiveOperation.PACKAGE_UNINSTALL,
-                exactHttpApprovalPayload(call, parameters.canonicalDigest()),
-                "Uninstall $pkg",
-            )
-        ) return@post
         val progress = InstallProgress.start(
             "Uninstall",
             InstallPresentation("operation-working", mapOf("owner" to "package-uninstall")),

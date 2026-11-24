@@ -23,7 +23,6 @@ class RuntimeLocalizationContractTest {
         "runtime.power_safety.level.at_risk",
         "runtime.power_safety.level.caution",
         "runtime.power_safety.level.unknown",
-        "runtime.power_safety.repair.approval",
         "runtime.power_safety.repair.failed_no_reboot",
         "runtime.power_safety.repair.partial",
         "runtime.power_safety.repair.repaired",
@@ -47,7 +46,7 @@ class RuntimeLocalizationContractTest {
             .flatMap { root -> root.walkTopDown().filter { it.isFile && it.extension in setOf("kt", "js") }.toList() }
             .flatMapTo(sortedSetOf()) { literalRuntimeKeys(it.readText()) }
 
-        assertTrue("the production runtime call-site inventory must not shrink", consumers.size >= 41)
+        assertTrue("the production runtime call-site inventory must not shrink", consumers.size >= 39)
         assertTrue("all newly authored runtime records must have literal consumers", consumers.containsAll(newRuntimeKeys))
         assertTrue(
             "runtime call sites are missing English catalogue records: ${consumers - source.strings.keys}",
@@ -68,7 +67,6 @@ class RuntimeLocalizationContractTest {
             "runtime.power_safety.action.repair_degraded",
             "runtime.power_safety.action.repair_limited",
             "runtime.power_safety.button.repair",
-            "runtime.power_safety.repair.approval",
             "runtime.power_safety.repair.repaired",
             "runtime.power_safety.repair.partial",
             "runtime.power_safety.repair.failed_no_reboot",

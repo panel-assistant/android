@@ -496,21 +496,12 @@ function fitControls(){
 }
 window.addEventListener('resize',fitControls);
 if(document.readyState!=='loading')fitControls();else document.addEventListener('DOMContentLoaded',fitControls);
-function approvalMessage(){return i18nText('dashboard.actions.approve_on_panel','Approve this request on the panel, then retry it.');}
-function responseBody(reply){var body=reply.result&&typeof reply.result==='object'?reply.result:{};
- if(reply.outcome==='pending_approval'){
-  var error=new Error(approvalMessage());error.approvalRequired=true;error.body=body;throw error;
- }
- return {reply:reply,body:body};
-}
 // Transport reply headers (lower-case names) behind the Headers.get() shape the screenshot code reads.
 function replyHeaders(reply){var h=reply.headers||{};return {get:function(name){var v=h[String(name).toLowerCase()];return v==null?null:v;}};}
 function inspApply(d){
- var hdr=document.getElementById('insthdr'),hint=document.getElementById('insthint'),start=document.getElementById('inspstart');
- if(start)start.disabled=d.start_allowed===false;
+ var hdr=document.getElementById('insthdr'),hint=document.getElementById('insthint');
  hdr.textContent=d.running?i18nText('dashboard.inspect.on','· on'):i18nText('dashboard.inspect.off','· off');
- if(d.status==='hardened-disabled')hint.textContent=i18nText('dashboard.inspect.hardened_disabled','Unavailable while Hardened mode is enabled. Switch to Relaxed mode before exposing WebView developer tools to the LAN.');
- else if(d.status==='no-socket')hint.textContent=i18nText('dashboard.inspect.enable_in_companion','Enable it on the dashboard first: Companion → Settings → Troubleshooting → "WebView remote debugging", then relaunch the dashboard and press Enable again.');
+ if(d.status==='no-socket')hint.textContent=i18nText('dashboard.inspect.enable_in_companion','Enable it on the dashboard first: Companion → Settings → Troubleshooting → "WebView remote debugging", then relaunch the dashboard and press Enable again.');
  else if(d.status==='needs-root')hint.textContent=i18nText('dashboard.inspect.needs_root','Needs root (su) on this panel.');
  else if(d.status==='failed'||d.status==='no-binary')hint.textContent=i18nText('dashboard.inspect.start_failed','Could not start the relay.');
  else if(d.running)hint.textContent=i18nText('dashboard.inspect.running','Relay on. In chrome://inspect the dashboard now appears under Remote Target — click inspect. If it does not show, the host must be added before enabling — add {host} in Configure…, then refresh chrome://inspect. Exposes DevTools to the LAN while on; press Stop when done.',{host:location.hostname+':'+d.port});
@@ -519,8 +510,10 @@ function inspApply(d){
 }
 async function insp(){try{var d=(await PT.request('inspect')).result;inspApply(d);}catch(e){}}
 function inspStart(){var hint=document.getElementById('insthint');
- PT.request('inspect.start').then(responseBody).then(function(result){inspApply(result.body);})
- .catch(function(error){if(hint)hint.textContent=error&&error.approvalRequired?i18nText('dashboard.actions.approve_on_panel','Approve this request on the panel, then retry it.'):i18nText('dashboard.inspect.start_failed','Could not start the relay.');});}
+ PT.request('inspect.start').then(function(reply){
+  if(reply.outcome!=='applied')throw new Error(reply.code||reply.outcome);
+  inspApply(reply.result);
+ }).catch(function(){if(hint)hint.textContent=i18nText('dashboard.inspect.start_failed','Could not start the relay.');});}
 function inspStop(){PT.request('inspect.stop').then(function(r){return r.result;}).then(inspApply).catch(function(){});}
 insp();
 
@@ -535,18 +528,13 @@ scheduleDashboardColumnAlignment();
 // Dashboard only foregrounds the effective renderer; Reload is the separate recovery action. Reboot confirms first.
 function controlMessage(text){var zone=document.getElementById('ctlzone');if(!zone)return;
  var note=document.getElementById('ctlmsg');if(!note){note=document.createElement('p');note.id='ctlmsg';note.className='note';note.setAttribute('role','status');note.setAttribute('aria-live','polite');zone.appendChild(note);}note.textContent=text||'';}
-function act(a){if(a==='reboot'){
- var warning=i18nText('dashboard.actions.confirm_reboot','Reboot this panel now?');
- if(document.body.dataset.hardened==='1')warning+='\n\n'+i18nText('dashboard.actions.hardened_approval','Hardened mode requires physical approval on this panel; it cannot be approved remotely.');
- if(!confirm(warning))return;
- }
+function act(a){if(a==='reboot'&&!confirm(i18nText('dashboard.actions.confirm_reboot','Reboot this panel now?')))return;
  (a==='reload'||a==='reboot'?PT.command(a):a==='dashboard'?PT.request('action.dashboard'):PT.request('action',{a:a}))
- .then(responseBody).then(function(result){
-  if(result.reply.outcome!=='applied'){
-   if(result.body&&result.body.error==='remote-input-disabled')controlMessage(i18nText('dashboard.actions.remote_input_disabled','Remote tap input is disabled for network clients in Hardened mode.'));
-   else controlMessage(i18nText('dashboard.actions.failed_http','Action failed (HTTP {status}).',{status:result.reply.code||result.reply.outcome}));
+ .then(function(reply){
+  if(reply.outcome!=='applied'){
+   controlMessage(i18nText('dashboard.actions.failed_http','Action failed (HTTP {status}).',{status:reply.status||reply.code||reply.outcome}));
   }else controlMessage('');
- }).catch(function(error){controlMessage(error&&error.approvalRequired?i18nText('dashboard.actions.approve_on_panel','Approve this request on the panel, then retry it.'):i18nText('dashboard.actions.failed_network','Action failed (network).'));});}
+ }).catch(function(){controlMessage(i18nText('dashboard.actions.failed_network','Action failed (network).'));});}
 
 // Reveal toggle for .secret fields (blurred by default). Auto-re-blurs after 20s so it can't be left
 // revealed for a screenshot. Focusing a blurred input also un-blurs it (see info.css) so config stays editable.
@@ -647,7 +635,6 @@ function fallbackScreenshot(card,dialog,generation,tapConfirmed){var state=scree
 }
 function sendScreenshotTap(ev,card,dialog,image){
  if(!ev||ev.detail<=0||ev.button!==0||ev.ctrlKey||ev.metaKey||ev.shiftKey||ev.altKey)return;
- if(document.body.getAttribute('data-hardened')==='1')return;
  var point=screenshotTapPoint(ev,image);if(!point)return;ev.preventDefault();
  var state=screenshotState(card);if(state.tapping)return;
  state.tapping=true;state.fallbackUsed=false;var generation=++state.generation;
@@ -671,7 +658,7 @@ function sendScreenshotTap(ev,card,dialog,image){
   // are ambiguous. Queue expiry is explicitly not a tap and must not masquerade as success.
   if(error.tapConfirmed||error.code==='completion-unknown')return fallbackScreenshot(card,dialog,generation,!!error.tapConfirmed);
   if(error.status==null)return fallbackScreenshot(card,dialog,generation,false);
-  screenshotStatus(error.status==='refused_hardened'?i18nText('dashboard.screenshot.remote_input_disabled','Remote input is disabled in Hardened mode.'):i18nText('dashboard.screenshot.tap_rejected','Tap was not accepted.'),true);return false;
+  screenshotStatus(i18nText('dashboard.screenshot.tap_rejected','Tap was not accepted.'),true);return false;
  }).then(function(){if(generation===state.generation){state.tapping=false;image.classList.remove('pending');}});
 }
 function createScreenshotDialog(card,shot){
@@ -679,7 +666,7 @@ function createScreenshotDialog(card,shot){
  var bar=document.createElement('div');bar.className='screenshot-dialog-bar';
  var title=document.createElement('h2');title.id='screenshot-dialog-title';title.textContent=i18nText('dashboard.screenshot.dialog_title','Screenshot · live panel');bar.appendChild(title);
  var refresh=document.createElement('button');refresh.type='button';refresh.className='pbtn screenshot-dialog-refresh';refresh.textContent=i18nText('dashboard.screenshot.refresh','Refresh');
- refresh.addEventListener('click',function(){if(dialog.classList.contains('view-only')){refreshScreenshot(card);return;}refreshScreenshot(card);screenshotStatus(i18nText('dashboard.screenshot.refreshing','Refreshing screenshot…'),false);});
+ refresh.addEventListener('click',function(){refreshScreenshot(card);screenshotStatus(i18nText('dashboard.screenshot.refreshing','Refreshing screenshot…'),false);});
  bar.appendChild(refresh);
  var close=document.createElement('button');close.type='button';close.className='pbtn screenshot-dialog-close';close.textContent=i18nText('dashboard.screenshot.close','Close');
  close.addEventListener('click',function(){dialog.close();});bar.appendChild(close);dialog.appendChild(bar);
@@ -701,8 +688,7 @@ function setupScreenshotOverlay(){var card=document.getElementById('shotcard'),s
  shot.addEventListener('click',function(ev){
   if(ev.button!==0||ev.ctrlKey||ev.metaKey||ev.shiftKey||ev.altKey||!screenshotLoaded(shot,im))return;
   ev.preventDefault();document.getElementById('screenshot-dialog-image').src=im.currentSrc||im.src;
-  var hardened=document.body.getAttribute('data-hardened')==='1';dialog.classList.toggle('view-only',hardened);
-  screenshotStatus(hardened?i18nText('dashboard.screenshot.view_only','View only — remote input is disabled in Hardened mode.'):i18nText('dashboard.screenshot.click_to_tap','Click the screenshot to tap the panel.'),false);
+  screenshotStatus(i18nText('dashboard.screenshot.click_to_tap','Click the screenshot to tap the panel.'),false);
   if(!dialog.open){dialog.showModal();dialog.querySelector('.screenshot-dialog-close').focus();}
  });
 }
@@ -717,9 +703,7 @@ function localizedInfoArgs(){var locale=window.HaI18n&&typeof window.HaI18n.loca
 (function(){
  if(document.body.getAttribute('data-hydrate')!=='1'&&document.body.getAttribute('data-hydrate')!=='cold')return;
  function apply(d){
-  // The sidebar's shell carries no panel state: its security mode, camera card and profile note arrive here,
-  // ahead of the controls and screenshot below that read the mode. A LAN page has none of these placeholders.
-  if(d.hardened===true&&!document.body.hasAttribute('data-hardened'))document.body.setAttribute('data-hardened','1');
+  // The sidebar shell learns about the camera and profile here. A LAN page already renders them.
   var pn=document.getElementById('profnote');if(pn&&typeof d.profileNote==='string')pn.innerHTML=d.profileNote;
   var cam=document.getElementById('camzone');if(cam&&typeof d.camera==='string'){cam.insertAdjacentHTML('afterend',d.camera);cam.remove();cameraCard('camtbl','camhdr');}
   var bz=document.getElementById('bannerzone');if(bz&&typeof d.banners==='string')bz.innerHTML=d.banners;

@@ -73,8 +73,6 @@ internal fun dashboardBody(
     banners: String,
     controls: String,
     rowHtml: (String) -> String?,
-    /** Hardened mode as the page shows it at render; the sidebar's shell learns it from the inspect read instead. */
-    hardened: Boolean = config.hardenedSecurityEnabled,
 ): String {
     val placeholder = """<tr><td style="color:var(--fg-muted)">${esc(strings.get("dashboard.status.reading"))}</td></tr>"""
     // One facts/value card: cold → placeholder rows (hydration fills or hides); warm → rows, and
@@ -118,7 +116,7 @@ $cameraCard
 <table class="dt" id="topproc"><tr><td style="color:var(--fg-muted)">${esc(strings.get("dashboard.status.top_processes"))}</td></tr></table></div>
 <div class="card" data-layout-key="remote-webview"><h2>${esc(strings.get("dashboard.card.remote_webview"))} <small id="insthdr"></small></h2>
 <div style="display:flex;gap:8px;margin-bottom:4px">
- <button id="inspstart" type="button" class="pbtn" onclick="inspStart()"${if (hardened) " disabled title=\"${esc(strings.get("dashboard.remote_webview.hardened_unavailable"))}\"" else ""}>${esc(strings.get("dashboard.action.enable"))}</button>
+ <button id="inspstart" type="button" class="pbtn" onclick="inspStart()">${esc(strings.get("dashboard.action.enable"))}</button>
  <button type="button" class="pbtn" onclick="inspStop()">${esc(strings.get("dashboard.action.stop"))}</button></div>
 <p class="note" id="insthint"></p></div>
 ${tcard("livetbl", strings.get("dashboard.card.live_state"), rowHtml("livetbl"), pre = """<p class="note">${esc(strings.get("dashboard.live_state.note"))}</p>""")}

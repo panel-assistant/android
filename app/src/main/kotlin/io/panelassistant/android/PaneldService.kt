@@ -397,8 +397,6 @@ class PaneldService internal constructor(
     private lateinit var sensors: SensorReporter
     private lateinit var wifiDiagnostics: AndroidWifiDiagnostics
     private lateinit var wifiOutageTracker: WifiOutageTracker
-    /** The dashboard console source runs only outside Hardened mode, which refuses the CDP relay it reads through. */
-    private fun webViewConsoleEnabled(): Boolean = !config.hardenedSecurityEnabled
     private lateinit var logCaptureApp: LogCapture
     private lateinit var logCaptureSystem: LogCapture
     private lateinit var logCaptureWebView: LogCapture
@@ -737,8 +735,8 @@ class PaneldService internal constructor(
             knownNoise = { profile.knownLogNoise },
         )
         // The dashboard's JavaScript console, read over a CDP relay the user started, only while a Logs
-        // viewer follows it. Never in Hardened mode, where the relay itself is refused.
-        logCaptureWebView = LogCapture.webView(scope) { webViewConsoleEnabled() }
+        // viewer follows it.
+        logCaptureWebView = LogCapture.webView(scope)
 
         displayPower.buildControllers()
         voiceAudio.buildAnnouncements()
@@ -903,7 +901,6 @@ class PaneldService internal constructor(
             tame = controls.tame, tameProfileCandidates = profile.tameVendorCandidates,
             // Live log viewer sources (Logs tab). System is gated on Su.available() per request.
             logApp = logCaptureApp, logSystem = logCaptureSystem, logWebView = logCaptureWebView,
-            webViewConsoleEnabled = ::webViewConsoleEnabled,
             effectiveBrightness = { displayPower.brightness.getBrightness() },
             onRepairCompanionUrl = componentOperations::repairCompanionUrl,
             onInstallComponent = { name, action, version -> componentOperations.installComponent(name, action, version) },
@@ -1444,11 +1441,6 @@ class PaneldService internal constructor(
             "HTTP port" to config.httpPort.toString(),
             "Local IP" to (localIpv4() ?: "?"),
             "Local IPv6" to (localIpv6() ?: "—"),
-            "Security mode" to if (config.hardenedSecurityEnabled) {
-                "Hardened · high-impact remote actions need physical on-panel approval"
-            } else {
-                "Relaxed"
-            },
             // Wakelock/Wi-Fi-lock intent vs reality — a panel that should be keep-awake but isn't
             // holding the lock is a strong hint for stalled-idle-connection reports.
             "Keep panel responsive" to if (config.keepAwake) (if (displayPower.power.isHeld()) "on · power locks held" else "on · power lock NOT held") else "off",
@@ -1480,7 +1472,6 @@ class PaneldService internal constructor(
             "Network ADB" to networkAdbDiagnostic(
                 controllers.networkAdbPersisted, controllers.networkAdbActive,
                 io.panelassistant.android.control.ManagedNetworkAdb.managed,
-                config.hardenedSecurityEnabled,
                 replacementOwnershipPending = controllers.networkAdbReplacementOwnershipPending,
             ),
             "USB debugging" to io.panelassistant.android.control.usbDebuggingDiagnostic(controls.usbDebugging.statusText()),
@@ -2591,10 +2582,12 @@ class PaneldService internal constructor(
                         RemoteDebugSecurityTransitionGate.withLock {
                             val guard = (GuardDbProcessAdmission.current() as? GuardDbSentinelLoad.Valid)?.sentinel
                                 ?: return@withLock false
-                            CdpRelay.proveAbsentForGuardDbHandoff() &&
-                                config.hardenedSecurityEnabled && controls.adb.hardenedRemoteDebugOff() &&
-                                RemoteDebugSecurityTransitionGate.hardenedAuthorityEpoch() ==
-                                guard.securityAuthorityEpoch
+                            guardDbMaintenanceSecurityReady(
+                                expectedEpoch = guard.securityAuthorityEpoch,
+                                durableDebugOffEpoch = RemoteDebugSecurityTransitionGate::debugOffAuthorityEpoch,
+                                relayAbsent = CdpRelay::proveAbsentForGuardDbHandoff,
+                                remoteDebugOff = controls.adb::remoteDebugOff,
+                            )
                         }
                     } else {
                         CdpRelay.stopAndVerifyForProcessExit()

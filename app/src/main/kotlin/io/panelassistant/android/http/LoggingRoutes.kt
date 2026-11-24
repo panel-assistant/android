@@ -19,11 +19,10 @@ internal fun Route.loggingRoutes(
     logApp: LogCapture?,
     logSystem: LogCapture?,
     logWebView: LogCapture?,
-    webViewConsoleEnabled: () -> Boolean,
     systemLogAvailable: () -> Boolean,
     admitActiveRead: suspend (ApplicationCall) -> Boolean,
 ) {
-    val captures = LogCaptures(logApp, logSystem, logWebView, webViewConsoleEnabled, systemLogAvailable)
+    val captures = LogCaptures(logApp, logSystem, logWebView, systemLogAvailable)
     // The `logs` subscription family follows the capture the stream below would serve (protocol 20.4).
     manageTable()?.logSources = captures
     // Live log tail as Server-Sent Events (?source=app|system|webview). Feeds the Logs tab;
@@ -44,7 +43,6 @@ private class LogCaptures(
     private val app: LogCapture?,
     private val system: LogCapture?,
     private val webView: LogCapture?,
-    private val webViewConsoleEnabled: () -> Boolean,
     private val systemLogAvailable: () -> Boolean,
 ) : io.panelassistant.android.ManageLogSources {
     suspend fun selection(source: String): LogSelection {
@@ -54,9 +52,7 @@ private class LogCaptures(
             "system" -> if (withContext(Dispatchers.IO) { systemLogAvailable() }) system else {
                 return LogSelection.Refused(HttpStatusCode.ServiceUnavailable, "system log needs a LOGCAT helper\n")
             }
-            "webview" -> if (webViewConsoleEnabled()) webView else {
-                return LogSelection.Refused(HttpStatusCode.ServiceUnavailable, "webview console is unavailable in Hardened mode\n")
-            }
+            "webview" -> webView
             else -> return LogSelection.Refused(HttpStatusCode.BadRequest, "unknown source '$source' (app|system|webview)\n")
         } ?: return LogSelection.Refused(HttpStatusCode.NotFound, "log viewer unavailable\n")
         return LogSelection.Selected(capture, raw)

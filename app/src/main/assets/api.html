@@ -29,14 +29,12 @@
  pre{background:var(--chart-bg);border:1px solid var(--card-border);border-radius:7px;padding:10px;margin-top:10px;white-space:pre-wrap;word-break:break-word;font-size:.82rem;color:var(--api-response-fg);max-height:300px;overflow:auto}
  .st{font-size:.78rem;margin-top:8px}
  .desc{color:var(--ok-dim);font-size:.82rem;margin:2px 0 0}
- [data-hardened-approval]::after{margin-left:.42rem}
+ [data-physical-approval]::after{content:"";display:inline-block;width:.81rem;height:.95rem;margin-left:.42rem;background:currentColor;clip-path:polygon(50% 0,95% 18%,82% 72%,50% 100%,18% 72%,5% 18%);opacity:.72;vertical-align:-.18rem}
 </style></head><body><div class="wrap">
 <div class="hdr"><h1>__API_BRAND__ <small>· REST API</small></h1><a id="api-back" href="__API_BACK_HREF__"></a></div>
 <p class="desc"><span id="api-intro-live"></span> <span id="api-intro-import"></span> <span id="api-intro-network"></span></p>
-<span id="hardened-approval-description" class="sr-only"></span>
-<span id="hardened-approval-conditional-description" class="sr-only"></span>
+<span id="api-approval-description" class="sr-only"></span>
 <div id="root"></div>
-<p id="api-approval-key" class="hardened-approval-key"></p>
 <script id="ha-i18n" type="application/json">__API_I18N_PAYLOAD__</script>
 <script src="assets/i18n.js"></script>
 <script src="assets/transport.js"></script>

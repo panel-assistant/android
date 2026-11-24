@@ -80,7 +80,7 @@ internal class DashboardRows(
     // that IS rendered still feels broken.
     private val CONTEXT_KEYS = listOf(
         "Wi-Fi stability", HA_NETWORK_FACT, HA_RENDERER_FACT, "Local-state sync",
-        "App database", "Security mode", "Audio playback", CAMERA_FACT, HA_LIFECYCLE_FACT,
+        "App database", "Audio playback", CAMERA_FACT, HA_LIFECYCLE_FACT,
     )
     private val BEHAVIOUR_FACT_KEYS = setOf(
         "Keep panel responsive", "Prevent idle dim", "Android dashboard lock", "Navbar",

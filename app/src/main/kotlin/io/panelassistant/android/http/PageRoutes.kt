@@ -17,7 +17,7 @@ import kotlinx.coroutines.withContext
 
 internal fun Route.dashboardPageRoute(
     requestStrings: (OpCall) -> AppStrings,
-    render: (AppStrings, EmbedMode?, String?) -> String,
+    render: (AppStrings, EmbedMode?) -> String,
 ) {
     ops { served("/", name = "page.info") {
         val strings = requestStrings(call)
@@ -26,7 +26,7 @@ internal fun Route.dashboardPageRoute(
             HttpHeaders.ContentLanguage,
             strings.languages(setOf("shell.", "dashboard.")).joinToString(", "),
         )
-        call.respondText(render(strings, call.embedMode(), call.origin.peerAddress), ContentType.Text.Html)
+        call.respondText(render(strings, call.embedMode()), ContentType.Text.Html)
     } }
 }
 
@@ -72,7 +72,6 @@ internal fun Route.configurePageRoute(
                 body = body(strings, call.embedMode() != null),
                 strings = strings,
                 embed = call.embedMode(),
-                peer = call.origin.peerAddress,
             ),
             ContentType.Text.Html,
         )
@@ -106,7 +105,6 @@ internal fun Route.setupPageRoute(
                 translationPrefixes = setOf("shell.", "setup.", "runtime.", "configure.area."),
                 preserveExplicitEnglish = preserveExplicitEnglish,
                 embed = call.embedMode(),
-                peer = call.origin.peerAddress,
             ),
             ContentType.Text.Html,
         )
@@ -127,12 +125,12 @@ internal fun Route.profilesPageRoute(
         call.response.headers.append(HttpHeaders.Vary, HttpHeaders.AcceptLanguage)
         call.response.headers.append(
             HttpHeaders.ContentLanguage,
-            strings.languages(setOf("shell.", "configure.hardened.", "profiles.")).joinToString(", "),
+            strings.languages(setOf("shell.", "profiles.")).joinToString(", "),
         )
         call.respondText(
             pages().page(
                 "profiles", strings.get("shell.nav.profile"), profilesBody(strings, managementGuidance),
-                strings, call.embedMode(), call.origin.peerAddress,
+                strings, call.embedMode(),
             ),
             ContentType.Text.Html,
         )
@@ -152,7 +150,6 @@ internal fun Route.installPageRoute(
             (strings.languages(
                 setOf(
                     "shell.",
-                    "configure.hardened.",
                     "dashboard.banner.",
                     "install.",
                     "runtime.",
@@ -162,7 +159,7 @@ internal fun Route.installPageRoute(
         )
         call.respondText(
             withContext(Dispatchers.IO) {
-                pages().page("install", strings.get("shell.nav.install"), body(strings), strings, call.embedMode(), call.origin.peerAddress)
+                pages().page("install", strings.get("shell.nav.install"), body(strings), strings, call.embedMode())
             },
             ContentType.Text.Html,
         )
@@ -179,10 +176,10 @@ internal fun Route.logsPageRoute(
         call.response.headers.append(HttpHeaders.Vary, HttpHeaders.AcceptLanguage)
         call.response.headers.append(
             HttpHeaders.ContentLanguage,
-            strings.languages(setOf("shell.", "configure.hardened.", "logs.")).joinToString(", "),
+            strings.languages(setOf("shell.", "logs.")).joinToString(", "),
         )
         call.respondText(
-            pages().page("logs", strings.get("shell.nav.logs"), logsBody(strings, httpPort()), strings, call.embedMode(), call.origin.peerAddress),
+            pages().page("logs", strings.get("shell.nav.logs"), logsBody(strings, httpPort()), strings, call.embedMode()),
             ContentType.Text.Html,
         )
     }
@@ -201,7 +198,7 @@ internal fun Route.entitiesPageRoute(
         call.response.headers.append(
             HttpHeaders.ContentLanguage,
             (
-                strings.languages(setOf("shell.", "configure.hardened.", "entities.")) +
+                strings.languages(setOf("shell.", "entities.")) +
                     strings.resolve("settings.dashboard_entity_learning.label").language +
                     strings.resolve("configure.group.dashboard").language +
                     AppLocale.ENGLISH
@@ -209,7 +206,7 @@ internal fun Route.entitiesPageRoute(
                 .distinct().sorted().joinToString(", "),
         )
         call.respondText(
-            pages().page("entities", strings.get("shell.nav.entities"), entitiesBody(strings, enabled()), strings, call.embedMode(), call.origin.peerAddress),
+            pages().page("entities", strings.get("shell.nav.entities"), entitiesBody(strings, enabled()), strings, call.embedMode()),
             ContentType.Text.Html,
         )
     }
@@ -222,7 +219,7 @@ internal fun Route.apiPageRoute(
 ) {
     get("/api") {
         val strings = requestStrings(call)
-        val projectionPrefixes = setOf("api.", "configure.hardened.", "shell.hardened.", "shell.pickles.")
+        val projectionPrefixes = setOf("api.", "configure.approval.", "shell.pickles.")
         call.response.headers.append(HttpHeaders.Vary, HttpHeaders.AcceptLanguage)
         call.response.headers.append(
             HttpHeaders.ContentLanguage,

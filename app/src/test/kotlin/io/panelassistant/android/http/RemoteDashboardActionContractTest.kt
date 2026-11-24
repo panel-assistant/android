@@ -6,8 +6,6 @@ import io.panelassistant.android.control.FakeDaemon
 import io.panelassistant.android.control.FakeRootShell
 import io.panelassistant.android.control.FakeSystemEnv
 import io.panelassistant.android.control.SystemController
-import io.panelassistant.android.security.ApprovalBroker
-import io.panelassistant.android.security.SensitiveOperation
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
@@ -36,18 +34,15 @@ class RemoteDashboardActionContractTest {
         application {
             routing {
                 post("/action") {
-                    handleRemoteAction(call.op(), RemoteActionRouteDependencies(
-                        authorizeSensitive = { _, _, _, _ -> true },
-                        admit = { call, action ->
-                            assertTrue(executeRemoteDashboardAction(
-                                action,
-                                selection,
-                                launch = { system.launchHome(it) },
-                                reload = { system.reloadDashboard(it) },
-                            ))
-                            call.respondText("queued\n", status = HttpStatusCode.Accepted)
-                        },
-                    ))
+                    handleRemoteAction(call.op()) { action ->
+                        assertTrue(executeRemoteDashboardAction(
+                            action,
+                            selection,
+                            launch = { system.launchHome(it) },
+                            reload = { system.reloadDashboard(it) },
+                        ))
+                        call.respondText("queued\n", status = HttpStatusCode.Accepted)
+                    }
                 }
             }
         }
@@ -75,18 +70,15 @@ class RemoteDashboardActionContractTest {
         application {
             routing {
                 post("/action") {
-                    handleRemoteAction(call.op(), RemoteActionRouteDependencies(
-                        authorizeSensitive = { _, _, _, _ -> true },
-                        admit = { call, action ->
-                            assertTrue(executeRemoteDashboardAction(
-                                action,
-                                selection,
-                                launch = { system.launchHome(it) },
-                                reload = { system.reloadDashboard(it) },
-                            ))
-                            call.respondText("queued\n", status = HttpStatusCode.Accepted)
-                        },
-                    ))
+                    handleRemoteAction(call.op()) { action ->
+                        assertTrue(executeRemoteDashboardAction(
+                            action,
+                            selection,
+                            launch = { system.launchHome(it) },
+                            reload = { system.reloadDashboard(it) },
+                        ))
+                        call.respondText("queued\n", status = HttpStatusCode.Accepted)
+                    }
                 }
             }
         }
@@ -101,70 +93,6 @@ class RemoteDashboardActionContractTest {
             assertAccepted("reload")
         }
         assertTrue("Companion data ownership must suppress both foreground and reload effects", root.ran.isEmpty())
-    }
-
-    @Test fun hardenedSensitiveActionsPreserveLoopbackAndRequireRemoteExactApproval() = testApplication {
-        val broker = ApprovalBroker()
-        val admitted = mutableListOf<String>()
-        var peer = "192.0.2.10"
-        application {
-            routing {
-                post("/action") {
-                    handleRemoteAction(call.op(), RemoteActionRouteDependencies(
-                        authorizeSensitive = { call, operation, payload, summary ->
-                            authorizeSensitiveRequest(call.http!!, true, peer, operation, payload, summary, broker)
-                        },
-                        admit = { call, action ->
-                            admitted += action
-                            call.respondText("queued\n", status = HttpStatusCode.Accepted)
-                        },
-                    ))
-                }
-            }
-        }
-
-        val dashboard = postAction("dashboard")
-        assertEquals(HttpStatusCode.Accepted, dashboard.status)
-        assertEquals(listOf("dashboard"), admitted)
-        assertTrue("routine Dashboard foregrounding must not open an approval", broker.pending().isEmpty())
-
-        peer = "127.0.0.1"
-        assertAccepted("reload")
-        assertAccepted("reboot")
-        assertEquals(listOf("dashboard", "reload", "reboot"), admitted)
-        assertTrue("Hardened loopback actions must retain their established exemption", broker.pending().isEmpty())
-
-        peer = "192.0.2.10"
-        val denied = postAction("reload")
-        assertEquals(HttpStatusCode.Accepted, denied.status)
-        assertTrue(denied.bodyAsText().contains("approval-required"))
-        assertEquals(listOf("dashboard", "reload", "reboot"), admitted)
-        val pending = broker.pending().single()
-        assertEquals(SensitiveOperation.DASHBOARD_RELOAD, pending.operation)
-        assertTrue(broker.approve(pending.id))
-
-        val approved = postAction("reload")
-        assertEquals(HttpStatusCode.Accepted, approved.status)
-        assertEquals("queued\n", approved.bodyAsText())
-        assertEquals(listOf("dashboard", "reload", "reboot", "reload"), admitted)
-
-        postAction("reload")
-        assertEquals(
-            "an approval is consumed by its first exact replay",
-            listOf("dashboard", "reload", "reboot", "reload"),
-            admitted,
-        )
-        assertEquals(SensitiveOperation.DASHBOARD_RELOAD, broker.pending().single().operation)
-        broker.clear()
-
-        val rebootDenied = postAction("reboot")
-        assertEquals(HttpStatusCode.Accepted, rebootDenied.status)
-        assertTrue(rebootDenied.bodyAsText().contains("approval-required"))
-        val reboot = broker.pending().single()
-        assertEquals(SensitiveOperation.DEVICE_REBOOT, reboot.operation)
-        assertTrue(broker.approve(reboot.id))
-        assertAccepted("reboot")
-        assertEquals(listOf("dashboard", "reload", "reboot", "reload", "reboot"), admitted)
     }
 
     private fun controller(env: FakeSystemEnv, root: FakeRootShell) =

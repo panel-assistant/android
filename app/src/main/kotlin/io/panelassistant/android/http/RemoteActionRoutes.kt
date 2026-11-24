@@ -1,36 +1,16 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.security.SensitiveOperation
 import io.ktor.http.HttpStatusCode
 
-internal data class RemoteActionRouteDependencies(
-    val authorizeSensitive: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
-    val admit: suspend (OpCall, String) -> Unit,
-)
-
-/** HTTP handler for the software-navbar actions. Dashboard foregrounding remains routine; Reload
- * deliberately restarts a renderer and therefore shares the exact-request physical-approval policy
- * used by the other sensitive process and power operations. */
-internal suspend fun handleRemoteAction(call: OpCall, dependencies: RemoteActionRouteDependencies) {
+/** Parse and validate one software-navbar action before the control owner admits it. */
+internal suspend fun handleRemoteAction(call: OpCall, admit: suspend (String) -> Unit) {
     val parameters = receiveBoundedFormParameters(call) ?: return
     val action = parameters["a"]
-    if (action !in REMOTE_ACTIONS) {
+    if (action == null || action !in REMOTE_ACTIONS) {
         call.respondText("bad-action\n", status = HttpStatusCode.BadRequest)
         return
     }
-    val sensitive = when (action) {
-        "reload" -> SensitiveOperation.DASHBOARD_RELOAD to "Reload the dashboard renderer"
-        "reboot" -> SensitiveOperation.DEVICE_REBOOT to "Reboot this panel"
-        else -> null
-    }
-    if (sensitive != null && !dependencies.authorizeSensitive(
-            call,
-            sensitive.first,
-            exactHttpApprovalPayload(call, parameters.canonicalDigest()),
-            sensitive.second,
-        )
-    ) return
-    dependencies.admit(call, action!!)
+    admit(action)
 }
 
 /** One renderer-sensitive execution seam shared by the live queue and endpoint behavior tests. */

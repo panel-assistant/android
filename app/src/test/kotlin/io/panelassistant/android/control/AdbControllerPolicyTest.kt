@@ -81,19 +81,14 @@ class AdbControllerPolicyTest {
         // The saved intent and Android's USB debugging setting say nothing about adbd while the lease holds.
         assertEquals("off (Keep ADB off; the Network ADB switch opens it)", networkAdbDiagnostic(persisted = true, active = false, managed = true))
         assertEquals("off (Keep ADB off; the Network ADB switch opens it)", networkAdbDiagnostic(persisted = false, active = null, managed = true))
-        assertEquals("off (Hardened mode)", networkAdbDiagnostic(persisted = false, active = false, managed = true, hardened = true))
-        assertEquals("off", networkAdbDiagnostic(persisted = false, active = false, managed = false, hardened = true))
         assertEquals("on in Android settings; ADB is stopped (Keep ADB off)", usbDebuggingDiagnostic("on", managed = true))
         assertEquals("on", usbDebuggingDiagnostic("on", managed = false))
     }
 
     @Test fun `safe helper settlement leaves an independently opened listener alone`() {
-        for (choice in listOf("unowned", "owner-off", "hardened")) {
+        for (choice in listOf("unowned", "owner-off")) {
             for (restarted in listOf(false, true)) {
                 val rig = ReplacementControllerRig()
-                assertTrue(rig.config.setSecurityMode(
-                    if (choice == "hardened") Config.SecurityMode.HARDENED else Config.SecurityMode.RELAXED,
-                ))
                 val adb = rig.controller()
                 if (choice == "owner-off") assertEquals(ControlApplyOutcome.APPLIED, adb.set(false, recordOwnerOff = true))
                 val attempt = requireNotNull(adb.beforeReplacement(rig.builds, preservesAdb = true))
@@ -425,80 +420,34 @@ class AdbControllerPolicyTest {
         assertFalse(marker)
     }
 
-    @Test fun `Hardened commits only after settled disable ownership and marker cleanup`() {
-        val events = mutableListOf<String>()
-        var owned = true
-        var marker = true
-
-        val result = completeHardenedNetworkAdbAdmission(
-            disableRequired = true,
-            finishDisable = {
-                events += "settled-samples"
-                owned = false
-                events += "ownership-false"
-                marker = false
-                events += "clear-marker"
-                true
-            },
-            proveInactive = { error("completed disable already supplied the settled proof") },
-            activeReadback = { error("completed disable needs no diagnostic sample") },
-            ownershipEnabled = { owned },
-            disableAbsentDurably = { !marker },
-            commitHardened = { events += "commit-hardened"; true },
-        )
-
-        assertEquals(HardenedNetworkAdbAdmission.APPLIED, result)
-        assertEquals(
-            listOf("settled-samples", "ownership-false", "clear-marker", "commit-hardened"),
-            events,
-        )
-    }
-
-    @Test fun `Hardened admission accommodates measured inactive observation cost`() {
+    @Test fun `disable transition accommodates measured inactive observation cost`() {
         val directory = scratchDirectory("network-adb-measured-proof").toFile()
         try {
             val marker = NetworkAdbDisableTransitionMarker(directory.resolve("network-adb-disable.v1"))
             var owned = true
-            var committed = false
             var now = 0L
             var samples = 0
             // Four captured Electron observations; the fifth repeats the slowest observation.
             val costs = longArrayOf(1_036L, 920L, 919L, 1_013L, 1_036L)
-            val result = completeHardenedNetworkAdbAdmission(
-                disableRequired = true,
-                finishDisable = {
-                    completeNetworkAdbDisableTransition(
-                        owned = { owned },
-                        disablePending = marker::isPending,
-                        armDisable = marker::arm,
-                        teardown = { assertTrue(marker.isPending()); true },
-                        inactiveReadback = {
-                            proveSettledNetworkAdbInactive(
-                                sample = { now += costs.getOrElse(samples++) { 1_036L }; false },
-                                monotonicMs = { now },
-                                waitMs = { delay -> now += delay; true },
-                            )
-                        },
-                        clearOwnership = { owned = false; true },
-                        clearDisable = marker::clear,
+            val result = completeNetworkAdbDisableTransition(
+                owned = { owned },
+                disablePending = marker::isPending,
+                armDisable = marker::arm,
+                teardown = { assertTrue(marker.isPending()); true },
+                inactiveReadback = {
+                    proveSettledNetworkAdbInactive(
+                        sample = { now += costs.getOrElse(samples++) { 1_036L }; false },
+                        monotonicMs = { now },
+                        waitMs = { delay -> now += delay; true },
                     )
                 },
-                proveInactive = { error("disable supplies the settled proof") },
-                activeReadback = { error("completed disable needs no diagnostic sample") },
-                ownershipEnabled = { owned },
-                disableAbsentDurably = marker::isAbsentDurably,
-                commitHardened = {
-                    assertFalse(owned)
-                    assertTrue(marker.isAbsentDurably())
-                    committed = true
-                    true
-                },
+                clearOwnership = { owned = false; true },
+                clearDisable = marker::clear,
             )
-            assertEquals(HardenedNetworkAdbAdmission.APPLIED, result)
+            assertTrue(result)
             assertEquals(5, samples)
             assertFalse(owned)
             assertTrue(marker.isAbsentDurably())
-            assertTrue(committed)
         } finally {
             directory.deleteRecursively()
         }
@@ -510,87 +459,26 @@ class AdbControllerPolicyTest {
             val marker = NetworkAdbDisableTransitionMarker(directory.resolve("network-adb-disable.v1"))
             var owned = true
             var now = 0L
-            assertEquals(HardenedNetworkAdbAdmission.DISABLE_FAILED, completeHardenedNetworkAdbAdmission(
-                disableRequired = true,
-                finishDisable = {
-                    completeNetworkAdbDisableTransition(
-                        owned = { owned },
-                        disablePending = marker::isPending,
-                        armDisable = marker::arm,
-                        teardown = { true },
-                        inactiveReadback = {
-                            proveSettledNetworkAdbInactive(
-                                sample = { now += 2_000L; false },
-                                monotonicMs = { now },
-                                waitMs = { delay -> now += delay; true },
-                            )
-                        },
-                        clearOwnership = { owned = false; true },
-                        clearDisable = marker::clear,
+            assertFalse(completeNetworkAdbDisableTransition(
+                owned = { owned },
+                disablePending = marker::isPending,
+                armDisable = marker::arm,
+                teardown = { true },
+                inactiveReadback = {
+                    proveSettledNetworkAdbInactive(
+                        sample = { now += 2_000L; false },
+                        monotonicMs = { now },
+                        waitMs = { delay -> now += delay; true },
                     )
                 },
-                proveInactive = { error("owned disable must supply proof") },
-                activeReadback = { error("owned failure retains recovery") },
-                ownershipEnabled = { owned },
-                disableAbsentDurably = marker::isAbsentDurably,
-                commitHardened = { error("expired proof must not change mode") },
+                clearOwnership = { owned = false; true },
+                clearDisable = marker::clear,
             ))
             assertTrue(owned)
             assertTrue(marker.isPending())
         } finally {
             directory.deleteRecursively()
         }
-    }
-
-    @Test fun `Hardened commit cut leaves safe state and retries from fresh inactive proof`() {
-        var owned = false
-        var marker = false
-        var commits = 0
-
-        assertEquals(
-            HardenedNetworkAdbAdmission.COMMIT_FAILED,
-            completeHardenedNetworkAdbAdmission(
-                disableRequired = true,
-                finishDisable = { true },
-                proveInactive = { error("disable supplied proof") },
-                activeReadback = { null },
-                ownershipEnabled = { owned },
-                disableAbsentDurably = { !marker },
-                commitHardened = { commits++; false },
-            ),
-        )
-        assertFalse(owned)
-        assertFalse(marker)
-        assertEquals(
-            HardenedNetworkAdbAdmission.APPLIED,
-            completeHardenedNetworkAdbAdmission(
-                disableRequired = false,
-                finishDisable = { error("there is no pending disable") },
-                proveInactive = { true },
-                activeReadback = { null },
-                ownershipEnabled = { owned },
-                disableAbsentDurably = { !marker },
-                commitHardened = { commits++; true },
-            ),
-        )
-        assertEquals(2, commits)
-    }
-
-    @Test fun `one shot false sample cannot admit Hardened after unsettled proof`() {
-        var committed = false
-        assertEquals(
-            HardenedNetworkAdbAdmission.UNVERIFIED,
-            completeHardenedNetworkAdbAdmission(
-                disableRequired = false,
-                finishDisable = { error("there is no pending disable") },
-                proveInactive = { false },
-                activeReadback = { false },
-                ownershipEnabled = { false },
-                disableAbsentDurably = { true },
-                commitHardened = { committed = true; true },
-            ),
-        )
-        assertFalse(committed)
     }
 
     private enum class ProcessCut {

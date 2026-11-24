@@ -2,7 +2,6 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.util.ByteLimitExceeded
 import io.panelassistant.android.util.Json
-import io.panelassistant.android.security.SensitiveOperation
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.call
@@ -26,7 +25,6 @@ internal fun Route.voiceRoutes(
     voiceTest: io.panelassistant.android.assist.VoiceTestTrigger,
     wakeWords: io.panelassistant.android.assist.wakeword.WakeWordCatalog?,
     onWakeWordsChanged: () -> Unit,
-    authorize: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
     voiceDiagnostics: io.panelassistant.android.assist.VoiceDiagnosticsControl =
         io.panelassistant.android.assist.VoiceDiagnosticsControl.NONE,
 ) {
@@ -144,10 +142,8 @@ internal fun Route.voiceRoutes(
             return@post
         }
         val result = withContext(Dispatchers.IO) {
-            wakeWordImportResponse(catalog, received.toByteArray(), onWakeWordsChanged) { payload, summary ->
-                authorize(call, SensitiveOperation.WAKE_WORD_IMPORT, payload, summary)
-            }
-        } ?: return@post
+            wakeWordImportResponse(catalog, received.toByteArray(), onWakeWordsChanged)
+        }
         call.respondText(result.second, ContentType.Application.Json, result.first)
     }
     }

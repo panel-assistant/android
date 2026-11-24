@@ -62,9 +62,7 @@
       applyPending: ["apply_pending", function (v) { return v || {}; }],
       applyStalled: ["apply_stalled", stalledMap],
       networkAdbManaged: ["network_adb_managed", function (v) { return v === true; }],
-      networkAdbOwnerSwitch: ["network_adb_owner_switch", function (v) { return v === "available" ? v : null; }],
       networkAdbExternal: ["network_adb_external", function (v) { return v === true; }],
-      hardenedMode: ["hardened_mode", function (v) { return v === true; }],
       rendererPending: ["renderer_pending", stalledMap],
     };
     var changed = false;
@@ -175,7 +173,7 @@
       (typeof body.error === "string" ? body.error + (body.reason ? " (" + body.reason + ")" : "") : "");
     return reason
       ? cfg.i18nText("configure.save.refused", "Not saved: {reason}", { reason: reason })
-      : cfg.i18nText("configure.error.http", "Failed (HTTP {status})", { status: reply.code || reply.outcome });
+      : cfg.i18nText("configure.error.http", "Failed (HTTP {status})", { status: reply.status || reply.code || reply.outcome });
   }
 
   // Sends one finished gesture. [queued] is a gesture finished while an earlier one was in flight: it carries
@@ -222,7 +220,7 @@
     var partial = body.status === "saved-partial" && Array.isArray(body.applied) && body.applied.indexOf(id) >= 0;
     if (!reply || (reply.outcome !== "applied" && !partial)) {
       showRowMessage(key, !reply ? cfg.i18nText("configure.error.network", "Failed (network)")
-        : reply.outcome === "pending_approval" ? cfg.approvalMessage(body) : refusal(reply, body));
+        : reply.outcome === "pending_approval" ? cfg.i18nText("configure.approval.retry", "Approve this request on the panel, then retry it.") : refusal(reply, body));
       restore(key, expose);
       return;
     }

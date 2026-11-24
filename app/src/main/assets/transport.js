@@ -17,7 +17,7 @@
 //    <body data-ui-relay> is present (the sidebar relays each frame over the panel's session), or a
 //    WebSocket to the stub door `ws(s)://<page host>/ui` when <body data-ui-socket> is present (its value,
 //    when not empty, is the door's path relative to the page base);
-//  - HTTP over the existing REST routes otherwise (a hardened panel's LAN pages and the fixture harness).
+//  - HTTP over the existing REST routes otherwise.
 //    It maps each name back to its route through ROUTES below and polls a subscription at its family's floor.
 // A hidden tab or a page being left ends every subscription and opens them again on return, here and nowhere else.
 (function () {
@@ -218,7 +218,7 @@
   function outcomeFor(status, body) {
     if (status === 202 && body && body.error === "approval-required") return { outcome: "pending_approval" };
     if (status >= 200 && status < 300) return { outcome: "applied" };
-    if (status === 403) return { outcome: "refused", code: "refused_hardened" };
+    if (status === 403) return { outcome: "refused", code: body && typeof body.error === "string" ? body.error : "forbidden" };
     if (status === 404 || status === 405 || status === 410) return { outcome: "refused", code: "unknown_command" };
     if (status === 409 || status === 423 || status === 429) return { outcome: "refused", code: "not_commandable" };
     if (status >= 400 && status < 500) return { outcome: "refused", code: "invalid_value" };
@@ -271,7 +271,10 @@
       return fetch(http.url, http.init).then(function (response) {
         return response.text().then(function (text) {
           var body; try { body = text ? JSON.parse(text) : {}; } catch (_) { body = { message: text }; }
-          var reply = outcomeFor(response.status, body); reply.result = body; return reply;
+          var reply = outcomeFor(response.status, body);
+          reply.result = body;
+          if (!response.ok) reply.status = response.status;
+          return reply;
         });
       });
     }
@@ -393,6 +396,7 @@
       delete self.pending[message.command_id];
       if (waiter.timer) clearTimeout(waiter.timer);
       var reply = { outcome: message.outcome, code: message.code, result: message.result === undefined ? null : message.result };
+      if (typeof message.status === "number") reply.status = message.status;
       if (message.headers) reply.headers = message.headers;
       waiter.resolve(reply);
     }

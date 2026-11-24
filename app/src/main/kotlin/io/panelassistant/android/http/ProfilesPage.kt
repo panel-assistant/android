@@ -13,8 +13,8 @@ internal fun profilesBody(strings: AppStrings, managementGuidance: String?): Str
     <dl id="profile-runtime"></dl>
     <div id="profile-catalog-issues"></div>
     <p>
-      <button class="pbtn" id="profile-auto" type="button"${hardenedApprovalAttrs(strings = strings)} disabled>${esc(strings.get("profiles.action.use_automatic"))}</button>
-      <button class="pbtn" id="profile-rollback" type="button"${hardenedApprovalAttrs(strings = strings)} disabled>${esc(strings.get("profiles.action.rollback"))}</button>
+      <button class="pbtn" id="profile-auto" type="button" disabled>${esc(strings.get("profiles.action.use_automatic"))}</button>
+      <button class="pbtn" id="profile-rollback" type="button" disabled>${esc(strings.get("profiles.action.rollback"))}</button>
       <button class="pbtn" id="profile-export" type="button" disabled>${esc(strings.get("profiles.action.export"))}</button>
     </p>
   </section>
@@ -22,6 +22,6 @@ internal fun profilesBody(strings: AppStrings, managementGuidance: String?): Str
 <dialog id="profile-modal" aria-labelledby="profile-modal-title">
   <h2 id="profile-modal-title"></h2><p id="profile-modal-detail" style="white-space:pre-wrap;overflow-wrap:anywhere"></p>
   <p><button class="pbtn" id="profile-modal-cancel" type="button">${esc(strings.get("profiles.action.cancel"))}</button>
-  <button class="pbtn primary" id="profile-modal-confirm" type="button"${hardenedApprovalAttrs(strings = strings)}>${esc(strings.get("profiles.action.confirm"))}</button></p>
+  <button class="pbtn primary" id="profile-modal-confirm" type="button">${esc(strings.get("profiles.action.confirm"))}</button></p>
 </dialog>
 <script src="assets/profiles.js"></script>"""
