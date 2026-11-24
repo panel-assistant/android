@@ -6,6 +6,7 @@ import io.panelassistant.android.Config
 import io.panelassistant.android.control.ManagedNetworkAdb
 import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
 import io.panelassistant.android.control.Su
+import io.panelassistant.android.control.suSearchPath
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.util.HelperClient
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +18,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
@@ -87,6 +89,7 @@ internal class LocalAdbRuntime(
     // How long an owner's press made while the helper is answering waits for its own result.
     private val pressWaitMs: Long = 5_000L,
     private val recoveryAsset: LocalAdbAsset? = null,
+    private val hasExecutableSu: () -> Boolean = { true },
 ) : PanelAssistantLocalAdb, ManagedNetworkAdb.Owner {
     private val generation = AtomicLong()
     // One queue for everything that changes ADB: the lease's own requests and the owner's presses. Nothing decides
@@ -101,6 +104,7 @@ internal class LocalAdbRuntime(
     @Volatile private var nonce = ""
     @Volatile private var granted = false
     @Volatile private var compatibleHistory = false
+    @Volatile private var recoveryOwnerSeen = false
     @Volatile private var acceptedSession: String? = null
     @Volatile private var sessionEndedAt: Long? = null
     private var certificateRecoveryOpen = false
@@ -110,7 +114,8 @@ internal class LocalAdbRuntime(
 
     // A structural su refusal need not hide a compatible running ordinary helper. This short read-only
     // capability check runs per PA hello; the eventual action independently admits its carrying socket.
-    override fun offered(): Boolean = !rootKnownUnusable() || endpoint.state() != null || daemon.supportsAdbRecovery()
+    override fun offered(): Boolean = !rootKnownUnusable() || readOwnerState() != null ||
+        daemon.supportsAdbRecovery().also { if (it) recoveryOwnerSeen = true }
 
     override fun session(token: String, granted: Boolean) {
         val (current, fresh, retainExistingLease) = RemoteDebugSecurityTransitionGate.withLock {
@@ -135,7 +140,7 @@ internal class LocalAdbRuntime(
                 // ADB off off, Relaxed mode).
                 if (!granted) {
                     // A session that does not grant local ADB cannot arm; a lease the owner wants kept is kept.
-                    if (endpoint.state() != null && !keep() && ownerChoices() == 0L && migrationDue()) {
+                    if (readOwnerState() != null && !keep() && ownerChoices() == 0L && migrationDue()) {
                         giveBackLocked { generation.get() == current && ownerChoices() == 0L }
                     }
                     publish()
@@ -175,7 +180,9 @@ internal class LocalAdbRuntime(
                     try { withEffects {
                         leaseDiagnostics.lockWait(waitingSince)
                         if (generation.get() == current) {
-                            if (!certificateRecoveryOpen) reconcileLocked(current, fresh) { leaseOperation = it }
+                            if (!certificateRecoveryOpen) {
+                                reconcileLocked(current, fresh, periodic = true) { leaseOperation = it }
+                            }
                             leaseOperation = "publish"
                             publish()
                         }
@@ -195,10 +202,16 @@ internal class LocalAdbRuntime(
      * queue. The helper refuses to arm over a hold this session's own recovery made, so a removal in
      * progress keeps ADB open.
      */
-    private fun reconcileLocked(current: Long, fresh: String, operation: (String) -> Unit) {
-        val state = if (granted) currentDaemon() else endpoint.state()
+    private fun reconcileLocked(current: Long, fresh: String, periodic: Boolean, operation: (String) -> Unit) {
+        val state = if (granted) currentDaemon() else readOwnerState()
         when {
-            state == null -> leaseDiagnostics.skip("state_unavailable")
+            state == null -> {
+                // Structural su failure can coexist with an installed helper. A helper that has answered
+                // in this runtime can become temporarily unavailable, and its outages still matter.
+                val noRecoveryOwner = periodic && !recoveryOwnerSeen &&
+                    (rootKnownUnusable() || !hasExecutableSu())
+                leaseDiagnostics.skip("state_unavailable", record = !noRecoveryOwner)
+            }
             !state.managed && !keep() -> Unit
             !state.managed && granted -> {
                 operation("arm")
@@ -234,14 +247,14 @@ internal class LocalAdbRuntime(
      * The answer is the helper's own state afterwards, never the reply alone.
      */
     private fun giveBackLocked(stillCurrent: () -> Boolean): Boolean {
-        val state = endpoint.state() ?: return false
+        val state = readOwnerState() ?: return false
         if (!state.managed) return true
         val answer = endpoint.recover(newNonce()) { write ->
             RemoteDebugSecurityTransitionGate.withLock {
                 stillCurrent() && !keep() && transition { helperOpened(true); write(); true }
             }
         }
-        val after = runCatching { endpoint.state() }.getOrNull()
+        val after = runCatching { readOwnerState() }.getOrNull()
         val reopened = if (after != null) !after.managed else answer == true
         // A refusal clears the mark only when the helper says the lease still holds ADB off: a port an earlier
         // reopen opened, one the helper keeps retrying after a failed reopen, or one an unreadable helper leaves in
@@ -278,7 +291,7 @@ internal class LocalAdbRuntime(
             val current = generation.get()
             fun stillCurrent() = generation.get() == current && certificateRecoveryWaitMs() == 0L && admit()
             if (!stillCurrent()) return@withEffects
-            val held = runCatching { endpoint.state() }.getOrNull() ?: return@withEffects
+            val held = runCatching { readOwnerState() }.getOrNull() ?: return@withEffects
             if (!held.managed || held.recoveryHold || held.securityUnverified || held.buildId != BuildConfig.HELPER_BUILD_ID) {
                 return@withEffects
             }
@@ -299,7 +312,7 @@ internal class LocalAdbRuntime(
                 }
             }.getOrNull()
             if (!submitted) return@withEffects
-            val after = runCatching { endpoint.state() }.getOrNull()
+            val after = runCatching { readOwnerState() }.getOrNull()
             val released = if (after != null) !after.managed else answer == true
             RemoteDebugSecurityTransitionGate.withLock {
                 if (released && generation.get() == current) {
@@ -331,7 +344,7 @@ internal class LocalAdbRuntime(
         val (current, fresh) = RemoteDebugSecurityTransitionGate.withLock { generation.get() to nonce }
         if (fresh.isNotEmpty() && keep()) {
             certificateRecoveryOpen = false
-            runCatching { reconcileLocked(current, fresh) {} }
+            runCatching { reconcileLocked(current, fresh, periodic = false) {} }
         }
         runCatching { publish() }
     }
@@ -423,7 +436,7 @@ internal class LocalAdbRuntime(
      */
     private fun beforePress() {
         releaseOwed = false
-        runCatching { endpoint.state() }.getOrNull()?.let {
+        runCatching { readOwnerState() }.getOrNull()?.let {
             ManagedNetworkAdb.managed = it.managed
             ManagedNetworkAdb.recoveryHold = it.recoveryHold
         }
@@ -448,19 +461,21 @@ internal class LocalAdbRuntime(
     private fun newNonce(): String =
         MessageDigest.getInstance("SHA-256").digest(UUID.randomUUID().toString().toByteArray()).joinToString("") { "%02x".format(it) }
 
+    private fun readOwnerState(): LocalAdbState? = endpoint.state()?.also { recoveryOwnerSeen = true }
+
     /** Main recovery becomes available only after the canonical helper passes capability admission. */
     private fun currentDaemon(): LocalAdbState? {
-        var state = endpoint.state()
+        var state = readOwnerState()
         if (state == null || state.buildId != BuildConfig.HELPER_BUILD_ID) {
-            bootstrap()
-            state = endpoint.state()
+            if (bootstrap()) recoveryOwnerSeen = true
+            state = readOwnerState()
         }
         // A failed bootstrap must never ARM or renew the stale owner as if replacement succeeded.
         return state?.takeIf { it.buildId == BuildConfig.HELPER_BUILD_ID }
     }
 
     private fun transition(action: () -> Boolean): Boolean = securityTransition(action)
-    private fun publish(): LocalAdbState? = endpoint.state().also {
+    private fun publish(): LocalAdbState? = readOwnerState().also {
         ManagedNetworkAdb.managed = it?.managed == true
         ManagedNetworkAdb.recoveryHold = it?.recoveryHold == true
     }
@@ -539,7 +554,7 @@ internal class LocalAdbRuntime(
                                             publish(); PanelAssistantManageReply("applied", null, JSONObject().put("enabled", true))
                                         }
                                         false -> {
-                                            if (runCatching { endpoint.state()?.managed }.getOrNull() == true) runCatching { helperOpened(false) }
+                                            if (runCatching { readOwnerState()?.managed }.getOrNull() == true) runCatching { helperOpened(false) }
                                             PanelAssistantManageReply("failed", "local_adb_unavailable", null)
                                         }
                                         null -> if (needsApproval) null else refused(refusal)
@@ -570,7 +585,7 @@ internal class LocalAdbRuntime(
                         "adb.release" -> {
                             val asset = recoveryAsset ?: return@withEffects refused("unknown_command")
                             asset.release(requireNotNull(release)) {
-                                endpoint.state()?.buildId?.takeIf { currentRequest() }
+                                readOwnerState()?.buildId?.takeIf { currentRequest() }
                             }
                             JSONObject().put("released", true)
                         }
@@ -660,7 +675,9 @@ internal class LocalAdbRuntime(
                 keepOff = { config.adbKeepOff },
                 helperOpened = { open -> io.panelassistant.android.control.adbOpenedByHelper(config, open) },
                 ownerChoices = { Config.adbOwnerChoiceEpoch.get() },
-                migrationDue = { config.takeAdbLeaseMigration() }, recoveryAsset = staging)
+                migrationDue = { config.takeAdbLeaseMigration() }, recoveryAsset = staging,
+                // Stock firmware can report EACCES from PATH lookup even when no su is executable.
+                hasExecutableSu = { suSearchPath().any { File(it, "su").canExecute() } })
                 .also { ManagedNetworkAdb.owner = it }
         }
     }

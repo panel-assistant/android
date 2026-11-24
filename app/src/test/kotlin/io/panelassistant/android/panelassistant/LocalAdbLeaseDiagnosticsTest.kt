@@ -53,10 +53,14 @@ class LocalAdbLeaseDiagnosticsTest {
     private class Harness(val scope: TestScope) {
         val endpoint = Endpoint()
         var healthy = true
+        var rootKnownUnusable = false
+        var hasExecutableSu = true
         val lines = mutableListOf<String>()
         val diagnostics = LocalAdbLeaseDiagnostics({ scope.testScheduler.currentTime }, lines::add)
         val runtime = LocalAdbRuntime(scope.backgroundScope, endpoint, { false }, { JSONObject() }, { false },
-            StandardTestDispatcher(scope.testScheduler), { it() }, healthy = { healthy }, leaseDiagnostics = diagnostics, keepOff = { true })
+            StandardTestDispatcher(scope.testScheduler), { it() }, healthy = { healthy },
+            rootKnownUnusable = { rootKnownUnusable }, leaseDiagnostics = diagnostics, keepOff = { true },
+            hasExecutableSu = { hasExecutableSu })
         fun events(kind: String) = lines.map(::fields).filter { it["event"] == kind }
     }
 
@@ -105,6 +109,66 @@ class LocalAdbLeaseDiagnosticsTest {
         assertTrue(h.diagnostics.summary().contains("renewal_gap_count=2 renewal_gap_max_ms=150000"))
         assertTrue(h.diagnostics.summary().contains("healthy_renewal_gap_count=1 healthy_renewal_gap_max_ms=30000"))
         for (reason in listOf("unhealthy", "state_unavailable", "beat_false", "socket_error")) assertTrue(h.diagnostics.summary().contains("skip_$reason=1"))
+    }
+
+    @Test fun rootlessRenewalTicksCountUnavailableStateWithoutEmittingSkipRecords() = runTest {
+        val h = Harness(this)
+        h.endpoint.status = null
+        h.runtime.session("pa", true)
+        runCurrent()
+        assertEquals("startup", h.events("skip").single()["operation"])
+
+        h.rootKnownUnusable = true
+        repeat(3) {
+            advanceTimeBy(30_000)
+            runCurrent()
+        }
+
+        val unavailable = h.events("skip").filter { it["reason"] == "state_unavailable" }
+        assertEquals("4", fields(h.diagnostics.summary())["skip_state_unavailable"])
+        assertEquals(listOf("startup"), unavailable.map { it["operation"] })
+    }
+
+    @Test fun grantedPanelWithoutExecutableSuQuietsTicksWhileRootLaunchCacheIsUndecided() = runTest {
+        val h = Harness(this)
+        h.endpoint.status = null
+        h.hasExecutableSu = false
+        assertTrue(h.runtime.offered())
+        h.runtime.session("pa", true)
+        runCurrent()
+        repeat(3) {
+            advanceTimeBy(30_000)
+            runCurrent()
+        }
+        assertEquals("4", fields(h.diagnostics.summary())["skip_state_unavailable"])
+        assertEquals(listOf("startup"), h.events("skip").map { it["operation"] })
+
+        h.hasExecutableSu = true
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals("5", fields(h.diagnostics.summary())["skip_state_unavailable"])
+        assertEquals(listOf("startup", "tick"), h.events("skip").map { it["operation"] })
+    }
+
+    @Test fun aKnownRootlessPanelStillReportsTemporaryLossOfAnAnsweringOwner() = runTest {
+        val h = Harness(this)
+        h.rootKnownUnusable = true
+        h.runtime.session("pa", true)
+        runCurrent()
+        assertEquals(1, h.events("arm").size)
+
+        h.endpoint.status = null
+        advanceTimeBy(30_000)
+        runCurrent()
+        val outage = h.events("skip").single()
+        assertEquals("state_unavailable", outage["reason"])
+        assertEquals("tick", outage["operation"])
+        assertEquals("1", fields(h.diagnostics.summary())["skip_state_unavailable"])
+
+        h.endpoint.status = LocalAdbState(true, false)
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals(1, h.events("beat").size)
     }
 
     @Test fun rearmingCensorsThePriorBeatChainAndRecordsTimeUntilTheFirstHealthyArm() = runTest {

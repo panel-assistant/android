@@ -71,10 +71,10 @@ internal class LocalAdbLeaseDiagnostics(
         }
     }
 
-    fun skip(reason: String, operation: String = "tick") = observe {
+    fun skip(reason: String, operation: String = "tick", record: Boolean = true) = observe {
         if (reason == "unhealthy") unhealthySinceRenewal = true
         if (reason in skips) skips[reason] = skips.getValue(reason) + 1
-        emit("skip", now(), "reason=$reason operation=$operation unhealthy_since_renewal=$unhealthySinceRenewal")
+        if (record) emit("skip", now(), "reason=$reason operation=$operation unhealthy_since_renewal=$unhealthySinceRenewal")
     }
 
     fun lockWait(since: Long) = observe {
