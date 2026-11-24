@@ -3,6 +3,7 @@ package io.panelassistant.android.http
 import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
 import io.panelassistant.android.canonicalHaOrigin
+import io.panelassistant.android.canonicalHaTrustOrigin
 import io.panelassistant.android.planOwnerChoices
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
@@ -635,7 +636,7 @@ internal class RestoreRoutes(
         val current = HaTrustedCertificatesAdmission.Current.of(config)
         val key = HaTrustedCertificatesAdmission.KEY
         val skippedAddress = archivedHaUrl != null && "ha_url" !in values &&
-            canonicalHaOrigin(archivedHaUrl) != canonicalHaOrigin(current.haUrl)
+            canonicalHaTrustOrigin(archivedHaUrl) != canonicalHaTrustOrigin(current.haUrl)
         val requested = values[key]
         val refusal = if (skippedAddress && requested != null) {
             "skipped because the backup's Home Assistant address was not restored"

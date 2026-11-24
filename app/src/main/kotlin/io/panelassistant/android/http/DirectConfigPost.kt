@@ -98,9 +98,10 @@ internal class DirectConfigPost(
         }
         val currentHaUrl = certificateBaseline.haUrl
         val admissionBaselineHash = io.panelassistant.android.config.ConfigHash.of(admissionBaseline)
+        val offeredHaUrl = normalizedPost["ha_url_handover"]
         // With no stored address, verifying a handover could adopt a new Home Assistant. Refuse
         // that path before contacting any of the offered addresses.
-        if (requiresBindingAuthority && currentHaUrl.isBlank() && !normalizedPost["ha_url_handover"].isNullOrBlank()) {
+        if (requiresBindingAuthority && currentHaUrl.isBlank() && !offeredHaUrl.isNullOrBlank()) {
             respondHaBindingRefused(call)
             return
         }
@@ -115,12 +116,13 @@ internal class DirectConfigPost(
         val refusal = HaTrustedCertificatesAdmission.refusal(
             call.origin, p.names().associateWith { p[it].orEmpty() }, certificateBaseline,
         )
-        val primaryTlsHost = HaServerTrust.httpsHostOf(normalizedPost["ha_url_handover"])
-        val unrelatedCertificate = handoverPost.outcome?.let {
-            primaryTlsHost == null || (it.verified && primaryTlsHost != HaServerTrust.httpsHostOf(handoverPost.url))
-        } == true && HaTrustedCertificatesAdmission.KEY in p
+        val primaryTlsHost = HaServerTrust.httpsHostOf(offeredHaUrl)
+        val configuredHaUrl = p["ha_url"] ?: currentHaUrl
+        val effectiveHaUrl = configuredHaUrl.ifBlank { p["ha_url_handover"] ?: certificateBaseline.handoverUrl }
+        val unrelatedCertificate = !offeredHaUrl.isNullOrBlank() && HaTrustedCertificatesAdmission.KEY in p &&
+            (primaryTlsHost == null || primaryTlsHost != HaServerTrust.httpsHostOf(effectiveHaUrl))
         if (refusal != null || unrelatedCertificate) {
-            if (refusal != null && normalizedPost["ha_url_handover"].isNullOrBlank()) {
+            if (refusal != null && offeredHaUrl.isNullOrBlank()) {
                 call.respondText(
                     """{"ok":false,"error":${Json.str(HaTrustedCertificatesAdmission.REFUSAL_CODE)},"message":${Json.str(refusal)}}""",
                     ContentType.Application.Json,
@@ -128,8 +130,8 @@ internal class DirectConfigPost(
                 )
                 return
             }
-            // A configured panel can drop the handover, or a different host can answer its probe.
-            // The certificate supplied for the primary HTTPS host does not follow either result.
+            // An explicit address can survive a failed probe, and an alternate can answer instead.
+            // Keep the supplied certificate only when its primary HTTPS host owns the final binding.
             Log.w(TAG, "config: ignored ${HaTrustedCertificatesAdmission.KEY} from Home Assistant handover")
             val kept = p
             p = io.ktor.http.Parameters.build {

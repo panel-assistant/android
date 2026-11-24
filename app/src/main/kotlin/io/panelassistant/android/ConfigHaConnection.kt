@@ -8,6 +8,7 @@ import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.dashboard.HomeDashboardLaunchCache
 import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.util.HaLink
+import java.net.URI
 
 // The Home Assistant connection: address, handover, credentials and their ownership snapshots, connection
 // routes, and the cached links and launch path owned by that connection.
@@ -206,6 +207,14 @@ internal fun Config.commitHaConnectionRecord(
 internal fun haOriginChanges(previousUrl: String, posted: String?): Boolean =
     posted != null && previousUrl.isNotBlank() && posted.trimEnd('/') != previousUrl.trimEnd('/')
 
+/** Certificate ownership uses the same canonical host as the TLS clients. */
+internal fun canonicalHaTrustOrigin(raw: String): String? {
+    val origin = canonicalHaOrigin(raw) ?: return null
+    val host = HaServerTrust.hostOf(origin) ?: return null
+    val uri = URI(origin)
+    return URI(uri.scheme, null, host, uri.port, null, null, null).toString()
+}
+
 /** Trust belongs to the configured HTTP origin, or to the pending HTTPS host during setup. */
 internal fun haTrustAddressChanges(
     previousUrl: String,
@@ -215,9 +224,9 @@ internal fun haTrustAddressChanges(
 ): Boolean {
     if (previousUrl.isNotBlank()) {
         if (newUrl == null) return false
-        val previousOrigin = canonicalHaOrigin(previousUrl)
+        val previousOrigin = canonicalHaTrustOrigin(previousUrl)
         return if (previousOrigin == null) haOriginChanges(previousUrl, newUrl)
-        else previousOrigin != canonicalHaOrigin(newUrl)
+        else previousOrigin != canonicalHaTrustOrigin(newUrl)
     }
     val pendingHost = HaServerTrust.httpsHostOf(previousHandoverUrl)
     if (pendingHost == null) return !newUrl.isNullOrBlank() || !newHandoverUrl.isNullOrBlank()

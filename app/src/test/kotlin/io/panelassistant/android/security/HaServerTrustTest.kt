@@ -3,6 +3,7 @@ package io.panelassistant.android.security
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
@@ -104,6 +105,20 @@ class HaServerTrustTest {
         assertEquals("ha.example", HaServerTrust.hostOf("https://HA.Example.:8123/"))
         assertEquals("2001:db8::10", HaServerTrust.hostOf("https://[2001:db8::10]:8123"))
         assertEquals(null, HaServerTrust.hostOf("not a url"))
+    }
+
+    @Test fun `the WebView verifier scopes delivered trust across equivalent peer IPv6 spellings`() {
+        HaServerTrust.setSource { HaServerTrust.Binding("https://[2001:db8::10]:8123", pem("selfA")) }
+        val wrapper = HaServerTrust.HaTrustManager(refusing)
+        val chain = arrayOf(cert("selfA"))
+        try {
+            assertEquals(chain.toList(), wrapper.checkServerTrusted(chain, "ECDHE_ECDSA", "2001:0DB8:0:0:0:0:0:0010"))
+            assertThrows(CertificateException::class.java) {
+                wrapper.checkServerTrusted(chain, "ECDHE_ECDSA", "2001:0DB8:0:0:0:0:0:0011")
+            }
+        } finally {
+            HaServerTrust.setSource(null)
+        }
     }
 
     /** The platform's yes is never second-guessed, and its no stands unless the rule holds. */

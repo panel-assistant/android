@@ -22,6 +22,7 @@ import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.TrustManagerFactorySpi
 import javax.net.ssl.X509ExtendedTrustManager
 import javax.net.ssl.X509TrustManager
+import okhttp3.HttpUrl
 
 /**
  * The certificate of the Home Assistant this panel is bound to, as Panel Assistant delivered it.
@@ -72,7 +73,7 @@ object HaServerTrust {
         val previous = parsedBinding.get()
         val binding = runCatching { bindingSource?.invoke() }.getOrNull() ?: return Snapshot.EMPTY
         if (previous?.binding == binding) return previous.snapshot
-        val snapshot = Snapshot(hostOf(binding.url), parsePem(binding.pem))
+        val snapshot = httpsHostOf(binding.url)?.let { Snapshot(it, parsePem(binding.pem)) } ?: Snapshot.EMPTY
         // Every read matches the cached parse against the current binding. A slow reader cannot
         // replace a newer parse that another handshake published while it was reading the settings.
         parsedBinding.compareAndSet(previous, ParsedBinding(binding, snapshot))
@@ -90,13 +91,23 @@ object HaServerTrust {
         try { return block() } finally { override.set(previous) }
     }
 
-    /** The host of `ha_url` as a TLS peer reports it: lower case, no trailing dot, an IPv6 literal without brackets. */
-    fun hostOf(haUrl: String?): String? = runCatching {
-        URI(haUrl!!.trim()).host?.lowercase()?.trimEnd('.')?.removePrefix("[")?.removeSuffix("]")
-    }.getOrNull()
+    /** The URL's host in the same form as the TLS peer, with any DNS root dot removed. */
+    fun hostOf(haUrl: String?): String? = canonicalTlsHost(parseUri(haUrl)?.host)
 
     fun httpsHostOf(haUrl: String?): String? =
-        haUrl?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }?.let(::hostOf)
+        canonicalTlsHost(parseUri(haUrl)?.takeIf { it.scheme.equals("https", ignoreCase = true) }?.host)
+
+    private fun parseUri(url: String?): URI? = url?.let { runCatching { URI(it.trim()) }.getOrNull() }
+
+    private fun canonicalTlsHost(host: String?): String? {
+        if (host == null) return null
+        return try {
+            // Use the TLS client's own IP/DNS normalization without resolving names.
+            HttpUrl.Builder().scheme("https").host(host).build().host.trimEnd('.').takeIf { it.isNotEmpty() }
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
 
     /** PEM text → certificates. Anything that is not a certificate is ignored; an empty result means none. */
     fun parsePem(text: String?): List<X509Certificate> {
@@ -136,7 +147,7 @@ object HaServerTrust {
         private val platformHostAware by lazy { X509TrustManagerExtensions(platform) }
 
         private fun Snapshot.hasAnchorsFor(host: String?): Boolean =
-            anchors.isNotEmpty() && host != null && host.lowercase().trimEnd('.') == this.host
+            anchors.isNotEmpty() && this.host != null && canonicalTlsHost(host) == this.host
 
         private fun <T> fallback(
             chain: Array<out X509Certificate>,

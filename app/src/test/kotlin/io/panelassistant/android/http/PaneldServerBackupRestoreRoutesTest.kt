@@ -127,6 +127,31 @@ class PaneldServerBackupRestoreRoutesTest {
         }
     }
 
+    @Test fun `a backup with the same IPv6 origin cannot replace trust through a peer restore`() {
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            val currentUrl = "https://[2001:db8::1]"
+            val key = HaServerTrust.SETTING_KEY
+            fun certificate(name: String) = HaServerTrust.toPem(HaServerTrust.parsePem(
+                checkNotNull(javaClass.getResource("/ha-server-trust/$name.pem")).readText(),
+            ))
+            val currentCertificate = certificate("selfA")
+            assertTrue(config.setHaConnection(currentUrl, "access-token"))
+            config.setRaw(requireNotNull(SettingsRegistry.spec(key)), currentCertificate)
+            testApplication {
+                application { fixture.mount(this) }
+                val backup = JSONObject().put("kind", "ha-paneld-backup").put("schema", SettingsRegistry.SCHEMA)
+                    .put("config", JSONObject().put("ha_url", "https://[2001:0db8:0:0:0:0:0:1]:443").put(key, certificate("selfB")))
+                val response = client.post("/api/v1/restore?dry_run=1") { setBody(backup.toString()) }
+                val body = response.bodyAsText()
+                assertEquals(body, HttpStatusCode.OK, response.status)
+                assertEquals(key, JSONObject(body).getJSONArray("config_skipped").getString(0))
+            }
+            assertEquals(currentUrl, config.haAuthSnapshot().url)
+            assertEquals(currentCertificate, config.stringPref(key))
+        }
+    }
+
     @Test fun `full mount requires an explicit backup request before capture`() {
         PaneldServerHttpFixture().use { fixture ->
             testApplication {

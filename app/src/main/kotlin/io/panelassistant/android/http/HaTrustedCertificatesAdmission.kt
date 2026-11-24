@@ -3,8 +3,8 @@ package io.panelassistant.android.http
 import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
 import io.panelassistant.android.HaAuthOwner
+import io.panelassistant.android.canonicalHaTrustOrigin
 import io.panelassistant.android.haAuthSnapshot
-import io.panelassistant.android.haOriginChanges
 import io.panelassistant.android.haTrustAddressChanges
 import io.panelassistant.android.haUrlHandover
 import io.panelassistant.android.security.HaServerTrust
@@ -21,7 +21,7 @@ import io.panelassistant.android.stableOwner
  *    Assistant administrator relays), which has no peer address;
  *  - from a peer only in a write that also carries the Home Assistant address and leaves no credentials
  *    behind: the panel has no address and no sign-in yet (the install handover, `ha_url_handover`), or the
- *    same write moves `ha_url` to another origin, which clears the stored sign-in ([haOriginChanges]).
+ *    same write moves `ha_url` to another canonical origin, which clears the stored sign-in.
  * Every other peer write that would change the value is refused with [REFUSAL_MESSAGE]. A write that carries the
  * value already stored changes nothing and is always admitted, so an export imported back round-trips.
  *
@@ -69,9 +69,11 @@ internal object HaTrustedCertificatesAdmission {
         if (requested.trim() == current.certificates.trim()) return null
         // Panel Assistant and a relayed Home Assistant user reach the panel over its session and have no peer address.
         if (origin.peerAddress == null) return null
-        val carriesAddress = incoming["ha_url"] != null || incoming["ha_url_handover"] != null
+        val carriesAddress = !incoming["ha_url"].isNullOrBlank() || !incoming["ha_url_handover"].isNullOrBlank()
         if (carriesAddress && current.haUrl.isBlank() && !current.hasCredentials) return null
-        if (haOriginChanges(current.haUrl, incoming["ha_url"])) return null
+        val currentOrigin = canonicalHaTrustOrigin(current.haUrl)
+        val proposedOrigin = incoming["ha_url"]?.let(::canonicalHaTrustOrigin)
+        if (currentOrigin != null && proposedOrigin != null && currentOrigin != proposedOrigin) return null
         return REFUSAL_MESSAGE
     }
 

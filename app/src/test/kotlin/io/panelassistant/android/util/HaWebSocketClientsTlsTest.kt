@@ -8,6 +8,7 @@ import io.panelassistant.android.haTrustBinding
 import io.panelassistant.android.security.HaServerTrust
 import java.io.File
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.Security
@@ -57,7 +58,7 @@ class HaWebSocketClientsTlsTest {
             HaServerTrust.install()
         }
 
-        private fun generateKeyStore(vararg options: String): File {
+        private fun generateKeyStore(vararg options: String, subjectAltNames: String = "dns:localhost"): File {
             val file = File.createTempFile("ha-ws-tls-test", ".p12").apply { deleteOnExit() }
             file.delete()
             val keytool = File(System.getProperty("java.home"), "bin/keytool")
@@ -65,7 +66,7 @@ class HaWebSocketClientsTlsTest {
                 keytool.absolutePath, "-genkeypair", "-alias", "test",
                 "-keyalg", "RSA", "-keysize", "2048",
                 "-dname", "CN=localhost",
-                "-ext", "SAN=dns:localhost",
+                "-ext", "SAN=$subjectAltNames",
                 "-validity", "2",
                 "-keystore", file.absolutePath,
                 "-storetype", "PKCS12", "-storepass", STORE_PASS,
@@ -102,9 +103,8 @@ class HaWebSocketClientsTlsTest {
     }
 
     /** One-shot TLS WebSocket responder: completes the handshake, answers the 101 upgrade. */
-    private fun startTlsResponder(material: TlsMaterial): SSLServerSocket {
-        val server = material.serverContext.serverSocketFactory
-            .createServerSocket(0, 4, InetAddress.getByName("127.0.0.1")) as SSLServerSocket
+    private fun startTlsResponder(material: TlsMaterial, address: InetAddress): SSLServerSocket {
+        val server = material.serverContext.serverSocketFactory.createServerSocket(0, 4, address) as SSLServerSocket
         Thread {
             runCatching {
                 while (!server.isClosed) {
@@ -152,9 +152,13 @@ class HaWebSocketClientsTlsTest {
         )
     }
 
-    private fun connect(material: TlsMaterial, url: (Int) -> String): Result<Unit> {
-        val server = startTlsResponder(material)
-        val client = HaWebSocketClients.client(resolver = { listOf(InetAddress.getByName("127.0.0.1")) })
+    private fun connect(
+        material: TlsMaterial,
+        address: InetAddress = InetAddress.getByName("127.0.0.1"),
+        url: (Int) -> String,
+    ): Result<Unit> {
+        val server = startTlsResponder(material, address)
+        val client = HaWebSocketClients.client(resolver = { listOf(address) })
         return try {
             runCatching {
                 runBlocking {
@@ -183,6 +187,29 @@ class HaWebSocketClientsTlsTest {
         val material = TlsMaterial()
         material.deliveredFor("https://localhost:8123")
         connect(material) { port -> "wss://localhost:$port/api/websocket" }.getOrThrow()
+    }
+
+    @Test fun equivalentIpv6AddressesUseTheDeliveredCertificateForTheTlsUpgrade() {
+        assumeTrue("keytool unavailable in this environment", keytoolAvailable)
+        val address = InetAddress.getByName("::1")
+        assumeTrue("IPv6 loopback unavailable in this environment", NetworkInterface.getByInetAddress(address) != null)
+        val material = TlsMaterial(generateKeyStore(subjectAltNames = "ip:::1"))
+        material.deliveredFor("https://[0:0:0:0:0:0:0:1]:8123")
+
+        connect(material, address) { port -> "wss://[::1]:$port/api/websocket" }.getOrThrow()
+    }
+
+    @Test fun aCertificateForAnHttpBindingCannotCompleteTheTlsUpgrade() {
+        assumeTrue("keytool unavailable in this environment", keytoolAvailable)
+        val material = TlsMaterial()
+        material.deliveredFor("http://localhost:8123")
+
+        val result = connect(material) { port -> "wss://localhost:$port/api/websocket" }
+
+        assertTrue(
+            "An HTTP binding must leave the platform's TLS refusal in place: $result",
+            generateSequence(result.exceptionOrNull()) { it.cause }.any { it is SSLHandshakeException },
+        )
     }
 
     @Test fun aDeliveredClientOnlyCertificateCannotCompleteTheTlsUpgrade() {

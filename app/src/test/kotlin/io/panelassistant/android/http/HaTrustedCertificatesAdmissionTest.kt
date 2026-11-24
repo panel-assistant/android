@@ -55,9 +55,9 @@ class HaTrustedCertificatesAdmissionTest {
     private val lanPeer = "192.168.50.20"
     private val boundUrl = "https://ha.example:8123"
 
-    /** A panel bound to [boundUrl] with a sign-in, trusting selfA. */
-    private fun Config.bound() {
-        assertTrue(setHaConnection(boundUrl, "access-token"))
+    /** A panel bound to [url] with a sign-in, trusting selfA. */
+    private fun Config.bound(url: String = boundUrl) {
+        assertTrue(setHaConnection(url, "access-token"))
         setHaRefreshToken("refresh-token")
         assertTrue(applyBatch { setRaw(requireNotNull(io.panelassistant.android.config.SettingsRegistry.spec(key)), stored("selfA")) })
     }
@@ -97,6 +97,23 @@ class HaTrustedCertificatesAdmissionTest {
             assertEquals(stored("selfA"), config.certificates())
             assertEquals("access-token", config.haToken)
         }) { bound() }
+
+    @Test fun `equivalent Home Assistant origins cannot admit a peer certificate replacement`() {
+        val origins = listOf(
+            "https://ha.example" to "https://HA.EXAMPLE.:443/alternate-path",
+            "https://[2001:db8::1]" to "https://[2001:0db8:0:0:0:0:0:1]:443",
+        )
+        for (peer in listOf(lanPeer, "127.0.0.1")) for ((currentUrl, alias) in origins) {
+            post(peer, mapOf("ha_url" to alias, key to pem("selfB")), { config, response ->
+                assertEquals(HttpStatusCode.Forbidden, response.status, response.bodyAsText())
+                assertEquals(HaTrustedCertificatesAdmission.REFUSAL_CODE, JSONObject(response.bodyAsText()).getString("error"))
+                assertEquals(currentUrl, config.haUrl)
+                assertEquals(stored("selfA"), config.certificates())
+                assertEquals("access-token", config.haToken)
+                assertEquals("refresh-token", config.haRefreshToken)
+            }) { bound(currentUrl) }
+        }
+    }
 
     @Test fun `a LAN peer cannot plant a certificate on a fresh panel without its address`() =
         post(lanPeer, mapOf(key to pem("selfB")), { config, response ->
@@ -143,6 +160,23 @@ class HaTrustedCertificatesAdmissionTest {
             assertEquals(stored("selfB"), config.certificates())
             assertNull(response.headers["X-ha-paneld-Ignored"])
         })
+
+    @Test fun `a failed handover keeps its certificate only for a final address on the same HTTPS host`() {
+        val primary = "https://127.0.0.1:9"
+        val sameHost = "https://127.0.0.1:8123"
+        for (explicitUrl in listOf("https://ha.example:8123", sameHost)) {
+            post(lanPeer, mapOf("ha_url_handover" to primary, "ha_url" to explicitUrl, key to pem("selfB")), { config, response ->
+                val body = JSONObject(response.bodyAsText())
+                assertTrue(body.getString("status").startsWith("saved"), body.toString())
+                assertEquals(explicitUrl, config.haUrl)
+                assertEquals(if (explicitUrl == sameHost) stored("selfB") else "", config.certificates())
+                assertEquals(
+                    if (explicitUrl == sameHost) null else "$key=${HaTrustedCertificatesAdmission.REFUSAL_CODE}",
+                    response.headers["X-ha-paneld-Ignored"],
+                )
+            })
+        }
+    }
 
     @Test fun `an in-flight handover cannot overwrite a newer pending Home Assistant address`() {
         val panel = AtomicReference<Config>()
@@ -216,6 +250,12 @@ class HaTrustedCertificatesAdmissionTest {
                     assertTrue(JSONObject(response.bodyAsText()).getString("status").startsWith("saved"), response.bodyAsText())
                     assertEquals(primaryUrl, config.haUrl)
                     assertEquals(delivered, config.certificates())
+                })
+                val explicitUrl = "https://ha.example:8123"
+                post(lanPeer, handover + mapOf("ha_url" to explicitUrl, key to delivered), { config, response ->
+                    assertTrue(JSONObject(response.bodyAsText()).getString("status").startsWith("saved"), response.bodyAsText())
+                    assertEquals(explicitUrl, config.haUrl)
+                    assertEquals("", config.certificates())
                 })
                 primaryAnswers.set(false)
                 post(lanPeer, handover + (key to delivered), { config, response ->

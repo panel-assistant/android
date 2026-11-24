@@ -361,6 +361,36 @@ class ConfigBundleRoutesTest {
         }
     }
 
+    @Test fun `a strict peer import cannot change a certificate by restating the same origin`() {
+        val key = HaServerTrust.SETTING_KEY
+        val currentUrl = "https://ha.example"
+        val currentCertificate = storedCertificate("selfA")
+        for (peer in listOf("192.168.50.20", "127.0.0.1")) PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            assertTrue(config.setHaConnection(currentUrl, "access-token"))
+            config.setRaw(requireNotNull(SettingsRegistry.spec(key)), currentCertificate)
+            testApplication {
+                application { mountConfigBundleRoutes(fixture, peer = { peer }) }
+                val bundle = ConfigBundle.fromValues(mapOf(
+                    "ha_url" to "https://HA.EXAMPLE.:443/another-path",
+                    key to storedCertificate("selfB"),
+                ))
+                val imported = client.post("/api/v1/config/import?strict=1") {
+                    header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    setBody(bundle.serialize())
+                }
+                val body = imported.bodyAsText()
+                assertEquals(body, HttpStatusCode.UnprocessableEntity, imported.status)
+                val result = JSONObject(body)
+                assertEquals("rejected", result.getString("status"))
+                assertEquals(key, result.getJSONArray("skipped").getString(0))
+            }
+            assertEquals(currentUrl, config.haUrl)
+            assertEquals(currentCertificate, config.stringPref(key))
+            assertEquals("access-token", config.haToken)
+        }
+    }
+
     @Test fun `LAN import cannot replace a certificate rotated during approval`() {
         val key = HaServerTrust.SETTING_KEY
         withFullReadServer { config, fixture ->
