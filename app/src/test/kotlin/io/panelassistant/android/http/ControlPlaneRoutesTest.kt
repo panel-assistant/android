@@ -24,6 +24,7 @@ import io.ktor.server.response.respondText
 import io.ktor.server.application.call
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -1334,7 +1335,11 @@ class ControlPlaneRoutesTest {
             setBody("token=$token")
         }
         assertEquals(status, response.status)
-        assertEquals(responseBody, response.bodyAsText())
+        val body = JSONObject(response.bodyAsText())
+        if (body.optString("status") == "started") {
+            assertEquals(JSONObject(InstallProgress.json()).getString("attempt_id"), body.remove("attempt_id"))
+        }
+        assertEquals(JSONObject(responseBody).toString(), body.toString())
     }
 
     private fun assertOperationLaneReleased() {

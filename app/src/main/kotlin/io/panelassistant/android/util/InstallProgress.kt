@@ -1,5 +1,6 @@
 package io.panelassistant.android.util
 
+import java.util.UUID
 import kotlinx.coroutines.Job
 
 /**
@@ -57,6 +58,7 @@ object InstallProgress {
     @Volatile var message: String = ""; private set
     @Volatile private var presentation: InstallPresentation? = null
     @Volatile private var result: OperationResult? = null
+    private var apkAttemptId: UUID? = null
     private var generation = 0L
     private var active: Ticket? = null
     private var activeConfigMutation: ConfigMutationTicket? = null
@@ -91,6 +93,7 @@ object InstallProgress {
         this.message = "Working…"
         this.presentation = presentation
         this.result = null
+        this.apkAttemptId = null
         this.running = true
         return ticket
     }
@@ -116,6 +119,13 @@ object InstallProgress {
     @Synchronized
     internal fun <T> whileIdle(action: () -> T): T? =
         if (running || activeConfigMutation != null) null else action()
+
+    /** Identify a claimed staged APK independently of its commit authority. */
+    @Synchronized
+    internal fun identifyApkAttempt(ticket: Ticket): UUID {
+        check(active == ticket)
+        return UUID.randomUUID().also { apkAttemptId = it }
+    }
 
     /** Verify an explicitly threaded operation ticket without exposing the current owner. */
     @Synchronized
@@ -202,6 +212,7 @@ object InstallProgress {
     ): Boolean {
         if (running || activeConfigMutation != null) return false
         this.component = "Restore"
+        this.apkAttemptId = null
         this.message = result
         this.result = structured
         this.presentation = presentation
@@ -225,6 +236,7 @@ object InstallProgress {
         append("{\"running\":").append(running)
         append(",\"component\":").append(Json.str(component))
         append(",\"message\":").append(Json.str(message))
+        apkAttemptId?.let { append(",\"attempt_id\":").append(Json.str(it.toString())) }
         append(",\"restore_interrupted\":").append(restoreInterrupted)
         presentation?.let { append(",\"presentation\":").append(it.json()) }
         result?.let { append(",\"result\":").append(resultJson(it)) }

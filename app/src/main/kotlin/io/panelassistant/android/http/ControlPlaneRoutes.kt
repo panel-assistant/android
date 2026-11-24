@@ -421,8 +421,9 @@ internal fun startApkCommit(routes: ControlPlaneRouteDependencies, commit: ApkCo
             """{"status":"stale-or-missing"}""",
         )
     }
+    val attemptId = InstallProgress.identifyApkAttempt(progress)
     dependencies.startInstall(claimed, progress)
-    return ControlPlaneAnswer(HttpStatusCode.OK, """{"status":"started"}""")
+    return ControlPlaneAnswer(HttpStatusCode.OK, """{"status":"started","attempt_id":"$attemptId"}""")
 }
 
 /** Whether candidate APK bytes reached the staging file, or the exact wire refusal if they did not.

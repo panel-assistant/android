@@ -41,6 +41,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -75,8 +76,10 @@ class ControlPlaneDoorTest {
     private val installed = LinkedBlockingQueue<ByteArray>()
     private val inspections = AtomicInteger()
     private var hardened = false
+    private var installTicket: InstallProgress.Ticket? = null
+    private val canonicalUuid = Regex("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 
-    private fun upload(maxBytes: Long) = ApkUploadRouteDependencies(
+    private fun upload(maxBytes: Long, finishInstall: Boolean) = ApkUploadRouteDependencies(
         enabled = { true },
         rootAvailable = { true },
         pending = pending,
@@ -87,12 +90,13 @@ class ControlPlaneDoorTest {
         },
         startInstall = { entry, progress ->
             installed.put(entry.file.readBytes())
-            InstallProgress.finish(progress, "installed")
+            installTicket = progress
+            if (finishInstall) InstallProgress.finish(progress, "installed")
         },
         maxBytes = maxBytes,
     )
 
-    private fun ApplicationTestBuilder.mount(peer: String? = null, maxBytes: Long = 1024) {
+    private fun ApplicationTestBuilder.mount(peer: String? = null, maxBytes: Long = 1024, finishInstall: Boolean = true) {
         val routes = ControlPlaneRouteDependencies(
             playAudio = { true },
             installComponent = { _, _, _ -> true },
@@ -103,7 +107,7 @@ class ControlPlaneDoorTest {
                 })
             },
             backupFileStem = { "test-panel" },
-            apkUpload = upload(maxBytes),
+            apkUpload = upload(maxBytes, finishInstall),
             // What the server's own authorizeSensitive decides, with this test's security mode.
             authorize = { call, operation, payload, summary ->
                 authorizeSensitiveRequest(call, hardened, operation, payload, summary, LocalApprovalBroker.instance)
@@ -133,7 +137,13 @@ class ControlPlaneDoorTest {
         assertEquals(staged.toString(), "applied", staged.optString("outcome"))
         assertEquals("apk-token", resultOf(staged).optString("token"))
         assertEquals(committed.toString(), "applied", committed.optString("outcome"))
-        assertEquals("started", resultOf(committed).optString("status"))
+        val accepted = resultOf(committed)
+        assertEquals("started", accepted.optString("status"))
+        val attemptId = accepted.optString("attempt_id")
+        assertTrue(accepted.toString(), canonicalUuid.matches(attemptId))
+        val status = JSONObject(InstallProgress.json())
+        assertFalse(status.getBoolean("running"))
+        assertEquals(attemptId, status.optString("attempt_id"))
         val bytes = installed.poll(10, TimeUnit.SECONDS)
         assertNotNull("the committed entry was installed", bytes)
         assertArrayEquals(apk, bytes)
@@ -169,6 +179,44 @@ class ControlPlaneDoorTest {
         assertNull("nothing was installed", installed.poll(200, TimeUnit.MILLISECONDS))
         assertNotNull("the upload is still pending", pending.peek("apk-token"))
         assertFalse(InstallProgress.running)
+    }
+
+    @Test fun anHttpCommitIdentifiesOnlyItsOwnRunningAndFinishedStatus() = testApplication {
+        mount(finishInstall = false)
+        stage()
+        val accepted = commitStagedApk()
+        try {
+            val attemptId = accepted.optString("attempt_id")
+            assertTrue(accepted.toString(), canonicalUuid.matches(attemptId))
+            val running = JSONObject(InstallProgress.json())
+            assertTrue(running.getBoolean("running"))
+            assertEquals(attemptId, running.optString("attempt_id"))
+        } finally {
+            InstallProgress.finish(checkNotNull(installTicket), "installed")
+        }
+
+        val finished = JSONObject(InstallProgress.json())
+        assertFalse(finished.getBoolean("running"))
+        assertEquals(accepted.getString("attempt_id"), finished.optString("attempt_id"))
+
+        stage()
+        val later = commitStagedApk()
+        try {
+            val laterId = later.optString("attempt_id")
+            assertTrue(later.toString(), canonicalUuid.matches(laterId))
+            assertNotEquals(accepted.getString("attempt_id"), laterId)
+            assertEquals(laterId, JSONObject(InstallProgress.json()).optString("attempt_id"))
+        } finally {
+            InstallProgress.finish(checkNotNull(installTicket), "installed")
+        }
+
+        val next = checkNotNull(InstallProgress.start("Companion"))
+        try {
+            assertFalse(JSONObject(InstallProgress.json()).has("attempt_id"))
+        } finally {
+            InstallProgress.finish(next, "installed")
+        }
+        assertFalse(JSONObject(InstallProgress.json()).has("attempt_id"))
     }
 
     @Test fun aCommitOverHttpFromALanPeerInHardenedModeAnswersTheApprovalChallengeAndInstallsNothing() = testApplication {
@@ -207,9 +255,18 @@ class ControlPlaneDoorTest {
         assertFalse(InstallProgress.running)
     }
 
+    private suspend fun ApplicationTestBuilder.commitStagedApk(): JSONObject {
+        val response = client.post("/api/v1/install/apk/commit") {
+            contentType(ContentType.Application.FormUrlEncoded)
+            setBody("token=apk-token")
+        }
+        assertEquals(HttpStatusCode.OK, response.status)
+        return JSONObject(response.bodyAsText()).also { assertEquals("started", it.optString("status")) }
+    }
+
     private fun stage() {
         val lease = (pending.begin() as PendingUploadStore.BeginResult.Granted).lease
-        val file = temporary.newFile("inspected.apk").apply { writeText("apk") }
+        val file = temporary.newFile().apply { writeText("apk") }
         assertNotNull(pending.stage(lease, file, UploadedApkIdentity("com.example.panel", "2.4.1", "abcdef0123456789")))
     }
 
