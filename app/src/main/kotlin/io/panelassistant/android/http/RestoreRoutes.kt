@@ -2,9 +2,7 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.canonicalHaOrigin
 import io.panelassistant.android.Config
-import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.planOwnerChoices
-import io.panelassistant.android.restoredSignIn
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.haUrl
@@ -228,7 +226,7 @@ internal class RestoreRoutes(
                 ContentType.Application.Json,
                 HttpStatusCode.BadRequest,
             )
-            val configPlan = planRestoreConfig(
+            val plannedConfig = planRestoreConfig(
                 cfgObj, backupSchema, { canonicalHaOrigin(config.haUrl) }, { config.zigbeeRouterConfigured },
             ).let { plan ->
                 SettingsRegistry.automaticBrightnessBoundsError(
@@ -249,10 +247,10 @@ internal class RestoreRoutes(
                     plan.values, HaTrustedCertificatesAdmission.Current.of(config),
                 ))
             }
-            if (configPlan.errors.isNotEmpty()) {
+            if (plannedConfig.errors.isNotEmpty()) {
                 return call.respondText(
                     withInstallPresentation(
-                        """{"ok":false,"error":"invalid backup config","errors":${jarr(configPlan.errors)}}""",
+                        """{"ok":false,"error":"invalid backup config","errors":${jarr(plannedConfig.errors)}}""",
                         InstallPresentation("restore-config-invalid"),
                     ),
                     ContentType.Application.Json,
@@ -359,8 +357,8 @@ internal class RestoreRoutes(
                 HttpStatusCode.UnprocessableEntity,
             )
             if (entityState == null && (
-                    configPlan.values["dashboard_entity_overrides"].orEmpty().isNotBlank() ||
-                        configPlan.values["dashboard_entity_learning_applied"] == "true"
+                    plannedConfig.values["dashboard_entity_overrides"].orEmpty().isNotBlank() ||
+                        plannedConfig.values["dashboard_entity_learning_applied"] == "true"
                     )
             ) return call.respondText(
                 withInstallPresentation(
@@ -370,14 +368,9 @@ internal class RestoreRoutes(
                 ContentType.Application.Json,
                 HttpStatusCode.UnprocessableEntity,
             )
-            // New archives use the health protocol's reinstall link, sampled before configuration changes.
-            // Older archives retain their historical pre-restore panel-name classification.
-            val samePanel = BackupIdentity.sameRestoreDevice(
-                obj,
-                config.androidId.takeIf(String::isNotBlank)?.let(::panelAssistantDiscoveryId),
-                obj.optString("panel_id").let { it.isNotEmpty() && it == config.panelId },
-            )
-            val restorableCalibrations = ProximityCalibrationBackup.restorable(obj, samePanel)
+            val samePanel = BackupIdentity.sameRestoreDevice(obj, panelAssistantDiscoveryId(config.deviceUid))
+            val archivedCalibrations = ProximityCalibrationBackup.restorable(obj, samePanel = true)
+            val restorableCalibrations = archivedCalibrations.takeIf { samePanel }.orEmpty()
             var archivedState = emptyList<ConfigVault.StateRow>()
             val restorableState = if (
                 archiveManifest != null && stateDisposition == StateArchiveSection.Disposition.RESTORABLE
@@ -405,6 +398,23 @@ internal class RestoreRoutes(
                     HttpStatusCode.UnprocessableEntity,
                 )
             } else emptyList()
+            val managedSignIn = try {
+                archivedManagedSignIn(obj, plannedConfig.values, archivedState)
+            } catch (_: IllegalArgumentException) {
+                return call.respondText(
+                    withInstallPresentation(
+                        """{"ok":false,"error":"invalid backup config","errors":["invalid HA sign-in metadata"]}""",
+                        InstallPresentation("restore-config-invalid"),
+                    ),
+                    ContentType.Application.Json,
+                    HttpStatusCode.UnprocessableEntity,
+                )
+            }
+            val configPlan = if (managedSignIn != null && !samePanel) {
+                plannedConfig.withoutArchivedManagedSignIn()
+            } else {
+                plannedConfig.copy(managedSignIn = managedSignIn)
+            }
             val ownerProfile = obj.optJSONObject("owner_profile")
             val profileMatches = config.profile?.let { profile ->
                 ownerProfile?.optString("id") == profile.id && ownerProfile?.optString("revision") == profile.revision
@@ -423,7 +433,8 @@ internal class RestoreRoutes(
                 HttpStatusCode.UnprocessableEntity,
             )
             val restorableIssues = io.panelassistant.android.persistence.DashboardIssueBackup.admitted(archivedIssues, entityState)
-            val stateSkipped = ownerChoices.skipped.size + archivedIssues.size - restorableIssues.size +
+            val stateSkipped = archivedCalibrations.size - restorableCalibrations.size +
+                ownerChoices.skipped.size + archivedIssues.size - restorableIssues.size +
                 (StateBackupPolicy.restorableRows(archivedState, true).size -
                     StateBackupPolicy.restorableRows(archivedState, samePanel).size)
             val profilePayload = profilesObj?.let {
@@ -522,7 +533,10 @@ internal class RestoreRoutes(
                 )
             }
             if (dryRun) {
-                val preview = configPlan.withAvailableLiveSettings(capabilities(), config.adbKeepOff)
+                val preview = config.synchronizedTransaction {
+                    configPlan.withAvailableLiveSettings(capabilities(), config.adbKeepOff)
+                        .admitManagedSignIn(config)
+                }
                 requestAccepted = true
                 return call.respondText(
                     """{"ok":true,"dry_run":true,"panel_id":${Json.str(obj.optString("panel_id"))},""" +
@@ -532,7 +546,7 @@ internal class RestoreRoutes(
             }
             if (!call.origin.canChangeHaBinding) {
                 val requiresOwner = config.synchronizedTransaction {
-                    val restored = restoredSignIn(configPlan.values, config.haAuthSnapshot(), System.currentTimeMillis() / 1000)
+                    val restored = configPlan.admitSignIn(config, System.currentTimeMillis() / 1000).values
                     config.importRequiresHaBindingOwner(restored)
                 }
                 if (requiresOwner) return call.respondHaBindingOwnerRequired()

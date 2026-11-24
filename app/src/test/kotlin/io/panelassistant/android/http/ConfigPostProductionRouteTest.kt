@@ -5,10 +5,13 @@ import io.panelassistant.android.testsupport.scratchDirectory
 import io.panelassistant.android.PanelCommandDispatcher
 import io.panelassistant.android.PanelStateCore
 import io.panelassistant.android.Config
+import io.panelassistant.android.HaConnectionAdvertisement
+import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.LiveSettingApplyResult
 import io.panelassistant.android.LiveSettingAuthority
 import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.dispatchLiveSetting
+import io.panelassistant.android.commitPanelLocalAccount
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.SettingsRegistry
@@ -21,6 +24,7 @@ import io.panelassistant.android.haToken
 import io.panelassistant.android.haUrl
 import io.panelassistant.android.haRefreshToken
 import io.panelassistant.android.haAuthSnapshot
+import io.panelassistant.android.haRouteEpoch
 import io.panelassistant.android.setHaClientId
 import io.panelassistant.android.setHaTokenExpiry
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
@@ -40,6 +44,7 @@ import io.panelassistant.android.dashboard.EntityCatalogStore
 import io.panelassistant.android.persistence.ProximityCalibrationBackup
 import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.util.Cached
+import io.panelassistant.android.util.ConfigUpgradeBackup
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.panelassistant.android.util.RendererPreparationState
@@ -617,6 +622,140 @@ class ConfigPostProductionRouteTest {
             }
         }
 
+    @Test fun `settings saves imports and app upgrades keep HA login out of revision files`() =
+        withFullReadServer { config, fixture ->
+            setField(fixture.server, "revisions", RevisionStore(fixture.directory))
+            assertTrue(config.setHaConnection("https://ha.test", "managed-access"))
+            config.setHaRefreshToken("managed-refresh")
+            config.setHaClientId("https://ha.test/")
+            config.setHaTokenExpiry(2_345_678_901L)
+            val observations = PaneldServer::class.java.getDeclaredField("managementObservations")
+                .apply { isAccessible = true }.get(fixture.server) as ManagementObservations
+            val observedHardware = requireNotNull(observations.snapCache.peek())
+            testApplication {
+                application { fixture.mount(this) }
+                val saved = client.submitForm("/api/v1/config", Parameters.build {
+                    append("friendly_name", "Saved panel")
+                }) { accept(ContentType.Application.Json) }
+                assertEquals(HttpStatusCode.OK, saved.status, saved.bodyAsText())
+                observations.snapCache.set(observedHardware)
+                val incoming = mapOf(
+                    "friendly_name" to "Imported panel",
+                    "ha_url" to "https://other-ha.test",
+                    "ha_token" to "backup-access",
+                    "ha_refresh_token" to "backup-refresh",
+                    "ha_client_id" to "https://other-ha.test/",
+                    "ha_token_expiry" to "2345678902",
+                )
+                val imported = client.post("/api/v1/config/import") {
+                    setBody(ConfigBundle.fromValues(incoming).serialize())
+                }
+                assertEquals(HttpStatusCode.OK, imported.status, imported.bodyAsText())
+                val importedValues = config.haAuthSnapshot()
+                assertEquals(incoming["ha_url"], importedValues.url)
+                assertEquals(incoming["ha_token"], importedValues.accessToken)
+                assertEquals(incoming["ha_refresh_token"], importedValues.refreshToken)
+                assertEquals(incoming["ha_client_id"], importedValues.clientId)
+                assertEquals(2_345_678_902L, importedValues.tokenExpiry)
+
+                ConfigUpgradeBackup.writeSnapshot(config, fixture.directory)
+                val revisions = File(fixture.directory, "config-revisions").listFiles().orEmpty().map { file ->
+                    requireNotNull(ConfigBundle.parse(file.readText())).values
+                }
+                assertEquals(3, revisions.size)
+                assertEquals(setOf("Contract panel", "Saved panel", "Imported panel"), revisions.map { it["friendly_name"] }.toSet())
+                val connectionKeys = incoming.keys - "friendly_name"
+                for (revision in revisions) {
+                    assertTrue(revision.keys.intersect(connectionKeys).isEmpty(), "revision contains HA connection fields")
+                }
+            }
+        }
+
+    @Test fun `legacy plaintext revision restores settings while preserving the current HA connection`() =
+        withFullReadServer { config, fixture ->
+            setField(fixture.server, "revisions", RevisionStore(fixture.directory))
+            assertTrue(config.setHaConnection("https://ha.test", "managed-access"))
+            config.setHaRefreshToken("managed-refresh")
+            config.setHaClientId("https://ha.test/")
+            config.setHaTokenExpiry(2_345_678_901L)
+            val current = config.haAuthSnapshot()
+            val currentRouteEpoch = config.haRouteEpoch()
+            val observations = PaneldServer::class.java.getDeclaredField("managementObservations")
+                .apply { isAccessible = true }.get(fixture.server) as ManagementObservations
+            val observedHardware = requireNotNull(observations.snapCache.peek())
+            testApplication {
+                application { fixture.mount(this) }
+                for ((index, url) in listOf(current.url, "https://old-ha.test", "").withIndex()) {
+                    val id = index + 1L
+                    val oldName = "Historical panel $id"
+                    val historical = ConfigBundle.fromValues(
+                        mapOf(
+                            "friendly_name" to oldName,
+                            "ha_url" to url,
+                            "ha_token" to "retired-access",
+                            "ha_refresh_token" to "retired-refresh",
+                            "ha_client_id" to "https://old-client.test/",
+                            "ha_token_expiry" to "2345678900",
+                        ),
+                        kind = ConfigBundle.KIND_REVISION,
+                    )
+                    File(fixture.directory, "config-revisions/$id.json").writeText(historical.serialize())
+                    observations.snapCache.set(observedHardware)
+                    val restored = client.post("/api/v1/config/revisions/$id/restore")
+                    assertEquals(HttpStatusCode.OK, restored.status, restored.bodyAsText())
+                    assertEquals("restored", JSONObject(restored.bodyAsText()).getString("status"))
+                    assertEquals(oldName, config.friendlyName)
+                    assertEquals(current, config.haAuthSnapshot())
+                    assertEquals(currentRouteEpoch, config.haRouteEpoch())
+                }
+            }
+        }
+
+    @Test fun `opt-in portable export carries legacy credentials and omits managed login`() =
+        withFullReadServer { config, fixture ->
+            val origin = "https://ha.test"
+            assertTrue(config.setHaConnection(origin, "setup-access"))
+            config.setHaRefreshToken("setup-refresh")
+            config.setHaClientId("$origin/")
+            config.setHaTokenExpiry(2_345_678_900L)
+            testApplication {
+                application { fixture.mount(this) }
+                suspend fun exportWithSecrets(): Map<String, String> {
+                    val response = client.get("/api/v1/config/export?include_secrets=1")
+                    assertEquals(HttpStatusCode.OK, response.status)
+                    return requireNotNull(ConfigBundle.parse(response.bodyAsText())).values
+                }
+                val before = exportWithSecrets()
+                val connection = mapOf(
+                    "ha_token" to "setup-access",
+                    "ha_refresh_token" to "setup-refresh",
+                    "ha_client_id" to "$origin/",
+                    "ha_token_expiry" to "2345678900",
+                )
+                assertEquals(connection, before.filterKeys { it in connection })
+
+                val instanceId = "a".repeat(32)
+                val setupUserId = "b".repeat(32)
+                val managedUserId = "c".repeat(32)
+                assertTrue(HaConnectionRoutes.learn(
+                    config, HaConnectionRoutes.current(config),
+                    HaConnectionAdvertisement(instanceId, setupUserId, listOf(origin)),
+                ))
+                val candidate = config.haAuthSnapshot().copy(
+                    accessToken = "managed-access", refreshToken = "managed-refresh", tokenExpiry = 2_345_678_901L,
+                )
+                assertTrue(config.commitPanelLocalAccount(
+                    HaConnectionRoutes.current(config), candidate, instanceId, managedUserId,
+                ) { true })
+
+                val after = exportWithSecrets()
+                assertTrue(after.keys.intersect(connection.keys).isEmpty(), "portable export contains managed login fields")
+                assertEquals(origin, after["ha_url"])
+                assertEquals(before["friendly_name"], after["friendly_name"])
+                assertEquals(candidate, config.haAuthSnapshot())
+            }
+        }
+
     @Test fun `retired updater form and JSON posts cannot persist settings or start work`() =
         withRouteConfig { config, persistence, server, live ->
             setField(server, "onInstallComponent", { _: String, _: String, _: String ->
@@ -827,13 +966,13 @@ class ConfigPostProductionRouteTest {
     )
 
     /**
-     * Backup on one install, reinstall (an empty model table), restore: the calibration comes back, the
-     * running runtime is told to take it up, and a calibration the new install already made is kept.
-     * Onto another panel, or from a row that will not load, nothing is written.
+     * The original install can recover a missing model and keeps an existing one.
+     * A factory image link with a different installation identity cannot transfer calibration.
      */
-    @Test fun `a reinstall and restore of the same panel brings its proximity calibration back`() =
+    @Test fun `the original installation can recover its proximity calibration after a rename`() =
         withFullReadServer { config, fixture ->
             config.setPanelId("calibrated_panel")
+            config.ensureDeviceUid { "original-calibrated-panel" }
             val saved = savedCalibration()
             val other = savedCalibration(source = "android-hal|other-sensor|build=fixture")
             val builder = fixture.backupBuilder(null, config, calibrations = CalibrationTable(saved, other)) { spec, live ->
@@ -860,9 +999,10 @@ class ConfigPostProductionRouteTest {
                         }
                     }
 
-                    val reinstalled = CalibrationTable()
-                    restore(artifact.file.readBytes(), reinstalled)
-                    assertEquals(mapOf(saved.fingerprint to saved, other.fingerprint to other), reinstalled.rows.toMap())
+                    config.setPanelId("renamed_panel")
+                    val empty = CalibrationTable()
+                    restore(artifact.file.readBytes(), empty)
+                    assertEquals(mapOf(saved.fingerprint to saved, other.fingerprint to other), empty.rows.toMap())
                     assertEquals(1, reloads)
 
                     // A calibration made on this install since is never replaced by the archive's older copy.
@@ -882,10 +1022,18 @@ class ConfigPostProductionRouteTest {
                     restore(damaged, partial)
                     assertEquals(mapOf(saved.fingerprint to saved), partial.rows.toMap())
 
-                    // Another panel: its hardware is not this one's, so nothing is written.
-                    config.setPanelId("another_panel")
+                    val ambiguous = rewriteManifest(artifact.file) { manifest ->
+                        manifest.put("legacy_did", io.panelassistant.android.panelAssistantDiscoveryId("common-factory-id"))
+                        manifest.remove("discovery_id")
+                    }
+                    val noProof = CalibrationTable()
+                    restore(ambiguous, noProof)
+                    assertTrue(noProof.rows.isEmpty())
+                    val foreign = rewriteManifest(artifact.file) { manifest ->
+                        manifest.put("discovery_id", io.panelassistant.android.panelAssistantDiscoveryId("another-installation"))
+                    }
                     val elsewhere = CalibrationTable()
-                    restore(artifact.file.readBytes(), elsewhere)
+                    restore(foreign, elsewhere)
                     assertTrue(elsewhere.rows.isEmpty())
                 }
             }

@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import io.panelassistant.android.Config.Companion.CONFIG_LOCK
 import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.Validation
+import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.dashboard.HomeDashboardLaunchCache
 import io.panelassistant.android.util.HaLink
 
@@ -163,6 +164,9 @@ val Config.haTokenExpiry: Long get() = longPref("ha_token_expiry")
 val Config.haClientId: String get() = stringPref("ha_client_id")
 
 internal val Config.haEffectiveUrl: String get() = HaConnectionRoutes.current(this).url
+
+internal fun Config.managedHaRefreshFingerprint(): String =
+    prefs.getString(HaConnectionRoutes.MANAGED_REFRESH_KEY, "").orEmpty()
 
 internal fun Config.haConnectionRecord(): String = prefs.getString(HaConnectionRoutes.RECORD_KEY, "").orEmpty()
 /** The last Home Assistant facts Panel Assistant stated, with the account they belong to ([io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore]). */
@@ -324,6 +328,48 @@ internal fun Config.setHaRefreshedTokenIfOwned(
         putString("ha_token", access)
         putLong("ha_token_expiry", expiryEpochSec)
     }
+}
+
+/** Replace the live auth and route in one durable write without recording an import/restore revision. */
+internal fun Config.commitPanelLocalAccount(
+    expected: HaConnectionRoute,
+    candidate: HaAuthSnapshot,
+    instanceId: String,
+    userId: String,
+    isSessionCurrent: () -> Boolean,
+): Boolean = synchronized(CONFIG_LOCK) {
+    if (HaConnectionRoutes.localAccountCutoverRoute(this, expected, instanceId, userId) != expected) return@synchronized false
+    val serving = admittedHaUrl(candidate.url) ?: return@synchronized false
+    if (serving != candidate.url || serving != HaConnectionRoutes.httpsOrigin(expected.url) ||
+        !isSessionCurrent()
+    ) return@synchronized false
+    // The configured HTTPS origin remains recoverable independently of later advertisements.
+    val configured = expected.owner.url.takeIf { HaConnectionRoutes.httpsOrigin(it) != null } ?: serving
+    val owner = candidate.copy(url = configured).stableOwner()
+    if (owner == expected.owner) return@synchronized false
+    val record = HaConnectionRoutes.localAccountConnectionRecord(this, expected.owner, owner, serving, instanceId, userId)
+        ?: return@synchronized false
+    val committed = durableCommit {
+        forgetHaRoutes(this)
+        putString(HaConnectionRoutes.RECORD_KEY, record)
+        // The transport policy survives edits that discard learned routes while retaining this grant.
+        putString(HaConnectionRoutes.MANAGED_REFRESH_KEY, HaConnectionRoutes.refreshFingerprint(owner.refreshToken))
+        stageDashboardEntityHaUrlChange(this, configured)
+        clearHaDeviceLink(this)
+        clearSetupRenderAttestation(this)
+        remove("dashboard_launch_path")
+        remove("dashboard_launch_path_owner")
+        putString("ha_url", configured)
+        putString("ha_token", candidate.accessToken)
+        putString("ha_refresh_token", candidate.refreshToken)
+        putLong("ha_token_expiry", candidate.tokenExpiry)
+        putString("ha_client_id", candidate.clientId)
+    }
+    if (committed) {
+        haOAuthAttemptEpoch.incrementAndGet()
+        BuiltinDashboard.invalidateSetupRenderProof()
+    }
+    committed
 }
 
 /** Set (or clear, with "") the OAuth refresh token — provisioning path. */

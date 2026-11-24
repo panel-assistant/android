@@ -19,6 +19,8 @@ import io.panelassistant.android.panelassistant.PanelAssistantTransportOwner
 import io.panelassistant.android.panelassistant.PanelNotificationAudioSink
 import io.panelassistant.android.panelassistant.PanelAssistantVoice
 import io.panelassistant.android.panelassistant.PanelAssistantVoiceStream
+import io.panelassistant.android.panelassistant.PanelLocalAccountCutover
+import io.panelassistant.android.panelassistant.PanelLocalAccountManagement
 import io.panelassistant.android.panelassistant.panelAssistantTransportDemand
 import io.panelassistant.android.sensors.DashboardHaApiSessionProvider
 import io.panelassistant.android.sensors.HaExactEntityStreamOwner
@@ -119,13 +121,23 @@ internal fun Config.withBackupReclaimOwner(
 }
 
 /**
- * The current route's Panel Assistant refused the hello `entry_removed`: it removed this panel, so its
- * `rest_api_optional` grant no longer holds and the REST API serves again, which the next Home Assistant's Add
- * panel needs (its setup read and handover come from an address that is not the old session's).
+ * An authenticated removal retires a current legacy session grant. After explicit recovery sign-in,
+ * the matching proof admits the new Core's setup read and preserves the REST policy.
  */
-internal fun releaseRemovedEntry(config: Config, route: HaConnectionRoute?): Boolean {
+internal fun releaseRemovedEntry(
+    config: Config,
+    route: HaConnectionRoute?,
+    readdSetupProof: String? = null,
+): Boolean {
     if (route == null) return false
-    return config.synchronizedTransaction { sameBinding(config, route) && config.forgetRestApiSession() }
+    return config.synchronizedTransaction {
+        when {
+            !sameBinding(config, route) -> false
+            readdSetupProof != null -> config.allowRemovedPanelSetup(readdSetupProof)
+            config.managedReaddSetupProof() != null || HaConnectionRoutes.isManaged(config, route.owner) -> false
+            else -> config.forgetRestApiSession()
+        }
+    }
 }
 
 /**
@@ -269,6 +281,12 @@ internal class ServiceHaLinks(
                 reclaim = { op, args, authenticated, admit ->
                     server().reclaimRequest(op, args, authenticated, managementBlobs, admit)
                 },
+                localAccount = PanelLocalAccountManagement(config, PanelLocalAccountCutover(config, onCommitted = {
+                    scope.launch {
+                        if (!teardownBoundary.isStopping) server().onPanelLocalAccountCommitted()
+                    }
+                    refreshPanelAssistantTransport()
+                })),
             ) { op, args, onPending -> server().managementRequest(op, args, onPending, haSessionAuthority) },
             withReclaimBinding = { demand, action -> config.withBackupReclaimOwner(teardownBoundary, demand, action) },
             onConnected = config::markPanelAssistantConnected,
@@ -294,6 +312,7 @@ internal class ServiceHaLinks(
             retireNotificationAudio = cancelNotificationAudio,
             sharedSettings = io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.of(config),
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },
+            isManagedRoute = { route -> HaConnectionRoutes.isManaged(config, route.owner) },
             prepareFilterDocument = { session, accepted, whileCurrent ->
                 session.route?.takeIf { route ->
                     config.synchronizedTransaction { captureLegacyAutoIdentity(config, route, allowAdopted = true) != null }
@@ -318,7 +337,10 @@ internal class ServiceHaLinks(
                     }
                 })
             },
-            onEntryRemoved = { session -> releaseRemovedEntry(config, session.route) },
+            readdSetupProof = { route ->
+                config.synchronizedTransaction { config.managedReaddSetupProof().takeIf { sameBinding(config, route) } }
+            },
+            onEntryRemoved = { session, proof -> releaseRemovedEntry(config, session.route, proof) },
             checkPreferred = {
                 val route = HaConnectionRoutes.preferredCandidate(config)
                 if (route == null) false else {

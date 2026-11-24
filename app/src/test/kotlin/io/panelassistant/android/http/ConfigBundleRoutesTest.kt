@@ -97,26 +97,26 @@ class ConfigBundleRoutesTest {
         }
     }
 
-    @Test fun `a stored revision can change the managed connection only for the owner`() {
+    @Test fun `restoring a revision preserves the managed connection for local and remote callers`() {
         PaneldServerHttpFixture().use { fixture ->
             val config = fixture.config
             assertTrue(config.setHaConnection("http://a.test:8123", "a-access"))
             val revision = RevisionStore(fixture.directory).snapshot(ConfigBundle.fromValues(
-                mapOf("ha_url" to "http://b.test:8123"), kind = ConfigBundle.KIND_REVISION,
+                mapOf("ha_url" to "http://b.test:8123", "friendly_name" to "Recovered panel"), kind = ConfigBundle.KIND_REVISION,
             ))
             activateManagedRestPolicy(config)
             var peer = "192.0.2.10"
             testApplication {
                 application { mountConfigBundleRoutes(fixture, peer = { peer }) }
                 val path = "/api/v1/config/revisions/$revision/restore"
-                val denied = client.post(path)
-                assertEquals(denied.bodyAsText(), HttpStatusCode.Forbidden, denied.status)
-                assertEquals("http://a.test:8123", config.haAuthSnapshot().url)
-
-                peer = "127.0.0.1"
-                val local = client.post(path)
-                assertEquals(local.bodyAsText(), HttpStatusCode.OK, local.status)
-                assertEquals("http://b.test:8123", config.haAuthSnapshot().url)
+                val initial = config.haAuthSnapshot()
+                for (address in listOf("192.0.2.10", "127.0.0.1")) {
+                    peer = address
+                    val restored = client.post(path)
+                    assertEquals(restored.bodyAsText(), HttpStatusCode.OK, restored.status)
+                    assertEquals("Recovered panel", config.friendlyName)
+                    assertEquals(initial, config.haAuthSnapshot())
+                }
             }
         }
     }

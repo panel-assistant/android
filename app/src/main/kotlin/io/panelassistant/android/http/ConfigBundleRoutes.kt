@@ -3,6 +3,8 @@ package io.panelassistant.android.http
 import io.panelassistant.android.canonicalHaOrigin
 import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardEntityBackupState
+import io.panelassistant.android.HA_SIGN_IN_KEYS
+import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.Migrations
@@ -10,8 +12,11 @@ import io.panelassistant.android.config.Scope
 import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.Validation
+import io.panelassistant.android.config.withoutRevisionHaConnection
+import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.haUrl
 import io.panelassistant.android.security.SensitiveOperation
+import io.panelassistant.android.stableOwner
 import io.panelassistant.android.util.Json
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -35,7 +40,7 @@ internal class ConfigBundleRoutes(
     private val planEntityBackup: (org.json.JSONObject) -> DashboardEntityBackupState,
     private val capabilities: () -> Capabilities,
 ) {
-    /** Export a versioned config bundle. Secrets are excluded unless `?include_secrets=1`. */
+    /** Export a versioned config bundle. `?include_secrets=1` can include portable credentials. */
     suspend fun handleConfigExport(call: OpCall) {
         val includeSecrets = call.request.queryParameters["include_secrets"] == "1"
         if (includeSecrets && !authorizeSensitive(
@@ -46,16 +51,21 @@ internal class ConfigBundleRoutes(
             )
         ) return
         val live = values.liveValues()
-        val values = projectConfigSnapshot(
-            specs = SettingsRegistry.settable().filter { includeSecrets || !it.secret },
-            zigbeeRouterConfigured = config.zigbeeRouterConfigured,
-            effectiveValue = { values.effectiveValue(it, live) },
-        )
-        values.putAll(persistedExposureValues(config))
-        val bundle = ConfigBundle.fromValues(
-            values, exportedAt = System.currentTimeMillis().toString(), exportedBy = config.panelId,
-        )
-        call.response.headers.append("Content-Disposition", "attachment; filename=\"${config.panelId}-config.json\"")
+        val bundle = config.synchronizedTransaction {
+            // Read the login policy and its values in the same generation as cutover.
+            val managed = HaConnectionRoutes.isManaged(config, config.haAuthSnapshot().stableOwner())
+            val settings = projectConfigSnapshot(
+                specs = SettingsRegistry.settable().filter { includeSecrets || !it.secret },
+                zigbeeRouterConfigured = config.zigbeeRouterConfigured,
+                excludedKeys = if (managed) HA_SIGN_IN_KEYS else emptySet(),
+                effectiveValue = { values.effectiveValue(it, live) },
+            )
+            settings.putAll(persistedExposureValues(config))
+            ConfigBundle.fromValues(
+                settings, exportedAt = System.currentTimeMillis().toString(), exportedBy = config.panelId,
+            )
+        }
+        call.response.headers.append("Content-Disposition", "attachment; filename=\"${bundle.exportedBy}-config.json\"")
         call.respondText(bundle.serialize(), ContentType.Application.Json)
     }
 
@@ -272,7 +282,7 @@ internal class ConfigBundleRoutes(
         val ordinaryValues = bundle.values.filterKeys { !it.startsWith("$ENTITY_REVISION_PREFIX.") }
         val (migrated, _) = Migrations.migrate(bundle.schema, ordinaryValues)
         val accepted = LinkedHashMap<String, String>()
-        for ((key, raw) in migrated) {
+        for ((key, raw) in migrated.withoutRevisionHaConnection()) {
             if (SettingsRegistry.isPersistedExposure(key)) {
                 SettingValue.parseBool(raw)?.let { accepted[key] = it.toString() }
                 continue

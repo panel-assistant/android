@@ -389,6 +389,7 @@ internal object PanelAssistantTransportProtocol {
         notificationAudio: Boolean = false,
         /** Sent only beside `management`; codes, bounded like [capabilities]. */
         features: List<String> = FEATURES,
+        readdSetupProof: String? = null,
     ): String = JSONObject()
         .put("id", id)
         .put("type", COMMAND_HELLO)
@@ -415,6 +416,7 @@ internal object PanelAssistantTransportProtocol {
         .apply { if (presence != null) put("presence", presence) }
         .apply { if (notificationAudio && CAPABILITY_NOTIFICATION_RICH in capabilities) put("notification_audio", true) }
         .apply { if (addresses.isNotEmpty()) put("addresses", JSONArray(addresses)) }
+        .apply { if (readdSetupProof != null) put("readd_setup_proof", readdSetupProof) }
         // An explicit statement that these channels cannot be served here, so the integration removes their
         // entities; a channel merely absent from both lists changes nothing. Omitted when empty.
         .apply { if (unsupported.isNotEmpty()) put("unsupported", JSONArray(unsupported)) }
@@ -726,8 +728,14 @@ internal object PanelAssistantTransportProtocol {
             deadlineMs = deadline(event),
             args = if (op == "webview.install") webViewInstallArgs(event) else event.optJSONObject("args"),
             origin = relayOrigin(event),
-            argsMalformed = (op in setOf("entity_filter.apply", "entity_filter.release", "adb.prepare", "adb.release")) &&
-                event.has("args") && event.opt("args") !is JSONObject,
+            argsMalformed = op in setOf(
+                "entity_filter.apply",
+                "entity_filter.release",
+                "adb.prepare",
+                "adb.release",
+                PanelLocalAccountManagement.PROBE,
+                PanelLocalAccountManagement.OFFER,
+            ) && event.has("args") && event.opt("args") !is JSONObject,
         )
     }
 

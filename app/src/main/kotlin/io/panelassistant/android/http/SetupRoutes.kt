@@ -2,8 +2,8 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.GuidedSetupPresence
 import io.ktor.http.ContentType
-import io.ktor.http.HttpStatusCode
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
@@ -19,7 +19,10 @@ internal fun Route.setupRoutes(state: () -> SetupState) = ops {
         call.respondText("{\"ok\":true}", ContentType.Application.Json)
     }
     post("/setup/home-dashboard") {
-        state().chooseHomeDashboard()
+        if (!state().chooseHomeDashboard()) {
+            call.respondText("configuration commit failed\n", status = HttpStatusCode.InternalServerError)
+            return@post
+        }
         call.respondText("{\"ok\":true}", ContentType.Application.Json)
     }
     post("/setup/entity-filter") {
@@ -41,6 +44,11 @@ internal fun Route.setupRoutes(state: () -> SetupState) = ops {
             GuidedSetupPresence.noteHeartbeat(android.os.SystemClock.elapsedRealtime())
         }
         call.response.headers.append(HttpHeaders.CacheControl, "no-store")
-        call.respondText(state().setupJourneyJson(), ContentType.Application.Json)
+        val body = if (call.http?.attributes?.contains(ReaddSetupRead) == true) {
+            "{\"complete\":${state().setupComplete()}}"
+        } else {
+            state().setupJourneyJson()
+        }
+        call.respondText(body, ContentType.Application.Json)
     }
 }

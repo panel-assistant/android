@@ -117,7 +117,7 @@ internal class AcceptedConfigTransaction(
         entityState: DashboardEntityBackupState? = null,
         existingOperationTicket: InstallProgress.Ticket? = null,
         haBindingOwnerAuthorized: Boolean = false,
-        onDurableRevision: (String, ApplyAcceptedResult.Applied) -> Unit = { _, _ -> },
+        onDurableRevision: (String, ApplyAcceptedResult.Applied, HaAuthOwner) -> Unit = { _, _, _ -> },
         afterCommitBeforeRenderer: (RendererConfigEffects, String) -> Unit = { _, _ -> },
         afterApply: () -> Unit = {},
         /** Checked once every lock is held, immediately before the commit: false makes the whole call [ApplyAcceptedResult.Stale]. */
@@ -199,6 +199,7 @@ internal class AcceptedConfigTransaction(
                     }
                 }
                 config.stageImportDependencies(editor, accepted)
+                if (expectedHaOAuthEpoch != null && haBindingOwnerAuthorized) config.stageReaddSetupProof(editor)
                 entityState?.let { config.stageDashboardEntityBackupState(editor, it) }
                 if (!config.commit(
                         editor,
@@ -216,6 +217,7 @@ internal class AcceptedConfigTransaction(
                     previous = previous,
                     live = live,
                     effects = RendererConfigEffects.between(previous.values, accepted),
+                    authOwner = config.haAuthSnapshot().stableOwner(),
                 )
             }
             earlyResult?.let { return@transaction it }
@@ -228,7 +230,7 @@ internal class AcceptedConfigTransaction(
             val pendingKeys = ArrayList<String>()
             fun receipt() = ApplyAcceptedResult.Applied(appliedKeys.toList(), pendingKeys.toList())
             fun publishDurableRevision() = onDurableRevision(
-                io.panelassistant.android.config.ConfigHash.of(values.revisionValues()), receipt(),
+                io.panelassistant.android.config.ConfigHash.of(values.revisionValues()), receipt(), phase.authOwner,
             )
             runCatching {
                 // The base transaction deliberately excludes live keys. Publish every actually durable
@@ -288,6 +290,7 @@ internal class AcceptedConfigTransaction(
         val previous: ConfigBundle,
         val live: List<Pair<String, String>>,
         val effects: RendererConfigEffects,
+        val authOwner: HaAuthOwner,
     )
 
     /** Apply renderer changes only after their preferences commit. A dashboard switch dominates all
@@ -377,12 +380,13 @@ internal class AcceptedConfigTransaction(
             capabilities = capabilities,
             revisionValues = { values, state -> transaction().values.revisionValues(values, state) },
             commitConfig = RestoreConfigCommit { accepted, entityState, expectedRevision,
-                existingOperationTicket, onDurableRevision, afterCommitBeforeRenderer, afterApply ->
+                existingOperationTicket, onDurableRevision, afterCommitBeforeRenderer, afterApply, expectedHaAuthOwner ->
                 val result = transaction().applyAccepted(
                     accepted,
                     expectedRevision = expectedRevision,
                     entityState = entityState,
                     existingOperationTicket = existingOperationTicket,
+                    expectedHaAuthOwner = expectedHaAuthOwner,
                     haBindingOwnerAuthorized = haBindingOwnerAuthorized,
                     onDurableRevision = onDurableRevision,
                     afterCommitBeforeRenderer = afterCommitBeforeRenderer,
@@ -397,12 +401,13 @@ internal class AcceptedConfigTransaction(
                 }
                 result
             },
-            rollbackConfig = { before, entityState, expectedRevision, ticket ->
+            rollbackConfig = { before, entityState, expectedRevision, ticket, expectedHaAuthOwner ->
                 transaction().applyAccepted(
                     before,
                     expectedRevision = expectedRevision,
                     entityState = entityState,
                     existingOperationTicket = ticket,
+                    expectedHaAuthOwner = expectedHaAuthOwner,
                     haBindingOwnerAuthorized = haBindingOwnerAuthorized,
                 ) is ApplyAcceptedResult.Applied
             },

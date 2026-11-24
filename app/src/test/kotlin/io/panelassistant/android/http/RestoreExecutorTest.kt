@@ -34,12 +34,12 @@ class RestoreExecutorTest {
             val executor = executor(
                 fixture,
                 applyState = { attempts++; 0 },
-                commit = RestoreConfigCommit { values, _, _, _, publish, _, afterApply ->
-                    publish("durable", applied(values))
+                commit = RestoreConfigCommit { values, _, _, _, publish, _, afterApply, authOwner ->
+                    publish("durable", applied(values), authOwner)
                     afterApply()
                     applied(values)
                 },
-                rollback = { _, _, _, _ -> error("state loss must not undo committed configuration") },
+                rollback = { _, _, _, _, _ -> error("state loss must not undo committed configuration") },
             )
             executor.execute(
                 RestoreConfigPlan(emptyMap(), emptyList(), emptyList()),
@@ -66,12 +66,12 @@ class RestoreExecutorTest {
                 try {
                     executor(
                         fixture,
-                        commit = RestoreConfigCommit { values, _, _, _, publish, _, afterApply ->
-                            publish("durable", applied(values))
+                        commit = RestoreConfigCommit { values, _, _, _, publish, _, afterApply, authOwner ->
+                            publish("durable", applied(values), authOwner)
                             afterApply()
                             applied(values)
                         },
-                        rollback = { _, _, _, _ -> error("an unavailable journal must not roll back configuration") },
+                        rollback = { _, _, _, _, _ -> error("an unavailable journal must not roll back configuration") },
                     ).execute(
                         RestoreConfigPlan(emptyMap(), emptyList(), emptyList()),
                         null, null, null, null, emptyList(), false, emptyList(), null, ticket,
@@ -104,13 +104,13 @@ class RestoreExecutorTest {
                         assertEquals(listOf("porch"), catalog.available().map { it.id })
                         notified = true
                     },
-                    commit = RestoreConfigCommit { values, _, _, _, publish, _, _ ->
+                    commit = RestoreConfigCommit { values, _, _, _, publish, _, _, authOwner ->
                         assertTrue(notified)
                         assertEquals(listOf("porch"), catalog.available().map { it.id })
-                        publish("durable", applied(values))
+                        publish("durable", applied(values), authOwner)
                         error("configuration failed after rearming")
                     },
-                    rollback = { _, _, _, _ -> rolledBack = true; true },
+                    rollback = { _, _, _, _, _ -> rolledBack = true; true },
                 )
                 executor.execute(
                     RestoreConfigPlan(emptyMap(), emptyList(), emptyList()),
@@ -137,12 +137,12 @@ class RestoreExecutorTest {
             try {
                 val executor = executor(
                     fixture,
-                    commit = RestoreConfigCommit { values, _, _, _, publish, _, _ ->
+                    commit = RestoreConfigCommit { values, _, _, _, publish, _, _, authOwner ->
                         committed = true
-                        publish("durable", applied(values))
+                        publish("durable", applied(values), authOwner)
                         applied(values)
                     },
-                    rollback = { _, _, _, _ -> error("partial import does not roll back configuration") },
+                    rollback = { _, _, _, _, _ -> error("partial import does not roll back configuration") },
                 )
                 executor.execute(
                     RestoreConfigPlan(emptyMap(), emptyList(), emptyList()),
@@ -173,13 +173,13 @@ class RestoreExecutorTest {
                     val executor = executor(
                         fixture,
                         currentValues = { before },
-                        commit = RestoreConfigCommit { values, _, _, receivedTicket, publish, _, _ ->
+                        commit = RestoreConfigCommit { values, _, _, receivedTicket, publish, _, _, authOwner ->
                             assertSame(ticket, receivedTicket)
-                            publish("first-durable-revision", applied(values))
-                            publish("latest-durable-revision", applied(values))
+                            publish("first-durable-revision", applied(values), authOwner)
+                            publish("latest-durable-revision", applied(values), authOwner)
                             error("failure after live settings were persisted")
                         },
-                        rollback = { values, _, expected, receivedTicket ->
+                        rollback = { values, _, expected, receivedTicket, _ ->
                             assertEquals(before, values)
                             assertEquals("latest-durable-revision", expected)
                             assertSame(ticket, receivedTicket)
@@ -215,14 +215,14 @@ class RestoreExecutorTest {
             try {
                 val executor = executor(
                     fixture,
-                    commit = RestoreConfigCommit { values, _, _, receivedTicket, publish, _, afterApply ->
+                    commit = RestoreConfigCommit { values, _, _, receivedTicket, publish, _, afterApply, authOwner ->
                         assertSame(ticket, receivedTicket)
                         committed = true
-                        publish("committed", applied(values))
+                        publish("committed", applied(values), authOwner)
                         afterApply()
                         applied(values)
                     },
-                    rollback = { _, _, _, _ -> error("successful restore must not roll back") },
+                    rollback = { _, _, _, _, _ -> error("successful restore must not roll back") },
                 )
                 executor.execute(
                     RestoreConfigPlan(mapOf("panel_id" to "new-panel"), emptyList(), emptyList()),
@@ -253,12 +253,12 @@ class RestoreExecutorTest {
                 var applied: Map<String, String>? = null
                 executor(
                     fixture, capabilities = { caps },
-                    commit = RestoreConfigCommit { values, _, _, _, publish, _, _ ->
+                    commit = RestoreConfigCommit { values, _, _, _, publish, _, _, authOwner ->
                         applied = values
-                        publish("durable", applied(values))
+                        publish("durable", applied(values), authOwner)
                         applied(values)
                     },
-                    rollback = { _, _, _, _ -> error("known skips do not roll back supported values") },
+                    rollback = { _, _, _, _, _ -> error("known skips do not roll back supported values") },
                 ).execute(
                     preview, null, null, null, null, emptyList(), false,
                     emptyList(), null, ticket,
@@ -285,11 +285,11 @@ class RestoreExecutorTest {
                     fixture,
                     capabilities = { Capabilities(networkAdb = false) },
                     currentValues = { mapOf("panel_id" to "before", "network_adb" to "false") },
-                    commit = RestoreConfigCommit { values, _, _, _, publish, _, _ ->
-                        publish("durable", applied(values))
+                    commit = RestoreConfigCommit { values, _, _, _, publish, _, _, authOwner ->
+                        publish("durable", applied(values), authOwner)
                         error("supported setting failed")
                     },
-                    rollback = { values, _, _, _ -> rollbackValues = values; true },
+                    rollback = { values, _, _, _, _ -> rollbackValues = values; true },
                 ).execute(
                     RestoreConfigPlan(mapOf("panel_id" to "restored", "network_adb" to "true"), emptyList(), emptyList()),
                     null, null, null, null, emptyList(), false,
@@ -314,13 +314,13 @@ class RestoreExecutorTest {
                 executor(
                     fixture, capabilities = { caps },
                     currentValues = { mapOf("panel_id" to "before", "network_adb" to "false") },
-                    commit = RestoreConfigCommit { values, _, _, _, publish, _, _ ->
+                    commit = RestoreConfigCommit { values, _, _, _, publish, _, _, authOwner ->
                         assertEquals("true", values["network_adb"])
-                        publish("durable", applied(values))
+                        publish("durable", applied(values), authOwner)
                         caps = Capabilities(networkAdb = false)
                         error("network ADB apply failed after privilege was lost")
                     },
-                    rollback = { values, _, _, _ -> rollbackValues = values; false },
+                    rollback = { values, _, _, _, _ -> rollbackValues = values; false },
                 ).execute(
                     RestoreConfigPlan(mapOf("network_adb" to "true"), emptyList(), emptyList()),
                     null, null, null, null, emptyList(), false,
@@ -345,12 +345,12 @@ class RestoreExecutorTest {
             try {
                 executor(
                     fixture,
-                    commit = RestoreConfigCommit { values, _, _, _, publish, afterCommitBeforeRenderer, _ ->
-                        publish("durable", applied(values))
+                    commit = RestoreConfigCommit { values, _, _, _, publish, afterCommitBeforeRenderer, _, authOwner ->
+                        publish("durable", applied(values), authOwner)
                         afterCommitBeforeRenderer(RendererConfigEffects(false, false, false, null), "durable")
                         applied(values)
                     },
-                    rollback = { _, _, _, _ -> rolledBack = true; true },
+                    rollback = { _, _, _, _, _ -> rolledBack = true; true },
                     restoreCompanion = {
                         CompanionApplyResult(false, InstallProgress.ComponentResult(InstallProgress.Outcome.FAILED, 0))
                     },
@@ -394,12 +394,12 @@ class RestoreExecutorTest {
             try {
                 executor(
                     fixture,
-                    commit = RestoreConfigCommit { values, _, _, _, publish, _, afterApply ->
-                        publish("durable", applied(values))
+                    commit = RestoreConfigCommit { values, _, _, _, publish, _, afterApply, authOwner ->
+                        publish("durable", applied(values), authOwner)
                         afterApply()
                         applied(values)
                     },
-                    rollback = { _, _, _, _ -> rolledBack = true; true },
+                    rollback = { _, _, _, _, _ -> rolledBack = true; true },
                     profileAdmin = admin,
                 ).execute(
                     RestoreConfigPlan(emptyMap(), emptyList(), emptyList()),
@@ -427,7 +427,7 @@ class RestoreExecutorTest {
         capabilities: () -> Capabilities = { Capabilities(networkAdb = true) },
         wakeWordsChanged: () -> Unit = { error("no successful wake word import") },
         commit: RestoreConfigCommit,
-        rollback: suspend (Map<String, String>, DashboardEntityBackupState, String, InstallProgress.Ticket) -> Boolean,
+        rollback: suspend (Map<String, String>, DashboardEntityBackupState, String, InstallProgress.Ticket, io.panelassistant.android.HaAuthOwner) -> Boolean,
         applyState: (List<io.panelassistant.android.persistence.ConfigVault.StateRow>) -> Int = { error("no state payload") },
         restoreCompanion: (CompanionRestore.Plan) -> CompanionApplyResult = { error("no Companion payload") },
         profileAdmin: ProfileAdmin? = null,

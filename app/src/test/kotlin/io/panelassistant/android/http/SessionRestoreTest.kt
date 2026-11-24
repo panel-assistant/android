@@ -5,17 +5,36 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.install
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.mutableOriginConnectionPoint
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.post
+import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import io.ktor.server.websocket.WebSockets
+import io.ktor.server.websocket.webSocket
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readText
 import io.panelassistant.android.Config
+import io.panelassistant.android.HaConnectionAdvertisement
+import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.panelassistant.PanelAssistantBlobs
 import io.panelassistant.android.panelassistant.PanelAssistantManageReply
 import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.sensors.HaApiSession
+import io.panelassistant.android.sensors.KtorHaCurrentUserTransport
 import io.panelassistant.android.testsupport.PanelRuntimeRig
 import io.panelassistant.android.util.InstallProgress
+import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.URL
+import java.security.MessageDigest
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
@@ -24,9 +43,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import java.io.File
-import java.net.InetSocketAddress
-import java.security.MessageDigest
 
 /**
  * Panel Assistant's session `restore`, driven through the panel's session entry against a stand-in for Panel
@@ -278,6 +294,69 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
             )
         }
     }
+
+    @Test fun ordinaryRestoreKeepsWorkingWebSocketSignInWhenRestReturnsForbidden() =
+        withFullReadServer { config, fixture ->
+            val instance = "a".repeat(32)
+            val user = "b".repeat(32)
+            val restCalls = java.util.concurrent.atomic.AtomicInteger()
+            val endpoint = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
+                install(WebSockets)
+                routing {
+                    get("/api/panel_assistant/instance") {
+                        call.respondText(JSONObject().put("instance_id", instance).toString())
+                    }
+                    get("/api/") {
+                        assertEquals("Bearer working-static", call.request.headers["Authorization"])
+                        restCalls.incrementAndGet()
+                        call.respond(HttpStatusCode.Forbidden)
+                    }
+                    post("/auth/token") {
+                        call.respond(HttpStatusCode.BadRequest)
+                    }
+                    webSocket("/api/websocket") {
+                        send(Frame.Text(JSONObject().put("type", "auth_required").toString()))
+                        val auth = JSONObject((incoming.receive() as Frame.Text).readText())
+                        if (auth.getString("access_token") != "working-static") {
+                            send(Frame.Text(JSONObject().put("type", "auth_invalid").toString()))
+                            return@webSocket
+                        }
+                        send(Frame.Text(JSONObject().put("type", "auth_ok").toString()))
+                        val command = JSONObject((incoming.receive() as Frame.Text).readText())
+                        assertEquals("auth/current_user", command.getString("type"))
+                        send(Frame.Text(JSONObject().put("id", 1).put("type", "result").put("success", true)
+                            .put("result", JSONObject().put("id", user)).toString()))
+                    }
+                }
+            }.start(wait = false)
+            try {
+                val port = runBlocking { endpoint.engine.resolvedConnectors().single().port }
+                val origin = "http://127.0.0.1:$port"
+                config.setRaw(requireNotNull(SettingsRegistry.spec("ha_url")), origin)
+                signIn(config, "working-static", "", 0, "")
+                assertTrue(HaConnectionRoutes.learn(
+                    config, HaConnectionRoutes.current(config), HaConnectionAdvertisement(instance, user, listOf(origin)),
+                ))
+                val before = config.haAuthSnapshot()
+                val rest = URL("$origin/api/").openConnection() as HttpURLConnection
+                try {
+                    rest.setRequestProperty("Authorization", "Bearer ${before.accessToken}")
+                    assertEquals(403, rest.responseCode)
+                } finally {
+                    rest.disconnect()
+                }
+                applyRestore(fixture, archivedSignIn(expiry = now() - 60) + mapOf("friendly_name" to "Restored", "ha_url" to origin))
+                assertEquals("Restored", config.friendlyName)
+                assertEquals(before, config.haAuthSnapshot())
+                assertEquals(user, runBlocking {
+                    KtorHaCurrentUserTransport(includeLanguage = false)
+                        .read(origin, config.haAuthSnapshot().accessToken).user.getString("id")
+                })
+                assertEquals(1, restCalls.get())
+            } finally {
+                endpoint.stop(50, 1_000)
+            }
+        }
 
     private fun applyRestore(fixture: PaneldServerHttpFixture, values: Map<String, String>) {
         val reply = restore(fixture, backup(*values.toList().toTypedArray()), dryRun = "0")

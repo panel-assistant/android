@@ -1180,7 +1180,13 @@ class PanelAssistantTransportOwnerTest {
     }
 
     @Test fun `a rejected token gets one forced refresh and then the slow schedule`() = runTest {
-        val harness = harness(repeatingFailure = { HaAuthenticationException("rejected") })
+        val route = HaConnectionRoute(OWNER, OWNER.url, 0L)
+        val failed = mutableListOf<HaConnectionRoute>()
+        val harness = harness(
+            repeatingFailure = { HaAuthenticationException("rejected") },
+            onTransportFailure = { failed += it },
+        )
+        harness.session = { HaApiSession(route.url, "token", owner = OWNER, route = route) }
         harness.owner.replaceDemand(DEMAND)
         advanceTimeBy(2_000L)
         runCurrent()
@@ -1191,7 +1197,64 @@ class PanelAssistantTransportOwnerTest {
         advanceTimeBy(15L * 60_000L)
         runCurrent()
         assertEquals(listOf(false, true, false), harness.forces)
+        assertTrue(failed.isEmpty())
         harness.owner.close()
+    }
+
+    @Test fun `a repeated managed socket authentication rejection tries a peer with the fresh token`() = runTest {
+        val configured = HaConnectionRoute(OWNER, OWNER.url, 0L)
+        val alternate = HaConnectionRoute(OWNER, "https://local.example", 1L)
+        var route = configured
+        var token = "stale"
+        val harness = harness(
+            HaAuthenticationException("rejected"),
+            HaAuthenticationException("rejected"),
+            FakeConnection(Ha.accepting()),
+            onTransportFailure = { failed -> if (failed == configured) route = alternate },
+            isManagedRoute = { true },
+        )
+        try {
+            harness.session = {
+                if (harness.forces.last()) token = "fresh"
+                HaApiSession(route.url, token, owner = OWNER, route = route)
+            }
+            harness.owner.replaceDemand(DEMAND)
+            advanceTimeBy(15_000L)
+            runCurrent()
+
+            assertEquals(listOf(false, true, false), harness.forces)
+            assertEquals(listOf(configured.url to "stale", configured.url to "fresh", alternate.url to "fresh"),
+                harness.connector.connects)
+            assertEquals(PanelAssistantTransportPhase.CONNECTED, harness.owner.status.phase)
+        } finally {
+            harness.owner.close()
+        }
+    }
+
+    @Test fun `an interrupted forced refresh recovers through a new route with a fresh token`() = runTest {
+        val configured = "https://ha.example"
+        val alternate = "https://local.example"
+        val harness = harness(HaAuthenticationException("rejected"), FakeConnection(Ha.accepting()))
+        try {
+            harness.session = {
+                when (harness.forces.size) {
+                    1 -> HaApiSession(configured, "stale", owner = OWNER)
+                    2 -> HaApiSession(configured, null, transientEvidence = HaTransportEvidence.UNKNOWN)
+                    else -> {
+                        val token = if (harness.forces.last()) "fresh" else "stale"
+                        HaApiSession(alternate, token, owner = OWNER)
+                    }
+                }
+            }
+            harness.owner.replaceDemand(DEMAND)
+            advanceTimeBy(15_000L)
+            runCurrent()
+
+            assertEquals(listOf(configured to "stale", alternate to "fresh"), harness.connector.connects)
+            assertEquals(PanelAssistantTransportPhase.CONNECTED, harness.owner.status.phase)
+        } finally {
+            harness.owner.close()
+        }
     }
 
     @Test fun `a ping with no inbound frame ends the session and reconnects`() = runTest {
@@ -2620,7 +2683,7 @@ class PanelAssistantTransportOwnerTest {
     @Test fun onlyAnEntryRemovedRefusalReportsThePanelRemoved() = runTest {
         for ((code, expected) in listOf("entry_removed" to 1, "unknown_panel" to 0, "panel_user_mismatch" to 0, "protocol_unsupported" to 0)) {
             var removed = 0
-            val harness = harness(repeating = { FakeConnection(Ha.refusing(code)) }, onEntryRemoved = { removed++ })
+            val harness = harness(repeating = { FakeConnection(Ha.refusing(code)) }, onEntryRemoved = { _, _ -> removed++ })
             harness.owner.replaceDemand(DEMAND)
             runCurrent()
             assertEquals(code, expected, removed)
@@ -2769,14 +2832,15 @@ class PanelAssistantTransportOwnerTest {
         addresses: () -> List<String> = { emptyList() },
         onConnection: (HaApiSession, PanelAssistantSession) -> Boolean = { _, _ -> true },
         checkPreferred: suspend () -> Boolean = { false },
-        onTransportFailure: (io.panelassistant.android.HaConnectionRoute) -> Unit = {},
+        onTransportFailure: (HaConnectionRoute) -> Unit = {},
+        isManagedRoute: (HaConnectionRoute) -> Boolean = { false },
         logs: PanelAssistantLogs? = null,
         notifications: PanelNotificationSink? = null,
         notificationAudio: PanelNotificationAudioSink? = null,
         notificationAudioAllowed: () -> Boolean = { true },
         retireNotificationAudio: (Any) -> Unit = {},
         filterReporter: PanelAssistantFilterReporter? = null,
-        onEntryRemoved: (HaApiSession) -> Unit = {},
+        onEntryRemoved: (HaApiSession, String?) -> Unit = { _, _ -> },
     ): Harness {
         val connector = FakeConnector(this, script.toMutableList(), repeating, repeatingFailure)
         val forces = mutableListOf<Boolean>()
@@ -2801,6 +2865,7 @@ class PanelAssistantTransportOwnerTest {
             onConnection = onConnection,
             checkPreferred = checkPreferred,
             onTransportFailure = onTransportFailure,
+            isManagedRoute = isManagedRoute,
             onEntryRemoved = onEntryRemoved,
             onConnected = onConnected,
             onLifecycleNotice = onLifecycleNotice,

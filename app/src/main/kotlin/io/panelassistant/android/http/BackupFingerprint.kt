@@ -16,6 +16,7 @@ import java.security.MessageDigest
  * outside the restore's owner-choice selection. The fingerprint uses the selected values after restore
  * validation, normalization and capability checks. It reads persisted settings instead of live controller values
  * and omits secret settings, so a rotated access token or its expiry alone never makes a new backup.
+ * The managed refresh fingerprint records a change to the recovered grant's transport policy.
  *
  * Canonical form: records `(name, value)` in the order [records] lists them, each written as
  * `<UTF-8 byte length of name>:<name><UTF-8 byte length of value>:<value>`; a value made of several fields
@@ -39,6 +40,11 @@ internal object BackupFingerprint {
         val records = ArrayList<Pair<String, String>>(capture.settings.size + 64)
         records += "fingerprint" to "1"
         capture.persistedSettings.filterKeys { it !in secretKeys }.toSortedMap().forEach { (key, value) -> records += "setting/$key" to value }
+        capture.managedSignIn?.let { signIn ->
+            records += "ha_sign_in/managed_refresh_hash" to signIn.refreshHash
+            signIn.instanceId?.let { records += "ha_sign_in/instance_id" to it }
+            signIn.userId?.let { records += "ha_sign_in/user_id" to it }
+        }
         capture.exposures.toSortedMap().forEach { (key, value) -> records += "exposure/$key" to value }
         capture.ownerProfile?.let { (id, revision) -> records += "owner_profile" to fields(id, revision) }
         with(capture.entity) {

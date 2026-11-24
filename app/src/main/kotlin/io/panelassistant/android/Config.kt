@@ -43,6 +43,7 @@ internal class RestApiAuthorization(
     val bindingEpoch: Long,
     val entryId: String?,
     val peers: List<String>,
+    val readdSetupProof: String? = null,
 )
 
 internal data class HaAuthSnapshot(
@@ -823,6 +824,7 @@ class Config private constructor(
             bindingEpoch = haRouteEpoch(),
             entryId = verifier?.let { HaConnectionRoutes.panelAssistantEntryId(this) },
             peers = if (verifier != null) haSessionPeers else emptyList(),
+            readdSetupProof = managedReaddSetupProof()?.takeIf { prefs.getBoolean(MANAGED_READD_ARMED_PREF, false) },
         )
     }
 
@@ -885,13 +887,33 @@ class Config private constructor(
         val address = peers.map { it.hostAddress.orEmpty().substringBefore('%') }.filter(String::isNotEmpty).distinct()
             .joinToString(",").ifEmpty { haSessionPeer.takeIf { previousGrant }.orEmpty() }
         if (granted == prefs.getBoolean(REST_API_OPTIONAL_GRANTED_PREF, false) &&
-            address == haSessionPeer && key == currentKey && !activate) return null
+            address == haSessionPeer && key == currentKey && !activate &&
+            !prefs.contains(MANAGED_READD_PROOF_PREF)
+        ) return null
         return {
+            remove(MANAGED_READD_PROOF_PREF)
+            remove(MANAGED_READD_ARMED_PREF)
             if (activate) putBoolean(REST_API_MANAGED_PREF, true)
             putBoolean(REST_API_OPTIONAL_GRANTED_PREF, granted)
             if (key == null) remove(REST_API_FALLBACK_KEY_PREF) else putString(REST_API_FALLBACK_KEY_PREF, key)
             if (address.isEmpty()) remove(HA_SESSION_PEER_PREF) else putString(HA_SESSION_PEER_PREF, address)
         }
+    }
+
+    /** Stage a new setup proof alongside an explicitly authorized replacement of the panel's current sign-in. */
+    internal fun stageReaddSetupProof(editor: SharedPreferences.Editor) {
+        if (haRefreshToken.isBlank() && haToken.isBlank()) return
+        editor.putString(MANAGED_READD_PROOF_PREF, java.util.UUID.randomUUID().toString())
+        editor.remove(MANAGED_READD_ARMED_PREF)
+    }
+
+    internal fun managedReaddSetupProof(): String? = prefs.getString(MANAGED_READD_PROOF_PREF, null)
+
+    /** Arm the scoped setup read only after the current Core answers the recovery hello. */
+    internal fun allowRemovedPanelSetup(proof: String): Boolean = synchronized(CONFIG_LOCK) {
+        if (proof != managedReaddSetupProof()) return@synchronized false
+        prefs.getBoolean(MANAGED_READD_ARMED_PREF, false) ||
+            durableCommit { putBoolean(MANAGED_READD_ARMED_PREF, true) }
     }
 
     /** After the caller fences `entry_removed` to the current binding, its verified grant can release setup. */
@@ -909,6 +931,8 @@ class Config private constructor(
         // Upgrade a valid old-format grant in the same transaction that discards its verifier.
         if (!hasManagedRestApiPolicy() && restApiVerifier() != null) editor.putBoolean(REST_API_MANAGED_PREF, true)
         eraseRestApiFallback(editor)
+        editor.remove(MANAGED_READD_PROOF_PREF)
+        editor.remove(MANAGED_READD_ARMED_PREF)
     }
 
     private fun eraseRestApiFallback(editor: SharedPreferences.Editor) {
@@ -1918,6 +1942,8 @@ class Config private constructor(
         internal const val UI_ROUTES_CLOSED_PREF = "ui_routes_closed"
         internal const val REST_API_OPTIONAL_GRANTED_PREF = "rest_api_optional_granted"
         private const val REST_API_MANAGED_PREF = "device_local_rest_api_managed"
+        private const val MANAGED_READD_PROOF_PREF = "device_local_managed_readd_proof"
+        private const val MANAGED_READD_ARMED_PREF = "device_local_managed_readd_armed"
         private const val REST_API_FALLBACK_KEY_PREF = "device_local_rest_api_fallback_key"
         internal const val HA_SESSION_PEER_PREF = "ha_session_peer"
         /** Every Config wrapper addresses one process-wide SQLite namespace, so transaction ownership

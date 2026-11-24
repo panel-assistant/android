@@ -13,13 +13,16 @@ class BackupIdentityTest {
 
     private fun manifest(fragment: String) = JSONObject("{\"kind\":\"ha-paneld-backup\"$fragment}")
 
-    @Test fun reinstallLinkSurvivesANewInstallationAndNeverFallsBackToAnEditableName() {
-        val written = manifest(BackupIdentity.manifestFragment("a".repeat(64), "pkg", discoveryId))
-        assertTrue(BackupIdentity.sameRestoreDevice(written, discoveryId, false))
-        assertFalse(BackupIdentity.sameRestoreDevice(written, "b".repeat(64), true))
-        assertFalse(BackupIdentity.sameRestoreDevice(written.put("legacy_did", "bad"), discoveryId, true))
-        assertTrue(BackupIdentity.sameRestoreDevice(manifest(""), discoveryId, true))
-        assertFalse(BackupIdentity.sameRestoreDevice(manifest(""), discoveryId, false))
+    @Test fun onlyTheOriginalInstallationMatches() {
+        val installed = "a".repeat(64)
+        val written = manifest(BackupIdentity.manifestFragment(installed, "pkg"))
+            .put("legacy_did", discoveryId)
+        assertTrue(BackupIdentity.sameRestoreDevice(written, installed))
+        assertFalse(BackupIdentity.sameRestoreDevice(written, "b".repeat(64)))
+        assertFalse(BackupIdentity.sameRestoreDevice(written, discoveryId))
+        assertFalse(BackupIdentity.sameRestoreDevice(written, null))
+        written.remove(BackupIdentity.DISCOVERY_ID_KEY)
+        assertFalse(BackupIdentity.sameRestoreDevice(written, discoveryId))
         assertFalse(written.toString().contains(androidId))
     }
 

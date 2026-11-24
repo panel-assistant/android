@@ -1,5 +1,6 @@
 package io.panelassistant.android.panelassistant
 
+import io.panelassistant.android.HaConnectionRoute
 import io.panelassistant.android.sensors.HaApiSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -54,6 +55,8 @@ internal interface PanelAssistantManagement {
     /** The dispatcher a sidebar-relayed request enters, as a `/ui` frame does (protocol section 20.2); null while none runs. */
     fun door(): io.panelassistant.android.ManageDoor? = null
 
+    val localAccount: PanelLocalAccountManagement? get() = null
+
     /** Where a relayed request's bodies move (section 20.5); null moves none. */
     val blobs: PanelAssistantBlobs? get() = null
 
@@ -68,10 +71,12 @@ internal interface PanelAssistantManagement {
             haFacts: (String, JSONObject, String, () -> Boolean) -> Set<String> = { _, _, _, _ -> emptySet() },
             entityFilters: PanelAssistantEntityFilterManagement? = null,
             reclaim: suspend (String, JSONObject, HaApiSession, BackupReclaimAdmission) -> PanelAssistantManageReply? = { _, _, _, _ -> null },
+            localAccount: PanelLocalAccountManagement? = null,
             serve: suspend (String, JSONObject, () -> Unit) -> PanelAssistantManageReply? = { _, _, _ -> null },
         ): PanelAssistantManagement = object : PanelAssistantManagement {
             override val localAdb = localAdb
             override val entityFilters = entityFilters
+            override val localAccount = localAccount
             override suspend fun snapshot() = read()
 
             override suspend fun applySettings(settings: Map<String, String>, admit: () -> Boolean) = write(settings, admit)
@@ -161,6 +166,8 @@ internal class PanelAssistantManagementRequests(
     private val onEntityFilterApplied: () -> Unit = {},
     private val reclaimSession: HaApiSession? = null,
     private val reclaimOwner: BackupReclaimAdmission = BackupReclaimAdmission { it() },
+    private val route: HaConnectionRoute? = null,
+    private val isSessionCurrent: () -> Boolean = { true },
 ) {
     /** The log grant this session opened; a late request never changes a later session's grant. */
     private val logLease = logs?.lease()
@@ -211,7 +218,8 @@ internal class PanelAssistantManagementRequests(
     })
 
     fun onRequest(event: PanelAssistantSessionEvent.Manage) {
-        if ((event.op.startsWith("adb.") || event.op == PanelAssistantEntityFilterManagement.APPLY ||
+        if ((event.op.startsWith("adb.") || event.op.startsWith("local_account.") ||
+                event.op == PanelAssistantEntityFilterManagement.APPLY ||
                 event.op == PanelAssistantEntityFilterManagement.RELEASE) && event.origin != null) {
             if (event.session == session.token) enqueue(Answer(event.commandId, "refused", "not_commandable", null))
             return
@@ -376,6 +384,16 @@ internal class PanelAssistantManagementRequests(
                 event.commandId, reply.outcome, reply.code, reply.result,
                 entityFilterApplied = reply.outcome == PanelAssistantTransportProtocol.OUTCOME_APPLIED,
             )
+        }
+        if (event.op == PanelLocalAccountManagement.PROBE || event.op == PanelLocalAccountManagement.OFFER) {
+            if (event.argsMalformed) return refused(PanelAssistantCommandProcessor.CODE_INVALID_VALUE)
+            val handler = management.localAccount ?: return refused(PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE)
+            val activeRoute = route ?: return refused(PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE)
+            val accepted = handler.request(event.op, event.args, session, activeRoute) {
+                !closed && isSessionCurrent() && monotonicMillis() - receivedAt <= deadline
+            }
+            return if (accepted) Answer(event.commandId, PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, null)
+            else refused(PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE)
         }
         if (event.op.startsWith("adb.")) {
             if (event.argsMalformed) return refused(PanelAssistantCommandProcessor.CODE_INVALID_VALUE)

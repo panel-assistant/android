@@ -1107,6 +1107,14 @@ class PaneldServer internal constructor(
     }
 
 
+    internal fun onPanelLocalAccountCommitted() {
+        entityLearning.onTargetConfigurationChanged()
+        onReconfigure(setOf("ha_url", "ha_token", "ha_refresh_token", "ha_client_id"))
+        if (effectiveDashboardIsBuiltin()) {
+            system.reloadDashboard(SystemController.BUILTIN_DASHBOARD, reason = "applying your settings")
+        }
+    }
+
     private fun acceptedConfigTransaction() = AcceptedConfigTransaction(
         config = config,
         revisions = revisions,

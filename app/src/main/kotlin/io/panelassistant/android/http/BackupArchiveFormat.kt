@@ -1,12 +1,20 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardEntityBackupState
-import io.panelassistant.android.backup.PanelBackup
+import io.panelassistant.android.HA_SIGN_IN_KEYS
+import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.backup.CompanionRestore
+import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.config.Migrations
 import io.panelassistant.android.dashboard.EntityFilterProtocol
-import io.panelassistant.android.util.Json
+import io.panelassistant.android.haAuthSnapshot
+import io.panelassistant.android.managedHaRefreshFingerprint
+import io.panelassistant.android.persistence.ConfigVault
+import io.panelassistant.android.restoredSignIn
+import io.panelassistant.android.stableOwner
 import io.panelassistant.android.util.InstallPresentation
+import io.panelassistant.android.util.Json
 
 internal const val MAX_RESTORE_BYTES = 64L * 1024L * 1024L
 internal const val MAX_COMPANION_BACKUP_BYTES = CompanionRestore.MAX_AGGREGATE_BYTES
@@ -124,7 +132,83 @@ internal data class RestoreConfigPlan(
     val warnings: List<String>,
     val errors: List<String>,
     val skipped: List<String> = emptyList(),
+    val managedSignIn: ArchivedManagedSignIn? = null,
 )
+
+internal data class ArchivedManagedSignIn(
+    val refreshHash: String,
+    val instanceId: String? = null,
+    val userId: String? = null,
+)
+
+internal fun archivedManagedSignIn(
+    manifest: org.json.JSONObject,
+    settings: Map<String, String>,
+    state: List<ConfigVault.StateRow>,
+): ArchivedManagedSignIn? {
+    val refresh = settings["ha_refresh_token"].orEmpty()
+    val expected = refresh.takeIf(String::isNotEmpty)?.let(HaConnectionRoutes::refreshFingerprint)
+    if (manifest.has("ha_sign_in")) {
+        val signIn = manifest.optJSONObject("ha_sign_in")
+        val hash = signIn?.opt("managed_refresh_hash") as? String
+        require(hash != null && hash == expected) { "invalid HA sign-in metadata" }
+        return ArchivedManagedSignIn(hash, signIn.opt("instance_id") as? String, signIn.opt("user_id") as? String)
+    }
+    if (expected == null) return null
+    // Early archives recorded the marker only in the complete app-state payload. A stored marker
+    // for a previous grant is intentionally inert, and does not follow the archived sign-in.
+    return state.singleOrNull { it.namespace == "config" && it.key == HaConnectionRoutes.MANAGED_REFRESH_KEY }
+        ?.takeIf { it.type == "string" && it.valueText == expected }
+        ?.let { ArchivedManagedSignIn(expected) }
+}
+
+internal fun RestoreConfigPlan.withoutArchivedManagedSignIn(): RestoreConfigPlan = copy(
+    values = values - HA_SIGN_IN_KEYS - "ha_url",
+    managedSignIn = null,
+    warnings = warnings + "The backup's managed Home Assistant sign-in was skipped because its installation or server could not be verified.",
+)
+
+/** A backup can identify its own grant, but only the receiving installation's live record supplies trust. */
+internal fun RestoreConfigPlan.admitManagedSignIn(config: Config): RestoreConfigPlan {
+    val current = config.haAuthSnapshot()
+    val owner = current.stableOwner()
+    val archivedRefresh = values["ha_refresh_token"].orEmpty()
+    val managedHash = config.managedHaRefreshFingerprint()
+    if (managedSignIn != null) {
+        val live = HaConnectionRoutes.managedAccountConnection(config, owner)
+        val origin = HaConnectionRoutes.httpsOrigin(values["ha_url"].orEmpty())
+        if (live == null || origin == null || origin != HaConnectionRoutes.httpsOrigin(owner.url) ||
+            live.instanceId != managedSignIn.instanceId || live.userId != managedSignIn.userId ||
+            managedHash != managedSignIn.refreshHash ||
+            archivedRefresh.isEmpty() || HaConnectionRoutes.refreshFingerprint(archivedRefresh) != managedSignIn.refreshHash
+        ) return withoutArchivedManagedSignIn()
+        // The original grant is already installed. Keep its live cache, client and learned route.
+        return copy(values = values - HA_SIGN_IN_KEYS - "ha_url")
+    }
+    if (HaConnectionRoutes.isManaged(config, owner)) {
+        val hasArchivedSignIn = !values["ha_token"].isNullOrBlank() || archivedRefresh.isNotEmpty()
+        val changesOrigin = values["ha_url"]?.let { HaConnectionRoutes.normalize(it) != HaConnectionRoutes.normalize(current.url) } == true
+        return copy(
+            values = values - HA_SIGN_IN_KEYS - "ha_url",
+            warnings = if (hasArchivedSignIn || changesOrigin) {
+                warnings + "The panel's managed Home Assistant sign-in was kept. To change it, sign in on the panel."
+            } else warnings,
+        )
+    }
+    // An older backup can omit the marker, but an exact match to the live managed grant still
+    // belongs to that account and origin.
+    if (managedHash.isNotEmpty() && archivedRefresh.isNotEmpty() &&
+        managedHash == HaConnectionRoutes.refreshFingerprint(archivedRefresh)
+    ) return withoutArchivedManagedSignIn()
+    return this
+}
+
+internal fun RestoreConfigPlan.admitSignIn(config: Config, nowEpochSec: Long): RestoreConfigPlan {
+    val plan = admitManagedSignIn(config)
+    val admitted = restoredSignIn(plan.values, config.haAuthSnapshot(), nowEpochSec)
+    return if (admitted.size == plan.values.size) plan
+    else plan.copy(values = admitted, warnings = plan.warnings + "the backup's sign-in had expired; the panel's own sign-in was kept")
+}
 
 internal fun entityBackupArchiveJson(
     state: DashboardEntityBackupState,

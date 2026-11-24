@@ -2,6 +2,7 @@ package io.panelassistant.android.panelassistant
 
 import android.util.Log
 import io.panelassistant.android.HaAuthOwner
+import io.panelassistant.android.HaConnectionRoute
 import io.panelassistant.android.haOriginChanges
 import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
@@ -230,9 +231,11 @@ internal class PanelAssistantTransportOwner(
     private val addresses: () -> List<String> = { emptyList() },
     private val onConnection: (io.panelassistant.android.sensors.HaApiSession, PanelAssistantSession) -> Boolean = { _, _ -> true },
     private val checkPreferred: suspend () -> Boolean = { false },
-    private val onTransportFailure: (io.panelassistant.android.HaConnectionRoute) -> Unit = {},
+    private val onTransportFailure: (HaConnectionRoute) -> Unit = {},
+    private val isManagedRoute: (HaConnectionRoute) -> Boolean = { false },
+    private val readdSetupProof: (HaConnectionRoute) -> String? = { null },
     /** The current session's Home Assistant refused the hello `entry_removed`: its Panel Assistant removed this panel. */
-    private val onEntryRemoved: (io.panelassistant.android.sensors.HaApiSession) -> Unit = {},
+    private val onEntryRemoved: (io.panelassistant.android.sensors.HaApiSession, String?) -> Unit = { _, _ -> },
     private val logs: PanelAssistantLogs? = null,
     private val notifications: PanelNotificationSink? = null,
     private val notificationAudio: PanelNotificationAudioSink? = null,
@@ -421,6 +424,7 @@ internal class PanelAssistantTransportOwner(
         var attempt = 0
         var forceAuth = false
         var authRefreshed = false
+        val rejectedRoutes = mutableSetOf<String>()
         var warmUntil = monotonicMillis() + warmupWindowMs
         while (generation.get() == run) {
             val attemptJob = currentCoroutineContext()[Job]
@@ -431,12 +435,13 @@ internal class PanelAssistantTransportOwner(
             var answeredUnknown = false
             var hadSession = false
             var connection: PanelAssistantTransportConnection? = null
-            var attemptedRoute: io.panelassistant.android.HaConnectionRoute? = null
+            var attemptedRoute: HaConnectionRoute? = null
             val retry: Retry = try {
                 publish(run, PanelAssistantTransportStatus(PanelAssistantTransportPhase.CONNECTING, attempt))
                 val session = auth.resolve(forceAuth)
-                forceAuth = false
                 val token = session.accessToken
+                // Keep bypassing a rejected cached token while a refresh is transiently blocked.
+                if (token != null) forceAuth = false
                 when {
                     token == null && session.rejected -> Retry.Slow(REFUSAL_CREDENTIAL_REJECTED)
                     // The credential is held but Home Assistant was not reachable: no route proved
@@ -488,8 +493,9 @@ internal class PanelAssistantTransportOwner(
                         val offer = reporter?.offer()
                         val described = offer?.descriptors.orEmpty()
                         val presenceOffer = requests?.helloOffer()
-                        val (outcome, helloId) = handshake(
+                        val (outcome, helloId, offeredReaddProof) = handshake(
                             opened, demand, capabilities, described, offer?.unsupported.orEmpty(), streamClientId, presenceOffer,
+                            setupProof = session.route?.let(readdSetupProof),
                         )
                         when (outcome) {
                             is PanelAssistantHelloOutcome.Accepted -> {
@@ -512,6 +518,7 @@ internal class PanelAssistantTransportOwner(
                                 onConnected()
                                 attempt = 0
                                 authRefreshed = false
+                                rejectedRoutes.clear()
                                 publish(run, PanelAssistantTransportStatus(
                                     PanelAssistantTransportPhase.CONNECTED,
                                     session = outcome.session,
@@ -573,7 +580,10 @@ internal class PanelAssistantTransportOwner(
                                     )
                                     // Start the handshake only once initial sampling can no longer block its carrier.
                                     if (streaming != null && streamGrant != null) streaming.open(outcome.session.token, streamGrant)
-                                    holdSession(run, opened, outcome.session, reporting, filtering, loading, commanding, speaking, streaming, demand, session, helloId)
+                                    holdSession(
+                                        run, opened, outcome.session, reporting, filtering, loading, commanding,
+                                        speaking, streaming, demand, session, helloId,
+                                    )
                                 } finally {
                                     closeFilterGrant()
                                     publish(run, PanelAssistantTransportStatus(PanelAssistantTransportPhase.WAITING, attempt))
@@ -605,7 +615,7 @@ internal class PanelAssistantTransportOwner(
                                 // A panel awaiting its owner's confirmation is managed by Panel Assistant, not missing it.
                                 if (outcome.code in ENROLLMENT_REFUSALS) onConnected()
                                 if (outcome.code == PanelAssistantTransportProtocol.CODE_ENTRY_REMOVED && generation.get() == run) {
-                                    onEntryRemoved(session)
+                                    onEntryRemoved(session, offeredReaddProof)
                                 }
                                 refusalRetry(outcome.code, monotonicMillis() < warmUntil)
                             }
@@ -623,12 +633,22 @@ internal class PanelAssistantTransportOwner(
                     log("native transport attempt failed: ${cancelled.javaClass.simpleName}")
                 }
             } catch (rejected: HaAuthenticationException) {
-                if (authRefreshed) {
-                    Retry.Slow(REFUSAL_AUTH_INVALID)
-                } else {
-                    authRefreshed = true
-                    forceAuth = true
-                    Retry.Fast(REFUSAL_AUTH_INVALID)
+                val route = attemptedRoute
+                when {
+                    !authRefreshed -> {
+                        authRefreshed = true
+                        forceAuth = true
+                        Retry.Fast(REFUSAL_AUTH_INVALID)
+                    }
+                    route != null && isManagedRoute(route) && rejectedRoutes.add(route.url) -> {
+                        // A fresh managed token may still be usable through a proved peer.
+                        onTransportFailure(route)
+                        Retry.Fast(REFUSAL_AUTH_INVALID)
+                    }
+                    else -> {
+                        rejectedRoutes.clear()
+                        Retry.Slow(REFUSAL_AUTH_INVALID)
+                    }
                 }
             } catch (failure: Exception) {
                 lifecycleCurrent(run, onLifecycleDisconnected)
@@ -711,7 +731,8 @@ internal class PanelAssistantTransportOwner(
         unsupported: List<String>,
         voiceStreamClientId: String?,
         presenceOffer: JSONObject? = null,
-    ): Pair<PanelAssistantHelloOutcome, Long> {
+        setupProof: String? = null,
+    ): Triple<PanelAssistantHelloOutcome, Long, String?> {
         val currentAddresses = try {
             addresses()
         } catch (cancelled: CancellationException) {
@@ -737,10 +758,12 @@ internal class PanelAssistantTransportOwner(
             if (notificationAudioOffered || (offerRestFallback && !hasLegacyExtensions())) add(false to false)
         }.iterator()
         var helloId = HELLO_ID
+        var offeredReaddProof = setupProof
         fun hello() = PanelAssistantTransportProtocol.hello(
             helloId, demand.identity, helloOffered, described, unsupported, currentAddresses, voiceStreamClientId, logOffer,
             sharedSettingsOffer, bluetoothOffer, presenceOffer,
             restApiFallback = offerRestFallback, notificationAudio = notificationAudioOffered,
+            readdSetupProof = offeredReaddProof,
         )
         connection.send(hello())
         val deadline = monotonicMillis() + helloTimeoutMs
@@ -757,9 +780,10 @@ internal class PanelAssistantTransportOwner(
             if (outcome !is PanelAssistantHelloOutcome.Refused ||
                 frame.optJSONObject("error")?.opt("code") != PanelAssistantTransportProtocol.CODE_INVALID_FORMAT
             ) {
-                return outcome to helloId
+                return Triple(outcome, helloId, offeredReaddProof)
             }
             when {
+                offeredReaddProof != null -> offeredReaddProof = null
                 fallbackOffers.hasNext() -> {
                     val (rest, audio) = fallbackOffers.next()
                     offerRestFallback = rest
@@ -771,7 +795,7 @@ internal class PanelAssistantTransportOwner(
                     logOffer?.remove("reliable")
                     logOffer?.remove("stream")
                 }
-                else -> return outcome to helloId
+                else -> return Triple(outcome, helloId, offeredReaddProof)
             }
             helloId++
             connection.send(hello())
@@ -812,6 +836,8 @@ internal class PanelAssistantTransportOwner(
             PanelAssistantManagementRequests(
                 scope, it, session, monotonicMillis, sharedSettings = sharedSettings, logs = logs,
                 onEntityFilterApplied = onFilterApplied,
+                route = authenticated.route,
+                isSessionCurrent = { generation.get() == run },
                 reclaimSession = authenticated,
                 reclaimOwner = BackupReclaimAdmission { action ->
                     withReclaimBinding(demand) {
