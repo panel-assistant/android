@@ -385,7 +385,11 @@ class ConfigBundleRoutesTest {
                 currentPeer = peer
                 val restored = client.post("/api/v1/config/revisions/$revision/restore")
                 assertEquals(restored.bodyAsText(), HttpStatusCode.OK, restored.status)
-                assertEquals("restored", JSONObject(restored.bodyAsText()).getString("status"))
+                val body = JSONObject(restored.bodyAsText())
+                val applied = body.getJSONArray("applied")
+                val skipped = body.getJSONArray("skipped")
+                assertTrue((0 until applied.length()).any { applied.getString(it) == "friendly_name" })
+                assertFalse((0 until skipped.length()).any { skipped.getString(it) == key })
                 assertEquals("selfA", config.friendlyName)
                 assertEquals(stored("selfB"), config.stringPref(key))
                 assertEquals("access-token", config.haToken)
