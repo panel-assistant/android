@@ -6,6 +6,7 @@ import io.panelassistant.android.Config
 import io.panelassistant.android.control.ManagedNetworkAdb
 import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
 import io.panelassistant.android.control.Su
+import io.panelassistant.android.control.suSearchPath
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.util.HelperClient
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +18,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
@@ -87,6 +89,7 @@ internal class LocalAdbRuntime(
     // How long an owner's press made while the helper is answering waits for its own result.
     private val pressWaitMs: Long = 5_000L,
     private val recoveryAsset: LocalAdbAsset? = null,
+    private val hasExecutableSu: () -> Boolean = { true },
 ) : PanelAssistantLocalAdb, ManagedNetworkAdb.Owner {
     private val generation = AtomicLong()
     // One queue for everything that changes ADB: the lease's own requests and the owner's presses. Nothing decides
@@ -197,7 +200,8 @@ internal class LocalAdbRuntime(
             state == null -> {
                 // Structural su failure can coexist with an installed helper. A helper that has answered
                 // in this runtime can become temporarily unavailable, and its outages still matter.
-                val noRecoveryOwner = periodic && !recoveryOwnerSeen && rootKnownUnusable()
+                val noRecoveryOwner = periodic && !recoveryOwnerSeen &&
+                    (rootKnownUnusable() || !hasExecutableSu())
                 leaseDiagnostics.skip("state_unavailable", record = !noRecoveryOwner)
             }
             !state.managed && !keep() -> Unit
@@ -600,7 +604,9 @@ internal class LocalAdbRuntime(
                 keepOff = { config.adbKeepOff },
                 helperOpened = { open -> io.panelassistant.android.control.adbOpenedByHelper(config, open) },
                 ownerChoices = { Config.adbOwnerChoiceEpoch.get() },
-                migrationDue = { config.takeAdbLeaseMigration() }, recoveryAsset = staging)
+                migrationDue = { config.takeAdbLeaseMigration() }, recoveryAsset = staging,
+                // Stock firmware can report EACCES from PATH lookup even when no su is executable.
+                hasExecutableSu = { suSearchPath().any { File(it, "su").canExecute() } })
                 .also { ManagedNetworkAdb.owner = it }
         }
     }

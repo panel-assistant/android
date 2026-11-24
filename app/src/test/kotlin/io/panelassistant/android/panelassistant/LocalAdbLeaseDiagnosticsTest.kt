@@ -54,11 +54,13 @@ class LocalAdbLeaseDiagnosticsTest {
         val endpoint = Endpoint()
         var healthy = true
         var rootKnownUnusable = false
+        var hasExecutableSu = true
         val lines = mutableListOf<String>()
         val diagnostics = LocalAdbLeaseDiagnostics({ scope.testScheduler.currentTime }, lines::add)
         val runtime = LocalAdbRuntime(scope.backgroundScope, endpoint, { false }, { JSONObject() }, { false },
             StandardTestDispatcher(scope.testScheduler), { it() }, healthy = { healthy },
-            rootKnownUnusable = { rootKnownUnusable }, leaseDiagnostics = diagnostics, keepOff = { true })
+            rootKnownUnusable = { rootKnownUnusable }, leaseDiagnostics = diagnostics, keepOff = { true },
+            hasExecutableSu = { hasExecutableSu })
         fun events(kind: String) = lines.map(::fields).filter { it["event"] == kind }
     }
 
@@ -125,6 +127,27 @@ class LocalAdbLeaseDiagnosticsTest {
         val unavailable = h.events("skip").filter { it["reason"] == "state_unavailable" }
         assertEquals("4", fields(h.diagnostics.summary())["skip_state_unavailable"])
         assertEquals(listOf("startup"), unavailable.map { it["operation"] })
+    }
+
+    @Test fun grantedPanelWithoutExecutableSuQuietsTicksWhileRootLaunchCacheIsUndecided() = runTest {
+        val h = Harness(this)
+        h.endpoint.status = null
+        h.hasExecutableSu = false
+        assertTrue(h.runtime.offered())
+        h.runtime.session("pa", true)
+        runCurrent()
+        repeat(3) {
+            advanceTimeBy(30_000)
+            runCurrent()
+        }
+        assertEquals("4", fields(h.diagnostics.summary())["skip_state_unavailable"])
+        assertEquals(listOf("startup"), h.events("skip").map { it["operation"] })
+
+        h.hasExecutableSu = true
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals("5", fields(h.diagnostics.summary())["skip_state_unavailable"])
+        assertEquals(listOf("startup", "tick"), h.events("skip").map { it["operation"] })
     }
 
     @Test fun aKnownRootlessPanelStillReportsTemporaryLossOfAnAnsweringOwner() = runTest {
