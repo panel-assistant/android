@@ -362,40 +362,34 @@ class ConfigBundleRoutesTest {
         }
     }
 
-    /** A stored revision restored from the LAN is a LAN write too; from the panel itself it restores in full. */
-    @Test fun `a LAN revision restore skips a changed trusted certificate while the panel itself restores it`() {
+    @Test fun `settings revision restore retains the current certificate from either peer`() {
         val key = io.panelassistant.android.security.HaServerTrust.SETTING_KEY
         fun stored(name: String) = io.panelassistant.android.security.HaServerTrust.toPem(
             io.panelassistant.android.security.HaServerTrust.parsePem(javaClass.getResource("/ha-server-trust/$name.pem")!!.readText()),
         )
-        PaneldServerHttpFixture().use { fixture ->
+        for (peer in listOf("192.168.50.20", "127.0.0.1")) PaneldServerHttpFixture().use { fixture ->
             val config = fixture.config
             assertTrue(config.setHaConnection("https://ha.example:8123", "access-token"))
-            var peer = "127.0.0.1"
+            var currentPeer = "127.0.0.1"
             testApplication {
-                application { mountConfigBundleRoutes(fixture, peer = { peer }) }
+                application { mountConfigBundleRoutes(fixture, peer = { currentPeer }) }
                 suspend fun import(name: String) = client.post("/api/v1/config/import") {
                     header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
-                    setBody(ConfigBundle.fromValues(mapOf(key to stored(name))).serialize())
+                    setBody(ConfigBundle.fromValues(mapOf(key to stored(name), "friendly_name" to name)).serialize())
                 }.also { assertEquals(it.bodyAsText(), HttpStatusCode.OK, it.status) }
                 import("selfA")
                 import("selfB")
                 assertEquals(stored("selfB"), config.stringPref(key))
-                // The newest revision is the state before selfB arrived.
                 val revision = JSONArray(client.get("/api/v1/config/revisions").bodyAsText()).getJSONObject(0).getLong("id")
 
-                peer = "192.168.50.20"
-                val lan = client.post("/api/v1/config/revisions/$revision/restore")
-                assertEquals(lan.bodyAsText(), HttpStatusCode.OK, lan.status)
-                assertEquals("partial", JSONObject(lan.bodyAsText()).getString("status"))
+                currentPeer = peer
+                val restored = client.post("/api/v1/config/revisions/$revision/restore")
+                assertEquals(restored.bodyAsText(), HttpStatusCode.OK, restored.status)
+                assertEquals("restored", JSONObject(restored.bodyAsText()).getString("status"))
+                assertEquals("selfA", config.friendlyName)
                 assertEquals(stored("selfB"), config.stringPref(key))
-
-                peer = "127.0.0.1"
-                val local = client.post("/api/v1/config/revisions/$revision/restore")
-                assertEquals(local.bodyAsText(), HttpStatusCode.OK, local.status)
-                assertEquals(stored("selfA"), config.stringPref(key))
+                assertEquals("access-token", config.haToken)
             }
-            assertEquals("access-token", config.haToken)
         }
     }
 

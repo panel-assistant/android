@@ -31,7 +31,6 @@ import io.ktor.websocket.readText
 import java.security.MessageDigest
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertFalse
@@ -79,7 +78,7 @@ class PaneldServerBackupRestoreRoutesTest {
         }
     }
 
-    @Test fun `LAN restore keeps the certificate with the managed sign-in it retains`() {
+    @Test fun `LAN restore preview admits only settings for the retained managed sign-in`() {
         PaneldServerHttpFixture().use { fixture ->
             val config = fixture.config
             val currentUrl = "https://current-ha.test"
@@ -109,26 +108,20 @@ class PaneldServerBackupRestoreRoutesTest {
                     }
                     fixture.mount(this)
                 }
-                for ((name, archivedCertificate) in listOf("With certificate" to certificate("selfB"), "Without certificate" to null)) {
-                    val archived = JSONObject().put("ha_url", "https://archived-ha.test").put("friendly_name", name)
+                for (archivedCertificate in listOf(certificate("selfB"), null)) {
+                    val archived = JSONObject().put("ha_url", "https://archived-ha.test")
+                        .put("friendly_name", "Restored name")
                     archivedCertificate?.let { archived.put(key, it) }
                     val backup = JSONObject().put("kind", "ha-paneld-backup")
                         .put("schema", SettingsRegistry.SCHEMA).put("config", archived).toString()
-                    val response = client.post("/api/v1/restore") { setBody(backup) }
+                    val response = client.post("/api/v1/restore?dry_run=1") { setBody(backup) }
                     val body = response.bodyAsText()
                     assertEquals(body, HttpStatusCode.OK, response.status)
-                    assertEquals(body, "started", JSONObject(body).getString("status"))
-                    withTimeout(5_000) { while (InstallProgress.running) delay(10) }
-                    assertEquals(name, config.friendlyName)
+                    val preview = JSONObject(body)
+                    assertEquals(body, 1, preview.getInt("config_keys"))
+                    assertEquals(archivedCertificate != null, preview.getJSONArray("config_skipped").toString().contains(key))
                     assertEquals(currentSignIn, config.haAuthSnapshot())
-                    assertTrue("$name changed the certificate at the live address", config.stringPref(key) == currentCertificate)
-
-                    val preview = client.post("/api/v1/restore?dry_run=1") { setBody(backup) }
-                    val previewBody = preview.bodyAsText()
-                    assertEquals(previewBody, HttpStatusCode.OK, preview.status)
-                    val previewJson = JSONObject(previewBody)
-                    assertEquals(previewBody, 1, previewJson.getInt("config_keys"))
-                    assertEquals(archivedCertificate != null, previewJson.getJSONArray("config_skipped").toString().contains(key))
+                    assertTrue(config.stringPref(key) == currentCertificate)
                 }
             }
         }

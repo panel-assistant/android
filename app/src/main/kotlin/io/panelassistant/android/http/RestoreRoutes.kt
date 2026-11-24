@@ -636,16 +636,18 @@ internal class RestoreRoutes(
         val key = HaTrustedCertificatesAdmission.KEY
         val skippedAddress = archivedHaUrl != null && "ha_url" !in values &&
             canonicalHaOrigin(archivedHaUrl) != canonicalHaOrigin(current.haUrl)
-        val refusal = if (skippedAddress && key in values) {
+        val requested = values[key]
+        val refusal = if (skippedAddress && requested != null) {
             "skipped because the backup's Home Assistant address was not restored"
+                .takeIf { requested.trim() != current.certificates.trim() }
         } else {
             HaTrustedCertificatesAdmission.refusal(origin, values, current)
         }
-        val plan = if (refusal == null) this else copy(
-            values = values - key,
-            warnings = warnings + "$key: $refusal",
-            skipped = skipped + key,
-        )
+        val plan = when {
+            refusal != null -> copy(values = values - key, warnings = warnings + "$key: $refusal", skipped = skipped + key)
+            skippedAddress -> copy(values = values - key)
+            else -> this
+        }
         return plan.copy(values = HaTrustedCertificatesAdmission.withOriginChange(plan.values, current))
     }
 }
