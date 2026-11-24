@@ -689,7 +689,7 @@ internal class StubTest : PanelRuntimeRig() {
         val table = ManageTable()
         val bytes = ByteArray(1024) { it.toByte() }
         table.register("probe.download", ManageKind.READ) { request ->
-            ManageReply("applied", null, JSONObject().put("blob", requireNotNull(request.blobs).put(bytes, "application/octet-stream")))
+            ManageReply("applied", null, JSONObject().put("blob", requireNotNull(request.blobs).put(bytes, "application/octet-stream", request.origin.admitsExecution)))
         }
         val rig = managedRig(table)
         stub { rig.commands }

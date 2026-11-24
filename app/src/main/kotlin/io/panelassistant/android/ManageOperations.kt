@@ -49,7 +49,8 @@ internal data class ManageReply(
  * request's reference names, or null when it names nothing usable.
  */
 internal interface ManageBlobs {
-    suspend fun put(bytes: ByteArray, type: String): JSONObject
+    /** Publish a reply's [bytes]. The reference reads only while [admits] (the producing request's grant) holds. */
+    suspend fun put(bytes: ByteArray, type: String, admits: () -> Boolean): JSONObject
     /** The uploaded body [ref] names. */
     suspend fun take(ref: JSONObject): java.io.InputStream?
 }

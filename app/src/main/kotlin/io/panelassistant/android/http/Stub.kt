@@ -167,6 +167,8 @@ internal class StubBlobs(
         val type: String,
         /** For an upload: the most bytes its PUT may carry (the size `blob.upload` declared, within the cap). */
         val limit: Long = 0,
+        /** For a download: the producing request's grant, rechecked when the reference is read. */
+        val admits: () -> Boolean = { true },
     ) {
         /** For an upload, once its PUT completed: the file holding the body, its size and SHA-256. */
         @Volatile var file: java.io.File? = null
@@ -200,8 +202,8 @@ internal class StubBlobs(
         slots.entries.filter { it.value.expiresAt <= now }.forEach { slots.remove(it.key)?.discard() }
     }
 
-    override suspend fun put(bytes: ByteArray, type: String): JSONObject {
-        val token = mint(Slot(upload = false, expiresAt = nowMs() + ttlMs, bytes = bytes, type = type))
+    override suspend fun put(bytes: ByteArray, type: String, admits: () -> Boolean): JSONObject {
+        val token = mint(Slot(upload = false, expiresAt = nowMs() + ttlMs, bytes = bytes, type = type, admits = admits))
         return reference(token, bytes.size.toLong(), sha256Hex(bytes), type)
     }
 
@@ -242,10 +244,17 @@ internal class StubBlobs(
     }
 
     /** The download [token] names, spent by this read; null when there is none. */
-    fun download(token: String): Pair<ByteArray, String>? {
+    /** A reply's bytes, once; [Revoked] when the request that produced them lost its grant since. */
+    fun download(token: String): Download? {
         purge()
         val slot = slots.remove(token)?.takeIf { !it.upload && it.expiresAt > nowMs() } ?: return null
-        return (slot.bytes ?: return null) to slot.type
+        val bytes = slot.bytes ?: return null
+        return if (slot.admits()) Download.Found(bytes, slot.type) else Download.Revoked
+    }
+
+    sealed interface Download {
+        class Found(val bytes: ByteArray, val type: String) : Download
+        object Revoked : Download
     }
 
     /**
@@ -352,16 +361,19 @@ internal fun Route.stubRoutes(
     route(StubEndpoints.BLOB) {
         get {
             val loopback = isLoopbackPeer(directPeer(call))
-            var found: Pair<ByteArray, String>? = null
+            var found: StubBlobs.Download? = null
             var authorized = false
             serializeAdmission {
                 authorized = loopback || !restApiOff()
                 if (authorized) found = blobs.download(call.parameters["token"].orEmpty())
             }
             if (!authorized) return@get call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
-            val (bytes, type) = found
-                ?: return@get call.respondText("no such blob\n", status = HttpStatusCode.NotFound)
-            call.respondBytes(bytes, ContentType.parse(type))
+            when (val download = found) {
+                null -> call.respondText("no such blob\n", status = HttpStatusCode.NotFound)
+                StubBlobs.Download.Revoked ->
+                    call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
+                is StubBlobs.Download.Found -> call.respondBytes(download.bytes, ContentType.parse(download.type))
+            }
         }
         put {
             val loopback = isLoopbackPeer(directPeer(call))

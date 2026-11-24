@@ -198,7 +198,7 @@ internal class ManageOpCall(
     override suspend fun respondBytes(bytes: ByteArray, contentType: ContentType?, status: HttpStatusCode?) {
         val type = contentType ?: ContentType.Application.OctetStream
         val blobs = managed.blobs ?: return failNoBlobs()
-        answer(status ?: HttpStatusCode.OK, JSONObject().put("blob", blobs.put(bytes, type.toString())), type)
+        answer(status ?: HttpStatusCode.OK, JSONObject().put("blob", blobs.put(bytes, type.toString(), origin.admitsExecution)), type)
     }
 
     override suspend fun respondRedirect(url: String, permanent: Boolean) {

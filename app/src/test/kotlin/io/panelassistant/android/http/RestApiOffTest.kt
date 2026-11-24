@@ -910,7 +910,7 @@ class RestApiOffTest {
         }
 
     @Test fun `managed REST opt-out protects existing direct blob downloads`() = served { config, fixture, peer ->
-        val blob = fixture.stubBlobs.put("sample bytes".toByteArray(), "text/plain").getString("url")
+        val blob = fixture.stubBlobs.put("sample bytes".toByteArray(), "text/plain") { true }.getString("url")
         grant(config)
         assertOff(read(blob), "existing direct blob")
         peer("127.0.0.1")

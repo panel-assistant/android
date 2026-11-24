@@ -211,7 +211,8 @@ internal class PanelAssistantRelayBlobs(
     /** Whether the upload token is still unused, so a large answer can still move as a blob. */
     val canUpload: Boolean get() = token != null && !spent.get()
 
-    override suspend fun put(bytes: ByteArray, type: String): JSONObject {
+    // The authenticated session uploads to Panel Assistant itself; no LAN reference outlives its grant.
+    override suspend fun put(bytes: ByteArray, type: String, admits: () -> Boolean): JSONObject {
         val upload = token?.takeIf { spent.compareAndSet(false, true) } ?: throw IOException("no blob token for this answer")
         return (blobs.upload(upload, bytes, type) ?: throw IOException("blob upload failed")).json()
     }

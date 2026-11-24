@@ -8,11 +8,13 @@ import io.panelassistant.android.util.isLoopbackPeer
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.ApplicationStopped
 import io.ktor.server.application.call
+import io.ktor.server.response.ApplicationSendPipeline
 import io.ktor.server.plugins.origin
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
@@ -47,6 +49,15 @@ internal fun Application.paneldRoot(
     val restEpoch = AtomicLong()
     val restObserver = observeRestApi { restEpoch.incrementAndGet() }
     monitor.subscribe(ApplicationStopped) { restObserver.close() }
+    // Every direct answer leaves through here, so a LAN request admitted under a REST grant answers only while that
+    // grant lives: a grant withdrawn while the handler worked (and REST turned on again before it answered) refuses
+    // the answer, whatever the route read or wrote. Loopback keeps its own authority (the panel's own sign-in page
+    // starts while REST is off), and grants that never lapse (proved and recorded Home Assistant reads) release.
+    sendPipeline.intercept(ApplicationSendPipeline.Before) {
+        val origin = call.attributes.getOrNull(HttpCommandOrigin) ?: return@intercept
+        if (origin.isLoopback || origin.admitsExecution()) return@intercept
+        proceedWith(TextContent(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden))
+    }
     intercept(ApplicationCallPipeline.Plugins) {
         // Apply privacy and framing headers before any guard can finish the call.
         if (call.request.uri.substringBefore('?') == HA_OAUTH_CALLBACK_PATH) call.noStoreHaOAuth()

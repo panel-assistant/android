@@ -284,6 +284,30 @@ class ControlPlaneDoorTest {
         assertFalse(InstallProgress.running)
     }
 
+    @Test fun aBackupBlobFromARevokedGrantCannotBeDownloadedAfterRestReturns() = testApplication {
+        val restOff = AtomicBoolean(false)
+        val changed = AtomicReference<() -> Unit>()
+        mount(
+            peer = "192.168.50.20",
+            restOff = restOff::get,
+            observeRest = { callback ->
+                changed.set(callback)
+                AutoCloseable { changed.set(null) }
+            },
+        )
+
+        val reply = socket { manage("k1", "backup", JSONObject().put("passphrase", "correct horse").put("include_companion", "0")) }
+        val blob = requireNotNull(resultOf(reply).optJSONObject("blob")) { reply.toString() }
+        restOff.set(true)
+        requireNotNull(changed.get()).invoke()
+        restOff.set(false)
+        requireNotNull(changed.get()).invoke()
+
+        val read = client.get(blob.optString("url"))
+        assertEquals(read.bodyAsText(), HttpStatusCode.Forbidden, read.status)
+        assertEquals(RestApiGate.OFF_BODY, read.bodyAsText())
+    }
+
     @Test fun aBackupOverTheSocketAnswersAOneUseBlobHoldingTheSealedArchive() = testApplication {
         mount()
 
