@@ -695,17 +695,19 @@ internal class PanelAssistantTransportOwner(
                     slowRetryMs
                 }
             }
+            // Surface the native failure even when the dashboard remains admitted.
+            val certificateBlocked = retry is Retry.Fast && retry.certificateBlocked
             publish(run, PanelAssistantTransportStatus(
                 PanelAssistantTransportPhase.WAITING,
                 attempt,
-                retry.refusal,
+                if (certificateBlocked) REFUSAL_CERTIFICATE_UNTRUSTED else retry.refusal,
                 slowRetry = retry is Retry.Slow,
             ))
             // A nudge that arrived while connected, or before Home Assistant answered with a reason to
             // wait slowly, describes a network that is already in use.
             if (hadSession || retry is Retry.Slow) nudges.tryReceive()
             val localAdb = management?.localAdb.takeIf {
-                retry is Retry.Fast && retry.certificateBlocked && certificateLeaseOwner == demand.credential
+                certificateBlocked && certificateLeaseOwner == demand.credential
             }
             val recoveryWait = localAdb?.certificateRecoveryWaitMs()
             if (recoveryWait == 0L) localAdb.recoverCertificate {
@@ -1182,6 +1184,7 @@ internal class PanelAssistantTransportOwner(
         private const val CONFIRMATION_RETRY_MS = 5_000L
 
         const val REFUSAL_AUTH_INVALID = "auth_invalid"
+        const val REFUSAL_CERTIFICATE_UNTRUSTED = "certificate_untrusted"
         const val REFUSAL_CREDENTIAL_REJECTED = "credential_rejected"
         const val REFUSAL_CREDENTIAL_UNAVAILABLE = "credential_unavailable"
         const val REFUSAL_ROUTE_UNAVAILABLE = "route_unavailable"

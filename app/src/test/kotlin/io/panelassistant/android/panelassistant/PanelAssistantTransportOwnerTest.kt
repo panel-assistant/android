@@ -1724,6 +1724,8 @@ class PanelAssistantTransportOwnerTest {
 
                 advanceTimeBy(LocalAdbRuntime.CERTIFICATE_RECOVERY_AFTER_MS - 1)
                 runCurrent()
+                assertEquals(PanelAssistantTransportPhase.WAITING, harness.owner.facts().phase)
+                assertEquals("certificate_untrusted", harness.owner.facts().refusal)
                 assertTrue("lease is still closed before the deadline", lease.state().managed)
                 advanceTimeBy(1)
                 runCurrent()
@@ -1738,6 +1740,7 @@ class PanelAssistantTransportOwnerTest {
                 harness.owner.nudge()
                 runCurrent()
                 assertEquals(PanelAssistantTransportPhase.CONNECTED, harness.owner.status.phase)
+                assertEquals(null, harness.owner.facts().refusal)
                 if (!healthy) {
                     assertTrue("the hold stays open while the lease route is unhealthy", lease.state().recoveryHold)
                     healthy = true

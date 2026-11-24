@@ -30,6 +30,8 @@ import java.net.UnknownHostException
 import java.util.IdentityHashMap
 import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.X509TrustManager
 
 /**
  * One shared construction path for every panel→Home Assistant WebSocket client.
@@ -54,6 +56,9 @@ internal object HaWebSocketClients {
      * the smallest caller deadline (15 s) with room for a second dead route.
      */
     internal const val ROUTE_CONNECT_TIMEOUT_MS = 5_000L
+
+    /** Explicit trust material for callers that supply their own validated TLS context. */
+    internal class TlsTrust(val socketFactory: SSLSocketFactory, val trustManager: X509TrustManager)
 
     /** DNS and socket attempts share the exact InetAddress objects supplied to OkHttp. */
     private class ResolvedFamilies {
@@ -143,6 +148,7 @@ internal object HaWebSocketClients {
         preferIpv4: Boolean = false,
         ipv4Only: Boolean = false,
         routeConnectTimeoutMs: Long = ROUTE_CONNECT_TIMEOUT_MS,
+        tls: TlsTrust? = null,
         resolver: ((String) -> List<InetAddress>)? = null,
         /**
          * The address used by a successfully upgraded WebSocket session.
@@ -192,6 +198,7 @@ internal object HaWebSocketClients {
                         )
                     },
                 )
+                if (tls != null) sslSocketFactory(tls.socketFactory, tls.trustManager)
                 if (routeTracker != null && resolvedFamilies != null) {
                     socketFactory(RouteTrackingSocketFactory(routeTracker, resolvedFamilies))
                 }

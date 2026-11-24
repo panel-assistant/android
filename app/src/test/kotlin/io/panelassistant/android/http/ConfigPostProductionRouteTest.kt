@@ -42,6 +42,7 @@ import io.panelassistant.android.sensors.ProximityCalibrationEngine
 import io.panelassistant.android.sensors.ProximityCalibrationRuntime
 import io.panelassistant.android.dashboard.EntityCatalogStore
 import io.panelassistant.android.persistence.ProximityCalibrationBackup
+import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.util.Cached
 import io.panelassistant.android.util.ConfigUpgradeBackup
@@ -622,13 +623,16 @@ class ConfigPostProductionRouteTest {
             }
         }
 
-    @Test fun `settings saves imports and app upgrades keep HA login out of revision files`() =
+    @Test fun `settings saves imports and app upgrades keep the HA connection out of revision files`() =
         withFullReadServer { config, fixture ->
             setField(fixture.server, "revisions", RevisionStore(fixture.directory))
             assertTrue(config.setHaConnection("https://ha.test", "managed-access"))
             config.setHaRefreshToken("managed-refresh")
             config.setHaClientId("https://ha.test/")
             config.setHaTokenExpiry(2_345_678_901L)
+            val certificateKey = HaServerTrust.SETTING_KEY
+            val currentCertificate = revisionCertificate("selfA")
+            config.setRaw(requireNotNull(SettingsRegistry.spec(certificateKey)), currentCertificate)
             val observations = PaneldServer::class.java.getDeclaredField("managementObservations")
                 .apply { isAccessible = true }.get(fixture.server) as ManagementObservations
             val observedHardware = requireNotNull(observations.snapCache.peek())
@@ -646,6 +650,7 @@ class ConfigPostProductionRouteTest {
                     "ha_refresh_token" to "backup-refresh",
                     "ha_client_id" to "https://other-ha.test/",
                     "ha_token_expiry" to "2345678902",
+                    certificateKey to revisionCertificate("selfB"),
                 )
                 val imported = client.post("/api/v1/config/import") {
                     setBody(ConfigBundle.fromValues(incoming).serialize())
@@ -657,6 +662,7 @@ class ConfigPostProductionRouteTest {
                 assertEquals(incoming["ha_refresh_token"], importedValues.refreshToken)
                 assertEquals(incoming["ha_client_id"], importedValues.clientId)
                 assertEquals(2_345_678_902L, importedValues.tokenExpiry)
+                assertEquals(incoming[certificateKey], config.stringPref(certificateKey))
 
                 ConfigUpgradeBackup.writeSnapshot(config, fixture.directory)
                 val revisions = File(fixture.directory, "config-revisions").listFiles().orEmpty().map { file ->
@@ -678,6 +684,9 @@ class ConfigPostProductionRouteTest {
             config.setHaRefreshToken("managed-refresh")
             config.setHaClientId("https://ha.test/")
             config.setHaTokenExpiry(2_345_678_901L)
+            val certificateKey = HaServerTrust.SETTING_KEY
+            val currentCertificate = revisionCertificate("selfA")
+            config.setRaw(requireNotNull(SettingsRegistry.spec(certificateKey)), currentCertificate)
             val current = config.haAuthSnapshot()
             val currentRouteEpoch = config.haRouteEpoch()
             val observations = PaneldServer::class.java.getDeclaredField("managementObservations")
@@ -696,6 +705,7 @@ class ConfigPostProductionRouteTest {
                             "ha_refresh_token" to "retired-refresh",
                             "ha_client_id" to "https://old-client.test/",
                             "ha_token_expiry" to "2345678900",
+                            certificateKey to revisionCertificate("selfB"),
                         ),
                         kind = ConfigBundle.KIND_REVISION,
                     )
@@ -706,10 +716,15 @@ class ConfigPostProductionRouteTest {
                     assertEquals("restored", JSONObject(restored.bodyAsText()).getString("status"))
                     assertEquals(oldName, config.friendlyName)
                     assertEquals(current, config.haAuthSnapshot())
+                    assertEquals(currentCertificate, config.stringPref(certificateKey))
                     assertEquals(currentRouteEpoch, config.haRouteEpoch())
                 }
             }
         }
+
+    private fun revisionCertificate(name: String): String = HaServerTrust.toPem(HaServerTrust.parsePem(
+        checkNotNull(javaClass.getResource("/ha-server-trust/$name.pem")).readText(),
+    ))
 
     @Test fun `opt-in portable export carries legacy credentials and omits managed login`() =
         withFullReadServer { config, fixture ->

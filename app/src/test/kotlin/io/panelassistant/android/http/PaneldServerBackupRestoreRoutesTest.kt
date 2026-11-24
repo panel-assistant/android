@@ -10,11 +10,15 @@ import io.panelassistant.android.device.profile.ProfileStatus
 
 import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
+import io.panelassistant.android.HaConnectionAdvertisement
+import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.ManageReply
+import io.panelassistant.android.commitPanelLocalAccount
 import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.security.LocalApprovalBroker
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
@@ -27,6 +31,7 @@ import io.ktor.websocket.readText
 import java.security.MessageDigest
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertFalse
@@ -70,6 +75,61 @@ class PaneldServerBackupRestoreRoutesTest {
                 assertEquals("http://a.test:8123", config.haAuthSnapshot().url)
                 assertTrue(config.restApiOptionalGranted)
                 assertFalse(InstallProgress.running)
+            }
+        }
+    }
+
+    @Test fun `LAN restore keeps the certificate with the managed sign-in it retains`() {
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            val currentUrl = "https://current-ha.test"
+            val instance = "a".repeat(32)
+            val user = "c".repeat(32)
+            val key = HaServerTrust.SETTING_KEY
+            fun certificate(name: String): String = HaServerTrust.toPem(HaServerTrust.parsePem(
+                checkNotNull(javaClass.getResource("/ha-server-trust/$name.pem")).readText(),
+            ))
+            val currentCertificate = certificate("selfA")
+            assertTrue(config.setHaConnection(currentUrl, "initial-access"))
+            assertTrue(HaConnectionRoutes.learn(
+                config, HaConnectionRoutes.current(config),
+                HaConnectionAdvertisement(instance, "b".repeat(32), listOf(currentUrl)),
+            ))
+            assertTrue(config.commitPanelLocalAccount(
+                HaConnectionRoutes.current(config),
+                config.haAuthSnapshot().copy(accessToken = "managed-access", refreshToken = "managed-refresh"),
+                instance, user,
+            ) { true })
+            config.setRaw(requireNotNull(SettingsRegistry.spec(key)), currentCertificate)
+            val currentSignIn = config.haAuthSnapshot()
+            testApplication {
+                application {
+                    intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
+                        context.mutableOriginConnectionPoint.remoteAddress = "192.168.50.20"
+                    }
+                    fixture.mount(this)
+                }
+                for ((name, archivedCertificate) in listOf("With certificate" to certificate("selfB"), "Without certificate" to null)) {
+                    val archived = JSONObject().put("ha_url", "https://archived-ha.test").put("friendly_name", name)
+                    archivedCertificate?.let { archived.put(key, it) }
+                    val backup = JSONObject().put("kind", "ha-paneld-backup")
+                        .put("schema", SettingsRegistry.SCHEMA).put("config", archived).toString()
+                    val response = client.post("/api/v1/restore") { setBody(backup) }
+                    val body = response.bodyAsText()
+                    assertEquals(body, HttpStatusCode.OK, response.status)
+                    assertEquals(body, "started", JSONObject(body).getString("status"))
+                    withTimeout(5_000) { while (InstallProgress.running) delay(10) }
+                    assertEquals(name, config.friendlyName)
+                    assertEquals(currentSignIn, config.haAuthSnapshot())
+                    assertTrue("$name changed the certificate at the live address", config.stringPref(key) == currentCertificate)
+
+                    val preview = client.post("/api/v1/restore?dry_run=1") { setBody(backup) }
+                    val previewBody = preview.bodyAsText()
+                    assertEquals(previewBody, HttpStatusCode.OK, preview.status)
+                    val previewJson = JSONObject(previewBody)
+                    assertEquals(previewBody, 1, previewJson.getInt("config_keys"))
+                    assertEquals(archivedCertificate != null, previewJson.getJSONArray("config_skipped").toString().contains(key))
+                }
             }
         }
     }
