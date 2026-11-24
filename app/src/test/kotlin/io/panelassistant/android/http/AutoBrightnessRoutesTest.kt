@@ -28,8 +28,8 @@ class AutoBrightnessRoutesTest {
                 selected = entityId ?: "panel"
                 return AutoBrightnessHttpAction(202, """{"selected":"$selected"}""")
             }
-            override fun resetHistory() = AutoBrightnessHttpAction(202, """{"reset":true}""")
-            override fun resumeFullAuto() = AutoBrightnessHttpAction(200, """{"resumed":true}""")
+            override fun resetHistory(admit: () -> Boolean) = AutoBrightnessHttpAction(202, """{"reset":true}""")
+            override fun resumeFullAuto(admit: () -> Boolean) = AutoBrightnessHttpAction(200, """{"resumed":true}""")
         }
         application {
             paneldRoot({ emptySet() }, { false }, { "/setup" }) {

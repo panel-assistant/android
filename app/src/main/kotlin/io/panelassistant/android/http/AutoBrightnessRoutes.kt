@@ -78,8 +78,14 @@ internal fun Route.autoBrightnessRoutes(
             ?: return@post call.refuseRestOptOut()
         respondAutoBrightnessAction(call, action)
     }
-    post("/auto-brightness/reset") { respondAutoBrightnessAction(call, api.resetHistory()) }
-    post("/auto-brightness/resume") { respondAutoBrightnessAction(call, api.resumeFullAuto()) }
+    post("/auto-brightness/reset") {
+        val action = api.resetHistory(call.origin.admitsExecution) ?: return@post call.refuseRestOptOut()
+        respondAutoBrightnessAction(call, action)
+    }
+    post("/auto-brightness/resume") {
+        val action = api.resumeFullAuto(call.origin.admitsExecution) ?: return@post call.refuseRestOptOut()
+        respondAutoBrightnessAction(call, action)
+    }
 }
 
 /** Small HTTP boundary over the service-owned adaptive-brightness runtime. The default is deliberately
@@ -90,10 +96,10 @@ internal interface AutoBrightnessHttpApi {
     fun historyJson(hours: Int = 168, sensitivity: Int? = null, minimumPercent: Int? = null, maximumPercent: Int? = null): String
     suspend fun haSourcesJson(query: String, limit: Int): String
     suspend fun validateHaSource(entityId: String): AutoBrightnessHttpValidation
-    /** A null result means the request's execution authority was withdrawn before the write. */
+    // Mutation methods return null when execution authority was withdrawn before the write.
     suspend fun selectHaSource(entityId: String?, admit: () -> Boolean): AutoBrightnessHttpAction?
-    fun resetHistory(): AutoBrightnessHttpAction
-    fun resumeFullAuto(): AutoBrightnessHttpAction
+    fun resetHistory(admit: () -> Boolean): AutoBrightnessHttpAction?
+    fun resumeFullAuto(admit: () -> Boolean): AutoBrightnessHttpAction?
 
     /** Why the Ambient dashboard theme resolves as it does, or null when the runtime cannot say. */
     fun ambientTheme(): AmbientThemeReport? = null
@@ -115,8 +121,11 @@ internal interface AutoBrightnessHttpApi {
             override suspend fun selectHaSource(entityId: String?, admit: () -> Boolean): AutoBrightnessHttpAction =
                 AutoBrightnessHttpAction.unavailable()
 
-            override fun resetHistory(): AutoBrightnessHttpAction = AutoBrightnessHttpAction.unavailable()
-            override fun resumeFullAuto(): AutoBrightnessHttpAction = AutoBrightnessHttpAction.unavailable()
+            override fun resetHistory(admit: () -> Boolean): AutoBrightnessHttpAction? =
+                if (admit()) AutoBrightnessHttpAction.unavailable() else null
+
+            override fun resumeFullAuto(admit: () -> Boolean): AutoBrightnessHttpAction? =
+                if (admit()) AutoBrightnessHttpAction.unavailable() else null
         }
     }
 }

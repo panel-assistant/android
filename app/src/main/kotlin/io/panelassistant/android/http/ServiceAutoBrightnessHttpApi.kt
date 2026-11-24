@@ -220,13 +220,13 @@ internal class ServiceAutoBrightnessHttpApi(
         return action
     }
 
-    override fun resetHistory(): AutoBrightnessHttpAction {
-        autoBright().resetHistory()
+    override fun resetHistory(admit: () -> Boolean): AutoBrightnessHttpAction? {
+        if (!autoBright().resetHistory(admit)) return null
         return AutoBrightnessHttpAction.ok()
     }
 
-    override fun resumeFullAuto(): AutoBrightnessHttpAction {
-        autoBright().resumeFullAuto()
+    override fun resumeFullAuto(admit: () -> Boolean): AutoBrightnessHttpAction? {
+        if (!autoBright().resumeFullAuto(admit)) return null
         return AutoBrightnessHttpAction.ok()
     }
 }

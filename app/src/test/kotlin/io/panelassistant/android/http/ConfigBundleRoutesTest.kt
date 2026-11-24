@@ -6,10 +6,12 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCallPipeline
@@ -131,54 +133,76 @@ class ConfigBundleRoutesTest {
         }
     }
 
-    @Test fun `restoring REST cannot revive an HTTP import waiting for the configuration lane`() {
-        withFullReadServer { config, fixture ->
-            activateManagedRestPolicy(config)
-            val restApi = requireNotNull(SettingsRegistry.spec("rest_api"))
-            assertTrue(config.commitRaw(restApi, "true"))
-            val before = config.friendlyName
-            val renderer = PaneldServer::class.java.getDeclaredField("rendererPreparation").apply {
-                isAccessible = true
-            }.get(fixture.server) as RendererPreparationCoordinator
-            val locked = CountDownLatch(1)
-            val release = CountDownLatch(1)
-            val holder = CompletableFuture.runAsync {
-                renderer.transaction {
-                    locked.countDown()
-                    check(release.await(20, TimeUnit.SECONDS))
+    @Test fun `restoring REST cannot revive an HTTP import waiting for the configuration lane`() =
+        checkHttpConfigGrant("Fresh HTTP import") {
+            {
+                client.post("/api/v1/config/import") {
+                    setBody(ConfigBundle.fromValues(mapOf("friendly_name" to "Fresh HTTP import")).serialize())
                 }
             }
-            try {
-                assertTrue(locked.await(10, TimeUnit.SECONDS))
-                testApplication {
-                    application { fixture.server.mount(this) { "192.168.50.20" } }
-                    suspend fun postImport(name: String) = client.post("/api/v1/config/import") {
-                        setBody(ConfigBundle.fromValues(mapOf("friendly_name" to name)).serialize())
-                    }
-                    coroutineScope {
-                        val pending = async { postImport("Revoked HTTP import") }
-                        try {
-                            withTimeout(10_000) {
-                                while (InstallProgress.whileIdle { true } != null) delay(5)
-                            }
-                            assertTrue(config.commitRaw(restApi, "false"))
-                            assertTrue(config.commitRaw(restApi, "true"))
-                        } finally {
-                            release.countDown()
+        }
+
+    @Test fun `restoring REST cannot revive an HTTP revision rollback waiting for the configuration lane`() =
+        checkHttpConfigGrant("Saved revision") { revisions ->
+            val revision = revisions.snapshot(ConfigBundle.fromValues(mapOf("friendly_name" to "Saved revision")))
+            val restore: suspend ApplicationTestBuilder.() -> HttpResponse = {
+                client.post("/api/v1/config/revisions/$revision/restore")
+            }
+            restore
+        }
+
+    private fun checkHttpConfigGrant(
+        expectedName: String,
+        prepare: (RevisionStore) -> suspend ApplicationTestBuilder.() -> HttpResponse,
+    ) = withFullReadServer { config, fixture ->
+        activateManagedRestPolicy(config)
+        val restApi = requireNotNull(SettingsRegistry.spec("rest_api"))
+        assertTrue(config.commitRaw(restApi, "true"))
+        val before = config.friendlyName
+        val revisions = RevisionStore(fixture.directory)
+        val write = prepare(revisions)
+        val originalRevisions = revisions.list()
+        val renderer = PaneldServer::class.java.getDeclaredField("rendererPreparation").apply {
+            isAccessible = true
+        }.get(fixture.server) as RendererPreparationCoordinator
+        val locked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val holder = CompletableFuture.runAsync {
+            renderer.transaction {
+                locked.countDown()
+                check(release.await(20, TimeUnit.SECONDS))
+            }
+        }
+        try {
+            assertTrue(locked.await(10, TimeUnit.SECONDS))
+            testApplication {
+                application { fixture.server.mount(this) { "192.168.50.20" } }
+                coroutineScope {
+                    val pending = async { write() }
+                    try {
+                        // The handler reserved its mutation ticket and is waiting for the renderer lock.
+                        withTimeout(10_000) {
+                            while (InstallProgress.whileIdle { true } != null) delay(5)
                         }
-                        val refused = pending.await()
-                        assertEquals(refused.bodyAsText(), HttpStatusCode.Forbidden, refused.status)
-                        assertEquals(RestApiGate.OFF_BODY, refused.bodyAsText())
-                        assertEquals(before, config.friendlyName)
+                        assertTrue(config.commitRaw(restApi, "false"))
+                        assertTrue(config.commitRaw(restApi, "true"))
+                    } finally {
+                        release.countDown()
                     }
-                    val fresh = postImport("Fresh HTTP import")
-                    assertEquals(fresh.bodyAsText(), HttpStatusCode.OK, fresh.status)
-                    assertEquals("Fresh HTTP import", config.friendlyName)
+                    val refused = pending.await()
+                    assertEquals(refused.bodyAsText(), HttpStatusCode.Forbidden, refused.status)
+                    assertEquals(RestApiGate.OFF_BODY, refused.bodyAsText())
+                    assertEquals(before, config.friendlyName)
+                    assertEquals(originalRevisions, revisions.list())
                 }
-            } finally {
-                release.countDown()
-                holder.get(20, TimeUnit.SECONDS)
+                val fresh = write()
+                assertEquals(fresh.bodyAsText(), HttpStatusCode.OK, fresh.status)
+                assertEquals(expectedName, config.friendlyName)
+                assertTrue(revisions.list().size > originalRevisions.size)
             }
+        } finally {
+            release.countDown()
+            holder.get(20, TimeUnit.SECONDS)
         }
     }
 
