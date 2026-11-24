@@ -2,7 +2,6 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.GuidedSetupPresence
 import io.ktor.http.ContentType
-import io.ktor.http.HttpStatusCode
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.response.respondText
