@@ -7,6 +7,7 @@ import io.panelassistant.android.ManageDoor
 import io.panelassistant.android.ManageReply
 import io.panelassistant.android.ManageSink
 import io.panelassistant.android.ManageSubscription
+import io.panelassistant.android.RestApiEpoch
 import io.panelassistant.android.panelassistant.CommandValue
 import io.panelassistant.android.panelassistant.PanelAssistantChannelCatalog
 import io.panelassistant.android.panelassistant.PanelAssistantCommand
@@ -43,18 +44,18 @@ internal class UiFrames(
     private val uploads: StubBlobs? = null,
     private val admits: (kind: String, operation: String, args: JSONObject) -> Boolean = { _, _, _ -> true },
     private val admitsWithoutRest: (kind: String, operation: String, args: JSONObject) -> Boolean = { _, _, _ -> true },
-    private val restEpoch: () -> Long = { 0L },
+    private val restEpoch: () -> RestApiEpoch? = { null },
     private val serializeAdmission: (() -> Unit) -> Unit = { it() },
     private val sendGuarded: ((frame: JSONObject, after: () -> Unit, admits: () -> Boolean, revoked: JSONObject?) -> Unit)? = null,
     private val send: (frame: JSONObject, after: () -> Unit) -> Unit,
 ) {
-    private class Subscription(val handle: ManageSubscription, val args: JSONObject, val epoch: Long)
+    private class Subscription(val handle: ManageSubscription, val args: JSONObject, val epoch: RestApiEpoch?)
 
     private val subscriptions = ConcurrentHashMap<String, Subscription>()
     private val scopedApprovals = ConcurrentHashMap.newKeySet<String>()
     private val open = AtomicBoolean(true)
-    private fun admitsAt(epoch: Long, kind: String, op: String, args: JSONObject): Boolean =
-        admits(kind, op, args) && (restEpoch() == epoch || admitsWithoutRest(kind, op, args))
+    private fun admitsAt(epoch: RestApiEpoch?, kind: String, op: String, args: JSONObject): Boolean =
+        admits(kind, op, args) && (restEpoch() === epoch || admitsWithoutRest(kind, op, args))
 
     private fun send(frame: JSONObject) = send(frame) {}
 
@@ -110,11 +111,12 @@ internal class UiFrames(
                 else -> {
                     val requiresRest = !admitsWithoutRest(kind, op, args)
                     val restAdmission = {
-                        admits(kind, op, args) && restEpoch() == epoch
+                        admits(kind, op, args) && restEpoch() === epoch
                     }
                     val requestOrigin = if (requiresRest) origin.withExecutionAdmission(
                         { open.get() && restAdmission() },
                         admitRest = restAdmission,
+                        restReplyEpoch = requireNotNull(epoch),
                         serialize = serializeAdmission,
                     ) else origin
                     val authorized = requestOrigin.admitsExecution.takeIf { requiresRest }
@@ -249,7 +251,7 @@ internal class UiFrames(
         run(heldApproval = null)
     }
 
-    private fun subscribe(commandId: String, args: JSONObject, epoch: Long) {
+    private fun subscribe(commandId: String, args: JSONObject, epoch: RestApiEpoch?) {
         // A fresh request must not attach to a family worker whose earlier REST grant was revoked.
         recheckSubscriptions()
         // The wire subscription ID is the command ID. Each live ID must name exactly one handle.

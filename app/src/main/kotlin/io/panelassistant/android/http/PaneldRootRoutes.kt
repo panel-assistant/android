@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.RestApiAuthorization
 import io.panelassistant.android.util.GuardDbProcessAdmission
 import io.panelassistant.android.util.isLocalSource
@@ -10,6 +11,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.application.ApplicationStopped
 import io.ktor.server.application.call
 import io.ktor.server.plugins.origin
 import io.ktor.server.request.httpMethod
@@ -20,9 +22,11 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.routing
 import io.ktor.util.AttributeKey
+import java.util.concurrent.atomic.AtomicLong
 
 internal const val READD_SETUP_PROOF_HEADER = "X-Panel-Readd-Setup-Proof"
 internal val ReaddSetupRead = AttributeKey<Unit>("ReaddSetupRead")
+internal val HttpCommandOrigin = AttributeKey<CommandOrigin>("HttpCommandOrigin")
 
 /** The production HTTP root, also mounted by JVM route tests. */
 internal fun Application.paneldRoot(
@@ -36,8 +40,13 @@ internal fun Application.paneldRoot(
     restApiProof: RestApiProof = RestApiProof(),
     directPeer: (ApplicationCall) -> String = { it.request.local.remoteAddress },
     goneCounts: GoneCounts = GoneCounts(),
+    observeRestApi: (() -> Unit) -> AutoCloseable = { AutoCloseable {} },
+    serializeAdmission: (() -> Unit) -> Unit = { it() },
     routes: Route.() -> Unit,
 ) {
+    val restEpoch = AtomicLong()
+    val restObserver = observeRestApi { restEpoch.incrementAndGet() }
+    monitor.subscribe(ApplicationStopped) { restObserver.close() }
     intercept(ApplicationCallPipeline.Plugins) {
         // Apply privacy and framing headers before any guard can finish the call.
         if (call.request.uri.substringBefore('?') == HA_OAUTH_CALLBACK_PATH) call.noStoreHaOAuth()
@@ -80,6 +89,8 @@ internal fun Application.paneldRoot(
             call.respondText(StubEndpoints.GONE_BODY, ContentType.Application.Json, HttpStatusCode.Gone)
             return@intercept finish()
         }
+        val peer = directPeer(call)
+        val origin = CommandOrigin.peer(peer)
         val readdProof = call.request.headers[READD_SETUP_PROOF_HEADER]
         if (readdProof != null) {
             val expected = restApiAuthorization()?.readdSetupProof
@@ -91,22 +102,37 @@ internal fun Application.paneldRoot(
                 return@intercept finish()
             }
             call.attributes.put(ReaddSetupRead, Unit)
+            call.attributes.put(HttpCommandOrigin, origin)
             return@intercept
         }
-        if (!StubEndpoints.admits(call.request.httpMethod, StubEndpoints.normalize(call.request.path()))) {
-            val state = restApiAuthorization()
-            val peer = directPeer(call)
-            val source = RestApiGate.literal(peer)
-            // A valid read proof is single-use even if another grant already admits the request.
-            val proved = state != null && restApiProof.accepts(call, source, state, restApiAuthorization)
-            if (state?.off == true && !proved && !isLoopbackPeer(peer)) {
+        if (StubEndpoints.admits(call.request.httpMethod, StubEndpoints.normalize(call.request.path()))) {
+            call.attributes.put(HttpCommandOrigin, origin)
+            return@intercept
+        }
+        val epoch = restEpoch.get()
+        val state = restApiAuthorization()
+        val source = RestApiGate.literal(peer)
+        // A valid read proof is single-use even if another grant already admits the request.
+        val proved = state != null && restApiProof.accepts(call, source, state, restApiAuthorization)
+        val admittedOrigin = when {
+            isLoopbackPeer(peer) -> origin
+            proved -> origin.withExecutionAdmission(admit = { true }, admitRest = { false })
+            state?.off == true -> {
                 val method = call.request.httpMethod
                 val read = method == HttpMethod.Get || method == HttpMethod.Head
-                if (read && source != null && state.peers.any { RestApiGate.literal(it) == source }) return@intercept
-                call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
-                return@intercept finish()
+                if (!read || source == null || state.peers.none { RestApiGate.literal(it) == source }) {
+                    call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
+                    return@intercept finish()
+                }
+                origin.withExecutionAdmission(admit = { true }, admitRest = { false })
             }
+            // A later opt-in admits new requests. It cannot revive one from an earlier grant.
+            else -> origin.withExecutionAdmission(
+                admit = { restApiAuthorization()?.off != true && restEpoch.get() == epoch },
+                serialize = serializeAdmission,
+            )
         }
+        call.attributes.put(HttpCommandOrigin, admittedOrigin)
     }
     routing(routes)
 }

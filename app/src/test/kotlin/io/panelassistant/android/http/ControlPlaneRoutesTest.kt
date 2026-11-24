@@ -1,6 +1,7 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.backup.PanelBackup
+import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.ByteLimitExceeded
 import io.panelassistant.android.util.BoundedStreams
@@ -22,7 +23,11 @@ import io.ktor.server.routing.post
 import io.ktor.server.response.respondText
 import io.ktor.server.application.call
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,9 +39,69 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
+import java.io.File
 
 class ControlPlaneRoutesTest {
     @get:Rule val temporary = TemporaryFolder()
+
+    @Test
+    fun `HTTP backup withholds an archive built after REST opt out`() {
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            activateManagedRestPolicy(config)
+            val restApi = requireNotNull(SettingsRegistry.spec("rest_api"))
+            assertTrue(config.commitRaw(restApi, "true"))
+            val building = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val files = mutableListOf<File>()
+            val sample = "archive fixture"
+            var peer = "192.168.50.20"
+            testApplication {
+                application {
+                    paneldRoot(
+                        allowedHosts = { emptySet() }, setupNeedsUser = { false },
+                        setupRedirectLocation = { error("unused") },
+                        restApiAuthorization = config::restApiAuthorization, directPeer = { peer },
+                    ) {
+                        controlPlaneRoutes(dependencies(buildBackup = { _, _ ->
+                            building.complete(Unit)
+                            release.await()
+                            val file = File.createTempFile("test-backup-", ".hpb", fixture.directory)
+                            file.writeText(sample)
+                            files += file
+                            PanelBackup.Artifact(file)
+                        }))
+                    }
+                }
+                suspend fun download() = client.post("/api/v1/backup") {
+                    contentType(ContentType.Application.FormUrlEncoded)
+                    setBody("allow_plaintext=1&include_companion=0")
+                }
+                coroutineScope {
+                    val pending = async { download() }
+                    try {
+                        withTimeout(10_000) { building.await() }
+                        assertTrue(config.commitRaw(restApi, "false"))
+                    } finally {
+                        release.complete(Unit)
+                    }
+                    val refused = pending.await()
+                    assertEquals(refused.bodyAsText(), HttpStatusCode.Forbidden, refused.status)
+                    assertEquals(RestApiGate.OFF_BODY, refused.bodyAsText())
+                    assertNull(refused.headers[HttpHeaders.ContentDisposition])
+                    assertTrue(files.none(File::exists))
+                }
+                assertTrue(config.commitRaw(restApi, "true"))
+                assertEquals(sample, download().bodyAsText())
+                assertTrue(config.commitRaw(restApi, "false"))
+                peer = "127.0.0.1"
+                assertEquals(sample, download().bodyAsText())
+                assertEquals(3, files.size)
+                assertTrue(files.none(File::exists))
+                assertOperationLaneReleased()
+            }
+        }
+    }
 
     @Test
     fun playRoutesParseBoundedBodiesAndReflectAudioAdmission() = testApplication {

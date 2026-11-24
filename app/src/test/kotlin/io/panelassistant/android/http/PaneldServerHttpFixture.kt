@@ -215,7 +215,7 @@ internal class PaneldServerHttpFixture(
         field("autoBrightnessHttpApi", AutoBrightnessHttpApi.UNAVAILABLE)
         field("autoSleepHttpApi", AutoSleepHttpApi.UNAVAILABLE)
         field("radioStatus", { null })
-        field("onZigbeeJoinRetry", { error("Unavailable radio must not join") })
+        field("onZigbeeJoinRetry", { _: io.panelassistant.android.CommandOrigin -> error("Unavailable radio must not join") })
         field("systemLogAvailable", systemLogAvailable)
         if (logApp != null) field("logApp", logApp)
         if (logSystem != null) field("logSystem", logSystem)

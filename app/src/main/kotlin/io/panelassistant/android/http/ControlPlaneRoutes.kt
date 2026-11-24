@@ -812,7 +812,14 @@ private suspend fun handleBackup(call: OpCall, dependencies: ControlPlaneRouteDe
         )
         call.respondOutputStream(ContentType.Application.OctetStream) {
             try {
-                built.file.inputStream().use { input -> input.copyTo(this) }
+                built.file.inputStream().use { input ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    while (call.origin.admitsExecution()) {
+                        val count = input.read(buffer)
+                        if (count < 0 || !call.origin.admitsExecution()) break
+                        write(buffer, 0, count)
+                    }
+                }
             } finally {
                 release()
             }
@@ -912,6 +919,7 @@ internal suspend fun <T : java.io.Closeable> deliverBackupInLane(
         val built = withContext(Dispatchers.IO) {
             if (admit()) build().also { artifact = it } else null
         } ?: return ControlPlaneAnswer(HttpStatusCode.Forbidden, RestApiGate.OFF_BODY)
+        if (!admit()) return ControlPlaneAnswer(HttpStatusCode.Forbidden, RestApiGate.OFF_BODY)
         // The archive records its own incompleteness, but the owner is standing here now: a bundle whose
         // panel state could not be read must not report the same "backup ready" as a whole one, or the
         // silence simply moves from the manifest to the progress line.

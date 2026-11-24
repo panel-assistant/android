@@ -11,6 +11,7 @@ import android.util.Log
 import io.panelassistant.android.requiresOwnedHomeProof
 import io.panelassistant.android.Config
 import io.panelassistant.android.BuildConfig
+import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.DiscoveryResult
 import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.dashboardEntityLearningEnabled
@@ -154,7 +155,7 @@ class PaneldServer internal constructor(
     private val radioStatus: () -> ZigbeeHealthSnapshot? = { null },
     // Reassert Repeater mode through the service-owned serialized Zigbee actuator. Admitted only when
     // the persisted router switch is explicitly ON; false means the runtime lane is unavailable.
-    private val onZigbeeJoinRetry: () -> Boolean = { false },
+    private val onZigbeeJoinRetry: (CommandOrigin) -> Boolean = { false },
     // The panels Panel Assistant states — powers the header panel switcher. Injected by the service; reads the
     // stored roster, called on Ktor IO threads.
     private val peers: () -> List<io.panelassistant.android.Peer> = { emptyList() },
@@ -421,6 +422,8 @@ class PaneldServer internal constructor(
                 restApiProof = restApiProof,
                 directPeer = directPeer,
                 goneCounts = goneCounts,
+                observeRestApi = config::observeRestApiOptOut,
+                serializeAdmission = config::synchronizedTransaction,
             ) {
                 serveOperations(manageTable)
                 stubRoutes(

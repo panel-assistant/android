@@ -915,7 +915,7 @@ class PaneldService internal constructor(
             camera = camera,
             permissionStatus = { PanelPermissionRepair.observe(this, voiceAudio.microphonePresence().offered, cameraReason()) },
             panelAssistantTransport = haLinks.panelAssistantTransport,
-            onZigbeeJoinRetry = { runtime.current().commands.requestZigbeeJoin() },
+            onZigbeeJoinRetry = { origin -> runtime.current().commands.requestZigbeeJoin(origin) },
             // The header panel switcher's roster: the panels Panel Assistant last stated, kept while it is
             // unreachable. Read per request, so a push or a rename shows at the next page load.
             peers = { switcherPeers(config) },

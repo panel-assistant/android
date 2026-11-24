@@ -28,6 +28,7 @@ import io.ktor.websocket.readText
 import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.ManageBlobs
 import io.panelassistant.android.ManageDoor
+import io.panelassistant.android.RestApiEpoch
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.ByteLimitExceeded
 import io.panelassistant.android.util.isLoopbackPeer
@@ -35,7 +36,7 @@ import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ClosedSendChannelException
@@ -336,10 +337,10 @@ internal fun Route.stubRoutes(
     serializeAdmission: (() -> Unit) -> Unit = { it() },
 ) {
     // A transfer may outlive its socket. Keep the revocation epoch for this application, not the connection.
-    val restEpoch = AtomicLong()
+    val restEpoch = AtomicReference(RestApiEpoch())
     val socketRechecks = CopyOnWriteArrayList<() -> Unit>()
     val restObserver = observeRestApi {
-        restEpoch.incrementAndGet()
+        restEpoch.set(RestApiEpoch())
         socketRechecks.forEach { it() }
     }
     application.monitor.subscribe(ApplicationStopped) { restObserver.close() }
@@ -364,7 +365,7 @@ internal fun Route.stubRoutes(
         put {
             val loopback = isLoopbackPeer(directPeer(call))
             val epoch = restEpoch.get()
-            fun authorized() = loopback || (!restApiOff() && restEpoch.get() == epoch)
+            fun authorized() = loopback || (!restApiOff() && restEpoch.get() === epoch)
             if (!authorized()) return@put call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
             val token = call.parameters["token"].orEmpty()
             // The token first, then the declared length, so nothing is read for a request that cannot be accepted.
@@ -440,7 +441,7 @@ private fun Route.uiSocket(
     restApiOff: () -> Boolean,
     directPeer: (ApplicationCall) -> String,
     lanRead: (String, JSONObject) -> Boolean,
-    restEpoch: () -> Long,
+    restEpoch: () -> RestApiEpoch,
     socketRechecks: CopyOnWriteArrayList<() -> Unit>,
     serializeAdmission: (() -> Unit) -> Unit,
 ) {

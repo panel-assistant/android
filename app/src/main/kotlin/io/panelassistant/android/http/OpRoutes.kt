@@ -95,7 +95,9 @@ internal class OpContext(val call: OpCall)
 
 /** The HTTP door: every member forwards to [call]. */
 internal class HttpOpCall(private val call: ApplicationCall) : OpCall() {
-    override val origin: CommandOrigin by lazy { CommandOrigin.peer(call.request.origin.remoteAddress) }
+    override val origin: CommandOrigin by lazy {
+        call.attributes.getOrNull(HttpCommandOrigin) ?: CommandOrigin.peer(call.request.origin.remoteAddress)
+    }
     override val request: OpCallRequest by lazy {
         OpCallRequest(
             call.request.queryParameters,

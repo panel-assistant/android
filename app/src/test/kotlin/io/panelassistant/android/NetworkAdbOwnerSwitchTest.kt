@@ -306,6 +306,8 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
     @Volatile protected var stateHook: () -> Unit = {}
     /** The next n STATUS exchanges fail (the helper cannot be read). */
     @Volatile protected var stateUnreadable = 0
+    /** The next n STATUS exchanges cannot establish adbd or listener state. */
+    @Volatile protected var stateUnverifiedObservation = 0
     /** BEATs the helper accepted (renewed the lease). */
     @Volatile protected var beatsRenewed = 0
     @Volatile protected var passiveRenewalsAccepted = 0
@@ -371,6 +373,7 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
             adbSettlesInstantly = settlesInstantly, onExternalSettingApplied = { authority.discard(it) })
         stateHook = {}
         stateUnreadable = 0
+        stateUnverifiedObservation = 0
         beatsRenewed = 0
         passiveRenewalsAccepted = 0
         custodyBootIdentity = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
@@ -383,6 +386,10 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
             override fun state(): io.panelassistant.android.panelassistant.LocalAdbState? {
                 stateHook()
                 if (stateUnreadable > 0) { stateUnreadable--; return null }
+                if (stateUnverifiedObservation > 0) {
+                    stateUnverifiedObservation--
+                    return helper.state().copy(managed = false)
+                }
                 return helper.state()
             }
         }
@@ -1217,6 +1224,27 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
         assertEquals(0, helper.beats + helper.recovers)
     }
 
+    @Test fun aTransientUnprovedStatusLeavesTheReplacedProcessAbleToRenewTheOwnersOffLease() = keptOff { rig, helper, _ ->
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
+        assertTrue(rig.config.setAdbKeepOff(false))
+        stateUnverifiedObservation = 1
+        restartAdbRuntime()
+        runCurrent()
+        advanceTimeBy(300_001L); runCurrent()
+        assertTrue("the healthy replacement still renews the original lease after an unproved observation", passiveRenewalsAccepted > 1)
+        assertFalse(helper.listening)
+        assertEquals(1, helper.arms)
+        assertEquals(0, helper.beats + helper.recovers)
+
+        assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "network_adb", "true"))
+        val renewalsAfterOwnerOn = passiveRenewalsAccepted
+        advanceTimeBy(300_001L); runCurrent()
+        assertFalse(rig.config.networkAdbExplicitOff)
+        assertTrue(helper.listening)
+        assertEquals(1, helper.recovers)
+        assertEquals(renewalsAfterOwnerOn, passiveRenewalsAccepted)
+    }
+
     @Test fun appLossStillLetsTheHelperRecoverAndAProcessRestartLeavesItOpen() = keptOff { rig, helper, _ ->
         assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
         assertTrue(rig.config.setAdbKeepOff(false))
@@ -1230,7 +1258,8 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
         assertTrue(rig.config.networkAdbExplicitOff)
         assertTrue(helper.listening)
         assertEquals(1, helper.arms)
-        assertEquals(0, helper.renewals + helper.beats + helper.recovers)
+        assertEquals(0, passiveRenewalsAccepted)
+        assertEquals(0, helper.beats + helper.recovers)
     }
 
     @Test fun missingOrChangedBootIdentityCannotRenewAStoredLease() = keptOff { rig, helper, _ ->

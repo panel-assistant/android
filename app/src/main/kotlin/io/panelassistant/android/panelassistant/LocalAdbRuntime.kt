@@ -233,11 +233,11 @@ internal class LocalAdbRuntime(
     }
 
     private fun maintainOwnerOffLocked(current: Long, state: LocalAdbState?, operation: (String) -> Unit) {
-        // STATUS cannot prove whose lease it holds. RENEW checks the nonce of our acknowledged
-        // ARM without closing a listener that might open after the passive status sample.
+        // A failed adbd or listener observation can also report managed=false. RENEW checks the
+        // nonce of our acknowledged ARM and the live lease without changing the listener.
         val lease = ownerLeaseNonce() ?: return
         if (state == null || state.securityUnverified) return
-        if (!state.managed || state.recoveryHold) {
+        if (state.recoveryHold) {
             forgetLeaseNonce()
             return
         }

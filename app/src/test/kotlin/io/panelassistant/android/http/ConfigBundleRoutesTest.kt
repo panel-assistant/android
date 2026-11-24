@@ -131,6 +131,57 @@ class ConfigBundleRoutesTest {
         }
     }
 
+    @Test fun `restoring REST cannot revive an HTTP import waiting for the configuration lane`() {
+        withFullReadServer { config, fixture ->
+            activateManagedRestPolicy(config)
+            val restApi = requireNotNull(SettingsRegistry.spec("rest_api"))
+            assertTrue(config.commitRaw(restApi, "true"))
+            val before = config.friendlyName
+            val renderer = PaneldServer::class.java.getDeclaredField("rendererPreparation").apply {
+                isAccessible = true
+            }.get(fixture.server) as RendererPreparationCoordinator
+            val locked = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val holder = CompletableFuture.runAsync {
+                renderer.transaction {
+                    locked.countDown()
+                    check(release.await(20, TimeUnit.SECONDS))
+                }
+            }
+            try {
+                assertTrue(locked.await(10, TimeUnit.SECONDS))
+                testApplication {
+                    application { fixture.server.mount(this) { "192.168.50.20" } }
+                    suspend fun postImport(name: String) = client.post("/api/v1/config/import") {
+                        setBody(ConfigBundle.fromValues(mapOf("friendly_name" to name)).serialize())
+                    }
+                    coroutineScope {
+                        val pending = async { postImport("Revoked HTTP import") }
+                        try {
+                            withTimeout(10_000) {
+                                while (InstallProgress.whileIdle { true } != null) delay(5)
+                            }
+                            assertTrue(config.commitRaw(restApi, "false"))
+                            assertTrue(config.commitRaw(restApi, "true"))
+                        } finally {
+                            release.countDown()
+                        }
+                        val refused = pending.await()
+                        assertEquals(refused.bodyAsText(), HttpStatusCode.Forbidden, refused.status)
+                        assertEquals(RestApiGate.OFF_BODY, refused.bodyAsText())
+                        assertEquals(before, config.friendlyName)
+                    }
+                    val fresh = postImport("Fresh HTTP import")
+                    assertEquals(fresh.bodyAsText(), HttpStatusCode.OK, fresh.status)
+                    assertEquals("Fresh HTTP import", config.friendlyName)
+                }
+            } finally {
+                release.countDown()
+                holder.get(20, TimeUnit.SECONDS)
+            }
+        }
+    }
+
     @Test fun `managed config import requires owner authority for connection changes`() {
         PaneldServerHttpFixture().use { fixture ->
             val config = fixture.config

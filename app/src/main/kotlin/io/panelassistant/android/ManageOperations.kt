@@ -208,7 +208,11 @@ internal class ManageOperations(
     private val job = SupervisorJob()
     private val scope = CoroutineScope(Dispatchers.IO + job)
 
-    private class Recorded(var answer: ManageReply?, val waiters: MutableList<(ManageReply) -> Unit>)
+    private class Recorded(
+        val restReplyEpoch: RestApiEpoch?,
+        var answer: ManageReply?,
+        val waiters: MutableList<(ManageReply) -> Unit>,
+    )
 
     private val lock = Any()
     private val operationLifetimes = mutableSetOf<ManageOperationLifetime>()
@@ -251,11 +255,13 @@ internal class ManageOperations(
             val byId = remembered.getOrPut(origin.approvalKey) { LinkedHashMap() }
             val previous = byId[commandId]
             if (previous != null) {
+                // Retain the ID across grants to deduplicate the effect. Only its original grant can receive the answer.
+                if (previous.restReplyEpoch !== origin.restReplyEpoch) return@synchronized { done(RestApiGate.refusedReply()) }
                 previous.answer?.let { answer -> return@synchronized { done(answer) } }
                 previous.waiters += done
                 return
             }
-            byId[commandId] = Recorded(null, mutableListOf(done))
+            byId[commandId] = Recorded(origin.restReplyEpoch, null, mutableListOf(done))
             while (byId.size > maxRememberedPerOrigin) {
                 val oldest = byId.entries.firstOrNull { it.value.answer != null } ?: break
                 byId.remove(oldest.key)
