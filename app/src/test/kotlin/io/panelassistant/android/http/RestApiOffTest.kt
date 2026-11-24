@@ -30,7 +30,6 @@ import io.panelassistant.android.haRefreshToken
 import io.panelassistant.android.releaseRemovedEntry
 import io.panelassistant.android.setHaRefreshToken
 import io.panelassistant.android.util.HaLink
-import io.panelassistant.android.ManageReply
 import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.device.profile.DataDeviceProfile
@@ -62,7 +61,6 @@ import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -487,6 +485,23 @@ class RestApiOffTest {
         assertFalse(file.exists())
     }
 
+    @Test fun `managed REST off refuses a Home Assistant rebinding from the LAN by import, rollback or restore`() =
+        served { config, _, peer ->
+            grant(config)
+            val binding = HaConnectionRoutes.current(config)
+            val rebinding = ConfigBundle.fromValues(mapOf("ha_url" to "http://other-home.example:8123")).serialize()
+            for (address in listOf(session, lan)) {
+                peer(address)
+                assertOff(client.post("/api/v1/config/import") {
+                    header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    setBody(rebinding)
+                }, "import from $address")
+                assertOff(client.post("/api/v1/config/revisions/1/restore"), "revision rollback from $address")
+                assertOff(client.post("/api/v1/restore") { setBody(rebinding) }, "backup restore from $address")
+            }
+            assertEquals(binding, HaConnectionRoutes.current(config))
+        }
+
     @Test fun `signed info from a changed address returns the production dashboard payload`() {
         PaneldServerHttpFixture().use { fixture ->
             fixture.enablePages()
@@ -577,12 +592,6 @@ class RestApiOffTest {
 
     // ---- Writers of rest_api ------------------------------------------------------------------------------
 
-    private fun manage(fixture: PaneldServerHttpFixture, args: JSONObject, origin: CommandOrigin): ManageReply {
-        val answer = LinkedBlockingQueue<ManageReply>()
-        fixture.door.manage(UUID.randomUUID().toString(), "settings", args, origin) { answer.put(it) }
-        return requireNotNull(answer.poll(20, TimeUnit.SECONDS)) { "no answer" }
-    }
-
     private suspend fun ApplicationTestBuilder.post(values: Map<String, Any>) = client.post("/api/v1/config") {
         header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
         setBody(JSONObject(values).toString())
@@ -671,11 +680,6 @@ class RestApiOffTest {
                 } finally {
                     assertTrue(config.recordRestApiSession(emptyList(), null))
                 }
-            },
-            Row("Panel Assistant's settings op", "not-commandable") { values ->
-                val reply = manage(fixture, JSONObject(values), CommandOrigin.panelAssistant())
-                assertEquals("refused", reply.outcome, reply.toString())
-                (reply.result as String).trim()
             },
             Row("Panel Assistant's managed settings", "not_commandable") { values ->
                 requireNotNull(fixture.server.applyManagedSettings(values.mapValues { it.value.toString() }) { true })

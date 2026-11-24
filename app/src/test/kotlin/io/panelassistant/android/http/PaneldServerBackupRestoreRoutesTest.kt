@@ -11,10 +11,6 @@ import io.panelassistant.android.device.profile.ProfileRef
 import io.panelassistant.android.device.profile.ProfileSelection
 import io.panelassistant.android.device.profile.ProfileStatus
 
-import io.panelassistant.android.CommandOrigin
-import io.panelassistant.android.ManageReply
-import io.panelassistant.android.haAuthSnapshot
-import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.config.SettingsRegistry
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
@@ -27,7 +23,6 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -51,32 +46,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PaneldServerBackupRestoreRoutesTest {
-    @Test fun `a managed panel requires owner authority before restoring a different connection`() {
-        PaneldServerHttpFixture().use { fixture ->
-            val config = fixture.config
-            assertTrue(config.setHaConnection("http://a.test:8123", "a-access"))
-            activateManagedRestPolicy(config)
-            testApplication {
-                application { fixture.mount(this) }
-                val bytes = """{"kind":"ha-paneld-backup","schema":15,"config":{"ha_url":"http://b.test:8123"}}""".toByteArray()
-                val blobs = StubBlobs()
-                startApplication()
-                val token = blobs.mintUpload("application/octet-stream")!!.getString("url").substringAfterLast('/')
-                val args = JSONObject().put("blob", blobs.fill(token, bytes.size.toLong(), bytes.inputStream())!!)
-                val answer = LinkedBlockingQueue<ManageReply>()
-                fixture.door.manage("restore-owner", "restore", args, CommandOrigin.peer("192.0.2.9"), blobs) {
-                    answer.put(it)
-                }
-                val reply = requireNotNull(answer.poll(20, TimeUnit.SECONDS))
-                assertEquals("refused", reply.outcome)
-                assertEquals("ha-binding-owner-required", (reply.result as JSONObject).getString("error"))
-                assertEquals("http://a.test:8123", config.haAuthSnapshot().url)
-                assertTrue(config.restApiOptionalGranted)
-                assertFalse(InstallProgress.running)
-            }
-        }
-    }
-
     @Test fun `full mount requires an explicit backup request before capture`() {
         PaneldServerHttpFixture().use { fixture ->
             testApplication {

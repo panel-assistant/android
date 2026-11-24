@@ -316,11 +316,6 @@ class Config private constructor(
     }
 
     /** Check the effective import values under the same lock that protects the binding. */
-    internal fun importRequiresHaBindingOwner(requested: Map<String, String>): Boolean = synchronized(CONFIG_LOCK) {
-        restApiAuthorization().off &&
-            importChangesHaBinding(haAuthSnapshot(), withoutUnpairedSignInProvenance(requested))
-    }
-
     private fun importChangesHaBinding(old: HaAuthSnapshot, accepted: Map<String, String>): Boolean =
         accepted.any { (key, value) -> when (key) {
             "ha_url" -> value.trim().trimEnd('/') != old.url.trim().trimEnd('/')

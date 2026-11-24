@@ -1,7 +1,6 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.testsupport.scratchDirectory
-
 import io.panelassistant.android.config.SettingsRegistry
 import android.content.ContextWrapper
 import android.content.pm.PackageManager

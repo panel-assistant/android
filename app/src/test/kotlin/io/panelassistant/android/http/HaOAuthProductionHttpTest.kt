@@ -88,7 +88,7 @@ class HaOAuthProductionHttpTest {
             exchangeResult = HaLink.AuthorizationCodeExchange.Success(HaLink.OAuthTokens("fixture", "fixture-refresh", 3600)),
             apply = { ownerAuthorized ->
                 authorities += ownerAuthorized
-                ApplyAcceptedResult.HaBindingOwnerRequired
+                ApplyAcceptedResult.Stale
             },
         ) { fixture, _ ->
             assertTrue(fixture.config.setHaConnection("http://ha.example:8123", "original"))

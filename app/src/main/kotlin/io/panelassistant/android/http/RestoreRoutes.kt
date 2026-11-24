@@ -523,13 +523,6 @@ internal class RestoreRoutes(
                     ContentType.Application.Json,
                 )
             }
-            if (!call.origin.canChangeHaBinding) {
-                val requiresOwner = config.synchronizedTransaction {
-                    val restored = configPlan.admitSignIn(config, System.currentTimeMillis() / 1000).values
-                    config.importRequiresHaBindingOwner(restored)
-                }
-                if (requiresOwner) return call.respondHaBindingOwnerRequired()
-            }
             if (companionPlan != null && !withContext(Dispatchers.IO) { ensureCompanionHelper() }) {
                 return call.respondText(
                     withInstallPresentation(

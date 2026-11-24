@@ -8,7 +8,6 @@ import io.panelassistant.android.util.InstallOutcome
 import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.InstallProgress
 import io.ktor.client.request.get
-import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsBytes

@@ -1,7 +1,6 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.testsupport.scratchDirectory
-
 import io.panelassistant.android.PanelCommandDispatcher
 import io.panelassistant.android.PanelStateCore
 import io.panelassistant.android.Config
@@ -27,7 +26,6 @@ import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.haRouteEpoch
 import io.panelassistant.android.setHaClientId
 import io.panelassistant.android.setHaTokenExpiry
-import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.stableOwner
 import io.panelassistant.android.setHaRefreshToken
 import io.panelassistant.android.persistence.SqliteStatePreferences
@@ -62,16 +60,12 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Parameters
 import io.ktor.server.routing.route
-import io.ktor.server.application.ApplicationCallPipeline
-import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import java.io.File
 import java.nio.file.Files
 import java.sql.Connection
 import java.sql.DriverManager
-import java.security.KeyPairGenerator
-import java.security.spec.ECGenParameterSpec
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -413,72 +407,6 @@ class ConfigPostProductionRouteTest {
                 assertTrue(first.status != HttpStatusCode.Conflict, first.bodyAsText())
                 assertEquals("http://ha.test", config.haUrl)
                 assertEquals("first-refresh", config.haRefreshToken)
-            }
-        }
-
-    @Test fun `managed REST off protects the Home Assistant binding without blocking ordinary settings saves`() =
-        withRouteConfig { config, persistence, server, live ->
-            assertTrue(config.applyBatch {
-                config.setHaConnection("http://ha.test", "fixture-access")
-                config.setHaRefreshToken("fixture-refresh")
-                config.setHaTokenExpiry(100L)
-                config.setHaClientId("fixture-client")
-            })
-            val publicKey = KeyPairGenerator.getInstance("EC").apply {
-                initialize(ECGenParameterSpec("secp256r1"))
-            }.generateKeyPair().public.encoded.joinToString("") { "%02x".format(it) }
-            assertTrue(config.recordRestApiSession(
-                listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL),
-                peer = null,
-                fallbackKey = publicKey,
-            ))
-            assertTrue(config.restApiAuthorization().off)
-            val authBefore = config.haAuthSnapshot()
-            val persistedBefore = persistence.initialize()
-            testApplication {
-                application {
-                    intercept(ApplicationCallPipeline.Setup) {
-                        context.mutableOriginConnectionPoint.remoteAddress = "192.168.50.20"
-                    }
-                    routing { route("/api/v1") { with(server) { installDirectConfigPostRoute { Capabilities() } } } }
-                }
-                suspend fun save(vararg values: Pair<String, String>) =
-                    client.submitForm("/api/v1/config", Parameters.build {
-                        values.forEach { (key, value) -> append(key, value) }
-                    }) { accept(ContentType.Application.Json) }
-
-                for (change in listOf(
-                    "ha_url" to "",
-                    "ha_url" to "http://ha-other.test",
-                    "ha_token" to "replacement-access",
-                    "ha_refresh_token" to "replacement-refresh",
-                    "ha_token_expiry" to "200",
-                    "ha_client_id" to "replacement-client",
-                )) {
-                    val refused = save(change, "friendly_name" to "Uncommitted name")
-                    assertEquals(HttpStatusCode.Forbidden, refused.status, refused.bodyAsText())
-                    assertEquals("ha-binding-owner-required", JSONObject(refused.bodyAsText()).getString("error"))
-                    assertEquals(authBefore, config.haAuthSnapshot())
-                    assertEquals(persistedBefore, persistence.initialize())
-                    assertTrue(live.isEmpty())
-                }
-
-                val noOp = save("ha_token" to "", "ha_refresh_token" to "")
-                assertEquals(HttpStatusCode.OK, noOp.status, noOp.bodyAsText())
-                assertEquals("no-op", JSONObject(noOp.bodyAsText()).getString("status"))
-
-                val ordinarySave = save(
-                    "ha_url" to "http://ha.test/",
-                    "ha_token" to "fixture-access",
-                    "ha_refresh_token" to "",
-                    "ha_token_expiry" to "100",
-                    "ha_client_id" to "fixture-client",
-                    "friendly_name" to "Ordinary edit",
-                )
-                assertEquals(HttpStatusCode.OK, ordinarySave.status, ordinarySave.bodyAsText())
-                assertEquals("Ordinary edit", persistence.initialize()["friendly_name"])
-                assertEquals(authBefore, config.haAuthSnapshot())
-                assertTrue(config.restApiAuthorization().off)
             }
         }
 

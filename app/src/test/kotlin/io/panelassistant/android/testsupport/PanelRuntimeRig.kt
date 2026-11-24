@@ -1,7 +1,6 @@
 package io.panelassistant.android.testsupport
 
 import io.panelassistant.android.testsupport.scratchDirectory
-
 import android.content.ContentResolver
 import android.content.Context
 import android.content.ContextWrapper

@@ -181,15 +181,10 @@ internal class ConfigBundleRoutes(
             call.respondText(importJson("no-op", emptyList(), skipped, warn, errors), ContentType.Application.Json)
             return
         }
-        val haBindingOwnerAuthorized = call.origin.canChangeHaBinding
-        if (!haBindingOwnerAuthorized && config.importRequiresHaBindingOwner(accepted)) {
-            call.respondHaBindingOwnerRequired()
-            return
-        }
         var executionRefused = false
         val applyResult = try {
             transaction.applyAccepted(
-                accepted, expectedConfig.ifEmpty { null }, haBindingOwnerAuthorized = haBindingOwnerAuthorized,
+                accepted, expectedConfig.ifEmpty { null },
                 admit = { call.origin.admitsExecution().also { executionRefused = !it } },
             )
         } catch (refused: ConfigLiveApplyRefused) {
@@ -210,10 +205,6 @@ internal class ConfigBundleRoutes(
             return
         }
         when (applyResult) {
-            ApplyAcceptedResult.HaBindingOwnerRequired -> {
-                call.respondHaBindingOwnerRequired()
-                return
-            }
             ApplyAcceptedResult.Stale -> {
                 val actual = configConcurrencyHash(values.currentValues())
                 call.respondText(
@@ -275,11 +266,6 @@ internal class ConfigBundleRoutes(
         val skipped = unavailableRestoreSettings(accepted, capabilities())
         skipped.forEach { accepted.remove(it) }
         val warnings = skipped.map { "$it: unavailable on this panel" }
-        val haBindingOwnerAuthorized = call.origin.canChangeHaBinding
-        if (!haBindingOwnerAuthorized && config.importRequiresHaBindingOwner(accepted)) {
-            call.respondHaBindingOwnerRequired()
-            return
-        }
         if (entityState == null && (
                 accepted["dashboard_entity_overrides"].orEmpty().isNotBlank() ||
                     accepted["dashboard_entity_learning_applied"] == "true"
@@ -295,7 +281,7 @@ internal class ConfigBundleRoutes(
         var executionRefused = false
         val applied = try {
             transaction.applyAccepted(
-                accepted, entityState = entityState, haBindingOwnerAuthorized = haBindingOwnerAuthorized,
+                accepted, entityState = entityState,
                 admit = { call.origin.admitsExecution().also { executionRefused = !it } },
             )
         } catch (refused: ConfigLiveApplyRefused) {
@@ -309,10 +295,6 @@ internal class ConfigBundleRoutes(
         }
         if (executionRefused) {
             call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
-            return
-        }
-        if (applied == ApplyAcceptedResult.HaBindingOwnerRequired) {
-            call.respondHaBindingOwnerRequired()
             return
         }
         if (applied !is ApplyAcceptedResult.Applied) {
@@ -359,12 +341,6 @@ internal class ConfigBundleRoutes(
     private fun jarr(items: List<String>): String =
         "[" + items.joinToString(",") { Json.str(it) } + "]"
 }
-
-internal suspend fun OpCall.respondHaBindingOwnerRequired() = respondText(
-    """{"ok":false,"error":"ha-binding-owner-required","message":"Change the Home Assistant connection on the panel or from Home Assistant's sidebar."}""",
-    ContentType.Application.Json,
-    HttpStatusCode.Forbidden,
-)
 
 internal fun Route.configBundleRoutes(owner: () -> ConfigBundleRoutes) {
     // Versioned config bundle: backup (export) and validated restore/deploy (import).

@@ -70,10 +70,8 @@ import io.panelassistant.android.panelassistant.PanelAssistantTransportPhase
 import io.panelassistant.android.panelassistant.BackupReclaimAdmission
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.ktor.http.ContentType
-import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
-import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
@@ -836,16 +834,9 @@ class PaneldServer internal constructor(
     internal fun Route.installDirectConfigPostRoute(
         capabilityProvider: (() -> Capabilities)? = null,
     ) = ops {
-        // Protocol section 20.3: POST /api/v1/config is the `settings` operation. Panel Assistant's own origin
-        // keeps its session allowlist; relayed and stub origins pass the Configure admission HTTP passes.
-        post("/config", name = "settings") {
-            if (call.origin.isPanelAssistant &&
-                call.args?.keys()?.asSequence()?.all { it in io.panelassistant.android.panelassistant.PanelAssistantManagedSettings.KEYS } != true
-            ) {
-                return@post call.respondText("not-commandable\n", status = HttpStatusCode.Forbidden)
-            }
-            directConfigPost().handle(call, capabilityProvider)
-        }
+        // Protocol section 20.3: POST /api/v1/config is the `settings` operation. Panel Assistant's session answers
+        // its own `settings` against its allowlist before any request reaches this route.
+        post("/config", name = "settings") { directConfigPost().handle(call, capabilityProvider) }
     }
 
     /** Health and status for the authenticated Panel Assistant session. */
@@ -1099,7 +1090,6 @@ class PaneldServer internal constructor(
             appContext = appContext,
             config = config,
             transaction = ::acceptedConfigTransaction,
-            haBindingOwnerAuthorized = call.origin.canChangeHaBinding,
             capabilities = { liveCapabilities(managementObservations.snapCache.get().caps) },
             restoreCompanion = { companionBackupOperations().restore(it) },
             profileAdmin = profileAdmin,
