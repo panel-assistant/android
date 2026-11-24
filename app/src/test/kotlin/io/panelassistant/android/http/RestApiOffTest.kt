@@ -284,7 +284,8 @@ class RestApiOffTest {
                 assertEquals("owner-refresh", config.haRefreshToken)
                 val currentBinding = HaConnectionRoutes.current(config)
                 peer(newCore)
-                val proof = requireNotNull(config.managedReaddSetupProof())
+                val proof = config.managedReaddSetupProof()
+                    ?: throw AssertionError("Explicit recovery sign-in must stage a setup proof")
                 suspend fun setupRead(supplied: String = proof) = client.get("/api/v1/setup") {
                     header(READD_SETUP_PROOF_HEADER, supplied)
                 }
