@@ -11,14 +11,18 @@ import java.net.InetAddress
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.Security
+import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.Base64
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.SSLServerSocket
+import javax.net.ssl.TrustManagerFactory
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.AfterClass
@@ -46,21 +50,30 @@ class HaWebSocketClientsTlsTest {
         @JvmStatic
         @BeforeClass
         fun generateThrowawayCertificate() {
-            keyStoreFile = File.createTempFile("ha-ws-tls-test", ".p12").apply { deleteOnExit() }
-            keyStoreFile.delete()
             val keytool = File(System.getProperty("java.home"), "bin/keytool")
             if (!keytool.canExecute()) return
+            keyStoreFile = generateKeyStore()
+            keytoolAvailable = true
+            HaServerTrust.install()
+        }
+
+        private fun generateKeyStore(vararg options: String): File {
+            val file = File.createTempFile("ha-ws-tls-test", ".p12").apply { deleteOnExit() }
+            file.delete()
+            val keytool = File(System.getProperty("java.home"), "bin/keytool")
             val process = ProcessBuilder(
                 keytool.absolutePath, "-genkeypair", "-alias", "test",
                 "-keyalg", "RSA", "-keysize", "2048",
                 "-dname", "CN=localhost",
                 "-ext", "SAN=dns:localhost",
                 "-validity", "2",
-                "-keystore", keyStoreFile.absolutePath,
+                "-keystore", file.absolutePath,
                 "-storetype", "PKCS12", "-storepass", STORE_PASS,
+                *options,
             ).redirectErrorStream(true).start()
-            keytoolAvailable = process.waitFor() == 0 && keyStoreFile.length() > 0
-            HaServerTrust.install()
+            val output = process.inputStream.bufferedReader().use { it.readText() }
+            check(process.waitFor() == 0 && file.length() > 0) { output }
+            return file
         }
 
         @JvmStatic
@@ -71,9 +84,9 @@ class HaWebSocketClientsTlsTest {
         }
     }
 
-    private class TlsMaterial {
+    private class TlsMaterial(file: File = keyStoreFile) {
         val keyStore: KeyStore = KeyStore.getInstance("PKCS12").apply {
-            keyStoreFile.inputStream().use { load(it, STORE_PASS.toCharArray()) }
+            file.inputStream().use { load(it, STORE_PASS.toCharArray()) }
         }
         val serverContext: SSLContext = SSLContext.getInstance("TLS").apply {
             val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
@@ -170,6 +183,36 @@ class HaWebSocketClientsTlsTest {
         val material = TlsMaterial()
         material.deliveredFor("https://localhost:8123")
         connect(material) { port -> "wss://localhost:$port/api/websocket" }.getOrThrow()
+    }
+
+    @Test fun aDeliveredClientOnlyCertificateCannotCompleteTheTlsUpgrade() {
+        assumeTrue("keytool unavailable in this environment", keytoolAvailable)
+        val material = TlsMaterial(generateKeyStore("-ext", "EKU=clientAuth"))
+        material.deliveredFor("https://localhost:8123")
+
+        val result = connect(material) { port -> "wss://localhost:$port/api/websocket" }
+
+        assertTrue(
+            "Expected a TLS handshake refusal for the client authentication certificate: $result",
+            generateSequence(result.exceptionOrNull()) { it.cause }.any { it is SSLHandshakeException },
+        )
+    }
+
+    @Test fun theWebViewTrustEntryPointRequiresCurrentTlsServerCredentials() {
+        assumeTrue("keytool unavailable in this environment", keytoolAvailable)
+        val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply {
+            init(null as KeyStore?)
+        }.trustManagers.filterIsInstance<HaServerTrust.HaTrustManager>().single()
+        fun verify(material: TlsMaterial) {
+            material.deliveredFor("https://localhost:8123")
+            trust.checkServerTrusted(arrayOf(material.certificate), "RSA", "localhost")
+        }
+
+        verify(TlsMaterial(generateKeyStore("-ext", "EKU=serverAuth")))
+        val clientOnly = TlsMaterial(generateKeyStore("-ext", "EKU=clientAuth"))
+        assertThrows(CertificateException::class.java) { verify(clientOnly) }
+        val expired = TlsMaterial(generateKeyStore("-startdate", "2020/01/01 00:00:00"))
+        assertThrows(CertificateException::class.java) { verify(expired) }
     }
 
     @Test fun eachNewHandshakeUsesTheCurrentCertificateAndHomeAssistantBinding() {

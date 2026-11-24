@@ -62,6 +62,8 @@ internal data class PanelAssistantSession(
     val restApiFallbackKey: String? = null,
     /** Audio was offered alongside the granted notification capabilities for this hello. */
     val notificationAudio: Boolean = false,
+    /** This paired integration can deliver a replacement Home Assistant certificate over managed ADB. */
+    val haCertificateRecovery: Boolean = false,
 ) {
     /** The session token is a bearer for this session's requests; keep it out of logs. */
     override fun toString(): String =
@@ -578,13 +580,22 @@ internal object PanelAssistantTransportProtocol {
         } else {
             null
         }
+        val entryId = (result.opt("entry_id") as? String)?.takeIf(ENTRY_ID::matches)
+        val restApiFallbackKey = (result.opt("rest_api_fallback_key") as? String)
+            ?.takeIf { restApiFallback && CAPABILITY_REST_API_OPTIONAL in capabilities }
+            ?.takeIf(PanelAssistantRestApiFallbackKey::hasWireShape)
+        // Older integrations already grant local_adb and REST fallback. Releasing the lease also requires
+        // an explicit confirmation that the integration can use that pairing to deliver certificates.
+        val haCertificateRecovery = result.opt("ha_certificate_recovery") == true &&
+            CAPABILITY_LOCAL_ADB in capabilities && entryId != null &&
+            restApiFallbackKey?.let(PanelAssistantRestApiFallbackKey::decode) != null
         return PanelAssistantHelloOutcome.Accepted(
             PanelAssistantSession(protocol, token, capabilities, integrationVersion,
                 io.panelassistant.android.HaConnectionAdvertisement.parse(result.optJSONObject("connection")),
                 lifecycleNotice(result.optJSONObject("lifecycle")),
                 updatePolicy(result, protocol),
                 voiceStream,
-                (result.opt("entry_id") as? String)?.takeIf(ENTRY_ID::matches),
+                entryId,
                 (result.opt("expected_entity_count") as? Int)?.takeIf { it > 0 },
                 if (CAPABILITY_LOGS in capabilities) logsGrant(result.optJSONObject("logs")) else null,
                 if (CAPABILITY_LOGS in capabilities) result.optJSONObject("logs")?.let { logs ->
@@ -595,11 +606,10 @@ internal object PanelAssistantTransportProtocol {
                 result.optJSONObject("presence"),
                 result.has("presence"),
                 voiceRunPipeline = CAPABILITY_VOICE in capabilities && result.opt("voice_run_pipeline") == true,
-                restApiFallbackKey = (result.opt("rest_api_fallback_key") as? String)
-                    ?.takeIf { restApiFallback && CAPABILITY_REST_API_OPTIONAL in capabilities }
-                    ?.takeIf(PanelAssistantRestApiFallbackKey::hasWireShape),
+                restApiFallbackKey = restApiFallbackKey,
                 notificationAudio = notificationAudioOffered && CAPABILITY_NOTIFICATIONS in capabilities &&
-                    CAPABILITY_NOTIFICATION_RICH in capabilities),
+                    CAPABILITY_NOTIFICATION_RICH in capabilities,
+                haCertificateRecovery = haCertificateRecovery),
         )
     }
 

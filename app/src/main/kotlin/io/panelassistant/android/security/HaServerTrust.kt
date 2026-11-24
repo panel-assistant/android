@@ -8,13 +8,9 @@ import java.net.URI
 import java.security.KeyStore
 import java.security.Provider
 import java.security.Security
-import java.security.cert.CertPathValidator
 import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
-import java.security.cert.PKIXParameters
-import java.security.cert.TrustAnchor
 import java.security.cert.X509Certificate
-import java.util.Date
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.ManagerFactoryParameters
 import javax.net.ssl.SSLEngine
@@ -118,30 +114,18 @@ object HaServerTrust {
         "-----BEGIN CERTIFICATE-----\n$body\n-----END CERTIFICATE-----"
     }
 
-    /**
-     * The rule, pure: does [chain] (leaf first) as served by [peerHost] validate to the delivered anchors?
-     * Never consulted unless the platform already refused the chain.
-     */
-    fun accepts(chain: Array<out X509Certificate>, peerHost: String?, snapshot: Snapshot, now: Date = Date()): Boolean {
-        if (chain.isEmpty() || snapshot.anchors.isEmpty()) return false
-        val bound = snapshot.host ?: return false
-        if (peerHost == null || peerHost.lowercase().trimEnd('.') != bound) return false
-        val leaf = chain[0]
-        // A self-signed server: its one certificate is the anchor itself.
-        if (snapshot.anchors.any { it.encoded.contentEquals(leaf.encoded) }) {
-            return runCatching { leaf.checkValidity(now); true }.getOrDefault(false)
+    private const val TLS_SERVER_AUTH = "1.3.6.1.5.5.7.3.1"
+    private const val ANY_EXTENDED_KEY_USAGE = "2.5.29.37.0"
+
+    private fun deliveredTrustManager(snap: Snapshot): X509TrustManager {
+        val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+            load(null, null)
+            snap.anchors.forEachIndexed { index, certificate -> setCertificateEntry("ha-$index", certificate) }
         }
-        return runCatching {
-            val factory = CertificateFactory.getInstance("X.509")
-            val anchorBytes = snapshot.anchors.map { it.encoded }
-            val path = chain.filterNot { c -> anchorBytes.any { it.contentEquals(c.encoded) } }
-            val params = PKIXParameters(snapshot.anchors.map { TrustAnchor(it, null) }.toSet()).apply {
-                isRevocationEnabled = false
-                date = now
-            }
-            CertPathValidator.getInstance("PKIX").validate(factory.generateCertPath(path), params)
-            true
-        }.getOrDefault(false)
+        val factory = platformProvider?.let { TrustManagerFactory.getInstance(platformAlgorithm, it) }
+            ?: TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+        return factory.apply { init(store) }
+            .trustManagers.filterIsInstance<X509TrustManager>().first()
     }
 
     /**
@@ -158,16 +142,33 @@ object HaServerTrust {
             )
         }.getOrNull()
 
-        private fun fallback(chain: Array<out X509Certificate>, host: String?, refused: CertificateException) {
+        private fun <T> fallback(
+            chain: Array<out X509Certificate>,
+            host: String?,
+            refused: CertificateException,
+            verify: (X509TrustManager) -> T,
+        ): T {
             val snap = snapshot()
-            if (accepts(chain, host, snap)) {
+            if (chain.isEmpty() || snap.anchors.isEmpty() || host == null ||
+                host.lowercase().trimEnd('.') != snap.host
+            ) throw refused
+
+            try {
+                // Some providers skip end-entity checks when the served leaf is also an anchor.
+                val leaf = chain[0]
+                leaf.checkValidity()
+                val usages = leaf.extendedKeyUsage
+                if (usages != null && TLS_SERVER_AUTH !in usages && ANY_EXTENDED_KEY_USAGE !in usages) {
+                    throw CertificateException("Delivered certificate is not valid for TLS server authentication")
+                }
+                val result = verify(deliveredTrustManager(snap))
                 Log.i(TAG, "accepted $host on the certificate Panel Assistant delivered (platform: ${refused.javaClass.simpleName})")
-                return
+                return result
+            } catch (error: Exception) {
+                Log.w(TAG, "refused $host on the delivered certificates: ${error.message}")
+                refused.addSuppressed(error)
+                throw refused
             }
-            if (snap.anchors.isNotEmpty() && host == snap.host) {
-                Log.w(TAG, "refused $host: its certificate is not the one Panel Assistant delivered")
-            }
-            throw refused
         }
 
         override fun checkClientTrusted(chain: Array<out X509Certificate>, authType: String) =
@@ -188,7 +189,10 @@ object HaServerTrust {
                 if (platformExtended != null) platformExtended.checkServerTrusted(chain, authType, socket)
                 else platform.checkServerTrusted(chain, authType)
             } catch (e: CertificateException) {
-                fallback(chain, (socket as? SSLSocket)?.handshakeSession?.peerHost, e)
+                fallback(chain, (socket as? SSLSocket)?.handshakeSession?.peerHost, e) { trust ->
+                    if (trust is X509ExtendedTrustManager) trust.checkServerTrusted(chain, authType, socket)
+                    else trust.checkServerTrusted(chain, authType)
+                }
             }
         }
 
@@ -197,7 +201,10 @@ object HaServerTrust {
                 if (platformExtended != null) platformExtended.checkServerTrusted(chain, authType, engine)
                 else platform.checkServerTrusted(chain, authType)
             } catch (e: CertificateException) {
-                fallback(chain, engine?.handshakeSession?.peerHost ?: engine?.peerHost, e)
+                fallback(chain, engine?.handshakeSession?.peerHost ?: engine?.peerHost, e) { trust ->
+                    if (trust is X509ExtendedTrustManager) trust.checkServerTrusted(chain, authType, engine)
+                    else trust.checkServerTrusted(chain, authType)
+                }
             }
         }
 
@@ -213,14 +220,22 @@ object HaServerTrust {
             } catch (e: InvocationTargetException) {
                 val cause = e.targetException
                 if (cause is CertificateException) {
-                    fallback(chain, host, cause)
-                    return chain.toList()
+                    return verifyDeliveredChain(chain, authType, host, cause)
                 }
                 throw cause
             } catch (e: CertificateException) {
-                fallback(chain, host, e)
-                return chain.toList()
+                return verifyDeliveredChain(chain, authType, host, e)
             }
+        }
+
+        private fun verifyDeliveredChain(
+            chain: Array<X509Certificate>,
+            authType: String,
+            host: String?,
+            refused: CertificateException,
+        ): List<X509Certificate> = fallback(chain, host, refused) { trust ->
+            trust.checkServerTrusted(chain, authType)
+            chain.toList()
         }
 
         /** X509TrustManagerExtensions asks this; delegate when the platform answers it. */

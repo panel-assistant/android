@@ -6,8 +6,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
-import java.text.SimpleDateFormat
-import java.util.TimeZone
 import javax.net.ssl.X509TrustManager
 
 /**
@@ -18,35 +16,42 @@ import javax.net.ssl.X509TrustManager
 class HaServerTrustTest {
     private fun pem(name: String) = javaClass.getResource("/ha-server-trust/$name.pem")!!.readText()
     private fun cert(name: String) = HaServerTrust.parsePem(pem(name)).single()
-    private val inValidity = SimpleDateFormat("yyyy-MM-dd").apply { timeZone = TimeZone.getTimeZone("UTC") }.parse("2027-01-01")!!
-    private val afterExpiry = SimpleDateFormat("yyyy-MM-dd").apply { timeZone = TimeZone.getTimeZone("UTC") }.parse("2060-01-01")!!
     private val host = "192.0.2.10"
     private fun snapshot(vararg anchors: String) =
         HaServerTrust.Snapshot(HaServerTrust.hostOf("https://$host:8123"), anchors.map(::cert))
 
+    private val refusing = object : X509TrustManager {
+        override fun checkClientTrusted(chain: Array<out X509Certificate>, authType: String) = Unit
+        override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String) =
+            throw CertificateException("platform refused")
+        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+    }
+
+    private fun accepts(chain: Array<X509Certificate>, peer: String?, snapshot: HaServerTrust.Snapshot): Boolean =
+        HaServerTrust.withSnapshot(snapshot) {
+            runCatching { HaServerTrust.HaTrustManager(refusing).checkServerTrusted(chain, "ECDHE_ECDSA", peer) }
+                .isSuccess
+        }
+
     @Test fun `a self-signed server is trusted on exactly the delivered certificate`() {
-        assertTrue(HaServerTrust.accepts(arrayOf(cert("selfA")), host, snapshot("selfA"), inValidity))
-        assertFalse(HaServerTrust.accepts(arrayOf(cert("selfB")), host, snapshot("selfA"), inValidity))
+        assertTrue(accepts(arrayOf(cert("selfA")), host, snapshot("selfA")))
+        assertFalse(accepts(arrayOf(cert("selfB")), host, snapshot("selfA")))
     }
 
     @Test fun `the delivered certificate never reaches another host`() {
-        assertFalse(HaServerTrust.accepts(arrayOf(cert("selfA")), "github.com", snapshot("selfA"), inValidity))
-        assertFalse(HaServerTrust.accepts(arrayOf(cert("selfA")), null, snapshot("selfA"), inValidity))
+        assertFalse(accepts(arrayOf(cert("selfA")), "github.com", snapshot("selfA")))
+        assertFalse(accepts(arrayOf(cert("selfA")), null, snapshot("selfA")))
     }
 
     @Test fun `nothing delivered or nothing bound trusts nothing`() {
-        assertFalse(HaServerTrust.accepts(arrayOf(cert("selfA")), host, HaServerTrust.Snapshot(null, listOf(cert("selfA"))), inValidity))
-        assertFalse(HaServerTrust.accepts(arrayOf(cert("selfA")), host, HaServerTrust.Snapshot.EMPTY, inValidity))
-    }
-
-    @Test fun `an expired delivered certificate is refused`() {
-        assertFalse(HaServerTrust.accepts(arrayOf(cert("selfA")), host, snapshot("selfA"), afterExpiry))
+        assertFalse(accepts(arrayOf(cert("selfA")), host, HaServerTrust.Snapshot(null, listOf(cert("selfA")))))
+        assertFalse(accepts(arrayOf(cert("selfA")), host, HaServerTrust.Snapshot.EMPTY))
     }
 
     @Test fun `a private CA trusts every leaf it issues, served with or without the CA`() {
-        assertTrue(HaServerTrust.accepts(arrayOf(cert("leaf1")), host, snapshot("ca"), inValidity))
-        assertTrue(HaServerTrust.accepts(arrayOf(cert("leaf1"), cert("ca")), host, snapshot("ca"), inValidity))
-        assertFalse(HaServerTrust.accepts(arrayOf(cert("leaf1")), host, snapshot("selfA"), inValidity))
+        assertTrue(accepts(arrayOf(cert("leaf1")), host, snapshot("ca")))
+        assertTrue(accepts(arrayOf(cert("leaf1"), cert("ca")), host, snapshot("ca")))
+        assertFalse(accepts(arrayOf(cert("leaf1")), host, snapshot("selfA")))
     }
 
     @Test fun `PEM parsing keeps certificates and drops everything else`() {
@@ -91,12 +96,6 @@ class HaServerTrustTest {
 
     /** The platform's yes is never second-guessed, and its no stands unless the rule holds. */
     @Test fun `the wrapper only adds trust after a platform refusal`() {
-        val refusing = object : X509TrustManager {
-            override fun checkClientTrusted(chain: Array<out X509Certificate>, authType: String) = Unit
-            override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String) =
-                throw CertificateException("platform refused")
-            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-        }
         HaServerTrust.setSource { HaServerTrust.Binding("https://$host:8123", pem("selfA")) }
         val wrapper = HaServerTrust.HaTrustManager(refusing)
         // The wrapper uses the real clock; the fixtures are valid until 2056.

@@ -1706,7 +1706,7 @@ class PanelAssistantTransportOwnerTest {
                 if (blocked) throw SSLHandshakeException("trust refused").apply {
                     initCause(CertificateException("certificate rejected"))
                 }
-                FakeConnection(Ha.accepting(capabilities = listOf("management", "local_adb")))
+                certificateRecoveryHello()
             })
             harness.session = {
                 if (blocked && routeProofFails) {
@@ -1749,6 +1749,37 @@ class PanelAssistantTransportOwnerTest {
                     runCurrent()
                 }
                 assertEquals(LocalAdbState(true, false), lease.state())
+            } finally {
+                harness.owner.close()
+                runCurrent()
+                clearRecoveryLeaseStatus()
+            }
+        }
+    }
+
+    @Test fun certificateRefusalKeepsRenewingTheOrdinaryLeaseWithoutARecoveryGrant() = runTest {
+        for ((grant, key) in listOf(null to certificateFallbackKey, "true" to certificateFallbackKey, true to null)) {
+            val lease = RecoveryLeaseEndpoint()
+            val (management, _) = certificateRecoveryRig(lease)
+            val connection = certificateRecoveryHello(grant, key)
+            val harness = harness(connection, management = management)
+            try {
+                harness.owner.replaceDemand(DEMAND)
+                runCurrent()
+                assertEquals(PanelAssistantTransportPhase.CONNECTED, harness.owner.status.phase)
+                assertTrue(lease.state().managed)
+
+                harness.session = { failedCertificateRecoverySession(OWNER) }
+                connection.inbound.close()
+                runCurrent()
+                advanceTimeBy(LocalAdbRuntime.CERTIFICATE_RECOVERY_AFTER_MS - 1)
+                val beatsBeforeDeadline = lease.beats
+                advanceTimeBy(60_001)
+                runCurrent()
+
+                assertEquals("certificate_untrusted", harness.owner.facts().refusal)
+                assertEquals(LocalAdbState(true, false), lease.state())
+                assertTrue("the ordinary lease continues renewing", lease.beats > beatsBeforeDeadline)
             } finally {
                 harness.owner.close()
                 runCurrent()
@@ -1824,18 +1855,37 @@ class PanelAssistantTransportOwnerTest {
         val management = object : PanelAssistantManagement by FakeManagement() {
             override val localAdb: PanelAssistantLocalAdb = runtime
         }
-        return management to FakeConnection(Ha.accepting(capabilities = listOf("management", "local_adb")))
+        return management to certificateRecoveryHello()
     }
+
+    private val certificateFallbackKey by lazy {
+        java.security.KeyPairGenerator.getInstance("EC").apply {
+            initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
+        }.generateKeyPair().public.encoded.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun certificateRecoveryHello(grant: Any? = true, key: String? = certificateFallbackKey) =
+        FakeConnection(Ha.accepting(
+            capabilities = listOf("management", "local_adb", "rest_api_optional"),
+            restApiFallbackKey = key,
+            entryId = "pa-entry",
+            certificateRecovery = grant,
+        ))
 
     private class RecoveryLeaseEndpoint : LocalAdbEndpoint {
         private var status = LocalAdbState(false, false)
+        var beats = 0
+            private set
         var beforeRecoverySubmit: () -> Unit = {}
         override fun state() = status
         override fun arm(nonce: String): Boolean {
             status = LocalAdbState(true, false)
             return true
         }
-        override fun beat(nonce: String) = status.managed
+        override fun beat(nonce: String): Boolean {
+            beats++
+            return status.managed
+        }
         override fun recover(nonce: String, submit: (() -> Unit) -> Boolean): Boolean {
             beforeRecoverySubmit()
             return submit { status = LocalAdbState(false, true) }
@@ -2989,6 +3039,8 @@ class PanelAssistantTransportOwnerTest {
             integrationVersion: String = "0.3.0",
             haFacts: JSONObject? = null,
             restApiFallbackKey: String? = null,
+            entryId: String? = null,
+            certificateRecovery: Any? = null,
         ): (JSONObject, FakeConnection) -> Unit = { frame, connection ->
             when (frame.getString("type")) {
                 "panel_assistant/hello" -> connection.inbound.trySend(
@@ -3005,6 +3057,8 @@ class PanelAssistantTransportOwnerTest {
                                 .put("integration", JSONObject().put("version", integrationVersion))
                                 .putOpt("ha", haFacts)
                                 .putOpt("rest_api_fallback_key", restApiFallbackKey)
+                                .putOpt("entry_id", entryId)
+                                .putOpt("ha_certificate_recovery", certificateRecovery)
                                 .put("channels", JSONObject().put("accepted", 0).put("unknown", JSONArray()))
                                 .apply { if (voiceStream != null) put("voice_stream_session", voiceStream) }
                                 .apply { if (logs != null) put("logs", JSONObject().put("sources", logs)) }

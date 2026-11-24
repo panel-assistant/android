@@ -553,7 +553,9 @@ internal class PanelAssistantTransportOwner(
                                     PanelAssistantTransportProtocol.CAPABILITY_VOICE in outcome.session.capabilities
                                 }
                                 val adbGranted = PanelAssistantTransportProtocol.CAPABILITY_LOCAL_ADB in outcome.session.capabilities
-                                lifecycleCurrent(run) { certificateLeaseOwner = demand.credential.takeIf { adbGranted } }
+                                lifecycleCurrent(run) {
+                                    certificateLeaseOwner = demand.credential.takeIf { outcome.session.haCertificateRecovery }
+                                }
                                 management?.localAdb?.session(outcome.session.token, adbGranted)
                                 val streamGrant = outcome.session.voiceStream
                                 val streaming = voiceStream?.takeIf { streamGrant != null }
