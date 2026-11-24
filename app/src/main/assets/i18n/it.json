@@ -10898,6 +10898,16 @@
       "state": "machine-cross-checked",
       "text": "Scadenza token di accesso HA"
     },
+    "settings.ha_trusted_certificates.help": {
+      "text": "Panel Assistant consegna al pannello il certificato presentato da Home Assistant. Il pannello lo considera attendibile solo per l’indirizzo di Home Assistant e solo se l’archivio dei certificati di Android non lo ritiene attendibile.",
+      "sourceHash": "9d5c25c6fefbd41932d6aaf27a591f381adaf0c1116f28c4e2926dc9bb7ce4f3",
+      "state": "machine-cross-checked"
+    },
+    "settings.ha_trusted_certificates.label": {
+      "text": "Certificato di Home Assistant",
+      "sourceHash": "2dce56e8046e60615a87712165e25844ceb9ec1fdd34901eb0b47e7b85040df2",
+      "state": "machine-cross-checked"
+    },
     "settings.ha_url.help": {
       "sourceHash": "40a81730fa85a59b7700f7979f11fa32decd4fb16d42f44036e4262862a47747",
       "state": "machine-cross-checked",
@@ -12127,6 +12137,11 @@
       "sourceHash": "2156d3d0ffec67754113b031381746b97f114d4f288f7ef1440cca95d4de94ad",
       "state": "machine-cross-checked",
       "text": "Accedi da questo browser"
+    },
+    "setup.sign_in.certificate": {
+      "text": "Se questo browser non può verificare il certificato di Home Assistant, accedi dal pannello.",
+      "sourceHash": "a6753d12d081702b787ada17475e5836baf46ffdbd644d9e9828e8836fa2b1d5",
+      "state": "machine-cross-checked"
     },
     "setup.sign_in.lead": {
       "sourceHash": "088032bf3fc995e05ac29732a9b253cb50aa22702caa3b62d039b28e3d9bdda4",

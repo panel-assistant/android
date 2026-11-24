@@ -10963,6 +10963,16 @@
       "sourceHash": "873f79f400642bcc3862b26b5dc49745b29ba3a3f1d77c3af9ccacfeae7efef6",
       "state": "machine-cross-checked"
     },
+    "settings.ha_trusted_certificates.help": {
+      "text": "O Panel Assistant entrega ao painel o certificado apresentado pelo Home Assistant. O painel só confia nele para o endereço do Home Assistant e só quando o repositório de certificados do Android não o considera confiável.",
+      "sourceHash": "9d5c25c6fefbd41932d6aaf27a591f381adaf0c1116f28c4e2926dc9bb7ce4f3",
+      "state": "machine-cross-checked"
+    },
+    "settings.ha_trusted_certificates.label": {
+      "text": "Certificado do Home Assistant",
+      "sourceHash": "2dce56e8046e60615a87712165e25844ceb9ec1fdd34901eb0b47e7b85040df2",
+      "state": "machine-cross-checked"
+    },
     "settings.ha_url.help": {
       "text": "Renderizador integrado: URL base do Home Assistant, ex.: http://homeassistant.local:8123. Em branco, desativa.",
       "sourceHash": "40a81730fa85a59b7700f7979f11fa32decd4fb16d42f44036e4262862a47747",
@@ -12191,6 +12201,11 @@
     "setup.sign_in.browser.title": {
       "text": "Fazer login neste navegador",
       "sourceHash": "2156d3d0ffec67754113b031381746b97f114d4f288f7ef1440cca95d4de94ad",
+      "state": "machine-cross-checked"
+    },
+    "setup.sign_in.certificate": {
+      "text": "Se este navegador não puder verificar o certificado do Home Assistant, faça login no painel.",
+      "sourceHash": "a6753d12d081702b787ada17475e5836baf46ffdbd644d9e9828e8836fa2b1d5",
       "state": "machine-cross-checked"
     },
     "setup.sign_in.lead": {

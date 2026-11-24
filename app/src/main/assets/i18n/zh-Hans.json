@@ -10898,6 +10898,16 @@
       "state": "machine-cross-checked",
       "text": "HA 访问令牌到期时间"
     },
+    "settings.ha_trusted_certificates.help": {
+      "sourceHash": "9d5c25c6fefbd41932d6aaf27a591f381adaf0c1116f28c4e2926dc9bb7ce4f3",
+      "state": "machine-cross-checked",
+      "text": "Panel Assistant 会将 Home Assistant 提供的证书交给面板。只有在 Android 自带的证书存储不信任该证书时，面板才会信任它，且仅限用于 Home Assistant 的地址。"
+    },
+    "settings.ha_trusted_certificates.label": {
+      "sourceHash": "2dce56e8046e60615a87712165e25844ceb9ec1fdd34901eb0b47e7b85040df2",
+      "state": "machine-cross-checked",
+      "text": "Home Assistant 证书"
+    },
     "settings.ha_url.help": {
       "sourceHash": "40a81730fa85a59b7700f7979f11fa32decd4fb16d42f44036e4262862a47747",
       "state": "machine-cross-checked",
@@ -12127,6 +12137,11 @@
       "sourceHash": "2156d3d0ffec67754113b031381746b97f114d4f288f7ef1440cca95d4de94ad",
       "state": "machine-cross-checked",
       "text": "从此浏览器登录"
+    },
+    "setup.sign_in.certificate": {
+      "text": "如果此浏览器无法验证 Home Assistant 的证书，请在面板上登录。",
+      "sourceHash": "a6753d12d081702b787ada17475e5836baf46ffdbd644d9e9828e8836fa2b1d5",
+      "state": "machine-cross-checked"
     },
     "setup.sign_in.lead": {
       "text": "内置仪表盘需要读取您的 Home Assistant 的权限。",
