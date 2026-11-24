@@ -9,7 +9,10 @@ import io.panelassistant.android.PanelStatus
 import io.panelassistant.android.dashboardRecoveryPresentation
 import io.panelassistant.android.camera.CameraPresentation
 import io.panelassistant.android.platform.PanelPermissionRepair
+import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
+import io.panelassistant.android.platform.observeDeviceAdminActive
 import io.panelassistant.android.control.CompanionDb
 import io.panelassistant.android.control.HardwareSerial
 import io.panelassistant.android.control.NetworkMacs
@@ -27,6 +30,23 @@ import io.panelassistant.android.sensors.PathProbeRuntime
 import io.panelassistant.android.control.zigbeeHealthPresentation
 import io.panelassistant.android.storage.StorageUsageSample
 import org.json.JSONObject
+
+/** Live, read-only commissioning facts for the authenticated Panel Assistant session. */
+internal fun deviceSetupStatus(context: Context): JSONObject? {
+    val adminActive = observeDeviceAdminActive(context) ?: return null
+    val device = Build.DEVICE
+    // Match the Meta Portal and Shelly recipes in PA_VENDOR and Panel Assistant's ADB fallback.
+    val vendorRequired = if (device == "omni" || device == "aloha") true else try {
+        context.packageManager.getPackageInfo("cloud.shelly.stargate", 0)
+        true
+    } catch (_: PackageManager.NameNotFoundException) {
+        if (device.isNullOrBlank() || device == Build.UNKNOWN) return null
+        false
+    } catch (_: RuntimeException) {
+        return null
+    }
+    return JSONObject().put("admin_active", adminActive).put("vendor_setup_required", vendorRequired)
+}
 
 /** Health inputs and live observations read at their original positions in the status response. */
 internal data class StatusHealth(
@@ -64,6 +84,7 @@ internal fun managementStatusJson(
     vendorSoftware: VendorSoftwareState? = null,
     rootLostSinceBoot: () -> Boolean = io.panelassistant.android.control.Su::rootLostSinceBoot,
     screenLockSecure: () -> Boolean? = { null },
+    deviceSetup: JSONObject? = null,
     /** The fingerprint of what a backup taken now would hold ([BackupFingerprint]); null, or a failed read, omits
      *  the `backup` object rather than report a value that may be wrong. */
     backupFingerprint: () -> String? = { null },
@@ -177,6 +198,7 @@ internal fun managementStatusJson(
         "\"screen_lock_secure\":${runCatching(screenLockSecure).getOrNull() ?: "null"}," +
         storageProof +
         homeProofJson +
+        deviceSetup?.let { "\"device_setup\":$it," }.orEmpty() +
         // Additive, presentation-only, and read from state the panel already holds.
         "\"panel_assistant_device\":${
             PanelAssistantDevice.json(

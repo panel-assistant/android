@@ -750,7 +750,7 @@ class PaneldServer internal constructor(
         databaseObservationNonce: String? = null,
         homeProofRequested: Boolean = false,
         setupForegroundRequested: Boolean = false,
-        includeVendorPackages: Boolean = false,
+        authenticated: Boolean = false,
     ): String {
         val management = managementObservations.snapStaleOk()
         val powerAdvisory = pageHealth.powerSafetyAdvisory(management.privilege, { profile.appCanSu }, powerSafety)
@@ -776,7 +776,8 @@ class PaneldServer internal constructor(
                 homeUiProofJson(proof.state, proof.reason, proof.evidence)
             }) else null,
             english = catalogueLoader.strings(AppLocale.ENGLISH),
-            includeVendorPackages = includeVendorPackages,
+            includeVendorPackages = authenticated,
+            deviceSetup = if (authenticated) deviceSetupStatus(appContext) else null,
             vendorSoftware = AndroidVendorSoftwareStore.readState(appContext),
             profileId = { profile.id },
             webView = webViewUpdate::observe,
@@ -924,7 +925,7 @@ class PaneldServer internal constructor(
     internal suspend fun managementSnapshot() = withContext(Dispatchers.IO) {
         io.panelassistant.android.panelassistant.PanelAssistantManagementSnapshot(
             healthLine(config, appContext.packageName, ::buildToken, ::renderConfigConcurrencyHash) { panelAssistantTransport?.restartHealthToken().orEmpty() },
-            statusJson(storageHealth(), includeVendorPackages = true),
+            statusJson(storageHealth(), authenticated = true),
         )
     }
 
@@ -982,7 +983,7 @@ class PaneldServer internal constructor(
         }
         if (op == MANAGE_STATUS) {
             val body = withContext(Dispatchers.IO) {
-                statusJson(storageHealth(), homeProofRequested = args.optBoolean("home_proof"), includeVendorPackages = true)
+                statusJson(storageHealth(), homeProofRequested = args.optBoolean("home_proof"), authenticated = true)
             }
             return PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, JSONObject(body))
         }

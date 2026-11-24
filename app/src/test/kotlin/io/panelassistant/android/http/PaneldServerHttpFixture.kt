@@ -4,6 +4,7 @@ import io.panelassistant.android.testsupport.scratchDirectory
 
 import io.panelassistant.android.config.SettingsRegistry
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
 import android.content.SharedPreferences
 import io.panelassistant.android.Config
 import io.panelassistant.android.i18n.CatalogueLoader
@@ -57,7 +58,12 @@ internal class PaneldServerHttpFixture(
 ) : java.io.Closeable {
     val directory = scratchDirectory("paneld-http-baseline").toFile()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    var platformPackages: PackageManager? = null
+    var platformDevicePolicy: android.app.admin.DevicePolicyManager? = null
     val context = object : ContextWrapper(null) {
+        override fun getPackageManager() = platformPackages ?: super.getPackageManager()
+        override fun getSystemService(name: String): Any? =
+            if (name == DEVICE_POLICY_SERVICE) platformDevicePolicy else super.getSystemService(name)
         override fun getFilesDir(): File = directory
         override fun getCacheDir(): File = directory
         override fun getNoBackupFilesDir(): File = directory
