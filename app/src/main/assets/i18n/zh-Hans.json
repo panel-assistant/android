@@ -34,9 +34,9 @@
       "text": "面板上的实时 API 浏览器。"
     },
     "api.intro.network": {
-      "sourceHash": "e7668612168c85895e82396278494d86417ce8ea9a061693d39cdc18638abff6",
-      "state": "machine-cross-checked",
-      "text": "无需身份验证；仅限 LAN。"
+      "sourceHash": "c24f7fdf36f9ae54f042d7711c4e940df91f349442aa06c27f38ed4ecfd3ddbf",
+      "state": "english-fallback",
+      "text": "LAN only, when REST API is on."
     },
     "api.request.body": {
       "sourceHash": "7fee98b74029a31776212fad2d26b6e5dde5accfa5a1096746c6ac5bcbcbdf39",

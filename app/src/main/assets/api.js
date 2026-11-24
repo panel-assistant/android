@@ -46,7 +46,7 @@
       if (parts.length > 1) importNode.appendChild(document.createTextNode(parts.slice(1).join(marker)));
     }
 
-    text("api-intro-network", "api.intro.network", "No auth; LAN only.");
+    text("api-intro-network", "api.intro.network", "LAN only, when REST API is on.");
     text(
       "api-approval-description",
       "configure.approval.retry",

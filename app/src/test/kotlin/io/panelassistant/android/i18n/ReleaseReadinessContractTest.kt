@@ -57,6 +57,8 @@ internal val KEEP_ADB_OFF_PENDING_TRANSLATION = setOf(
 /** English records the REST API setting added; the translation pass that reviews them removes this set. */
 internal val REST_API_PENDING_TRANSLATION = setOf(
     "settings.rest_api.help", "settings.rest_api.label", "settings.rest_api.summary",
+    // The API Explorer's network note, reworded when REST became off by default.
+    "api.intro.network",
 )
 
 class ReleaseReadinessContractTest {

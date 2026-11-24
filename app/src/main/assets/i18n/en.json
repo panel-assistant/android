@@ -99,10 +99,10 @@
       "hardMaxChars": 68
     },
     "api.intro.network": {
-      "text": "No auth; LAN only.",
-      "sourceHash": "e7668612168c85895e82396278494d86417ce8ea9a061693d39cdc18638abff6",
+      "text": "LAN only, when REST API is on.",
+      "sourceHash": "c24f7fdf36f9ae54f042d7711c4e940df91f349442aa06c27f38ed4ecfd3ddbf",
       "surface": "api",
-      "context": "API Explorer network exposure warning.",
+      "context": "API Explorer network exposure note: other devices on the LAN reach this API only while the owner's REST API setting is on.",
       "risk": "consequential",
       "siblings": [
         "api.intro.live",
@@ -110,7 +110,8 @@
       ],
       "placeholders": [],
       "frozen": [
-        "LAN"
+        "LAN",
+        "REST API"
       ],
       "softMaxChars": 30,
       "hardMaxChars": 48
