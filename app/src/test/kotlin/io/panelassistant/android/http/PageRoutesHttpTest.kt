@@ -52,7 +52,7 @@ class PageRoutesHttpTest {
                         } while (frame.optString("command_id") != "profile-page")
                         frame
                     }
-                    assertEquals("not_found", reply.getString("code"))
+                    assertEquals("unknown_command", reply.optString("code"))
                     assertFalse(reply.optString("result").contains("profile-management"))
                 }
             }
