@@ -295,12 +295,15 @@ class PanelLocalAccountCutoverTest {
         }
 
     @Test fun `restart before the managed hello recovers on a learned peer only after proving its Core`() =
-        verifyLearnedHttpsRecovery(afterManagedHello = false)
+        verifyLearnedHttpsRecovery()
 
     @Test fun `restart after the managed hello recovers on a peer that is still advertised`() =
-        verifyLearnedHttpsRecovery(afterManagedHello = true)
+        verifyLearnedHttpsRecovery { listOf(it.url) }
 
-    private fun verifyLearnedHttpsRecovery(afterManagedHello: Boolean) =
+    @Test fun `restart after the managed hello recovers on a learned peer omitted from that hello`() =
+        verifyLearnedHttpsRecovery { emptyList() }
+
+    private fun verifyLearnedHttpsRecovery(managedHelloUrls: ((Endpoint) -> List<String>)? = null) =
         withCutover { configured, _, config, setupRoute, reopened ->
             Endpoint(tlsFiles).use { peer ->
                 assertTrue(HaConnectionRoutes.learn(config, setupRoute,
@@ -308,8 +311,8 @@ class PanelLocalAccountCutoverTest {
                 val cutover = PanelLocalAccountCutover(config, configured.trust) {}
                 assertTrue(cutover.accept(setupRoute, INSTANCE, PANEL_USER, CANDIDATE, CLIENT) { true })
                 assertEquals(null, HaConnectionRoutes.panelAssistantEntryId(reopened()))
-                if (afterManagedHello) {
-                    acceptManagedHello(reopened(), configured.trust, listOf(peer.url))
+                if (managedHelloUrls != null) {
+                    acceptManagedHello(reopened(), configured.trust, managedHelloUrls(peer))
                     assertEquals("managed-entry", HaConnectionRoutes.panelAssistantEntryId(reopened()))
                 }
                 configured.stopIngress()
@@ -318,11 +321,16 @@ class PanelLocalAccountCutoverTest {
                 peer.instance = "e".repeat(32)
                 assertEquals(null, provider.resolve(force = true).accessToken)
                 assertTrue(peer.tokenArguments.isEmpty())
+                assertTrue(peer.webSocketArguments.isEmpty())
                 peer.instance = INSTANCE
                 val session = provider.resolve(force = true)
+                assertEquals("Managed sign-in should recover on the learned HTTPS peer", CANDIDATE_ACCESS,
+                    session.accessToken)
                 assertEquals(peer.url, session.baseUrl)
-                assertEquals(CANDIDATE_ACCESS, session.accessToken)
                 assertEquals(listOf("refresh_token" to CANDIDATE, "client_id" to CLIENT), peer.tokenArguments.single())
+                assertEquals(PANEL_USER, KtorHaCurrentUserTransport(includeLanguage = false, tls = configured.trust)
+                    .read(session.baseUrl, checkNotNull(session.accessToken)).user?.getString("id"))
+                assertEquals(listOf(CANDIDATE_ACCESS, "auth/current_user"), peer.webSocketArguments)
                 assertEquals(2, peer.instanceRequests.get())
                 assertTrue(peer.proofHeaders.all { (auth, cookie) -> auth == null && cookie == null })
                 val stored = reopened()

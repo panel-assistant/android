@@ -148,7 +148,11 @@ internal object HaConnectionRoutes {
                 return@synchronizedTransaction false
             }
             val admitted = if (managed) {
-                advertisement.copy(urls = advertisement.urls.mapNotNull(::httpsOrigin))
+                // An omitted address can still reach this Core. Resolve re-proves each origin before use.
+                val configured = httpsOrigin(route.owner.url)
+                val peers = (advertisement.urls + known?.urls.orEmpty()).mapNotNull(::httpsOrigin)
+                    .filterNot { it == configured }
+                advertisement.copy(urls = peers)
             } else advertisement
             val value = recordValue(route.owner, route.url, admitted, entryId)
             // First binding retires any pre-learning renderer whose origin policy still allowed an
