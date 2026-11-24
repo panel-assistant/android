@@ -11,7 +11,6 @@ import android.util.Log
 import io.panelassistant.android.requiresOwnedHomeProof
 import io.panelassistant.android.Config
 import io.panelassistant.android.BuildConfig
-import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.DiscoveryResult
 import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.dashboardEntityLearningEnabled
@@ -99,7 +98,7 @@ class PaneldServer internal constructor(
     private val system: SystemController,
     private val volume: VolumeController,
     // Service-owned latest-wins audio lane. False means teardown has closed admission.
-    private val playAudio: (String, CommandOrigin) -> Boolean,
+    private val playAudio: (String) -> Boolean,
     // Called after this server has written new settings to [config]; the service rebuilds the network runtime.
     private val onReconfigure: (Set<String>) -> Unit,
     // Applies a single behaviour setting through the command dispatcher (persist → drive hardware →
@@ -109,7 +108,7 @@ class PaneldServer internal constructor(
     // so the service cannot lose it; only a test fixture that builds the server without its constructor has none,
     // and its ON is then the generic live-setting request.
     private val pressNetworkAdbOn: ((io.panelassistant.android.CommandOrigin) -> LiveSettingRequestOutcome)?,
-    private val onProximityCalibration: (String, String, () -> Boolean) -> Boolean? = { _, _, _ -> false },
+    private val onProximityCalibration: (String, String) -> Boolean = { _, _ -> false },
     private val pendingLiveSettings: () -> Map<String, String> = { emptyMap() },
     // The subset of the above whose apply path independent boots have found absent. Still durable, still
     // replayed; reported separately only so the Configure page can stop promising it is about to apply.
@@ -142,7 +141,7 @@ class PaneldServer internal constructor(
     // Install/update a managed component from the Install tab. name = companion;
     // action ∈ {update, reinstall}; version = a specific release tag to install (blank = channel newest).
     // Runs off-thread; progress is reported via InstallProgress. Injected by the service.
-    private val onInstallComponent: (String, String, String, CommandOrigin) -> Boolean = { _, _, _, _ -> false },
+    private val onInstallComponent: (String, String, String) -> Boolean = { _, _, _ -> false },
     // A Panel Assistant entry declared on its status poll that it owns the ha-paneld update entity.
     // One read-only Android power assessment shared by every user and diagnostic surface.
     private val powerSafety: () -> PowerSafetyAssessment,
@@ -150,12 +149,12 @@ class PaneldServer internal constructor(
     // passive rendering derives capability from the bounded management snapshot instead.
     private val freshPowerSafetyRepairCapability: () -> PowerRepairCapability = { PowerRepairCapability.DEGRADED },
     // Explicit repair only. Per-step readback decides whether the result is complete.
-    private val onRepairPowerSafety: (() -> Boolean) -> PowerSafetyRepairResult?,
+    private val onRepairPowerSafety: () -> PowerSafetyRepairResult,
     // Bounded EFR32 health snapshot, or null when this panel has no radio gateway.
     private val radioStatus: () -> ZigbeeHealthSnapshot? = { null },
     // Reassert Repeater mode through the service-owned serialized Zigbee actuator. Admitted only when
     // the persisted router switch is explicitly ON; false means the runtime lane is unavailable.
-    private val onZigbeeJoinRetry: (CommandOrigin) -> Boolean = { false },
+    private val onZigbeeJoinRetry: () -> Boolean = { false },
     // The panels Panel Assistant states — powers the header panel switcher. Injected by the service; reads the
     // stored roster, called on Ktor IO threads.
     private val peers: () -> List<io.panelassistant.android.Peer> = { emptyList() },
@@ -291,7 +290,13 @@ class PaneldServer internal constructor(
 
     private val haOAuth: HaOAuthRuntime = HaOAuthRuntime(
         config, { catalogueLoader }, haOAuthExchange, autoBrightnessHttpApi,
-        { accepted, attempt -> acceptedConfigTransaction().applyHaOAuth(accepted, attempt) },
+        { accepted, owner, epoch, ownerAuthorized ->
+            // The sign-in settled its owner authorization when it started.
+            acceptedConfigTransaction().applyAccepted(
+                accepted, expectedHaAuthOwner = owner, expectedHaOAuthEpoch = epoch,
+                haBindingOwnerAuthorized = ownerAuthorized, admit = { true },
+            )
+        },
         { setupState.setupNeedsUser() },
     )
     private val webViewUpdate by lazy {
@@ -415,8 +420,6 @@ class PaneldServer internal constructor(
                 restApiProof = restApiProof,
                 directPeer = directPeer,
                 goneCounts = goneCounts,
-                observeRestApi = config::observeRestApiOptOut,
-                serializeAdmission = config::synchronizedTransaction,
             ) {
                 serveOperations(manageTable)
                 stubRoutes(
@@ -431,7 +434,6 @@ class PaneldServer internal constructor(
                             admitsLanVisitRead(op, args)
                     },
                     observeRestApi = config::observeRestApiOptOut,
-                    serializeAdmission = config::synchronizedTransaction,
                 )
                 handBackHomeRoutes(handBackHomeDependencies(
                     config = config,
@@ -589,9 +591,7 @@ class PaneldServer internal constructor(
                     )
                     rendererMaintenanceRoutes(
                         appContext, config, system, scope, clearStorageGate, { stopping },
-                        { origin ->
-                            onRepairCompanionUrl { companionBackupOperations().repairInternalUrls(origin.admitsExecution) }
-                        },
+                        { onRepairCompanionUrl { companionBackupOperations().repairInternalUrls() } },
                         invalidateCompanionObservation = { managementObservations.companionServerCache.invalidate() },
                     )
                     remoteControlRoutes { remoteControlRoutes }

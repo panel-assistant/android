@@ -2,6 +2,7 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.Config
+import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.HaAuthSnapshot
 import io.panelassistant.android.beginHaOAuthAttempt
 import io.panelassistant.android.haAuthSnapshot
@@ -17,23 +18,15 @@ import io.panelassistant.android.util.localIpv6
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal suspend fun AcceptedConfigTransaction.applyHaOAuth(
-    accepted: Map<String, String>,
-    attempt: HaOAuthAttempt,
-): ApplyAcceptedResult = applyAccepted(
-    accepted,
-    expectedHaAuthOwner = attempt.expectedOwner,
-    expectedHaOAuthEpoch = attempt.expectedEpoch,
-    haBindingOwnerAuthorized = attempt.haBindingOwnerAuthorized,
-    admit = attempt.admitsExecution,
-)
-
 internal class HaOAuthRuntime(
     private val config: Config,
     private val catalogueLoader: () -> CatalogueLoader,
     private val haOAuthExchange: (String, String, String) -> HaLink.AuthorizationCodeExchange,
     private val autoBrightnessHttpApi: AutoBrightnessHttpApi,
-    private val applyAccepted: suspend (Map<String, String>, HaOAuthAttempt) -> ApplyAcceptedResult,
+    private val applyAccepted: suspend (
+        accepted: Map<String, String>, expectedHaAuthOwner: HaAuthOwner, expectedHaOAuthEpoch: Long,
+        haBindingOwnerAuthorized: Boolean,
+    ) -> ApplyAcceptedResult,
     private val setupNeedsUser: () -> Boolean,
 ) {
     private val haOAuthFlow = HaOAuthFlow()
@@ -45,9 +38,14 @@ internal class HaOAuthRuntime(
     fun routes(): HaOAuthRouteDependencies =
         HaOAuthRouteDependencies(
             panelPort = config.httpPort,
-            start = ::startHaOAuth,
+            start = { haUrl, panelOrigin, ownerAuthorized ->
+                startHaOAuth(haUrl, panelOrigin, haBindingOwnerAuthorized = ownerAuthorized)
+            },
             relayedPanelOrigin = {
                 LocalAdminEndpoint.externalUrl(localIpv4(), localIpv6(), config.httpPort)?.removeSuffix("/")
+            },
+            startWithContext = { haUrl, panelOrigin, context, ownerAuthorized ->
+                startHaOAuth(haUrl, panelOrigin, context, ownerAuthorized)
             },
             startContext = { selection ->
                 val strings = catalogueLoader().strings(selection.locale)
@@ -77,27 +75,14 @@ internal class HaOAuthRuntime(
     private fun startHaOAuth(
         haUrl: String,
         panelOrigin: String,
-        context: HaOAuthStartContext?,
+        context: HaOAuthStartContext = HaOAuthStartContext.ENGLISH_CONFIGURE,
         haBindingOwnerAuthorized: Boolean,
-        admitsExecution: () -> Boolean,
-    ): HaOAuthStartResult = synchronized(haOAuthStartLock) {
-        var refused = false
+    ): HaOAuthStart? = synchronized(haOAuthStartLock) {
         val authority = config.synchronizedTransaction {
-            refused = !admitsExecution()
-            if (refused) return@synchronizedTransaction null
-            if (!haBindingOwnerAuthorized && config.restApiAuthorization().off) {
-                return@synchronizedTransaction null
-            }
-            config.beginHaOAuthAttempt()
-        }
-        when {
-            refused -> HaOAuthStartResult.RestRefused
-            authority == null -> HaOAuthStartResult.OwnerRequired
-            else -> HaOAuthStartResult.Started(haOAuthFlow.start(
-                haUrl, panelOrigin, authority, context ?: HaOAuthStartContext.ENGLISH_CONFIGURE,
-                haBindingOwnerAuthorized, admitsExecution,
-            ))
-        }
+            if (haBindingOwnerAuthorized || !config.restApiAuthorization().off) config.beginHaOAuthAttempt()
+            else null
+        } ?: return@synchronized null
+        haOAuthFlow.start(haUrl, panelOrigin, authority, context, haBindingOwnerAuthorized)
     }
 
     private fun haOAuthCallbackCopy(strings: AppStrings): HaOAuthCallbackCopy = HaOAuthCallbackCopy(
@@ -136,7 +121,14 @@ internal class HaOAuthRuntime(
             expiry,
             attempt.clientId,
         ).stableOwner()
-        val result = runCatching { applyAccepted(accepted, attempt) }
+        val result = runCatching {
+            applyAccepted(
+                accepted,
+                attempt.expectedOwner,
+                attempt.expectedEpoch,
+                attempt.haBindingOwnerAuthorized,
+            )
+        }
         if (result.isFailure) {
             return if (config.haAuthSnapshot().stableOwner() == newOwner &&
                 config.isHaOAuthAttemptCurrent(attempt.expectedEpoch)

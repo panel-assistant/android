@@ -167,7 +167,7 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
                     io.panelassistant.android.util.HaLink.AuthorizationCodeExchange.Rejected
                 },
                 AutoBrightnessHttpApi.UNAVAILABLE,
-                { _, _ -> error("Rejected exchange must not commit") },
+                { _, _, _, _ -> error("Rejected exchange must not commit") },
                 { error("Rejected exchange must not evaluate setup") },
             ))
             testApplication {
@@ -488,7 +488,6 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
 
     @Test fun aRelayedConfigImportOverTheFrameLimitReadsItsOneUseBlobOnce() {
         withFullReadServer { config, fixture ->
-            activateManagedRestPolicy(config)
             testApplication {
                 application { fixture.mount(this) }
                 startApplication()

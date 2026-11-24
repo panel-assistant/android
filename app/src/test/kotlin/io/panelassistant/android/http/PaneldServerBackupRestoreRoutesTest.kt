@@ -250,7 +250,7 @@ class PaneldServerBackupRestoreRoutesTest {
 
     // ---- the same restore and backup over the stub socket (protocol section 20.5) ----
 
-    @Test fun `enabling REST again cannot revive a Visit restore waiting for validation`() {
+    @Test fun `an opt-out during validation refuses a Visit restore before it writes`() {
         withFullReadServer { config, fixture ->
             fixture.enableRestoreCapabilityRefresh()
             val restSetting = requireNotNull(SettingsRegistry.spec("rest_api"))
@@ -306,7 +306,6 @@ class PaneldServerBackupRestoreRoutesTest {
                     try {
                         withTimeout(5_000) { validating.await() }
                         assertTrue(config.commitRaw(restSetting, "false"))
-                        assertTrue(config.commitRaw(restSetting, "true"))
                     } finally {
                         releaseValidation.countDown()
                     }
@@ -318,6 +317,7 @@ class PaneldServerBackupRestoreRoutesTest {
                     assertEquals(refused.toString(), 403, refused.optInt("status"))
                     assertEquals("rest_api_off", resultOf(refused).getString("error"))
 
+                    assertTrue(config.commitRaw(restSetting, "true"))
                     val fresh = manage("fresh-restore", "restore", JSONObject().put("blob", upload(client, bytes)))
                     assertEquals(fresh.toString(), "applied", fresh.getString("outcome"))
                     assertEquals("started", resultOf(fresh).getString("status"))

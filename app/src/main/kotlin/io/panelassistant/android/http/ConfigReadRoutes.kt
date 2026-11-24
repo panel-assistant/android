@@ -112,7 +112,7 @@ internal fun Route.configReadRoutes(
             // pickers demote "follow the account's default" and recommend nominating one.
             val default = "{\"explicit\":${catalog.default.explicit}," +
                 "\"path\":${Json.str(catalog.default.path)}}"
-            call.respondRestRead(
+            call.respondText(
                 "{\"queried\":${catalog.queried},\"items\":[$items],\"default\":$default}",
                 ContentType.Application.Json,
             )
@@ -124,7 +124,7 @@ internal fun Route.configReadRoutes(
                     .also { rememberDiscovery(it.haDiscovery) }
             } else ConfigDiscoverySuggestions()
             val ha = found.haUrl.takeIf { needsHa && config.haUrl.isBlank() }.orEmpty()
-            call.respondRestRead(
+            call.respondText(
                 "{\"ha_url\":${Json.str(ha)}}",
                 ContentType.Application.Json,
             )

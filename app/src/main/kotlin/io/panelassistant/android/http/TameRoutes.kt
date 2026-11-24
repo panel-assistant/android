@@ -2,7 +2,6 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.PanelTokens
 import io.panelassistant.android.Config
-import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.TamePackagePolicy
 import io.panelassistant.android.config.Validation
@@ -47,8 +46,8 @@ internal class TameRoutes(
         if (p["action"]?.trim() == "recommended") {
             val recommendedSelections = tame.recommendedSelections(tameProfileCandidates)
             val committed = withContext(Dispatchers.IO) {
-                updateTameSelection(call.origin) { it.addAll(recommendedSelections) }
-            } ?: return call.refuseRestOptOut()
+                updateTameSelection { it.addAll(recommendedSelections) }
+            }
             if (!committed) {
                 respondInstallFormError(
                     call,
@@ -92,13 +91,7 @@ internal class TameRoutes(
             )
             return
         }
-        val reenabled = if (untame) {
-            withContext(Dispatchers.IO) {
-                if (!call.origin.admitsExecution()) return@withContext null
-                tame.reenable(pkg)
-            } ?: return call.refuseRestOptOut()
-        } else true
-        if (!reenabled) {
+        if (untame && !withContext(Dispatchers.IO) { tame.reenable(pkg) }) {
             respondInstallFormError(
                 call,
                 strings,
@@ -109,12 +102,10 @@ internal class TameRoutes(
             return
         }
         val committed = withContext(Dispatchers.IO) {
-            // Finish bookkeeping for an admitted explicit re-enable. Otherwise the reconciler could
-            // immediately disable the package again.
-            updateTameSelection(call.origin.takeUnless { untame }) { selected ->
+            updateTameSelection { selected ->
                 if (untame) selected.remove(pkg) else selected.add(pkg)
             }
-        } ?: return call.refuseRestOptOut()
+        }
         if (!committed) {
             respondInstallFormError(
                 call,
@@ -149,9 +140,8 @@ internal class TameRoutes(
     }
 
     /** Atomically update the desired selection and notify its owner before releasing config commit order. */
-    private fun updateTameSelection(origin: CommandOrigin?, update: (MutableSet<String>) -> Unit): Boolean? =
+    private fun updateTameSelection(update: (MutableSet<String>) -> Unit): Boolean =
         config.synchronizedTransaction {
-            if (origin?.admitsExecution?.invoke() == false) return@synchronizedTransaction null
             val selected = config.tameVendorPackages.toCollection(LinkedHashSet())
             update(selected)
             val normalized = when (val validation = TamePackagePolicy.normalize(selected.joinToString(" "))) {

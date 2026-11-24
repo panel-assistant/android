@@ -1,6 +1,5 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.control.ZigbeeHealthSnapshot
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -18,7 +17,7 @@ internal fun Route.radioRoutes(
     status: () -> ZigbeeHealthSnapshot?,
     configured: () -> Boolean,
     enabled: () -> Boolean,
-    join: (CommandOrigin) -> Boolean,
+    join: () -> Boolean,
 ) = ops {
     get("/radio") {
         val st = withContext(Dispatchers.IO) { status() }
@@ -38,8 +37,7 @@ internal fun Route.radioRoutes(
             st == null -> call.respondText("""{"status":"unavailable"}""", ContentType.Application.Json, HttpStatusCode.NotFound)
             !configured() || !enabled() ->
                 call.respondText("""{"status":"disabled"}""", ContentType.Application.Json, HttpStatusCode.Conflict)
-            join(call.origin) -> call.respondText("""{"status":"started"}""", ContentType.Application.Json)
-            !call.origin.admitsExecution() -> call.refuseRestOptOut()
+            join() -> call.respondText("""{"status":"started"}""", ContentType.Application.Json)
             else -> call.respondText("""{"status":"busy"}""", ContentType.Application.Json, HttpStatusCode.ServiceUnavailable)
         }
     }

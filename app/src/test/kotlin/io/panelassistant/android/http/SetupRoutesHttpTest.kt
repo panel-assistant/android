@@ -361,45 +361,6 @@ class SetupRoutesHttpTest {
         }
     }
 
-    @Test fun `REST opt out while gathering setup proof prevents attestation`() {
-        var duringJourneyRead: () -> Unit = {}
-        withSetup(onJourneyRead = { duringJourneyRead() }) { fixture ->
-            val restApi = requireNotNull(SettingsRegistry.spec("rest_api"))
-            activateManagedRestPolicy(fixture.config)
-            fixture.config.setHaConnection("http://ha.example", "fixture-token")
-            assertTrue(fixture.config.commitRaw(restApi, "true"))
-            testApplication {
-                application { fixture.server.mount(this) { "192.168.50.20" } }
-                val ws = createClient { install(io.ktor.client.plugins.websocket.WebSockets) }
-                ws.webSocket("/ui") {
-                    suspend fun attest(id: String): JSONObject {
-                        send(Frame.Text(JSONObject().put("kind", "manage").put("command_id", id)
-                            .put("op", "setup.attest").put("args", JSONObject()).toString()))
-                        return withTimeout(5_000) {
-                            var reply: JSONObject
-                            do reply = JSONObject((incoming.receive() as Frame.Text).readText())
-                            while (reply.optString("command_id") != id || reply.optBoolean("interim"))
-                            reply
-                        }
-                    }
-
-                    duringJourneyRead = { assertTrue(fixture.config.commitRaw(restApi, "false")) }
-                    val denied = attest("revoked")
-                    assertEquals(denied.toString(), 403, denied.optInt("status"))
-                    assertEquals("rest_api_off", denied.getJSONObject("result").getString("error"))
-                    assertEquals("", fixture.config.setupRenderAttestation)
-                    assertFalse(fixture.config.setupEverCompleted)
-
-                    duringJourneyRead = {}
-                    assertTrue(fixture.config.commitRaw(restApi, "true"))
-                    assertEquals("applied", attest("opted-in").getString("outcome"))
-                    assertTrue(fixture.config.setupRenderAttestation.isNotBlank())
-                    assertTrue(fixture.config.setupEverCompleted)
-                }
-            }
-        }
-    }
-
     @Test fun `a panel Panel Assistant handed over goes from identity straight to the render proof`() = withSetup { fixture ->
         fixture.config.setHaSetupHandover(true)
         fixture.config.setHaConnection("http://ha.example", "fixture-token")
@@ -462,7 +423,6 @@ class SetupRoutesHttpTest {
         webView: PanelInfo.WebViewStatus = PanelInfo.WebViewStatus("unknown", tooOld = false),
         profileId: String = "tpa10",
         configOverride: Config? = null,
-        onJourneyRead: () -> Unit = {},
         block: (PaneldServerHttpFixture) -> Unit,
     ) {
         PaneldServerHttpFixture().use { fixture ->
@@ -508,7 +468,7 @@ class SetupRoutesHttpTest {
                 get(fixture.server) as android.content.Context
             }
             field("setupState", SetupState(
-                config, system, learning, profile, context, { onJourneyRead(); 0 },
+                config, system, learning, profile, context, { 0 },
                 { DiscoveryResult() }, { webView },
                 { system.resolveDashboard(config.dashboardPackage) == SystemController.BUILTIN_DASHBOARD },
                 kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job().apply { cancel() }),

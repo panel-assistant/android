@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.GuidedSetupPresence
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -10,24 +11,22 @@ import io.ktor.server.routing.post
 
 internal fun Route.setupRoutes(state: () -> SetupState) = ops {
     post("/setup/attest") {
-        if (!state().attest(call.origin.admitsExecution)) return@post call.refuseRestOptOut()
+        state().attest()
         call.respondText("{\"ok\":true}", ContentType.Application.Json)
     }
     post("/setup/identity") {
-        if (!state().confirmIdentity(call.origin.admitsExecution)) return@post call.refuseRestOptOut()
+        state().confirmIdentity()
         call.respondText("{\"ok\":true}", ContentType.Application.Json)
     }
     post("/setup/home-dashboard") {
-        val recorded = state().chooseHomeDashboard(call.origin.admitsExecution) ?: return@post call.refuseRestOptOut()
-        if (!recorded) {
+        if (!state().chooseHomeDashboard()) {
             call.respondText("configuration commit failed\n", status = HttpStatusCode.InternalServerError)
             return@post
         }
         call.respondText("{\"ok\":true}", ContentType.Application.Json)
     }
     post("/setup/entity-filter") {
-        val recorded = state().answerEntityFilter(call.origin.admitsExecution) ?: return@post call.refuseRestOptOut()
-        if (!recorded) {
+        if (!state().answerEntityFilter()) {
             return@post call.respondText("entity filter is managed by Panel Assistant\n", status = HttpStatusCode.Conflict)
         }
         call.respondText("{\"ok\":true}", ContentType.Application.Json)
@@ -42,9 +41,9 @@ internal fun Route.setupRoutes(state: () -> SetupState) = ops {
         // One input on every door: the socket and the session carry it as `args.presence`, HTTP as the header.
         val presence = call.args?.optString("presence")?.takeIf(String::isNotEmpty) ?: call.request.headers[SETUP_PRESENCE_HEADER]
         if (presence == SETUP_PRESENCE_ACTIVE) {
-            // Paired HTTP reads can observe setup while REST is off. Presence affects recovery scheduling.
-            val admit = if (call.http != null) call.origin.admitsRestExecution else call.origin.admitsExecution
-            if (!state().noteGuidedPresence(admit)) return@get call.refuseRestOptOut()
+            // A read-only grant observes setup while REST is off; presence affects recovery scheduling.
+            if (call.origin.readOnly) return@get call.refuseRestOptOut()
+            GuidedSetupPresence.noteHeartbeat(android.os.SystemClock.elapsedRealtime())
         }
         call.response.headers.append(HttpHeaders.CacheControl, "no-store")
         val body = if (call.http?.attributes?.contains(ReaddSetupRead) == true) {

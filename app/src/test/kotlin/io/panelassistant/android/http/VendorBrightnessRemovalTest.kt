@@ -58,11 +58,11 @@ class VendorBrightnessRemovalTest {
                 routing {
                     handBackHomeRoutes(HandBackHomeRouteDependencies(
                         profileKnownPackages = { emptySet() },
-                        handBack = { _, _ -> HandBackHomeController.Result.Done(HandBackHomePolicy.Outcome(
+                        handBack = { HandBackHomeController.Result.Done(HandBackHomePolicy.Outcome(
                             restored = emptyList(), adopted = emptyList(), outstanding = emptyList(),
                             homeHandedTo = "cloud.shelly.stargate",
                         )) },
-                        recordTamed = { _, _ -> HandBackHomePolicy.RecordOutcome.UNKNOWN },
+                        recordTamed = { HandBackHomePolicy.RecordOutcome.UNKNOWN },
                         restoreVendorBrightness = screen::restoreBrightness,
                     ))
                 }

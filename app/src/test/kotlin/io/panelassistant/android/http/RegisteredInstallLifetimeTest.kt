@@ -41,19 +41,7 @@ class RegisteredInstallLifetimeTest {
     @Test fun liveRelayStartsTheRegisteredCommitOnce() = probe(closeDuringInstall = false)
     @Test fun anAdmittedInstallCompletesAfterItsManagementSessionEnds() = probe(closeDuringInstall = true)
 
-    @Test fun aDirectVisitDoesNotStartAnApkTransferAfterRestIsTurnedOff() =
-        probeRestRevocationBeforeApkAdmission(commit = false)
-
-    @Test fun aDirectVisitLeavesTheApkPendingIfRestIsTurnedOffBeforeClaim() =
-        probeRestRevocationBeforeApkAdmission(commit = true)
-
-    @Test fun aDisconnectedDirectVisitCannotPublishAnApkAfterRestIsTurnedOffAndBackOn() =
-        probeDirectFetchAfterDisconnect(revokeRest = true)
-
-    @Test fun anAuthorizedDirectApkFetchIsStagedAndReplayedAfterDisconnect() =
-        probeDirectFetchAfterDisconnect(revokeRest = false)
-
-    private fun probeDirectFetchAfterDisconnect(revokeRest: Boolean) = testApplication {
+    @Test fun anAuthorizedDirectApkFetchIsStagedAndReplayedAfterDisconnect() = testApplication {
         val table = ManageTable()
         val operations = ManageOperations(table)
         val inspectionStarted = CompletableDeferred<Unit>()
@@ -66,7 +54,7 @@ class RegisteredInstallLifetimeTest {
         val stage = temporary.newFile("download.apk")
         val pending = PendingUploadStore(monotonicMs = { 0 }, newToken = { "staged" }).apply { open() }
         val routes = ControlPlaneRouteDependencies(
-            playAudio = { _, _ -> true }, installComponent = { _, _, _, _ -> false },
+            playAudio = { true }, installComponent = { _, _, _ -> false },
             installedComponentVersion = { null }, buildBackup = { _, _ -> error("unused") },
             backupFileStem = { "unused" },
             apkUpload = ApkUploadRouteDependencies(
@@ -125,12 +113,6 @@ class RegisteredInstallLifetimeTest {
                 assertNotNull("the route observed REST changes while the socket was open", restChanged.get())
             }
             withTimeout(5_000) { socketClosed.await() }
-            if (revokeRest) {
-                restOff.set(true)
-                restChanged.get()?.invoke()
-                restOff.set(false)
-                restChanged.get()?.invoke()
-            }
             releaseInspection.complete(Unit)
             withTimeout(5_000) { firstReply.await() }
 
@@ -140,16 +122,8 @@ class RegisteredInstallLifetimeTest {
                 assertEquals("apk", replay.getString("command_id"))
                 val result = replay.getJSONObject("result")
                 assertEquals(1, fetches.get())
-                if (revokeRest) {
-                    assertNull("the revoked fetch leaves no pending APK", pending.pendingSummary())
-                    assertFalse("the revoked fetch removes its stage", stage.exists())
-                    assertFalse("a new socket cannot replay an APK token", result.has("token"))
-                    assertEquals(403, replay.getInt("status"))
-                    assertEquals("rest_api_off", result.getString("error"))
-                } else {
-                    assertEquals("staged", result.getString("token"))
-                    assertEquals("downloaded APK bytes", pending.peek("staged")?.file?.readText())
-                }
+                assertEquals("staged", result.getString("token"))
+                assertEquals("downloaded APK bytes", pending.peek("staged")?.file?.readText())
             }
         } finally {
             releaseInspection.complete(Unit)
@@ -158,7 +132,7 @@ class RegisteredInstallLifetimeTest {
         }
     }
 
-    private fun probeRestRevocationBeforeApkAdmission(commit: Boolean) = testApplication {
+    @Test fun aDirectVisitLeavesTheApkPendingIfRestIsTurnedOffBeforeClaim() = testApplication {
         val table = ManageTable()
         val operations = ManageOperations(table)
         val door = operations.managementDoor()
@@ -169,22 +143,20 @@ class RegisteredInstallLifetimeTest {
         val stagingFiles = AtomicInteger()
         val installs = AtomicInteger()
         val pending = PendingUploadStore(monotonicMs = { 0 }, newToken = { "staged" }).apply { open() }
-        if (commit) {
-            val lease = (pending.begin() as PendingUploadStore.BeginResult.Granted).lease
-            val file = temporary.newFile("staged.apk").apply { writeText("test APK bytes") }
-            assertNotNull(pending.stage(lease, file, UploadedApkIdentity("example.panel", "1.2.3", null)))
-        }
+        val lease = (pending.begin() as PendingUploadStore.BeginResult.Granted).lease
+        val staged = temporary.newFile("staged.apk").apply { writeText("test APK bytes") }
+        assertNotNull(pending.stage(lease, staged, UploadedApkIdentity("example.panel", "1.2.3", null)))
         fun waitForAvailability(): Boolean {
             checkingAvailability.countDown()
             return release.await(5, TimeUnit.SECONDS)
         }
         val routes = ControlPlaneRouteDependencies(
-            playAudio = { _, _ -> true }, installComponent = { _, _, _, _ -> false },
+            playAudio = { true }, installComponent = { _, _, _ -> false },
             installedComponentVersion = { null }, buildBackup = { _, _ -> error("unused") },
             backupFileStem = { "unused" },
             apkUpload = ApkUploadRouteDependencies(
-                enabled = { !commit || waitForAvailability() },
-                rootAvailable = { commit || waitForAvailability() },
+                enabled = { waitForAvailability() },
+                rootAvailable = { true },
                 pending = pending,
                 createStagingFile = { stagingFiles.incrementAndGet(); temporary.newFile() },
                 inspect = { error("no receipt before staging") },
@@ -213,11 +185,8 @@ class RegisteredInstallLifetimeTest {
         try {
             val browser = createClient { install(WebSockets) }
             browser.webSocket("/ui", request = { header(HttpHeaders.Host, "localhost") }) {
-                val operation = if (commit) "install.apk.commit" else "install.apk.from_url"
-                val args = if (commit) JSONObject().put("token", "staged")
-                else JSONObject().put("url", "https://example.invalid/panel.apk").put("request", "receipt")
                 val request = JSONObject().put("kind", "manage").put("command_id", "apk")
-                    .put("op", operation).put("args", args)
+                    .put("op", "install.apk.commit").put("args", JSONObject().put("token", "staged"))
                 send(Frame.Text(request.toString()))
                 assertTrue("the registered route began while REST was enabled", checkingAvailability.await(5, TimeUnit.SECONDS))
                 restOff.set(true)
@@ -227,11 +196,11 @@ class RegisteredInstallLifetimeTest {
                 val refused = withTimeout(5_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
                 assertEquals("apk", refused.getString("command_id"))
                 assertEquals("refused", refused.getString("outcome"))
-                assertEquals(if (commit) 403 else 499, refused.getInt("status"))
-                assertEquals(if (commit) "rest_api_off" else "cancelled", refused.getJSONObject("result").getString("error"))
+                assertEquals(403, refused.getInt("status"))
+                assertEquals("rest_api_off", refused.getJSONObject("result").getString("error"))
                 assertEquals(0, stagingFiles.get())
                 assertEquals(0, installs.get())
-                if (commit) assertNotNull("the same staged token remains discardable", pending.peek("staged"))
+                assertNotNull("the same staged token remains discardable", pending.peek("staged"))
             }
         } finally {
             release.countDown()
@@ -261,7 +230,7 @@ class RegisteredInstallLifetimeTest {
         val file = temporary.newFile("staged.apk").apply { writeText("probe bytes, never installed") }
         assertNotNull(pending.stage(lease, file, UploadedApkIdentity("example.panel", "1.2.3", null)))
         val routes = ControlPlaneRouteDependencies(
-            playAudio = { _, _ -> true }, installComponent = { _, _, _, _ -> false },
+            playAudio = { true }, installComponent = { _, _, _ -> false },
             installedComponentVersion = { null }, buildBackup = { _, _ -> error("unused") },
             backupFileStem = { "unused" },
             apkUpload = ApkUploadRouteDependencies(

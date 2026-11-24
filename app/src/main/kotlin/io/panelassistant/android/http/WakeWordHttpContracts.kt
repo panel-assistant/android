@@ -33,19 +33,17 @@ internal fun wakeWordImportResponse(
     catalog: io.panelassistant.android.assist.wakeword.WakeWordCatalog,
     body: ByteArray,
     changed: () -> Unit,
-    admit: () -> Boolean,
 ): Pair<HttpStatusCode, String> {
-    if (!admit()) return HttpStatusCode.Forbidden to RestApiGate.OFF_BODY
     val request = runCatching { org.json.JSONObject(body.toString(Charsets.UTF_8)) }.getOrNull()
     val download = request?.opt("download") as? String
-    if (download != null) return wakeWordInstalled(catalog.download(download, admit), changed)
+    if (download != null) return wakeWordInstalled(catalog.download(download), changed)
     val name = request?.opt("name") as? String
     val manifest = request?.opt("manifest") as? String
     val model = (request?.opt("model") as? String)?.let { runCatching { java.util.Base64.getDecoder().decode(it) }.getOrNull() }
     if (name == null || manifest == null || model == null) {
         return HttpStatusCode.BadRequest to "{\"error\":\"expected name, manifest and a base64 model\"}"
     }
-    return wakeWordInstalled(catalog.import(name, manifest.toByteArray(Charsets.UTF_8), model, admit), changed)
+    return wakeWordInstalled(catalog.import(name, manifest.toByteArray(Charsets.UTF_8), model), changed)
 }
 
 internal fun wakeWordInstalled(
@@ -53,8 +51,6 @@ internal fun wakeWordInstalled(
     changed: () -> Unit,
 ): Pair<HttpStatusCode, String> {
     return when (result) {
-        io.panelassistant.android.assist.wakeword.WakeWordCatalog.ImportResult.Revoked ->
-            HttpStatusCode.Forbidden to RestApiGate.OFF_BODY
         is io.panelassistant.android.assist.wakeword.WakeWordCatalog.ImportResult.Imported -> {
             changed()
             HttpStatusCode.OK to "{\"id\":${Json.str(result.config.id)},\"wake_word\":${Json.str(result.config.wakeWord)}}"

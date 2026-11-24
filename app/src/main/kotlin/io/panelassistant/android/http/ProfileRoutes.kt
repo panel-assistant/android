@@ -95,16 +95,6 @@ private const val MAX_PROFILE_ACTION_BYTES = 16L * 1024L
 private val PROFILE_ID = Regex("^[a-z0-9](?:[a-z0-9.-]{0,126}[a-z0-9])?$")
 private val PROFILE_REVISION = Regex("^[a-f0-9]{64}$")
 
-private class ProfileRestAuthorityRevoked : RuntimeException()
-
-private suspend fun OpCall.admitProfileMutation(mutate: (() -> Unit) -> ProfileMutation): ProfileMutation? =
-    try {
-        mutate { if (!origin.admitsExecution()) throw ProfileRestAuthorityRevoked() }
-    } catch (_: ProfileRestAuthorityRevoked) {
-        refuseRestOptOut()
-        null
-    }
-
 /**
  * Profile administration transport. The route owns bounds, explicit confirmations, optimistic
  * catalog revisions, and safe JSON projection; parsing, persistence, matching and activation state
@@ -220,7 +210,7 @@ private suspend fun handleImport(call: OpCall, dependencies: ProfileRouteDepende
         return
     }
     val yaml = call.receiveProfileYaml(dependencies.maxYamlBytes()) ?: return
-    val mutation = call.admitProfileMutation { dependencies.admin.importProfile(yaml, token, it) } ?: return
+    val mutation = dependencies.admin.importProfile(yaml, token)
     val importedRef = if (mutation is ProfileMutation.Success) {
         val hash = MessageDigest.getInstance("SHA-256").digest(yaml.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
@@ -262,13 +252,11 @@ private suspend fun handleSelection(
         }
         ProfileSelection.Pinned(ref)
     }
-    val mutation = call.admitProfileMutation { checkAdmission ->
-        if (rollback) {
-            dependencies.admin.rollbackToLastKnownGood(expectedRevision, checkAdmission)
-        } else {
-            dependencies.admin.select(requireNotNull(selection), expectedRevision, checkAdmission)
-        }
-    } ?: return
+    val mutation = if (rollback) {
+        dependencies.admin.rollbackToLastKnownGood(expectedRevision)
+    } else {
+        dependencies.admin.select(requireNotNull(selection), expectedRevision)
+    }
     if (mutation is ProfileMutation.Success && mutation.restartRequired) {
         val restartAllowed = dependencies.restartAllowed()
         val rejection = rejectFailedProfileRestart(
@@ -316,9 +304,8 @@ private suspend fun handleDelete(call: OpCall, dependencies: ProfileRouteDepende
         call.respondProfileError(HttpStatusCode.BadRequest, "invalid-delete-request")
         return
     }
-    val mutation = call.admitProfileMutation { dependencies.admin.deleteProfile(ref, expectedRevision, it) } ?: return
     call.respondMutation(
-        mutation,
+        dependencies.admin.deleteProfile(ref, expectedRevision),
         expectedCatalogRevision = expectedRevision,
     )
 }

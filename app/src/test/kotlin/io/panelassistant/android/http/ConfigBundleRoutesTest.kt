@@ -60,7 +60,7 @@ import java.security.KeyPairGenerator
 import java.security.spec.ECGenParameterSpec
 
 class ConfigBundleRoutesTest {
-    @Test fun `restoring REST cannot revive a Visit import waiting for the configuration lane`() {
+    @Test fun `an opt-out refuses a Visit import still waiting for the configuration lane`() {
         withFullReadServer { config, fixture ->
             activateManagedRestPolicy(config)
             val restApi = requireNotNull(SettingsRegistry.spec("rest_api"))
@@ -100,7 +100,6 @@ class ConfigBundleRoutesTest {
                                 while (InstallProgress.whileIdle { true } != null) delay(5)
                             }
                             assertTrue(config.commitRaw(restApi, "false"))
-                            assertTrue(config.commitRaw(restApi, "true"))
                         } finally {
                             release.countDown()
                         }
@@ -110,6 +109,7 @@ class ConfigBundleRoutesTest {
                         assertEquals("rest_api_off", refused.getJSONObject("result").getString("error"))
                         assertEquals(before, config.friendlyName)
 
+                        assertTrue(config.commitRaw(restApi, "true"))
                         send(importCommand("fresh", "Fresh opted-in import"))
                         val applied = withTimeout(5_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
                         assertEquals(applied.toString(), "applied", applied.getString("outcome"))
@@ -133,7 +133,7 @@ class ConfigBundleRoutesTest {
         }
     }
 
-    @Test fun `restoring REST cannot revive an HTTP import waiting for the configuration lane`() =
+    @Test fun `an opt-out refuses an HTTP import still waiting for the configuration lane`() =
         checkHttpConfigGrant("Fresh HTTP import") {
             {
                 client.post("/api/v1/config/import") {
@@ -142,7 +142,7 @@ class ConfigBundleRoutesTest {
             }
         }
 
-    @Test fun `restoring REST cannot revive an HTTP revision rollback waiting for the configuration lane`() =
+    @Test fun `an opt-out refuses an HTTP revision rollback still waiting for the configuration lane`() =
         checkHttpConfigGrant("Saved revision") { revisions ->
             val revision = revisions.snapshot(ConfigBundle.fromValues(mapOf("friendly_name" to "Saved revision")))
             val restore: suspend ApplicationTestBuilder.() -> HttpResponse = {
@@ -188,7 +188,6 @@ class ConfigBundleRoutesTest {
                             while (InstallProgress.whileIdle { true } != null) delay(5)
                         }
                         assertTrue(config.commitRaw(restApi, "false"))
-                        assertTrue(config.commitRaw(restApi, "true"))
                     } finally {
                         release.countDown()
                     }
@@ -198,6 +197,7 @@ class ConfigBundleRoutesTest {
                     assertEquals(before, config.friendlyName)
                     assertEquals(originalRevisions, revisions.list())
                 }
+                assertTrue(config.commitRaw(restApi, "true"))
                 val fresh = write()
                 assertEquals(fresh.bodyAsText(), HttpStatusCode.OK, fresh.status)
                 assertEquals(expectedName, config.friendlyName)

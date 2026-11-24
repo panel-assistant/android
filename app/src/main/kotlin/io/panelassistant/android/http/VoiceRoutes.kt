@@ -4,7 +4,12 @@ import io.panelassistant.android.util.ByteLimitExceeded
 import io.panelassistant.android.util.Json
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.call
+import io.ktor.server.request.receiveStream
+import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
+import io.ktor.server.routing.get
+import io.ktor.server.routing.post
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -29,29 +34,30 @@ internal fun Route.voiceRoutes(
     get("/voice/pipelines") {
         val refusal = voicePipelinesRefusal(hasMicrophone = hasMicrophone())
         if (refusal != null) {
-            call.respondVoiceJson(
+            call.respondText(
                 "{\"error\":\"unavailable\",\"reason\":${Json.str(refusal)}}",
+                ContentType.Application.Json,
                 HttpStatusCode.ServiceUnavailable,
             )
             return@get
         }
         val (status, body) = voicePipelinesResponse(assistPipelines.list())
-        call.respondVoiceJson(body, status)
+        call.respondText(body, ContentType.Application.Json, status)
     }
     // What the panel has and what its own capture check found, so the Voice card can say why it is
     // quiet: no microphone, or one that recorded silence or delivered nothing when checked.
     get("/voice/microphone") {
-        call.respondVoiceJson(voiceMicrophoneJson(microphone()))
+        call.respondText(voiceMicrophoneJson(microphone()), ContentType.Application.Json)
     }
     // The owner's diagnostics for the Voice card: the level meter and wake-word test a tuning session runs,
     // and the last command the panel heard, which is held in memory only.
     get("/voice/diagnostics") {
         if (!hasMicrophone()) {
-            call.respondVoiceJson("{\"error\":\"unavailable\"}", HttpStatusCode.ServiceUnavailable)
+            call.respondText("{\"error\":\"unavailable\"}", ContentType.Application.Json, HttpStatusCode.ServiceUnavailable)
             return@get
         }
         call.response.headers.append("Cache-Control", "no-store")
-        call.respondVoiceJson(voiceDiagnosticsJson(voiceDiagnostics.diagnostics(), microphone()))
+        call.respondText(voiceDiagnosticsJson(voiceDiagnostics.diagnostics(), microphone()), ContentType.Application.Json)
     }
     // Starts, keeps or stops a tuning session. It leases the microphone, so it is the panel's own UI only,
     // as proximity setup is: its socket and the sidebar relay, or a same-origin page that marks the request.
@@ -62,34 +68,28 @@ internal fun Route.voiceRoutes(
                 call.request.headers["Host"], call.request.headers["Sec-Fetch-Site"],
                 call.request.headers["X-Voice-UI"],
             )) {
-            call.respondVoiceJson("{\"error\":${Json.str("Tune the microphone from this panel's HTML UI.")}}",
-                HttpStatusCode.Forbidden)
+            call.respondText("{\"error\":${Json.str("Tune the microphone from this panel's HTML UI.")}}",
+                ContentType.Application.Json, HttpStatusCode.Forbidden)
             return@post
         }
         val parameters = receiveBoundedFormParameters(call) ?: return@post
         val action = parameters["action"].orEmpty()
         val sessionId = parameters["sessionId"].orEmpty()
         if (action !in io.panelassistant.android.assist.VoiceDiagnosticsControl.ACTIONS || !SESSION_ID.matches(sessionId)) {
-            call.respondVoiceJson("{\"error\":${Json.str("Unsupported diagnostics action.")}}",
-                HttpStatusCode.BadRequest)
+            call.respondText("{\"error\":${Json.str("Unsupported diagnostics action.")}}",
+                ContentType.Application.Json, HttpStatusCode.BadRequest)
             return@post
         }
-        var admitted = true
         val refusal = voiceTestRefusal(hasMicrophone = hasMicrophone(), voiceEnabled = voiceEnabled())
             ?.takeIf { action != io.panelassistant.android.assist.VoiceDiagnosticsControl.ACTION_STOP }
-            ?: withContext(Dispatchers.IO) {
-                voiceDiagnostics.diagnosticsAction(action, sessionId) {
-                    call.origin.admitsExecution().also { admitted = it }
-                }
-            }
-        if (!admitted) return@post call.refuseRestOptOut()
+            ?: withContext(Dispatchers.IO) { voiceDiagnostics.diagnosticsAction(action, sessionId) }
         call.response.headers.append("Cache-Control", "no-store")
         if (refusal != null) {
-            call.respondVoiceJson("{\"error\":${Json.str(refusal)}}", HttpStatusCode.Conflict)
+            call.respondText("{\"error\":${Json.str(refusal)}}", ContentType.Application.Json, HttpStatusCode.Conflict)
             return@post
         }
-        call.respondVoiceJson(voiceDiagnosticsJson(voiceDiagnostics.diagnostics(), microphone(), withLastCommand = false),
-            HttpStatusCode.Accepted)
+        call.respondText(voiceDiagnosticsJson(voiceDiagnostics.diagnostics(), microphone(), withLastCommand = false),
+            ContentType.Application.Json, HttpStatusCode.Accepted)
     }
     // One-shot voice-assistant test run. Refused with 409 before ever reaching the trigger
     // when the panel has no microphone capability or voice_enabled is off, so a disabled
@@ -100,31 +100,31 @@ internal fun Route.voiceRoutes(
     post("/voice/test") {
         val refusal = voiceTestRefusal(hasMicrophone = hasMicrophone(), voiceEnabled = voiceEnabled())
         if (refusal != null) {
-            call.respondVoiceJson(
+            call.respondText(
                 "{\"reason\":${Json.str(refusal)}}",
+                ContentType.Application.Json,
                 HttpStatusCode.Conflict,
             )
             return@post
         }
-        if (!call.origin.admitsExecution()) return@post call.refuseRestOptOut()
-        val (status, body) = voiceTestTriggerResponse(voiceTest.trigger(call.origin.admitsExecution))
-        call.respondVoiceJson(body, status)
+        val (status, body) = voiceTestTriggerResponse(voiceTest.trigger())
+        call.respondText(body, ContentType.Application.Json, status)
     }
     // The wake words this panel can listen for, and the import of one a user trained: a
     // microWakeWord manifest and model, sent as JSON with the model base64-encoded.
     get("/voice/wake-words") {
         val catalog = wakeWords
         if (catalog == null || !hasMicrophone()) {
-            call.respondVoiceJson("{\"error\":\"unavailable\"}", HttpStatusCode.ServiceUnavailable)
+            call.respondText("{\"error\":\"unavailable\"}", ContentType.Application.Json, HttpStatusCode.ServiceUnavailable)
             return@get
         }
         val (status, body) = withContext(Dispatchers.IO) { wakeWordsResponse(catalog) }
-        call.respondVoiceJson(body, status)
+        call.respondText(body, ContentType.Application.Json, status)
     }
     post("/voice/wake-words", name = "voice.wake_words.set") {
         val catalog = wakeWords
         if (catalog == null || !hasMicrophone()) {
-            call.respondVoiceJson("{\"error\":\"unavailable\"}", HttpStatusCode.ServiceUnavailable)
+            call.respondText("{\"error\":\"unavailable\"}", ContentType.Application.Json, HttpStatusCode.ServiceUnavailable)
             return@post
         }
         val received = java.io.ByteArrayOutputStream()
@@ -135,22 +135,16 @@ internal fun Route.voiceRoutes(
                 }
             }
         } catch (_: ByteLimitExceeded) {
-            call.respondVoiceJson("{\"error\":\"too-large\"}", HttpStatusCode.PayloadTooLarge)
+            call.respondText("{\"error\":\"too-large\"}", ContentType.Application.Json, HttpStatusCode.PayloadTooLarge)
             return@post
         } catch (_: BodyReceiptTimeout) {
-            call.respondVoiceJson("{\"error\":\"timeout\"}", HttpStatusCode.RequestTimeout)
+            call.respondText("{\"error\":\"timeout\"}", ContentType.Application.Json, HttpStatusCode.RequestTimeout)
             return@post
         }
         val result = withContext(Dispatchers.IO) {
-            wakeWordImportResponse(catalog, received.toByteArray(), onWakeWordsChanged, call.origin.admitsExecution)
+            wakeWordImportResponse(catalog, received.toByteArray(), onWakeWordsChanged)
         }
-        call.respondVoiceJson(result.second, result.first)
+        call.respondText(result.second, ContentType.Application.Json, result.first)
     }
     }
-}
-
-/** Recheck the request's original grant after any work needed to build the reply. */
-private suspend fun OpCall.respondVoiceJson(body: String, status: HttpStatusCode = HttpStatusCode.OK) {
-    if (!origin.admitsExecution()) return refuseRestOptOut()
-    respondText(body, ContentType.Application.Json, status)
 }

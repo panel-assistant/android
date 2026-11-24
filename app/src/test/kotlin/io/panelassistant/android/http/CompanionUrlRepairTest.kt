@@ -25,7 +25,6 @@ import java.security.MessageDigest
 import java.sql.Connection
 import java.sql.DriverManager
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -100,39 +99,6 @@ class CompanionUrlRepairTest {
         assertFalse(operationState.isPending())
         assertEquals("the completed restore already relaunched Companion", 0, launches())
         assertTrue("the repair leaves no capture or preparation files", cache.listFiles().orEmpty().isEmpty())
-    }
-
-    @Test fun revocationDuringHelperPreparationNeverStopsCompanion() {
-        val before = device.fingerprint()
-        val stillAuthorized = AtomicBoolean(true)
-
-        val message = repairThroughService(
-            admit = stillAuthorized::get,
-            ensureHelper = { stillAuthorized.set(false); true },
-        )
-
-        assertEquals("cancelled", message)
-        assertEquals(before, device.fingerprint())
-        assertEquals(emptyList<Boolean>(), device.holds)
-        assertEquals(0, launches())
-        awaitGateReleased()
-        assertFalse(operationState.isPending())
-    }
-
-    @Test fun revocationDuringDatabasePreparationRecoversTheHeldCompanionWithoutInstallingTheRepair() {
-        val before = device.fingerprint()
-        val stillAuthorized = AtomicBoolean(true)
-        database.afterPreparing = { stillAuthorized.set(false) }
-
-        assertEquals("cancelled", repairThroughService(admit = stillAuthorized::get))
-
-        assertEquals(before, device.fingerprint())
-        assertEquals(listOf(true), device.holds)
-        assertEquals(emptyList<String>(), device.restoredPaths)
-        assertEquals(1, launches())
-        awaitGateReleased()
-        assertFalse(operationState.isPending())
-        assertTrue(cache.listFiles().orEmpty().isEmpty())
     }
 
     @Test fun aCommitMadeAfterTheCaptureIsKeptAndTheRepairChangesNothing() {
@@ -357,15 +323,11 @@ class CompanionUrlRepairTest {
     }
 
     /** The service caller, with this test's Companion behind the data custody the repair uses. */
-    private fun repairThroughService(
-        dashboardConfig: Config = config,
-        admit: () -> Boolean = { true },
-        ensureHelper: () -> Boolean = { true },
-    ): String {
+    private fun repairThroughService(dashboardConfig: Config = config): String {
         val operations = CompanionBackupOperations(
             installedCompanionPackage = { pkg },
             cacheDir = cache,
-            ensureCompanionHelper = ensureHelper,
+            ensureCompanionHelper = { true },
             companionDataOperationState = operationState,
             scope = scope,
             config = dashboardConfig,
@@ -382,7 +344,7 @@ class CompanionUrlRepairTest {
             { error("no profile") },
         )
         device.observe = { gate() }
-        assertTrue(service.repairCompanionUrl { operations.repairInternalUrls(admit) })
+        assertTrue(service.repairCompanionUrl(operations::repairInternalUrls))
         awaitLaneReleased()
         return InstallProgress.message
     }
@@ -578,7 +540,6 @@ private class CompanionDevice(dataDir: File, private val pkg: String) : Companio
 private class JdbcDatabaseWork : CompanionDatabaseWork {
     var pinReaderDuringCheckpoint = false
     var checkpoints = 0
-    var afterPreparing: () -> Unit = {}
 
     override fun checkpoint(database: File, wal: File?, shm: File?): Boolean {
         checkpoints++
@@ -624,7 +585,6 @@ private class JdbcDatabaseWork : CompanionDatabaseWork {
             c.commit()
             count
         }
-        afterPreparing()
         return CompanionRestore.Preparation.withPreparedFiles(
             listOf(CompanionRestore.FilePayload(source.relativePath, temporary, deleteOnClose = false)),
             repaired,

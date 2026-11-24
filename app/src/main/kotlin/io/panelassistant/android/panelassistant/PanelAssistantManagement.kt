@@ -335,7 +335,7 @@ internal class PanelAssistantManagementRequests(
                 scope.launch {
                     // No parameters: Panel Assistant serves only a bare media type, so a charset would turn the text into bytes.
                     val type = if (result is String) "text/plain" else "application/json"
-                    val reference = runCatching { carrier.put(text.toByteArray(Charsets.UTF_8), type) { true } }.getOrNull()
+                    val reference = runCatching { carrier.put(text.toByteArray(Charsets.UTF_8), type) }.getOrNull()
                     if (reference != null) {
                         frame.put("result", JSONObject().put("blob", reference))
                     } else {

@@ -45,9 +45,8 @@ internal class HaAreaRuntime(
     suspend fun areaJson(origin: CommandOrigin): String {
         // `admin` tells the pickers whether editing is honest to offer (moving a device is admin-only).
         val snapshot = captureHaAreaSnapshot()
-        val catalog = applyHaAreaPrecedence(snapshot, haAreaCatalog(config)) {
-            origin.admitsExecution() && origin.admitsRestExecution()
-        }
+        // A read-only grant (REST off) reads the catalog without reconciling the Area either way.
+        val catalog = applyHaAreaPrecedence(snapshot, haAreaCatalog(config), reconcile = !origin.readOnly)
         return JSONObject(haAreaCatalogPresentationJson(catalog))
             .put("requested", config.haArea)
             .toString()
@@ -102,16 +101,16 @@ internal class HaAreaRuntime(
     private suspend fun applyHaAreaPrecedence(
         snapshot: HaAreaSnapshot,
         catalog: HaAreaCatalog,
-        admit: () -> Boolean = { true },
+        reconcile: Boolean = true,
     ): HaAreaCatalog {
-        if (!catalog.queried || !catalog.device.found || catalog.ownerKey != snapshot.ownerKey ||
-            !ownsHaAreaSnapshot(snapshot) || !admit()
+        if (!reconcile || !catalog.queried || !catalog.device.found || catalog.ownerKey != snapshot.ownerKey ||
+            !ownsHaAreaSnapshot(snapshot)
         ) return catalog
         if (catalog.admin &&
             HaAreaProtocol.hasLiteralNullAssignment(catalog.device, catalog.areas) &&
             ownsHaAreaSnapshot(snapshot)
         ) {
-            val cleared = applyRequestedArea(config, "", snapshot.ownerKey, admit)
+            val cleared = applyRequestedArea(config, "", snapshot.ownerKey)
             // Panel Assistant states the cleared Area once Home Assistant reports it; nothing more to do here.
             if (cleared) return catalog
         }
@@ -120,7 +119,7 @@ internal class HaAreaRuntime(
                 val adopted = synchronized(directConfigMutationLock) {
                     if (!ownsHaAreaSnapshot(snapshot)) return@synchronized false
                     config.synchronizedTransaction {
-                        if (!ownsHaAreaSnapshot(snapshot) || !admit()) return@synchronizedTransaction false
+                        if (!ownsHaAreaSnapshot(snapshot)) return@synchronizedTransaction false
                         Log.i(TAG, "ha-area: adopting Home Assistant's area for this device")
                         // Adoption is only reachable for a non-override value, or for an override that
                         // matches HA in a different casing — either way nothing local-only remains.
@@ -131,7 +130,7 @@ internal class HaAreaRuntime(
             }
             // Panel Assistant states the moved Area once Home Assistant reports it, and the rule then keeps it.
             HaAreaProtocol.ReconcileAction.WRITE_BACK -> if (ownsHaAreaSnapshot(snapshot)) {
-                applyRequestedArea(config, snapshot.localArea, snapshot.ownerKey, admit)
+                applyRequestedArea(config, snapshot.localArea, snapshot.ownerKey)
             }
             HaAreaProtocol.ReconcileAction.KEEP -> {
                 // An override HA has come to agree with (exactly) is no longer overriding anything.
@@ -141,7 +140,7 @@ internal class HaAreaRuntime(
                     synchronized(directConfigMutationLock) {
                         if (!ownsHaAreaSnapshot(snapshot)) return@synchronized
                         config.synchronizedTransaction {
-                            if (!ownsHaAreaSnapshot(snapshot) || !admit()) return@synchronizedTransaction false
+                            if (!ownsHaAreaSnapshot(snapshot)) return@synchronizedTransaction false
                             config.commitHaArea(snapshot.localArea, userOverride = false)
                         }
                     }

@@ -419,20 +419,16 @@ class EntityLearningManager(
         store.snapshot(instance(), dashboardPath()).let { classifyEntityBootstrapProblem(it.state, it.error) }
     }.getOrNull()
 
-    fun setEnabled(enabled: Boolean): Boolean = setEnabled(enabled) { true } == true
-
-    internal fun setEnabled(enabled: Boolean, admit: () -> Boolean): Boolean? = withEntityLearningMutationLock(this) {
+    fun setEnabled(enabled: Boolean): Boolean = withEntityLearningMutationLock(this) {
+        if (config.dashboardEntityServerManaged) return false
+        val wasEnabled = config.dashboardEntityLearningEnabled
         // A new opt-in clears a stale activation latch. Synchronization may bootstrap an empty
         // installation narrowly, but it never silently replaces a stored manual list. Disable mode
         // and interception together so a failed commit cannot expose a contradictory half-state.
-        val committed = config.synchronizedTransaction {
-            if (!admit()) return@synchronizedTransaction null
-            if (config.dashboardEntityServerManaged) return@synchronizedTransaction false
-            config.commitDashboardEntityLearningMode(
-                enabled = enabled,
-                clearApplied = !enabled || !config.dashboardEntityLearningEnabled,
-            )
-        } ?: return null
+        val committed = config.commitDashboardEntityLearningMode(
+            enabled = enabled,
+            clearApplied = !enabled || !wasEnabled,
+        )
         if (!committed) return false
         val newlyInitialized = if (enabled) {
             initializeEntityLearningAfterEffectInvalidation(
@@ -488,9 +484,8 @@ class EntityLearningManager(
     }
 
     /** Explicitly promote the policy-selected evidence set, primarily for existing manual filters. */
-    @Synchronized fun activate(confirm: Boolean, checkAdmission: () -> Unit = {}): String {
+    @Synchronized fun activate(confirm: Boolean): String {
         requireLocalFilterAuthority()
-        checkAdmission()
         ensureInitialized()
         require(config.dashboardEntityLearningEnabled) { "automatic learning is not enabled" }
         require(canActivateLearnedEntitySet(config.dashboardEntityDefaultResolverRebootstrapPending)) {
@@ -502,10 +497,7 @@ class EntityLearningManager(
         if (!confirm) return JSONObject().put("ok", false).put("confirmation_required", true).toString()
         val active = desiredIds(System.currentTimeMillis())
         val preview = subscriptionPreview(active)
-        check(config.synchronizedTransaction {
-            checkAdmission()
-            config.commitDashboardEntitySubscription(true, active, applied = true)
-        }) {
+        check(config.commitDashboardEntitySubscription(true, active, applied = true)) {
             "failed to commit learned entity set"
         }
         invalidateEffects()
@@ -520,12 +512,10 @@ class EntityLearningManager(
             .put("filter_hash", EntityFilterProtocol.hash(active)).toString()
     }
 
-    fun syncNow(reason: String = "manual", checkAdmission: () -> Unit = {}): Boolean = synchronized(this) {
+    fun syncNow(reason: String = "manual"): Boolean = synchronized(this) {
         if (config.dashboardEntityServerManaged) return@synchronized false
-        checkAdmission()
         ensureInitialized()
         if (config.legacyAutoSelectionHeld) return@synchronized false
-        checkAdmission()
         if (syncJob?.isActive == true) {
             // A rerun latch, never a silent drop. The enable-time bootstrap once no-opped here against a
             // still-running count scan — which, having started with learning OFF, commits no applied
@@ -1105,22 +1095,16 @@ class EntityLearningManager(
         }
     }
 
-    fun setOverride(entityId: String, override: String, force: Boolean, checkAdmission: () -> Unit = {}): String {
+    fun setOverride(entityId: String, override: String, force: Boolean): String {
         val id = EntityFilterProtocol.normalize(listOf(entityId)).single()
         if (override == "forced_exclude" && !force) {
             return JSONObject().put("ok", false).put("confirmation_required", true).put("entity_id", id).toString()
         }
-        applyOverrides(listOf(id), override, force, checkAdmission)
+        applyOverrides(listOf(id), override, force)
         return JSONObject().put("ok", true).put("entity_id", id).put("override", override).toString()
     }
 
-    fun setOverrides(
-        entityIds: List<String>,
-        allCandidates: Boolean,
-        override: String,
-        force: Boolean,
-        checkAdmission: () -> Unit = {},
-    ): String {
+    fun setOverrides(entityIds: List<String>, allCandidates: Boolean, override: String, force: Boolean): String {
         require(allCandidates || entityIds.isNotEmpty()) { "entity_ids or all_candidates required" }
         val ids = if (allCandidates) {
             val subscribed = config.dashboardEntityFilterIds.toSet()
@@ -1130,13 +1114,12 @@ class EntityLearningManager(
         if (override == "forced_exclude" && !force) {
             return JSONObject().put("ok", false).put("confirmation_required", true).put("entity_count", ids.size).toString()
         }
-        applyOverrides(ids, override, force, checkAdmission)
+        applyOverrides(ids, override, force)
         return JSONObject().put("ok", true).put("entity_count", ids.size).put("override", override).toString()
     }
 
-    private fun applyOverrides(ids: List<String>, override: String, force: Boolean, checkAdmission: () -> Unit) = synchronized(this) {
+    private fun applyOverrides(ids: List<String>, override: String, force: Boolean) = synchronized(this) {
         requireLocalFilterAuthority()
-        checkAdmission()
         ensureInitialized()
         require(override in setOf("auto", "pinned", "forced_exclude")) { "invalid override" }
         require(override != "forced_exclude" || force) { "force confirmation required" }
@@ -1144,19 +1127,14 @@ class EntityLearningManager(
         val encoded = previousOverrides.toMutableMap().apply {
             for (id in ids) if (override == "auto") remove(id) else put(id, override)
         }
+        invalidateEffects()
         val targetInstance = instance()
         val targetPath = dashboardPath()
         val applied = config.dashboardEntityLearningApplied
         val previousFilter = config.dashboardEntityFilterIds
         var active = previousFilter
         runEntityOverrideTransaction(
-            commitOverridePreferences = {
-                config.synchronizedTransaction {
-                    checkAdmission()
-                    invalidateEffects()
-                    config.setDashboardEntityOverrides(encoded)
-                }
-            },
+            commitOverridePreferences = { config.setDashboardEntityOverrides(encoded) },
             applyStoreOverride = { store.setOverrides(targetInstance, targetPath, ids, override) },
             commitActiveFilter = {
                 active = desiredIds(System.currentTimeMillis(), targetInstance, targetPath)
@@ -1171,22 +1149,16 @@ class EntityLearningManager(
     }
 
     /** Tester recovery/reset: discard derived dashboard evidence, never credentials or the HA catalog. */
-    fun resetEvidence(confirm: Boolean, clearFilter: Boolean = false, checkAdmission: () -> Unit = {}): String =
+    fun resetEvidence(confirm: Boolean, clearFilter: Boolean = false): String =
         withEntityLearningMutationLock(this) {
             requireLocalFilterAuthority()
             if (!confirm) return JSONObject().put("ok", false).put("confirmation_required", true).toString()
-            checkAdmission()
             ensureInitialized()
             check(syncJob?.isActive != true) { "synchronization is running" }
             val preferenceSnapshot = config.dashboardEntityBackupState()
             val previousBootstrapPending = resetBootstrapPending
             runEntityEvidenceResetTransaction(
-                commitPreferences = {
-                    config.synchronizedTransaction {
-                        checkAdmission()
-                        config.commitDashboardEntityEvidenceReset(clearFilter)
-                    }
-                },
+                commitPreferences = { config.commitDashboardEntityEvidenceReset(clearFilter) },
                 resetStore = {
                     telemetryWriteBarrier.invalidateAndWrite(
                         invalidate = { invalidateEffects() },
@@ -1220,9 +1192,8 @@ class EntityLearningManager(
     }
 
     /** Change which evidence sources may promote entities. Collection and review continue regardless. */
-    @Synchronized fun setPromotionPolicy(staticRefs: Boolean, runtimeRefs: Boolean, checkAdmission: () -> Unit = {}): String {
+    @Synchronized fun setPromotionPolicy(staticRefs: Boolean, runtimeRefs: Boolean): String {
         requireLocalFilterAuthority()
-        checkAdmission()
         ensureInitialized()
         val applied = config.dashboardEntityLearningApplied
         val active = desiredIds(
@@ -1231,15 +1202,12 @@ class EntityLearningManager(
             includeRuntime = runtimeRefs,
         )
         val changed = applied && (active != config.dashboardEntityFilterIds || !config.dashboardEntityFilterEnabled)
-        check(config.synchronizedTransaction {
-            checkAdmission()
-            config.commitDashboardEntityPromotionPolicy(
-                staticRefs = staticRefs,
-                runtimeRefs = runtimeRefs,
-                activeEntityIds = active.takeIf { changed },
-                applied = applied,
-            )
-        }) { "failed to commit promotion policy" }
+        check(config.commitDashboardEntityPromotionPolicy(
+            staticRefs = staticRefs,
+            runtimeRefs = runtimeRefs,
+            activeEntityIds = active.takeIf { changed },
+            applied = applied,
+        )) { "failed to commit promotion policy" }
         invalidateEffects()
         if (changed) onFilterChanged()
         return JSONObject().put("ok", true).put("auto_static", staticRefs)
@@ -1367,13 +1335,11 @@ class EntityLearningManager(
     fun writeVerifiedConfigurationBackup(): Boolean = store.writeVerifiedConfigurationBackup()
     fun vacuumDatabase(): VacuumOutcome = store.vacuumDatabase()
 
-    @Synchronized fun setIssueIgnored(fingerprint: String, ignored: Boolean, checkAdmission: () -> Unit = {}): String {
+    @Synchronized fun setIssueIgnored(fingerprint: String, ignored: Boolean): String {
         requireLocalFilterAuthority()
-        checkAdmission()
         ensureInitialized()
         val targetInstance = instance()
         val targetPath = dashboardPath()
-        checkAdmission()
         invalidateEffects()
         require(store.setIssueIgnored(targetInstance, targetPath, fingerprint, ignored, System.currentTimeMillis())) {
             "dashboard issue is no longer present"
@@ -2092,7 +2058,6 @@ internal suspend fun withHaSocket(
     base: String,
     token: String,
     route: HaConnectionRoute,
-    admit: () -> Boolean = { true },
     block: suspend (suspend (JSONObject) -> JSONObject) -> Unit,
 ) {
     requireCurrentHaRoute(config, base, token, route)
@@ -2112,7 +2077,6 @@ internal suspend fun withHaSocket(
                 withEntityLearningDeadline(WS_AUTH_TIMEOUT_MS) {
                     (incoming.receive() as? Frame.Text)?.readText()
                     requireCurrentHaRoute(config, base, token, route)
-                    check(admit()) { "Home Assistant request authority changed" }
                     send(Frame.Text(JSONObject().put("type", "auth").put("access_token", token).toString()))
                     val auth = (incoming.receive() as? Frame.Text)?.readText().orEmpty()
                     require(auth.contains("\"type\":\"auth_ok\"")) { "Home Assistant WebSocket authentication failed" }
@@ -2120,7 +2084,6 @@ internal suspend fun withHaSocket(
                 var id = 0
                 suspend fun request(command: JSONObject): JSONObject = withEntityLearningDeadline(WS_REQUEST_TIMEOUT_MS) {
                     requireCurrentHaRoute(config, base, token, route)
-                    check(admit()) { "Home Assistant request authority changed" }
                     val current = ++id; command.put("id", current); send(Frame.Text(command.toString()))
                     repeat(MAX_RESPONSE_FRAMES) {
                         val frame = incoming.receive() as? Frame.Text ?: return@repeat

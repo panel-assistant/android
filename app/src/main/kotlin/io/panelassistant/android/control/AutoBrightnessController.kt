@@ -238,21 +238,17 @@ internal class AutoBrightnessController(
         return captured
     }
 
-    @Synchronized fun resumeFullAuto(admit: () -> Boolean = { true }): Boolean {
-        if (!admit()) return false
+    @Synchronized fun resumeFullAuto() {
         preference.clear()
         evaluationGeneration.incrementAndGet()
         requestEvaluationLocked(0L, force = true)
-        return true
     }
 
-    @Synchronized fun resetHistory(admit: () -> Boolean = { true }): Boolean {
-        if (!admit()) return false
+    @Synchronized fun resetHistory() {
         history.reset()
         baselineCache.invalidate()
         resetTransientPolicy(clearPreference = true)
         requestEvaluationLocked(0L, force = true)
-        return true
     }
 
     /** Admit only a seed fetched for the still-current source and credential owner. */

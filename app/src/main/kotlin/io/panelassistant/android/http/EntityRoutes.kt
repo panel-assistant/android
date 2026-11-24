@@ -14,9 +14,6 @@ import io.ktor.server.routing.post
 import io.panelassistant.android.dashboardEntityFilterEnabled
 import io.panelassistant.android.dashboardEntityFilterIds
 import io.panelassistant.android.setDashboardEntityFilter
-import java.io.IOException
-import java.io.OutputStream
-import java.io.Writer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -24,7 +21,6 @@ import org.json.JSONObject
 internal class EntityRoutes(
     private val config: Config,
     private val entityLearning: EntityLearningManager,
-    private val writeExport: (Writer) -> Unit = entityLearning::writeExportJson,
     private val onFilterChanged: () -> Unit,
 ) {
     fun mount(route: Route) {
@@ -32,10 +28,10 @@ internal class EntityRoutes(
             // Experimental built-in-renderer entity filter. The exact ids are accepted at runtime
             // but never echoed, logged, or included in config exports; status is count+hash.
             get("/dashboard/entity-filter") {
-                call.respondRestRead(entityFilterStatusJson(), ContentType.Application.Json)
+                call.respondText(entityFilterStatusJson(), ContentType.Application.Json)
             }
             get("/dashboard/entities") {
-                call.respondRestRead(
+                call.respondText(
                     entityLearning.entitiesJson(
                         call.request.queryParameters["q"].orEmpty(),
                         call.request.queryParameters["filter"] ?: "active",
@@ -62,13 +58,18 @@ internal class EntityRoutes(
                     if (firstSet != null) entityLearning.firstSetEvidenceJson()
                     else entityLearning.evidenceJson(custody?.single() == "true")
                 }
-                call.respondRestRead(response, ContentType.Application.Json)
+                call.respondText(response, ContentType.Application.Json)
             }
-            get("/dashboard/entities/sync") { call.respondRestRead(entityLearning.statusJson(), ContentType.Application.Json) }
+            get("/dashboard/entities/sync") { call.respondText(entityLearning.statusJson(), ContentType.Application.Json) }
             get("/dashboard/entities/issues") {
-                call.respondRestRead(entityLearning.issuesJson(), ContentType.Application.Json)
+                call.respondText(entityLearning.issuesJson(), ContentType.Application.Json)
             }
-            get("/dashboard/entities/export") { call.exportEntities() }
+            get("/dashboard/entities/export") {
+                call.response.headers.append("Content-Disposition", "attachment; filename=ha-paneld-entities.json")
+                call.respondTextWriter(ContentType.Application.Json) {
+                    entityLearning.writeExportJson(this)
+                }
+            }
             localPost("/dashboard/entity-filter", name = "dashboard.entity_filter.set") { handleEntityFilterPost(call) }
             localPost("/dashboard/entities/issues", name = "dashboard.entities.issues.set") {
                 val obj = receiveEntityAdminJson(call) ?: return@localPost
@@ -77,25 +78,23 @@ internal class EntityRoutes(
                         "fingerprint and ignored are required\n", status = HttpStatusCode.BadRequest,
                     )
                 }
-                val response = call.entityMutation { checkAdmission ->
-                    entityLearning.setIssueIgnored(obj.optString("fingerprint"), obj.optBoolean("ignored"), checkAdmission)
-                }?.getOrElse {
+                val response = runCatching {
+                    entityLearning.setIssueIgnored(obj.optString("fingerprint"), obj.optBoolean("ignored"))
+                }.getOrElse {
                     return@localPost call.respondText("invalid issue override: ${it.message}\n", status = HttpStatusCode.BadRequest)
-                } ?: return@localPost
+                }
                 call.respondText(response, ContentType.Application.Json)
             }
             localPost("/dashboard/entities/sync", name = "dashboard.entities.sync.set") {
-                val started = call.entityMutation { entityLearning.syncNow("manual", it) }?.getOrThrow()
-                    ?: return@localPost
-                if (started) {
+                if (entityLearning.syncNow("manual")) {
                     call.respondText(entityLearning.statusJson(), ContentType.Application.Json, HttpStatusCode.Accepted)
                 } else call.respondText("synchronization already running\n", status = HttpStatusCode.Conflict)
             }
             localPost("/dashboard/entities/activate") {
                 val obj = receiveEntityAdminJson(call, allowBlank = true) ?: return@localPost
-                val response = call.entityMutation { entityLearning.activate(obj.optBoolean("confirm", false), it) }?.getOrElse {
+                val response = runCatching { entityLearning.activate(obj.optBoolean("confirm", false)) }.getOrElse {
                     return@localPost call.respondText("activation failed: ${it.message}\n", status = HttpStatusCode.BadRequest)
-                } ?: return@localPost
+                }
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
             }
@@ -104,23 +103,22 @@ internal class EntityRoutes(
                 if (!obj.has("auto_static") || !obj.has("auto_runtime")) {
                     return@localPost call.respondText("auto_static and auto_runtime are required\n", status = HttpStatusCode.BadRequest)
                 }
-                val response = call.entityMutation { checkAdmission ->
-                    entityLearning.setPromotionPolicy(obj.optBoolean("auto_static"), obj.optBoolean("auto_runtime"), checkAdmission)
-                }?.getOrElse {
+                val response = runCatching {
+                    entityLearning.setPromotionPolicy(obj.optBoolean("auto_static"), obj.optBoolean("auto_runtime"))
+                }.getOrElse {
                     return@localPost call.respondText("invalid policy: ${it.message}\n", status = HttpStatusCode.BadRequest)
-                } ?: return@localPost
+                }
                 call.respondText(response, ContentType.Application.Json)
             }
             localPost("/dashboard/entities/override") {
                 val obj = receiveEntityAdminJson(call) ?: return@localPost
-                val response = call.entityMutation { checkAdmission ->
+                val response = runCatching {
                     entityLearning.setOverride(
                         obj.optString("entity_id"), obj.optString("override"), obj.optBoolean("force", false),
-                        checkAdmission,
                     )
-                }?.getOrElse {
+                }.getOrElse {
                     return@localPost call.respondText("invalid override: ${it.message}\n", status = HttpStatusCode.BadRequest)
-                } ?: return@localPost
+                }
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
             }
@@ -129,64 +127,30 @@ internal class EntityRoutes(
                 val ids = obj.optJSONArray("entity_ids")?.let { array ->
                     (0 until array.length()).map { array.optString(it) }
                 }.orEmpty()
-                val response = call.entityMutation { checkAdmission ->
+                val response = runCatching {
                     entityLearning.setOverrides(
                         ids, obj.optBoolean("all_candidates", false), obj.optString("override"), obj.optBoolean("force", false),
-                        checkAdmission,
                     )
-                }?.getOrElse {
+                }.getOrElse {
                     return@localPost call.respondText("invalid bulk override: ${it.message}\n", status = HttpStatusCode.BadRequest)
-                } ?: return@localPost
+                }
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
             }
             localPost("/dashboard/entities/reset") {
                 val obj = receiveEntityAdminJson(call, allowBlank = true) ?: return@localPost
-                val response = call.entityMutation { checkAdmission ->
+                val response = runCatching {
                     entityLearning.resetEvidence(
                         confirm = obj.optBoolean("confirm", false),
                         clearFilter = obj.optBoolean("clear_filter", false),
-                        checkAdmission = checkAdmission,
                     )
-                }?.getOrElse {
+                }.getOrElse {
                     return@localPost call.respondText("reset failed: ${it.message}\n", status = HttpStatusCode.Conflict)
-                } ?: return@localPost
+                }
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
             }
 
-        }
-    }
-
-    private suspend fun OpCall.exportEntities() {
-        val admit = origin.admitsExecution
-        if (!admit()) return refuseRestOptOut()
-        response.headers.append("Content-Disposition", "attachment; filename=ha-paneld-entities.json")
-        if (http == null) {
-            respondTextWriter(ContentType.Application.Json) { writeExport(this) }
-            return
-        }
-        respondOutputStream(ContentType.Application.Json) {
-            entityExportAdmission(admit)
-            val stream = this
-            // Check the encoded chunks, including the encoder's final buffered write on close.
-            val admittedStream = object : OutputStream() {
-                override fun write(value: Int) {
-                    entityExportAdmission(admit)
-                    stream.write(value)
-                }
-
-                override fun write(bytes: ByteArray, offset: Int, length: Int) {
-                    entityExportAdmission(admit)
-                    stream.write(bytes, offset, length)
-                }
-
-                override fun flush() {
-                    entityExportAdmission(admit)
-                    stream.flush()
-                }
-            }
-            admittedStream.writer(Charsets.UTF_8).use(writeExport)
         }
     }
 
@@ -229,9 +193,7 @@ internal class EntityRoutes(
             }
         if (update.mode == "automatic") {
             val requested = update.enabled ?: true
-            val committed = entityLearning.setEnabled(requested, call.origin.admitsExecution)
-                ?: return call.refuseRestOptOut()
-            if (!committed) {
+            if (!entityLearning.setEnabled(requested)) {
                 call.respondText("configuration commit failed\n", status = HttpStatusCode.InternalServerError)
                 return
             }
@@ -249,15 +211,12 @@ internal class EntityRoutes(
             return
         }
         val committed = withContext(Dispatchers.IO) {
-            config.synchronizedTransaction {
-                if (!call.origin.admitsExecution()) return@synchronizedTransaction null
-                if (update.mode == "manual" || update.entityIds != null) {
-                    config.commitDashboardManualEntityFilter(enabled, ids)
-                } else {
-                    config.setDashboardEntityFilter(enabled, ids)
-                }
+            if (update.mode == "manual" || update.entityIds != null) {
+                config.commitDashboardManualEntityFilter(enabled, ids)
+            } else {
+                config.setDashboardEntityFilter(enabled, ids)
             }
-        } ?: return call.refuseRestOptOut()
+        }
         if (!committed) {
             call.respondText("configuration commit failed\n", status = HttpStatusCode.InternalServerError)
             return
@@ -265,21 +224,4 @@ internal class EntityRoutes(
         call.respondText(entityFilterStatusJson(), ContentType.Application.Json)
         onFilterChanged()
     }
-}
-
-private fun entityExportAdmission(admit: () -> Boolean) {
-    if (!admit()) throw IOException("Entity export delivery authority was revoked")
-}
-
-private class EntityRestAuthorityRevoked : RuntimeException()
-
-private suspend fun <T> OpCall.entityMutation(mutate: (() -> Unit) -> T): Result<T>? {
-    val result = runCatching {
-        mutate { if (!origin.admitsExecution()) throw EntityRestAuthorityRevoked() }
-    }
-    if (result.exceptionOrNull() is EntityRestAuthorityRevoked) {
-        refuseRestOptOut()
-        return null
-    }
-    return result
 }

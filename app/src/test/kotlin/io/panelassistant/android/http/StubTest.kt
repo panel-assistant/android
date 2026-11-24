@@ -17,7 +17,6 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.content.OutgoingContent
 import io.ktor.server.application.plugin
 import io.ktor.server.routing.HttpMethodRouteSelector
 import io.ktor.server.routing.PathSegmentConstantRouteSelector
@@ -31,8 +30,6 @@ import io.ktor.server.routing.get
 import io.ktor.server.response.respondText
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
-import io.ktor.utils.io.ByteWriteChannel
-import io.ktor.utils.io.writeFully
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
@@ -51,10 +48,6 @@ import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -550,82 +543,6 @@ internal class StubTest : PanelRuntimeRig() {
         assertEquals("refused", mismatched.getString("outcome"))
     }
 
-    @Test fun revokingManagedLanRestWhileAnUploadStreamsPreventsItsPublication() {
-        PaneldServerHttpFixture().use { fixture ->
-            val config = fixture.config
-            val restApi = requireNotNull(SettingsRegistry.spec("rest_api"))
-            activateManagedRestPolicy(config)
-            assertTrue(config.commitRaw(restApi, "true"))
-            val staging = fixture.directory.resolve("held-blobs")
-            PaneldServer::class.java.getDeclaredField("stubBlobs").apply {
-                isAccessible = true
-                set(fixture.server, StubBlobs(staging))
-            }
-            fixture.manageTable.register("probe.upload", ManageKind.COMMAND) { request ->
-                val bytes = request.blobs?.take(request.args.getJSONObject("blob"))?.use { it.readBytes() }
-                if (bytes == null) ManageReply.refused("invalid_value")
-                else ManageReply("applied", null, JSONObject().put("sha256", sha256(bytes)))
-            }
-            val payload = ByteArray(32) { it.toByte() }
-            testApplication {
-                application { fixture.server.mount(this) { "192.168.50.20" } }
-
-                suspend fun mint(id: String): String = socket {
-                    exchange(JSONObject().put("kind", "manage").put("command_id", id).put("op", "blob.upload"))
-                        .getJSONObject("result").getString("url")
-                }
-                suspend fun consume(id: String, reference: JSONObject): JSONObject = socket {
-                    exchange(JSONObject().put("kind", "manage").put("command_id", id).put("op", "probe.upload")
-                        .put("args", JSONObject().put("blob", reference)))
-                }
-
-                val url = mint("held")
-                val revoked = coroutineScope {
-                    val finishBody = CompletableDeferred<Unit>()
-                    val upload = async {
-                        client.put(url) {
-                            setBody(object : OutgoingContent.WriteChannelContent() {
-                                override suspend fun writeTo(channel: ByteWriteChannel) {
-                                    channel.writeFully(payload.copyOfRange(0, 1))
-                                    channel.flush()
-                                    finishBody.await()
-                                    channel.writeFully(payload.copyOfRange(1, payload.size))
-                                }
-                            })
-                        }
-                    }
-                    try {
-                        withTimeout(5_000) {
-                            while (staging.listFiles().orEmpty().none { it.length() > 0 }) delay(10)
-                        }
-                        assertTrue(config.commitRaw(restApi, "false"))
-                        assertTrue(config.restApiAuthorization().off)
-                        assertTrue(config.commitRaw(restApi, "true"))
-                        assertFalse(config.restApiAuthorization().off)
-                    } finally {
-                        finishBody.complete(Unit)
-                    }
-                    upload.await()
-                }
-
-                val oldReference = JSONObject().put("url", url).put("size", payload.size).put("sha256", sha256(payload))
-                val remainingStagedFiles = staging.list().orEmpty().toList()
-                val old = consume("consume-held", oldReference)
-                val fresh = client.put(mint("fresh")) { setBody(payload) }
-                assertEquals(HttpStatusCode.OK, fresh.status)
-                val used = consume("consume-fresh", JSONObject(fresh.bodyAsText()))
-                assertEquals("applied", used.getString("outcome"))
-                assertEquals(sha256(payload), used.getJSONObject("result").getString("sha256"))
-
-                assertEquals("PUT returned ${revoked.bodyAsText()}, consume outcome was $old", HttpStatusCode.Forbidden, revoked.status)
-                assertEquals(RestApiGate.OFF_BODY, revoked.bodyAsText())
-                assertEquals("refused", old.getString("outcome"))
-                assertEquals("invalid_value", old.getString("code"))
-                assertTrue("the revoked upload's staged file was removed", remainingStagedFiles.isEmpty())
-            }
-        }
-    }
-
     @Test fun anUploadIsRefusedBeforeItsBodyWhenItsTokenOrDeclaredSizeDoNotAdmitIt() = testApplication {
         val rig = managedRig(ManageTable())
         stub { rig.commands }
@@ -689,7 +606,7 @@ internal class StubTest : PanelRuntimeRig() {
         val table = ManageTable()
         val bytes = ByteArray(1024) { it.toByte() }
         table.register("probe.download", ManageKind.READ) { request ->
-            ManageReply("applied", null, JSONObject().put("blob", requireNotNull(request.blobs).put(bytes, "application/octet-stream", request.origin.admitsExecution)))
+            ManageReply("applied", null, JSONObject().put("blob", requireNotNull(request.blobs).put(bytes, "application/octet-stream")))
         }
         val rig = managedRig(table)
         stub { rig.commands }

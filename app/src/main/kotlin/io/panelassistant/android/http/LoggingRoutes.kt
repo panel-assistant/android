@@ -1,28 +1,17 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.logship.LogCapture
 import io.panelassistant.android.util.HelperClient
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.withCharset
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respondText
-import io.ktor.server.response.respondBytesWriter
+import io.ktor.server.response.respondTextWriter
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
-import io.ktor.utils.io.BufferedByteWriteChannel
-import io.ktor.utils.io.ByteWriteChannel
-import io.ktor.utils.io.InternalAPI
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -32,7 +21,7 @@ internal fun Route.loggingRoutes(
     logWebView: LogCapture?,
     systemLogAvailable: () -> Boolean,
     admitActiveRead: suspend (ApplicationCall) -> Boolean,
-    observeRestApiOptOut: (() -> Unit) -> AutoCloseable,
+    observeRestApiOptOut: (() -> Unit) -> AutoCloseable = { AutoCloseable {} },
 ) {
     val captures = LogCaptures(logApp, logSystem, logWebView, systemLogAvailable)
     // The `logs` subscription family follows the capture the stream below would serve (protocol 20.4).
@@ -86,127 +75,62 @@ internal fun systemLogReadable(send: (String) -> String?): Boolean =
  *  capture is already running for the shipper / another viewer, else a one-shot `logcat -d`
  *  dump), then live lines. A per-connection drop-oldest channel means a stalled browser can
  *  never back-pressure the capture; a 15s `: ping` comment detects dead peers so the
- *  subscription (and with it the logcat subprocess) is released. */
+ *  subscription (and with it the logcat subprocess) is released. Opting out of REST ends a LAN stream
+ *  that depends on the opt-in; loopback and read-only grants do not depend on it. */
 private suspend fun handleLogStream(
     call: ApplicationCall,
     captures: LogCaptures,
     observeRestApiOptOut: (() -> Unit) -> AutoCloseable,
 ) {
-    val origin = HttpOpCall(call).origin
-    val revoked = CompletableDeferred<Unit>()
-    // Loopback and independently authorized REST-off reads do not depend on the opt-in.
-    val observer = if (!origin.isLoopback && origin.admitsRestExecution()) {
-        observeRestApiOptOut { revoked.complete(Unit) }
-    } else null
-    try {
-        serveLogStream(call, captures, origin, revoked)
-    } finally {
-        observer?.close()
-    }
-}
-
-private suspend fun serveLogStream(
-    call: ApplicationCall,
-    captures: LogCaptures,
-    origin: CommandOrigin,
-    revoked: CompletableDeferred<Unit>,
-) = coroutineScope {
     val selected = when (val selection = captures.selection(call.request.queryParameters["source"] ?: "app")) {
         is LogSelection.Selected -> selection
         is LogSelection.Refused -> {
             call.respondText(selection.text, status = selection.status)
-            return@coroutineScope
+            return
         }
     }
     val cap = selected.capture
-    val viewer = when (val admission = origin.runIfAdmitted(cap::admitViewer)) {
+    val viewer = when (val admission = cap.admitViewer()) {
         is LogCapture.ViewerAdmission.Accepted -> admission.lease
         LogCapture.ViewerAdmission.CapacityExceeded -> {
             call.response.headers.append("Retry-After", "5")
             call.respondText("too many live log viewers\n", status = HttpStatusCode.TooManyRequests)
-            return@coroutineScope
+            return
         }
         LogCapture.ViewerAdmission.Unavailable -> {
             call.respondText("log viewer unavailable\n", status = HttpStatusCode.ServiceUnavailable)
-            return@coroutineScope
-        }
-        null -> {
-            call.refuseRevokedLogStream()
-            return@coroutineScope
+            return
         }
     }
     try {
-        // Backlog before subscribe avoids duplicate lines across the dump and live follower.
-        val loading = async { runInterruptible(Dispatchers.IO) { cap.initialBacklog(raw = selected.raw) } }
-        val backlog = select {
-            revoked.onAwait {
-                loading.cancel()
-                null
-            }
-            loading.onAwait { it }
-        }
-        if (backlog == null) {
-            viewer.close()
-            call.refuseRevokedLogStream()
-            return@coroutineScope
-        }
+        // Backlog BEFORE subscribing: a few ms of lines can fall in the gap, which beats the visible
+        // duplicates the opposite order produces (the dump overlaps the live stream's first lines).
+        val backlog = withContext(Dispatchers.IO) { cap.initialBacklog(raw = selected.raw) }
         val chan = Channel<String>(capacity = 512, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-        val sub = origin.runIfAdmitted { cap.subscribe(selected.raw) { chan.trySend(it) } }
-        if (sub == null) {
-            chan.close()
-            call.refuseRevokedLogStream()
-            return@coroutineScope
-        }
+        val sub = cap.subscribe(selected.raw) { chan.trySend(it) }
+        val origin = HttpOpCall(call).origin
+        val optOut = if (origin.isLoopback || origin.readOnly) null else observeRestApiOptOut { chan.close() }
         try {
             call.response.headers.append("Cache-Control", "no-cache")
-            call.respondBytesWriter(ContentType.Text.EventStream.withCharset(Charsets.UTF_8)) {
-                val sink = this
-                coroutineScope {
-                    val output = launch {
-                        for (line in backlog) {
-                            if (!sink.writeAdmittedEvent(origin, logSseEvent(line))) return@launch
-                        }
-                        while (true) {
-                            val line = withTimeoutOrNull(15_000) { chan.receive() }
-                            if (!sink.writeAdmittedEvent(origin, if (line == null) ": ping\n\n" else logSseEvent(line))) {
-                                return@launch
-                            }
-                        }
-                    }
-                    select<Unit> {
-                        revoked.onAwait {
-                            viewer.close()
-                            output.cancel()
-                        }
-                        output.onJoin {}
-                    }
+            call.respondTextWriter(ContentType.Text.EventStream) {
+                for (line in backlog) write(logSseEvent(line))
+                flush()
+                while (true) {
+                    val received = withTimeoutOrNull(15_000) { chan.receiveCatching() }
+                    if (received?.isClosed == true) break
+                    val line = received?.getOrNull()
+                    write(if (line == null) ": ping\n\n" else logSseEvent(line))
+                    flush()
                 }
             }
         } finally {
+            optOut?.close()
             runCatching { sub.close() }
             chan.close()
         }
     } finally {
         runCatching { viewer.close() }
     }
-}
-
-private suspend fun ApplicationCall.refuseRevokedLogStream() =
-    respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
-
-/** Take the short policy lock only while handing an event to Ktor's write buffer. Flush can
- * suspend on a slow peer, so the revocation signal must be able to cancel it independently. */
-@OptIn(InternalAPI::class)
-private suspend fun ByteWriteChannel.writeAdmittedEvent(origin: CommandOrigin, event: String): Boolean {
-    val bytes = event.toByteArray(Charsets.UTF_8)
-    origin.runIfAdmitted {
-        writeBuffer.write(bytes)
-        // CIO's buffered channel can publish immediately. The suspend call below still applies backpressure.
-        (this as? BufferedByteWriteChannel)?.flushWriteBuffer()
-        Unit
-    } ?: return false
-    flush()
-    return true
 }
 
 /** The app log capture as the `logs` family's source: the stream's backlog, then its live lines. */

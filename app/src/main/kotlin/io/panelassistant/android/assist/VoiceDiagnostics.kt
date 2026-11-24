@@ -179,7 +179,7 @@ interface VoiceDiagnosticsControl {
     fun diagnostics(): VoiceDiagnosticsSnapshot
 
     /** Runs `level`, `wake_test`, `stop` or `heartbeat` for [sessionId]; null when accepted, else why not. */
-    fun diagnosticsAction(action: String, sessionId: String, admit: () -> Boolean = { true }): String?
+    fun diagnosticsAction(action: String, sessionId: String): String?
 
     companion object {
         const val ACTION_LEVEL = "level"
@@ -190,15 +190,13 @@ interface VoiceDiagnosticsControl {
 
         val NONE: VoiceDiagnosticsControl = object : VoiceDiagnosticsControl {
             override fun diagnostics() = VoiceDiagnosticsSnapshot.EMPTY
-            override fun diagnosticsAction(action: String, sessionId: String, admit: () -> Boolean) =
-                "voice diagnostics are not available"
+            override fun diagnosticsAction(action: String, sessionId: String) = "voice diagnostics are not available"
         }
 
         /** Follows whichever coordinator [current] names now, as the service replaces it. */
         fun following(current: () -> VoiceDiagnosticsControl): VoiceDiagnosticsControl = object : VoiceDiagnosticsControl {
             override fun diagnostics() = current().diagnostics()
-            override fun diagnosticsAction(action: String, sessionId: String, admit: () -> Boolean) =
-                current().diagnosticsAction(action, sessionId, admit)
+            override fun diagnosticsAction(action: String, sessionId: String) = current().diagnosticsAction(action, sessionId)
         }
     }
 }

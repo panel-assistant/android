@@ -8,13 +8,6 @@ import io.ktor.client.request.post
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.routing.routing
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withTimeout
 import io.ktor.server.testing.testApplication
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -78,8 +71,8 @@ class HandBackHomeRoutesTest {
                     handBackHomeRoutes(
                         HandBackHomeRouteDependencies(
                             profileKnownPackages = { emptySet() },
-                            handBack = { packages, _ -> controller.handBack(packages) },
-                            recordTamed = { _, _ -> HandBackHomePolicy.RecordOutcome.UNKNOWN },
+                            handBack = controller::handBack,
+                            recordTamed = { HandBackHomePolicy.RecordOutcome.UNKNOWN },
                         ),
                     )
                 }
@@ -173,8 +166,8 @@ class HandBackHomeRoutesTest {
             application {
                 routing {
                     serveOperations(table)
-                    handBackHomeRoutes(HandBackHomeRouteDependencies({ emptySet() }, { packages, _ -> controller.handBack(packages) },
-                        { _, _ -> HandBackHomePolicy.RecordOutcome.UNKNOWN }))
+                    handBackHomeRoutes(HandBackHomeRouteDependencies({ emptySet() }, controller::handBack,
+                        { HandBackHomePolicy.RecordOutcome.UNKNOWN }))
                 }
             }
             startApplication()
@@ -187,48 +180,6 @@ class HandBackHomeRoutesTest {
             assertFalse(result.getBoolean("ok"))
             assertEquals(listOf("clear", "restore", "set-home:$vendor/.Launcher"), mutations)
         }
-    }
-
-    @Test fun `LAN handback cannot change HOME after REST is turned off during profile lookup`() = testApplication {
-        val restOff = AtomicBoolean(false)
-        val readingProfile = CompletableDeferred<Unit>()
-        val resume = CountDownLatch(1)
-        val mutations = mutableListOf<String>()
-        val controller = controller(listOf(own, vendor), true, "$vendor/.Launcher", mutations)
-        val table = ManageTable()
-        val door = tableDoor(table)
-        application {
-            routing {
-                serveOperations(table)
-                handBackHomeRoutes(HandBackHomeRouteDependencies(
-                    profileKnownPackages = {
-                        readingProfile.complete(Unit)
-                        check(resume.await(10, TimeUnit.SECONDS))
-                        emptySet()
-                    },
-                    handBack = { packages, _ -> controller.handBack(packages) },
-                    recordTamed = { _, _ -> HandBackHomePolicy.RecordOutcome.UNKNOWN },
-                    restoreVendorBrightness = { mutations += "restore-brightness"; "untouched" },
-                ))
-                stubRoutes({ door }, StubBlobs(), health = { "health" }, diag = { "diag" },
-                    restApiOff = restOff::get, directPeer = { "192.0.2.10" })
-            }
-        }
-
-        val reply = coroutineScope {
-            val request = async { socketRequest("hand_back_home") }
-            try {
-                withTimeout(10_000) { readingProfile.await() }
-                restOff.set(true)
-            } finally {
-                resume.countDown()
-            }
-            request.await()
-        }
-
-        assertTrue("the denied request changed panel state: $mutations", mutations.isEmpty())
-        assertEquals("refused", reply.getString("outcome"))
-        assertEquals("rest_api_off", reply.getJSONObject("result").getString("error"))
     }
 
     @Test fun `confirmed home handback needs no shell target`() {

@@ -310,19 +310,9 @@ class RuntimeProfileRegistry internal constructor(
     override fun importProfile(rawYaml: String, previewToken: String): ProfileMutation =
         importProfile(rawYaml, previewToken, null)
 
-    @Synchronized
-    override fun importProfile(rawYaml: String, previewToken: String, checkAdmission: () -> Unit): ProfileMutation =
-        importProfile(rawYaml, previewToken, null, checkAdmission)
-
-    private fun importProfile(
-        rawYaml: String,
-        previewToken: String,
-        superseded: List<File>?,
-        checkAdmission: () -> Unit = {},
-    ): ProfileMutation {
+    private fun importProfile(rawYaml: String, previewToken: String, superseded: List<File>?): ProfileMutation {
         ensureHydrated()
         val hash = ProfileYaml.sha256(rawYaml)
-        checkAdmission()
         if (!previewTokens.consume(previewToken, hash)) {
             return rejected("preview_token", "Preview token is invalid, expired, already used, or belongs to different content.", "preview-token-invalid")
         }
@@ -331,7 +321,6 @@ class RuntimeProfileRegistry internal constructor(
         val issues = parsed.issues + document?.let { catalog.measuredValidate(it, bundled = false) }.orEmpty()
         if (document == null || issues.any { it.severity == ProfileIssueSeverity.ERROR }) return ProfileMutation.Rejected(statusLocked(), issues)
         val ref = ProfileRef(document.id, hash)
-        checkAdmission()
         if (superseded == null && !settleBeforeLocalImport(listOf(ref))) {
             return rejected("$", "Could not store the immutable profile revision.", "profile-store-failed")
         }
@@ -573,13 +562,6 @@ class RuntimeProfileRegistry internal constructor(
     override fun select(selection: ProfileSelection, expectedCatalogRevision: Long): ProfileMutation =
         selectManaged(selection, expectedCatalogRevision, null)
 
-    @Synchronized
-    override fun select(selection: ProfileSelection, expectedCatalogRevision: Long, checkAdmission: () -> Unit): ProfileMutation =
-        selectManaged(selection, expectedCatalogRevision, null) {
-            checkAdmission()
-            true
-        }
-
     private fun selectManaged(selection: ProfileSelection, expectedCatalogRevision: Long, managed: ManagedProfileReceipt?, admit: () -> Boolean = { true }): ProfileMutation {
         ensureHydrated()
         if (expectedCatalogRevision != catalogRevision()) return staleCatalog()
@@ -643,23 +625,15 @@ class RuntimeProfileRegistry internal constructor(
     }
 
     @Synchronized
-    override fun rollbackToLastKnownGood(expectedCatalogRevision: Long): ProfileMutation =
-        rollbackToLastKnownGood(expectedCatalogRevision) {}
-
-    @Synchronized
-    override fun rollbackToLastKnownGood(expectedCatalogRevision: Long, checkAdmission: () -> Unit): ProfileMutation {
+    override fun rollbackToLastKnownGood(expectedCatalogRevision: Long): ProfileMutation {
         ensureHydrated()
         if (expectedCatalogRevision != catalogRevision()) return staleCatalog()
         val target = readLastKnownGood() ?: return rejected("last_known_good", "No previous proven selection is available.", "rollback-unavailable")
-        return select(target, expectedCatalogRevision, checkAdmission)
+        return select(target, expectedCatalogRevision)
     }
 
     @Synchronized
-    override fun deleteProfile(ref: ProfileRef, expectedCatalogRevision: Long): ProfileMutation =
-        deleteProfile(ref, expectedCatalogRevision) {}
-
-    @Synchronized
-    override fun deleteProfile(ref: ProfileRef, expectedCatalogRevision: Long, checkAdmission: () -> Unit): ProfileMutation {
+    override fun deleteProfile(ref: ProfileRef, expectedCatalogRevision: Long): ProfileMutation {
         ensureHydrated()
         if (expectedCatalogRevision != catalogRevision()) return staleCatalog()
         val entry = entries[ref] ?: return rejected("profile", "Profile revision does not exist.", "profile-revision-not-found")
@@ -672,7 +646,6 @@ class RuntimeProfileRegistry internal constructor(
         val file = store.importedFile(ref)
         // As with import, advance the CAS token first. A failed delete can cause only a harmless extra
         // refresh; a successful delete can never be published under the old catalog revision.
-        checkAdmission()
         if (!bumpCatalogRevision()) return rejected("catalog_revision", "Could not reserve the catalog change.", "catalog-reservation-failed")
         if (!store.deleteImmutable(file)) {
             reload()

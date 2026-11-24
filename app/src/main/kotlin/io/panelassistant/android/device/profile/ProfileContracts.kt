@@ -681,27 +681,6 @@ interface ProfileAdmin {
     fun rollbackToLastKnownGood(expectedCatalogRevision: Long): ProfileMutation
     fun deleteProfile(ref: ProfileRef, expectedCatalogRevision: Long): ProfileMutation
 
-    /** The implementation invokes [checkAdmission] at its mutation boundary. It may throw to stop the write. */
-    fun importProfile(rawYaml: String, previewToken: String, checkAdmission: () -> Unit): ProfileMutation {
-        checkAdmission()
-        return importProfile(rawYaml, previewToken)
-    }
-
-    fun select(selection: ProfileSelection, expectedCatalogRevision: Long, checkAdmission: () -> Unit): ProfileMutation {
-        checkAdmission()
-        return select(selection, expectedCatalogRevision)
-    }
-
-    fun rollbackToLastKnownGood(expectedCatalogRevision: Long, checkAdmission: () -> Unit): ProfileMutation {
-        checkAdmission()
-        return rollbackToLastKnownGood(expectedCatalogRevision)
-    }
-
-    fun deleteProfile(ref: ProfileRef, expectedCatalogRevision: Long, checkAdmission: () -> Unit): ProfileMutation {
-        checkAdmission()
-        return deleteProfile(ref, expectedCatalogRevision)
-    }
-
     /** Export the bounded profile component for a full panel backup. Fleet config bundles do not use it. */
     fun exportBackup(): ProfileBackup {
         val current = status()

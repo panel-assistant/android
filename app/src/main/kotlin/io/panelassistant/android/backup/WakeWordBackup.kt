@@ -118,7 +118,6 @@ object WakeWordBackup {
         for (word in words) {
             when (val result = catalog.import(word.id, word.manifest, word.model)) {
                 is WakeWordCatalog.ImportResult.Imported -> restored += result.config.id
-                WakeWordCatalog.ImportResult.Revoked -> error("Backup restore already owns admission")
                 is WakeWordCatalog.ImportResult.Refused -> refused += word.id to result.reason
             }
         }

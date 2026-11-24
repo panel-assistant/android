@@ -19,7 +19,7 @@ private fun proximityError(message: String) = "{\"error\":${Json.str(message)}}"
 internal fun Route.proximityRoutes(
     hasProximity: () -> Boolean,
     proximityJson: () -> String,
-    calibrate: (String, String, () -> Boolean) -> Boolean?,
+    calibrate: (String, String) -> Boolean,
 ) {
     ops {
     get("/proximity") { call.respondText(proximityJson(), ContentType.Application.Json) }
@@ -49,10 +49,7 @@ internal fun Route.proximityRoutes(
             return@post
         }
         val id = parameters["sessionId"].orEmpty()
-        val accepted = withContext(Dispatchers.IO) {
-            if (!call.origin.admitsExecution()) return@withContext null
-            calibrate(action, id, call.origin.admitsExecution)
-        } ?: return@post call.refuseRestOptOut()
+        val accepted = withContext(Dispatchers.IO) { calibrate(action, id) }
         call.response.headers.append("Cache-Control", "no-store")
         call.respondText(proximityJson(), ContentType.Application.Json,
             if (accepted) HttpStatusCode.Accepted else HttpStatusCode.Conflict)

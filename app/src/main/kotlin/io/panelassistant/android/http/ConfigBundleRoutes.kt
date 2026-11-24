@@ -40,13 +40,12 @@ internal class ConfigBundleRoutes(
     /** Export a versioned config bundle. `?include_secrets=1` can include portable credentials. */
     suspend fun handleConfigExport(call: OpCall) {
         val includeSecrets = call.request.queryParameters["include_secrets"] == "1"
-        fun admitsSecrets() = call.origin.admitsRestExecution() &&
-            (call.origin.canChangeHaBinding || !config.restApiAuthorization().off)
-
-        if (includeSecrets && !admitsSecrets()) return call.refuseRestOptOut()
+        if (includeSecrets && config.restApiAuthorization().off && !call.origin.canChangeHaBinding) {
+            call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
+            return
+        }
         val live = values.liveValues()
         val bundle = config.synchronizedTransaction {
-            if (includeSecrets && !admitsSecrets()) return@synchronizedTransaction null
             // Read the login policy and its values in the same generation as cutover.
             val managed = HaConnectionRoutes.isManaged(config, config.haAuthSnapshot().stableOwner())
             val settings = projectConfigSnapshot(
@@ -59,11 +58,9 @@ internal class ConfigBundleRoutes(
             ConfigBundle.fromValues(
                 settings, exportedAt = System.currentTimeMillis().toString(), exportedBy = config.panelId,
             )
-        } ?: return call.refuseRestOptOut()
-        val body = bundle.serialize()
-        if (includeSecrets && !admitsSecrets()) return call.refuseRestOptOut()
+        }
         call.response.headers.append("Content-Disposition", "attachment; filename=\"${bundle.exportedBy}-config.json\"")
-        call.respondText(body, ContentType.Application.Json)
+        call.respondText(bundle.serialize(), ContentType.Application.Json)
     }
 
     /**

@@ -76,18 +76,12 @@ class PowerSafetyController(
         readPreventIdleDimConfigured: () -> Boolean,
         persistKeepAwake: () -> Boolean,
         applyPreventIdleDim: () -> Boolean,
-        admit: () -> Boolean,
-    ): PowerSafetyRepairResult? {
+    ): PowerSafetyRepairResult {
         val before = observe(readKeepAwakeConfigured(), readPreventIdleDimConfigured())
-        if (!admit()) return null
-        // Capability probes may wait. Admit the first write after those probes, then finish the repair
-        // as one operation if a previous step has already changed state.
-        val admittedWrite by lazy(LazyThreadSafetyMode.NONE, admit)
         val appGuardBefore = before.wakeLockHeld && (!before.wifiLockRequired || before.wifiLockHeld)
         val keepStep = if (before.keepAwakeConfigured && appGuardBefore) {
             PowerRepairStepStatus.ALREADY
         } else {
-            if (!admittedWrite) return null
             val persisted = runCatching(persistKeepAwake).getOrDefault(false)
             val applied = persisted && runCatching { power.apply(true); power.isHeld() }.getOrDefault(false)
             if (applied) PowerRepairStepStatus.APPLIED else PowerRepairStepStatus.FAILED
@@ -98,7 +92,6 @@ class PowerSafetyController(
         ) {
             PowerRepairStepStatus.ALREADY
         } else {
-            if (!admittedWrite) return null
             if (runCatching(applyPreventIdleDim).getOrDefault(false)) {
                 PowerRepairStepStatus.APPLIED
             } else {
@@ -118,7 +111,6 @@ class PowerSafetyController(
             stayBaseline == null -> PowerRepairStepStatus.UNAVAILABLE
             else -> {
                 val target = requireNotNull(PowerSafetyRepairPolicy.stayOnTarget(stayBaseline))
-                if (!admittedWrite) return null
                 root.runSingleAttempt("settings put global $STAY_ON_WHILE_PLUGGED_IN $target")
                 verifiedStayOn = runCatching {
                     Settings.Global.getInt(app.contentResolver, STAY_ON_WHILE_PLUGGED_IN)
@@ -147,7 +139,6 @@ class PowerSafetyController(
                 if (command == null) {
                     PowerRepairStepStatus.UNAVAILABLE
                 } else {
-                    if (!admittedWrite) return null
                     root.runSingleAttempt(command)
                     val observed = runCatching {
                         powerManager.isIgnoringBatteryOptimizations(packageName)

@@ -74,18 +74,10 @@ internal fun Route.autoBrightnessRoutes(
                 "entity_id must be a string or null\n", status = HttpStatusCode.BadRequest,
             )
         }
-        val action = api.selectHaSource(selected, call.origin.admitsExecution)
-            ?: return@post call.refuseRestOptOut()
-        respondAutoBrightnessAction(call, action)
+        respondAutoBrightnessAction(call, api.selectHaSource(selected))
     }
-    post("/auto-brightness/reset") {
-        val action = api.resetHistory(call.origin.admitsExecution) ?: return@post call.refuseRestOptOut()
-        respondAutoBrightnessAction(call, action)
-    }
-    post("/auto-brightness/resume") {
-        val action = api.resumeFullAuto(call.origin.admitsExecution) ?: return@post call.refuseRestOptOut()
-        respondAutoBrightnessAction(call, action)
-    }
+    post("/auto-brightness/reset") { respondAutoBrightnessAction(call, api.resetHistory()) }
+    post("/auto-brightness/resume") { respondAutoBrightnessAction(call, api.resumeFullAuto()) }
 }
 
 /** Small HTTP boundary over the service-owned adaptive-brightness runtime. The default is deliberately
@@ -96,10 +88,9 @@ internal interface AutoBrightnessHttpApi {
     fun historyJson(hours: Int = 168, sensitivity: Int? = null, minimumPercent: Int? = null, maximumPercent: Int? = null): String
     suspend fun haSourcesJson(query: String, limit: Int): String
     suspend fun validateHaSource(entityId: String): AutoBrightnessHttpValidation
-    // Mutation methods return null when execution authority was withdrawn before the write.
-    suspend fun selectHaSource(entityId: String?, admit: () -> Boolean): AutoBrightnessHttpAction?
-    fun resetHistory(admit: () -> Boolean): AutoBrightnessHttpAction?
-    fun resumeFullAuto(admit: () -> Boolean): AutoBrightnessHttpAction?
+    suspend fun selectHaSource(entityId: String?): AutoBrightnessHttpAction
+    fun resetHistory(): AutoBrightnessHttpAction
+    fun resumeFullAuto(): AutoBrightnessHttpAction
 
     /** Why the Ambient dashboard theme resolves as it does, or null when the runtime cannot say. */
     fun ambientTheme(): AmbientThemeReport? = null
@@ -118,14 +109,11 @@ internal interface AutoBrightnessHttpApi {
             override suspend fun validateHaSource(entityId: String): AutoBrightnessHttpValidation =
                 AutoBrightnessHttpValidation(AutoBrightnessHttpAction.unavailable())
 
-            override suspend fun selectHaSource(entityId: String?, admit: () -> Boolean): AutoBrightnessHttpAction =
+            override suspend fun selectHaSource(entityId: String?): AutoBrightnessHttpAction =
                 AutoBrightnessHttpAction.unavailable()
 
-            override fun resetHistory(admit: () -> Boolean): AutoBrightnessHttpAction? =
-                if (admit()) AutoBrightnessHttpAction.unavailable() else null
-
-            override fun resumeFullAuto(admit: () -> Boolean): AutoBrightnessHttpAction? =
-                if (admit()) AutoBrightnessHttpAction.unavailable() else null
+            override fun resetHistory(): AutoBrightnessHttpAction = AutoBrightnessHttpAction.unavailable()
+            override fun resumeFullAuto(): AutoBrightnessHttpAction = AutoBrightnessHttpAction.unavailable()
         }
     }
 }

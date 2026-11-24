@@ -215,109 +215,6 @@ class RestApiOffTest {
     @Test fun `managed re-add also verifies the scoped proof with REST enabled`() =
         verifyReadd(previouslyManaged = true, restEnabled = true)
 
-    @Test fun `a deferred Configure discovery read keeps its original REST grant`() = served { config, fixture, peer ->
-        grant(config)
-        restSetting(config, true)
-        val discoveryStarted = CountDownLatch(1)
-        val finishDiscovery = CountDownLatch(1)
-        val suggest = {
-            discoveryStarted.countDown()
-            check(finishDiscovery.await(15, TimeUnit.SECONDS))
-            ConfigDiscoverySuggestions(haUrl = "http://fixture.example:8123")
-        }
-        PaneldServer::class.java.getDeclaredField("configDiscoverySuggestions").apply { isAccessible = true }
-            .set(fixture.server, suggest)
-
-        val path = "/api/v1/config/discovery"
-        coroutineScope {
-            val pending = async(kotlinx.coroutines.Dispatchers.IO) { read(path) }
-            try {
-                assertTrue(discoveryStarted.await(15, TimeUnit.SECONDS), "Configure discovery entered the provider")
-                restSetting(config, false)
-                restSetting(config, true)
-            } finally {
-                finishDiscovery.countDown()
-            }
-            assertOff(pending.await(), "discovery started before opt-out")
-        }
-        assertTrue(read(path).bodyAsText().contains("fixture.example"))
-        restSetting(config, false)
-        peer(session)
-        assertTrue(read(path).bodyAsText().contains("fixture.example"))
-    }
-
-    @Test fun `a browser sign-in cannot persist credentials from an earlier REST grant`() = served { config, fixture, _ ->
-        grant(config)
-        restSetting(config, true)
-        val exchangeEntered = CountDownLatch(1)
-        val finishExchange = CountDownLatch(1)
-        installOAuthExchange(config, fixture) { _, code, _ ->
-            if (code == "in-flight") {
-                exchangeEntered.countDown()
-                check(finishExchange.await(15, TimeUnit.SECONDS))
-            }
-            HaLink.AuthorizationCodeExchange.Success(HaLink.OAuthTokens("$code-access", "$code-refresh", 3600))
-        }
-
-        suspend fun signInState(): String {
-            val response = client.post("/api/v1/ha/oauth/start") {
-                header(HttpHeaders.Host, "localhost:8888")
-                header(HttpHeaders.ContentType, ContentType.Application.FormUrlEncoded.toString())
-                setBody("ha_url=https%3A%2F%2Fnew-ha.example")
-            }
-            val body = response.bodyAsText()
-            assertEquals(HttpStatusCode.OK, response.status, body)
-            val authorizationUrl = JSONObject(body).getString("authorization_url")
-            return requireNotNull(io.ktor.http.Url(authorizationUrl).parameters["state"])
-        }
-
-        suspend fun callback(state: String, code: String) =
-            client.get("/api/v1/ha/oauth/callback?state=$state&code=$code") {
-                header(HttpHeaders.Host, "localhost:8888")
-            }
-
-        val initialBinding = HaConnectionRoutes.current(config)
-        val oldState = signInState()
-        coroutineScope {
-            val inFlight = async(kotlinx.coroutines.Dispatchers.IO) { callback(oldState, "in-flight") }
-            try {
-                assertTrue(exchangeEntered.await(15, TimeUnit.SECONDS), "OAuth callback reached its code exchange")
-                restSetting(config, false)
-                restSetting(config, true)
-            } finally {
-                finishExchange.countDown()
-            }
-            val stale = inFlight.await()
-            assertEquals(HttpStatusCode.BadRequest, stale.status, stale.bodyAsText())
-            assertEquals(initialBinding, HaConnectionRoutes.current(config))
-        }
-        val fresh = callback(signInState(), "fresh")
-        assertEquals(HttpStatusCode.OK, fresh.status, fresh.bodyAsText())
-        assertEquals("fresh-refresh", config.haRefreshToken)
-    }
-
-    private fun installOAuthExchange(
-        config: Config,
-        fixture: PaneldServerHttpFixture,
-        exchange: (String, String, String) -> HaLink.AuthorizationCodeExchange,
-    ) {
-        val server = fixture.server
-        val field = PaneldServer::class.java.getDeclaredField("haOAuth").apply { isAccessible = true }
-        val transaction = PaneldServer::class.java.getDeclaredMethod("acceptedConfigTransaction").apply {
-            isAccessible = true
-        }
-        field.set(server, HaOAuthRuntime(
-            config,
-            { io.panelassistant.android.i18n.CatalogueLoader { File("src/main/assets", it).readText() } },
-            exchange,
-            AutoBrightnessHttpApi.UNAVAILABLE,
-            { accepted, attempt ->
-                (transaction.invoke(server) as AcceptedConfigTransaction).applyHaOAuth(accepted, attempt)
-            },
-            { false },
-        ))
-    }
-
     private fun verifyReadd(previouslyManaged: Boolean, restEnabled: Boolean) =
         withFullReadServer { config, fixture ->
             assertTrue(config.setHaConnection("https://old-ha.example", "previous-access"))
@@ -350,9 +247,23 @@ class RestApiOffTest {
                 collaborator("rendererPreparation") as io.panelassistant.android.util.RendererPreparationCoordinator,
             )
             field("setupState").set(fixture.server, setup)
-            installOAuthExchange(config, fixture) { _, _, _ ->
-                HaLink.AuthorizationCodeExchange.Success(HaLink.OAuthTokens("owner-access", "owner-refresh", 3600))
-            }
+            field("haOAuth").set(fixture.server, HaOAuthRuntime(
+                config,
+                // Source-text reason: use the production callback copy from the packaged catalogue.
+                { io.panelassistant.android.i18n.CatalogueLoader { File("src/main/assets", it).readText() } },
+                { _, _, _ -> HaLink.AuthorizationCodeExchange.Success(HaLink.OAuthTokens("owner-access", "owner-refresh", 3600)) },
+                AutoBrightnessHttpApi.UNAVAILABLE,
+                { accepted, owner, epoch, ownerAuthorized ->
+                    val tx = PaneldServer::class.java.getDeclaredMethod("acceptedConfigTransaction").apply {
+                        isAccessible = true
+                    }.invoke(fixture.server) as AcceptedConfigTransaction
+                    tx.applyAccepted(
+                        accepted, expectedHaAuthOwner = owner, expectedHaOAuthEpoch = epoch,
+                        haBindingOwnerAuthorized = ownerAuthorized, admit = { true },
+                    )
+                },
+                { false },
+            ))
             served(fixture) { peer ->
                 startApplication()
                 val newCore = "192.168.50.18"
@@ -870,47 +781,8 @@ class RestApiOffTest {
             }
         }
 
-    @Test fun `Visit rejects a reused live subscription id and lets it be used after unsubscribe`() =
-        served { config, _, _ ->
-            grant(config)
-            val browser = createClient { install(WebSockets) }
-            browser.webSocket("/ui", request = { header(HttpHeaders.Host, "localhost") }) {
-                suspend fun receive() =
-                    withTimeout(20_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
-
-                suspend fun request(id: String, op: String, args: JSONObject): JSONObject {
-                    send(Frame.Text(JSONObject().put("kind", "manage").put("command_id", id)
-                        .put("op", op).put("args", args).toString()))
-                    return receive().also { assertEquals(id, it.optString("command_id"), it.toString()) }
-                }
-
-                suspend fun subscribe(family: String) =
-                    request("visible", "subscribe", JSONObject().put("family", family))
-
-                suspend fun assertSubscription(family: String) {
-                    val sample = receive()
-                    assertEquals("visible", sample.getString("subscription"))
-                    assertEquals(family, sample.getJSONArray("observations").getJSONObject(0).getString("channel"))
-                }
-
-                val install = subscribe("install")
-                assertEquals("visible", install.getJSONObject("result").getString("subscription"))
-                assertSubscription("install")
-
-                val duplicate = subscribe("health")
-                assertEquals("refused", duplicate.getString("outcome"), duplicate.toString())
-                assertEquals("invalid_value", duplicate.getString("code"))
-
-                val removed = request("remove", "unsubscribe", JSONObject().put("subscription", "visible"))
-                assertEquals("applied", removed.getString("outcome"), removed.toString())
-                val health = subscribe("health")
-                assertEquals("visible", health.getJSONObject("result").getString("subscription"))
-                assertSubscription("health")
-            }
-        }
-
     @Test fun `managed REST opt-out protects existing direct blob downloads`() = served { config, fixture, peer ->
-        val blob = fixture.stubBlobs.put("sample bytes".toByteArray(), "text/plain") { true }.getString("url")
+        val blob = fixture.stubBlobs.put("sample bytes".toByteArray(), "text/plain").getString("url")
         grant(config)
         assertOff(read(blob), "existing direct blob")
         peer("127.0.0.1")
@@ -953,6 +825,46 @@ class RestApiOffTest {
                 val health = withTimeout(20_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
                 assertEquals("health", health.optString("command_id"), health.toString())
                 assertEquals("applied", health.getString("outcome"))
+            }
+        }
+
+
+    @Test fun `Visit rejects a reused live subscription id and lets it be used after unsubscribe`() =
+        served { config, _, _ ->
+            grant(config)
+            val browser = createClient { install(WebSockets) }
+            browser.webSocket("/ui", request = { header(HttpHeaders.Host, "localhost") }) {
+                suspend fun receive() =
+                    withTimeout(20_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
+
+                suspend fun request(id: String, op: String, args: JSONObject): JSONObject {
+                    send(Frame.Text(JSONObject().put("kind", "manage").put("command_id", id)
+                        .put("op", op).put("args", args).toString()))
+                    return receive().also { assertEquals(id, it.optString("command_id"), it.toString()) }
+                }
+
+                suspend fun subscribe(family: String) =
+                    request("visible", "subscribe", JSONObject().put("family", family))
+
+                suspend fun assertSubscription(family: String) {
+                    val sample = receive()
+                    assertEquals("visible", sample.getString("subscription"))
+                    assertEquals(family, sample.getJSONArray("observations").getJSONObject(0).getString("channel"))
+                }
+
+                val install = subscribe("install")
+                assertEquals("visible", install.getJSONObject("result").getString("subscription"))
+                assertSubscription("install")
+
+                val duplicate = subscribe("health")
+                assertEquals("refused", duplicate.getString("outcome"), duplicate.toString())
+                assertEquals("invalid_value", duplicate.getString("code"))
+
+                val removed = request("remove", "unsubscribe", JSONObject().put("subscription", "visible"))
+                assertEquals("applied", removed.getString("outcome"), removed.toString())
+                val health = subscribe("health")
+                assertEquals("visible", health.getJSONObject("result").getString("subscription"))
+                assertSubscription("health")
             }
         }
 

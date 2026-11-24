@@ -756,7 +756,7 @@ class ConfigPostProductionRouteTest {
 
     @Test fun `retired updater form and JSON posts cannot persist settings or start work`() =
         withRouteConfig { config, persistence, server, live ->
-            setField(server, "onInstallComponent", { _: String, _: String, _: String, _: io.panelassistant.android.CommandOrigin ->
+            setField(server, "onInstallComponent", { _: String, _: String, _: String ->
                 error("A configuration request must not install a package")
             })
             testApplication {
@@ -788,7 +788,7 @@ class ConfigPostProductionRouteTest {
 
     @Test fun `legacy bundle updater settings are retired while ordinary settings still import`() =
         withRouteConfig { config, persistence, server, live ->
-            setField(server, "onInstallComponent", { _: String, _: String, _: String, _: io.panelassistant.android.CommandOrigin ->
+            setField(server, "onInstallComponent", { _: String, _: String, _: String ->
                 error("An imported configuration must not install a package")
             })
             testApplication {

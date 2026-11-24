@@ -882,14 +882,11 @@ class PaneldService internal constructor(
                 }
             },
             pressNetworkAdbOn = { origin -> pressNetworkAdbOn(runtime.current().commands, origin) },
-            onProximityCalibration = { action, id, admit ->
-                val wizard = proximityWizard
-                if (wizard == null) false else wizard.remote(action, id, admit)
-            },
+            onProximityCalibration = { action, id -> proximityWizard?.remote(action, id) == true },
             pendingLiveSettings = liveSettingAuthority::pendingSnapshot,
             stalledLiveSettings = liveSettingAuthority::pendingStalledSnapshot,
             assistPipelines = io.panelassistant.android.assist.HaAssistPipelineDirectory(config),
-            voiceTest = io.panelassistant.android.assist.VoiceTestTrigger { admit -> voiceAudio.voice.trigger(admit) },
+            voiceTest = io.panelassistant.android.assist.VoiceTestTrigger { voiceAudio.voice.trigger() },
             voiceDiagnostics = io.panelassistant.android.assist.VoiceDiagnosticsControl.following { voiceAudio.voice },
             voiceMicrophone = { voiceAudio.voice.microphoneStatus().copy(route = voiceAudio.captureRoute()) },
             wakeWords = voiceAudio.wakeWordCatalog,
@@ -906,7 +903,7 @@ class PaneldService internal constructor(
             logApp = logCaptureApp, logSystem = logCaptureSystem, logWebView = logCaptureWebView,
             effectiveBrightness = { displayPower.brightness.getBrightness() },
             onRepairCompanionUrl = componentOperations::repairCompanionUrl,
-            onInstallComponent = { name, action, version, origin -> componentOperations.installComponent(name, action, version, origin) },
+            onInstallComponent = { name, action, version -> componentOperations.installComponent(name, action, version) },
             powerSafety = { displayPower.powerSafety.assess(config.keepAwake, config.preventIdleDim) },
             freshPowerSafetyRepairCapability = displayPower.powerSafety::repairCapabilityFresh,
             onRepairPowerSafety = displayPower::repairPowerSafety,
@@ -915,7 +912,7 @@ class PaneldService internal constructor(
             camera = camera,
             permissionStatus = { PanelPermissionRepair.observe(this, voiceAudio.microphonePresence().offered, cameraReason()) },
             panelAssistantTransport = haLinks.panelAssistantTransport,
-            onZigbeeJoinRetry = { origin -> runtime.current().commands.requestZigbeeJoin(origin) },
+            onZigbeeJoinRetry = { runtime.current().commands.requestZigbeeJoin() },
             // The header panel switcher's roster: the panels Panel Assistant last stated, kept while it is
             // unreachable. Read per request, so a push or a rename shows at the next page load.
             peers = { switcherPeers(config) },

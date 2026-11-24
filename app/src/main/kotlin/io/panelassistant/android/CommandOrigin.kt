@@ -2,9 +2,6 @@ package io.panelassistant.android
 
 import io.panelassistant.android.util.isLoopbackPeer
 
-/** Shared by direct Visit connections until the listener observes a REST opt-out. */
-internal class RestApiEpoch
-
 /**
  * Who a command came from (protocol section 20.2). [approvalKey] is the approval principal: `panel_assistant`,
  * `user:<Home Assistant user id>` or `peer:<address>`, so an approval earned by one origin can never be
@@ -24,15 +21,18 @@ internal data class CommandOrigin private constructor(
     val headers: Map<String, String> = emptyMap(),
     /** Rechecked by managed profile admission after waiting for the registry owner. */
     val admitsManagedProfile: () -> Boolean = { true },
-    /** Rechecked when a direct LAN request reaches the operation owner. */
+    /**
+     * Whether the REST opt-in that admitted a direct LAN write still stands. A write checks it once, where it
+     * commits; reads and work already admitted do not.
+     */
     val admitsExecution: () -> Boolean = { true },
-    /** Already-owned transfers survive deliberate disconnect, but still require the original REST grant. */
-    val admitsRestExecution: () -> Boolean = admitsExecution,
-    private val serializeAdmission: (() -> Unit) -> Unit = { it() },
+    /**
+     * Admitted as a recorded Home Assistant peer's read while REST is off: it may read, but it starts no side
+     * effect (guided-setup presence, Area reconciliation).
+     */
+    val readOnly: Boolean = false,
     /** Local approval acquired by a socket frame is usable only by the replay of that frame. */
     val approvalScope: String? = null,
-    /** Only replies to named commands admitted by the direct REST grant belong to its epoch. */
-    val restReplyEpoch: RestApiEpoch? = null,
 ) {
     val isPanelAssistant: Boolean get() = approvalKey == PANEL_ASSISTANT
     val isUser: Boolean get() = approvalKey.startsWith(USER_PREFIX)
@@ -54,28 +54,11 @@ internal data class CommandOrigin private constructor(
 
     fun withManagedProfileAdmission(admit: () -> Boolean) = copy(admitsManagedProfile = admit)
 
-    fun withExecutionAdmission(
-        admit: () -> Boolean,
-        approvalScope: String? = null,
-        admitRest: () -> Boolean = admit,
-        restReplyEpoch: RestApiEpoch? = this.restReplyEpoch,
-        serialize: (() -> Unit) -> Unit = { it() },
-    ) = copy(
-        admitsExecution = admit,
-        admitsRestExecution = admitRest,
-        approvalScope = approvalScope,
-        restReplyEpoch = restReplyEpoch,
-        serializeAdmission = serialize,
-    )
+    fun withExecutionAdmission(admit: () -> Boolean) = copy(admitsExecution = admit)
 
-    /** Serialize a short, nonblocking effect with the owner's REST preference change. */
-    fun <T : Any> runIfAdmitted(effect: () -> T): T? {
-        var result: T? = null
-        serializeAdmission {
-            if (admitsExecution()) result = effect()
-        }
-        return result
-    }
+    fun asReadOnly() = copy(readOnly = true)
+
+    fun withApprovalScope(scope: String) = copy(approvalScope = scope)
 
     fun withRequestId(requestId: String?): CommandOrigin = copy(requestId = requestId)
 
