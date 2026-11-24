@@ -5,6 +5,7 @@ import io.panelassistant.android.Config
 import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.haOriginChanges
+import io.panelassistant.android.haTrustAddressChanges
 import io.panelassistant.android.haUrlHandover
 import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.stableOwner
@@ -81,11 +82,9 @@ internal object HaTrustedCertificatesAdmission {
      */
     fun clearsOnOriginChange(incoming: Map<String, String>, current: Current): Boolean {
         if (KEY in incoming || current.certificates.isBlank()) return false
-        val newUrl = incoming["ha_url"]
-        if (haOriginChanges(current.haUrl, newUrl)) return true
-        val candidate = newUrl ?: incoming["ha_url_handover"] ?: return false
-        return current.haUrl.isBlank() && current.handoverUrl.isNotBlank() &&
-            HaServerTrust.httpsHostOf(candidate) != HaServerTrust.httpsHostOf(current.handoverUrl)
+        return haTrustAddressChanges(
+            current.haUrl, current.handoverUrl, incoming["ha_url"], incoming["ha_url_handover"],
+        )
     }
 
     /** [incoming] as it should be written: the certificate cleared by [clearsOnOriginChange] when that applies. */

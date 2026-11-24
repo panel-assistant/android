@@ -6,6 +6,7 @@ import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.Validation
 import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.dashboard.HomeDashboardLaunchCache
+import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.util.HaLink
 
 // The Home Assistant connection: address, handover, credentials and their ownership snapshots, connection
@@ -204,6 +205,24 @@ internal fun Config.commitHaConnectionRecord(
  * keeps it: Configure sends each field as it is committed, and a token can arrive first. */
 internal fun haOriginChanges(previousUrl: String, posted: String?): Boolean =
     posted != null && previousUrl.isNotBlank() && posted.trimEnd('/') != previousUrl.trimEnd('/')
+
+/** Trust belongs to the configured HTTP origin, or to the pending HTTPS host during setup. */
+internal fun haTrustAddressChanges(
+    previousUrl: String,
+    previousHandoverUrl: String,
+    newUrl: String?,
+    newHandoverUrl: String?,
+): Boolean {
+    if (previousUrl.isNotBlank()) {
+        if (newUrl == null) return false
+        val previousOrigin = canonicalHaOrigin(previousUrl)
+        return if (previousOrigin == null) haOriginChanges(previousUrl, newUrl)
+        else previousOrigin != canonicalHaOrigin(newUrl)
+    }
+    val pendingAddress = newUrl ?: newHandoverUrl ?: return false
+    return previousHandoverUrl.isNotBlank() &&
+        HaServerTrust.httpsHostOf(pendingAddress) != HaServerTrust.httpsHostOf(previousHandoverUrl)
+}
 
 /** The sign-in left after [incoming] moves the panel from [previousUrl] to another Home Assistant: each
  * credential [incoming] carries, and a blank for every one it does not, so the previous account's tokens never

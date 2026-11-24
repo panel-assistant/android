@@ -3,13 +3,20 @@ package io.panelassistant.android.http
 import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
 import io.panelassistant.android.ManageRequest
+import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.control.FakeDaemon
+import io.panelassistant.android.control.FakeRootShell
+import io.panelassistant.android.control.FakeSystemEnv
+import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.haRefreshToken
 import io.panelassistant.android.haToken
 import io.panelassistant.android.haUrl
 import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
+import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.util.HaLink
+import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -29,6 +36,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HaOAuthProductionHttpTest {
+    @Test fun `OAuth rebinding removes the former Home Assistant certificate`() =
+        signInWithStoredCertificate("https://replacement.example", keepCertificate = false)
+
+    @Test fun `OAuth sign-in for the same Home Assistant keeps its certificate`() =
+        signInWithStoredCertificate("https://ha.example/", keepCertificate = true)
+
     @Test fun `native sign-in trusts local socket addresses for the chosen panel address`() {
         val panel = "192.0.2.4"
         assertTrue(ownsHaOAuthSocket("127.0.0.1", "127.0.0.1", null))
@@ -150,10 +163,41 @@ class HaOAuthProductionHttpTest {
         }
     }
 
-    private suspend fun startManagedSignIn(fixture: PaneldServerHttpFixture, origin: CommandOrigin) =
+    private fun signInWithStoredCertificate(haUrl: String, keepCertificate: Boolean) = withOAuth(
+        exchangeResult = HaLink.AuthorizationCodeExchange.Success(HaLink.OAuthTokens("fixture", "fixture-refresh", 3600)),
+    ) { fixture, _ ->
+        val certificate = HaServerTrust.toPem(
+            HaServerTrust.parsePem(requireNotNull(javaClass.getResource("/ha-server-trust/ca.pem")).readText()),
+        )
+        assertTrue(fixture.config.setHaConnection("https://ha.example", "original"))
+        fixture.values[HaServerTrust.SETTING_KEY] = certificate
+        assertEquals(certificate, fixture.config.stringPref(HaServerTrust.SETTING_KEY))
+        activateRestOff(fixture.config)
+        testApplication {
+            application { fixture.mount(this) }
+            startApplication()
+            val started = startManagedSignIn(fixture, CommandOrigin.user("fixture-user"), haUrl)
+            assertEquals(200, started.status)
+            val state = requireNotNull(Url((started.result as JSONObject).getString("authorization_url")).parameters["state"])
+            val callback = client.get("/api/v1/ha/oauth/callback?state=$state&code=fixture-code") {
+                header(HttpHeaders.Host, "127.0.0.1:8888")
+            }
+            assertEquals(callback.bodyAsText(), HttpStatusCode.OK, callback.status)
+            assertEquals(haUrl.trimEnd('/'), fixture.config.haUrl)
+            assertEquals("fixture", fixture.config.haToken)
+            assertEquals("fixture-refresh", fixture.config.haRefreshToken)
+            assertEquals(if (keepCertificate) certificate else "", fixture.config.stringPref(HaServerTrust.SETTING_KEY))
+        }
+    }
+
+    private suspend fun startManagedSignIn(
+        fixture: PaneldServerHttpFixture,
+        origin: CommandOrigin,
+        haUrl: String = "http://ha.example:8123",
+    ) =
         requireNotNull(fixture.manageTable["ha.oauth.start"]).handler.handle(ManageRequest(
             "ha.oauth.start",
-            JSONObject().put("ha_url", "http://ha.example:8123"),
+            JSONObject().put("ha_url", haUrl),
             origin.withHeaders(mapOf(HttpHeaders.Host to "127.0.0.1:8888")),
             null,
         ))
@@ -169,7 +213,7 @@ class HaOAuthProductionHttpTest {
 
     private fun withOAuth(
         exchangeResult: HaLink.AuthorizationCodeExchange = HaLink.AuthorizationCodeExchange.Rejected,
-        apply: (Boolean) -> ApplyAcceptedResult = { error("Rejected exchange must not commit") },
+        apply: ((Boolean) -> ApplyAcceptedResult)? = null,
         block: (PaneldServerHttpFixture, MutableList<String>) -> Unit,
     ) {
         PaneldServerHttpFixture().use { fixture ->
@@ -182,16 +226,58 @@ class HaOAuthProductionHttpTest {
                 exchanges += "$url|$code|$client"
                 exchangeResult
             }
+            val transaction by lazy { oauthTransaction(fixture) }
             // Source-text reason: exercise the production callback copy from the packaged catalogue.
             field("haOAuth", HaOAuthRuntime(
                 fixture.config,
                 { CatalogueLoader { File("src/main/assets", it).readText() } },
                 exchange,
                 AutoBrightnessHttpApi.UNAVAILABLE,
-                { _, _, _, ownerAuthorized -> apply(ownerAuthorized) },
-                { error("Rejected exchange must not evaluate setup") },
+                { accepted, owner, epoch, ownerAuthorized ->
+                    check(exchangeResult is HaLink.AuthorizationCodeExchange.Success) { "Rejected exchange must not commit" }
+                    apply?.invoke(ownerAuthorized) ?: transaction.applyAccepted(
+                        accepted,
+                        expectedHaAuthOwner = owner,
+                        expectedHaOAuthEpoch = epoch,
+                        haBindingOwnerAuthorized = ownerAuthorized,
+                    )
+                },
+                { false },
             ))
             block(fixture, exchanges)
         }
+    }
+
+    private fun oauthTransaction(fixture: PaneldServerHttpFixture): AcceptedConfigTransaction {
+        val config = fixture.config
+        config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "OAuth panel")
+        return AcceptedConfigTransaction(
+            config = config,
+            revisions = RevisionStore(fixture.directory),
+            rendererPreparation = RendererPreparationCoordinator(
+                builtinPackage = SystemController.BUILTIN_DASHBOARD,
+                state = { error("Unexpected renderer preparation") },
+                borrow = { error("Unexpected Companion borrow") },
+                persist = { error("Unexpected Companion persistence") },
+            ),
+            system = SystemController(FakeSystemEnv(), FakeRootShell(), FakeDaemon(), sdkInt = 27),
+            values = ConfigValueProjection(
+                config = config,
+                configLiveValues = { emptyMap() },
+                renderedLiveValues = { error("Unexpected page render") },
+                pendingLiveSettings = { emptyMap() },
+                stalledLiveSettings = { emptySet() },
+                proximityJson = { error("Unexpected page render") },
+                powerSafetyJson = { error("Unexpected page render") },
+                haAreaCatalogJson = { error("Unexpected page render") },
+            ),
+            applySetting = { _, _ -> error("Unexpected live setting") },
+            onEntityTargetChanged = {},
+            setEntityLearningEnabled = { error("Unexpected entity-learning transition") },
+            effectiveDashboardIsBuiltin = { false },
+            requestTameReconcileAfterCommit = { error("Unexpected package reconcile") },
+            snapInvalidate = {},
+            onReconfigure = {},
+        )
     }
 }

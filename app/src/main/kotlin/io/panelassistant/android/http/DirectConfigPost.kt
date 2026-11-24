@@ -416,9 +416,11 @@ internal class DirectConfigPost(
                             p["ui_language"]?.let(NativeLocale::apply)
                         },
                     ) {
-                    // Every registered setting that changed is written once, here; the bespoke writes
-                    // below are only for keys with no spec, coupled groups and live keys.
-                    stageDirectConfigRegistryValues(config, postedValues, mutationPlan.changedKeys)
+                    // An explicitly supplied PEM also accompanies a rebind when its bytes match the old PEM.
+                    val registryKeys = if (HaTrustedCertificatesAdmission.KEY in postedValues) {
+                        mutationPlan.changedKeys + HaTrustedCertificatesAdmission.KEY
+                    } else mutationPlan.changedKeys
+                    stageDirectConfigRegistryValues(config, postedValues, registryKeys)
                     // Commit the coupled range before either live handler schedules a new evaluation.
                     p["auto_brightness_minimum_percent"]?.toInt()?.let(config::setAutoBrightnessMinimumPercent)
                     p["auto_brightness_maximum_percent"]?.toInt()?.let(config::setAutoBrightnessMaximumPercent)

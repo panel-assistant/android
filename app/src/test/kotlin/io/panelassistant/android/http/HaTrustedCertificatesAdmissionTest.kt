@@ -284,6 +284,18 @@ class HaTrustedCertificatesAdmissionTest {
             assertEquals(stored("selfA"), config.certificates())
         }) { bound() }
 
+    @Test fun `a new HTTPS port clears the certificate unless the save explicitly carries it`() {
+        val newUrl = "https://ha.example:8124"
+        val changePort = mapOf("ha_url" to newUrl)
+        for (form in listOf(changePort, changePort + (key to pem("selfA")))) {
+            post(lanPeer, form, { config, response ->
+                assertTrue(JSONObject(response.bodyAsText()).getString("status").startsWith("saved"), response.bodyAsText())
+                assertEquals(newUrl, config.haUrl)
+                assertEquals(if (key in form) stored("selfA") else "", config.certificates())
+            }) { bound() }
+        }
+    }
+
     /**
      * A Configure save a Home Assistant administrator's sidebar relays over the session reaches the same route with no
      * peer address. (Panel Assistant itself writes through the session `settings` command, tested below.)
