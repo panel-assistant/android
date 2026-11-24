@@ -41,8 +41,10 @@ internal fun Route.setupRoutes(state: () -> SetupState) = ops {
         // recovery restarts. Only the wizard UI sends this explicit heartbeat header.
         // One input on every door: the socket and the session carry it as `args.presence`, HTTP as the header.
         val presence = call.args?.optString("presence")?.takeIf(String::isNotEmpty) ?: call.request.headers[SETUP_PRESENCE_HEADER]
-        if (presence == SETUP_PRESENCE_ACTIVE && !state().noteGuidedPresence(call.origin.admitsExecution)) {
-            return@get call.refuseRestOptOut()
+        if (presence == SETUP_PRESENCE_ACTIVE) {
+            // Paired HTTP reads can observe setup while REST is off. Presence affects recovery scheduling.
+            val admit = if (call.http != null) call.origin.admitsRestExecution else call.origin.admitsExecution
+            if (!state().noteGuidedPresence(admit)) return@get call.refuseRestOptOut()
         }
         call.response.headers.append(HttpHeaders.CacheControl, "no-store")
         val body = if (call.http?.attributes?.contains(ReaddSetupRead) == true) {

@@ -810,7 +810,7 @@ private suspend fun handleBackup(call: OpCall, dependencies: ControlPlaneRouteDe
             "Content-Disposition",
             "attachment; filename=\"${dependencies.backupFileStem()}-backup.${built.extension}\"",
         )
-        call.respondOutputStream(ContentType.Application.OctetStream) {
+        val writeArchive: suspend OutputStream.() -> Unit = {
             try {
                 built.file.inputStream().use { input ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
@@ -823,6 +823,17 @@ private suspend fun handleBackup(call: OpCall, dependencies: ControlPlaneRouteDe
             } finally {
                 release()
             }
+        }
+        val http = call.http
+        if (http != null) {
+            // The declared length lets HTTP clients detect an incomplete transfer after revocation.
+            http.respondOutputStream(
+                ContentType.Application.OctetStream,
+                contentLength = built.file.length(),
+                producer = writeArchive,
+            )
+        } else {
+            call.respondOutputStream(ContentType.Application.OctetStream, producer = writeArchive)
         }
     }
     if (refusal != null) call.respond(refusal)

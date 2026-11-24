@@ -105,11 +105,20 @@ internal fun Application.paneldRoot(
             call.attributes.put(HttpCommandOrigin, origin)
             return@intercept
         }
-        if (StubEndpoints.admits(call.request.httpMethod, StubEndpoints.normalize(call.request.path()))) {
-            call.attributes.put(HttpCommandOrigin, origin)
+        val epoch = restEpoch.get()
+        // A later opt-in admits new requests. It cannot revive one from an earlier grant.
+        fun restOrigin(initiallyAllowed: Boolean = true) = origin.withExecutionAdmission(
+            admit = { initiallyAllowed && restApiAuthorization()?.off != true && restEpoch.get() == epoch },
+            serialize = serializeAdmission,
+        )
+        val path = StubEndpoints.normalize(call.request.path())
+        if (StubEndpoints.admits(call.request.httpMethod, path)) {
+            val stubOrigin = if (path == StubEndpoints.PANEL_OAUTH_START) {
+                restOrigin(initiallyAllowed = restApiAuthorization()?.off != true)
+            } else origin
+            call.attributes.put(HttpCommandOrigin, stubOrigin)
             return@intercept
         }
-        val epoch = restEpoch.get()
         val state = restApiAuthorization()
         val source = RestApiGate.literal(peer)
         // A valid read proof is single-use even if another grant already admits the request.
@@ -126,11 +135,7 @@ internal fun Application.paneldRoot(
                 }
                 origin.withExecutionAdmission(admit = { true }, admitRest = { false })
             }
-            // A later opt-in admits new requests. It cannot revive one from an earlier grant.
-            else -> origin.withExecutionAdmission(
-                admit = { restApiAuthorization()?.off != true && restEpoch.get() == epoch },
-                serialize = serializeAdmission,
-            )
+            else -> restOrigin()
         }
         call.attributes.put(HttpCommandOrigin, admittedOrigin)
     }

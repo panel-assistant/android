@@ -10,6 +10,7 @@ import io.panelassistant.android.dashboard.EntityLearningManager
 import io.panelassistant.android.dashboardEntityLearningEnabled
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.persistence.SqliteStatePreferences
+import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.platform.ActivityRef
 import io.panelassistant.android.platform.SystemEnv
 import io.ktor.client.plugins.websocket.webSocket
@@ -31,6 +32,9 @@ import io.panelassistant.android.setupHomeDashboardChosen
 import io.panelassistant.android.setupIdentityConfirmed
 import io.panelassistant.android.setupRenderAttestation
 import java.lang.reflect.Proxy
+import java.net.InetAddress
+import java.security.KeyPairGenerator
+import java.security.spec.ECGenParameterSpec
 import java.util.concurrent.Executors
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -128,6 +132,42 @@ class SetupRoutesHttpTest {
                     header(SETUP_PRESENCE_HEADER, SETUP_PRESENCE_ACTIVE)
                 }
                 assertEquals(HttpStatusCode.OK, response.status)
+                assertTrue(GuidedSetupPresence.activelyWalked(0L))
+            }
+        } finally {
+            GuidedSetupPresence.noteHeartbeat(Long.MIN_VALUE)
+        }
+    }
+
+    @Test fun `paired HTTP setup reads cannot mark guided presence while REST is off`() = withSetup { fixture ->
+        val peer = "192.168.50.9"
+        val key = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }
+            .generateKeyPair().public.encoded.joinToString("") { "%02x".format(it) }
+        assertTrue(fixture.config.recordRestApiSession(
+            listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL),
+            InetAddress.getByName(peer),
+            fallbackKey = key,
+        ))
+        assertTrue(fixture.config.restApiAuthorization().off)
+        try {
+            testApplication {
+                application { fixture.server.mount(this) { peer } }
+                suspend fun heartbeat() = client.get("/api/v1/setup") {
+                    header(SETUP_PRESENCE_HEADER, SETUP_PRESENCE_ACTIVE)
+                }
+
+                GuidedSetupPresence.noteHeartbeat(Long.MIN_VALUE)
+                assertEquals(HttpStatusCode.OK, client.get("/api/v1/setup").status)
+                assertFalse(GuidedSetupPresence.activelyWalked(0L))
+
+                val denied = heartbeat()
+                assertFalse("paired status read recorded a wizard heartbeat (${denied.status})", GuidedSetupPresence.activelyWalked(0L))
+                assertEquals(HttpStatusCode.Forbidden, denied.status)
+                assertEquals("rest_api_off", JSONObject(denied.bodyAsText()).getString("error"))
+
+                val restApi = requireNotNull(SettingsRegistry.spec("rest_api"))
+                assertTrue(fixture.config.commitRaw(restApi, "true"))
+                assertEquals(HttpStatusCode.OK, heartbeat().status)
                 assertTrue(GuidedSetupPresence.activelyWalked(0L))
             }
         } finally {

@@ -31,6 +31,8 @@ import java.security.spec.ECGenParameterSpec
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
@@ -85,6 +87,72 @@ class HaOAuthProductionHttpTest {
                     assertEquals("ha.example", Url(started.getJSONObject("result").getString("authorization_url")).host)
                 }
             }
+        }
+    }
+
+    @Test fun `restoring REST cannot let an earlier HTTP sign-in replace a sidebar sign-in`() =
+        assertHttpStartDoesNotOutliveItsGrant(initiallyEnabled = true)
+
+    @Test fun `enabling REST cannot admit an HTTP sign-in that arrived while off`() =
+        assertHttpStartDoesNotOutliveItsGrant(initiallyEnabled = false)
+
+    private fun assertHttpStartDoesNotOutliveItsGrant(initiallyEnabled: Boolean) {
+        val selectingCopy = CountDownLatch(1)
+        val releaseCopy = CountDownLatch(1)
+        withOAuth(beforeCatalogue = {
+            selectingCopy.countDown()
+            check(releaseCopy.await(15, TimeUnit.SECONDS))
+        }) { fixture, exchanges ->
+            assertTrue(fixture.config.setHaConnection("http://ha.example:8123", "original"))
+            activateRestOff(fixture.config)
+            val rest = requireNotNull(SettingsRegistry.spec("rest_api"))
+            if (initiallyEnabled) assertTrue(fixture.config.commitRaw(rest, "true"))
+            testApplication {
+                application { fixture.server.mount(this) { "192.0.2.5" } }
+                startApplication()
+                val browser = createClient { followRedirects = false }
+                val start = "/api/v1/ha/oauth/panel-start?ha_url=http%3A%2F%2Fha.example%3A8123"
+                val panelHost = "127.0.0.1:8888"
+                val sidebarState = coroutineScope {
+                    val earlier = async {
+                        browser.get("$start&ui_locale=en&return_surface=configure") {
+                            header(HttpHeaders.Host, panelHost)
+                        }
+                    }
+                    val state = try {
+                        assertTrue(withContext(Dispatchers.IO) { selectingCopy.await(10, TimeUnit.SECONDS) })
+                        if (initiallyEnabled) assertTrue(fixture.config.commitRaw(rest, "false"))
+                        val sidebar = startManagedSignIn(fixture, CommandOrigin.user("fixture-user"))
+                        assertEquals(200, sidebar.status)
+                        assertTrue(fixture.config.commitRaw(rest, "true"))
+                        Url((sidebar.result as JSONObject).getString("authorization_url")).parameters["state"]
+                    } finally {
+                        releaseCopy.countDown()
+                    }
+                    val refused = earlier.await()
+                    assertEquals(HttpStatusCode.Forbidden, refused.status)
+                    assertEquals("rest_api_off", JSONObject(refused.bodyAsText()).getString("error"))
+                    state
+                }
+                browser.get("/api/v1/ha/oauth/callback?state=$sidebarState&code=fixture-code") {
+                    header(HttpHeaders.Host, panelHost)
+                }
+                assertEquals(listOf("http://ha.example:8123|fixture-code|http://127.0.0.1:8888/"), exchanges)
+                assertEquals(HttpStatusCode.Found, browser.get(start) { header(HttpHeaders.Host, panelHost) }.status)
+            }
+        }
+    }
+
+    @Test fun `REST off preserves native loopback sign-in`() = withOAuth { fixture, _ ->
+        activateRestOff(fixture.config)
+        testApplication {
+            application { fixture.server.mount(this) { "127.0.0.1" } }
+            val browser = createClient { followRedirects = false }
+            val response = browser.get("/api/v1/ha/oauth/panel-start?ha_url=http%3A%2F%2Fha.example%3A8123") {
+                header(HttpHeaders.Host, "127.0.0.1:8888")
+            }
+            assertEquals(HttpStatusCode.Found, response.status)
+            assertEquals("ha.example", Url(requireNotNull(response.headers[HttpHeaders.Location])).host)
         }
     }
 

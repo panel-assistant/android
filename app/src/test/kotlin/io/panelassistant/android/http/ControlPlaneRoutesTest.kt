@@ -18,6 +18,9 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.response.ApplicationSendPipeline
 import io.ktor.server.routing.routing
 import io.ktor.server.routing.post
 import io.ktor.server.response.respondText
@@ -40,6 +43,17 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
+import java.time.Duration
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class ControlPlaneRoutesTest {
     @get:Rule val temporary = TemporaryFolder()
@@ -99,6 +113,70 @@ class ControlPlaneRoutesTest {
                 assertEquals(3, files.size)
                 assertTrue(files.none(File::exists))
                 assertOperationLaneReleased()
+            }
+        }
+    }
+
+    @Test
+    fun `HTTP backup revoked during delivery fails as an incomplete download`() {
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            activateManagedRestPolicy(config)
+            val restApi = requireNotNull(SettingsRegistry.spec("rest_api"))
+            assertTrue(config.commitRaw(restApi, "true"))
+            val revokeFirstDownload = AtomicBoolean(true)
+            val files = ConcurrentLinkedQueue<File>()
+            val sample = "archive fixture".toByteArray()
+            val server = embeddedServer(CIO, host = "127.0.0.1", port = 0) {
+                sendPipeline.intercept(ApplicationSendPipeline.After) {
+                    if (revokeFirstDownload.compareAndSet(true, false)) {
+                        check(config.commitRaw(restApi, "false"))
+                        check(config.commitRaw(restApi, "true"))
+                    }
+                }
+                paneldRoot(
+                    allowedHosts = { emptySet() }, setupNeedsUser = { false },
+                    setupRedirectLocation = { error("unused") },
+                    restApiAuthorization = config::restApiAuthorization,
+                    directPeer = { "192.168.50.20" },
+                    observeRestApi = config::observeRestApiOptOut,
+                    serializeAdmission = config::synchronizedTransaction,
+                ) {
+                    controlPlaneRoutes(dependencies(buildBackup = { _, _ ->
+                        val file = File.createTempFile("test-backup-", ".hpb", fixture.directory)
+                        file.writeBytes(sample)
+                        files.add(file)
+                        PanelBackup.Artifact(file)
+                    }))
+                }
+            }.start(wait = false)
+            try {
+                val port = runBlocking { withTimeout(5_000) { server.engine.resolvedConnectors().single().port } }
+                val client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+                    .connectTimeout(Duration.ofSeconds(5)).build()
+                val request = HttpRequest.newBuilder(URI("http://127.0.0.1:$port/api/v1/backup"))
+                    .timeout(Duration.ofSeconds(5))
+                    .header(HttpHeaders.ContentType, ContentType.Application.FormUrlEncoded.toString())
+                    .POST(HttpRequest.BodyPublishers.ofString("allow_plaintext=1&include_companion=0"))
+                    .build()
+                fun download() = client.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray())
+                    .get(5, TimeUnit.SECONDS)
+
+                val failure = assertThrows(ExecutionException::class.java) { download() }.cause
+                assertTrue(failure is IOException && failure !is HttpTimeoutException)
+                assertEquals(1, files.size)
+                assertTrue(files.none(File::exists))
+                assertOperationLaneReleased()
+
+                val fresh = download()
+                assertEquals(200, fresh.statusCode())
+                assertEquals(sample.size.toLong(), fresh.headers().firstValueAsLong(HttpHeaders.ContentLength).orElseThrow())
+                assertArrayEquals(sample, fresh.body())
+                assertEquals(2, files.size)
+                assertTrue(files.none(File::exists))
+                assertOperationLaneReleased()
+            } finally {
+                server.stop(0, 1_000)
             }
         }
     }

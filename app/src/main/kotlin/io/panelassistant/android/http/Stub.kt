@@ -67,7 +67,8 @@ internal object StubEndpoints {
      * redirects the browser to the second. Neither is a page module's REST read, so closing the routes must not
      * end sign-in.
      */
-    val SIGN_IN = listOf("/api/v1/ha/oauth/panel-start", "/api/v1/ha/oauth/callback")
+    const val PANEL_OAUTH_START = "/api/v1/ha/oauth/panel-start"
+    val SIGN_IN = listOf(PANEL_OAUTH_START, HA_OAUTH_CALLBACK_PATH)
 
     val ENDPOINTS: Set<Pair<HttpMethod, String>> = buildSet {
         // 1. Bundle files, served from the APK.
