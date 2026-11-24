@@ -447,7 +447,7 @@ class PanelAssistantTransportOwnerTest {
         }
     }
 
-    @Test fun `LAN and relayed Profile pages guide owners using the accepted Panel Assistant hello`() {
+    @Test fun `legacy embedded Profile page offers central guidance without local controls`() {
         val versions = listOf("1.0.3", "1.0.4", "1.1.0-rc1", "1.1.0")
         val connections = versions.map { version ->
             FakeConnection(Ha.accepting(capabilities = listOf("management"), integrationVersion = version))
@@ -461,16 +461,10 @@ class PanelAssistantTransportOwnerTest {
             val central = "Manage profiles in Panel Assistant: choose All panels, then Profiles."
             testApplication {
                 application { fixture.mount(this) }
-                suspend fun lan(): String {
-                    val page = client.get("/profiles?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }
-                    assertEquals(HttpStatusCode.OK, page.status)
-                    return page.bodyAsText()
-                }
+                startApplication()
                 runTest {
                     val harness = harness(*connections.toTypedArray(), management = management)
                     fixture.usePanelAssistantTransport(harness.owner)
-                    val observed = mutableMapOf<String, String?>()
-                    val expected = mutableMapOf<String, String?>()
                     try {
                         for ((index, connection) in connections.withIndex()) {
                             val version = versions[index]
@@ -478,8 +472,6 @@ class PanelAssistantTransportOwnerTest {
                             harness.owner.replaceDemand(DEMAND.copy(routeEpoch = index.toLong()))
                             runCurrent()
                             assertEquals(PanelAssistantTransportPhase.CONNECTED, harness.owner.status.phase)
-                            expected["$version LAN"] = text
-                            observed["$version LAN"] = guidance(lan())
 
                             val requestId = "profile-page"
                             val reply = CompletableDeferred<JSONObject>()
@@ -493,16 +485,16 @@ class PanelAssistantTransportOwnerTest {
                             )
                             connection.inbound.send(request.toString())
                             val response = withContext(Dispatchers.Default) { withTimeout(10_000) { reply.await() } }
-                            assertEquals("applied", response.getString("outcome"))
+                            assertEquals(response.toString(), "applied", response.getString("outcome"))
                             val embedded = response.getString("result")
                             assertTrue(Regex("<body[^>]*data-ui-relay").containsMatchIn(embedded))
-                            expected["$version embed"] = text
-                            observed["$version embed"] = guidance(embedded)
+                            assertEquals(version, text, guidance(embedded))
+                            assertFalse(embedded.contains("class=\"nav\""))
+                            assertFalse(embedded.contains("assets/profiles.js"))
+                            for (control in listOf("profile-auto", "profile-rollback", "profile-export", "profile-modal")) {
+                                assertFalse(embedded.contains("id=\"$control\""))
+                            }
                         }
-                        harness.owner.replaceDemand(null)
-                        expected["Disconnected LAN"] = null
-                        observed["Disconnected LAN"] = guidance(lan())
-                        assertEquals(expected, observed)
                     } finally { harness.owner.close() }
                 }
             }

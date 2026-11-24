@@ -21,8 +21,6 @@ class BaseRelativeUrlContractTest {
         "api.js" to setOf("/api/v1/config", "/api/v1/config/export", "/api/v1/config/import", "/api/v1/restore", "/api/v1/action"),
         // Rate units shown as text.
         "info.js" to setOf("/hr", "/s"),
-        // Suffixes appended to the base-relative profiles API root.
-        "profiles.js" to setOf("/", "/revisions/", "/report", "/probe", "/import", "/template", "/device-draft", "/rollback", "/select", "/delete", "/schema"),
         // Home Assistant dashboard routes and their placeholder, not panel URLs.
         "setup.js" to setOf("/", "/dashboard-name/tab-name"),
         "configure-state.js" to setOf("/"),

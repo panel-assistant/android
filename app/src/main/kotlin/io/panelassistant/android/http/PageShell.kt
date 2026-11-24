@@ -47,7 +47,6 @@ internal class PageShell(
             setup +
             tab("dashboard", "./", strings.get("shell.nav.dashboard")) +
             tab("configure", "configure", strings.get("shell.nav.configure")) +
-            tab("profiles", "profiles", strings.get("shell.nav.profile")) +
             (if (config.dashboardEntityServerManaged) "" else tab("entities", "entities", strings.get("shell.nav.entities"))) +
             tab("install", "install", strings.get("shell.nav.install")) +
             tab("logs", "logs", strings.get("shell.nav.logs")) +
@@ -63,7 +62,7 @@ internal class PageShell(
      * scripts loaded ahead of the shared switcher/buildwatch pair.
      */
     fun pageShell(
-        active: String,
+        active: String?,
         sectionTitle: String? = null,
         bodyAttrs: String,
         rightControls: String,
@@ -108,6 +107,9 @@ internal class PageShell(
      content is parsed and publishes the final header height without causing a post-paint card-wall shift. -->
 <script src="assets/switcher.js"></script>
 """
+        val topBar = active?.let {
+            """<div class="topbar">$header${navBar(it, strings, preserveExplicitEnglish, embed?.hiddenTabs.orEmpty())}</div>"""
+        }.orEmpty()
         val versionNotice = notice(
             NoticeSeverity.UPDATE, strings,
             title = esc(strings.get("shell.new_version.installed")),
@@ -135,7 +137,7 @@ var b=typeof Blob!=='undefined'&&r.result instanceof Blob?r.result:new Blob([typ
 var named=((r.headers&&r.headers['content-disposition'])||'').match(/filename="?([^";]+)"?/);
 var u=URL.createObjectURL(b);if(w){w.location.href=u;}else{var l=document.createElement('a');l.href=u;l.download=named?named[1]:(a.getAttribute('data-file')||'');document.body.appendChild(l);l.click();l.remove();}
 setTimeout(function(){URL.revokeObjectURL(u);},60000);}).catch(function(err){if(w)w.close();window.alert(String(err&&err.message||err));});});</script></head><body $bodyAttrs$embedAttr$hardenedAttr><div class="wrap">
-<div class="topbar">$header${navBar(active, strings, preserveExplicitEnglish, embed?.hiddenTabs.orEmpty())}</div>
+$topBar
 $switcher<div id="halifebar" class="notice" style="display:none"></div>
 <div id="hanetbar" class="notice" style="display:none"></div>
 $versionNotice

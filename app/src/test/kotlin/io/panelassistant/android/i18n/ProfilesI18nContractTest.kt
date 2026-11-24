@@ -6,7 +6,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import io.panelassistant.android.device.profile.ProfilePresentation
-import org.json.JSONArray
 
 /**
  * Exact release exceptions approved after semantic review. A fallback is never admitted by state
@@ -21,12 +20,10 @@ internal val APPROVED_PROFILES_ENGLISH_FALLBACKS: Set<Pair<String, String>> = se
     "it" to "profiles.report.hardware",
 )
 
-/** Catalogue boundary for local profile status and retained native presentation codes. */
+/** Catalogue boundary for retained profile strings and native presentation codes. */
 class ProfilesI18nContractTest {
     private val assets = File("src/main/assets")
     private val sourceFile = File(assets, "i18n/en.json")
-    private val profilesScript = File(assets, "profiles.js")
-    // Source-text reason: scans shipped profiles.js key/fallback bindings as translation catalogue input.
     private val releaseTargetLocales = AppLocale.RELEASE_LOCALES.filterNot { it == AppLocale.ENGLISH }
 
     @Test fun `each presentation code names one record whose placeholders are its parameters`() {
@@ -45,25 +42,6 @@ class ProfilesI18nContractTest {
                     record.placeholders.mapTo(sortedSetOf()) { it.removePrefix("{").removeSuffix("}") },
                 )
             }
-        }
-    }
-
-    @Test fun `literal browser fallbacks equal their authoritative English records`() {
-        val source = SourceCatalogue.parse(sourceFile.readText())
-        val bindings = Regex("""\bt\(\s*(\"(?:\\.|[^\"\\])*\")\s*,\s*(\"(?:\\.|[^\"\\])*\")""")
-            .findAll(profilesScript.readText())
-            .map { match -> JSONArray("[${match.groupValues[1]},${match.groupValues[2]}]") }
-            .map { values -> values.getString(0) to values.getString(1) }
-            .filter { (key, _) -> key.startsWith("profiles.") }
-            .toList()
-
-        assertTrue("Profiles browser must expose literal English-safe fallback bindings", bindings.isNotEmpty())
-        bindings.forEach { (key, fallback) ->
-            assertEquals(
-                "$key browser fallback drifted from the authoritative English record",
-                checkNotNull(source.strings[key]) { "browser consumes missing English record $key" }.text,
-                fallback,
-            )
         }
     }
 

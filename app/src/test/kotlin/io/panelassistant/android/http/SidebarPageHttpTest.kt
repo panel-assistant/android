@@ -17,7 +17,7 @@ import org.junit.Test
 /** Every page the sidebar's embed link loads, asked for the way Panel Assistant asks: a `page.<name>` over the panel's session. */
 class SidebarPageHttpTest {
     private val pages = mapOf(
-        "info" to "/", "configure" to "/configure", "setup" to "/setup", "profiles" to "/profiles",
+        "info" to "/", "configure" to "/configure", "setup" to "/setup",
         "install" to "/install", "logs" to "/logs", "entities" to "/entities",
     )
 
@@ -75,6 +75,7 @@ class SidebarPageHttpTest {
 
                 val on = relayedPages(fixture).mapValues { (_, html) -> withoutBodyBuild(html) }
                 on.forEach { (page, html) ->
+                    assertFalse("page.$page offers the old Profile tab", html.contains("href=\"profiles?"))
                     identity.forEach { value -> assertFalse("page.$page names $value", html.contains(value)) }
                     dashboardState.forEach { value -> assertFalse("page.$page carries $value", html.contains(value)) }
                     // The Install page's body is still rendered from the panel's state, its mode included.

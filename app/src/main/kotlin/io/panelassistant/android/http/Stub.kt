@@ -52,7 +52,7 @@ import org.json.JSONObject
 internal object StubEndpoints {
     /** The rendered pages and the `page.<name>` each one answers. */
     val PAGES: Map<String, String> = linkedMapOf(
-        "/" to "info", "/configure" to "configure", "/setup" to "setup", "/profiles" to "profiles",
+        "/" to "info", "/configure" to "configure", "/setup" to "setup",
         "/install" to "install", "/logs" to "logs", "/entities" to "entities",
     )
     val HEALTH = listOf("/health", "/api/v1/health")

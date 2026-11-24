@@ -517,7 +517,7 @@ class PaneldServer internal constructor(
                 // other tabs are dedicated pages that consume /api/v1.
                 configurePageRoute(::requestStrings, { pages }) { strings, embedded -> configurePageHandler().body(strings, embedded) }
                 setupPageRoute(::requestStrings, { pages }, ::buildToken)
-                profilesPageRoute(::requestStrings, { pages }) {
+                profilesPageRoute(::requestStrings, { pages }, ::buildToken) {
                     panelAssistantTransport?.status
                         ?.takeIf { it.phase == PanelAssistantTransportPhase.CONNECTED }
                         ?.session
@@ -1238,7 +1238,7 @@ class PaneldServer internal constructor(
         /** HTML pages that follow the panel into guided setup while it is waiting on a person. `/setup`
          *  itself, the API, assets and the OAuth callback are deliberately absent. */
         internal val WIZARD_REDIRECT_PAGES = setOf(
-            "/", "/configure", "/profiles", "/install", "/logs", "/entities", "/api",
+            "/", "/configure", "/install", "/logs", "/entities", "/api",
         )
 
 

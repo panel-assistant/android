@@ -10,7 +10,6 @@ import { measureLayout } from './language-layout/measure.mjs';
 
 const { catalogues, locales, scales } = await loadCatalogues();
 const configure = PAGES.find((page) => page.name === 'configure');
-const profiles = PAGES.find((page) => page.name === 'profiles');
 const entities = PAGES.find((page) => page.name === 'entities');
 const server = await startLayoutServer(PAGES, catalogues, locales);
 const origin = `http://127.0.0.1:${server.address().port}`;
@@ -180,7 +179,7 @@ for (const browserName of BROWSERS) {
 
 test('breakpoint views are selected', () => {
   const views = selection(PAGES, locales).views;
-  for (const name of ['profiles-519', 'profiles-520', 'profiles-856', 'profiles-857', 'profiles-1049', 'profiles-1050', 'api-320']) assert.ok(views.includes(name), name);
+  for (const name of ['api-320']) assert.ok(views.includes(name), name);
 });
 
 test('the CI layout jobs cover exactly the gate pages and browsers', async () => {
