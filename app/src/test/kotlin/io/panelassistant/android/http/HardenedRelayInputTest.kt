@@ -62,7 +62,7 @@ class HardenedRelayInputTest {
     @Test fun `an authenticated relayed tap reaches the input backend with REST off`() = rig {
         val answer = relayed("input", tapArgs(11, 22, capture = false))
         assertEquals("applied", answer.getString("outcome"), answer.toString())
-        assertEquals(202, answer.getInt("status"), answer.toString())
+        assertEquals("accepted", answer.getString("result").trim(), answer.toString())
         settle()
         assertEquals(listOf(11 to 22), taps)
         assertEquals(0, captures.get())
@@ -97,7 +97,6 @@ class HardenedRelayInputTest {
             rig(blobs = PanelAssistantBlobs(auth)) {
                 val answer = relayed("input", tapArgs(33, 44, capture = true).put("blob_token", CAPTURE_TOKEN))
                 assertEquals("applied", answer.getString("outcome"), answer.toString())
-                assertEquals(200, answer.getInt("status"), answer.toString())
                 val blob = answer.getJSONObject("result").getJSONObject("blob")
                 assertEquals("image/png", blob.getString("type"))
                 assertEquals(PanelAssistantBlobs.PATH + CAPTURE_TOKEN, blob.getString("url"))

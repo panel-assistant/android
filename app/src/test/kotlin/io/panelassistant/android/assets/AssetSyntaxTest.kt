@@ -332,33 +332,39 @@ class AssetSyntaxTest {
         }
     }
 
-    @Test fun secretConfigExportHandlesApprovalInPageBeforeDownloading() {
+    @Test fun secretConfigExportShowsRefusalInPageAndDownloadsOnSuccess() {
         val dir = assetsDir
         assumeTrue("assets dir not found (skipping)", dir != null)
         Node.assumeAvailable()
         val script = """
             const fs=require('fs'),vm=require('vm');const mode=process.argv[2];let clicks=0;
             function element(tag){return {style:{},dataset:{selfName:'test-panel'},textContent:'',disabled:false,children:[],
-              appendChild(v){this.children.push(v);return v},click(){clicks++},remove(){},setAttribute(){},removeAttribute(){}}}
+              appendChild(v){this.children.push(v);return v},click(){clicks++},remove(){},setAttribute(k,v){this[k]=v},removeAttribute(k){delete this[k]}}}
             const out=element('p'),button=element('button'),body=element('body');
             global.window=global;global.document={title:'Panel · Install',body,getElementById:id=>id==='cfg-export-result'?out:(id==='pswitch'?element('select'):null),
-              querySelector(){return null},querySelectorAll(){return []},createElement:tag=>element(tag),addEventListener(){}};
+              querySelector(){return null},querySelectorAll(){return []},createElement:tag=>element(tag),createTextNode:text=>({textContent:text}),addEventListener(){}};
             global.URL={createObjectURL:()=> 'blob:test',revokeObjectURL(){}};
             global.fetch=url=>{
               if(url==='api/v1/radio')return Promise.resolve({json:()=>Promise.resolve({present:false})});
-              if(mode==='approval')return Promise.resolve({status:202,ok:true,json:()=>Promise.resolve({error:'approval-required',message:'Approve exact export on the panel.'})});
+              if(mode==='refused')return Promise.resolve({status:403,ok:false,json:()=>Promise.resolve({error:'rest_api_off'})});
               // The export route answers its bundle as JSON (ConfigBundleRoutes).
               return Promise.resolve({status:200,ok:true,headers:{get:n=>/^content-type$/i.test(n)?'application/json':null,forEach(){}},json:()=>Promise.resolve({settings:{friendly_name:'test-panel'}})});
             };
-            ${NodeI18n.REAL_BRIDGE}vm.runInThisContext(fs.readFileSync(process.argv[1],'utf8'));
+            ${NodeI18n.REAL_BRIDGE}
+            const i18n=global.HaI18n;
+            global.HaI18n={...i18n,locale:'de',t:(key,fallback,values)=>
+              key==='install.backup.dynamic.export_failed_prefix'?'Export fehlgeschlagen:':i18n.t(key,fallback,values)};
+            vm.runInThisContext(fs.readFileSync(process.argv[1],'utf8'));
             global.configExport(true,button);
             setImmediate(()=>setImmediate(()=>{
-              if(mode==='approval'){
-                if(out.textContent!=='Approve exact export on the panel.'||clicks!==0||button.disabled)process.exit(2);
+              if(mode==='refused'){
+                if(out.children[0]?.textContent!=='Export fehlgeschlagen:'||
+                  out.children[2]?.textContent!=='rest_api_off'||out.children[2]?.lang!=='en'||
+                  clicks!==0||button.disabled)process.exit(2);
               }else if(clicks!==1||button.disabled||!out.textContent.includes('stored credentials'))process.exit(3);
             }));
         """.trimIndent()
-        for (mode in listOf("approval", "success")) {
+        for (mode in listOf("refused", "success")) {
             val (code, out) = Node.run("-e", script, File(dir, "install.js").absolutePath, mode)
             assertEquals("Secret config export flow failed ($mode):\n$out", 0, code)
         }

@@ -659,11 +659,18 @@ class RestApiOffTest {
                     assertTrue(config.recordRestApiSession(emptyList(), null))
                 }
             },
-            Row("LAN /ui socket", "owner-only-setting") { values ->
+            Row("LAN /ui socket", "forbidden") { values ->
+                grant(config)
                 peer(lan)
-                val answer = socketSettings(values)
-                assertEquals("refused", answer.getString("outcome"), answer.toString())
-                answer.getJSONObject("result").getString("error")
+                try {
+                    val answer = socketSettings(values)
+                    assertEquals("refused", answer.getString("outcome"), answer.toString())
+                    val error = answer.getJSONObject("result").getString("error")
+                    assertEquals(if (config.restApi) "owner-only-setting" else "rest_api_off", error)
+                    "forbidden"
+                } finally {
+                    assertTrue(config.recordRestApiSession(emptyList(), null))
+                }
             },
             Row("Panel Assistant's settings op", "not-commandable") { values ->
                 val reply = manage(fixture, JSONObject(values), CommandOrigin.panelAssistant())

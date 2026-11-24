@@ -169,6 +169,7 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
     }
 
     @Test fun anOldModePreferenceDoesNotHoldRestOrSessionRestoresForApproval() = withFullReadServer { config, fixture ->
+        fixture.enableRestoreCapabilityRefresh()
         config.edit { putBoolean("device_local_hardened_security", true) }
         activateManagedRestPolicy(config)
         assertTrue(config.commitRaw(requireNotNull(SettingsRegistry.spec("rest_api")), "true"))
@@ -185,13 +186,14 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
             val body = http.bodyAsText()
             assertEquals(body, HttpStatusCode.OK, http.status)
             assertEquals("started", JSONObject(body).optString("status"))
-            assertTrue(awaitCondition { !InstallProgress.running })
+            assertRestoreCompleted()
             assertEquals("Over HTTP", config.friendlyName)
         }
 
         val reply = restore(fixture, backup("friendly_name" to "Over the session"), dryRun = "0")
         assertEquals(reply.toString(), "applied", reply.outcome)
-        assertTrue(awaitCondition { !InstallProgress.running })
+        assertEquals("started", (reply.result as JSONObject).optString("status"))
+        assertRestoreCompleted()
         assertEquals("Over the session", config.friendlyName)
         assertTrue("no restore waits on local approval", LocalApprovalBroker.instance.pending().isEmpty())
     }
@@ -363,6 +365,10 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
     private fun applyRestore(fixture: PaneldServerHttpFixture, values: Map<String, String>) {
         val reply = restore(fixture, backup(*values.toList().toTypedArray()), dryRun = "0")
         assertEquals(reply.toString(), "applied", reply.outcome)
+        assertRestoreCompleted()
+    }
+
+    private fun assertRestoreCompleted() {
         assertTrue(awaitCondition { !InstallProgress.running })
         val result = JSONObject(InstallProgress.json()).getJSONObject("result")
         assertTrue(result.toString(), result.optString("status") in setOf("succeeded", "partial"))

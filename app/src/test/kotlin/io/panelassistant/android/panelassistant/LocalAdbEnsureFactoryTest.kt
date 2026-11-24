@@ -10,20 +10,25 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 
 internal class LocalAdbEnsureFactoryTest : PanelRuntimeRig() {
-    private class NoStagingContext : ContextWrapper(null) {
+    @get:Rule val temporary = TemporaryFolder()
+
+    private class NoStagingContext(private val noBackup: File) : ContextWrapper(null) {
         var stagingReads = 0
         override fun getApplicationContext(): Context = this
+        override fun getNoBackupFilesDir(): File = noBackup
         override fun getAssets(): AssetManager { stagingReads++; error("bootstrap must not read assets") }
         override fun getCacheDir(): File { stagingReads++; error("bootstrap must not stage files") }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun theRealFactoryUsesTheMainEndpointWithoutPublishingOrStagingRecovery() = runTest {
-        val context = NoStagingContext()
+        val context = NoStagingContext(temporary.newFolder())
         val wire = MainRecoveryWireFixture()
         val config = newConfig(MemoryPreferences(), object : ContentResolver(null) {})
         val runtime = LocalAdbRuntime.create(context, backgroundScope, config, wire.client, StandardTestDispatcher(testScheduler))
@@ -39,7 +44,7 @@ internal class LocalAdbEnsureFactoryTest : PanelRuntimeRig() {
 
     @Test fun theRealFactoryReportsOldMissingAndStaleMainHelpersUnavailableWithoutStaging() = runTest {
         for (mode in listOf("missing", "old", "stale", "lost")) {
-            val context = NoStagingContext()
+            val context = NoStagingContext(temporary.newFolder())
             val wire = MainRecoveryWireFixture().apply {
                 when (mode) {
                     "missing" -> missing = true

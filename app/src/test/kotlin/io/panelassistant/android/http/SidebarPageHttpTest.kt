@@ -35,9 +35,11 @@ class SidebarPageHttpTest {
     private fun relayedPages(fixture: PaneldServerHttpFixture): Map<String, String> =
         pages.keys.associateWith { relay(fixture, "page.$it", JSONObject().put("embed", "v=1;lang=en")).result as String }
 
+    private fun bodyTag(html: String): MatchResult = requireNotNull(Regex("<body[^>]*>").find(html)) { html }
+
     /** Panel Assistant reads the build from the body tag to choose its script bundle; everything else is checked. */
     private fun withoutBodyBuild(html: String): String {
-        val body = requireNotNull(Regex("<body[^>]*>").find(html)) { html }
+        val body = bodyTag(html)
         assertTrue("the body tag still carries the build Panel Assistant reads", body.value.contains(" data-build=\""))
         return html.replaceRange(body.range, body.value.replace(Regex(" data-build=\"[^\"]*\""), ""))
     }
@@ -71,7 +73,7 @@ class SidebarPageHttpTest {
                 (identity + "id=\"camtbl\"").forEach { value -> assertTrue("a LAN page carries $value", lan.values.any { it.contains(value) }) }
                 lan.forEach { (page, html) ->
                     assertFalse("direct $page contains retired mode markup", html.contains("data-hardened"))
-                    assertTrue("direct $page uses the local UI socket", html.contains("data-ui-socket=\"ui\""))
+                    assertTrue("direct $page uses the local UI socket", bodyTag(html).value.contains(" data-ui-socket=\"ui\""))
                 }
 
                 val on = relayedPages(fixture).mapValues { (_, html) -> withoutBodyBuild(html) }
@@ -79,8 +81,10 @@ class SidebarPageHttpTest {
                     identity.forEach { value -> assertFalse("page.$page names $value", html.contains(value)) }
                     dashboardState.forEach { value -> assertFalse("page.$page carries $value", html.contains(value)) }
                     assertFalse("page.$page contains retired mode markup", html.contains("data-hardened"))
-                    assertTrue("page.$page uses the sidebar relay", html.contains("data-ui-relay"))
-                    assertFalse("page.$page opens a direct UI socket", html.contains("data-ui-socket"))
+                    // Shared scripts mention both transports. The body selects the transport for this page.
+                    val body = bodyTag(html).value
+                    assertTrue("page.$page uses the sidebar relay", body.contains(" data-ui-relay"))
+                    assertFalse("page.$page selects the direct UI socket", body.contains(" data-ui-socket"))
                 }
                 panelState(on = false)
                 val off = relayedPages(fixture).mapValues { (_, html) -> withoutBodyBuild(html) }
