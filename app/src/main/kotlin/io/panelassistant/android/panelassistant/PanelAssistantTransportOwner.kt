@@ -3,6 +3,7 @@ package io.panelassistant.android.panelassistant
 import android.util.Log
 import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.HaConnectionRoute
+import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.haOriginChanges
 import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
@@ -416,7 +417,7 @@ internal class PanelAssistantTransportOwner(
     private sealed interface Retry {
         val refusal: String?
 
-        data class Fast(override val refusal: String? = null, val certificateBlocked: Boolean = false) : Retry
+        data class Fast(override val refusal: String? = null, val certificateBinding: HaConnectionRoute? = null) : Retry
         data class Slow(override val refusal: String) : Retry
     }
 
@@ -449,9 +450,10 @@ internal class PanelAssistantTransportOwner(
                     token == null && session.transientEvidence.fault != HaTransportFault.NONE ->
                         Retry.Fast(
                             REFUSAL_ROUTE_UNAVAILABLE,
-                            certificateBlocked = !session.notAttempted &&
-                                session.transientEvidence.fault == HaTransportFault.TLS_TRUST &&
-                                !haOriginChanges(demand.credential.url, session.baseUrl),
+                            certificateBinding = session.connectionFailure?.takeIf {
+                                !session.notAttempted && it.binding.owner == demand.credential &&
+                                    it.isBoundCertificateRefusal()
+                            }?.binding,
                         )
                     // No credential is configured, or none could be judged yet.
                     token == null -> Retry.Fast(REFUSAL_CREDENTIAL_UNAVAILABLE)
@@ -660,10 +662,11 @@ internal class PanelAssistantTransportOwner(
                 // Network, TLS, frame bound, closed socket, malformed reply or liveness: never parks.
                 Retry.Fast(
                     REFUSAL_TRANSPORT,
-                    certificateBlocked = connection == null && attemptedRoute?.let {
-                        it.owner == demand.credential && !haOriginChanges(demand.credential.url, it.url)
-                    } == true &&
-                        HaTransportFault.classify(failure) == HaTransportFault.TLS_TRUST,
+                    certificateBinding = attemptedRoute?.takeIf {
+                        connection == null && it.owner == demand.credential &&
+                            HaConnectionRoutes.isBoundHttpsOrigin(it.owner, it.url) &&
+                            HaTransportFault.classify(failure) == HaTransportFault.TLS_TRUST
+                    },
                 ).also {
                     log("native transport attempt failed: ${failure.javaClass.simpleName}: ${failure.message.orEmpty()}")
                 }
@@ -696,22 +699,23 @@ internal class PanelAssistantTransportOwner(
                 }
             }
             // Surface the native failure even when the dashboard remains admitted.
-            val certificateBlocked = retry is Retry.Fast && retry.certificateBlocked
+            val certificateBinding = (retry as? Retry.Fast)?.certificateBinding?.takeIf(auth::isCurrent)
             publish(run, PanelAssistantTransportStatus(
                 PanelAssistantTransportPhase.WAITING,
                 attempt,
-                if (certificateBlocked) REFUSAL_CERTIFICATE_UNTRUSTED else retry.refusal,
+                if (certificateBinding != null) REFUSAL_CERTIFICATE_UNTRUSTED else retry.refusal,
                 slowRetry = retry is Retry.Slow,
             ))
             // A nudge that arrived while connected, or before Home Assistant answered with a reason to
             // wait slowly, describes a network that is already in use.
             if (hadSession || retry is Retry.Slow) nudges.tryReceive()
             val localAdb = management?.localAdb.takeIf {
-                certificateBlocked && certificateLeaseOwner == demand.credential
+                certificateBinding != null && certificateLeaseOwner == demand.credential
             }
             val recoveryWait = localAdb?.certificateRecoveryWaitMs()
             if (recoveryWait == 0L) localAdb.recoverCertificate {
-                generation.get() == run && certificateLeaseOwner == demand.credential
+                generation.get() == run && certificateLeaseOwner == demand.credential &&
+                    certificateBinding != null && auth.isCurrent(certificateBinding)
             }
             // Probe again at the deadline. Only a fresh certificate refusal may reopen ADB.
             val retryWait = recoveryWait?.takeIf { it > 0 }?.let { minOf(delayMs, it) } ?: delayMs

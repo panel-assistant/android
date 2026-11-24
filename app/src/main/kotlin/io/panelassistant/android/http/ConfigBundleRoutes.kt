@@ -157,13 +157,12 @@ internal class ConfigBundleRoutes(
         }
         // An error, not a warning: `?strict=1` refuses the whole import, an import of nothing else is rejected,
         // and any other reports `partial`, since it did not write everything it was given.
-        HaTrustedCertificatesAdmission.refusal(call.origin, accepted, HaTrustedCertificatesAdmission.Current.of(config))?.let {
+        val origin = call.origin
+        val certificateState = config.synchronizedTransaction { HaTrustedCertificatesAdmission.Current.of(config) }
+        HaTrustedCertificatesAdmission.refusal(origin, accepted, certificateState)?.let {
             accepted.remove(HaTrustedCertificatesAdmission.KEY)
             skipped += HaTrustedCertificatesAdmission.KEY
             errors += "${HaTrustedCertificatesAdmission.KEY}: $it"
-        }
-        if (HaTrustedCertificatesAdmission.clearsOnOriginChange(accepted, HaTrustedCertificatesAdmission.Current.of(config))) {
-            accepted[HaTrustedCertificatesAdmission.KEY] = ""
         }
         val strict = call.request.queryParameters["strict"] == "1"
         if ((strict && errors.isNotEmpty()) || (accepted.isEmpty() && errors.isNotEmpty())) {
@@ -186,7 +185,7 @@ internal class ConfigBundleRoutes(
             val current = values.currentValues()
             call.respondText(
                 configDryRunJson(
-                    configPreviewDiff(current, accepted),
+                    configPreviewDiff(current, HaTrustedCertificatesAdmission.withOriginChange(accepted, certificateState)),
                     skipped,
                     warn + errors.map { "would skip (invalid): $it" },
                     configConcurrencyHash(current),
@@ -214,7 +213,9 @@ internal class ConfigBundleRoutes(
         ) return
         val applyResult = try {
             transaction.applyAccepted(
-                accepted, expectedConfig.ifEmpty { null }, haBindingOwnerAuthorized = haBindingOwnerAuthorized,
+                accepted, expectedConfig.ifEmpty { null },
+                haBindingOwnerAuthorized = haBindingOwnerAuthorized,
+                importCertificateOrigin = origin,
             )
         } catch (refused: ConfigLiveApplyRefused) {
             // External effects do not share the preference transaction. Report the durable ordinary
@@ -238,6 +239,15 @@ internal class ConfigBundleRoutes(
                 val actual = configConcurrencyHash(values.currentValues())
                 call.respondText(
                     """{"status":"stale-preview","expected_cfg":${jsonStr(expectedConfig)},"actual_cfg":${jsonStr(actual)}}""",
+                    ContentType.Application.Json,
+                    HttpStatusCode.Conflict,
+                )
+                return
+            }
+            is ApplyAcceptedResult.HaCertificateRefused -> {
+                val key = HaTrustedCertificatesAdmission.KEY
+                call.respondText(
+                    importJson("rejected", emptyList(), skipped + key, warn, errors + "$key: ${applyResult.message}"),
                     ContentType.Application.Json,
                     HttpStatusCode.Conflict,
                 )
@@ -293,17 +303,9 @@ internal class ConfigBundleRoutes(
         }
         preserveUnconfiguredZigbeeOwnership(accepted, config.zigbeeRouterConfigured)
         if (rejectHardenedNetworkAdb(call, accepted["network_adb"])) return
-        val skipped = unavailableRestoreSettings(accepted, capabilities()).toMutableList()
+        val skipped = unavailableRestoreSettings(accepted, capabilities())
         skipped.forEach { accepted.remove(it) }
-        val warnings = skipped.map { "$it: unavailable on this panel" }.toMutableList()
-        HaTrustedCertificatesAdmission.refusal(call.origin, accepted, HaTrustedCertificatesAdmission.Current.of(config))?.let {
-            accepted.remove(HaTrustedCertificatesAdmission.KEY)
-            skipped += HaTrustedCertificatesAdmission.KEY
-            warnings += "${HaTrustedCertificatesAdmission.KEY}: $it"
-        }
-        if (HaTrustedCertificatesAdmission.clearsOnOriginChange(accepted, HaTrustedCertificatesAdmission.Current.of(config))) {
-            accepted[HaTrustedCertificatesAdmission.KEY] = ""
-        }
+        val warnings = skipped.map { "$it: unavailable on this panel" }
         val haBindingOwnerAuthorized = call.origin.canChangeHaBinding
         if (!haBindingOwnerAuthorized && config.importRequiresHaBindingOwner(accepted)) {
             call.respondHaBindingOwnerRequired()

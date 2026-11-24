@@ -26,9 +26,8 @@ import io.panelassistant.android.security.HaServerTrust
  * Every other LAN write that would change the value is refused with [REFUSAL_MESSAGE]. A write that carries the
  * value already stored changes nothing and is always admitted, so an export imported back round-trips.
  *
- * This is the one place the rule lives: the Configure POST, configuration import, revision restore and backup
- * restore all ask [refusal], then [clearsOnOriginChange]. To reverse the LAN restriction, return null from
- * [refusal] for a peer.
+ * The Configure POST, configuration import and backup restore use [refusal] and [clearsOnOriginChange].
+ * Settings revisions exclude Home Assistant connection data.
  */
 internal object HaTrustedCertificatesAdmission {
     const val KEY: String = HaServerTrust.SETTING_KEY

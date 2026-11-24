@@ -2,6 +2,9 @@ package io.panelassistant.android.util
 
 import io.ktor.client.plugins.websocket.webSocketSession
 import io.ktor.websocket.close
+import io.panelassistant.android.Config
+import io.panelassistant.android.fakePreferences
+import io.panelassistant.android.haTrustBinding
 import io.panelassistant.android.security.HaServerTrust
 import java.io.File
 import java.net.InetAddress
@@ -63,7 +66,7 @@ class HaWebSocketClientsTlsTest {
         @JvmStatic
         @AfterClass
         fun removeTrustProvider() {
-            HaServerTrust.setSource { HaServerTrust.Snapshot.EMPTY }
+            HaServerTrust.setSource(null)
             Security.removeProvider(HaServerTrust.PROVIDER_NAME)
         }
     }
@@ -81,7 +84,7 @@ class HaWebSocketClientsTlsTest {
 
         /** What Panel Assistant would have delivered for a Home Assistant bound at [haUrl]. */
         fun deliveredFor(haUrl: String) = HaServerTrust.setSource {
-            HaServerTrust.Snapshot(HaServerTrust.hostOf(haUrl), listOf(certificate))
+            HaServerTrust.Binding(haUrl, HaServerTrust.toPem(listOf(certificate)))
         }
     }
 
@@ -169,10 +172,40 @@ class HaWebSocketClientsTlsTest {
         connect(material) { port -> "wss://localhost:$port/api/websocket" }.getOrThrow()
     }
 
+    @Test fun eachNewHandshakeUsesTheCurrentCertificateAndHomeAssistantBinding() {
+        assumeTrue("keytool unavailable in this environment", keytoolAvailable)
+        val material = TlsMaterial()
+        val config = Config(fakePreferences().instance)
+        val original = HaServerTrust.toPem(listOf(material.certificate))
+        val rotated = requireNotNull(javaClass.getResource("/ha-server-trust/selfB.pem")).readText()
+        fun commitBinding(url: String, pem: String) = assertTrue(config.durableCommit {
+            putString("ha_url", url)
+            putString(HaServerTrust.SETTING_KEY, pem)
+        })
+        fun connectToServer() = connect(material) { port -> "wss://localhost:$port/api/websocket" }
+
+        HaServerTrust.setSource(config::haTrustBinding)
+        try {
+            commitBinding("https://localhost:8123", original)
+            connectToServer().getOrThrow()
+
+            commitBinding("https://localhost:8123", rotated)
+            assertTrue("rotating trust must refuse the old certificate", connectToServer().isFailure)
+
+            commitBinding("https://localhost:8123", original)
+            connectToServer().getOrThrow()
+
+            commitBinding("https://ha.example:8123", original)
+            assertTrue("rebinding must refuse the same certificate on the previous host", connectToServer().isFailure)
+        } finally {
+            HaServerTrust.setSource(null)
+        }
+    }
+
     @Test fun withoutTheDeliveredCertificateTheUpgradeIsRefused() {
         assumeTrue("keytool unavailable in this environment", keytoolAvailable)
         val material = TlsMaterial()
-        HaServerTrust.setSource { HaServerTrust.Snapshot.EMPTY }
+        HaServerTrust.setSource(null)
         assertTrue(connect(material) { port -> "wss://localhost:$port/api/websocket" }.isFailure)
         // Delivered, but for another Home Assistant: never trusted here.
         material.deliveredFor("https://ha.example:8123")

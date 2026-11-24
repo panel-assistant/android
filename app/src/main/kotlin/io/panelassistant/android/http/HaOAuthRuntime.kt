@@ -140,6 +140,7 @@ internal class HaOAuthRuntime(
         }
         when (result.getOrThrow()) {
             ApplyAcceptedResult.Stale,
+            is ApplyAcceptedResult.HaCertificateRefused,
             ApplyAcceptedResult.HaBindingOwnerRequired -> return HaOAuthCompletion.Stale
             ApplyAcceptedResult.CommitFailed,
             is ApplyAcceptedResult.CompatibilityRefused -> return HaOAuthCompletion.CommitFailed

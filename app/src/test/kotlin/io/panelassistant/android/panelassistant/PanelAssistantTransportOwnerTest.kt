@@ -9,6 +9,7 @@ import io.ktor.server.testing.testApplication
 import io.panelassistant.android.AudioPlayer
 import io.panelassistant.android.Config
 import io.panelassistant.android.HaAuthOwner
+import io.panelassistant.android.HaConnectionFailure
 import io.panelassistant.android.HaConnectionRoute
 import io.panelassistant.android.control.ManagedNetworkAdb
 import io.panelassistant.android.configOwnerRefreshPlan
@@ -1709,7 +1710,7 @@ class PanelAssistantTransportOwnerTest {
             })
             harness.session = {
                 if (blocked && routeProofFails) {
-                    HaApiSession(OWNER.url, null, transientEvidence = HaTransportEvidence(HaTransportFault.TLS_TRUST))
+                    failedCertificateRecoverySession(OWNER)
                 } else {
                     HaApiSession(OWNER.url, "token", owner = OWNER, route = HaConnectionRoute(OWNER, OWNER.url, 0))
                 }
@@ -1757,7 +1758,11 @@ class PanelAssistantTransportOwnerTest {
     }
 
     @Test fun onlyACurrentCertificateRefusalOutsideHardenedMayReopenTheLease() = runTest {
-        for (control in listOf("ordinary failure", "Hardened at submit", "retired at submit", "new owner", "new server")) {
+        val controls = listOf(
+            "ordinary failure", "sibling failure", "Hardened at submit", "retired at submit",
+            "route retired at submit", "new owner", "new server",
+        )
+        for (control in controls) {
             val lease = RecoveryLeaseEndpoint()
             var hardened = false
             val (management, connection) = certificateRecoveryRig(lease) { hardened }
@@ -1773,13 +1778,16 @@ class PanelAssistantTransportOwnerTest {
                 }
                 harness.session = {
                     val fault = if (control == "ordinary failure") HaTransportFault.DNS else HaTransportFault.TLS_TRUST
-                    HaApiSession(replacement?.url ?: OWNER.url, null, transientEvidence = HaTransportEvidence(fault))
+                    val owner = replacement ?: OWNER
+                    val failedUrl = if (control == "sibling failure") "https://sibling.example" else owner.url
+                    failedCertificateRecoverySession(owner, failedUrl, fault)
                 }
                 connection.inbound.close()
                 runCurrent()
                 advanceTimeBy(LocalAdbRuntime.CERTIFICATE_RECOVERY_AFTER_MS - 1)
                 if (control == "Hardened at submit") lease.beforeRecoverySubmit = { hardened = true }
                 if (control == "retired at submit") lease.beforeRecoverySubmit = { harness.owner.replaceDemand(null) }
+                if (control == "route retired at submit") lease.beforeRecoverySubmit = { harness.routeCurrent = false }
                 if (replacement != null) harness.owner.replaceDemand(DEMAND.copy(credential = replacement))
 
                 advanceTimeBy(60_001)
@@ -1791,6 +1799,16 @@ class PanelAssistantTransportOwnerTest {
                 clearRecoveryLeaseStatus()
             }
         }
+    }
+
+    private fun failedCertificateRecoverySession(
+        owner: HaAuthOwner,
+        failedUrl: String = owner.url,
+        fault: HaTransportFault = HaTransportFault.TLS_TRUST,
+    ): HaApiSession {
+        val evidence = HaTransportEvidence(fault)
+        val failure = HaConnectionFailure(HaConnectionRoute(owner, owner.url, 0), failedUrl, evidence)
+        return HaApiSession(owner.url, null, transientEvidence = evidence, connectionFailure = failure)
     }
 
     private fun TestScope.certificateRecoveryRig(
@@ -2814,6 +2832,7 @@ class PanelAssistantTransportOwnerTest {
     private class Harness(val owner: PanelAssistantTransportOwner, val connector: FakeConnector, val forces: List<Boolean>) {
         var credential: HaAuthOwner = OWNER
         var session: (() -> HaApiSession)? = null
+        var routeCurrent = true
     }
 
     private fun TestScope.harness(
@@ -2850,9 +2869,14 @@ class PanelAssistantTransportOwnerTest {
         lateinit var harness: Harness
         val owner = PanelAssistantTransportOwner(
             scope = backgroundScope,
-            auth = HaApiSessionProvider { force ->
-                forces += force
-                harness.session?.invoke() ?: HaApiSession("https://ha.example", "token", owner = harness.credential)
+            auth = object : HaApiSessionProvider {
+                override fun resolve(force: Boolean): HaApiSession {
+                    forces += force
+                    return harness.session?.invoke()
+                        ?: HaApiSession("https://ha.example", "token", owner = harness.credential)
+                }
+
+                override fun isCurrent(route: HaConnectionRoute): Boolean = harness.routeCurrent
             },
             connector = connector,
             workerDispatcher = StandardTestDispatcher(testScheduler),

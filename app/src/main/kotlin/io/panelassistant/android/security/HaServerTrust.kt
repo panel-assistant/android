@@ -15,6 +15,7 @@ import java.security.cert.PKIXParameters
 import java.security.cert.TrustAnchor
 import java.security.cert.X509Certificate
 import java.util.Date
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.ManagerFactoryParameters
 import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLSocket
@@ -55,34 +56,29 @@ object HaServerTrust {
         companion object { val EMPTY = Snapshot(null, emptyList()) }
     }
 
-    @Volatile private var snapshotSource: (() -> Snapshot)? = null
-    @Volatile private var cached: Snapshot? = null
+    /** Raw settings taken from one committed revision. */
+    internal data class Binding(val url: String, val pem: String)
+    private data class ParsedBinding(val binding: Binding, val snapshot: Snapshot)
 
-    /** Where the current snapshot comes from; read lazily, never at install (no database at attach time). */
-    fun setSource(source: () -> Snapshot) {
-        snapshotSource = source
-        invalidate()
-    }
-
-    /** Bumped by [invalidate], so a read that raced a change is never cached over it. */
-    private val generation = java.util.concurrent.atomic.AtomicLong()
-
-    /** Call when `ha_url` or the delivered certificates change. */
-    fun invalidate() {
-        generation.incrementAndGet()
-        cached = null
-    }
-
+    @Volatile private var bindingSource: (() -> Binding)? = null
+    private val parsedBinding = AtomicReference<ParsedBinding?>()
     private val override = ThreadLocal<Snapshot?>()
 
-    /** A failed read is not cached: the next refused handshake reads again rather than refusing until restart. */
+    /** Read lazily; the settings store must stay closed while the application attaches. */
+    internal fun setSource(source: (() -> Binding)?) {
+        bindingSource = source
+    }
+
     internal fun snapshot(): Snapshot {
         override.get()?.let { return it }
-        cached?.let { return it }
-        val before = generation.get()
-        val read = runCatching { snapshotSource?.invoke() }.getOrNull() ?: return Snapshot.EMPTY
-        if (generation.get() == before) cached = read
-        return read
+        val previous = parsedBinding.get()
+        val binding = runCatching { bindingSource?.invoke() }.getOrNull() ?: return Snapshot.EMPTY
+        if (previous?.binding == binding) return previous.snapshot
+        val snapshot = Snapshot(hostOf(binding.url), parsePem(binding.pem))
+        // Every read matches the cached parse against the current binding. A slow reader cannot
+        // replace a newer parse that another handshake published while it was reading the settings.
+        parsedBinding.compareAndSet(previous, ParsedBinding(binding, snapshot))
+        return snapshot
     }
 
     /**
@@ -147,13 +143,6 @@ object HaServerTrust {
             true
         }.getOrDefault(false)
     }
-
-    /**
-     * The WebView's certificate-error fallback: proceed only when the error is that the chain is untrusted and
-     * nothing else ([onlyUntrusted]), and the served [leaf] passes [accepts] for the host of the page's [url].
-     */
-    fun allowsWebViewError(leaf: X509Certificate?, url: String?, onlyUntrusted: Boolean): Boolean =
-        leaf != null && onlyUntrusted && accepts(arrayOf(leaf), hostOf(url), snapshot())
 
     /**
      * Wraps the platform trust manager. Exposes the three-argument `checkServerTrusted(chain, authType,

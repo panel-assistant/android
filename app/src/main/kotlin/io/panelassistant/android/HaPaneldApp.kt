@@ -5,7 +5,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.SharedPreferences
 import android.os.Build
 import io.panelassistant.android.storage.ProcessStartWallClock
 import androidx.appcompat.app.AppCompatDelegate
@@ -44,26 +43,8 @@ class HaPaneldApp : Application() {
         // Before anything builds an SSLContext or TrustManagerFactory (the WebView included). The
         // snapshot is read lazily at the first refused handshake, never here: no database at attach.
         HaServerTrust.install()
-        HaServerTrust.setSource(::haTrustSnapshot)
-    }
-
-    /** Strong reference: SharedPreferences holds its listeners weakly. */
-    private var haTrustListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
-
-    /** The bound Home Assistant host and the certificates Panel Assistant delivered for it. */
-    private fun haTrustSnapshot(): HaServerTrust.Snapshot {
-        val config = Config(this)
-        synchronized(this) {
-            if (haTrustListener == null) {
-                haTrustListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-                    if (key == "ha_url" || key == HaServerTrust.SETTING_KEY) HaServerTrust.invalidate()
-                }.also(config::registerChangeListener)
-            }
-        }
-        return HaServerTrust.Snapshot(
-            HaServerTrust.hostOf(config.stringPref("ha_url")),
-            HaServerTrust.parsePem(config.stringPref(HaServerTrust.SETTING_KEY)),
-        )
+        val config by lazy { Config(this) }
+        HaServerTrust.setSource { config.haTrustBinding() }
     }
 
     override fun onCreate() {
@@ -129,4 +110,13 @@ class HaPaneldApp : Application() {
             }
         }
     }
+}
+
+/** Bind the delivered certificate to the URL from the same settings snapshot. */
+internal fun Config.haTrustBinding(): HaServerTrust.Binding {
+    val settings = prefs.all
+    return HaServerTrust.Binding(
+        settings["ha_url"] as? String ?: "",
+        settings[HaServerTrust.SETTING_KEY] as? String ?: "",
+    )
 }

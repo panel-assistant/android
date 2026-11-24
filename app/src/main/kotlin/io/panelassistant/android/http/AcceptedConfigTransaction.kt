@@ -3,6 +3,7 @@ package io.panelassistant.android.http
 import io.panelassistant.android.withoutUnpairedSignInProvenance
 import android.util.Log
 import android.content.Context
+import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardEntityBackupState
 import io.panelassistant.android.HaAuthOwner
@@ -35,6 +36,7 @@ internal sealed interface ApplyAcceptedResult {
     data object Stale : ApplyAcceptedResult
     data object CommitFailed : ApplyAcceptedResult
     data object HaBindingOwnerRequired : ApplyAcceptedResult
+    data class HaCertificateRefused(val message: String) : ApplyAcceptedResult
     data class CompatibilityRefused(val message: String) : ApplyAcceptedResult
 }
 
@@ -117,13 +119,14 @@ internal class AcceptedConfigTransaction(
         entityState: DashboardEntityBackupState? = null,
         existingOperationTicket: InstallProgress.Ticket? = null,
         haBindingOwnerAuthorized: Boolean = false,
+        importCertificateOrigin: CommandOrigin? = null,
         onDurableRevision: (String, ApplyAcceptedResult.Applied, HaAuthOwner) -> Unit = { _, _, _ -> },
         afterCommitBeforeRenderer: (RendererConfigEffects, String) -> Unit = { _, _ -> },
         afterApply: () -> Unit = {},
         /** Checked once every lock is held, immediately before the commit: false makes the whole call [ApplyAcceptedResult.Stale]. */
         admit: () -> Boolean = { true },
     ): ApplyAcceptedResult = withContext(Dispatchers.IO) {
-        val accepted = withoutUnpairedSignInProvenance(requested)
+        val proposed = withoutUnpairedSignInProvenance(requested)
         if (existingOperationTicket != null && !InstallProgress.owns(existingOperationTicket)) {
             return@withContext ApplyAcceptedResult.CompatibilityRefused(
                 "the owning panel operation is no longer active",
@@ -164,10 +167,19 @@ internal class AcceptedConfigTransaction(
                     earlyResult = ApplyAcceptedResult.Stale
                     return@synchronizedTransaction
                 }
-                if (!haBindingOwnerAuthorized && config.importRequiresHaBindingOwner(accepted)) {
+                if (!haBindingOwnerAuthorized && config.importRequiresHaBindingOwner(proposed)) {
                     earlyResult = ApplyAcceptedResult.HaBindingOwnerRequired
                     return@synchronizedTransaction
                 }
+                val accepted = if (importCertificateOrigin != null) {
+                    // Approval may outlast certificate delivery over the authenticated Home Assistant session.
+                    val current = HaTrustedCertificatesAdmission.Current.of(config)
+                    HaTrustedCertificatesAdmission.refusal(importCertificateOrigin, proposed, current)?.let { reason ->
+                        earlyResult = ApplyAcceptedResult.HaCertificateRefused(reason)
+                        return@synchronizedTransaction
+                    }
+                    HaTrustedCertificatesAdmission.withOriginChange(proposed, current)
+                } else proposed
                 SettingsRegistry.automaticBrightnessBoundsError(
                     accepted, config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,
                 )?.let { reason ->
@@ -215,6 +227,7 @@ internal class AcceptedConfigTransaction(
                 }
                 committed = AcceptedCommit(
                     previous = previous,
+                    accepted = accepted,
                     live = live,
                     effects = RendererConfigEffects.between(previous.values, accepted),
                     authOwner = config.haAuthSnapshot().stableOwner(),
@@ -222,6 +235,7 @@ internal class AcceptedConfigTransaction(
             }
             earlyResult?.let { return@transaction it }
             val phase = requireNotNull(committed)
+            val accepted = phase.accepted
             revisions.snapshot(phase.previous)
             var rendererFailure: Throwable? = null
             val appliedKeys = accepted.keys.filterTo(ArrayList()) {
@@ -288,6 +302,7 @@ internal class AcceptedConfigTransaction(
 
     private data class AcceptedCommit(
         val previous: ConfigBundle,
+        val accepted: Map<String, String>,
         val live: List<Pair<String, String>>,
         val effects: RendererConfigEffects,
         val authOwner: HaAuthOwner,

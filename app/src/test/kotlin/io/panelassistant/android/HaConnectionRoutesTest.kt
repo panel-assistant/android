@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import com.sun.net.httpserver.HttpServer
 import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
 import io.panelassistant.android.sensors.DashboardHaApiSessionProvider
+import io.panelassistant.android.util.HaTransportFault
 import io.panelassistant.android.panelassistant.PanelAssistantHelloIdentity
 import io.panelassistant.android.panelassistant.PanelAssistantSession
 import io.panelassistant.android.panelassistant.PanelAssistantTransportConnection
@@ -570,8 +571,38 @@ class HaConnectionRoutesTest {
         native.owner.close()
     }
 
-    /** A refused certificate on the only route reaches the screen as a certificate problem, not an unclassified one. */
-    @Test fun anUntrustedCertificateOnTheOnlyRouteIsReportedAsTlsTrust() {
+    @Test fun nativeCertificateRefusalRequiresTheBoundOriginEvenWhenAFallbackRunsFirst() = runTest {
+        withUntrustedHttps { untrusted ->
+            val unavailable = server().apply { status = 503 }
+            for (boundRefused in listOf(false, true)) {
+                val bound = if (boundRefused) untrusted else unavailable.url
+                val peer = if (boundRefused) unavailable.url else untrusted
+                val (config, _) = config(bound)
+                assertTrue(learn(config, peer))
+                // The native transport can cool a route after a failed connection. This guarantees
+                // the proof plan tries its learned peer before returning to its bound origin.
+                HaConnectionRoutes.failed(config, HaConnectionRoutes.current(config))
+                val resolved = DashboardHaApiSessionProvider(config).resolve(false)
+                assertNull(resolved.accessToken)
+                assertEquals(HaTransportFault.TLS_TRUST, resolved.transientEvidence.fault)
+                assertEquals(untrusted, resolved.connectionFailure?.url)
+                val native = native(config)
+                try {
+                    native.owner.replaceDemand(PanelAssistantTransportDemand(HaConnectionRoutes.current(config).owner, helloIdentity))
+                    runCurrent()
+                    val expected = if (boundRefused) PanelAssistantTransportOwner.REFUSAL_CERTIFICATE_UNTRUSTED
+                        else PanelAssistantTransportOwner.REFUSAL_ROUTE_UNAVAILABLE
+                    assertEquals(expected, native.owner.status.refusal)
+                    assertTrue("no socket opens without a proved route", native.connects.isEmpty())
+                } finally {
+                    native.owner.close()
+                    runCurrent()
+                }
+            }
+        }
+    }
+
+    private fun withUntrustedHttps(action: (String) -> Unit) {
         val store = java.io.File.createTempFile("routes-tls", ".p12").apply { delete(); deleteOnExit() }
         val pass = "throwaway-test-store"
         val keytool = java.io.File(System.getProperty("java.home"), "bin/keytool")
@@ -597,12 +628,11 @@ class HaConnectionRoutesTest {
             start()
         }
         try {
-            val (config, _) = config("https://127.0.0.1:${https.address.port}")
-            assertTrue(learn(config))
-            val result = HaCredentialManager.resolve(config)
-            assertNull(result.session)
-            assertEquals(io.panelassistant.android.util.HaTransportFault.TLS_TRUST, result.transientEvidence.fault)
-        } finally { https.stop(0) }
+            action("https://127.0.0.1:${https.address.port}")
+        } finally {
+            https.stop(0)
+            store.delete()
+        }
     }
 
     @Test fun explicitServerReplacementAndReturnCannotResurrectLearnedAuthority() {
@@ -654,7 +684,7 @@ class HaConnectionRoutesTest {
         val alternate = server()
         val (config, _) = config(preferred.url)
         assertTrue(learn(config, alternate.url))
-        val fallback = checkNotNull(HaConnectionRoutes.resolve(config))
+        val fallback = checkNotNull(HaConnectionRoutes.resolve(config).route)
         assertEquals(alternate.url, fallback.url)
         preferred.status = 200
         preferred.requests.clear()
@@ -684,7 +714,7 @@ class HaConnectionRoutesTest {
         val alternate = server()
         val (config, _) = config(preferred.url)
         assertTrue(learn(config, alternate.url))
-        val fallback = checkNotNull(HaConnectionRoutes.resolve(config))
+        val fallback = checkNotNull(HaConnectionRoutes.resolve(config).route)
         HaConnectionRoutes.preferredCandidate(config, 0)
         preferred.status = 200
         assertNull(HaConnectionRoutes.preferredCandidate(config, 300_000))

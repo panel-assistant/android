@@ -291,9 +291,9 @@ class LegacyBackupRoundTripTest {
                 assertTrue(reopened.setHaConnection(http, null))
                 assertEquals(signIn.copy(url = http), reopened.haAuthSnapshot())
                 if (managed) {
-                    assertNull("Managed sign-in must have no HTTP route", HaConnectionRoutes.resolve(reopened))
+                    assertNull("Managed sign-in must have no HTTP route", HaConnectionRoutes.resolve(reopened).route)
                 } else {
-                    assertEquals(http, HaConnectionRoutes.resolve(reopened)?.url)
+                    assertEquals(http, HaConnectionRoutes.resolve(reopened).route?.url)
                 }
             } finally {
                 writer.shutdown()

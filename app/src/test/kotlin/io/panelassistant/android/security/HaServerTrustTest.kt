@@ -83,19 +83,6 @@ class HaServerTrustTest {
         assertTrue(validate(compactCa.repeat(a) + compactLeaf.repeat(b)) is io.panelassistant.android.config.Validation.Bad)
     }
 
-    @Test fun `the WebView fallback proceeds only for an untrusted-only error on the bound host`() {
-        HaServerTrust.setSource { snapshot("selfA") }
-        try {
-            assertTrue(HaServerTrust.allowsWebViewError(cert("selfA"), "https://$host:8123/lovelace", onlyUntrusted = true))
-            assertFalse(HaServerTrust.allowsWebViewError(cert("selfA"), "https://$host:8123/lovelace", onlyUntrusted = false))
-            assertFalse(HaServerTrust.allowsWebViewError(cert("selfB"), "https://$host:8123/lovelace", onlyUntrusted = true))
-            assertFalse(HaServerTrust.allowsWebViewError(cert("selfA"), "https://ha.example:8123/", onlyUntrusted = true))
-            assertFalse(HaServerTrust.allowsWebViewError(null, "https://$host:8123/", onlyUntrusted = true))
-        } finally {
-            HaServerTrust.setSource { HaServerTrust.Snapshot.EMPTY }
-        }
-    }
-
     @Test fun `the bound host is read as a TLS peer reports it`() {
         assertEquals("ha.example", HaServerTrust.hostOf("https://HA.Example.:8123/"))
         assertEquals("2001:db8::10", HaServerTrust.hostOf("https://[2001:db8::10]:8123"))
@@ -110,7 +97,7 @@ class HaServerTrustTest {
                 throw CertificateException("platform refused")
             override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
         }
-        HaServerTrust.setSource { snapshot("selfA") }
+        HaServerTrust.setSource { HaServerTrust.Binding("https://$host:8123", pem("selfA")) }
         val wrapper = HaServerTrust.HaTrustManager(refusing)
         // The wrapper uses the real clock; the fixtures are valid until 2056.
         assertEquals(1, wrapper.checkServerTrusted(arrayOf(cert("selfA")), "ECDHE_ECDSA", host).size)
@@ -120,6 +107,6 @@ class HaServerTrustTest {
         assertTrue(elsewhere.exceptionOrNull() is CertificateException)
         val hostless = runCatching { wrapper.checkServerTrusted(arrayOf(cert("selfA")), "ECDHE_ECDSA") }
         assertTrue(hostless.exceptionOrNull() is CertificateException)
-        HaServerTrust.setSource { HaServerTrust.Snapshot.EMPTY }
+        HaServerTrust.setSource(null)
     }
 }
