@@ -113,6 +113,7 @@ internal class WebViewUpdate(
         requestId: String?,
         artifactSha256: String?,
         blob: Blob? = null,
+        /** The caller's grant, checked once more immediately before the package is installed. */
         admit: () -> Boolean = { true },
     ): Reply = synchronized(lock) {
         val observation = io.observe()
@@ -129,7 +130,6 @@ internal class WebViewUpdate(
         ) {
             return@synchronized answer(400, false, "invalid_request")
         }
-        if (!admit()) return@synchronized answer(403, false, "rest_api_off")
         maybeRebind(observation)
         (listOfNotNull(receipt) + retained).firstOrNull {
             it.optString("request_id") == requestId || requestId in priorRequestIds(it)
@@ -150,7 +150,6 @@ internal class WebViewUpdate(
         val unresolved = receipt?.takeIf {
             pendingReadback == InstalledApkReadback.DIFFERENT && it.optString("artifact_sha256") == spec.apkSha256
         }
-        if (!admit()) return@synchronized answer(403, false, "rest_api_off")
         val ticket = InstallProgress.start("WebView") ?: return@synchronized answer(409, false, "busy")
         try {
             // Publish custody before switching receipts. Recovery ignores a duplicate of the current digest.
@@ -280,10 +279,6 @@ internal class WebViewUpdate(
         var supplied: String? = null
         var admissionRefusal: String? = null
         try {
-            if (!admit()) {
-                reason = "rest_api_off"
-                return
-            }
             io.directory.mkdirs()
             partial.delete()
             // A resumed complete stage is never trusted by presence, filename, or an old receipt.

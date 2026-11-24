@@ -34,31 +34,23 @@ class CdpGuardAuthorityTest {
                     val dependencies = guardDbBootstrapDependencies(fixture.context, fixture.config, scope,
                         fixture.pending, guardDbAppStaging(fixture.context), remoteDebugOff = { adbReads++; true })
                     replies = ArrayDeque(listOf(RelayExposureState.ABSENT, RelayExposureState.UNKNOWN))
-                    val origin = io.panelassistant.android.CommandOrigin.peer("127.0.0.1")
-                    assertNull(dependencies.establishSecurityEpoch(origin))
+                    assertNull(dependencies.establishSecurityEpoch())
                     assertNull(RemoteDebugSecurityTransitionGate.debugOffAuthorityEpoch())
                     replies = ArrayDeque(listOf(RelayExposureState.ABSENT, RelayExposureState.ABSENT))
-                    val revoked = origin.withExecutionAdmission({ false })
-                    assertNull(dependencies.establishSecurityEpoch(revoked))
-                    assertNull(RemoteDebugSecurityTransitionGate.debugOffAuthorityEpoch())
-                    replies = ArrayDeque(listOf(RelayExposureState.ABSENT, RelayExposureState.ABSENT))
-                    val epoch = requireNotNull(dependencies.establishSecurityEpoch(origin))
+                    val epoch = requireNotNull(dependencies.establishSecurityEpoch())
                     assertEquals(epoch, RemoteDebugSecurityTransitionGate.debugOffAuthorityEpoch())
 
                     val sentinel = GuardDbStartupSentinel(GuardDbSentinelState.INTENT, "1".repeat(64), "2".repeat(64),
                         "a".repeat(64), 1, 1, "b".repeat(64), 2, 2, GuardDbSettingsAuthority.VERSION,
                         3, "c".repeat(64), epoch, 8888)
-                    replies = ArrayDeque(listOf(RelayExposureState.ABSENT, RelayExposureState.ABSENT))
-                    assertEquals(GuardDbSentinelCommit.RestRefused, dependencies.commitSentinel(epoch, sentinel, revoked))
-                    assertEquals(GuardDbSentinelLoad.Absent, dependencies.sentinelStore.load())
                     val proofs = listOf<Pair<String, () -> Boolean>>(
-                        "bootstrap epoch" to { dependencies.establishSecurityEpoch(origin) == epoch },
-                        "terminal epoch" to { dependencies.terminalRetirement!!.establishSecurityEpoch(origin) == epoch },
+                        "bootstrap epoch" to { dependencies.establishSecurityEpoch() == epoch },
+                        "terminal epoch" to { dependencies.terminalRetirement!!.establishSecurityEpoch() == epoch },
                         "bootstrap commit proof" to { dependencies.securityReady(epoch) },
                         "terminal commit proof" to { dependencies.terminalRetirement!!.securityReady(epoch) },
                         // Android file validation can reject the host sentinel write. Reaching that
                         // write boundary is the positive control; security refusal is separate.
-                        "sentinel commit" to { dependencies.commitSentinel(epoch, sentinel, origin) !is GuardDbSentinelCommit.SecurityRefused },
+                        "sentinel commit" to { dependencies.commitSentinel(epoch, sentinel) !is GuardDbSentinelCommit.SecurityRefused },
                         "maintenance ready" to { guardDbMaintenanceSecurityReady(epoch,
                             RemoteDebugSecurityTransitionGate::debugOffAuthorityEpoch, CdpRelay::proveAbsent,
                             { adbReads++; true }) },
@@ -83,7 +75,7 @@ class CdpGuardAuthorityTest {
                     // A previously approved operation must refuse without changing the seal.
                     fixture.directory.resolve("network-adb-recovery.fence").writeText("fenced")
                     assertFalse(dependencies.securityReady(epoch))
-                    assertEquals(GuardDbSentinelCommit.SecurityRefused, dependencies.commitSentinel(epoch, sentinel, origin))
+                    assertEquals(GuardDbSentinelCommit.SecurityRefused, dependencies.commitSentinel(epoch, sentinel))
                     assertNull(RemoteDebugSecurityTransitionGate.debugOffAuthorityEpoch())
                 } finally {
                     scope.cancel()

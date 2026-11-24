@@ -44,55 +44,6 @@ import org.junit.rules.TemporaryFolder
 class GuardDbBootstrapRoutesTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    @Test fun `retired REST grant preserves the pending upload and a newly approved request can stage it`() = testApplication {
-        lateinit var revoke: () -> Unit
-        var revokeDuringCopy = true
-        val fixture = stageFixture { if (revokeDuringCopy) revoke() }
-        installRestRoutes(fixture.dependencies()) { revoke = it }
-        suspend fun approvedStage(): io.ktor.client.statement.HttpResponse {
-            assertEquals(HttpStatusCode.Accepted, postStage(fixture.token, "A", DIRECT_PEER).status)
-            assertTrue(fixture.broker.approve(fixture.broker.pending().single().id))
-            return postStage(fixture.token, "A", DIRECT_PEER)
-        }
-        val refused = approvedStage()
-        assertEquals(HttpStatusCode.Forbidden, refused.status)
-        assertEquals(RestApiGate.OFF_BODY, refused.bodyAsText())
-        assertNotNull(fixture.pending.peek(fixture.token))
-        assertNull(fixture.staging.load(GuardDbMaintenanceProtocol.Role.A))
-        revokeDuringCopy = false
-        assertEquals(HttpStatusCode.OK, approvedStage().status)
-        assertNull(fixture.pending.peek(fixture.token))
-        assertNotNull(fixture.staging.load(GuardDbMaintenanceProtocol.Role.A))
-    }
-
-    @Test fun `discard preserves the approved candidate when its REST grant expires during inspection`() = testApplication {
-        lateinit var revoke: () -> Unit
-        val fixture = armFixture()
-        val role = GuardDbMaintenanceProtocol.Role.A
-        val candidate = requireNotNull(fixture.staging.load(role))
-        var revokeAtProof = true
-        installRestRoutes(fixture.dependencies().copy(securityReady = {
-            if (revokeAtProof) revoke()
-            true
-        })) { revoke = it }
-        suspend fun discard() = client.post("/api/v1/guard-db/discard") {
-            contentType(ContentType.Application.Json)
-            setBody("""{"role":"A"}""")
-        }
-        suspend fun approvedDiscard(): io.ktor.client.statement.HttpResponse {
-            assertEquals(HttpStatusCode.Accepted, discard().status)
-            assertTrue(fixture.broker.approve(fixture.broker.pending().single().id))
-            return discard()
-        }
-        val refused = approvedDiscard()
-        assertEquals(HttpStatusCode.Forbidden, refused.status)
-        assertEquals(RestApiGate.OFF_BODY, refused.bodyAsText())
-        assertEquals(candidate, fixture.staging.load(role))
-        revokeAtProof = false
-        assertEquals(HttpStatusCode.OK, approvedDiscard().status)
-        assertNull(fixture.staging.load(role))
-    }
-
     @Test fun `approved first ARM persists intent and hands off once with mutation fence held`() = testApplication {
         val fixture = armFixture()
         val session = "1".repeat(64)
@@ -101,7 +52,7 @@ class GuardDbBootstrapRoutesTest {
         val previousAdmission = io.panelassistant.android.util.GuardDbProcessAdmission.current()
         assertTrue(io.panelassistant.android.util.GuardDbProcessAdmission.ordinaryMutationsAllowed())
         val dependencies = fixture.dependencies().copy(
-            commitSentinel = { _, intent, _ ->
+            commitSentinel = { _, intent ->
                 assertTrue(fixture.sentinel.write(intent))
                 events += "intent"
                 GuardDbSentinelCommit.Committed(
@@ -461,9 +412,66 @@ class GuardDbBootstrapRoutesTest {
         assertTrue(!InstallProgress.running)
     }
 
-    private fun ApplicationTestBuilder.installRestRoutes(
+    @Test fun `an opt-out after approval refuses the stage and keeps the upload`() = testApplication {
+        val fixture = stageFixture()
+        val restOff = java.util.concurrent.atomic.AtomicBoolean(false)
+        installRoutesUnderRest(fixture.dependencies(), restOff)
+        assertEquals(HttpStatusCode.Accepted, postStage(fixture.token, "A", DIRECT_PEER).status)
+        assertTrue(fixture.broker.approve(fixture.broker.pending().single().id))
+        fixture.afterApproved = { restOff.set(true) }
+
+        val refused = postStage(fixture.token, "A", DIRECT_PEER)
+        assertEquals(HttpStatusCode.Forbidden, refused.status)
+        assertEquals(RestApiGate.OFF_BODY, refused.bodyAsText())
+        assertTrue(fixture.pending.peek(fixture.token) != null)
+        assertTrue(fixture.staging.load(GuardDbMaintenanceProtocol.Role.A) == null)
+        assertTrue(!InstallProgress.running)
+    }
+
+    @Test fun `an opt-out after approval refuses the discard and keeps the candidate`() = testApplication {
+        val fixture = stageFixture()
+        val restOff = java.util.concurrent.atomic.AtomicBoolean(false)
+        installRoutesUnderRest(fixture.dependencies(), restOff)
+        suspend fun discard() = client.post("/api/v1/guard-db/discard") {
+            contentType(ContentType.Application.Json)
+            setBody("{\"role\":\"A\"}")
+        }
+        assertEquals(HttpStatusCode.Accepted, postStage(fixture.token, "A", DIRECT_PEER).status)
+        assertTrue(fixture.broker.approve(fixture.broker.pending().single().id))
+        assertEquals(HttpStatusCode.OK, postStage(fixture.token, "A", DIRECT_PEER).status)
+        val candidate = requireNotNull(fixture.staging.load(GuardDbMaintenanceProtocol.Role.A))
+        assertEquals(HttpStatusCode.Accepted, discard().status)
+        assertTrue(fixture.broker.approve(fixture.broker.pending().single().id))
+        fixture.afterApproved = { restOff.set(true) }
+
+        val refused = discard()
+        assertEquals(HttpStatusCode.Forbidden, refused.status)
+        assertEquals(RestApiGate.OFF_BODY, refused.bodyAsText())
+        assertTrue(candidate.file.exists())
+        assertEquals(candidate, fixture.staging.load(GuardDbMaintenanceProtocol.Role.A))
+    }
+
+    @Test fun `an opt-out after ARM approval refuses before the sentinel is written`() = testApplication {
+        val fixture = armFixture()
+        val restOff = java.util.concurrent.atomic.AtomicBoolean(false)
+        installRoutesUnderRest(fixture.dependencies(), restOff)
+        val session = "1".repeat(64)
+        assertEquals(HttpStatusCode.Accepted, postArm(session, MIN_OVERALL_BUDGET_MS, DIRECT_PEER).status)
+        assertTrue(fixture.broker.approve(fixture.broker.pending().single().id))
+        fixture.afterApproved = { restOff.set(true) }
+
+        val refused = postArm(session, MIN_OVERALL_BUDGET_MS, DIRECT_PEER)
+        assertEquals(HttpStatusCode.Forbidden, refused.status)
+        assertEquals(RestApiGate.OFF_BODY, refused.bodyAsText())
+        assertEquals(0, fixture.sentinelCommitCalls)
+        assertTrue(fixture.sentinel.load() is io.panelassistant.android.util.GuardDbSentinelLoad.Absent)
+        assertTrue(!InstallProgress.running)
+    }
+
+    /** Mounted under the production root, so a direct LAN request carries the REST opt-in as it stands. */
+    private fun ApplicationTestBuilder.installRoutesUnderRest(
         dependencies: GuardDbBootstrapRouteDependencies,
-        observe: (() -> Unit) -> Unit,
+        restOff: java.util.concurrent.atomic.AtomicBoolean,
     ) {
         application {
             intercept(ApplicationCallPipeline.Setup) {
@@ -471,8 +479,10 @@ class GuardDbBootstrapRoutesTest {
             }
             paneldRoot(
                 allowedHosts = { emptySet() }, setupNeedsUser = { false }, setupRedirectLocation = { "/setup" },
+                restApiAuthorization = {
+                    io.panelassistant.android.RestApiAuthorization(restOff.get(), null, 0, null, emptyList())
+                },
                 directPeer = { DIRECT_PEER },
-                observeRestApi = { listener -> observe(listener); AutoCloseable {} },
             ) { guardDbBootstrapRoutes(dependencies) }
         }
     }
@@ -514,7 +524,7 @@ class GuardDbBootstrapRoutesTest {
             setBody("{\"session\":\"$session\",\"overall_budget_ms\":$budget}")
         }
 
-    private fun stageFixture(afterCopy: () -> Unit = {}): StageFixture {
+    private fun stageFixture(): StageFixture {
         val token = "guard-upload-token"
         val pending = PendingUploadStore(newToken = { token }, newDiscardId = { "discard" })
         pending.open()
@@ -529,11 +539,7 @@ class GuardDbBootstrapRoutesTest {
             directory = stagingDirectory,
             inspect = { file -> fixture.inspection.takeIf { file.isFile && file.length() == it.bytes } },
             syncDirectory = { true },
-            copyAndSync = { input, output ->
-                input.copyTo(output, overwrite = true)
-                afterCopy()
-                true
-            },
+            copyAndSync = { input, output -> input.copyTo(output, overwrite = true).let { true } },
             atomicMove = { input, output -> input.renameTo(output) },
             validateFile = { it.isFile },
         )
@@ -626,7 +632,7 @@ class GuardDbBootstrapRoutesTest {
             httpPort = { 8888 },
             establishSecurityEpoch = { RemoteDebugSecurityTransitionGate.authorityEpoch().takeIf { debugOff } },
             securityReady = { expected -> debugOff && RemoteDebugSecurityTransitionGate.authorityEpoch() == expected },
-            commitSentinel = { _, _, _ -> GuardDbSentinelCommit.SecurityRefused },
+            commitSentinel = { _, _ -> GuardDbSentinelCommit.SecurityRefused },
             authorize = { call, operation, payload, summary ->
                 authorizationCalls++
                 val authorized = authorizeSensitiveRequest(
@@ -697,7 +703,7 @@ class GuardDbBootstrapRoutesTest {
             httpPort = { 8888 },
             establishSecurityEpoch = { securityEpoch },
             securityReady = { it == securityEpoch },
-            commitSentinel = { expectedEpoch, _, _ ->
+            commitSentinel = { expectedEpoch, _ ->
                 when (val commit = RemoteDebugSecurityTransitionGate.withEpoch(expectedEpoch) {
                     sentinelCommitCalls++
                     GuardDbSentinelCommit.SecurityRefused

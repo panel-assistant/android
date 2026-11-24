@@ -88,44 +88,42 @@ internal class GuardDbAppStaging(
         pendingUploads: PendingUploadStore,
         token: String,
         expected: GuardDbCandidateInspection? = null,
-        publish: (() -> Boolean) -> Boolean = { it() },
     ): GuardDbMaintenanceProtocol.Candidate? {
         val temporary = File(directory, guardDbCandidatePendingName(role))
         val destination = candidateFile(role)
-        val entry = pendingUploads.peek(token) ?: return null
-        val source = entry.file
-        try {
-            if (!directory.exists() && !directory.mkdirs()) return null
-            if (!directory.isDirectory || !validateFile(source) || source.length() <= 0L || destination.exists()) {
-                return null
+        var candidate: GuardDbMaintenanceProtocol.Candidate? = null
+        val claimed = pendingUploads.claimAfter(token) { entry ->
+            val source = entry.file
+            try {
+                if (!directory.exists() && !directory.mkdirs()) return@claimAfter false
+                if (!directory.isDirectory || !validateFile(source) || source.length() <= 0L || destination.exists()) {
+                    return@claimAfter false
+                }
+                temporary.delete()
+                if (!copyAndSync(source, temporary)) return@claimAfter false
+                val inspected = inspect(temporary) ?: return@claimAfter false
+                if (expected != null && inspected != expected) return@claimAfter false
+                if (inspected.bytes != temporary.length() || inspected.sha256 != AppInstaller.sha256(temporary)) {
+                    return@claimAfter false
+                }
+                if (!atomicMove(temporary, destination)) return@claimAfter false
+                if (!syncDirectory(directory)) {
+                    destination.delete()
+                    syncDirectory(directory)
+                    return@claimAfter false
+                }
+                candidate = inspected.toCandidate(role, destination)
+                // Destination and its parent entry are durable. From this point the final pending
+                // claim is represented even if deleting the expendable upload-cache copy fails.
+                source.delete()
+                true
+            } catch (_: Exception) {
+                false
+            } finally {
+                temporary.delete()
             }
-            temporary.delete()
-            if (!copyAndSync(source, temporary)) return null
-            val inspected = inspect(temporary) ?: return null
-            if (expected != null && inspected != expected) return null
-            if (inspected.bytes != temporary.length() || inspected.sha256 != AppInstaller.sha256(temporary)) {
-                return null
-            }
-            // Only the final publication takes the request's grant. Recheck the exact pending
-            // entry under its own lock because another upload can replace it during the copy.
-            val claimed = publish {
-                pendingUploads.claimAfter(token) { current ->
-                    if (current !== entry || !atomicMove(temporary, destination)) return@claimAfter false
-                    if (!syncDirectory(directory)) {
-                        destination.delete()
-                        syncDirectory(directory)
-                        return@claimAfter false
-                    }
-                    source.delete()
-                    true
-                } != null
-            }
-            return if (claimed) inspected.toCandidate(role, destination) else null
-        } catch (_: Exception) {
-            return null
-        } finally {
-            temporary.delete()
         }
+        return candidate?.takeIf { claimed != null }
     }
 
     @Synchronized
