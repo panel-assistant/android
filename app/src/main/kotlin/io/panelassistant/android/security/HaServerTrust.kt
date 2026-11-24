@@ -1,8 +1,10 @@
 package io.panelassistant.android.security
 
+import android.net.http.X509TrustManagerExtensions
+import android.os.Build
 import android.util.Log
+import androidx.annotation.RequiresApi
 import java.io.ByteArrayInputStream
-import java.lang.reflect.InvocationTargetException
 import java.net.Socket
 import java.net.URI
 import java.security.KeyStore
@@ -128,19 +130,13 @@ object HaServerTrust {
             .trustManagers.filterIsInstance<X509TrustManager>().first()
     }
 
-    /**
-     * Wraps the platform trust manager. Exposes the three-argument `checkServerTrusted(chain, authType,
-     * host)` that android.net.http.X509TrustManagerExtensions (used by Chromium and OkHttp) looks up by
-     * reflection, so the peer host reaches the rule on those paths too.
-     */
+    /** Wraps the platform trust manager and exposes Android's host-aware methods to Chromium and OkHttp. */
     class HaTrustManager(private val platform: X509TrustManager) : X509ExtendedTrustManager() {
         private val platformExtended = platform as? X509ExtendedTrustManager
-        private val platformHostAware = runCatching {
-            platform.javaClass.getMethod(
-                "checkServerTrusted",
-                Array<X509Certificate>::class.java, String::class.java, String::class.java,
-            )
-        }.getOrNull()
+        private val platformHostAware by lazy { X509TrustManagerExtensions(platform) }
+
+        private fun Snapshot.hasAnchorsFor(host: String?): Boolean =
+            anchors.isNotEmpty() && host != null && host.lowercase().trimEnd('.') == this.host
 
         private fun <T> fallback(
             chain: Array<out X509Certificate>,
@@ -149,9 +145,7 @@ object HaServerTrust {
             verify: (X509TrustManager) -> T,
         ): T {
             val snap = snapshot()
-            if (chain.isEmpty() || snap.anchors.isEmpty() || host == null ||
-                host.lowercase().trimEnd('.') != snap.host
-            ) throw refused
+            if (chain.isEmpty() || !snap.hasAnchorsFor(host)) throw refused
 
             try {
                 // Some providers skip end-entity checks when the served leaf is also an anchor.
@@ -208,43 +202,50 @@ object HaServerTrust {
             }
         }
 
-        /** The X509TrustManagerExtensions entry point (Chromium's X509Util, OkHttp's chain cleaner). */
-        @Suppress("UNCHECKED_CAST", "unused")
-        fun checkServerTrusted(chain: Array<X509Certificate>, authType: String, host: String?): List<X509Certificate> {
-            try {
-                return if (platformHostAware != null) {
-                    platformHostAware.invoke(platform, chain, authType, host) as List<X509Certificate>
+        @Suppress("unused") // Called by X509TrustManagerExtensions.
+        fun checkServerTrusted(chain: Array<X509Certificate>, authType: String, host: String?): List<X509Certificate> =
+            verifyHostChain(chain, host) { trust ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    hostAware(trust).checkServerTrusted(chain, authType, host)
                 } else {
-                    platform.checkServerTrusted(chain, authType); chain.toList()
+                    // Plain JVM tests have JSSE but no Android host-aware verifier.
+                    trust.checkServerTrusted(chain, authType)
+                    chain.toList()
                 }
-            } catch (e: InvocationTargetException) {
-                val cause = e.targetException
-                if (cause is CertificateException) {
-                    return verifyDeliveredChain(chain, authType, host, cause)
-                }
-                throw cause
-            } catch (e: CertificateException) {
-                return verifyDeliveredChain(chain, authType, host, e)
             }
-        }
 
-        private fun verifyDeliveredChain(
+        @RequiresApi(Build.VERSION_CODES.BAKLAVA)
+        @Suppress("unused") // Called by Android 16 WebView when the peer supplies OCSP or SCT data.
+        fun checkServerTrusted(
             chain: Array<X509Certificate>,
+            ocspData: ByteArray?,
+            tlsSctData: ByteArray?,
             authType: String,
-            host: String?,
-            refused: CertificateException,
-        ): List<X509Certificate> = fallback(chain, host, refused) { trust ->
-            trust.checkServerTrusted(chain, authType)
-            chain.toList()
+            host: String,
+        ): List<X509Certificate> = verifyHostChain(chain, host) { trust ->
+            hostAware(trust).checkServerTrusted(chain, ocspData, tlsSctData, authType, host)
         }
 
-        /** X509TrustManagerExtensions asks this; delegate when the platform answers it. */
-        @Suppress("unused")
-        fun isSameTrustConfiguration(hostname1: String?, hostname2: String?): Boolean =
-            runCatching {
-                platform.javaClass.getMethod("isSameTrustConfiguration", String::class.java, String::class.java)
-                    .invoke(platform, hostname1, hostname2) as Boolean
-            }.getOrDefault(true)
+        private fun hostAware(trust: X509TrustManager): X509TrustManagerExtensions =
+            if (trust === platform) platformHostAware else X509TrustManagerExtensions(trust)
+
+        private fun verifyHostChain(
+            chain: Array<X509Certificate>,
+            host: String?,
+            verify: (X509TrustManager) -> List<X509Certificate>,
+        ): List<X509Certificate> = try {
+            verify(platform)
+        } catch (refused: CertificateException) {
+            fallback(chain, host, refused, verify)
+        }
+
+        @Suppress("unused") // Called by X509TrustManagerExtensions.
+        fun isSameTrustConfiguration(hostname1: String?, hostname2: String?): Boolean {
+            val snap = snapshot()
+            return snap.hasAnchorsFor(hostname1) == snap.hasAnchorsFor(hostname2) &&
+                (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                    platformHostAware.isSameTrustConfiguration(hostname1, hostname2))
+        }
 
         override fun getAcceptedIssuers(): Array<X509Certificate> = platform.acceptedIssuers
     }

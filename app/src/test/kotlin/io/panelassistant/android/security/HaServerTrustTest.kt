@@ -43,6 +43,18 @@ class HaServerTrustTest {
         assertFalse(accepts(arrayOf(cert("selfA")), null, snapshot("selfA")))
     }
 
+    @Test fun `the bound host has distinct trust configuration while it has delivered anchors`() {
+        val wrapper = HaServerTrust.HaTrustManager(refusing)
+        HaServerTrust.withSnapshot(snapshot("ca")) {
+            assertFalse(wrapper.isSameTrustConfiguration(host, "elsewhere.example"))
+            assertTrue(wrapper.isSameTrustConfiguration(host, "$host."))
+            assertTrue(wrapper.isSameTrustConfiguration("first.example", "second.example"))
+        }
+        HaServerTrust.withSnapshot(snapshot()) {
+            assertTrue(wrapper.isSameTrustConfiguration(host, "elsewhere.example"))
+        }
+    }
+
     @Test fun `nothing delivered or nothing bound trusts nothing`() {
         assertFalse(accepts(arrayOf(cert("selfA")), host, HaServerTrust.Snapshot(null, listOf(cert("selfA")))))
         assertFalse(accepts(arrayOf(cert("selfA")), host, HaServerTrust.Snapshot.EMPTY))
