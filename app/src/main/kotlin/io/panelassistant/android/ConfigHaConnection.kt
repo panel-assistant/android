@@ -219,9 +219,10 @@ internal fun haTrustAddressChanges(
         return if (previousOrigin == null) haOriginChanges(previousUrl, newUrl)
         else previousOrigin != canonicalHaOrigin(newUrl)
     }
+    val pendingHost = HaServerTrust.httpsHostOf(previousHandoverUrl)
+    if (pendingHost == null) return !newUrl.isNullOrBlank() || !newHandoverUrl.isNullOrBlank()
     val pendingAddress = newUrl ?: newHandoverUrl ?: return false
-    if (previousHandoverUrl.isBlank()) return pendingAddress.isNotBlank()
-    return HaServerTrust.httpsHostOf(pendingAddress) != HaServerTrust.httpsHostOf(previousHandoverUrl)
+    return HaServerTrust.httpsHostOf(pendingAddress) != pendingHost
 }
 
 /** The sign-in left after [incoming] moves the panel from [previousUrl] to another Home Assistant: each

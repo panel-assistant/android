@@ -296,6 +296,18 @@ class HaTrustedCertificatesAdmissionTest {
         }
     }
 
+    @Test fun `a pending handover cannot adopt an old certificate with no address`() {
+        val offered = "https://127.0.0.1:9"
+        post(lanPeer, mapOf("ha_url" to "", "ha_url_handover" to offered), { config, response ->
+            assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+            assertEquals("", config.haUrl)
+            assertEquals(offered, config.haUrlHandover)
+            assertEquals("", config.certificates())
+        }) {
+            assertTrue(commitRaw(requireNotNull(io.panelassistant.android.config.SettingsRegistry.spec(key)), stored("selfA")))
+        }
+    }
+
     /**
      * A Configure save a Home Assistant administrator's sidebar relays over the session reaches the same route with no
      * peer address. (Panel Assistant itself writes through the session `settings` command, tested below.)
