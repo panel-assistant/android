@@ -162,7 +162,7 @@ internal object EntityCatalogEvidence {
         .digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
     /** Android's JSONTokener is lenient; validate JSON syntax without changing the stored bytes. */
-    private class SourceSyntax(private val source: String) {
+    internal class SourceSyntax(private val source: String) {
         private var at = 0
         private fun whitespace() { while (at < source.length && source[at] in " \t\r\n") at++ }
         private fun peek(): Char = source.getOrNull(at) ?: '\u0000'

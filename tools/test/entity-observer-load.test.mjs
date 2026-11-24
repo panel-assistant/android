@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {createSourceCodec} from '../../app/src/main/assets/entity-observer-codec.mjs';
 import {installEntityObserverLoad} from '../../app/src/main/assets/entity-observer-load.mjs';
 
 const source = hash => ({version: 'pa-lovelace-source-v1', hash: hash.repeat(64)});
@@ -42,8 +43,15 @@ function fixture(overrides = {}) {
 }
 
 test('fresh original Core request is gated, captured before strategy and reported unchanged', async () => {
-  const f = fixture();
+  const codec = createSourceCodec();
+  const f = fixture({options: {async codec(value) {
+    assert.equal(value, f.config);
+    f.events.push('codec');
+    return codec.identity(value);
+  }}});
+  f.config = {views: [{path: 'main', title: 'Original', cards: [{type: 'entity', entity: 'light.named'}]}]};
   assert.equal(await f.panel._fetchConfig(), f.config);
+  assert.equal(f.requestCount, 1);
   assert.deepEqual(f.events, ['arm', 'begin', 'core', 'codec', 'capture', 'strategy']);
   f.port.read(f.owners[0], 'light.one', true); f.port.read(f.owners[0], 'light.one', true);
   f.port.read(f.owners[0], 'sensor.absent', false); f.port.read(f.owners[0], 'sensor.absent', false);
@@ -52,7 +60,7 @@ test('fresh original Core request is gated, captured before strategy and reporte
   assert.deepEqual(f.callbacks, [{handle: 'entity-load-1', raw: message}]);
   const projection = f.projections[0];
   assert.equal(projection.raw, message); assert.equal(projection.utf8Bytes, Buffer.byteLength(message));
-  assert.equal(projection.owners[0].owner.source.hash, 'c'.repeat(64));
+  assert.equal(projection.owners[0].owner.source.hash, '66d3632bba9e9b96db7c7e8ebbe5db980a2e07732df62b39aaf4f391ce859bfe');
   assert.equal(projection.owners[0].owner.dashboard, 'test'); assert.equal(projection.owners[0].owner.view, 'view');
   assert.equal(projection.owners[0].owner.complete, false); assert.equal(projection.owners[0].owner.audit_eligible, false);
   assert.equal(Object.hasOwn(projection.owners[0], 'rendered'), false);

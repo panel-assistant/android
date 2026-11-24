@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.dashboardEntityServerManaged
 import io.panelassistant.android.util.LocalAdminEndpoint
 import io.panelassistant.android.util.localIpv4
 import io.panelassistant.android.util.localIpv6
@@ -65,6 +66,6 @@ internal class ConfigurePageHandler(
     // changed and send the reader to the Entities page, which explains what to pin. A failed read of the
     // entity store must not take the Configure page down with it.
     private fun strategySelectorAllowedBanner(strings: AppStrings): String =
-        if (!runCatching(strategySelectorAllowed).getOrDefault(false)) "" else
+        if (config.dashboardEntityServerManaged || !runCatching(strategySelectorAllowed).getOrDefault(false)) "" else
             configureStrategyBanner(strings)
 }

@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.dashboardEntityServerManaged
 import android.util.Log
 import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardIdleReturnPolicy
@@ -79,7 +80,7 @@ internal class DirectConfigPost(
         // Same capability snapshot the Configure form was rendered from, so a choice the form offered is
         // the same set this admission step accepts.
         val postCaps = capabilityProvider?.invoke() ?: capabilities()
-        val normalizedPost = when (val result = normalizeConfigPostParameters(received, postCaps)) {
+        val normalizedPost = when (val result = normalizeConfigPostParameters(received, postCaps, config.dashboardEntityServerManaged)) {
             is ConfigPostParameters.Ok -> result.values
             is ConfigPostParameters.Bad -> {
                 call.respondText("${result.reason}\n", status = HttpStatusCode.BadRequest)

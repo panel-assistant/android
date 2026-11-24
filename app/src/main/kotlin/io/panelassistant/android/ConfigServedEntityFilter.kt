@@ -10,6 +10,8 @@ internal const val SERVED_FILTER_INSTANCE_KEY = "dashboard_entity_server_instanc
 internal const val SERVED_FILTER_ORIGIN_KEY = "dashboard_entity_server_origin"
 internal const val SERVED_FILTER_WANTED_IDS_KEY = "dashboard_entity_server_wanted_ids"
 
+internal data class LegacyEntityAddPolicy(val autoStatic: Boolean, val autoRuntime: Boolean)
+
 internal enum class ServedEntityFilterStatus {
     APPLIED,
     NOT_COMMANDABLE,
@@ -78,6 +80,7 @@ internal fun Config.commitServedEntityFilter(
     expectedOrigin: String? = null,
     admit: () -> Boolean = { true },
     expectedFirstTarget: String? = null,
+    expectedLegacyAddPolicy: LegacyEntityAddPolicy? = null,
 ): ServedEntityFilterResult = synchronized(CONFIG_LOCK) {
     if (!admit()) return ServedEntityFilterResult(ServedEntityFilterStatus.EXPIRED)
     val wanted = runCatching { EntityFilterProtocol.normalize(entityIds) }.getOrNull()
@@ -109,7 +112,13 @@ internal fun Config.commitServedEntityFilter(
         current
     } else wanted
     if (!admit()) return ServedEntityFilterResult(ServedEntityFilterStatus.EXPIRED)
+    if (expectedLegacyAddPolicy != null && !dashboardEntityServerManaged &&
+        (dashboardEntityAutoStatic != expectedLegacyAddPolicy.autoStatic ||
+            dashboardEntityAutoRuntime != expectedLegacyAddPolicy.autoRuntime)
+    ) return ServedEntityFilterResult(ServedEntityFilterStatus.NOT_COMMANDABLE)
     val changed = applyBatch { edit {
+        remove(LEGACY_AUTO_HOLD_KEY)
+        remove(LEGACY_AUTO_RECOVERY_KEY)
         putString(SERVED_FILTER_AUTHORITY_KEY, "server")
         putString(SERVED_FILTER_INSTANCE_KEY, expectedInstance)
         putString(SERVED_FILTER_ORIGIN_KEY, dashboardEntityInstanceOrigin)
@@ -188,7 +197,7 @@ private fun Config.stageServedFilterSubscription(editor: SharedPreferences.Edito
 }
 
 internal fun clearServedEntityFilter(editor: SharedPreferences.Editor) {
-    editor.remove(SERVED_FILTER_AUTHORITY_KEY)
+    editor.remove(LEGACY_AUTO_HOLD_KEY).remove(SERVED_FILTER_AUTHORITY_KEY)
         .remove(SERVED_FILTER_INSTANCE_KEY)
         .remove(SERVED_FILTER_ORIGIN_KEY)
         .remove(SERVED_FILTER_WANTED_IDS_KEY)

@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
+import io.panelassistant.android.panelassistant.PanelAssistantFilterObserverRuntime
 import io.panelassistant.android.panelassistant.PanelNotification
 import java.util.LinkedHashMap
 
@@ -131,6 +132,15 @@ internal class DashboardFrontendBridge(
 
     fun current(generation: Long, session: ExternalBusController.Session): Boolean =
         host.rendererCurrent(generation) && externalBus.owns(session) && host.routeCurrent()
+
+    /** A mounted document can acquire source custody only by starting a genuine new navigation. */
+    fun requiresEntityFilterGrantReload(): Boolean {
+        val document = v2BridgeDocument ?: return false
+        if (!document.config.dashboardEntityLearningEnabled || !current(document.generation, document.session)) return false
+        val currentGrant = PanelAssistantFilterObserverRuntime.currentGrantLife()
+        return observerDocument?.bridge?.grantLife != currentGrant &&
+            (currentGrant != null || !document.config.dashboardEntityServerManaged)
+    }
 
     /** Rotate the bounded per-document controller before navigation. The listeners themselves stay
      * attached across ordinary HA reloads/redirects, as in upstream Android; their callback resolves
@@ -369,6 +379,7 @@ internal class DashboardFrontendBridge(
     /** One selected initial document replaces the legacy learner; it never installs both. */
     fun legacyEntityLearningScript(config: Config, origins: Collection<String>, featureCostsEnabled: Boolean): String? {
         if (!config.dashboardEntityLearningEnabled || observerDocument?.let { it.v2 === v2BridgeDocument } == true) return null
+        if (config.dashboardEntityServerManaged) return null
         return EntityLearningProtocol.documentStartScript(config.haEffectiveUrl, origins, featureCostsEnabled)
     }
 
@@ -387,10 +398,13 @@ internal class DashboardFrontendBridge(
         }
     }
 
-    /** Native reloads remove a legacy registration; an unavailable optional port stays stopped. */
+    /** Keep one learner across reloads while this panel still owns its filter. */
     fun installLearningScripts(view: WebView, config: Config) {
-        if (observerDocument != null) retireLegacyLearning()
+        if (observerDocument != null || config.dashboardEntityServerManaged) retireLegacyLearning()
         installObserver(view, config) { asset -> observerWebView.source(view, asset) }
+        if (observerDocument == null && legacyLearningScript == null && !config.dashboardEntityServerManaged) {
+            installLegacyLearning(view, config)
+        }
     }
 
     private fun retireLegacyLearning() {

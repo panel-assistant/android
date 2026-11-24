@@ -2,6 +2,7 @@ package io.panelassistant.android.panelassistant
 
 import io.panelassistant.android.Config
 import io.panelassistant.android.Config.Companion.CONFIG_LOCK
+import io.panelassistant.android.LegacyEntityAddPolicy
 import io.panelassistant.android.ServedEntityFilterResult
 import io.panelassistant.android.ServedEntityFilterStatus
 import io.panelassistant.android.canonicalHaOrigin
@@ -79,7 +80,17 @@ internal class PanelAssistantEntityFilterManagement(
                 firstSet != null && CONSUMPTION_ID.matches(it)
             } ?: return refused(PanelAssistantCommandProcessor.CODE_INVALID_VALUE)
         } else null
-        val keys = args.keys().asSequence().toSet() - setOf(FIRST_SET_TARGET, CONSUMPTION)
+        val expectedPolicy = if (args.has(LEGACY_ADD_POLICY)) {
+            val policy = args.opt(LEGACY_ADD_POLICY) as? JSONObject
+                ?: return refused(PanelAssistantCommandProcessor.CODE_INVALID_VALUE)
+            val static = policy.opt("auto_static") as? Boolean
+            val runtime = policy.opt("auto_runtime") as? Boolean
+            if (policy.length() != 2 || static == null || runtime == null) {
+                return refused(PanelAssistantCommandProcessor.CODE_INVALID_VALUE)
+            }
+            LegacyEntityAddPolicy(static, runtime)
+        } else null
+        val keys = args.keys().asSequence().toSet() - setOf(FIRST_SET_TARGET, CONSUMPTION, LEGACY_ADD_POLICY)
         val ids = try {
             when (keys) {
                 setOf("hash", "entity_ids") -> {
@@ -123,7 +134,7 @@ internal class PanelAssistantEntityFilterManagement(
         return answer(manager.applyServedFilter(
             binding.instanceKey, ids, hash, expectedOrigin = binding.origin,
             expectedFirstTarget = firstSet?.targetKey, expectedFirstCustodyHash = firstSet?.custodyHash,
-            expectedConsumption = consumption, withConsumed = withConsumed, admit = admit,
+            expectedLegacyAddPolicy = expectedPolicy, expectedConsumption = consumption, withConsumed = withConsumed, admit = admit,
         ))
     }
 
@@ -191,6 +202,7 @@ internal class PanelAssistantEntityFilterManagement(
         const val APPLY = "entity_filter.apply"
         const val RELEASE = "entity_filter.release"
         private const val FIRST_SET_TARGET = "first_set_target"
+        private const val LEGACY_ADD_POLICY = "legacy_add_policy"
         private const val CONSUMPTION = "consumption"
         private val CONSUMPTION_ID = Regex("^[A-Za-z0-9_-]{1,128}$")
         private val HASH = Regex("^[0-9a-f]{16}$")

@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.dashboardEntityServerManaged
 import io.panelassistant.android.Config
 import io.panelassistant.android.device.profile.ProfileLink
 import io.panelassistant.android.haLinkUrl
@@ -83,6 +84,8 @@ internal fun dashboardBody(
         rows.isBlank() -> ""
         else -> """<div class="card" data-layout-key="$id"><h2>${esc(title)}</h2>$pre<table id="$id">$rows</table>$post</div>"""
     }
+    val entityDiagnostics = if (config.dashboardEntityServerManaged) "" else
+        """ <a href="${localizedHref("entities", strings)}">${esc(strings.get("dashboard.ha_stream.open_diagnostics"))}</a>."""
     val capNote = """<p class="note"><a href="api/v1/diag" data-op="diag" data-relay-only data-file="diag.txt" target="_blank" style="color:var(--link)">⭳ ${esc(strings.get("dashboard.diagnostics_dump.link"))}</a> — ${esc(strings.get("dashboard.diagnostics_dump.explanation"))}</p>"""
     return """<div id="bannerzone">${banners}</div>
 <div class="cards" id="dashboard-cards" data-card-size-page="dashboard" data-card-size-epoch="1" data-card-size-restore="1">
@@ -101,7 +104,7 @@ ${tcard("captbl", strings.get("dashboard.card.capabilities"), rowHtml("captbl"),
 <div class="card" data-layout-key="ha-state-stream"><h2>${esc(strings.get("dashboard.card.ha_state_stream"))} <small>· ${esc(strings.get("dashboard.card.builtin_renderer"))}</small></h2>
 <table id="streamtbl"><tr><td style="color:var(--fg-muted)">${esc(strings.get("dashboard.status.waiting_state_traffic"))}</td></tr></table>
 <table class="dt" id="noisyentities"><tr><td style="color:var(--fg-muted)">${esc(strings.get("dashboard.status.waiting_entity_contributors"))}</td></tr></table>
-<p class="note">${esc(strings.get("dashboard.ha_stream.note"))} <a href="${localizedHref("entities", strings)}">${esc(strings.get("dashboard.ha_stream.open_diagnostics"))}</a>.</p></div>
+<p class="note">${esc(strings.get("dashboard.ha_stream.note"))}$entityDiagnostics</p></div>
 <div class="card" data-layout-key="sensors"><h2>${esc(strings.get("dashboard.card.sensors"))} <small id="sensage"></small></h2>
 <table id="senstbl"><tr><td style="color:var(--fg-muted)">${esc(strings.get("dashboard.status.reading"))}</td></tr></table>
 <p class="note">${esc(strings.get("dashboard.sensors.note"))}</p></div>

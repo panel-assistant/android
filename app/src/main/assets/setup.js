@@ -186,6 +186,7 @@
   function forcedRevisitKey() {
     var key = KEY_OF_HASH[(location.hash || "").replace("#", "")];
     if (!key || !journey || journey.repair) return null;
+    if (key === "entity_filter" && step(key).detail === "server_managed") return null;
     var currentIdx = journey.complete ? 99 : (DOT_OF_STAGE[journey.next] !== undefined ? DOT_OF_STAGE[journey.next] : 99);
     return DOT_OF_KEY[key] < currentIdx ? key : null;
   }
