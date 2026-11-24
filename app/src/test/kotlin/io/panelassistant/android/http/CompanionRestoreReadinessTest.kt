@@ -74,6 +74,28 @@ class CompanionRestoreReadinessTest {
         }
     }
 
+    @Test fun aWithdrawnGrantRefusesTheRestoreBeforeTheHelperIsPrepared() {
+        withRoute(directSu = true, helperReady = false) { fixture, route, helperCalls ->
+            testApplication {
+                application {
+                    intercept(io.ktor.server.application.ApplicationCallPipeline.Plugins) {
+                        call.attributes.put(
+                            HttpCommandOrigin,
+                            io.panelassistant.android.CommandOrigin.peer("192.0.2.5").withExecutionAdmission { false },
+                        )
+                    }
+                    routing { post("/api/v1/restore") { route.handle(call.op()) } }
+                }
+                val response = client.post("/api/v1/restore") { setBody(archiveBody) }
+                assertEquals(HttpStatusCode.Forbidden, response.status)
+                assertEquals("rest_api_off", org.json.JSONObject(response.bodyAsText()).getString("error"))
+                assertEquals("preparing the helper is the restore's first durable step", 0, helperCalls.get())
+                assertEquals("Before", fixture.config.friendlyName)
+                assertFalse(InstallProgress.running)
+            }
+        }
+    }
+
     private fun withRoute(
         directSu: Boolean,
         helperReady: Boolean,

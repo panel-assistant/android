@@ -28,9 +28,10 @@ class LoggingRestAuthorityTest {
         withLogServer { config, port, live ->
             val lan = openLogStream(port)
             try {
-                live.trySend("visible-before-opt-out").getOrThrow()
                 assertEquals(200, lan.responseCode)
                 assertEquals("text/event-stream; charset=UTF-8", lan.contentType)
+                // Sent once the stream is subscribed, so a capture still winding down cannot swallow it.
+                live.trySend("visible-before-opt-out").getOrThrow()
                 lan.inputStream.bufferedReader().use { reader ->
                     reader.expectEvent("visible-before-opt-out")
                     config.setRest(false)
@@ -44,8 +45,8 @@ class LoggingRestAuthorityTest {
             try {
                 // This capture only admits one viewer, so 200 also establishes that the ended
                 // LAN stream released its lease.
-                live.trySend("loopback-while-rest-is-off").getOrThrow()
                 assertEquals(200, loopback.responseCode)
+                live.trySend("loopback-while-rest-is-off").getOrThrow()
                 loopback.inputStream.bufferedReader().use { reader ->
                     reader.expectEvent("loopback-while-rest-is-off")
                     config.setRest(true)
@@ -58,7 +59,33 @@ class LoggingRestAuthorityTest {
             }
         }
 
+    @Test fun anOptOutWhileTheBacklogIsReadRefusesTheStream() {
+        val dumpStarted = java.util.concurrent.CountDownLatch(1)
+        val finishDump = java.util.concurrent.CountDownLatch(1)
+        withLogServer(
+            helperDump = {
+                dumpStarted.countDown()
+                check(finishDump.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                listOf("[ 11-24 14:10:36.000  123:  456 I/Paneld ]", "backlog-ready-after-opt-out", "")
+            },
+        ) { config, port, _ ->
+            val stream = openLogStream(port)
+            val request = java.util.concurrent.CompletableFuture.supplyAsync { stream.responseCode }
+            try {
+                assertTrue("the open stream has reached its backlog read", dumpStarted.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                config.setRest(false)
+                finishDump.countDown()
+                assertEquals("no backlog body starts after the opt-out", 403, request.get(4, java.util.concurrent.TimeUnit.SECONDS))
+                assertEquals(RestApiGate.OFF_BODY, stream.errorStream.bufferedReader().use { it.readText() })
+            } finally {
+                finishDump.countDown()
+                stream.disconnect()
+            }
+        }
+    }
+
     private fun withLogServer(
+        helperDump: ((Int) -> List<String>)? = null,
         block: (Config, Int, Channel<String>) -> Unit,
     ) = withFullReadServer { config, fixture ->
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -68,6 +95,7 @@ class LoggingRestAuthorityTest {
             streamCmd = emptyList(),
             dumpCmd = { emptyList() },
             maxViewers = 1,
+            helperDump = helperDump,
             lineStream = { emit ->
                 for (line in live) emit(line)
                 awaitCancellation()

@@ -523,6 +523,9 @@ internal class RestoreRoutes(
                     ContentType.Application.Json,
                 )
             }
+            // The caller's grant, checked once more after validation and before the first durable step: preparing
+            // the Companion helper can stage it or resume a takeover.
+            if (!call.origin.admitsExecution()) return call.refuseRestOptOut()
             if (companionPlan != null && !withContext(Dispatchers.IO) { ensureCompanionHelper() }) {
                 return call.respondText(
                     withInstallPresentation(
@@ -533,8 +536,6 @@ internal class RestoreRoutes(
                     HttpStatusCode.ServiceUnavailable,
                 )
             }
-            // The caller's grant, checked once more after validation and before the restore writes anything.
-            if (!call.origin.admitsExecution()) return call.refuseRestOptOut()
             val applyTicket = requireNotNull(progress)
             val job = scope.launch {
                 executor.execute(

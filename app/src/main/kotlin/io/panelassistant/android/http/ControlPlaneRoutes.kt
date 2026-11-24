@@ -28,6 +28,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -873,8 +874,9 @@ internal suspend fun <T : java.io.Closeable> deliverBackupInLane(
         if (requireCompleteRestore && InstallProgress.isRestoreJournalUnavailable()) {
             return ControlPlaneAnswer(HttpStatusCode.Conflict, """{"ok":false,"error":"restore-custody-unavailable"}""")
         }
-        val built = build()
-        artifact = built
+        // Own the artifact before anything can cancel the hand-off back from its IO build, so a cancelled
+        // request still deletes the sensitive file and releases the lane in `finally`.
+        val built = withContext(NonCancellable) { build().also { artifact = it } }
         // The archive records its own incompleteness, but the owner is standing here now: a bundle whose
         // panel state could not be read must not report the same "backup ready" as a whole one, or the
         // silence simply moves from the manifest to the progress line.

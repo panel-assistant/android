@@ -22,6 +22,7 @@ import io.ktor.server.response.respondText
 import io.ktor.server.application.call
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -947,6 +948,31 @@ class ControlPlaneRoutesTest {
         assertEquals(3L, uploadStagingLimit(usableBytes = 3L, maxPayloadBytes = 4L))
         assertEquals(4L, uploadStagingLimit(usableBytes = Long.MAX_VALUE, maxPayloadBytes = 4L))
         assertEquals(0L, uploadStagingLimit(usableBytes = Long.MAX_VALUE, maxPayloadBytes = -1L))
+    }
+
+    @Test fun aBackupCancelledAsItsBuildHandsBackIsDeletedAndReleasesTheLane() = runBlocking {
+        val file = File(temporary.root, "cancelled-backup.hpb")
+        lateinit var request: kotlinx.coroutines.Job
+        request = launch {
+            deliverBackupInLane(
+                build = {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        file.writeText("sensitive archive")
+                        // The request ends while the IO build is handing its artifact back.
+                        request.cancel()
+                        java.io.Closeable { file.delete() }
+                    }
+                },
+                stateUnavailable = { false },
+                deliver = { _, release ->
+                    kotlinx.coroutines.delay(1)
+                    release()
+                },
+            )
+        }
+        request.join()
+        assertFalse("the cancelled backup's file was deleted", file.exists())
+        assertFalse("the operation lane was released", InstallProgress.running)
     }
 
     @Test fun uploadedApkReturnsItsBoundedFailureReasonForProgressAndReleasesInput() = runBlocking {

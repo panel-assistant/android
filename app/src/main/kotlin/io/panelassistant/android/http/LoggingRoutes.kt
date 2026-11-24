@@ -102,14 +102,20 @@ private suspend fun handleLogStream(
             return
         }
     }
+    val chan = Channel<String>(capacity = 512, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val origin = HttpOpCall(call).origin
+    // Watch for the opt-out before the (possibly slow) backlog read, then check the grant once: an opt-out at any
+    // point after admission ends the stream.
+    val optOut = if (origin.isLoopback || origin.readOnly) null else observeRestApiOptOut { chan.close() }
+    if (optOut != null && !origin.admitsExecution()) chan.close()
     try {
         // Backlog BEFORE subscribing: a few ms of lines can fall in the gap, which beats the visible
         // duplicates the opposite order produces (the dump overlaps the live stream's first lines).
         val backlog = withContext(Dispatchers.IO) { cap.initialBacklog(raw = selected.raw) }
-        val chan = Channel<String>(capacity = 512, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+        if (chan.isClosedForSend) {
+            return call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
+        }
         val sub = cap.subscribe(selected.raw) { chan.trySend(it) }
-        val origin = HttpOpCall(call).origin
-        val optOut = if (origin.isLoopback || origin.readOnly) null else observeRestApiOptOut { chan.close() }
         try {
             call.response.headers.append("Cache-Control", "no-cache")
             call.respondTextWriter(ContentType.Text.EventStream) {
@@ -124,11 +130,11 @@ private suspend fun handleLogStream(
                 }
             }
         } finally {
-            optOut?.close()
             runCatching { sub.close() }
-            chan.close()
         }
     } finally {
+        optOut?.close()
+        chan.close()
         runCatching { viewer.close() }
     }
 }

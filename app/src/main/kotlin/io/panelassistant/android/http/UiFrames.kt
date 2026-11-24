@@ -44,9 +44,11 @@ internal class UiFrames(
     private val admits: (kind: String, operation: String, args: JSONObject) -> Boolean = { _, _, _ -> true },
     /** Requests [admits] lets through without the REST opt-in: their writes need no grant at commit. */
     private val admitsWithoutRest: (kind: String, operation: String, args: JSONObject) -> Boolean = { _, _, _ -> true },
+    /** Sends a subscription update with a check that its own subscription is still live when it leaves. */
+    private val sendObservation: ((frame: JSONObject, after: () -> Unit, live: () -> Boolean) -> Unit)? = null,
     private val send: (frame: JSONObject, after: () -> Unit) -> Unit,
 ) {
-    private data class Subscription(val handle: ManageSubscription, val args: JSONObject)
+    private class Subscription(val handle: ManageSubscription, val args: JSONObject)
 
     private val subscriptions = ConcurrentHashMap<String, Subscription>()
     private val scopedApprovals = ConcurrentHashMap.newKeySet<String>()
@@ -103,8 +105,9 @@ internal class UiFrames(
         }
     }
 
-    fun admitsObservation(id: String): Boolean =
-        subscriptions[id]?.let { admits("manage", "subscribe", it.args) } == true
+    /** This exact subscription (not a later one reusing its wire ID) is still open and admitted. */
+    private fun admitsObservation(id: String, subscription: Subscription): Boolean =
+        open.get() && subscriptions[id] === subscription && admits("manage", "subscribe", subscription.args)
 
     /** Stop subscriptions revoked by a change to the direct peer's authorization. */
     @Synchronized fun recheckSubscriptions() {
@@ -119,6 +122,8 @@ internal class UiFrames(
     @Synchronized fun close() {
         open.set(false)
         subscriptions.clear()
+        // Withdraw camera prompts whose wait never started; releasing is idempotent with the wait loop's own.
+        scopedApprovals.forEach(::releaseApproval)
         dispatcher.closeOrigin(origin)
     }
 
@@ -215,7 +220,7 @@ internal class UiFrames(
         }
         val family = args.optString("family")
         // Updates queue behind the `applied` answer that names their subscription.
-        val answered = CompletableDeferred<Unit>()
+        val answered = CompletableDeferred<Subscription?>()
         // Every other argument reaches each read of the family (a visible wizard's presence).
         val familyArgs = JSONObject(args.toString()).apply { remove("family") }
         val subscription = dispatcher.subscribe(family, origin, sink = ManageSink { value, known, delivered ->
@@ -228,17 +233,23 @@ internal class UiFrames(
             )
             // An update racing this subscription's unsubscribe is dropped, never sent after its answer.
             scope.launch {
-                answered.await()
-                if (admitsObservation(commandId)) send(update, delivered)
-                else delivered()
+                val active = answered.await()
+                val live = { active != null && admitsObservation(commandId, active) }
+                when {
+                    !live() -> delivered()
+                    sendObservation != null -> sendObservation.invoke(update, delivered, live)
+                    else -> send(update, delivered)
+                }
             }
         }, args = familyArgs)
         if (subscription == null) {
             answer(commandId, PanelAssistantTransportProtocol.OUTCOME_REFUSED, PanelAssistantCommandProcessor.CODE_INVALID_VALUE)
+            answered.complete(null)
         } else {
-            subscriptions[commandId] = Subscription(subscription, args)
+            val active = Subscription(subscription, args)
+            subscriptions[commandId] = active
             answer(commandId, PanelAssistantTransportProtocol.OUTCOME_APPLIED, result = JSONObject().put("subscription", commandId))
-            answered.complete(Unit)
+            answered.complete(active)
         }
     }
 

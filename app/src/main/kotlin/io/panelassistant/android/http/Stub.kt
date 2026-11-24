@@ -405,7 +405,11 @@ private fun Route.uiSocket(
         val origin = CommandOrigin.peer(peerAddress).withConnection(UUID.randomUUID().toString())
             .withHeaders(doorHeaders(call.request.headers))
         // One sender, so frames leave in the order they were queued.
-        val queued = Channel<Pair<JSONObject, () -> Unit>>(Channel.UNLIMITED)
+        // An update carries its own subscription's liveness, checked again as it leaves.
+        val queued = Channel<Triple<JSONObject, () -> Unit, (() -> Boolean)?>>(Channel.UNLIMITED)
+        fun enqueue(frame: JSONObject, after: () -> Unit, live: (() -> Boolean)?) {
+            if (queued.trySend(Triple(frame, after, live)).isFailure) after()
+        }
         val loopback = isLoopbackPeer(peerAddress)
         val admitsWithoutRest: (String, String, JSONObject) -> Boolean = { kind, op, args ->
             loopback || (kind == "manage" && lanRead(op, args))
@@ -414,22 +418,20 @@ private fun Route.uiSocket(
             dispatcher, origin, this, uploads = blobs,
             admits = { kind, op, args -> admitsWithoutRest(kind, op, args) || !restApiOff() },
             admitsWithoutRest = admitsWithoutRest,
-        ) { frame, after -> queued.trySend(frame to after) }
+            sendObservation = { frame, after, live -> enqueue(frame, after, live) },
+        ) { frame, after -> enqueue(frame, after, null) }
         launch {
-            for ((frame, after) in queued) {
+            for ((frame, after, live) in queued) {
                 try {
-                    val subscription = frame.optString("subscription")
-                    if (subscription.isEmpty() || frames.admitsObservation(subscription)) {
-                        outgoing.send(Frame.Text(frame.toString()))
-                    }
+                    if (live == null || live()) outgoing.send(Frame.Text(frame.toString()))
                     after()
                 } catch (_: ClosedSendChannelException) {
                 }
             }
         }
-        val authObserver = if (loopback) null else observeRestApi {
-            if (restApiOff()) launch { frames.recheckSubscriptions() }
-        }
+        // The callback runs while the preference change publishes: it only schedules the recheck, which reads the
+        // REST state (and its lock) on this socket's own coroutine.
+        val authObserver = if (loopback) null else observeRestApi { launch { frames.recheckSubscriptions() } }
         try {
             for (frame in incoming) {
                 if (frame !is Frame.Text) continue
