@@ -1,6 +1,7 @@
 package io.panelassistant.android.http
 
 import android.util.Log
+import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
 import io.panelassistant.android.config.isLiteralNullAreaName
 import io.panelassistant.android.dashboard.HaAreaCatalog
@@ -41,10 +42,12 @@ internal class HaAreaRuntime(
     private var haAreaJob: kotlinx.coroutines.Job? = null
     private var haAreaWriteJob: kotlinx.coroutines.Job? = null
 
-    suspend fun areaJson(): String {
+    suspend fun areaJson(origin: CommandOrigin): String {
         // `admin` tells the pickers whether editing is honest to offer (moving a device is admin-only).
         val snapshot = captureHaAreaSnapshot()
-        val catalog = applyHaAreaPrecedence(snapshot, haAreaCatalog(config))
+        val catalog = applyHaAreaPrecedence(snapshot, haAreaCatalog(config)) {
+            origin.admitsExecution() && origin.admitsRestExecution()
+        }
         return JSONObject(haAreaCatalogPresentationJson(catalog))
             .put("requested", config.haArea)
             .toString()
@@ -99,16 +102,16 @@ internal class HaAreaRuntime(
     private suspend fun applyHaAreaPrecedence(
         snapshot: HaAreaSnapshot,
         catalog: HaAreaCatalog,
-        allowWriteBack: Boolean = true,
+        admit: () -> Boolean = { true },
     ): HaAreaCatalog {
         if (!catalog.queried || !catalog.device.found || catalog.ownerKey != snapshot.ownerKey ||
-            !ownsHaAreaSnapshot(snapshot)
+            !ownsHaAreaSnapshot(snapshot) || !admit()
         ) return catalog
-        if (allowWriteBack && catalog.admin &&
+        if (catalog.admin &&
             HaAreaProtocol.hasLiteralNullAssignment(catalog.device, catalog.areas) &&
             ownsHaAreaSnapshot(snapshot)
         ) {
-            val cleared = applyRequestedArea(config, "", snapshot.ownerKey)
+            val cleared = applyRequestedArea(config, "", snapshot.ownerKey, admit)
             // Panel Assistant states the cleared Area once Home Assistant reports it; nothing more to do here.
             if (cleared) return catalog
         }
@@ -117,7 +120,7 @@ internal class HaAreaRuntime(
                 val adopted = synchronized(directConfigMutationLock) {
                     if (!ownsHaAreaSnapshot(snapshot)) return@synchronized false
                     config.synchronizedTransaction {
-                        if (!ownsHaAreaSnapshot(snapshot)) return@synchronizedTransaction false
+                        if (!ownsHaAreaSnapshot(snapshot) || !admit()) return@synchronizedTransaction false
                         Log.i(TAG, "ha-area: adopting Home Assistant's area for this device")
                         // Adoption is only reachable for a non-override value, or for an override that
                         // matches HA in a different casing — either way nothing local-only remains.
@@ -127,8 +130,8 @@ internal class HaAreaRuntime(
                 if (adopted) onAreaAdopted()
             }
             // Panel Assistant states the moved Area once Home Assistant reports it, and the rule then keeps it.
-            HaAreaProtocol.ReconcileAction.WRITE_BACK -> if (allowWriteBack && ownsHaAreaSnapshot(snapshot)) {
-                applyRequestedArea(config, snapshot.localArea, snapshot.ownerKey)
+            HaAreaProtocol.ReconcileAction.WRITE_BACK -> if (ownsHaAreaSnapshot(snapshot)) {
+                applyRequestedArea(config, snapshot.localArea, snapshot.ownerKey, admit)
             }
             HaAreaProtocol.ReconcileAction.KEEP -> {
                 // An override HA has come to agree with (exactly) is no longer overriding anything.
@@ -138,7 +141,7 @@ internal class HaAreaRuntime(
                     synchronized(directConfigMutationLock) {
                         if (!ownsHaAreaSnapshot(snapshot)) return@synchronized
                         config.synchronizedTransaction {
-                            if (!ownsHaAreaSnapshot(snapshot)) return@synchronizedTransaction false
+                            if (!ownsHaAreaSnapshot(snapshot) || !admit()) return@synchronizedTransaction false
                             config.commitHaArea(snapshot.localArea, userOverride = false)
                         }
                     }

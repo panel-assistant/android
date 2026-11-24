@@ -2,6 +2,7 @@ package io.panelassistant.android.util
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -146,7 +147,9 @@ object CompanionInstaller {
         context: Context,
         tag: String,
         maxVersion: String?,
+        admit: () -> Boolean,
     ): InstallOperationResult = withContext(Dispatchers.IO) {
+        if (!admit()) throw CancellationException("REST disabled")
         if (AppInstaller.installedVersion(context, FULL_PKG).isNotBlank()) return@withContext managed(
             "skipped: full Companion present (Play-managed)",
             "managed-play-managed",
@@ -167,7 +170,7 @@ object CompanionInstaller {
             "version" to version,
         )
         Log.i(TAG, "install Companion tag $tag")
-        when (val outcome = AppInstaller.install(context, url, AppInstaller.COMPANION_MINIMAL)) {
+        when (val outcome = AppInstaller.install(context, url, AppInstaller.COMPANION_MINIMAL, admit)) {
             is InstallOutcome.Failure -> return@withContext InstallOperationResult(
                 outcome.message,
                 outcome.presentation,
@@ -209,7 +212,9 @@ object CompanionInstaller {
         force: Boolean = false,
         channel: String = "stable",
         maxVersion: String?,
+        admit: () -> Boolean,
     ): InstallOperationResult = withContext(Dispatchers.IO) {
+        if (!admit()) throw CancellationException("REST disabled")
         if (AppInstaller.installedVersion(context, FULL_PKG).isNotBlank()) return@withContext managed(
             "skipped: full Companion present (Play-managed)",
             "managed-play-managed",
@@ -248,7 +253,7 @@ object CompanionInstaller {
             )
         }
 
-        when (val outcome = AppInstaller.install(context, target.apkUrl, AppInstaller.COMPANION_MINIMAL)) {
+        when (val outcome = AppInstaller.install(context, target.apkUrl, AppInstaller.COMPANION_MINIMAL, admit)) {
             is InstallOutcome.Failure -> return@withContext InstallOperationResult(
                 outcome.message,
                 outcome.presentation,

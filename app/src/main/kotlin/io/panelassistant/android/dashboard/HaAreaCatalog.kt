@@ -47,6 +47,7 @@ internal suspend fun applyRequestedArea(
     config: Config,
     areaName: String,
     expectedOwnerKey: String? = null,
+    admit: () -> Boolean = { true },
 ): Boolean =
     withContext(Dispatchers.IO) {
         val requested = io.panelassistant.android.config.normalizedHaAreaName(areaName)
@@ -71,13 +72,13 @@ internal suspend fun applyRequestedArea(
             if (!io.panelassistant.android.http.HaAreaProtocol.hasLiteralNullAssignment(device, areas)) return@withContext false
         }
         if (requested.isNotBlank() && device.areaName.equals(requested, ignoreCase = true)) return@withContext true
-        val auth = HaCredentialManager.resolve(config)
+        val auth = HaCredentialManager.resolve(config, stillCurrent = admit)
         val token = auth.session?.accessToken ?: return@withContext false
         val route = auth.route ?: return@withContext false
         val base = route.url
         runCatching {
             var moved = false
-            withHaSocket(config, base, token, route) { request ->
+            withHaSocket(config, base, token, route, admit) { request ->
                 if (expectedOwnerKey != null && credentialFingerprint(config) != expectedOwnerKey) return@withHaSocket
                 val areaId: Any = if (requested.isBlank()) JSONObject.NULL else {
                     io.panelassistant.android.http.HaAreaProtocol.resolveAreaId(areas, requested)

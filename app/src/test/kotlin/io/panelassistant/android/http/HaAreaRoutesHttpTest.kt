@@ -20,7 +20,9 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import io.panelassistant.android.HaConnectionAdvertisement
 import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
+import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.panelassistant.android.commitPanelAssistantHaFacts
 import io.panelassistant.android.setHaConnection
@@ -38,6 +40,29 @@ import org.junit.Test
 import sun.misc.Unsafe
 
 class HaAreaRoutesHttpTest {
+    @Test fun `a recorded HA peer reads the stated area with REST off and adopts it only after opt in`() = withArea { fixture ->
+        val peer = java.net.InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 12))
+        fixture.config.setHaConnection("http://127.0.0.1:9", "test-token")
+        bind(fixture, area("hall", admin = false))
+        activateManagedRestPolicy(fixture.config)
+        val key = requireNotNull(fixture.config.restApiAuthorization().fallbackKey)
+        assertTrue(fixture.config.recordRestApiSession(
+            listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL), peer,
+            fallbackKey = key.encoded.joinToString("") { "%02x".format(it) },
+        ))
+        testApplication {
+            application { fixture.server.mount(this) { peer.hostAddress!! } }
+            val read = client.get("/api/v1/config/ha-area")
+            assertEquals(HttpStatusCode.OK, read.status)
+            assertEquals("Hall", JSONObject(read.bodyAsText()).getJSONObject("device").getString("area_name"))
+            assertEquals("", fixture.config.haArea)
+
+            assertTrue(fixture.config.commitRaw(requireNotNull(SettingsRegistry.spec("rest_api")), "true"))
+            assertEquals(HttpStatusCode.OK, client.get("/api/v1/config/ha-area").status)
+            assertEquals("Hall", fixture.config.haArea)
+        }
+    }
+
     @Test fun `an unconfigured panel reports an unqueried registry through the production mount`() = withArea { fixture ->
         testApplication {
             application { fixture.mount(this) }

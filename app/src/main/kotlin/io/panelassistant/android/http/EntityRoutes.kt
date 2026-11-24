@@ -14,6 +14,9 @@ import io.ktor.server.routing.post
 import io.panelassistant.android.dashboardEntityFilterEnabled
 import io.panelassistant.android.dashboardEntityFilterIds
 import io.panelassistant.android.setDashboardEntityFilter
+import java.io.IOException
+import java.io.OutputStream
+import java.io.Writer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -21,6 +24,7 @@ import org.json.JSONObject
 internal class EntityRoutes(
     private val config: Config,
     private val entityLearning: EntityLearningManager,
+    private val writeExport: (Writer) -> Unit = entityLearning::writeExportJson,
     private val onFilterChanged: () -> Unit,
 ) {
     fun mount(route: Route) {
@@ -28,10 +32,10 @@ internal class EntityRoutes(
             // Experimental built-in-renderer entity filter. The exact ids are accepted at runtime
             // but never echoed, logged, or included in config exports; status is count+hash.
             get("/dashboard/entity-filter") {
-                call.respondText(entityFilterStatusJson(), ContentType.Application.Json)
+                call.respondRestRead(entityFilterStatusJson(), ContentType.Application.Json)
             }
             get("/dashboard/entities") {
-                call.respondText(
+                call.respondRestRead(
                     entityLearning.entitiesJson(
                         call.request.queryParameters["q"].orEmpty(),
                         call.request.queryParameters["filter"] ?: "active",
@@ -58,18 +62,13 @@ internal class EntityRoutes(
                     if (firstSet != null) entityLearning.firstSetEvidenceJson()
                     else entityLearning.evidenceJson(custody?.single() == "true")
                 }
-                call.respondText(response, ContentType.Application.Json)
+                call.respondRestRead(response, ContentType.Application.Json)
             }
-            get("/dashboard/entities/sync") { call.respondText(entityLearning.statusJson(), ContentType.Application.Json) }
+            get("/dashboard/entities/sync") { call.respondRestRead(entityLearning.statusJson(), ContentType.Application.Json) }
             get("/dashboard/entities/issues") {
-                call.respondText(entityLearning.issuesJson(), ContentType.Application.Json)
+                call.respondRestRead(entityLearning.issuesJson(), ContentType.Application.Json)
             }
-            get("/dashboard/entities/export") {
-                call.response.headers.append("Content-Disposition", "attachment; filename=ha-paneld-entities.json")
-                call.respondTextWriter(ContentType.Application.Json) {
-                    entityLearning.writeExportJson(this)
-                }
-            }
+            get("/dashboard/entities/export") { call.exportEntities() }
             localPost("/dashboard/entity-filter", name = "dashboard.entity_filter.set") { handleEntityFilterPost(call) }
             localPost("/dashboard/entities/issues", name = "dashboard.entities.issues.set") {
                 val obj = receiveEntityAdminJson(call) ?: return@localPost
@@ -159,6 +158,38 @@ internal class EntityRoutes(
         }
     }
 
+    private suspend fun OpCall.exportEntities() {
+        val admit = origin.admitsExecution
+        if (!admit()) return refuseRestOptOut()
+        response.headers.append("Content-Disposition", "attachment; filename=ha-paneld-entities.json")
+        if (http == null) {
+            respondTextWriter(ContentType.Application.Json) { writeExport(this) }
+            return
+        }
+        respondOutputStream(ContentType.Application.Json) {
+            entityExportAdmission(admit)
+            val stream = this
+            // Check the encoded chunks, including the encoder's final buffered write on close.
+            val admittedStream = object : OutputStream() {
+                override fun write(value: Int) {
+                    entityExportAdmission(admit)
+                    stream.write(value)
+                }
+
+                override fun write(bytes: ByteArray, offset: Int, length: Int) {
+                    entityExportAdmission(admit)
+                    stream.write(bytes, offset, length)
+                }
+
+                override fun flush() {
+                    entityExportAdmission(admit)
+                    stream.flush()
+                }
+            }
+            admittedStream.writer(Charsets.UTF_8).use(writeExport)
+        }
+    }
+
     private fun OpRoutes.localPost(path: String, name: String? = null, body: suspend OpContext.() -> Unit) {
         post(path, name) {
             if (config.dashboardEntityServerManaged) {
@@ -234,6 +265,10 @@ internal class EntityRoutes(
         call.respondText(entityFilterStatusJson(), ContentType.Application.Json)
         onFilterChanged()
     }
+}
+
+private fun entityExportAdmission(admit: () -> Boolean) {
+    if (!admit()) throw IOException("Entity export delivery authority was revoked")
 }
 
 private class EntityRestAuthorityRevoked : RuntimeException()

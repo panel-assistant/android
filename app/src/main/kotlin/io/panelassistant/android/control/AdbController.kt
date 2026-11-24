@@ -504,14 +504,21 @@ internal object RemoteDebugSecurityTransitionGate {
     }
 
     /** Guard may establish authority only with fresh, passive proof that both debug routes are off. */
-    fun establishDebugOffAuthority(relayAbsent: () -> Boolean, remoteDebugOff: () -> Boolean): Long? = synchronized(lock) {
+    fun establishDebugOffAuthority(
+        relayAbsent: () -> Boolean,
+        remoteDebugOff: () -> Boolean,
+        publish: (() -> Boolean) -> Boolean = { it() },
+    ): Long? = synchronized(lock) {
         val store = authorityStore ?: return@synchronized null
         val existing = debugOffAuthorityEpoch()
         if (!relayAbsent() || !remoteDebugOff() || !relayAbsent()) return@synchronized null
         if (existing != null) return@synchronized existing.takeIf { debugOffAuthorityEpoch() == it }
-        val transition = store.publishTransition() ?: return@synchronized null
-        epoch = transition.epoch
-        epoch.takeIf { sealDebugOff() }
+        val sealed = publish {
+            val transition = store.publishTransition() ?: return@publish false
+            epoch = transition.epoch
+            sealDebugOff()
+        }
+        epoch.takeIf { sealed }
     }
 
     fun <T> mutate(action: () -> T): T = synchronized(lock) {

@@ -1,5 +1,7 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.CommandOrigin
+
 import io.panelassistant.android.testsupport.scratchDirectory
 
 import io.panelassistant.android.config.SettingsRegistry
@@ -38,7 +40,7 @@ internal class PaneldServerHttpFixture(
     wakeWords: io.panelassistant.android.assist.wakeword.WakeWordCatalog? = null,
     repairCompanionUrl: () -> Boolean = { error("Unexpected Companion repair") },
     stopping: Boolean = false,
-    installComponent: (String, String, String) -> Boolean = { _, _, _ -> error("Unexpected install") },
+    installComponent: (String, String, String, CommandOrigin) -> Boolean = { _, _, _, _ -> error("Unexpected install") },
     density: io.panelassistant.android.control.DensityController? = null,
     camera: io.panelassistant.android.camera.CameraSurface = io.panelassistant.android.camera.AbsentCameraSurface,
     permissionStatus: () -> Map<io.panelassistant.android.platform.PanelPermissionRepair.Grant, io.panelassistant.android.platform.PanelPermissionRepair.State> = { emptyMap() },
@@ -200,14 +202,14 @@ internal class PaneldServerHttpFixture(
         field("assistPipelines", NO_PIPELINES)
         field("voiceTest", NO_VOICE_TEST)
         field("voiceDiagnostics", io.panelassistant.android.assist.VoiceDiagnosticsControl.NONE)
-        field("playAudio", { _: String -> error("Unexpected playback") })
+        field("playAudio", { _: String, _: CommandOrigin -> error("Unexpected playback") })
         field("onInstallComponent", installComponent)
         field("haOAuth", HaOAuthRuntime(
             config,
             { CatalogueLoader { name -> File("src/main/assets", name).readText() } },
             { _, _, _ -> error("Unexpected OAuth exchange") },
             AutoBrightnessHttpApi.UNAVAILABLE,
-            { _, _, _, _ -> error("Unexpected OAuth commit") },
+            { _, _ -> error("Unexpected OAuth commit") },
             { error("Unexpected setup evaluation") },
         ))
         field("sensors", allocate(SensorReporter::class.java))

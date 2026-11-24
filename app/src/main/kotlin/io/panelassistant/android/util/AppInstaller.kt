@@ -78,6 +78,7 @@ object AppInstaller {
         beforeInstall: (() -> Boolean)? = null,
     ): InstallOutcome = withContext(Dispatchers.IO) {
         val component = componentForPin(pin)
+        if (!mayCommitPinnedInstall(beforeInstall)) return@withContext installAdmissionChanged()
         if (!GuardDbProcessAdmission.ordinaryMutationsAllowed()) {
             return@withContext guardDbInstallBlocked(component)
         }
@@ -122,7 +123,10 @@ object AppInstaller {
         }
     }
 
-    /** The final dashboard choice is read after the download, immediately before the package mutation. */
+    private fun installAdmissionChanged() =
+        InstallOutcome.Retryable("cancelled", InstallPresentation("operation-cancelled"))
+
+    /** Read the caller's original authorization again at package submission. */
     internal fun mayCommitPinnedInstall(beforeInstall: (() -> Boolean)?): Boolean =
         beforeInstall?.let { runCatching { it() }.getOrDefault(false) } ?: true
 
@@ -398,9 +402,7 @@ object AppInstaller {
         }
         if (!mayCommitPinnedInstall(beforeInstall)) {
             deleteInput()
-            return@withContext retryable(
-                "skipped: dashboard changed before WebView install", "install-precondition-changed", component,
-            )
+            return@withContext installAdmissionChanged()
         }
         // Re-read live authority after installer probing, immediately before our first mutation.
         if (info.pkg == AppIdentity.OWN) {
@@ -413,6 +415,8 @@ object AppInstaller {
             beforeStrictSubmit ?: { InstallOutcome.Retryable("upgrade admission unavailable") }
         } else if (info.pkg == AppIdentity.OWN) {
             { currentPanelUpdateRefusal(context, info)?.let(::policyFailure) }
+        } else if (beforeInstall != null) {
+            { if (mayCommitPinnedInstall(beforeInstall)) null else installAdmissionChanged() }
         } else null
         // DB_COMPAT_MUTATION_ANCHOR: IN_APP_FIRST_MUTATION
         installWithStateQuiescence(

@@ -18,20 +18,30 @@ internal fun Route.screenshotRoutes(
     // capture atomically replaces the app-private placeholder; failed captures leave it intact.
     get("/screenshot.png", name = "screenshot") {
         if (!admitActiveRead(call)) return@get
+        val origin = call.origin
+        if (!origin.admitsExecution()) return@get call.refuseRestOptOut()
         val cachedId = call.request.queryParameters["cached"]
         if (cachedId != null) {
-            call.response.headers.append("Cache-Control", "private, max-age=31536000, immutable")
             val cached = withContext(Dispatchers.IO) { screenshots.read(cachedId) }
+            if (!origin.admitsExecution()) return@get call.refuseRestOptOut()
+            call.response.headers.append("Cache-Control", "private, max-age=31536000, immutable")
             if (cached != null) call.respondBytes(cached, ContentType.Image.PNG)
             else call.respondText("screenshot-unavailable\n", status = HttpStatusCode.ServiceUnavailable)
             return@get
         }
         call.response.headers.append("Cache-Control", "no-store")
-        val png = withContext(Dispatchers.IO) { capture() }
+        val png = withContext(Dispatchers.IO) {
+            if (origin.admitsExecution()) capture() else null
+        }
+        if (!origin.admitsExecution()) return@get call.refuseRestOptOut()
         if (png != null && png.isNotEmpty()) {
-            withContext(Dispatchers.IO) { screenshots.store(png) }?.let {
-                call.response.headers.append("X-ha-paneld-Screenshot-Id", it)
+            val id = withContext(Dispatchers.IO) {
+                synchronized(screenshots) {
+                    origin.runIfAdmitted { screenshots.store(png).orEmpty() }
+                }
             }
+            if (id == null || !origin.admitsExecution()) return@get call.refuseRestOptOut()
+            if (id.isNotEmpty()) call.response.headers.append("X-ha-paneld-Screenshot-Id", id)
             call.respondBytes(png, ContentType.Image.PNG)
         } else {
             call.respondText("screenshot-unavailable\n", status = HttpStatusCode.ServiceUnavailable)

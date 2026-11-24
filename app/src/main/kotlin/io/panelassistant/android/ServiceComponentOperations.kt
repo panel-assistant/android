@@ -164,6 +164,7 @@ internal class ServiceComponentOperations(
         name: String,
         action: String,
         version: String,
+        origin: CommandOrigin,
         onStarted: (InstallProgress.Ticket) -> Unit = {},
     ): Boolean {
         if (name != "companion") return false
@@ -175,19 +176,23 @@ internal class ServiceComponentOperations(
             owner = "companion",
             logLabel = "install $name",
             operation = {
+                if (!origin.admitsRestExecution()) throw CancellationException("REST disabled")
                 // A specific picked version installs that exact tag; otherwise the channel's newest.
                 if (tag != null) CompanionInstaller.installVersionResult(
                     context,
                     tag,
                     profile().companionMaxVersion,
+                    origin.admitsRestExecution,
                 ) else CompanionInstaller.installOrUpdateResult(
                     context,
                     force = force,
                     channel = "stable",
                     maxVersion = profile().companionMaxVersion,
+                    admit = origin.admitsRestExecution,
                 )
             },
-            after = {
+            after = refresh@{
+                if (!origin.admitsRestExecution()) return@refresh
                 // Refresh the available-update list so the banner + Install tab reflect the new state.
                 runCatching {
                     UpdateChecker.check(

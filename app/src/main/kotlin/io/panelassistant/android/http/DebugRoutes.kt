@@ -12,18 +12,34 @@ internal fun Route.debugInspectionRoutes(
 ) = ops {
     // Explicitly start the root relay for chrome://inspect. The relay starts closed.
     get("/inspect") {
-        call.respondText(inspectJson(if (CdpRelay.running) "started" else "off"), ContentType.Application.Json)
+        if (!call.origin.admitsExecution()) return@get call.refuseRestOptOut()
+        call.respondInspectionStatus(if (CdpRelay.running) "started" else "off")
     }
     post("/inspect/start") {
+        val admit = call.origin.admitsExecution
         val status = synchronized(inspectLock) {
-            if (isStopping()) "off" else CdpRelay.start(appContext)
+            when {
+                !admit() -> null
+                isStopping() -> "off"
+                else -> CdpRelay.start(appContext, admit)
+            }
         }
-        call.respondText(inspectJson(status), ContentType.Application.Json)
+        call.respondInspectionStatus(status)
     }
     post("/inspect/stop") {
-        val stopped = synchronized(inspectLock) { CdpRelay.stop() }
-        call.respondText(inspectJson(if (stopped) "off" else "failed"), ContentType.Application.Json)
+        val admit = call.origin.admitsExecution
+        val stopped = synchronized(inspectLock) {
+            if (admit()) CdpRelay.stop(admit) else null
+        } ?: return@post call.refuseRestOptOut()
+        call.respondInspectionStatus(if (stopped) "off" else "failed")
     }
+}
+
+private suspend fun OpCall.respondInspectionStatus(status: String?) {
+    if (status == null || !origin.admitsExecution()) return refuseRestOptOut()
+    val body = inspectJson(status)
+    if (!origin.admitsExecution()) return refuseRestOptOut()
+    respondText(body, ContentType.Application.Json)
 }
 
 private fun inspectJson(status: String): String =

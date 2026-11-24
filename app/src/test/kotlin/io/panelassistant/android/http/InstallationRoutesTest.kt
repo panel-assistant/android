@@ -63,7 +63,7 @@ class InstallationRoutesTest {
 
     @Test fun `full mount preserves install choices admission toggles and callback ownership`() {
         val requests = mutableListOf<Triple<String, String, String>>()
-        PaneldServerHttpFixture(installComponent = { name, action, version ->
+        PaneldServerHttpFixture(installComponent = { name, action, version, _ ->
             requests += Triple(name, action, version)
             true
         }).use { fixture ->

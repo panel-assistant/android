@@ -1,12 +1,11 @@
 package io.panelassistant.android.http
 
 import io.ktor.http.ContentType
-import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
-import io.ktor.server.routing.get
+import io.panelassistant.android.CommandOrigin
 
-internal fun Route.haAreaRoutes(areaJson: suspend () -> String) = ops {
+internal fun Route.haAreaRoutes(areaJson: suspend (CommandOrigin) -> String) = ops {
     get("/config/ha-area") {
-        call.respondText(areaJson(), ContentType.Application.Json)
+        call.respondRestRead(areaJson(call.origin), ContentType.Application.Json)
     }
 }

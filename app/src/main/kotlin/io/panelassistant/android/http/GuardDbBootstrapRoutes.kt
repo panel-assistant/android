@@ -1,6 +1,7 @@
 package io.panelassistant.android.http
 
 import android.util.Log
+import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.control.RemoteDebugAuthorityResult
 import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
@@ -43,15 +44,15 @@ internal data class GuardDbBootstrapRouteDependencies(
     val staging: GuardDbAppStaging,
     val inspectPending: (java.io.File) -> GuardDbCandidateInspection?,
     val inspectInstalled: () -> GuardDbCandidateInspection?,
-    val settingsAuthority: () -> GuardDbSettingsAuthority?,
+    val settingsAuthority: (CommandOrigin) -> GuardDbSettingsAuthority?,
     val client: GuardDbMaintenanceClient,
     val sentinelStore: GuardDbSentinelStore,
     val bootNonce: () -> String?,
     val monotonicMs: () -> Long,
     val httpPort: () -> Int,
-    val establishSecurityEpoch: () -> Long?,
+    val establishSecurityEpoch: (CommandOrigin) -> Long?,
     val securityReady: (Long) -> Boolean,
-    val commitSentinel: (Long, GuardDbStartupSentinel) -> GuardDbSentinelCommit,
+    val commitSentinel: (Long, GuardDbStartupSentinel, CommandOrigin) -> GuardDbSentinelCommit,
     val authorize: suspend (ApplicationCall, SensitiveOperation, String, String) -> Boolean,
     val prepare: (GuardDbArmManifest, ((() -> Unit) -> Unit)) -> Boolean,
     val contain: () -> Unit,
@@ -61,7 +62,7 @@ internal data class GuardDbBootstrapRouteDependencies(
 internal data class GuardDbTerminalRetirementRouteDependencies(
     val client: GuardDbMaintenanceClient,
     val store: GuardDbTerminalRetirementStore,
-    val establishSecurityEpoch: () -> Long?,
+    val establishSecurityEpoch: (CommandOrigin) -> Long?,
     val securityReady: (Long) -> Boolean,
     val authorize: suspend (ApplicationCall, SensitiveOperation, String, String) -> Boolean,
 )
@@ -69,6 +70,7 @@ internal data class GuardDbTerminalRetirementRouteDependencies(
 internal sealed interface GuardDbSentinelCommit {
     data class Committed(val load: GuardDbSentinelLoad.Valid) : GuardDbSentinelCommit
     data class Failed(val load: GuardDbSentinelLoad) : GuardDbSentinelCommit
+    data object RestRefused : GuardDbSentinelCommit
     data object SecurityRefused : GuardDbSentinelCommit
 }
 
@@ -213,11 +215,13 @@ private suspend fun retireGuardDbTerminalEvidence(
     if (!guardDbDirectLanPeer(call.request.origin.remoteAddress)) {
         return call.guardDbError(HttpStatusCode.Forbidden, "direct-lan-required")
     }
+    val origin = call.op().origin
     val body = call.guardDbBody() ?: return
+    if (!origin.admitsExecution()) return call.op().refuseRestOptOut()
     val request = parseTerminalRetirementRequest(body)
         ?: return call.guardDbError(HttpStatusCode.BadRequest, "invalid-retirement-request")
-    val securityEpoch = dependencies.establishSecurityEpoch()
-        ?: return call.guardDbError(HttpStatusCode.PreconditionFailed, "hardened-debug-off-proof-required")
+    val securityEpoch = dependencies.establishSecurityEpoch(origin)
+        ?: return call.guardDbRequestError(HttpStatusCode.PreconditionFailed, "hardened-debug-off-proof-required")
     val laneKey = request.laneKey()
     var unresolvedIntent: GuardDbTerminalRetirement? = null
 
@@ -307,7 +311,9 @@ private suspend fun retireGuardDbTerminalEvidence(
         )
     ) return
 
-    if (!GuardDbTerminalRetirementOperationLane.acquire(laneKey)) {
+    val acquired = origin.runIfAdmitted { GuardDbTerminalRetirementOperationLane.acquire(laneKey) }
+        ?: return call.op().refuseRestOptOut()
+    if (!acquired) {
         return call.guardDbError(HttpStatusCode.Conflict, "operation-busy")
     }
 
@@ -375,7 +381,10 @@ private suspend fun retireGuardDbTerminalEvidence(
             GuardDbTerminalRetirementLoad.Absent -> Unit
         }
         val intent = exact.observation.retirement
-        val written = dependencies.store.writeIntent(intent)
+        val written = origin.runIfAdmitted { dependencies.store.writeIntent(intent) }
+            ?: return@withEpoch GuardDbTerminalRetirementSettlement.Refused(
+                HttpStatusCode.Forbidden, "rest_api_off", holdLane = unresolvedIntent != null,
+            )
         val intentLoad = dependencies.store.load().also(GuardDbProcessAdmission::updateTerminalRetirement)
         if (!written || (intentLoad as? GuardDbTerminalRetirementLoad.Valid)?.retirement != intent) {
             return@withEpoch GuardDbTerminalRetirementSettlement.Refused(
@@ -670,7 +679,9 @@ private suspend fun ApplicationCall.respondTerminalRetirement(
             HttpStatusCode.ServiceUnavailable,
             "retirement-reapproval-required",
         )
-        is GuardDbTerminalRetirementSettlement.Refused -> guardDbError(settlement.status, settlement.error)
+        is GuardDbTerminalRetirementSettlement.Refused -> if (settlement.error == "rest_api_off") {
+            op().refuseRestOptOut()
+        } else guardDbError(settlement.status, settlement.error)
     }
 }
 
@@ -681,13 +692,15 @@ private suspend fun discardGuardDbCandidate(
     if (!guardDbDirectLanPeer(call.request.origin.remoteAddress)) {
         return call.guardDbError(HttpStatusCode.Forbidden, "direct-lan-required")
     }
+    val origin = call.op().origin
     val body = call.guardDbBody() ?: return
+    if (!origin.admitsExecution()) return call.op().refuseRestOptOut()
     val role = parseDiscardRequest(body)
         ?: return call.guardDbError(HttpStatusCode.BadRequest, "invalid-discard-request")
     val current = dependencies.staging.load(role)
         ?: return call.guardDbError(HttpStatusCode.Conflict, "candidate-not-staged")
-    val securityEpoch = dependencies.establishSecurityEpoch()
-        ?: return call.guardDbError(HttpStatusCode.PreconditionFailed, "hardened-debug-off-proof-required")
+    val securityEpoch = dependencies.establishSecurityEpoch(origin)
+        ?: return call.guardDbRequestError(HttpStatusCode.PreconditionFailed, "hardened-debug-off-proof-required")
     val approvalDigest = sha256Hex(
         (body + "\u0000" + current.canonical() + "\u0000SECURITY_EPOCH\u0000$securityEpoch")
             .toByteArray(Charsets.UTF_8),
@@ -699,12 +712,14 @@ private suspend fun discardGuardDbCandidate(
             "Discard exact $role candidate vc${current.versionCode} ${current.sha256.take(12)}",
         )
     ) return
+    if (!origin.admitsExecution()) return call.op().refuseRestOptOut()
     val ticket = InstallProgress.start("Guard DB $role discard", guardDbWorkingPresentation())
         ?: return call.guardDbError(HttpStatusCode.Conflict, "operation-busy")
     try {
         val cleared = RemoteDebugSecurityTransitionGate.withEpoch(securityEpoch) {
             dependencies.securityReady(securityEpoch) &&
-                dependencies.staging.load(role) == current && dependencies.staging.clear(role)
+                dependencies.staging.load(role) == current &&
+                origin.runIfAdmitted { dependencies.staging.clear(role) } == true
         }
         when (cleared) {
             RemoteDebugAuthorityResult.Changed ->
@@ -712,7 +727,7 @@ private suspend fun discardGuardDbCandidate(
             is RemoteDebugAuthorityResult.Value -> if (cleared.value) {
                 call.respondText("{\"ok\":true,\"role\":${Json.str(role.name)}}", ContentType.Application.Json)
             } else {
-                call.guardDbError(HttpStatusCode.Conflict, "discard-failed-candidate-retained")
+                call.guardDbRequestError(HttpStatusCode.Conflict, "discard-failed-candidate-retained")
             }
         }
     } finally {
@@ -731,7 +746,9 @@ private suspend fun stageGuardDbCandidate(
     if (!guardDbDirectLanPeer(call.request.origin.remoteAddress)) {
         return call.guardDbError(HttpStatusCode.Forbidden, "direct-lan-required")
     }
+    val origin = call.op().origin
     val body = call.guardDbBody() ?: return
+    if (!origin.admitsExecution()) return call.op().refuseRestOptOut()
     val request = parseStageRequest(body)
         ?: return call.guardDbError(HttpStatusCode.BadRequest, "invalid-stage-request")
     val pending = dependencies.pendingUploads.peek(request.token)
@@ -739,8 +756,8 @@ private suspend fun stageGuardDbCandidate(
     val inspection = dependencies.inspectPending(pending.file)
         ?: return call.guardDbError(HttpStatusCode.UnprocessableEntity, "candidate-refused")
     val previous = dependencies.staging.load(request.role)
-    val securityEpoch = dependencies.establishSecurityEpoch()
-        ?: return call.guardDbError(HttpStatusCode.PreconditionFailed, "hardened-debug-off-proof-required")
+    val securityEpoch = dependencies.establishSecurityEpoch(origin)
+        ?: return call.guardDbRequestError(HttpStatusCode.PreconditionFailed, "hardened-debug-off-proof-required")
     val approvalDigest = sha256Hex(
         (body + "\u0000" + inspection.canonical(request.role) + "\u0000PREVIOUS\u0000" +
             (previous?.canonical() ?: "NONE") + "\u0000SECURITY_EPOCH\u0000$securityEpoch")
@@ -753,6 +770,7 @@ private suspend fun stageGuardDbCandidate(
             "Claim exact ${request.role} candidate vc${inspection.versionCode} ${inspection.sha256.take(12)}",
         )
     ) return
+    if (!origin.admitsExecution()) return call.op().refuseRestOptOut()
     val ticket = InstallProgress.start(
         "Guard DB ${request.role} staging",
         guardDbWorkingPresentation(),
@@ -768,13 +786,14 @@ private suspend fun stageGuardDbCandidate(
                 dependencies.pendingUploads,
                 request.token,
                 inspection,
+                publish = { move -> origin.runIfAdmitted(move) == true },
             )
         }
         val candidate = when (claim) {
             RemoteDebugAuthorityResult.Changed ->
                 return call.guardDbError(HttpStatusCode.Conflict, "stage-authority-changed")
             is RemoteDebugAuthorityResult.Value -> claim.value
-                ?: return call.guardDbError(HttpStatusCode.Conflict, "stage-failed-upload-retained")
+                ?: return call.guardDbRequestError(HttpStatusCode.Conflict, "stage-failed-upload-retained")
         }
         call.respondText(
             "{\"ok\":true,\"role\":${Json.str(candidate.role.name)}," +
@@ -798,7 +817,9 @@ private suspend fun armGuardDbCanary(
     if (!guardDbDirectLanPeer(call.request.origin.remoteAddress)) {
         return call.guardDbError(HttpStatusCode.Forbidden, "direct-lan-required")
     }
+    val origin = call.op().origin
     val body = call.guardDbBody() ?: return
+    if (!origin.admitsExecution()) return call.op().refuseRestOptOut()
     val request = parseArmRequest(body)
         ?: return call.guardDbError(HttpStatusCode.BadRequest, "invalid-arm-request")
     if (request.overallBudgetMs !in MIN_OVERALL_BUDGET_MS..MAX_OVERALL_BUDGET_MS) {
@@ -806,12 +827,11 @@ private suspend fun armGuardDbCanary(
     }
     val boot = dependencies.bootNonce()
         ?: return call.guardDbError(HttpStatusCode.ServiceUnavailable, "boot-identity-unavailable")
-    val securityEpoch = dependencies.establishSecurityEpoch()
-        ?: return call.guardDbError(HttpStatusCode.PreconditionFailed, "hardened-debug-off-proof-required")
+    val securityEpoch = dependencies.establishSecurityEpoch(origin)
+        ?: return call.guardDbRequestError(HttpStatusCode.PreconditionFailed, "hardened-debug-off-proof-required")
     val preview = exactArmManifest(
-        dependencies, request.session, boot, request.overallBudgetMs, securityEpoch,
-    )
-        ?: return call.guardDbError(HttpStatusCode.Conflict, "candidate-pair-refused")
+        dependencies, request.session, boot, request.overallBudgetMs, securityEpoch, origin,
+    ) ?: return call.guardDbRequestError(HttpStatusCode.Conflict, "candidate-pair-refused")
     if (!dependencies.client.supported()) {
         return call.guardDbError(HttpStatusCode.ServiceUnavailable, "autonomous-supervised-helper-required")
     }
@@ -831,6 +851,7 @@ private suspend fun armGuardDbCanary(
             "ARM exact A/B database canary ${preview.a.versionCode}→${preview.b.versionCode} ${request.session.take(12)}",
         )
     ) return
+    if (!origin.admitsExecution()) return call.op().refuseRestOptOut()
     val ticket = InstallProgress.start("Guard DB ARM", guardDbWorkingPresentation())
         ?: return call.guardDbError(HttpStatusCode.Conflict, "operation-busy")
     var handedOff = false
@@ -839,8 +860,9 @@ private suspend fun armGuardDbCanary(
         // Reinspect every authority after approval and lane acquisition. A replacement candidate,
         // helper generation, debug authority, ADB state, or boot identity requires a new challenge.
         val exact = exactArmManifest(
-            dependencies, request.session, boot, request.overallBudgetMs, securityEpoch,
+            dependencies, request.session, boot, request.overallBudgetMs, securityEpoch, origin,
         )
+        if (!origin.admitsExecution()) return call.op().refuseRestOptOut()
         if (exact != preview || dependencies.bootNonce() != boot) {
             return call.guardDbError(HttpStatusCode.Conflict, "arm-authority-changed")
         }
@@ -867,8 +889,9 @@ private suspend fun armGuardDbCanary(
             securityAuthorityEpoch = exact.securityAuthorityEpoch,
             httpPort = dependencies.httpPort(),
         )
-        val commit = dependencies.commitSentinel(securityEpoch, sentinel)
+        val commit = dependencies.commitSentinel(securityEpoch, sentinel, origin)
         val durable = when (commit) {
+            GuardDbSentinelCommit.RestRefused -> return call.op().refuseRestOptOut()
             GuardDbSentinelCommit.SecurityRefused ->
                 return call.guardDbError(HttpStatusCode.PreconditionFailed, "hardened-debug-off-proof-required")
             is GuardDbSentinelCommit.Committed -> commit.load.takeIf { it.sentinel == sentinel }
@@ -948,11 +971,12 @@ private fun exactArmManifest(
     boot: String,
     overallBudgetMs: Long,
     securityAuthorityEpoch: Long,
+    origin: CommandOrigin,
 ): GuardDbArmManifest? {
     val a = dependencies.staging.load(GuardDbMaintenanceProtocol.Role.A) ?: return null
     val b = dependencies.staging.load(GuardDbMaintenanceProtocol.Role.B) ?: return null
     val installed = dependencies.inspectInstalled() ?: return null
-    val settingsAuthority = dependencies.settingsAuthority() ?: return null
+    val settingsAuthority = dependencies.settingsAuthority(origin) ?: return null
     if (a.bytes != installed.bytes || a.sha256 != installed.sha256 ||
         a.versionCode != installed.versionCode || a.contractMinimum != installed.contractMinimum ||
         a.contractMaximum != installed.contractMaximum || a.expectedSchema != installed.expectedSchema ||
@@ -1003,6 +1027,10 @@ private suspend fun ApplicationCall.guardDbBody(): String? = try {
 } catch (_: Exception) {
     guardDbError(HttpStatusCode.BadRequest, "body-unreadable")
     null
+}
+
+private suspend fun ApplicationCall.guardDbRequestError(status: HttpStatusCode, error: String) {
+    if (op().origin.admitsExecution()) guardDbError(status, error) else op().refuseRestOptOut()
 }
 
 private suspend fun ApplicationCall.guardDbError(status: HttpStatusCode, error: String) = respondText(

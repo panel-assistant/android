@@ -87,6 +87,23 @@ class AudioPlayerTest {
         assertEquals(1, speakerStarts.get())
     }
 
+    @Test fun preparedClipCannotStartAfterItsRestGrantIsReplaced() {
+        var currentGrant = 1
+        val admissionLock = Any()
+        fun origin(grant: Int) = CommandOrigin.peer("192.0.2.1").withExecutionAdmission(
+            admit = { currentGrant == grant },
+            serialize = { synchronized(admissionLock) { it() } },
+        )
+        val pending = PreparedAudioStart(origin(1)) {
+            synchronized(admissionLock) { currentGrant = 2 }
+            true
+        }
+        var speakerStarts = 0
+        assertFalse(pending.startIfAllowed { speakerStarts++ })
+        assertTrue(PreparedAudioStart(origin(2)) { true }.startIfAllowed { speakerStarts++ })
+        assertEquals(1, speakerStarts)
+    }
+
     private class FakeTransfer(
         private val bytes: ByteArray = byteArrayOf(1, 2, 3),
         private val error: Throwable? = null,
@@ -142,6 +159,26 @@ class AudioPlayerTest {
             { File.createTempFile(AudioPlayer.TEMP_PREFIX, AudioPlayer.TEMP_SUFFIX, temporary.root) },
             FakeTransfer(), clip, StandardTestDispatcher(testScheduler), preparation).execute()
         assertArrayEquals(byteArrayOf(1, 2, 3, 0, 0), clip.observed)
+        assertTrue(temporary.root.listFiles()!!.isEmpty())
+    }
+
+    @Test fun revocationDuringDownloadDiscardsTheClipAndTemporaryFile() = runTest {
+        var restAllowed = true
+        val origin = CommandOrigin.peer("192.0.2.1").withExecutionAdmission(admit = { restAllowed })
+        val clip = FakeClip()
+        val transfer = object : AudioTransfer by FakeTransfer() {
+            override fun download(url: String, destination: File) {
+                destination.writeBytes(byteArrayOf(1, 2, 3))
+                restAllowed = false
+            }
+        }
+        DownloadedAudioRun(
+            "http://example/audio",
+            { File.createTempFile(AudioPlayer.TEMP_PREFIX, AudioPlayer.TEMP_SUFFIX, temporary.root) },
+            transfer, clip, StandardTestDispatcher(testScheduler), origin = origin,
+        ).execute()
+
+        assertFalse(clip.started.isCompleted)
         assertTrue(temporary.root.listFiles()!!.isEmpty())
     }
 

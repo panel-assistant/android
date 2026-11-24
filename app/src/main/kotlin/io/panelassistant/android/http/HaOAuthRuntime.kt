@@ -2,7 +2,6 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.Config
-import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.HaAuthSnapshot
 import io.panelassistant.android.beginHaOAuthAttempt
 import io.panelassistant.android.haAuthSnapshot
@@ -18,15 +17,23 @@ import io.panelassistant.android.util.localIpv6
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+internal suspend fun AcceptedConfigTransaction.applyHaOAuth(
+    accepted: Map<String, String>,
+    attempt: HaOAuthAttempt,
+): ApplyAcceptedResult = applyAccepted(
+    accepted,
+    expectedHaAuthOwner = attempt.expectedOwner,
+    expectedHaOAuthEpoch = attempt.expectedEpoch,
+    haBindingOwnerAuthorized = attempt.haBindingOwnerAuthorized,
+    admit = attempt.admitsExecution,
+)
+
 internal class HaOAuthRuntime(
     private val config: Config,
     private val catalogueLoader: () -> CatalogueLoader,
     private val haOAuthExchange: (String, String, String) -> HaLink.AuthorizationCodeExchange,
     private val autoBrightnessHttpApi: AutoBrightnessHttpApi,
-    private val applyAccepted: suspend (
-        accepted: Map<String, String>, expectedHaAuthOwner: HaAuthOwner, expectedHaOAuthEpoch: Long,
-        haBindingOwnerAuthorized: Boolean,
-    ) -> ApplyAcceptedResult,
+    private val applyAccepted: suspend (Map<String, String>, HaOAuthAttempt) -> ApplyAcceptedResult,
     private val setupNeedsUser: () -> Boolean,
 ) {
     private val haOAuthFlow = HaOAuthFlow()
@@ -87,7 +94,8 @@ internal class HaOAuthRuntime(
             refused -> HaOAuthStartResult.RestRefused
             authority == null -> HaOAuthStartResult.OwnerRequired
             else -> HaOAuthStartResult.Started(haOAuthFlow.start(
-                haUrl, panelOrigin, authority, context ?: HaOAuthStartContext.ENGLISH_CONFIGURE, haBindingOwnerAuthorized,
+                haUrl, panelOrigin, authority, context ?: HaOAuthStartContext.ENGLISH_CONFIGURE,
+                haBindingOwnerAuthorized, admitsExecution,
             ))
         }
     }
@@ -128,14 +136,7 @@ internal class HaOAuthRuntime(
             expiry,
             attempt.clientId,
         ).stableOwner()
-        val result = runCatching {
-            applyAccepted(
-                accepted,
-                attempt.expectedOwner,
-                attempt.expectedEpoch,
-                attempt.haBindingOwnerAuthorized,
-            )
-        }
+        val result = runCatching { applyAccepted(accepted, attempt) }
         if (result.isFailure) {
             return if (config.haAuthSnapshot().stableOwner() == newOwner &&
                 config.isHaOAuthAttemptCurrent(attempt.expectedEpoch)

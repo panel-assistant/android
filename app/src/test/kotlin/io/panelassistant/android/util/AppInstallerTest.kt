@@ -1,5 +1,7 @@
 package io.panelassistant.android.util
 
+import android.content.ContextWrapper
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -36,6 +38,12 @@ class AppInstallerTest {
         signerSha256 = signer,
         databaseCompatibility = contract,
     )
+
+    @Test fun pinnedCompanionDownloadReportsCancellationWhenItsGrantHasEnded() = runBlocking {
+        val outcome = AppInstaller.install(ContextWrapper(null), "", AppInstaller.COMPANION_MINIMAL) { false }
+
+        assertEquals(InstallOutcome.Retryable("cancelled", InstallPresentation("operation-cancelled")), outcome)
+    }
 
     @Test fun panelAppLocalInstallWaitsForLivePanelAssistantPolicy() {
         val refusal = AppInstaller.localInstallCandidateRefusal(

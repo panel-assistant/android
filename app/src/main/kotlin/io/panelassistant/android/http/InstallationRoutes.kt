@@ -84,7 +84,7 @@ internal fun Route.installationRoutes(
             }
             """{"version":${Json.str(v.version)},"tag":${Json.str(v.tag)},"notes":${Json.str(v.notesUrl)},"installable":${v.installable},"unavailableReason":${v.unavailableReason?.let(Json::str) ?: "null"},"maxVersion":${v.maxVersion?.let(Json::str) ?: "null"},"action":${Json.str(action)},"apk":${Json.str(v.apkUrl ?: "")},"presentations":{"action":${presentation.json()}}}"""
         }
-        call.respondText("""{"channel":$responseChannel,"versions":[$arr]}""", ContentType.Application.Json)
+        call.respondRestRead("""{"channel":$responseChannel,"versions":[$arr]}""", ContentType.Application.Json)
     }
     get("/install/status") { call.respondText(InstallProgress.json(), ContentType.Application.Json) }
     // Enable/disable the APK-upload capability (the card's toggle).
@@ -102,7 +102,10 @@ internal fun Route.installationRoutes(
     }
     // Removable apps (third-party + updated-system; excludes ha-paneld + stock system apps,
     // which pm can't uninstall anyway) for the Uninstall card's picker.
-    get("/packages") { call.respondText(withContext(Dispatchers.IO) { packagesJson(appContext, config) }, ContentType.Application.Json) }
+    get("/packages") {
+        val json = withContext(Dispatchers.IO) { packagesJson(appContext, config) }
+        call.respondRestRead(json, ContentType.Application.Json)
+    }
     // Launchable apps plus the supported installed Companion renderer choices —
     // populates the Configure tab's Dashboard-app / Launcher-app pickers.
     // Uninstall a package over root. Guarded: never ha-paneld itself; the picker only offers

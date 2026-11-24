@@ -42,6 +42,24 @@ class CdpRelayStateTest {
         assertFalse(state.running())
     }
 
+    @Test fun `revocation during the strict relay probe preserves the live relay`() {
+        var exposure = RelayExposureState.PRESENT
+        var admitted = true
+        val state = RelayProcessState(
+            probe = { exposure },
+            stopProbe = {
+                admitted = false
+                exposure
+            },
+        )
+        val stopped = state.stop({ admitted }) { exposure = RelayExposureState.ABSENT }
+        assertNull(stopped)
+        assertTrue(state.running())
+
+        assertTrue(state.stop { exposure = RelayExposureState.ABSENT })
+        assertFalse(state.running())
+    }
+
     @Test fun failedRootProbeFailsClosedForStopAndRunningState() {
         val state = RelayProcessState(probe = { RelayExposureState.UNKNOWN })
         assertFalse(state.stop { })

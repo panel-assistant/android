@@ -21,12 +21,25 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Parameters
+import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.ktor.server.routing.route
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
+import java.net.InetAddress
+import java.security.KeyPairGenerator
+import java.security.spec.ECGenParameterSpec
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -97,6 +110,87 @@ class VoiceRoutesTest {
             client.get("/api/v1/voice/diagnostics").bodyAsText(),
         )
     }
+
+    @Test fun `an in-flight diagnostics read cannot return the last command after REST is disabled and re-enabled`() =
+        withFullReadServer { config, fixture ->
+            val lan = "192.168.50.20"
+            val paired = "192.168.50.9"
+            val path = "/api/v1/voice/diagnostics"
+            val key = KeyPairGenerator.getInstance("EC").apply {
+                initialize(ECGenParameterSpec("secp256r1"))
+            }.generateKeyPair().public.encoded.joinToString("") { "%02x".format(it) }
+            assertTrue(config.recordRestApiSession(
+                listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL),
+                InetAddress.getByName(paired),
+                fallbackKey = key,
+            ))
+            fun setRest(enabled: Boolean) {
+                assertTrue(config.commitRaw(requireNotNull(SettingsRegistry.spec("rest_api")), enabled.toString()))
+            }
+            setRest(true)
+            fixture.useVoice(hasMicrophone = true)
+            fun setVoiceField(name: String, value: Any) {
+                PaneldServer::class.java.getDeclaredField(name).apply { isAccessible = true }.set(fixture.server, value)
+            }
+            // The full read fixture swaps the server's observations. Use the ones populated by useVoice.
+            val voiceObservations = PaneldServerHttpFixture::class.java.getDeclaredField("observations")
+                .apply { isAccessible = true }.get(fixture)
+            setVoiceField("managementObservations", voiceObservations)
+            setVoiceField("voiceMicrophone", { MicrophoneStatus(MicrophonePresence.PROVEN) })
+            val sampled = CompletableDeferred<Unit>()
+            val resume = CountDownLatch(1)
+            setVoiceField("voiceDiagnostics", object : VoiceDiagnosticsControl by control {
+                override fun diagnostics(): VoiceDiagnosticsSnapshot {
+                    val captured = control.diagnostics()
+                    if (sampled.complete(Unit)) check(resume.await(10, TimeUnit.SECONDS))
+                    return captured
+                }
+            })
+            testApplication {
+                application {
+                    intercept(ApplicationCallPipeline.Setup) {
+                        context.mutableOriginConnectionPoint.remoteAddress = context.request.headers["X-Test-Peer"] ?: lan
+                    }
+                    fixture.server.mount(this) { it.request.headers["X-Test-Peer"] ?: lan }
+                }
+                suspend fun read(peer: String = lan) = client.get(path) { header("X-Test-Peer", peer) }
+                suspend fun assertTranscript(peer: String) {
+                    val response = read(peer)
+                    val body = response.bodyAsText()
+                    assertEquals(body, HttpStatusCode.OK, response.status)
+                    assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
+                    assertEquals(snapshot.lastCommand?.heard, JSONObject(body).getJSONObject("last_command").getString("heard"))
+                }
+
+                coroutineScope {
+                    val pending = async { read() }
+                    try {
+                        withTimeout(10_000) {
+                            select {
+                                sampled.onAwait { }
+                                pending.onAwait { error("Read completed before taking a snapshot: ${it.status} ${it.bodyAsText()}") }
+                            }
+                        }
+                        setRest(false)
+                        assertEquals(HttpStatusCode.Forbidden, read().status)
+                        assertTranscript("127.0.0.1")
+                        assertTranscript(paired)
+                        setRest(true)
+                        resume.countDown()
+
+                        val response = withTimeout(10_000) { pending.await() }
+                        val body = response.bodyAsText()
+                        assertEquals(body, HttpStatusCode.Forbidden, response.status)
+                        assertEquals("rest_api_off", JSONObject(body).getString("error"))
+                        assertFalse(JSONObject(body).has("last_command"))
+                        assertTranscript(lan)
+                    } finally {
+                        resume.countDown()
+                        pending.cancelAndJoin()
+                    }
+                }
+            }
+        }
 
     @Test fun `a tuning session is the panel's own UI, takes a session, and answers 202 or 409`() = testApplication {
         mount()

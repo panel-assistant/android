@@ -906,7 +906,7 @@ class PaneldService internal constructor(
             logApp = logCaptureApp, logSystem = logCaptureSystem, logWebView = logCaptureWebView,
             effectiveBrightness = { displayPower.brightness.getBrightness() },
             onRepairCompanionUrl = componentOperations::repairCompanionUrl,
-            onInstallComponent = { name, action, version -> componentOperations.installComponent(name, action, version) },
+            onInstallComponent = { name, action, version, origin -> componentOperations.installComponent(name, action, version, origin) },
             powerSafety = { displayPower.powerSafety.assess(config.keepAwake, config.preventIdleDim) },
             freshPowerSafetyRepairCapability = displayPower.powerSafety::repairCapabilityFresh,
             onRepairPowerSafety = displayPower::repairPowerSafety,

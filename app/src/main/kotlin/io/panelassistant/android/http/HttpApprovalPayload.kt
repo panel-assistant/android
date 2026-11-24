@@ -52,7 +52,11 @@ internal suspend fun authorizeSensitiveRequest(
     summary: String,
     broker: ApprovalBroker,
 ): Boolean {
-    val (decision, id) = broker.request(operation, peer, payload, summary)
+    val (decision, id) = call.op().origin.runIfAdmitted { broker.request(operation, peer, payload, summary) }
+        ?: run {
+            call.op().refuseRestOptOut()
+            return false
+        }
     if (decision == ApprovalBroker.Decision.APPROVED) return true
     call.respondText(approvalRequiredBody(id), ContentType.Application.Json, HttpStatusCode.Accepted)
     return false

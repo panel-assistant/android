@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.ByteLimitExceeded
@@ -68,8 +69,8 @@ internal fun parseCompanionBackupRequest(raw: String?): CompanionBackupRequest? 
 }
 
 internal data class ControlPlaneRouteDependencies(
-    val playAudio: (String) -> Boolean,
-    val installComponent: (String, String, String) -> Boolean,
+    val playAudio: (String, CommandOrigin) -> Boolean,
+    val installComponent: (String, String, String, CommandOrigin) -> Boolean,
     val installedComponentVersion: (String) -> String?,
     val buildBackup: suspend (request: CompanionBackupRequest, passphrase: String) -> PanelBackup.Artifact,
     /** Panel Assistant's own backup (plaintext, no Companion), held in memory to be streamed into its upload. */
@@ -294,9 +295,9 @@ internal fun uploadStagingLimit(usableBytes: Long, maxPayloadBytes: Long): Long 
 
 /** Registers the control routes whose request parsing and admission decisions are independent of Android. */
 internal fun Route.controlPlaneRoutes(dependencies: ControlPlaneRouteDependencies) {
-    post("/play") { handlePlay(call, dependencies) }
+    post("/play") { handlePlay(call.op(), dependencies) }
     route("/api/v1") {
-        post("/play") { handlePlay(call, dependencies) }
+        post("/play") { handlePlay(call.op(), dependencies) }
         ops {
         post("/install/component") { handleComponentInstall(call, dependencies) }
         post("/install/apk") { handleApkUpload(call, dependencies) }
@@ -722,7 +723,7 @@ private suspend fun handleApkUpload(call: OpCall, routes: ControlPlaneRouteDepen
     }
 }
 
-private suspend fun handlePlay(call: ApplicationCall, dependencies: ControlPlaneRouteDependencies) {
+private suspend fun handlePlay(call: OpCall, dependencies: ControlPlaneRouteDependencies) {
     val body = when (val receipt = receiveBoundedBody(call, PaneldServer.MAX_PLAY_BODY_BYTES)) {
         is BoundedBodyReceipt.Received -> String(receipt.bytes, Charsets.UTF_8)
         BoundedBodyReceipt.TooLarge -> {
@@ -739,7 +740,8 @@ private suspend fun handlePlay(call: ApplicationCall, dependencies: ControlPlane
         call.respondText("no-url\n", status = HttpStatusCode.BadRequest)
         return
     }
-    if (!dependencies.playAudio(url)) {
+    val playing = call.origin.runIfAdmitted { dependencies.playAudio(url, call.origin) } ?: return call.refuseRestOptOut()
+    if (!playing) {
         call.respondText("stopping\n", status = HttpStatusCode.ServiceUnavailable)
         return
     }
@@ -792,8 +794,10 @@ private suspend fun handleComponentInstall(
             HttpStatusCode.Conflict,
         )
         else -> {
-            if (!call.origin.admitsExecution()) return call.refuseRestOptOut()
-            val status = if (dependencies.installComponent(name, action, version)) "started" else "busy"
+            val started = call.origin.runIfAdmitted {
+                dependencies.installComponent(name, action, version, call.origin)
+            } ?: return call.refuseRestOptOut()
+            val status = if (started) "started" else "busy"
             call.respondText("""{"status":"$status"}""", ContentType.Application.Json)
         }
     }

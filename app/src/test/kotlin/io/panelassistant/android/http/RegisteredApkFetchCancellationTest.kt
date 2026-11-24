@@ -35,7 +35,7 @@ class RegisteredApkFetchCancellationTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val routes = ControlPlaneRouteDependencies(
-            playAudio = { error("unused") }, installComponent = { _, _, _ -> error("never install") },
+            playAudio = { _, _ -> error("unused") }, installComponent = { _, _, _, _ -> error("never install") },
             installedComponentVersion = { null }, buildBackup = { _, _ -> error("unused") }, backupFileStem = { "unused" },
             apkUpload = ApkUploadRouteDependencies(
                 enabled = { true }, rootAvailable = { true }, pending = pending,

@@ -93,7 +93,7 @@ internal fun Route.haOAuthRoutes(dependencies: HaOAuthRouteDependencies) {
                     HaCurrentUserStatus.Rejected -> """{"phase":"rejected"}"""
                     HaCurrentUserStatus.Unavailable -> """{"phase":"unavailable"}"""
                 }
-                call.respondText(json, ContentType.Application.Json)
+                call.respondRestRead(json, ContentType.Application.Json)
             }
             post("/start") {
                 call.noStoreHaOAuth()
@@ -212,6 +212,10 @@ internal fun Route.haOAuthRoutes(dependencies: HaOAuthRouteDependencies) {
             }
             val context = attempt.startContext
             val copy = context.copy
+            if (!attempt.admitsExecution()) {
+                call.respondHaOAuthPage(false, copy.stale, context)
+                return@get
+            }
             if (!call.request.queryParameters["error"].isNullOrBlank()) {
                 call.respondHaOAuthPage(false, copy.cancelled, context)
                 return@get

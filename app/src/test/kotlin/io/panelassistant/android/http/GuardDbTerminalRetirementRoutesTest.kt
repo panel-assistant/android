@@ -42,6 +42,49 @@ import org.junit.rules.TemporaryFolder
 class GuardDbTerminalRetirementRoutesTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    @Test fun `retirement requires the original grant for intent and settles an accepted receipt after opt-out`() =
+        testApplication {
+            val fixture = fixture()
+            lateinit var revoke: () -> Unit
+            val pair = fixture.stagePair()
+            var revokeBeforeIntent = true
+            val dependencies = fixture.dependencies().copy(securityReady = {
+                if (revokeBeforeIntent) revoke()
+                true
+            })
+            application {
+                intercept(ApplicationCallPipeline.Setup) { context.mutableOriginConnectionPoint.remoteAddress = DIRECT_PEER }
+                paneldRoot(
+                    allowedHosts = { emptySet() }, setupNeedsUser = { false }, setupRedirectLocation = { "/setup" },
+                    directPeer = { DIRECT_PEER }, observeRestApi = { listener -> revoke = listener; AutoCloseable {} },
+                ) {
+                    route("/api/v1/guard-db") { guardDbTerminalRetirementRoute(dependencies, fixture.staging) }
+                }
+            }
+            suspend fun approve() {
+                assertEquals(HttpStatusCode.Accepted, postRetirement(fixture.body, DIRECT_PEER).status)
+                assertTrue(fixture.broker.approve(fixture.broker.pending().single().id))
+            }
+            approve()
+            val refused = postRetirement(fixture.body, DIRECT_PEER)
+            assertEquals(HttpStatusCode.Forbidden, refused.status)
+            assertEquals(RestApiGate.OFF_BODY, refused.bodyAsText())
+            assertEquals(GuardDbTerminalRetirementLoad.Absent, fixture.store.load())
+            assertTrue(fixture.transport.longCommands.isEmpty())
+            pair.forEach { assertTrue(it.exists()) }
+            revokeBeforeIntent = false
+            fixture.transport.onRetire = {
+                assertEquals(fixture.intent, (fixture.store.load() as GuardDbTerminalRetirementLoad.Valid).retirement)
+                revoke()
+            }
+            approve()
+            assertEquals(HttpStatusCode.OK, postRetirement(fixture.body, DIRECT_PEER).status)
+            assertEquals(listOf(fixture.retireCommand), fixture.transport.longCommands)
+            assertEquals(GuardDbTerminalRetirementState.COMPLETE,
+                (fixture.store.load() as GuardDbTerminalRetirementLoad.Valid).retirement.state)
+            pair.forEach { assertFalse(it.exists()) }
+        }
+
     @Test fun `exact approved terminal retirement sends once and identical completion is idempotent`() =
         testApplication {
             val fixture = fixture()

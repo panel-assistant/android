@@ -48,7 +48,7 @@ internal fun Route.managementRoutes(
                 cachedStorage = cachedStorage,
             )
         }
-        call.respondText(
+        call.respondRestRead(
             withContext(Dispatchers.IO) {
                 status(
                     statusStorage.snapshot,

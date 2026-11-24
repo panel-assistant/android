@@ -39,25 +39,27 @@ internal fun guardDbBootstrapDependencies(
     inspectInstalled = {
         inspectGuardDbCandidate(appContext, File(appContext.applicationInfo.sourceDir))
     },
-    settingsAuthority = {
-        guardDbSettingsAuthorityStore(appContext).materializeExact()
+    settingsAuthority = { origin ->
+        guardDbSettingsAuthorityStore(appContext).materializeExact { write -> origin.runIfAdmitted(write) == true }
     },
     client = GuardDbMaintenance.client,
     sentinelStore = guardDbSentinelStore(appContext),
     bootNonce = ::guardDbBootNonce,
     monotonicMs = SystemClock::elapsedRealtime,
     httpPort = { config.httpPort },
-    establishSecurityEpoch = {
-        RemoteDebugSecurityTransitionGate.establishDebugOffAuthority(CdpRelay::proveAbsent, remoteDebugOff)
+    establishSecurityEpoch = { origin ->
+        RemoteDebugSecurityTransitionGate.establishDebugOffAuthority(CdpRelay::proveAbsent, remoteDebugOff) { write ->
+            origin.runIfAdmitted(write) == true
+        }
     },
     securityReady = { expectedEpoch -> guardDbSecurityReady(expectedEpoch, remoteDebugOff) },
-    commitSentinel = { expectedEpoch, sentinel ->
+    commitSentinel = { expectedEpoch, sentinel, origin ->
         when (val authority = RemoteDebugSecurityTransitionGate.withEpoch(expectedEpoch) {
             if (sentinel.securityAuthorityEpoch != expectedEpoch || !guardDbSecurityReady(expectedEpoch, remoteDebugOff)) {
                 return@withEpoch GuardDbSentinelCommit.SecurityRefused
             }
             val store = guardDbSentinelStore(appContext)
-            val written = store.write(sentinel)
+            val written = origin.runIfAdmitted { store.write(sentinel) } ?: return@withEpoch GuardDbSentinelCommit.RestRefused
             val load = store.load()
             if (written && load is io.panelassistant.android.util.GuardDbSentinelLoad.Valid &&
                 load.sentinel == sentinel
@@ -103,8 +105,10 @@ internal fun guardDbBootstrapDependencies(
     terminalRetirement = GuardDbTerminalRetirementRouteDependencies(
         client = GuardDbMaintenance.client,
         store = guardDbTerminalRetirementStore(appContext),
-        establishSecurityEpoch = {
-            RemoteDebugSecurityTransitionGate.establishDebugOffAuthority(CdpRelay::proveAbsent, remoteDebugOff)
+        establishSecurityEpoch = { origin ->
+            RemoteDebugSecurityTransitionGate.establishDebugOffAuthority(CdpRelay::proveAbsent, remoteDebugOff) { write ->
+                origin.runIfAdmitted(write) == true
+            }
         },
         securityReady = { expectedEpoch -> guardDbSecurityReady(expectedEpoch, remoteDebugOff) },
         authorize = { call, operation, payload, summary ->

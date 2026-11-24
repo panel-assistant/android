@@ -148,8 +148,8 @@ class ControlPlaneSessionTest {
     private var supersededBackups: SupersededDatabaseBackups? = null
 
     private fun routes() = ControlPlaneRouteDependencies(
-        playAudio = { true },
-        installComponent = { _, _, _ -> true },
+        playAudio = { _, _ -> true },
+        installComponent = { _, _, _, _ -> true },
         installedComponentVersion = { null },
         buildBackup = { request, passphrase ->
             backupRequests += request to passphrase

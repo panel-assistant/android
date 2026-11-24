@@ -2092,6 +2092,7 @@ internal suspend fun withHaSocket(
     base: String,
     token: String,
     route: HaConnectionRoute,
+    admit: () -> Boolean = { true },
     block: suspend (suspend (JSONObject) -> JSONObject) -> Unit,
 ) {
     requireCurrentHaRoute(config, base, token, route)
@@ -2111,6 +2112,7 @@ internal suspend fun withHaSocket(
                 withEntityLearningDeadline(WS_AUTH_TIMEOUT_MS) {
                     (incoming.receive() as? Frame.Text)?.readText()
                     requireCurrentHaRoute(config, base, token, route)
+                    check(admit()) { "Home Assistant request authority changed" }
                     send(Frame.Text(JSONObject().put("type", "auth").put("access_token", token).toString()))
                     val auth = (incoming.receive() as? Frame.Text)?.readText().orEmpty()
                     require(auth.contains("\"type\":\"auth_ok\"")) { "Home Assistant WebSocket authentication failed" }
@@ -2118,6 +2120,7 @@ internal suspend fun withHaSocket(
                 var id = 0
                 suspend fun request(command: JSONObject): JSONObject = withEntityLearningDeadline(WS_REQUEST_TIMEOUT_MS) {
                     requireCurrentHaRoute(config, base, token, route)
+                    check(admit()) { "Home Assistant request authority changed" }
                     val current = ++id; command.put("id", current); send(Frame.Text(command.toString()))
                     repeat(MAX_RESPONSE_FRAMES) {
                         val frame = incoming.receive() as? Frame.Text ?: return@repeat

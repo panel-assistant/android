@@ -99,8 +99,8 @@ class ControlPlaneDoorTest {
         observeRest: ((() -> Unit) -> AutoCloseable)? = null,
     ) {
         val routes = ControlPlaneRouteDependencies(
-            playAudio = { true },
-            installComponent = { _, _, _ -> true },
+            playAudio = { _, _ -> true },
+            installComponent = { _, _, _, _ -> true },
             installedComponentVersion = { null },
             buildBackup = { _, passphrase ->
                 PanelBackup.Artifact(temporary.newFile("built-${System.nanoTime()}.hpb").apply {

@@ -38,6 +38,6 @@ internal fun Route.tameSuggestionRoutes(
         val recBtn = if (hasRec)
             """<form method="post" action="${localizedHref("api/v1/tame", strings)}" style="margin:0 0 12px"><input type="hidden" name="action" value="recommended"><button type="submit">✓ ${esc(strings.get("install.tame.suggest.all_recommended"))}</button> <span class="note" style="font-size:.8em">${esc(strings.get("install.tame.suggest.recommended_hint"))}</span></form>"""
             else ""
-        call.respondText(recBtn + frag, ContentType.Text.Html)
+        call.respondRestRead(recBtn + frag, ContentType.Text.Html)
     }
 }

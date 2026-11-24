@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.util.AppInstaller
@@ -189,7 +190,7 @@ class ControlPlaneRoutesTest {
             routing {
                 controlPlaneRoutes(
                     dependencies(
-                        playAudio = { url -> admitting.also { if (it) accepted += url } },
+                        playAudio = { url, _ -> admitting.also { if (it) accepted += url } },
                     ),
                 )
             }
@@ -220,6 +221,43 @@ class ControlPlaneRoutesTest {
     }
 
     @Test
+    fun componentOwnerReceivesTheGrantOfEachAcceptedRequest() {
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            activateManagedRestPolicy(config)
+            val setting = requireNotNull(SettingsRegistry.spec("rest_api"))
+            assertTrue(config.commitRaw(setting, "true"))
+            val grants = mutableListOf<CommandOrigin>()
+            var peer = "192.0.2.1"
+            testApplication {
+                application {
+                    paneldRoot(
+                        allowedHosts = { emptySet() }, setupNeedsUser = { false },
+                        setupRedirectLocation = { error("unused") },
+                        restApiAuthorization = config::restApiAuthorization, directPeer = { peer },
+                        observeRestApi = config::observeRestApiOptOut,
+                        serializeAdmission = config::synchronizedTransaction,
+                    ) {
+                        controlPlaneRoutes(dependencies(installComponent = { _, _, _, origin ->
+                            grants += origin
+                            true
+                        }))
+                    }
+                }
+                assertJsonPost("name=companion", HttpStatusCode.OK, """{"status":"started"}""")
+                assertTrue(grants.single().admitsRestExecution())
+                assertTrue(config.commitRaw(setting, "false"))
+                peer = "127.0.0.1"
+                assertJsonPost("name=companion", HttpStatusCode.OK, """{"status":"started"}""")
+                assertTrue(config.commitRaw(setting, "true"))
+                peer = "192.0.2.1"
+                assertJsonPost("name=companion", HttpStatusCode.OK, """{"status":"started"}""")
+                assertEquals(listOf(false, true, true), grants.map { it.admitsRestExecution() })
+            }
+        }
+    }
+
+    @Test
     fun componentRouteValidatesBeforeAdmissionAndPreservesBusyContract() = testApplication {
         val admitted = mutableListOf<Triple<String, String, String>>()
         var admitting = true
@@ -228,7 +266,7 @@ class ControlPlaneRoutesTest {
                 controlPlaneRoutes(
                     dependencies(
                         installedComponentVersion = { name -> if (name == "companion") "0.9.3" else null },
-                        installComponent = { name, action, version ->
+                        installComponent = { name, action, version, _ ->
                             admitted += Triple(name, action, version)
                             admitting
                         },
@@ -1233,8 +1271,8 @@ class ControlPlaneRoutesTest {
     }
 
     private fun dependencies(
-        playAudio: (String) -> Boolean = { true },
-        installComponent: (String, String, String) -> Boolean = { _, _, _ -> true },
+        playAudio: (String, CommandOrigin) -> Boolean = { _, _ -> true },
+        installComponent: (String, String, String, CommandOrigin) -> Boolean = { _, _, _, _ -> true },
         installedComponentVersion: (String) -> String? = { null },
         buildBackup: suspend (CompanionBackupRequest, String) -> PanelBackup.Artifact = { _, _ ->
             PanelBackup.Artifact(temporary.newFile("unused-backup.hpb"))

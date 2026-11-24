@@ -215,6 +215,109 @@ class RestApiOffTest {
     @Test fun `managed re-add also verifies the scoped proof with REST enabled`() =
         verifyReadd(previouslyManaged = true, restEnabled = true)
 
+    @Test fun `a deferred Configure discovery read keeps its original REST grant`() = served { config, fixture, peer ->
+        grant(config)
+        restSetting(config, true)
+        val discoveryStarted = CountDownLatch(1)
+        val finishDiscovery = CountDownLatch(1)
+        val suggest = {
+            discoveryStarted.countDown()
+            check(finishDiscovery.await(15, TimeUnit.SECONDS))
+            ConfigDiscoverySuggestions(haUrl = "http://fixture.example:8123")
+        }
+        PaneldServer::class.java.getDeclaredField("configDiscoverySuggestions").apply { isAccessible = true }
+            .set(fixture.server, suggest)
+
+        val path = "/api/v1/config/discovery"
+        coroutineScope {
+            val pending = async(kotlinx.coroutines.Dispatchers.IO) { read(path) }
+            try {
+                assertTrue(discoveryStarted.await(15, TimeUnit.SECONDS), "Configure discovery entered the provider")
+                restSetting(config, false)
+                restSetting(config, true)
+            } finally {
+                finishDiscovery.countDown()
+            }
+            assertOff(pending.await(), "discovery started before opt-out")
+        }
+        assertTrue(read(path).bodyAsText().contains("fixture.example"))
+        restSetting(config, false)
+        peer(session)
+        assertTrue(read(path).bodyAsText().contains("fixture.example"))
+    }
+
+    @Test fun `a browser sign-in cannot persist credentials from an earlier REST grant`() = served { config, fixture, _ ->
+        grant(config)
+        restSetting(config, true)
+        val exchangeEntered = CountDownLatch(1)
+        val finishExchange = CountDownLatch(1)
+        installOAuthExchange(config, fixture) { _, code, _ ->
+            if (code == "in-flight") {
+                exchangeEntered.countDown()
+                check(finishExchange.await(15, TimeUnit.SECONDS))
+            }
+            HaLink.AuthorizationCodeExchange.Success(HaLink.OAuthTokens("$code-access", "$code-refresh", 3600))
+        }
+
+        suspend fun signInState(): String {
+            val response = client.post("/api/v1/ha/oauth/start") {
+                header(HttpHeaders.Host, "localhost:8888")
+                header(HttpHeaders.ContentType, ContentType.Application.FormUrlEncoded.toString())
+                setBody("ha_url=https%3A%2F%2Fnew-ha.example")
+            }
+            val body = response.bodyAsText()
+            assertEquals(HttpStatusCode.OK, response.status, body)
+            val authorizationUrl = JSONObject(body).getString("authorization_url")
+            return requireNotNull(io.ktor.http.Url(authorizationUrl).parameters["state"])
+        }
+
+        suspend fun callback(state: String, code: String) =
+            client.get("/api/v1/ha/oauth/callback?state=$state&code=$code") {
+                header(HttpHeaders.Host, "localhost:8888")
+            }
+
+        val initialBinding = HaConnectionRoutes.current(config)
+        val oldState = signInState()
+        coroutineScope {
+            val inFlight = async(kotlinx.coroutines.Dispatchers.IO) { callback(oldState, "in-flight") }
+            try {
+                assertTrue(exchangeEntered.await(15, TimeUnit.SECONDS), "OAuth callback reached its code exchange")
+                restSetting(config, false)
+                restSetting(config, true)
+            } finally {
+                finishExchange.countDown()
+            }
+            val stale = inFlight.await()
+            assertEquals(HttpStatusCode.BadRequest, stale.status, stale.bodyAsText())
+            assertEquals(initialBinding, HaConnectionRoutes.current(config))
+        }
+        val fresh = callback(signInState(), "fresh")
+        assertEquals(HttpStatusCode.OK, fresh.status, fresh.bodyAsText())
+        assertEquals("fresh-refresh", config.haRefreshToken)
+    }
+
+    private fun installOAuthExchange(
+        config: Config,
+        fixture: PaneldServerHttpFixture,
+        exchange: (String, String, String) -> HaLink.AuthorizationCodeExchange,
+    ) {
+        val server = fixture.server
+        val field = PaneldServer::class.java.getDeclaredField("haOAuth").apply { isAccessible = true }
+        val transaction = PaneldServer::class.java.getDeclaredMethod("acceptedConfigTransaction").apply {
+            isAccessible = true
+        }
+        field.set(server, HaOAuthRuntime(
+            config,
+            { io.panelassistant.android.i18n.CatalogueLoader { File("src/main/assets", it).readText() } },
+            exchange,
+            AutoBrightnessHttpApi.UNAVAILABLE,
+            { accepted, attempt ->
+                (transaction.invoke(server) as AcceptedConfigTransaction).applyHaOAuth(accepted, attempt)
+            },
+            { false },
+        ))
+    }
+
     private fun verifyReadd(previouslyManaged: Boolean, restEnabled: Boolean) =
         withFullReadServer { config, fixture ->
             assertTrue(config.setHaConnection("https://old-ha.example", "previous-access"))
@@ -247,23 +350,9 @@ class RestApiOffTest {
                 collaborator("rendererPreparation") as io.panelassistant.android.util.RendererPreparationCoordinator,
             )
             field("setupState").set(fixture.server, setup)
-            field("haOAuth").set(fixture.server, HaOAuthRuntime(
-                config,
-                // Source-text reason: use the production callback copy from the packaged catalogue.
-                { io.panelassistant.android.i18n.CatalogueLoader { File("src/main/assets", it).readText() } },
-                { _, _, _ -> HaLink.AuthorizationCodeExchange.Success(HaLink.OAuthTokens("owner-access", "owner-refresh", 3600)) },
-                AutoBrightnessHttpApi.UNAVAILABLE,
-                { accepted, owner, epoch, ownerAuthorized ->
-                    val tx = PaneldServer::class.java.getDeclaredMethod("acceptedConfigTransaction").apply {
-                        isAccessible = true
-                    }.invoke(fixture.server) as AcceptedConfigTransaction
-                    tx.applyAccepted(
-                        accepted, expectedHaAuthOwner = owner, expectedHaOAuthEpoch = epoch,
-                        haBindingOwnerAuthorized = ownerAuthorized,
-                    )
-                },
-                { false },
-            ))
+            installOAuthExchange(config, fixture) { _, _, _ ->
+                HaLink.AuthorizationCodeExchange.Success(HaLink.OAuthTokens("owner-access", "owner-refresh", 3600))
+            }
             served(fixture) { peer ->
                 startApplication()
                 val newCore = "192.168.50.18"

@@ -99,7 +99,7 @@ class PaneldServer internal constructor(
     private val system: SystemController,
     private val volume: VolumeController,
     // Service-owned latest-wins audio lane. False means teardown has closed admission.
-    private val playAudio: (String) -> Boolean,
+    private val playAudio: (String, CommandOrigin) -> Boolean,
     // Called after this server has written new settings to [config]; the service rebuilds the network runtime.
     private val onReconfigure: (Set<String>) -> Unit,
     // Applies a single behaviour setting through the command dispatcher (persist → drive hardware →
@@ -142,7 +142,7 @@ class PaneldServer internal constructor(
     // Install/update a managed component from the Install tab. name = companion;
     // action ∈ {update, reinstall}; version = a specific release tag to install (blank = channel newest).
     // Runs off-thread; progress is reported via InstallProgress. Injected by the service.
-    private val onInstallComponent: (String, String, String) -> Boolean = { _, _, _ -> false },
+    private val onInstallComponent: (String, String, String, CommandOrigin) -> Boolean = { _, _, _, _ -> false },
     // A Panel Assistant entry declared on its status poll that it owns the ha-paneld update entity.
     // One read-only Android power assessment shared by every user and diagnostic surface.
     private val powerSafety: () -> PowerSafetyAssessment,
@@ -291,14 +291,7 @@ class PaneldServer internal constructor(
 
     private val haOAuth: HaOAuthRuntime = HaOAuthRuntime(
         config, { catalogueLoader }, haOAuthExchange, autoBrightnessHttpApi,
-        { accepted, owner, epoch, ownerAuthorized ->
-            acceptedConfigTransaction().applyAccepted(
-                accepted,
-                expectedHaAuthOwner = owner,
-                expectedHaOAuthEpoch = epoch,
-                haBindingOwnerAuthorized = ownerAuthorized,
-            )
-        },
+        { accepted, attempt -> acceptedConfigTransaction().applyHaOAuth(accepted, attempt) },
         { setupState.setupNeedsUser() },
     )
     private val webViewUpdate by lazy {
@@ -514,7 +507,7 @@ class PaneldServer internal constructor(
                         rememberDiscovery = { lastHaDiscovery = it },
                     )
                     installDirectConfigPostRoute()
-                    haAreaRoutes { haArea.areaJson() }
+                    haAreaRoutes(haArea::areaJson)
                     setupRoutes { setupState }
                     haOAuthRoutes(haOAuth.routes())
                     installConfigBundleRoutes()
@@ -579,6 +572,7 @@ class PaneldServer internal constructor(
                     loggingRoutes(
                         logApp, logSystem, logWebView, systemLogAvailable,
                         admitActiveRead = { admitActiveRead(it) },
+                        observeRestApiOptOut = config::observeRestApiOptOut,
                     )
                     powerSafetyRoutes(
                         config, powerSafety,

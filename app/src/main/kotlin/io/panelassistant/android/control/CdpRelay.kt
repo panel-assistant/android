@@ -33,10 +33,20 @@ internal class RelayProcessState(
     /** Strict proof never uses the weaker display probe or attempts termination. */
     @Synchronized fun proveAbsent(): Boolean = stopProbe() == RelayExposureState.ABSENT
 
-    @Synchronized fun stop(terminate: () -> Unit): Boolean = stop(terminate, stopProbe)
+    @Synchronized fun stop(terminate: () -> Unit): Boolean =
+        stop(terminate, stopProbe) == true
 
-    private fun stop(terminate: () -> Unit, strictProbe: () -> RelayExposureState): Boolean {
-        if (strictProbe() == RelayExposureState.ABSENT) return true
+    @Synchronized fun stop(admitsExecution: () -> Boolean, terminate: () -> Unit): Boolean? =
+        stop(terminate, stopProbe, admitsExecution)
+
+    private fun stop(
+        terminate: () -> Unit,
+        strictProbe: () -> RelayExposureState,
+        admitsExecution: () -> Boolean = { true },
+    ): Boolean? {
+        val state = strictProbe()
+        if (!admitsExecution()) return null
+        if (state == RelayExposureState.ABSENT) return true
         terminate()
         repeat(STOP_VERIFY_ATTEMPTS) { attempt ->
             when (strictProbe()) {
@@ -65,7 +75,7 @@ internal class RelayProcessState(
             RelayExposureState.UNKNOWN -> if (rootKnownUnusable()) return noRootAbsent()
             RelayExposureState.PRESENT -> Unit
         }
-        if (stop(terminate, ::observe)) return true
+        if (stop(terminate, ::observe) == true) return true
         // An explicitly requested stop can discover structural su failure for the first time.
         // Failed termination cannot erase positive evidence from any read in this invocation.
         return observe() == RelayExposureState.UNKNOWN && !observedPresent && rootKnownUnusable() && noRootAbsent()
@@ -138,23 +148,40 @@ object CdpRelay {
     }
 
     /** Status codes the HTTP layer maps to UI text. */
-    fun start(ctx: Context): String = RemoteDebugSecurityTransitionGate.mutate {
-        synchronized(this) {
-            if (!Su.available()) return@mutate "needs-root"
-            val name = socketName(ctx) ?: return@mutate "no-socket" // WebView debugging not enabled
-            val bin = extractBinary(ctx) ?: return@mutate "no-binary"
-            if (!stopLocked()) return@mutate "failed" // clear and prove away any stale instance first
-            val ok = process.start {
-                // Give the child a short chance to bind and fail before probing; a successful background
-                // shell launch alone cannot prove that the socket name or TCP port was usable.
-                Su.run(startCommand(bin.absolutePath, name))
-            }
-            Log.i(TAG, "start relay ($name) -> $ok")
-            if (ok) "started" else "failed"
+    fun start(ctx: Context): String = start(ctx) { true } ?: "failed"
+
+    internal fun start(ctx: Context, admitsExecution: () -> Boolean): String? = mutateIfAdmitted(admitsExecution) {
+        if (!Su.available()) return@mutateIfAdmitted "needs-root"
+        val name = socketName(ctx) ?: return@mutateIfAdmitted "no-socket" // WebView debugging not enabled
+        if (!admitsExecution()) return@mutateIfAdmitted null
+        val bin = extractBinary(ctx) ?: return@mutateIfAdmitted "no-binary"
+        when (process.stop(admitsExecution, ::terminateRelay)) {
+            null -> return@mutateIfAdmitted null
+            false -> return@mutateIfAdmitted "failed"
+            true -> Unit
         }
+        if (!admitsExecution()) return@mutateIfAdmitted null
+        val ok = process.start {
+            // Give the child a short chance to bind and fail before probing; a successful background
+            // shell launch alone cannot prove that the socket name or TCP port was usable.
+            Su.run(startCommand(bin.absolutePath, name))
+        }
+        Log.i(TAG, "start relay ($name) -> $ok")
+        if (ok) "started" else "failed"
     }
 
-    fun stop(): Boolean = RemoteDebugSecurityTransitionGate.mutate { synchronized(this) { stopLocked() } }
+    fun stop(): Boolean = stop { true } == true
+
+    internal fun stop(admitsExecution: () -> Boolean): Boolean? = mutateIfAdmitted(admitsExecution) {
+        process.stop(admitsExecution, ::terminateRelay)
+    }
+
+    private fun <T> mutateIfAdmitted(admitsExecution: () -> Boolean, action: () -> T?): T? =
+        RemoteDebugSecurityTransitionGate.withLock {
+            synchronized(this) {
+                if (admitsExecution()) RemoteDebugSecurityTransitionGate.mutate(action) else null
+            }
+        }
 
     /** Process exit needs proof that no relay is externally reachable, not proof that this app has never
      * staged the immutable source binary. A formerly rooted panel may restart after root disappears
@@ -173,8 +200,6 @@ object CdpRelay {
      * point shutdown may only prove relay absence; attempting a new stop would mutate that epoch after
      * approval. Any present/unknown exposure fails the clean handoff instead. */
     internal fun proveAbsentForGuardDbHandoff(): Boolean = proveAbsent()
-
-    private fun stopLocked(): Boolean = process.stop(::terminateRelay)
 
     private fun terminateRelay() {
         // pkill returns non-zero when there was nothing to kill. That is not failure; the bounded

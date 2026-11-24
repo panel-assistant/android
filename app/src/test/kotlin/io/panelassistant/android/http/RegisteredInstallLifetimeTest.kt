@@ -66,7 +66,7 @@ class RegisteredInstallLifetimeTest {
         val stage = temporary.newFile("download.apk")
         val pending = PendingUploadStore(monotonicMs = { 0 }, newToken = { "staged" }).apply { open() }
         val routes = ControlPlaneRouteDependencies(
-            playAudio = { true }, installComponent = { _, _, _ -> false },
+            playAudio = { _, _ -> true }, installComponent = { _, _, _, _ -> false },
             installedComponentVersion = { null }, buildBackup = { _, _ -> error("unused") },
             backupFileStem = { "unused" },
             apkUpload = ApkUploadRouteDependencies(
@@ -179,7 +179,7 @@ class RegisteredInstallLifetimeTest {
             return release.await(5, TimeUnit.SECONDS)
         }
         val routes = ControlPlaneRouteDependencies(
-            playAudio = { true }, installComponent = { _, _, _ -> false },
+            playAudio = { _, _ -> true }, installComponent = { _, _, _, _ -> false },
             installedComponentVersion = { null }, buildBackup = { _, _ -> error("unused") },
             backupFileStem = { "unused" },
             apkUpload = ApkUploadRouteDependencies(
@@ -261,7 +261,7 @@ class RegisteredInstallLifetimeTest {
         val file = temporary.newFile("staged.apk").apply { writeText("probe bytes, never installed") }
         assertNotNull(pending.stage(lease, file, UploadedApkIdentity("example.panel", "1.2.3", null)))
         val routes = ControlPlaneRouteDependencies(
-            playAudio = { true }, installComponent = { _, _, _ -> false },
+            playAudio = { _, _ -> true }, installComponent = { _, _, _, _ -> false },
             installedComponentVersion = { null }, buildBackup = { _, _ -> error("unused") },
             backupFileStem = { "unused" },
             apkUpload = ApkUploadRouteDependencies(

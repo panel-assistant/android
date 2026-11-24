@@ -44,6 +44,55 @@ import org.junit.rules.TemporaryFolder
 class GuardDbBootstrapRoutesTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    @Test fun `retired REST grant preserves the pending upload and a newly approved request can stage it`() = testApplication {
+        lateinit var revoke: () -> Unit
+        var revokeDuringCopy = true
+        val fixture = stageFixture { if (revokeDuringCopy) revoke() }
+        installRestRoutes(fixture.dependencies()) { revoke = it }
+        suspend fun approvedStage(): io.ktor.client.statement.HttpResponse {
+            assertEquals(HttpStatusCode.Accepted, postStage(fixture.token, "A", DIRECT_PEER).status)
+            assertTrue(fixture.broker.approve(fixture.broker.pending().single().id))
+            return postStage(fixture.token, "A", DIRECT_PEER)
+        }
+        val refused = approvedStage()
+        assertEquals(HttpStatusCode.Forbidden, refused.status)
+        assertEquals(RestApiGate.OFF_BODY, refused.bodyAsText())
+        assertNotNull(fixture.pending.peek(fixture.token))
+        assertNull(fixture.staging.load(GuardDbMaintenanceProtocol.Role.A))
+        revokeDuringCopy = false
+        assertEquals(HttpStatusCode.OK, approvedStage().status)
+        assertNull(fixture.pending.peek(fixture.token))
+        assertNotNull(fixture.staging.load(GuardDbMaintenanceProtocol.Role.A))
+    }
+
+    @Test fun `discard preserves the approved candidate when its REST grant expires during inspection`() = testApplication {
+        lateinit var revoke: () -> Unit
+        val fixture = armFixture()
+        val role = GuardDbMaintenanceProtocol.Role.A
+        val candidate = requireNotNull(fixture.staging.load(role))
+        var revokeAtProof = true
+        installRestRoutes(fixture.dependencies().copy(securityReady = {
+            if (revokeAtProof) revoke()
+            true
+        })) { revoke = it }
+        suspend fun discard() = client.post("/api/v1/guard-db/discard") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"role":"A"}""")
+        }
+        suspend fun approvedDiscard(): io.ktor.client.statement.HttpResponse {
+            assertEquals(HttpStatusCode.Accepted, discard().status)
+            assertTrue(fixture.broker.approve(fixture.broker.pending().single().id))
+            return discard()
+        }
+        val refused = approvedDiscard()
+        assertEquals(HttpStatusCode.Forbidden, refused.status)
+        assertEquals(RestApiGate.OFF_BODY, refused.bodyAsText())
+        assertEquals(candidate, fixture.staging.load(role))
+        revokeAtProof = false
+        assertEquals(HttpStatusCode.OK, approvedDiscard().status)
+        assertNull(fixture.staging.load(role))
+    }
+
     @Test fun `approved first ARM persists intent and hands off once with mutation fence held`() = testApplication {
         val fixture = armFixture()
         val session = "1".repeat(64)
@@ -52,7 +101,7 @@ class GuardDbBootstrapRoutesTest {
         val previousAdmission = io.panelassistant.android.util.GuardDbProcessAdmission.current()
         assertTrue(io.panelassistant.android.util.GuardDbProcessAdmission.ordinaryMutationsAllowed())
         val dependencies = fixture.dependencies().copy(
-            commitSentinel = { _, intent ->
+            commitSentinel = { _, intent, _ ->
                 assertTrue(fixture.sentinel.write(intent))
                 events += "intent"
                 GuardDbSentinelCommit.Committed(
@@ -412,6 +461,22 @@ class GuardDbBootstrapRoutesTest {
         assertTrue(!InstallProgress.running)
     }
 
+    private fun ApplicationTestBuilder.installRestRoutes(
+        dependencies: GuardDbBootstrapRouteDependencies,
+        observe: (() -> Unit) -> Unit,
+    ) {
+        application {
+            intercept(ApplicationCallPipeline.Setup) {
+                context.mutableOriginConnectionPoint.remoteAddress = DIRECT_PEER
+            }
+            paneldRoot(
+                allowedHosts = { emptySet() }, setupNeedsUser = { false }, setupRedirectLocation = { "/setup" },
+                directPeer = { DIRECT_PEER },
+                observeRestApi = { listener -> observe(listener); AutoCloseable {} },
+            ) { guardDbBootstrapRoutes(dependencies) }
+        }
+    }
+
     private fun ApplicationTestBuilder.installRoutes(fixture: StageFixture) {
         installRoutes(fixture.dependencies())
     }
@@ -449,7 +514,7 @@ class GuardDbBootstrapRoutesTest {
             setBody("{\"session\":\"$session\",\"overall_budget_ms\":$budget}")
         }
 
-    private fun stageFixture(): StageFixture {
+    private fun stageFixture(afterCopy: () -> Unit = {}): StageFixture {
         val token = "guard-upload-token"
         val pending = PendingUploadStore(newToken = { token }, newDiscardId = { "discard" })
         pending.open()
@@ -464,7 +529,11 @@ class GuardDbBootstrapRoutesTest {
             directory = stagingDirectory,
             inspect = { file -> fixture.inspection.takeIf { file.isFile && file.length() == it.bytes } },
             syncDirectory = { true },
-            copyAndSync = { input, output -> input.copyTo(output, overwrite = true).let { true } },
+            copyAndSync = { input, output ->
+                input.copyTo(output, overwrite = true)
+                afterCopy()
+                true
+            },
             atomicMove = { input, output -> input.renameTo(output) },
             validateFile = { it.isFile },
         )
@@ -557,7 +626,7 @@ class GuardDbBootstrapRoutesTest {
             httpPort = { 8888 },
             establishSecurityEpoch = { RemoteDebugSecurityTransitionGate.authorityEpoch().takeIf { debugOff } },
             securityReady = { expected -> debugOff && RemoteDebugSecurityTransitionGate.authorityEpoch() == expected },
-            commitSentinel = { _, _ -> GuardDbSentinelCommit.SecurityRefused },
+            commitSentinel = { _, _, _ -> GuardDbSentinelCommit.SecurityRefused },
             authorize = { call, operation, payload, summary ->
                 authorizationCalls++
                 val authorized = authorizeSensitiveRequest(
@@ -628,7 +697,7 @@ class GuardDbBootstrapRoutesTest {
             httpPort = { 8888 },
             establishSecurityEpoch = { securityEpoch },
             securityReady = { it == securityEpoch },
-            commitSentinel = { expectedEpoch, _ ->
+            commitSentinel = { expectedEpoch, _, _ ->
                 when (val commit = RemoteDebugSecurityTransitionGate.withEpoch(expectedEpoch) {
                     sentinelCommitCalls++
                     GuardDbSentinelCommit.SecurityRefused

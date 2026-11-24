@@ -1,5 +1,6 @@
 package io.panelassistant.android.media
 
+import io.panelassistant.android.CommandOrigin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -27,6 +28,9 @@ internal interface AudioPlaybackRun {
 internal fun interface AudioPlaybackRunFactory {
     fun create(url: String): AudioPlaybackRun
     fun createSpeech(url: String): AudioPlaybackRun = create(url)
+
+    fun createAuthorized(url: String, origin: CommandOrigin): AudioPlaybackRun =
+        throw UnsupportedOperationException("this panel has no command audio")
 
     fun createNotification(url: String?, route: NotificationAudioRoute, canStart: () -> Boolean): AudioPlaybackRun =
         throw UnsupportedOperationException("this panel has no notification audio")
@@ -87,6 +91,7 @@ internal class AudioPlaybackCoordinator(
         val stream: String? = null,
         val notification: Notification? = null,
         val completion: CompletableDeferred<Completion>? = null,
+        val origin: CommandOrigin? = null,
     )
 
     private data class Notification(
@@ -150,7 +155,8 @@ internal class AudioPlaybackCoordinator(
 
     /** Accept an announcement for this service lifetime. A newer accepted request replaces older work. */
     @Synchronized
-    fun submit(url: String): Boolean = submitForGeneration(url) != null
+    fun submit(url: String, origin: CommandOrigin? = null): Boolean =
+        admit(url, false, null, origin = origin) != null
 
     /**
      * As [submit], but returns the generation the accepted announcement was given, or null when
@@ -203,9 +209,10 @@ internal class AudioPlaybackCoordinator(
         stream: String?,
         notification: Notification? = null,
         completion: CompletableDeferred<Completion>? = null,
+        origin: CommandOrigin? = null,
     ): Request? {
         if (closed) return null
-        val request = Request(++generation, url, speech, stream, notification, completion)
+        val request = Request(++generation, url, speech, stream, notification, completion, origin)
         if (notification == null) {
             replaceQueued(request)
             snapshot = Snapshot(State.QUEUED, request.generation)
@@ -299,6 +306,7 @@ internal class AudioPlaybackCoordinator(
     private suspend fun consume() {
         try {
             while (wake.receiveCatching().isSuccess) {
+                synchronized(this) { queued }?.let(::discardRevoked)
                 val request = if (hasQualifiedRequest()) {
                     val previous = synchronized(this) { active?.also { it.cancel(SUPERSEDED) } }
                     if (previous != null) {
@@ -310,8 +318,9 @@ internal class AudioPlaybackCoordinator(
                     null
                 }
                 awaitStreamRetirement()
-                if (request == null || !stillQueued(request.generation)) continue
+                if (request == null || discardRevoked(request) || !stillQueued(request.generation)) continue
                 val notification = request.notification
+                val origin = request.origin
                 var playbackAllowed: (() -> Boolean)? = null
                 val run = try {
                     when {
@@ -335,6 +344,7 @@ internal class AudioPlaybackCoordinator(
                         }
                         request.stream != null -> factory.createStream(request.stream)
                         request.speech -> factory.createSpeech(request.url)
+                        origin != null -> factory.createAuthorized(request.url, origin)
                         else -> factory.create(request.url)
                     }
                 } catch (error: Throwable) {
@@ -375,6 +385,22 @@ internal class AudioPlaybackCoordinator(
                 awaitStreamRetirement()
             }
         }
+    }
+
+    private fun discardRevoked(request: Request): Boolean {
+        // Checking REST authority can enter the configuration lock that the HTTP admission already holds.
+        if (request.origin?.admitsExecution() != false) return false
+        synchronized(this) {
+            if (queued === request) {
+                replaceQueued(null, STOPPED)
+                if (snapshot.generation == request.generation) {
+                    val playing = active?.takeIf { it.completion == null }
+                    snapshot = if (playing == null) Snapshot(State.IDLE, request.generation)
+                    else Snapshot(State.ACTIVE, playing.generation)
+                }
+            }
+        }
+        return true
     }
 
     private fun routeForStart(notification: Notification): NotificationAudioRoute? {

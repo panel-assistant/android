@@ -316,7 +316,7 @@ class HaOAuthProductionHttpTest {
                 { beforeCatalogue(); CatalogueLoader { File("src/main/assets", it).readText() } },
                 exchange,
                 AutoBrightnessHttpApi.UNAVAILABLE,
-                { _, _, _, ownerAuthorized -> apply(ownerAuthorized) },
+                { _, attempt -> apply(attempt.haBindingOwnerAuthorized) },
                 { error("Rejected exchange must not evaluate setup") },
             ))
             block(fixture, exchanges)
