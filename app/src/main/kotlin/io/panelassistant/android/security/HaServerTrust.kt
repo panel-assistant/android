@@ -33,9 +33,8 @@ import okhttp3.HttpUrl
  *
  *  * the platform's own answer always comes first and is never weakened;
  *  * the delivered certificates are consulted only when the platform refuses, only for a connection
- *    whose peer host is the host of `ha_url`, and only through normal path validation with the
- *    delivered certificates as the trust anchors (or an exact match of the served leaf, for a
- *    self-signed server whose single certificate is both leaf and anchor);
+ *    whose peer host is the host of `ha_url`, and only through normal path validation with a
+ *    delivered CA as an anchor or an exact match of a delivered server certificate;
  *  * hostname verification is untouched: callers still run it against the same certificate.
  *
  * [install] puts it in front as the process's first TrustManagerFactory provider, so the dashboard
@@ -130,10 +129,16 @@ object HaServerTrust {
     private const val TLS_SERVER_AUTH = "1.3.6.1.5.5.7.3.1"
     private const val ANY_EXTENDED_KEY_USAGE = "2.5.29.37.0"
 
-    private fun deliveredTrustManager(snap: Snapshot): X509TrustManager {
+    private fun deliveredTrustManager(anchors: List<X509Certificate>, leaf: X509Certificate): X509TrustManager {
+        // Android can match a provider anchor by subject and public key. Only delivered CAs
+        // grant that authority. A delivered end-entity certificate must match the presented DER.
+        val eligibleAnchors = anchors.filter { certificate ->
+            certificate.basicConstraints >= 0 || certificate.encoded.contentEquals(leaf.encoded)
+        }
+        if (eligibleAnchors.isEmpty()) throw CertificateException("No delivered anchor for the presented certificate")
         val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
             load(null, null)
-            snap.anchors.forEachIndexed { index, certificate -> setCertificateEntry("ha-$index", certificate) }
+            eligibleAnchors.forEachIndexed { index, certificate -> setCertificateEntry("ha-$index", certificate) }
         }
         val factory = platformProvider?.let { TrustManagerFactory.getInstance(platformAlgorithm, it) }
             ?: TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
@@ -166,7 +171,7 @@ object HaServerTrust {
                 if (usages != null && TLS_SERVER_AUTH !in usages && ANY_EXTENDED_KEY_USAGE !in usages) {
                     throw CertificateException("Delivered certificate is not valid for TLS server authentication")
                 }
-                val result = verify(deliveredTrustManager(snap))
+                val result = verify(deliveredTrustManager(snap.anchors, leaf))
                 Log.i(TAG, "accepted $host on the certificate Panel Assistant delivered (platform: ${refused.javaClass.simpleName})")
                 return result
             } catch (error: Exception) {

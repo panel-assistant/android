@@ -5,8 +5,16 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.security.KeyStore
+import java.security.Provider
+import java.security.Security
 import java.security.cert.CertificateException
+import java.security.cert.CertificateExpiredException
 import java.security.cert.X509Certificate
+import javax.net.ssl.ManagerFactoryParameters
+import javax.net.ssl.TrustManager
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.TrustManagerFactorySpi
 import javax.net.ssl.X509TrustManager
 
 /**
@@ -37,6 +45,83 @@ class HaServerTrustTest {
     @Test fun `a self-signed server is trusted on exactly the delivered certificate`() {
         assertTrue(accepts(arrayOf(cert("selfA")), host, snapshot("selfA")))
         assertFalse(accepts(arrayOf(cert("selfB")), host, snapshot("selfA")))
+    }
+
+    @Test fun `a delivered leaf grants trust only to its exact certificate even with subject and key anchor matching`() {
+        val delivered = cert("constrained-leaf")
+        val reissued = cert("constrained-leaf-reissued")
+        assertEquals(delivered.subjectX500Principal, reissued.subjectX500Principal)
+        assertEquals(delivered.publicKey, reissued.publicKey)
+        assertFalse(delivered == reissued)
+        assertEquals(-1, delivered.basicConstraints)
+
+        withSubjectKeyMatchingProvider {
+            val trust = snapshot("constrained-leaf")
+            assertTrue(accepts(arrayOf(delivered), host, trust))
+            assertFalse(accepts(arrayOf(reissued), host, trust))
+        }
+    }
+
+    @Test fun `an expired delivered leaf cannot grant trust to a current successor using its key`() {
+        val expired = cert("constrained-leaf-expired")
+        val reissued = cert("constrained-leaf-reissued")
+        assertThrows(CertificateExpiredException::class.java) { expired.checkValidity() }
+        reissued.checkValidity()
+        assertEquals(expired.publicKey, reissued.publicKey)
+        assertEquals(expired.subjectX500Principal, reissued.subjectX500Principal)
+
+        withSubjectKeyMatchingProvider {
+            val trust = snapshot("constrained-leaf-expired")
+            assertFalse(accepts(arrayOf(expired), host, trust))
+            assertFalse(accepts(arrayOf(reissued), host, trust))
+        }
+    }
+
+    private fun withSubjectKeyMatchingProvider(verify: () -> Unit) {
+        val algorithm = TrustManagerFactory.getDefaultAlgorithm()
+        val provider = object : Provider("HaServerTrustSubjectKeyTest", 1.0, "Subject and public key anchor lookup") {
+            init {
+                put("TrustManagerFactory.$algorithm", SubjectKeyMatchingFactory::class.java.name)
+            }
+        }
+        val hadProvider = Security.getProvider(HaServerTrust.PROVIDER_NAME) != null
+        Security.removeProvider(HaServerTrust.PROVIDER_NAME)
+        try {
+            Security.insertProviderAt(provider, 1)
+            HaServerTrust.install()
+            verify()
+        } finally {
+            Security.removeProvider(HaServerTrust.PROVIDER_NAME)
+            Security.removeProvider(provider.name)
+            // Rebind the project provider's delegate to the ordinary provider before leaving this worker.
+            HaServerTrust.install()
+            if (!hadProvider) Security.removeProvider(HaServerTrust.PROVIDER_NAME)
+        }
+    }
+
+    // Models Conscrypt's subject and SPKI lookup when a peer leaf appears in the anchor store.
+    class SubjectKeyMatchingFactory : TrustManagerFactorySpi() {
+        private var anchors = emptyList<X509Certificate>()
+
+        override fun engineInit(store: KeyStore) {
+            anchors = store.aliases().toList().map { store.getCertificate(it) as X509Certificate }
+        }
+
+        override fun engineInit(params: ManagerFactoryParameters?) = error("Expected a certificate store")
+
+        override fun engineGetTrustManagers(): Array<TrustManager> = arrayOf(object : X509TrustManager {
+            override fun checkClientTrusted(chain: Array<out X509Certificate>, authType: String) =
+                error("Expected server verification")
+
+            override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String) {
+                val leaf = chain.first()
+                if (anchors.none { it.subjectX500Principal == leaf.subjectX500Principal && it.publicKey == leaf.publicKey }) {
+                    throw CertificateException("No installed anchor shares the peer subject and public key")
+                }
+            }
+
+            override fun getAcceptedIssuers(): Array<X509Certificate> = anchors.toTypedArray()
+        })
     }
 
     @Test fun `the delivered certificate never reaches another host`() {
