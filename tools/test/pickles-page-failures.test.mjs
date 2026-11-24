@@ -10,8 +10,8 @@ import { attachUiSocket, loopbackAnswer } from './fixtures/ui-socket.mjs';
 const assets = join(process.cwd(), '../../app/src/main/assets');
 const fixtures = join(process.cwd(), '../../app/build/test-fixtures/pickles');
 const locales = ['en', 'de', 'fr', 'it', 'es', 'zh-Hans', 'nl', 'pl', 'uk'];
-const endpoints = { configure: '/api/v1/config', dashboard: '/api/v1/info', api: '/api/v1/openapi.json', profiles: '/api/v1/profiles' };
-const names = { configure: 'config', dashboard: 'info', api: 'openapi.json', profiles: 'profiles' };
+const endpoints = { configure: '/api/v1/config', dashboard: '/api/v1/info', api: '/api/v1/openapi.json' };
+const names = { configure: 'config', dashboard: 'info', api: 'openapi.json' };
 const schema = [{ key: 'touch_sound', label: 'Touch sound', group: 'Behaviour', type: 'BOOL', tier: 'BASIC', available: true, help: 'Touch sound' }];
 
 async function harness(surface, locale, { fail = true, failurePath = endpoints[surface] } = {}) {
@@ -27,7 +27,6 @@ async function harness(surface, locale, { fail = true, failurePath = endpoints[s
     if (path === '/api/v1/config') { json({ settings: { touch_sound: 'false' }, ha_expose: {}, ha_auth: {} }); return; }
     if (path === '/api/v1/info') { json({ banners: '', cards: { infotbl: '<tr><td>Ready</td><td>loaded</td></tr>' }, controls: '', shot: false }); return; }
     if (path === '/api/v1/openapi.json') { json({ openapi: '3.0.3', info: { title: 'Test', version: '1' }, paths: { '/api/v1/probe': { get: { summary: 'Probe', responses: { '200': { description: 'OK' } } } } } }); return; }
-    if (path === '/api/v1/profiles') { json({ catalog_revision: 1, profiles: [], status: {} }); return; }
     if (path.startsWith('/api/')) { json({ apps: [], renderers: [], present: false, hist: { cpu: [], ram: [], gpu: [] } }); return; }
     const relative = path.startsWith('/assets/') ? path.slice(8) : path.slice(1);
     try {
@@ -51,7 +50,7 @@ for (const [engine, type, launch] of [
     let maxActionBottom = 0;
     const browser = await type.launch(launch);
     try {
-      for (const surface of ['configure', 'dashboard', 'api', 'profiles', '404']) {
+      for (const surface of ['configure', 'dashboard', 'api', '404']) {
         for (const locale of locales) for (const theme of ['light', 'dark']) {
           const rig = await harness(surface, locale);
           const page = await browser.newPage({ viewport: { width: 480, height: 480 }, colorScheme: theme });
@@ -60,32 +59,6 @@ for (const [engine, type, launch] of [
           await page.addInitScript(() => { const timeout = window.setTimeout; window.setTimeout = (fn, ms, ...args) => timeout(fn, ms === 3000 ? 0 : ms, ...args); });
           try {
             await page.goto(`${rig.url}?theme=${theme}`);
-            if (surface === 'profiles') {
-              // The local profile page keeps central-management guidance and reports unavailable
-              // recovery data inline; authoring and its former full-page error state are retired.
-              const status = page.locator('#profile-status');
-              await status.filter({ hasText: '<script>{x}</script> load unavailable' }).waitFor();
-              assert.equal(await status.locator('script,img').count(), 0);
-              assert.equal(await page.locator('main.pickles').count(), 0);
-              assert.equal(await page.locator('#profile-management').isVisible(), true);
-              assert.equal(await page.locator('#profile-runtime dd').count(), 0);
-              for (const action of ['auto', 'rollback', 'export']) {
-                assert.equal(await page.locator(`#profile-${action}`).isDisabled(), true);
-              }
-              assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 480), `${surface}/${locale}/${theme}`);
-              if (locale === 'en') {
-                rig.recover();
-                await page.reload();
-                await page.waitForFunction(() => document.querySelector('#profile-status').textContent === '');
-                assert.equal(await page.locator('#profile-runtime dd').count(), 3);
-                assert.equal(await page.locator('#profile-auto').isEnabled(), true);
-                assert.equal(await page.locator('#profile-rollback').isDisabled(), true);
-                assert.equal(await page.locator('#profile-export').isDisabled(), true);
-                assert.ok(rig.reads() >= 2, 'Reload retries the current profile page');
-              }
-              assert.deepEqual(errors, [], `${surface}/${locale}/${theme}`);
-              continue;
-            }
             await page.locator('main.pickles').waitFor();
             await page.locator('main.pickles img').evaluate(image => image.decode());
             const result = await page.evaluate(() => {
@@ -106,7 +79,10 @@ for (const [engine, type, launch] of [
                 rig.recover();
                 await Promise.all([page.waitForNavigation(), page.locator('main.pickles button').click()]);
                 assert.ok(rig.reads() >= 2, 'Retry reloads the current page');
-                if (surface === 'configure') await page.locator('#cfg-touch_sound').waitFor();
+                if (surface === 'configure') {
+                  await page.locator('#cfg-touch_sound').waitFor();
+                  assert.equal(await page.locator('.nav a[href^="profiles?"]').count(), 0);
+                }
                 if (surface === 'dashboard') await page.locator('#infotbl').filter({ hasText: 'loaded' }).waitFor();
                 if (surface === 'api') await page.locator('#root details').waitFor();
                 assert.equal(await page.locator('main.pickles').count(), 0, 'successful initial load retains page');
@@ -117,7 +93,7 @@ for (const [engine, type, launch] of [
         }
       }
     } finally { await browser.close(); }
-    t.diagnostic(`90 failure samples (18 inline profile failures); maximum Pickles action bottom ${maxActionBottom}px`);
+    t.diagnostic(`72 failure samples; maximum Pickles action bottom ${maxActionBottom}px`);
   });
 
   test(`usable stale Dashboard and optional Configure data survive failed reads in ${engine}`, async () => {

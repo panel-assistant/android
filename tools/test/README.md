@@ -17,7 +17,7 @@ GitHub Actions runs every test that reads `app/build/test-fixtures` in `ci.yml` 
 WebKit, and fails on functional layout errors. Few contributors read every shipped language, so this is
 the check that a translation has not broken a page.
 
-- **Pages** (`language-layout/pages/`): Dashboard `/`, Configure, Setup, Profiles, Entities, Install, Logs and
+- **Pages** (`language-layout/pages/`): Dashboard `/`, Configure, Setup, Entities, Install, Logs and
   the API explorer. Each module mirrors the Kotlin page builder in `PaneldServer.kt` (shell, nav, body) and
   answers the page's `api/v1/*` requests with neutral fixture data that puts it in its richest translated
   state. The panel switcher is part of the direct-view shell of every page.
@@ -63,14 +63,14 @@ node --test language-layout-gate.mjs                                   # everyth
 LAYOUT_PAGES=configure,install LAYOUT_BROWSERS=webkit node --test language-layout-gate.mjs
 ```
 
-Selectors (comma lists): `LAYOUT_PAGES` (dashboard, configure, setup, profiles, entities, install, logs, api),
+Selectors (comma lists): `LAYOUT_PAGES` (dashboard, configure, setup, entities, install, logs, api),
 `LAYOUT_BROWSERS` (chromium, webkit), `LAYOUT_VIEWS`, `LAYOUT_THEMES`, `LAYOUT_LOCALES` (English is always
 added as the baseline). `LAYOUT_REPORT_LIMIT` caps the printed non-blocking report lines. Each page × browser
 is one test and prints `language-layout {page, browser, cells, failures, reports, ms}`.
 
 Measured locally (2026-09-27, arm64 dev container, 9 locales × 2 themes × 7 views = 126 cells per shard,
 2016 cells in all): the full gate took 569 s serially. Per shard, Chromium / WebKit in seconds: dashboard
-20 / 28, configure 25 / 50, setup 42 / 44, profiles 28 / 30, entities 21 / 23, install 54 / 55, logs 55 / 55,
+20 / 28, configure 25 / 50, setup 42 / 44, entities 21 / 23, install 54 / 55, logs 55 / 55,
 api 19 / 20. In CI the shards run in parallel, so the gate takes about as long as its slowest shard plus setup.
 
 ### Local rule

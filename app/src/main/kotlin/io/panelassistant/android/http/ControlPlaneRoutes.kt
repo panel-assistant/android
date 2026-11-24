@@ -810,21 +810,23 @@ private suspend fun handleBackup(call: OpCall, dependencies: ControlPlaneRouteDe
             "Content-Disposition",
             "attachment; filename=\"${dependencies.backupFileStem()}-backup.${built.extension}\"",
         )
-        val writeArchive: suspend OutputStream.() -> Unit = {
+        val http = call.http
+        val writeArchive: suspend OutputStream.() -> Unit = writeArchive@{
             try {
                 built.file.inputStream().use { input ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                     while (call.origin.admitsExecution()) {
                         val count = input.read(buffer)
-                        if (count < 0 || !call.origin.admitsExecution()) break
+                        if (count < 0) return@writeArchive
+                        if (!call.origin.admitsExecution()) break
                         write(buffer, 0, count)
                     }
+                    if (http != null) throw IOException("Backup delivery authority was revoked")
                 }
             } finally {
                 release()
             }
         }
-        val http = call.http
         if (http != null) {
             // The declared length lets HTTP clients detect an incomplete transfer after revocation.
             http.respondOutputStream(

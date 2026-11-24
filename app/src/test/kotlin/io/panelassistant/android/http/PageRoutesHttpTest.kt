@@ -1,5 +1,7 @@
 package io.panelassistant.android.http
 
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -7,6 +9,10 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readText
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -15,25 +21,57 @@ import java.io.File
 
 class PageRoutesHttpTest {
 
-    @Test fun `profiles page directs central management and retains local recovery without authoring`() {
+    @Test fun `retired profile console is no longer served by the panel`() {
         PaneldServerHttpFixture().use { fixture ->
             fixture.enablePages()
             testApplication {
                 application { fixture.mount(this) }
                 val response = client.get("/profiles?lang=en") {
                     header(HttpHeaders.Cookie, "wiz_escape=1")
+                    header(HttpHeaders.Accept, "text/html")
+                }
+                assertEquals(HttpStatusCode.NotFound, response.status)
+                assertFalse(response.bodyAsText().contains("id=\"profile-runtime\""))
+            }
+        }
+    }
+
+    @Test fun `local UI socket cannot request the legacy embedded Profile page`() {
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.enablePages()
+            testApplication {
+                application { fixture.mount(this) }
+                createClient { install(WebSockets) }.webSocket("/ui", request = {
+                    header(HttpHeaders.Host, "localhost")
+                }) {
+                    send(Frame.Text("""{"kind":"manage","command_id":"profile-page","op":"page.profiles","args":{"embed":"v=1;lang=en"}}"""))
+                    val reply = withTimeout(5_000) {
+                        var frame: JSONObject
+                        do {
+                            frame = JSONObject((incoming.receive() as Frame.Text).readText())
+                        } while (frame.optString("command_id") != "profile-page")
+                        frame
+                    }
+                    assertEquals("unknown_command", reply.optString("code"))
+                    assertFalse(reply.optString("result").contains("profile-management"))
+                }
+            }
+        }
+    }
+
+    @Test fun `configure navigation does not offer a local profile tab`() {
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.enablePages()
+            fixture.enableConfigurePage(proximity = false)
+            testApplication {
+                application { fixture.mount(this) }
+                val response = client.get("/configure?lang=en") {
+                    header(HttpHeaders.Cookie, "wiz_escape=1")
                 }
                 assertEquals(HttpStatusCode.OK, response.status)
                 val html = response.bodyAsText()
-                assertTrue(html.contains("Manage profiles in Panel Assistant: choose All panels, then Profiles."))
-                assertTrue(html.contains("id=\"profile-runtime\""))
-                assertTrue(html.contains("src=\"assets/profiles.js\""))
-                assertFalse(Regex("""id="(?:profile-(?:editor|new|edit|fork|import|activate|delete)|savebtn)"""").containsMatchIn(html))
-                assertFalse(html.contains("codemirror.js"))
-                for (id in listOf("profile-auto", "profile-rollback", "profile-export", "profile-modal-confirm")) {
-                    assertTrue("Missing recovery control $id", html.contains("id=\"$id\""))
-                }
-                assertTrue(html.contains("<dialog id=\"profile-modal\""))
+                assertTrue(html.contains("class=\"nav\""))
+                assertFalse(Regex("""<a href="profiles(?:[?"#])""").containsMatchIn(html))
             }
         }
     }
@@ -190,7 +228,6 @@ class PageRoutesHttpTest {
                 application { fixture.server.mount(this) }
                 for ((path, marker) in listOf(
                     "setup" to "id=\"wiz-step\"",
-                    "profiles" to "id=\"profile-runtime\"",
                     "entities" to "entities.disabled.title",
                     "logs" to "id=\"lg-out\"",
                 )) {

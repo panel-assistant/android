@@ -35,7 +35,7 @@ class ManagedEntityUiTest {
             testApplication {
                 application { fixture.mount(this) }
                 suspend fun verifyEditor(available: Boolean) {
-                    val response = client.get("/profiles?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }
+                    val response = client.get("/logs?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }
                     assertEquals(HttpStatusCode.OK, response.status)
                     assertEquals(available, response.bodyAsText().contains("href=\"entities"))
                     val bookmark = client.get("/entities?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }

@@ -114,23 +114,37 @@ internal fun Route.setupPageRoute(
 internal fun Route.profilesPageRoute(
     requestStrings: (OpCall) -> AppStrings,
     pages: () -> PageShell,
+    buildToken: () -> String,
     managementIntegrationVersion: () -> String?,
 ) = ops {
     served("/profiles", name = "page.profiles") {
+        // Older Panel Assistant versions can still request this page over the embed transport.
+        val embed = call.embedMode()
+        if (!call.origin.isUser || embed == null) {
+            return@served call.respondText("", status = HttpStatusCode.NotFound)
+        }
         val strings = requestStrings(call)
-        // The accepted hello identifies the integration release. The 1.1 release candidate already serves central profiles.
-        val managementGuidance = managementIntegrationVersion()
+        val versionComparison = managementIntegrationVersion()
             ?.let { UpdateChecker.compareVersions(it, "1.1.0-rc1") }
-            ?.let { strings.get(if (it < 0) "profiles.management.update_integration" else "profiles.management.central") }
+        val managementGuidance = strings.get(
+            if (versionComparison != null && versionComparison < 0) "profiles.management.update_integration"
+            else "profiles.management.central",
+        )
         call.response.headers.append(HttpHeaders.Vary, HttpHeaders.AcceptLanguage)
         call.response.headers.append(
             HttpHeaders.ContentLanguage,
-            strings.languages(setOf("shell.", "profiles.")).joinToString(", "),
+            strings.languages(setOf("shell.", "profiles.management.")).joinToString(", "),
         )
         call.respondText(
-            pages().page(
-                "profiles", strings.get("shell.nav.profile"), profilesBody(strings, managementGuidance),
-                strings, call.embedMode(),
+            pages().pageShell(
+                // Older PA proxies redirect an embedded page whose navigation has no active tab.
+                active = null,
+                sectionTitle = strings.get("shell.nav.profile"),
+                bodyAttrs = """data-build="${buildToken()}"""",
+                rightControls = "",
+                body = profilesBody(strings, managementGuidance),
+                strings = strings,
+                embed = embed,
             ),
             ContentType.Text.Html,
         )

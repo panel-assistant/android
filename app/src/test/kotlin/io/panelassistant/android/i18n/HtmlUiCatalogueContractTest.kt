@@ -35,10 +35,6 @@ class HtmlUiCatalogueContractTest {
                     assets.listFiles { file -> file.name == "configure.js" || (file.name.startsWith("configure-") && file.extension == "js") }!!.flatMap { file -> literalKeys(file.readText(), "i18nText") } +
                     literalKeys(File(assets, "proximity-learning.js").readText(), "t").filterNot { it.endsWith(".") }
                 ).filterTo(sortedSetOf()) { it.startsWith("configure.") },
-            "profiles" to (
-                literalKeys(serverSource, "strings\\.get") +
-                    literalKeys(File(assets, "profiles.js").readText(), "t")
-                ).filterTo(sortedSetOf()) { it.startsWith("profiles.") },
             "entities" to (
                 literalKeys(serverSource, "strings\\.get") +
                     literalKeys(File(assets, "entities.js").readText(), "t")
