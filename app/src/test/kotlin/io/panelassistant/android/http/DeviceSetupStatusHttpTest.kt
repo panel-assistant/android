@@ -5,7 +5,6 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.test.mock.MockPackageManager
-import io.panelassistant.android.Config
 import io.panelassistant.android.control.fakeProfile
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.ktor.client.request.get
@@ -65,7 +64,6 @@ class DeviceSetupStatusHttpTest {
     @Test fun `LAN status omits device setup observations`() = runBlocking {
         PaneldServerHttpFixture(statusProfile = fakeProfile()).use { fixture ->
             fixture.configureVendorStatus(fakeProfile())
-            fixture.config.setSecurityMode(Config.SecurityMode.RELAXED)
             fixture.platformDevicePolicy = TestDevicePolicyManager { true }
             fixture.platformPackages = packages(stargateInstalled = false)
             withDevice("nspanel") {
@@ -93,7 +91,7 @@ class DeviceSetupStatusHttpTest {
 
     private suspend fun authenticatedStatuses(fixture: PaneldServerHttpFixture): List<JSONObject> {
         val reply = checkNotNull(fixture.server.managementRequest(
-            "status", JSONObject(), {}, HaApiSessionProvider { error("Observation moves no blobs") },
+            "status", JSONObject(), HaApiSessionProvider { error("Observation moves no blobs") },
         ))
         assertEquals("applied", reply.outcome)
         return listOf(reply.result as JSONObject, JSONObject(fixture.server.managementSnapshot().status))
