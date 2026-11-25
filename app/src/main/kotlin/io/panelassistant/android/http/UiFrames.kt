@@ -109,10 +109,13 @@ internal class UiFrames(
     private fun admitsObservation(id: String, subscription: Subscription): Boolean =
         open.get() && subscriptions[id] === subscription && admits("manage", "subscribe", subscription.args)
 
-    /** Stop subscriptions revoked by a change to the direct peer's authorization. */
-    @Synchronized fun recheckSubscriptions() {
+    /**
+     * The owner opted out of REST: end every subscription that needed the opt-in, whatever the setting reads by the
+     * time this runs (an opt-out turned back on at once still ends what was open).
+     */
+    @Synchronized fun endRestDependentSubscriptions() {
         subscriptions.forEach { (id, subscription) ->
-            if (!admits("manage", "subscribe", subscription.args) && subscriptions.remove(id, subscription)) {
+            if (!admitsWithoutRest("manage", "subscribe", subscription.args) && subscriptions.remove(id, subscription)) {
                 subscription.handle.close()
             }
         }

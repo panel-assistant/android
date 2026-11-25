@@ -429,9 +429,9 @@ private fun Route.uiSocket(
                 }
             }
         }
-        // The callback runs while the preference change publishes: it only schedules the recheck, which reads the
-        // REST state (and its lock) on this socket's own coroutine.
-        val authObserver = if (loopback) null else observeRestApi { launch { frames.recheckSubscriptions() } }
+        // The callback fires on an opt-out while the preference change publishes: it reads nothing there and only
+        // schedules ending the subscriptions that needed REST.
+        val authObserver = if (loopback) null else observeRestApi { launch { frames.endRestDependentSubscriptions() } }
         try {
             for (frame in incoming) {
                 if (frame !is Frame.Text) continue

@@ -833,6 +833,37 @@ class RestApiOffTest {
         }
 
 
+    @Test fun `an opt-out turned straight back on still releases a live direct log follower`() =
+        served { config, fixture, _ ->
+            grant(config)
+            restSetting(config, true)
+            startApplication()
+            val closed = CompletableDeferred<Unit>()
+            fixture.manageTable.logSources = io.panelassistant.android.ManageLogSources {
+                object : io.panelassistant.android.ManageLogSource {
+                    override fun backlog(): List<String> = listOf("sample local log")
+                    override fun follow(onLine: (String) -> Unit): AutoCloseable = AutoCloseable { closed.complete(Unit) }
+                }
+            }
+            val browser = createClient { install(WebSockets) }
+            browser.webSocket("/ui", request = { header(HttpHeaders.Host, "localhost") }) {
+                val subscribe = JSONObject().put("kind", "manage").put("command_id", "follow")
+                    .put("op", "subscribe").put("args", JSONObject().put("family", "logs"))
+                send(Frame.Text(subscribe.toString()))
+                val admitted = withTimeout(20_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
+                assertEquals("applied", admitted.getString("outcome"), admitted.toString())
+                val sample = withTimeout(20_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
+                assertEquals("follow", sample.getString("subscription"))
+                assertTrue(sample.toString().contains("sample local log"))
+                assertFalse(closed.isCompleted)
+
+                // The socket reacts to the opt-out it observed, whatever the setting reads by then.
+                restSetting(config, false)
+                restSetting(config, true)
+                withTimeout(5_000) { closed.await() }
+            }
+        }
+
     @Test fun `Visit rejects a reused live subscription id and lets it be used after unsubscribe`() =
         served { config, _, _ ->
             grant(config)

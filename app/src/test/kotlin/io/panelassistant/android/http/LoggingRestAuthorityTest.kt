@@ -84,8 +84,51 @@ class LoggingRestAuthorityTest {
         }
     }
 
+    @Test fun anOptOutDuringTheSystemLogProbeRefusesTheStream() {
+        val probing = java.util.concurrent.CountDownLatch(1)
+        val finishProbe = java.util.concurrent.CountDownLatch(1)
+        withLogServer(systemProbe = {
+            probing.countDown()
+            check(finishProbe.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            true
+        }) { config, port, _ ->
+            val stream = openLogStream(port, source = "system-raw")
+            val request = java.util.concurrent.CompletableFuture.supplyAsync { stream.responseCode }
+            try {
+                assertTrue("the stream reached the system-log probe", probing.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                config.setRest(false)
+                config.setRest(true)
+                finishProbe.countDown()
+                assertEquals("an opt-out during the probe ends the stream", 403, request.get(4, java.util.concurrent.TimeUnit.SECONDS))
+            } finally {
+                finishProbe.countDown()
+                stream.disconnect()
+            }
+        }
+    }
+
+    @Test fun anOptOutReleasesTheViewerOfAStalledLanClient() = withLogServer { config, port, live ->
+        val lan = openLogStream(port)
+        val loopback = openLogStream(port, loopback = true)
+        try {
+            assertEquals(200, lan.responseCode)
+            // The client stops reading while lines keep coming, so the panel's write blocks on a full socket.
+            val line = "x".repeat(60_000)
+            repeat(400) { live.trySend("$line-$it").getOrThrow() }
+            Thread.sleep(1_000)
+            config.setRest(false)
+            Thread.sleep(200)
+            // This capture admits one viewer: 200 means the stalled LAN stream gave its viewer back.
+            assertEquals("the stalled stream's viewer was released", 200, loopback.responseCode)
+        } finally {
+            loopback.disconnect()
+            lan.disconnect()
+        }
+    }
+
     private fun withLogServer(
         helperDump: ((Int) -> List<String>)? = null,
+        systemProbe: (() -> Boolean)? = null,
         block: (Config, Int, Channel<String>) -> Unit,
     ) = withFullReadServer { config, fixture ->
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -104,6 +147,10 @@ class LoggingRestAuthorityTest {
         PaneldServer::class.java.getDeclaredField("logApp").apply {
             isAccessible = true
             set(fixture.server, capture)
+        }
+        if (systemProbe != null) {
+            PaneldServer::class.java.getDeclaredField("logSystem").apply { isAccessible = true; set(fixture.server, capture) }
+            PaneldServer::class.java.getDeclaredField("systemLogAvailable").apply { isAccessible = true; set(fixture.server, systemProbe) }
         }
         val key = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }
             .generateKeyPair().public.encoded.joinToString("") { "%02x".format(it) }
@@ -125,8 +172,8 @@ class LoggingRestAuthorityTest {
         }
     }
 
-    private fun openLogStream(port: Int, loopback: Boolean = false): HttpURLConnection =
-        (URL("http://127.0.0.1:$port/api/v1/logs/stream?source=app-raw").openConnection() as HttpURLConnection).apply {
+    private fun openLogStream(port: Int, loopback: Boolean = false, source: String = "app-raw"): HttpURLConnection =
+        (URL("http://127.0.0.1:$port/api/v1/logs/stream?source=$source").openConnection() as HttpURLConnection).apply {
             connectTimeout = 3_000
             readTimeout = 4_000
             if (loopback) setRequestProperty("X-Test-Loopback", "1")

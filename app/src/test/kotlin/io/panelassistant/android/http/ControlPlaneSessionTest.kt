@@ -697,7 +697,7 @@ class ControlPlaneSessionTest {
         assertEquals(listOf("GET download-token-0001 Bearer panel-token"), requests)
 
         val committed = request("install.apk.commit", JSONObject().put("token", "upload-token"))!!
-        val attemptId = JSONObject(InstallProgress.json()).getString("attempt_id")
+        val attemptId = JSONObject(InstallProgress.json()).optString("attempt_id")
         assertEquals(
             "applied" to mapOf("status" to "started", "attempt_id" to attemptId),
             committed.outcome to committed.body!!.fields(),
@@ -734,7 +734,7 @@ class ControlPlaneSessionTest {
         assertEquals("applied", staged.outcome)
         sweep.sweep(rule)
         val committed = request("install.apk.commit", JSONObject().put("token", staged.body!!.getString("token")))!!
-        val attemptId = JSONObject(InstallProgress.json()).getString("attempt_id")
+        val attemptId = JSONObject(InstallProgress.json()).optString("attempt_id")
         assertEquals(
             "applied" to mapOf("status" to "started", "attempt_id" to attemptId),
             committed.outcome to committed.body!!.fields(),

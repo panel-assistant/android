@@ -9,9 +9,13 @@ import io.ktor.server.response.respondText
 import io.ktor.server.response.respondTextWriter
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -82,6 +86,21 @@ private suspend fun handleLogStream(
     captures: LogCaptures,
     observeRestApiOptOut: (() -> Unit) -> AutoCloseable,
 ) {
+    val origin = HttpOpCall(call).origin
+    // Opting out of REST ends a LAN stream that depends on the opt-in (loopback and read-only grants do not). Watch
+    // before anything slow (the system-log probe, the backlog read), then check the grant once: an opt-out at any
+    // point after admission ends the stream.
+    val revoked = CompletableDeferred<Unit>()
+    val optOut = if (origin.isLoopback || origin.readOnly) null else observeRestApiOptOut { revoked.complete(Unit) }
+    if (optOut != null && !origin.admitsExecution()) revoked.complete(Unit)
+    try {
+        serveLogStream(call, captures, revoked)
+    } finally {
+        optOut?.close()
+    }
+}
+
+private suspend fun serveLogStream(call: ApplicationCall, captures: LogCaptures, revoked: CompletableDeferred<Unit>) {
     val selected = when (val selection = captures.selection(call.request.queryParameters["source"] ?: "app")) {
         is LogSelection.Selected -> selection
         is LogSelection.Refused -> {
@@ -102,39 +121,43 @@ private suspend fun handleLogStream(
             return
         }
     }
-    val chan = Channel<String>(capacity = 512, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    val origin = HttpOpCall(call).origin
-    // Watch for the opt-out before the (possibly slow) backlog read, then check the grant once: an opt-out at any
-    // point after admission ends the stream.
-    val optOut = if (origin.isLoopback || origin.readOnly) null else observeRestApiOptOut { chan.close() }
-    if (optOut != null && !origin.admitsExecution()) chan.close()
     try {
         // Backlog BEFORE subscribing: a few ms of lines can fall in the gap, which beats the visible
         // duplicates the opposite order produces (the dump overlaps the live stream's first lines).
         val backlog = withContext(Dispatchers.IO) { cap.initialBacklog(raw = selected.raw) }
-        if (chan.isClosedForSend) {
+        if (revoked.isCompleted) {
             return call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
         }
+        val chan = Channel<String>(capacity = 512, onBufferOverflow = BufferOverflow.DROP_OLDEST)
         val sub = cap.subscribe(selected.raw) { chan.trySend(it) }
         try {
             call.response.headers.append("Cache-Control", "no-cache")
             call.respondTextWriter(ContentType.Text.EventStream) {
-                for (line in backlog) write(logSseEvent(line))
-                flush()
-                while (true) {
-                    val received = withTimeoutOrNull(15_000) { chan.receiveCatching() }
-                    if (received?.isClosed == true) break
-                    val line = received?.getOrNull()
-                    write(if (line == null) ": ping\n\n" else logSseEvent(line))
-                    flush()
+                coroutineScope {
+                    val output = launch {
+                        for (line in backlog) write(logSseEvent(line))
+                        flush()
+                        while (true) {
+                            val line = withTimeoutOrNull(15_000) { chan.receive() }
+                            write(if (line == null) ": ping\n\n" else logSseEvent(line))
+                            flush()
+                        }
+                    }
+                    select<Unit> {
+                        // The viewer goes at once, even while a write to a stalled client is still blocked.
+                        revoked.onAwait {
+                            runCatching { viewer.close() }
+                            output.cancel()
+                        }
+                        output.onJoin {}
+                    }
                 }
             }
         } finally {
             runCatching { sub.close() }
+            chan.close()
         }
     } finally {
-        optOut?.close()
-        chan.close()
         runCatching { viewer.close() }
     }
 }
