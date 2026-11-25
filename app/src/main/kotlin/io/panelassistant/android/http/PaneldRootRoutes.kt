@@ -8,13 +8,10 @@ import io.panelassistant.android.util.isLoopbackPeer
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.content.TextContent
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.ApplicationCallPipeline
-import io.ktor.server.application.ApplicationStopped
 import io.ktor.server.application.call
-import io.ktor.server.response.ApplicationSendPipeline
 import io.ktor.server.plugins.origin
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
@@ -24,7 +21,6 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.routing
 import io.ktor.util.AttributeKey
-import java.util.concurrent.atomic.AtomicLong
 
 internal const val READD_SETUP_PROOF_HEADER = "X-Panel-Readd-Setup-Proof"
 internal val ReaddSetupRead = AttributeKey<Unit>("ReaddSetupRead")
@@ -36,31 +32,13 @@ internal fun Application.paneldRoot(
     setupNeedsUser: () -> Boolean,
     setupRedirectLocation: (ApplicationCall) -> String,
     /** Whether only the stub serves (protocol section 20.8); see [StubEndpoints]. */
-    uiRoutesClosed: () -> Boolean = { false },
     localEntityEditsBlocked: () -> Boolean = { false },
     restApiAuthorization: () -> RestApiAuthorization? = { null },
     restApiProof: RestApiProof = RestApiProof(),
     directPeer: (ApplicationCall) -> String = { it.request.local.remoteAddress },
     goneCounts: GoneCounts = GoneCounts(),
-    observeRestApi: (() -> Unit) -> AutoCloseable = { AutoCloseable {} },
-    serializeAdmission: (() -> Unit) -> Unit = { it() },
     routes: Route.() -> Unit,
 ) {
-    val restEpoch = AtomicLong()
-    val restObserver = observeRestApi { restEpoch.incrementAndGet() }
-    monitor.subscribe(ApplicationStopped) { restObserver.close() }
-    // Every direct read answer leaves through here, so a LAN read admitted under a REST grant answers only while that
-    // grant lives: a grant withdrawn while the handler read (and REST turned on again before it answered) refuses the
-    // answer, whatever the route gathered. Writes check the grant at their own commit and then report truthfully what
-    // landed, so their answers pass. Loopback keeps its own authority, and grants that never lapse (proved and
-    // recorded Home Assistant reads) always release.
-    sendPipeline.intercept(ApplicationSendPipeline.Before) {
-        val method = call.request.httpMethod
-        if (method != HttpMethod.Get && method != HttpMethod.Head) return@intercept
-        val origin = call.attributes.getOrNull(HttpCommandOrigin) ?: return@intercept
-        if (origin.isLoopback || origin.admitsExecution()) return@intercept
-        proceedWith(TextContent(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden))
-    }
     intercept(ApplicationCallPipeline.Plugins) {
         // Apply privacy and framing headers before any guard can finish the call.
         if (call.request.uri.substringBefore('?') == HA_OAUTH_CALLBACK_PATH) call.noStoreHaOAuth()
@@ -76,7 +54,7 @@ internal fun Application.paneldRoot(
             return@intercept finish()
         }
         // A gone page (protocol section 20.8) answers 410 below, after the guards, not the Setup redirect.
-        val gone = StubEndpoints.gone(call.request.httpMethod, call.request.path(), uiRoutesClosed(), localEntityEditsBlocked)
+        val gone = StubEndpoints.gone(call.request.path(), localEntityEditsBlocked)
         if (!gone && call.request.uri.substringBefore('?') in PaneldServer.WIZARD_REDIRECT_PAGES &&
             call.request.cookies["wiz_escape"] == null && setupNeedsUser()
         ) {
@@ -119,18 +97,9 @@ internal fun Application.paneldRoot(
             call.attributes.put(HttpCommandOrigin, origin)
             return@intercept
         }
-        val epoch = restEpoch.get()
-        // A later opt-in admits new requests. It cannot revive one from an earlier grant.
-        fun restOrigin(initiallyAllowed: Boolean = true) = origin.withExecutionAdmission(
-            admit = { initiallyAllowed && restApiAuthorization()?.off != true && restEpoch.get() == epoch },
-            serialize = serializeAdmission,
-        )
         val path = StubEndpoints.normalize(call.request.path())
         if (StubEndpoints.admits(call.request.httpMethod, path)) {
-            val stubOrigin = if (path == StubEndpoints.PANEL_OAUTH_START) {
-                restOrigin(initiallyAllowed = restApiAuthorization()?.off != true)
-            } else origin
-            call.attributes.put(HttpCommandOrigin, stubOrigin)
+            call.attributes.put(HttpCommandOrigin, origin)
             return@intercept
         }
         val state = restApiAuthorization()
@@ -139,7 +108,8 @@ internal fun Application.paneldRoot(
         val proved = state != null && restApiProof.accepts(call, source, state, restApiAuthorization)
         val admittedOrigin = when {
             isLoopbackPeer(peer) -> origin
-            proved -> origin.withExecutionAdmission(admit = { true }, admitRest = { false })
+            // A proof authorizes this one updater request; there is no standing grant to check again.
+            proved -> origin
             state?.off == true -> {
                 val method = call.request.httpMethod
                 val read = method == HttpMethod.Get || method == HttpMethod.Head
@@ -147,9 +117,10 @@ internal fun Application.paneldRoot(
                     call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
                     return@intercept finish()
                 }
-                origin.withExecutionAdmission(admit = { true }, admitRest = { false })
+                origin.asReadOnly()
             }
-            else -> restOrigin()
+            // The opt-in as it stands now: a write checks it again where it commits.
+            else -> origin.withExecutionAdmission { restApiAuthorization()?.off != true }
         }
         call.attributes.put(HttpCommandOrigin, admittedOrigin)
     }

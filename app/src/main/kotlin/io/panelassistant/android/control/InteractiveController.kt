@@ -62,10 +62,7 @@ internal class InteractiveController(
     /** One post-tap capture route. Unlike the general screenshot endpoint, this cannot multiply the
      * combined operation's completion time by falling through several privileged transports. A panel
      * without su uses the accessibility capture only when no helper answers. */
-    fun screenshotOnceWithRoute(
-        waitForInFlightMs: Long,
-        admitsExecution: () -> Boolean = { true },
-    ): RoutedValue<ByteArray>? =
+    fun screenshotOnceWithRoute(waitForInFlightMs: Long): RoutedValue<ByteArray>? =
         withScreenshotLock(waitForInFlightMs) {
             val attempt = if (canSu) {
                 ValueAttempt(PrivilegeRoute.SU) {
@@ -80,7 +77,7 @@ internal class InteractiveController(
                         ?.takeUnless { it.isEmpty() }
                 }
             }
-            if (admitsExecution()) ShortOperationRouter.value(attempt) else null
+            ShortOperationRouter.value(attempt)
         }
 
     private inline fun <T> withScreenshotLock(waitForInFlightMs: Long, block: () -> T): T? {

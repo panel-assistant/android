@@ -230,16 +230,10 @@ internal object PanelAssistantTransportProtocol {
     const val CAPABILITY_UI_BUNDLE = "ui_bundle"
 
     /**
-     * The panel can serve only its stub (protocol section 20.7). A Panel Assistant grants it only once it makes no
-     * REST call to this panel, and the grant closes the REST routes ([io.panelassistant.android.Config.uiRoutesClosed]).
-     */
-    const val CAPABILITY_REST_RETIRED = "rest_retired"
-
-    /**
      * Panel Assistant needs no REST call to this panel once it manages it, so the owner's `rest_api` setting
      * decides whether a LAN peer may use the HTTP API ([io.panelassistant.android.Config.restApiOptionalGranted]).
-     * Offered in place of [CAPABILITY_REST_RETIRED], which no Panel Assistant ever granted: released integrations
-     * refuse more than 16 offers.
+     * Offered in place of `rest_retired`, which no Panel Assistant ever granted: released integrations refuse more
+     * than 16 offers.
      */
     const val CAPABILITY_REST_API_OPTIONAL = "rest_api_optional"
 

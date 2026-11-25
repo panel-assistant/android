@@ -74,8 +74,7 @@ internal class ConfigValueProjection(
     /** `"apply_pending":{…},"apply_stalled":[…],"network_adb_managed":…`: the live settings saved but not yet
      *  applied, those stuck, and the state of ADB the Network ADB and Keep ADB off rows explain. While the lease
      *  holds, a desired network_adb value cannot apply, so the row shows why instead of a value waiting forever.
-     *  `network_adb_owner_switch` is `available` while the helper holds the lease (one press opens ADB), null
-     *  otherwise; `network_adb_external` says ADB is open though this app keeps nothing open. */
+     *  `network_adb_external` says ADB is open though this app keeps nothing open. */
     private fun applyStateJson(): String {
         val managed = networkAdbManaged()
         val pending = pendingLiveSettings().let { all -> if (managed) all - "network_adb" else all }
@@ -84,7 +83,6 @@ internal class ConfigValueProjection(
             "\"apply_stalled\":${jarr(stalledApplyKeys(pending.keys, stalledLiveSettings()))}," +
             "\"network_adb_managed\":$managed," +
             // A state, not a countdown: an open page re-renders the row only when it changes.
-            "\"network_adb_owner_switch\":${if (managed) "\"available\"" else "null"}," +
             "\"network_adb_external\":${!managed && networkAdbExternal()}"
     }
 

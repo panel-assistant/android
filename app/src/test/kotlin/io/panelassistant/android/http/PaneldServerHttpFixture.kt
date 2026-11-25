@@ -1,9 +1,6 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.CommandOrigin
-
 import io.panelassistant.android.testsupport.scratchDirectory
-
 import io.panelassistant.android.config.SettingsRegistry
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
@@ -40,7 +37,7 @@ internal class PaneldServerHttpFixture(
     wakeWords: io.panelassistant.android.assist.wakeword.WakeWordCatalog? = null,
     repairCompanionUrl: () -> Boolean = { error("Unexpected Companion repair") },
     stopping: Boolean = false,
-    installComponent: (String, String, String, CommandOrigin) -> Boolean = { _, _, _, _ -> error("Unexpected install") },
+    installComponent: (String, String, String) -> Boolean = { _, _, _ -> error("Unexpected install") },
     density: io.panelassistant.android.control.DensityController? = null,
     camera: io.panelassistant.android.camera.CameraSurface = io.panelassistant.android.camera.AbsentCameraSurface,
     permissionStatus: () -> Map<io.panelassistant.android.platform.PanelPermissionRepair.Grant, io.panelassistant.android.platform.PanelPermissionRepair.State> = { emptyMap() },
@@ -202,31 +199,28 @@ internal class PaneldServerHttpFixture(
         field("assistPipelines", NO_PIPELINES)
         field("voiceTest", NO_VOICE_TEST)
         field("voiceDiagnostics", io.panelassistant.android.assist.VoiceDiagnosticsControl.NONE)
-        field("playAudio", { _: String, _: CommandOrigin -> error("Unexpected playback") })
+        field("playAudio", { _: String -> error("Unexpected playback") })
         field("onInstallComponent", installComponent)
         field("haOAuth", HaOAuthRuntime(
             config,
             { CatalogueLoader { name -> File("src/main/assets", name).readText() } },
             { _, _, _ -> error("Unexpected OAuth exchange") },
             AutoBrightnessHttpApi.UNAVAILABLE,
-            { _, _ -> error("Unexpected OAuth commit") },
+            { _, _, _, _ -> error("Unexpected OAuth commit") },
             { error("Unexpected setup evaluation") },
         ))
         field("sensors", allocate(SensorReporter::class.java))
-        field("onProximityCalibration", { _: String, _: String, _: () -> Boolean -> false })
+        field("onProximityCalibration", { _: String, _: String -> false })
         field("autoBrightnessHttpApi", AutoBrightnessHttpApi.UNAVAILABLE)
         field("autoSleepHttpApi", AutoSleepHttpApi.UNAVAILABLE)
         field("radioStatus", { null })
-        field("onZigbeeJoinRetry", { _: io.panelassistant.android.CommandOrigin -> error("Unavailable radio must not join") })
+        field("onZigbeeJoinRetry", { error("Unavailable radio must not join") })
         field("systemLogAvailable", systemLogAvailable)
         if (logApp != null) field("logApp", logApp)
         if (logSystem != null) field("logSystem", logSystem)
         if (logWebView != null) field("logWebView", logWebView)
         field("powerSafety", powerSafety)
-        val admittedRepair: (() -> Boolean) -> io.panelassistant.android.control.PowerSafetyRepairResult? = { admits ->
-            if (admits()) repairPowerSafety() else null
-        }
-        field("onRepairPowerSafety", admittedRepair)
+        field("onRepairPowerSafety", repairPowerSafety)
         field("freshPowerSafetyRepairCapability", { io.panelassistant.android.control.PowerRepairCapability.APP_ONLY })
         val privilege = io.panelassistant.android.control.PrivilegedRouteObservation(
             directSuReady = true,

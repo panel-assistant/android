@@ -143,8 +143,6 @@ internal fun voicePipelinesRefusal(hasMicrophone: Boolean): String? =
 internal fun voiceTestTriggerResponse(
     result: io.panelassistant.android.assist.VoiceTestTrigger.Result,
 ): Pair<HttpStatusCode, String> = when (result) {
-    io.panelassistant.android.assist.VoiceTestTrigger.Result.Revoked ->
-        HttpStatusCode.Forbidden to RestApiGate.OFF_BODY
     is io.panelassistant.android.assist.VoiceTestTrigger.Result.Accepted ->
         HttpStatusCode.Accepted to "{\"accepted\":true}"
     is io.panelassistant.android.assist.VoiceTestTrigger.Result.Refused ->

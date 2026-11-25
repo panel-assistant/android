@@ -23,7 +23,7 @@ import kotlin.test.assertTrue
 
 class LanSettingsCommitRouteTest {
     @Test
-    fun restoringRestDoesNotResurrectAVisitSettingsSaveWaitingForSourceValidation() =
+    fun anOptOutRefusesAVisitSettingsSaveStillWaitingForSourceValidation() =
         withFullReadServer { config, fixture ->
             val validating = CompletableDeferred<Unit>()
             val releaseValidation = CompletableDeferred<Unit>()
@@ -61,7 +61,6 @@ class LanSettingsCommitRouteTest {
                     try {
                         withTimeout(5_000) { validating.await() }
                         assertTrue(config.commitRaw(restApi, "false"))
-                        assertTrue(config.commitRaw(restApi, "true"))
                     } finally {
                         releaseValidation.complete(Unit)
                     }

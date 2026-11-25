@@ -42,7 +42,7 @@ class ProximityWizardCoordinatorTest {
         val f = Fixture()
         try {
             f.launchAccepted = false
-            assertEquals(false, f.coordinator.remote("start", "") { true })
+            assertFalse(f.coordinator.remote("start", ""))
             assertFalse(f.active)
             assertEquals(1, f.cancels)
             assertEquals(1, f.releases)
@@ -54,7 +54,7 @@ class ProximityWizardCoordinatorTest {
         val f = Fixture()
         try {
             f.startAccepted = false
-            assertEquals(false, f.coordinator.remote("start", "") { true })
+            assertFalse(f.coordinator.remote("start", ""))
             assertEquals(1, f.releases)
             assertEquals(0, f.launches)
             assertEquals(0, f.cancels)
@@ -65,7 +65,7 @@ class ProximityWizardCoordinatorTest {
         val f = Fixture()
         try {
             f.acquireAccepted = false
-            assertEquals(false, f.coordinator.remote("start", "") { true })
+            assertFalse(f.coordinator.remote("start", ""))
             assertEquals(0, f.starts)
             assertEquals(0, f.launches)
         } finally { f.coordinator.close() }
@@ -74,12 +74,12 @@ class ProximityWizardCoordinatorTest {
     @Test fun activeSessionRejectsSecondLaunchAndCloseDetachesAdmission() {
         val f = Fixture()
         try {
-            assertEquals(true, f.coordinator.remote("start", "") { true })
-            assertEquals(false, f.coordinator.remote("start", "") { true })
+            assertTrue(f.coordinator.remote("start", ""))
+            assertFalse(f.coordinator.remote("start", ""))
             assertEquals(1, f.starts)
             assertEquals(1, f.launches)
             f.coordinator.close()
-            assertEquals(false, f.coordinator.remote("start", "") { true })
+            assertFalse(f.coordinator.remote("start", ""))
             assertFalse(ProximityWizardHost.action("current", "save"))
             assertEquals(1, f.releases)
         } finally { f.coordinator.close() }
@@ -89,7 +89,7 @@ class ProximityWizardCoordinatorTest {
         val f = Fixture()
         val policy = DashboardRecoveryPolicy(2, 300, CrashLoopTracker(2, 1_000, 5_000))
         try {
-            assertEquals(true, f.coordinator.remote("start", "") { true })
+            assertTrue(f.coordinator.remote("start", ""))
             assertEquals(1, f.launches)
             for (now in listOf(0L, 300L, 600L)) {
                 val decision = evaluateDashboardRecovery(
@@ -98,7 +98,7 @@ class ProximityWizardCoordinatorTest {
                 )
                 assertEquals(DashboardRecoveryPolicy.Action.NONE, decision.action)
             }
-            assertEquals(true, f.coordinator.remote("cancel", "current") { true })
+            assertTrue(f.coordinator.remote("cancel", "current"))
             assertEquals(
                 DashboardRecoveryPolicy.Action.NONE,
                 evaluateDashboardRecovery(
@@ -124,7 +124,7 @@ class ProximityWizardCoordinatorTest {
             assertTrue(ProximityWizardHost.narrate("current", "near|APPROACH", "Approach", "en-GB"))
             testScheduler.runCurrent()
             assertEquals(listOf("Approach"), spoken)
-            assertEquals(true, f.coordinator.remote("cancel", "current") { true })
+            assertTrue(f.coordinator.remote("cancel", "current"))
             assertTrue(ProximityWizardHost.narrate("current", "near|APPROACH", "Approach", "en-GB"))
             testScheduler.runCurrent()
             assertEquals(listOf("Approach", "Approach"), spoken)

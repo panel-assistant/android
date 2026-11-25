@@ -60,7 +60,7 @@ import java.security.KeyPairGenerator
 import java.security.spec.ECGenParameterSpec
 
 class ConfigBundleRoutesTest {
-    @Test fun `restoring REST cannot revive a Visit import waiting for the configuration lane`() {
+    @Test fun `an opt-out refuses a Visit import still waiting for the configuration lane`() {
         withFullReadServer { config, fixture ->
             activateManagedRestPolicy(config)
             val restApi = requireNotNull(SettingsRegistry.spec("rest_api"))
@@ -100,7 +100,6 @@ class ConfigBundleRoutesTest {
                                 while (InstallProgress.whileIdle { true } != null) delay(5)
                             }
                             assertTrue(config.commitRaw(restApi, "false"))
-                            assertTrue(config.commitRaw(restApi, "true"))
                         } finally {
                             release.countDown()
                         }
@@ -110,6 +109,7 @@ class ConfigBundleRoutesTest {
                         assertEquals("rest_api_off", refused.getJSONObject("result").getString("error"))
                         assertEquals(before, config.friendlyName)
 
+                        assertTrue(config.commitRaw(restApi, "true"))
                         send(importCommand("fresh", "Fresh opted-in import"))
                         val applied = withTimeout(5_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
                         assertEquals(applied.toString(), "applied", applied.getString("outcome"))
@@ -133,7 +133,7 @@ class ConfigBundleRoutesTest {
         }
     }
 
-    @Test fun `restoring REST cannot revive an HTTP import waiting for the configuration lane`() =
+    @Test fun `an opt-out refuses an HTTP import still waiting for the configuration lane`() =
         checkHttpConfigGrant("Fresh HTTP import") {
             {
                 client.post("/api/v1/config/import") {
@@ -142,7 +142,7 @@ class ConfigBundleRoutesTest {
             }
         }
 
-    @Test fun `restoring REST cannot revive an HTTP revision rollback waiting for the configuration lane`() =
+    @Test fun `an opt-out refuses an HTTP revision rollback still waiting for the configuration lane`() =
         checkHttpConfigGrant("Saved revision") { revisions ->
             val revision = revisions.snapshot(ConfigBundle.fromValues(mapOf("friendly_name" to "Saved revision")))
             val restore: suspend ApplicationTestBuilder.() -> HttpResponse = {
@@ -188,7 +188,6 @@ class ConfigBundleRoutesTest {
                             while (InstallProgress.whileIdle { true } != null) delay(5)
                         }
                         assertTrue(config.commitRaw(restApi, "false"))
-                        assertTrue(config.commitRaw(restApi, "true"))
                     } finally {
                         release.countDown()
                     }
@@ -198,6 +197,7 @@ class ConfigBundleRoutesTest {
                     assertEquals(before, config.friendlyName)
                     assertEquals(originalRevisions, revisions.list())
                 }
+                assertTrue(config.commitRaw(restApi, "true"))
                 val fresh = write()
                 assertEquals(fresh.bodyAsText(), HttpStatusCode.OK, fresh.status)
                 assertEquals(expectedName, config.friendlyName)
@@ -206,84 +206,6 @@ class ConfigBundleRoutesTest {
         } finally {
             release.countDown()
             holder.get(20, TimeUnit.SECONDS)
-        }
-    }
-
-    @Test fun `managed config import requires owner authority for connection changes`() {
-        PaneldServerHttpFixture().use { fixture ->
-            val config = fixture.config
-            assertTrue(config.setHaConnection("http://a.test:8123", "a-access"))
-            activateManagedRestPolicy(config)
-            var peer = "192.0.2.10"
-            val bundle = ConfigBundle.fromValues(mapOf("ha_url" to "http://b.test:8123", "friendly_name" to "New panel name"))
-            testApplication {
-                application { mountConfigBundleRoutes(fixture, peer = { peer }) }
-                val denied = client.post("/api/v1/config/import") { setBody(bundle.serialize()) }
-                assertEquals(denied.bodyAsText(), HttpStatusCode.Forbidden, denied.status)
-                assertEquals("http://a.test:8123", config.haAuthSnapshot().url)
-                assertEquals("Contract panel", config.friendlyName)
-
-                val ordinary = client.post("/api/v1/config/import") {
-                    setBody(ConfigBundle.fromValues(mapOf(
-                        "ha_url" to "http://a.test:8123", "friendly_name" to "New panel name",
-                    )).serialize())
-                }
-                assertEquals(ordinary.bodyAsText(), HttpStatusCode.OK, ordinary.status)
-                assertEquals("New panel name", config.friendlyName)
-                assertTrue(config.restApiOptionalGranted)
-
-                peer = "127.0.0.1"
-                val local = client.post("/api/v1/config/import") { setBody(bundle.serialize()) }
-                assertEquals(local.bodyAsText(), HttpStatusCode.OK, local.status)
-                assertEquals("http://b.test:8123", config.haAuthSnapshot().url)
-            }
-        }
-    }
-
-    @Test fun `import rechecks owner authority if REST policy activates before commit`() {
-        PaneldServerHttpFixture().use { fixture ->
-            assertTrue(fixture.config.setHaConnection("http://a.test:8123", "a-access"))
-            val locked = CountDownLatch(1)
-            val release = CountDownLatch(1)
-            lateinit var renderer: RendererPreparationCoordinator
-            testApplication {
-                application {
-                    mountConfigBundleRoutes(fixture, peer = { "192.0.2.10" }, onRenderer = { renderer = it })
-                }
-                startApplication()
-                val holder = CompletableFuture.runAsync {
-                    renderer.transaction {
-                        locked.countDown()
-                        check(release.await(20, TimeUnit.SECONDS))
-                    }
-                }
-                try {
-                    assertTrue(locked.await(20, TimeUnit.SECONDS))
-                    coroutineScope {
-                        val request = async {
-                            client.post("/api/v1/config/import") {
-                                setBody(ConfigBundle.fromValues(mapOf("ha_url" to "http://b.test:8123")).serialize())
-                            }
-                        }
-                        try {
-                            // The import has passed its route-level owner check and waits for the renderer lock.
-                            withTimeout(10_000) {
-                                while (InstallProgress.whileIdle { true } != null) delay(5)
-                            }
-                            activateManagedRestPolicy(fixture.config)
-                        } finally {
-                            release.countDown()
-                        }
-                        val denied = request.await()
-                        assertEquals(denied.bodyAsText(), HttpStatusCode.Forbidden, denied.status)
-                    }
-                    assertEquals("http://a.test:8123", fixture.config.haAuthSnapshot().url)
-                    assertTrue(fixture.config.restApiOptionalGranted)
-                } finally {
-                    release.countDown()
-                    holder.get(20, TimeUnit.SECONDS)
-                }
-            }
         }
     }
 

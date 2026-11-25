@@ -70,12 +70,10 @@ import io.panelassistant.android.http.ConfigDiscoverySuggestions
 import io.panelassistant.android.http.DiagReader
 import io.panelassistant.android.http.retainCompanionLeaseUntilHelperIdle
 import io.panelassistant.android.logship.LogCapture
-import io.panelassistant.android.security.ApprovalBroker
 import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.sensors.SensorReporter
 import io.panelassistant.android.sensors.SensorLightPublisher
 import io.panelassistant.android.sensors.submitIlluminanceIfExposed
-import io.panelassistant.android.panelassistant.PanelAssistantApprovalState
 import io.panelassistant.android.panelassistant.PanelAssistantCommand
 import io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor
 import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
@@ -436,8 +434,8 @@ class PaneldService internal constructor(
         } else io.panelassistant.android.panelassistant.PanelAssistantChannelCatalog.describe(wire)
     })
 
-    // Native transport commands reach the current runtime generation's ordered command authority and the
-    // same approval broker as every other remote command.
+    // Native transport commands reach the current runtime generation's ordered command authority; the camera's
+    // on-panel approval goes through the shared approval broker.
     private val panelAssistantCommands = object : PanelAssistantCommandSink {
         override fun submit(command: PanelAssistantCommand, done: (PanelAssistantCommandResult) -> Unit) {
             val commands = runCatching { runtime.current().commands }.getOrNull()
@@ -445,12 +443,7 @@ class PaneldService internal constructor(
             commands.submit(command, CommandOrigin.panelAssistant(command.requestId), done)
         }
 
-        override fun approvalState(approvalId: String): PanelAssistantApprovalState =
-            when (LocalApprovalBroker.instance.state(approvalId)) {
-                ApprovalBroker.State.PENDING -> PanelAssistantApprovalState.PENDING
-                ApprovalBroker.State.APPROVED -> PanelAssistantApprovalState.APPROVED
-                ApprovalBroker.State.ABSENT -> PanelAssistantApprovalState.ABSENT
-            }
+        override fun approvalState(approvalId: String) = LocalApprovalBroker.instance.state(approvalId)
 
         override fun withdrawApproval(approvalId: String) {
             LocalApprovalBroker.instance.deny(approvalId)
@@ -882,14 +875,11 @@ class PaneldService internal constructor(
                 }
             },
             pressNetworkAdbOn = { origin -> pressNetworkAdbOn(runtime.current().commands, origin) },
-            onProximityCalibration = { action, id, admit ->
-                val wizard = proximityWizard
-                if (wizard == null) false else wizard.remote(action, id, admit)
-            },
+            onProximityCalibration = { action, id -> proximityWizard?.remote(action, id) == true },
             pendingLiveSettings = liveSettingAuthority::pendingSnapshot,
             stalledLiveSettings = liveSettingAuthority::pendingStalledSnapshot,
             assistPipelines = io.panelassistant.android.assist.HaAssistPipelineDirectory(config),
-            voiceTest = io.panelassistant.android.assist.VoiceTestTrigger { admit -> voiceAudio.voice.trigger(admit) },
+            voiceTest = io.panelassistant.android.assist.VoiceTestTrigger { voiceAudio.voice.trigger() },
             voiceDiagnostics = io.panelassistant.android.assist.VoiceDiagnosticsControl.following { voiceAudio.voice },
             voiceMicrophone = { voiceAudio.voice.microphoneStatus().copy(route = voiceAudio.captureRoute()) },
             wakeWords = voiceAudio.wakeWordCatalog,
@@ -906,7 +896,7 @@ class PaneldService internal constructor(
             logApp = logCaptureApp, logSystem = logCaptureSystem, logWebView = logCaptureWebView,
             effectiveBrightness = { displayPower.brightness.getBrightness() },
             onRepairCompanionUrl = componentOperations::repairCompanionUrl,
-            onInstallComponent = { name, action, version, origin -> componentOperations.installComponent(name, action, version, origin) },
+            onInstallComponent = { name, action, version -> componentOperations.installComponent(name, action, version) },
             powerSafety = { displayPower.powerSafety.assess(config.keepAwake, config.preventIdleDim) },
             freshPowerSafetyRepairCapability = displayPower.powerSafety::repairCapabilityFresh,
             onRepairPowerSafety = displayPower::repairPowerSafety,
@@ -915,7 +905,7 @@ class PaneldService internal constructor(
             camera = camera,
             permissionStatus = { PanelPermissionRepair.observe(this, voiceAudio.microphonePresence().offered, cameraReason()) },
             panelAssistantTransport = haLinks.panelAssistantTransport,
-            onZigbeeJoinRetry = { origin -> runtime.current().commands.requestZigbeeJoin(origin) },
+            onZigbeeJoinRetry = { runtime.current().commands.requestZigbeeJoin() },
             // The header panel switcher's roster: the panels Panel Assistant last stated, kept while it is
             // unreachable. Read per request, so a push or a rename shows at the next page load.
             peers = { switcherPeers(config) },

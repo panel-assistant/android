@@ -33,10 +33,7 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
@@ -77,13 +74,12 @@ class ControlPlaneDoorTest {
     private var installTicket: InstallProgress.Ticket? = null
     private val canonicalUuid = Regex("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 
-    private fun upload(maxBytes: Long, beforeInspection: suspend () -> Unit, finishInstall: Boolean) = ApkUploadRouteDependencies(
+    private fun upload(maxBytes: Long, finishInstall: Boolean) = ApkUploadRouteDependencies(
         enabled = { true },
         rootAvailable = { true },
         pending = pending,
         createStagingFile = { File.createTempFile("upload-", ".apk", temporary.root) },
         inspect = {
-            beforeInspection()
             inspections.incrementAndGet()
             UploadedApkIdentity("com.example.panel", "2.4.1", "abcdef0123456789")
         },
@@ -95,17 +91,10 @@ class ControlPlaneDoorTest {
         maxBytes = maxBytes,
     )
 
-    private fun ApplicationTestBuilder.mount(
-        peer: String? = null,
-        maxBytes: Long = 1024,
-        beforeInspection: suspend () -> Unit = {},
-        restOff: () -> Boolean = { false },
-        observeRest: ((() -> Unit) -> AutoCloseable)? = null,
-        finishInstall: Boolean = true,
-    ) {
+    private fun ApplicationTestBuilder.mount(peer: String? = null, maxBytes: Long = 1024, finishInstall: Boolean = true) {
         val routes = ControlPlaneRouteDependencies(
-            playAudio = { _, _ -> true },
-            installComponent = { _, _, _, _ -> true },
+            playAudio = { true },
+            installComponent = { _, _, _ -> true },
             installedComponentVersion = { null },
             buildBackup = { _, passphrase ->
                 PanelBackup.Artifact(temporary.newFile("built-${System.nanoTime()}.hpb").apply {
@@ -113,7 +102,7 @@ class ControlPlaneDoorTest {
                 })
             },
             backupFileStem = { "test-panel" },
-            apkUpload = upload(maxBytes, beforeInspection, finishInstall),
+            apkUpload = upload(maxBytes, finishInstall),
         )
         application {
             if (peer != null) intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
@@ -121,12 +110,7 @@ class ControlPlaneDoorTest {
             }
             paneldRoot({ emptySet() }, { false }, { "/setup" }) {
                 serveOperations(table)
-                stubRoutes(
-                    { door }, StubBlobs(), health = { "health\n" }, diag = { "diag\n" },
-                    restApiOff = restOff,
-                    directPeer = { peer ?: "127.0.0.1" },
-                    observeRestApi = observeRest ?: { AutoCloseable {} },
-                )
+                stubRoutes({ door }, StubBlobs(), health = { "health\n" }, diag = { "diag\n" })
                 controlPlaneRoutes(routes)
             }
         }
@@ -166,48 +150,6 @@ class ControlPlaneDoorTest {
         assertEquals(0, inspections.get())
         assertNull(pending.pendingSummary())
         assertFalse(InstallProgress.running)
-    }
-
-    @Test fun revokedVisitDoesNotPublishAnApkAfterInspection() = testApplication {
-        val inspecting = CompletableDeferred<Unit>()
-        val resume = CompletableDeferred<Unit>()
-        val restOff = AtomicBoolean(false)
-        val changed = AtomicReference<() -> Unit>()
-        mount(
-            peer = "192.168.50.20",
-            beforeInspection = {
-                inspecting.complete(Unit)
-                resume.await()
-            },
-            restOff = restOff::get,
-            observeRest = { callback ->
-                changed.set(callback)
-                AutoCloseable { changed.set(null) }
-            },
-        )
-
-        val answer = socket {
-            val args = JSONObject().put("blob", upload(client, "the uploaded apk".toByteArray()))
-            send(Frame.Text(JSONObject().put("kind", "manage").put("command_id", "upload")
-                .put("op", "install.apk").put("args", args).toString()))
-            try {
-                withTimeout(5_000) { inspecting.await() }
-                restOff.set(true)
-                requireNotNull(changed.get()).invoke()
-                restOff.set(false)
-                requireNotNull(changed.get()).invoke()
-            } finally {
-                resume.complete(Unit)
-            }
-            withTimeout(5_000) {
-                JSONObject((incoming.receive() as Frame.Text).readText())
-            }
-        }
-        assertEquals("upload", answer.optString("command_id"))
-        assertEquals(403, answer.optInt("status"))
-        assertEquals("rest_api_off", resultOf(answer).optString("error"))
-        assertNull(pending.pendingSummary())
-        assertTrue("revoked staging is cleaned up", temporary.root.listFiles()?.isEmpty() == true)
     }
 
     @Test fun aCommitOverTheManagedDoorFromALanPeerInstallsTheStagedBytes() = testApplication {
@@ -282,30 +224,6 @@ class ControlPlaneDoorTest {
         assertArrayEquals("apk".toByteArray(), installed.poll(10, TimeUnit.SECONDS))
         assertNull("the commit used the staged token", pending.peek("apk-token"))
         assertFalse(InstallProgress.running)
-    }
-
-    @Test fun aBackupBlobFromARevokedGrantCannotBeDownloadedAfterRestReturns() = testApplication {
-        val restOff = AtomicBoolean(false)
-        val changed = AtomicReference<() -> Unit>()
-        mount(
-            peer = "192.168.50.20",
-            restOff = restOff::get,
-            observeRest = { callback ->
-                changed.set(callback)
-                AutoCloseable { changed.set(null) }
-            },
-        )
-
-        val reply = socket { manage("k1", "backup", JSONObject().put("passphrase", "correct horse").put("include_companion", "0")) }
-        val blob = requireNotNull(resultOf(reply).optJSONObject("blob")) { reply.toString() }
-        restOff.set(true)
-        requireNotNull(changed.get()).invoke()
-        restOff.set(false)
-        requireNotNull(changed.get()).invoke()
-
-        val read = client.get(blob.optString("url"))
-        assertEquals(read.bodyAsText(), HttpStatusCode.Forbidden, read.status)
-        assertEquals(RestApiGate.OFF_BODY, read.bodyAsText())
     }
 
     @Test fun aBackupOverTheSocketAnswersAOneUseBlobHoldingTheSealedArchive() = testApplication {

@@ -38,20 +38,16 @@ internal sealed class HaOAuthCompletion {
     object CommitFailed : HaOAuthCompletion()
 }
 
-internal sealed interface HaOAuthStartResult {
-    data class Started(val value: HaOAuthStart) : HaOAuthStartResult
-    data object RestRefused : HaOAuthStartResult
-    data object OwnerRequired : HaOAuthStartResult
-}
-
 internal data class HaOAuthRouteDependencies(
     val panelPort: Int,
-    val start: (
-        haUrl: String, panelOrigin: String, context: HaOAuthStartContext?,
-        haBindingOwnerAuthorized: Boolean, admitsExecution: () -> Boolean,
-    ) -> HaOAuthStartResult,
+    val start: (haUrl: String, panelOrigin: String, haBindingOwnerAuthorized: Boolean) -> HaOAuthStart?,
     /** The panel's own LAN origin for an administrator's relayed start, which has no HTTP Host. */
     val relayedPanelOrigin: () -> String? = { null },
+    /** Optional context-aware start used by localized callers. Keeping the legacy start preserves the
+     * on-panel and Configure paths until their server wiring supplies trusted request context. */
+    val startWithContext: ((
+        haUrl: String, panelOrigin: String, context: HaOAuthStartContext, haBindingOwnerAuthorized: Boolean,
+    ) -> HaOAuthStart?)? = null,
     /** Add catalogue copy to an already canonicalized, closed request selection. */
     val startContext: (selection: HaOAuthStartSelection) -> HaOAuthStartContext = {
         HaOAuthStartContext(
@@ -93,7 +89,7 @@ internal fun Route.haOAuthRoutes(dependencies: HaOAuthRouteDependencies) {
                     HaCurrentUserStatus.Rejected -> """{"phase":"rejected"}"""
                     HaCurrentUserStatus.Unavailable -> """{"phase":"unavailable"}"""
                 }
-                call.respondRestRead(json, ContentType.Application.Json)
+                call.respondText(json, ContentType.Application.Json)
             }
             post("/start") {
                 call.noStoreHaOAuth()
@@ -133,20 +129,19 @@ internal fun Route.haOAuthRoutes(dependencies: HaOAuthRouteDependencies) {
                         dependencies.allowPseudoLocale,
                     ),
                     call.haBindingOwnerAuthorized(),
-                    call.origin.admitsExecution,
                 )
-                when (started) {
-                    HaOAuthStartResult.RestRefused -> call.refuseRestOptOut()
-                    HaOAuthStartResult.OwnerRequired -> call.respondText(
+                if (started == null) {
+                    call.respondText(
                         """{"ok":false,"error":"ha-binding-owner-required","message":"$HA_OAUTH_OWNER_REQUIRED"}""",
                         ContentType.Application.Json,
                         HttpStatusCode.Forbidden,
                     )
-                    is HaOAuthStartResult.Started -> call.respondText(
-                        """{"ok":true,"authorization_url":${Json.str(started.value.authorizationUrl)}}""",
-                        ContentType.Application.Json,
-                    )
+                    return@post
                 }
+                call.respondText(
+                    """{"ok":true,"authorization_url":${Json.str(started.authorizationUrl)}}""",
+                    ContentType.Application.Json,
+                )
             }
 
             get("/panel-start", kind = ManageKind.COMMAND) {
@@ -170,9 +165,6 @@ internal fun Route.haOAuthRoutes(dependencies: HaOAuthRouteDependencies) {
                     )
                     return@get
                 }
-                val ownerAuthorized = call.haBindingOwnerAuthorized(nativePanelStart = true)
-                // The panel's own WebView can use its local OAuth route while REST is off.
-                val admitsStart = if (call.http != null && ownerAuthorized) ({ true }) else call.origin.admitsExecution
                 val started = dependencies.startOAuth(
                     haUrl,
                     panelOrigin,
@@ -182,15 +174,13 @@ internal fun Route.haOAuthRoutes(dependencies: HaOAuthRouteDependencies) {
                         call.request.queryParameters[HA_OAUTH_PRESERVE_ENGLISH_FIELD],
                         dependencies.allowPseudoLocale,
                     ),
-                    ownerAuthorized,
-                    admitsStart,
+                    call.haBindingOwnerAuthorized(nativePanelStart = true),
                 )
-                when (started) {
-                    HaOAuthStartResult.RestRefused -> call.refuseRestOptOut()
-                    HaOAuthStartResult.OwnerRequired ->
-                        call.respondText(HA_OAUTH_OWNER_REQUIRED, ContentType.Text.Plain, HttpStatusCode.Forbidden)
-                    is HaOAuthStartResult.Started -> call.respondRedirect(started.value.authorizationUrl)
+                if (started == null) {
+                    call.respondText(HA_OAUTH_OWNER_REQUIRED, ContentType.Text.Plain, HttpStatusCode.Forbidden)
+                    return@get
                 }
+                call.respondRedirect(started.authorizationUrl)
             }
         }
 
@@ -212,10 +202,6 @@ internal fun Route.haOAuthRoutes(dependencies: HaOAuthRouteDependencies) {
             }
             val context = attempt.startContext
             val copy = context.copy
-            if (!attempt.admitsExecution()) {
-                call.respondHaOAuthPage(false, copy.stale, context)
-                return@get
-            }
             if (!call.request.queryParameters["error"].isNullOrBlank()) {
                 call.respondHaOAuthPage(false, copy.cancelled, context)
                 return@get
@@ -302,11 +288,8 @@ private fun HaOAuthRouteDependencies.startOAuth(
     panelOrigin: String,
     selection: HaOAuthStartSelection?,
     haBindingOwnerAuthorized: Boolean,
-    admitsExecution: () -> Boolean,
-): HaOAuthStartResult {
-    if (selection == null) {
-        return start(haUrl, panelOrigin, null, haBindingOwnerAuthorized, admitsExecution)
-    }
+): HaOAuthStart? {
+    if (selection == null || startWithContext == null) return start(haUrl, panelOrigin, haBindingOwnerAuthorized)
     val context = runCatching { startContext(selection) }.getOrNull()
         ?.takeIf {
             it.locale == selection.locale &&
@@ -314,7 +297,7 @@ private fun HaOAuthRouteDependencies.startOAuth(
                 it.preserveExplicitEnglish == selection.preserveExplicitEnglish
         }
         ?: HaOAuthStartContext.ENGLISH_CONFIGURE
-    return start(haUrl, panelOrigin, context, haBindingOwnerAuthorized, admitsExecution)
+    return startWithContext.invoke(haUrl, panelOrigin, context, haBindingOwnerAuthorized)
 }
 
 private const val HA_OAUTH_OWNER_REQUIRED = "Start Home Assistant sign-in on the panel or from the Panel Assistant sidebar."
@@ -322,6 +305,7 @@ private const val HA_OAUTH_OWNER_REQUIRED = "Start Home Assistant sign-in on the
 private fun OpCall.haBindingOwnerAuthorized(nativePanelStart: Boolean = false): Boolean {
     val http = http ?: return origin.canChangeHaBinding
     val socket = http.request.local
+    // The peer the root admitted, so the owner check and the REST gate read one address.
     val peer = origin.peerAddress ?: return false
     return ownsHaOAuthSocket(peer, socket.localAddress, if (nativePanelStart) localIpv4() else null)
 }

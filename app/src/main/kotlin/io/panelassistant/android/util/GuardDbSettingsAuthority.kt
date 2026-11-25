@@ -33,7 +33,7 @@ internal class GuardDbSettingsAuthorityStore(private val directory: File) {
     private val pending = File(directory, ".guard-db-settings-authority-v2.pending")
 
     @Synchronized
-    fun materializeExact(publish: (() -> Boolean) -> Boolean = { it() }): GuardDbSettingsAuthority? {
+    fun materializeExact(): GuardDbSettingsAuthority? {
         val expected = canonicalGuardDbSettingsAuthority()
         if (expected.size.toLong() !in 1..GuardDbSettingsAuthority.MAX_BYTES) return null
         load()?.takeIf { loaded ->
@@ -46,13 +46,11 @@ internal class GuardDbSettingsAuthorityStore(private val directory: File) {
                 Os.chmod(pending.absolutePath, 0x180)
                 output.fd.sync()
             }
-            publish {
-                Files.move(
-                    pending.toPath(), authority.toPath(),
-                    StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING,
-                )
-                syncDirectory(directory)
-            }
+            Files.move(
+                pending.toPath(), authority.toPath(),
+                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING,
+            )
+            syncDirectory(directory)
         }.getOrDefault(false)
         pending.delete()
         if (!written) return null

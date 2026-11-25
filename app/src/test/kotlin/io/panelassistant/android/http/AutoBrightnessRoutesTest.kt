@@ -24,12 +24,12 @@ class AutoBrightnessRoutesTest {
                 """{"hours":$hours,"sensitivity":$sensitivity,"minimum":$minimumPercent,"maximum":$maximumPercent}"""
             override suspend fun haSourcesJson(query: String, limit: Int) = """{"query":"$query","limit":$limit}"""
             override suspend fun validateHaSource(entityId: String) = AutoBrightnessHttpValidation(AutoBrightnessHttpAction.ok())
-            override suspend fun selectHaSource(entityId: String?, admit: () -> Boolean): AutoBrightnessHttpAction {
+            override suspend fun selectHaSource(entityId: String?): AutoBrightnessHttpAction {
                 selected = entityId ?: "panel"
                 return AutoBrightnessHttpAction(202, """{"selected":"$selected"}""")
             }
-            override fun resetHistory(admit: () -> Boolean) = AutoBrightnessHttpAction(202, """{"reset":true}""")
-            override fun resumeFullAuto(admit: () -> Boolean) = AutoBrightnessHttpAction(200, """{"resumed":true}""")
+            override fun resetHistory() = AutoBrightnessHttpAction(202, """{"reset":true}""")
+            override fun resumeFullAuto() = AutoBrightnessHttpAction(200, """{"resumed":true}""")
         }
         application {
             paneldRoot({ emptySet() }, { false }, { "/setup" }) {

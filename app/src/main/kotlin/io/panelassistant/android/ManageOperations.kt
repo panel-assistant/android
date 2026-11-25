@@ -1,7 +1,6 @@
 package io.panelassistant.android
 
 import android.util.Log
-import io.panelassistant.android.http.RestApiGate
 import io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import java.util.concurrent.ConcurrentHashMap
@@ -49,8 +48,7 @@ internal data class ManageReply(
  * request's reference names, or null when it names nothing usable.
  */
 internal interface ManageBlobs {
-    /** Publish a reply's [bytes]. The reference reads only while [admits] (the producing request's grant) holds. */
-    suspend fun put(bytes: ByteArray, type: String, admits: () -> Boolean): JSONObject
+    suspend fun put(bytes: ByteArray, type: String): JSONObject
     /** The uploaded body [ref] names. */
     suspend fun take(ref: JSONObject): java.io.InputStream?
 }
@@ -64,12 +62,8 @@ internal class ManageRequest(
     val lifetime: ManageOperationLifetime? = null,
 )
 
-/** Serialize operation admission against the connection closing or losing permission. */
-internal class ManageOperationLifetime(
-    private val lock: Any,
-    val owner: String,
-    private val admitsExecution: () -> Boolean,
-) {
+/** Serialize operation admission against the connection closing. */
+internal class ManageOperationLifetime(private val lock: Any, val owner: String) {
     private var closed = false
     private var admitted = false
 
@@ -78,9 +72,7 @@ internal class ManageOperationLifetime(
     }
 
     fun admit(): Boolean = synchronized(lock) {
-        if (closed) return@synchronized false
-        if (!admitted) admitted = admitsExecution()
-        admitted
+        if (closed) false else { admitted = true; true }
     }
 }
 
@@ -209,11 +201,7 @@ internal class ManageOperations(
     private val job = SupervisorJob()
     private val scope = CoroutineScope(Dispatchers.IO + job)
 
-    private class Recorded(
-        val restReplyEpoch: RestApiEpoch?,
-        var answer: ManageReply?,
-        val waiters: MutableList<(ManageReply) -> Unit>,
-    )
+    private class Recorded(var answer: ManageReply?, val waiters: MutableList<(ManageReply) -> Unit>)
 
     private val lock = Any()
     private val operationLifetimes = mutableSetOf<ManageOperationLifetime>()
@@ -239,7 +227,7 @@ internal class ManageOperations(
             return done(ManageReply.refused(PanelAssistantCommandProcessor.CODE_UNKNOWN_COMMAND))
         }
         if (entry.kind == ManageKind.READ) {
-            val request = ManageRequest(op, args, origin, blobs)
+            val request = trackedRequest(op, args, origin, blobs)
             // Started even if this owner stops first, so a stop answers it as failed rather than dropping it.
             scope.launch(start = CoroutineStart.ATOMIC) {
                 val answer = try {
@@ -256,13 +244,11 @@ internal class ManageOperations(
             val byId = remembered.getOrPut(origin.approvalKey) { LinkedHashMap() }
             val previous = byId[commandId]
             if (previous != null) {
-                // Retain the ID across grants to deduplicate the effect. Only its original grant can receive the answer.
-                if (previous.restReplyEpoch !== origin.restReplyEpoch) return@synchronized { done(RestApiGate.refusedReply()) }
                 previous.answer?.let { answer -> return@synchronized { done(answer) } }
                 previous.waiters += done
                 return
             }
-            byId[commandId] = Recorded(origin.restReplyEpoch, null, mutableListOf(done))
+            byId[commandId] = Recorded(null, mutableListOf(done))
             while (byId.size > maxRememberedPerOrigin) {
                 val oldest = byId.entries.firstOrNull { it.value.answer != null } ?: break
                 byId.remove(oldest.key)
@@ -295,14 +281,14 @@ internal class ManageOperations(
 
     private fun trackedRequest(op: String, args: JSONObject, origin: CommandOrigin, blobs: ManageBlobs?): ManageRequest {
         val lifetime = synchronized(lock) {
-            ManageOperationLifetime(lock, origin.subscriptionOwner, origin.admitsExecution).also { operationLifetimes += it }
+            ManageOperationLifetime(lock, origin.subscriptionOwner).also { operationLifetimes += it }
         }
         return ManageRequest(op, args, origin, blobs, lifetime)
     }
 
     private suspend fun run(entry: ManageTable.Entry, request: ManageRequest): ManageReply =
         try {
-            if (request.origin.admitsExecution()) entry.handler.handle(request) else RestApiGate.refusedReply()
+            entry.handler.handle(request)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {

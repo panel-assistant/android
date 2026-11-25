@@ -1,6 +1,5 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.ByteLimitExceeded
@@ -29,6 +28,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -69,8 +69,8 @@ internal fun parseCompanionBackupRequest(raw: String?): CompanionBackupRequest? 
 }
 
 internal data class ControlPlaneRouteDependencies(
-    val playAudio: (String, CommandOrigin) -> Boolean,
-    val installComponent: (String, String, String, CommandOrigin) -> Boolean,
+    val playAudio: (String) -> Boolean,
+    val installComponent: (String, String, String) -> Boolean,
     val installedComponentVersion: (String) -> String?,
     val buildBackup: suspend (request: CompanionBackupRequest, passphrase: String) -> PanelBackup.Artifact,
     /** Panel Assistant's own backup (plaintext, no Companion), held in memory to be streamed into its upload. */
@@ -295,9 +295,9 @@ internal fun uploadStagingLimit(usableBytes: Long, maxPayloadBytes: Long): Long 
 
 /** Registers the control routes whose request parsing and admission decisions are independent of Android. */
 internal fun Route.controlPlaneRoutes(dependencies: ControlPlaneRouteDependencies) {
-    post("/play") { handlePlay(call.op(), dependencies) }
+    post("/play") { handlePlay(call, dependencies) }
     route("/api/v1") {
-        post("/play") { handlePlay(call.op(), dependencies) }
+        post("/play") { handlePlay(call, dependencies) }
         ops {
         post("/install/component") { handleComponentInstall(call, dependencies) }
         post("/install/apk") { handleApkUpload(call, dependencies) }
@@ -316,7 +316,10 @@ private suspend fun handleApkCommit(call: OpCall, dependencies: ApkUploadRouteDe
     call.respond(commitApk(dependencies, parameters["token"].orEmpty(), call.origin.admitsExecution))
 }
 
-/** Claim the inspected staged APK only when the install lane is available. */
+/**
+ * Claim the inspected staged APK only when the install lane is available and the caller's grant ([admit]) still
+ * stands: checked under the pending store's lock, immediately before custody transfers.
+ */
 internal fun commitApk(
     dependencies: ApkUploadRouteDependencies,
     token: String,
@@ -335,19 +338,10 @@ internal fun commitApk(
         "APK",
         InstallPresentation("operation-working", mapOf("owner" to "apk")),
     ) ?: return ControlPlaneAnswer(HttpStatusCode.OK, """{"status":"busy"}""")
-    // The admission check runs under the pending store's lock, immediately before custody transfers.
     var executionRefused = false
-    val claimed = dependencies.pending.claimAfter(token) {
-        val admitted = admit()
-        executionRefused = !admitted
-        admitted
-    }
+    val claimed = dependencies.pending.claimAfter(token) { admit().also { executionRefused = !it } }
     if (executionRefused) {
-        InstallProgress.finish(
-            progress,
-            "cancelled",
-            presentation = InstallPresentation("operation-cancelled"),
-        )
+        InstallProgress.finish(progress, "cancelled", presentation = InstallPresentation("operation-cancelled"))
         return ControlPlaneAnswer(HttpStatusCode.Forbidden, RestApiGate.OFF_BODY)
     }
     if (claimed == null) {
@@ -403,7 +397,6 @@ internal suspend fun stageInspect(
     lease: PendingUploadStore.Lease,
     declaredBytes: Long?,
     request: String? = null,
-    admitPublish: () -> Boolean = { true },
     writeBytes: suspend (File, Long) -> StagedBytes,
 ): StagedAnswer {
     // Echoed on every answer for a request-owned source, so a client can discard a reply belonging to
@@ -426,16 +419,12 @@ internal suspend fun stageInspect(
             is StagedBytes.Refused -> return refused(written.status, written.error)
             StagedBytes.Written -> Unit
         }
-        if (!admitPublish()) return refused(HttpStatusCode.Forbidden, "rest_api_off")
         val identity = dependencies.inspect(staged) ?: return refused(HttpStatusCode.BadRequest, "not-an-apk")
         if (identity.pkg != dependencies.ownPackage && !dependencies.rootAvailable()) {
             // Admitted only as this app's own update: an arbitrary APK still needs root or the helper.
             return refused(HttpStatusCode.ServiceUnavailable, "no-root")
         }
-        val entry = synchronized(dependencies.pending) {
-            if (!admitPublish()) return refused(HttpStatusCode.Forbidden, "rest_api_off")
-            dependencies.pending.stage(lease, staged, identity)
-        }
+        val entry = dependencies.pending.stage(lease, staged, identity)
         if (entry == null) {
             // A transfer that finished while the operator was cancelling must be reported as cancelled,
             // not as a shutdown, and above all must not have produced a token.
@@ -468,7 +457,7 @@ private suspend fun stageInspectAndRespond(
     request: String? = null,
     writeBytes: suspend (File, Long) -> StagedBytes,
 ) {
-    val staged = stageInspect(dependencies, lease, declaredBytes, request, call.origin.admitsRestExecution, writeBytes)
+    val staged = stageInspect(dependencies, lease, declaredBytes, request, writeBytes)
     try {
         call.respond(staged.answer)
     } catch (error: Throwable) {
@@ -484,33 +473,23 @@ private suspend fun beginApkStaging(
     dependencies: ApkUploadRouteDependencies,
     echo: String = "",
     owner: String? = null,
-    admit: () -> Boolean = call.origin.admitsExecution,
-): PendingUploadStore.BeginResult.Granted? {
-    val admission = synchronized(dependencies.pending) {
-        if (admit()) dependencies.pending.begin(owner) else null
+): PendingUploadStore.BeginResult.Granted? = when (val admission = dependencies.pending.begin(owner)) {
+    is PendingUploadStore.BeginResult.Granted -> admission
+    PendingUploadStore.BeginResult.Busy -> {
+        call.respondText(
+            """{"ok":false,"error":"upload-busy"$echo}""",
+            ContentType.Application.Json,
+            HttpStatusCode.Conflict,
+        )
+        null
     }
-    return when (admission) {
-        null -> {
-            call.refuseRestOptOut()
-            null
-        }
-        is PendingUploadStore.BeginResult.Granted -> admission
-        PendingUploadStore.BeginResult.Busy -> {
-            call.respondText(
-                """{"ok":false,"error":"upload-busy"$echo}""",
-                ContentType.Application.Json,
-                HttpStatusCode.Conflict,
-            )
-            null
-        }
-        PendingUploadStore.BeginResult.Closed -> {
-            call.respondText(
-                """{"ok":false,"error":"stopping"$echo}""",
-                ContentType.Application.Json,
-                HttpStatusCode.ServiceUnavailable,
-            )
-            null
-        }
+    PendingUploadStore.BeginResult.Closed -> {
+        call.respondText(
+            """{"ok":false,"error":"stopping"$echo}""",
+            ContentType.Application.Json,
+            HttpStatusCode.ServiceUnavailable,
+        )
+        null
     }
 }
 
@@ -569,18 +548,11 @@ private suspend fun handleApkFetchFromUrl(call: OpCall, routes: ControlPlaneRout
     }
     // Reserving supersedes any panel-side work the operator has just replaced, so the previous fetch
     // is stopped and its staged token retired rather than stranding this request behind them.
-    val admitted = beginApkStaging(
-        call, dependencies, echo, owner = request, admit = call.origin.admitsRestExecution,
-    ) ?: return
+    val admitted = beginApkStaging(call, dependencies, echo, owner = request) ?: return
     val lease = admitted.lease
     val abort = admitted.abort ?: DownloadAbort()
     stageInspectAndRespond(call, dependencies, lease, declaredBytes = null, request = request) { staged, stagingLimit ->
-        val download = withContext(Dispatchers.IO) {
-            if (!call.origin.admitsRestExecution()) return@withContext null
-            dependencies.fetch(url, staged, stagingLimit, abort)
-        }
-        when (download) {
-            null -> StagedBytes.Refused(HttpStatusCode.Forbidden, "rest_api_off")
+        when (withContext(Dispatchers.IO) { dependencies.fetch(url, staged, stagingLimit, abort) }) {
             AppInstaller.DownloadResult.Succeeded -> StagedBytes.Written
             // A ceiling the panel's own free space imposed is reported as storage, not as the operator
             // having named something too large, because those need different corrective action.
@@ -611,9 +583,7 @@ private suspend fun handleApkFetchCancel(call: OpCall, dependencies: ApkUploadRo
         )
         return
     }
-    val cancelled = synchronized(dependencies.pending) {
-        if (call.origin.admitsExecution()) dependencies.pending.cancelPanelWork(request) else null
-    } ?: return call.refuseRestOptOut()
+    val cancelled = dependencies.pending.cancelPanelWork(request)
     call.respondText("""{"ok":true,"cancelled":$cancelled}""", ContentType.Application.Json)
 }
 
@@ -624,17 +594,14 @@ private suspend fun handleApkFetchCancel(call: OpCall, dependencies: ApkUploadRo
  * probe, so every discard is scoped to the exact entry its caller saw: a stale recovery card cannot
  * delete a replacement upload staged after its probe — it gets `different-pending` and must re-probe.
  * A committed entry is claimed only once its install genuinely starts (the commit route takes the
- * operation lane first), so "nothing pending" is always durable truth. Like fetch cancel, this
- * stays available to an authorized caller when the enable/root state changes around it. It removes
+ * operation lane first), so "nothing pending" is always durable truth. Deliberately ungated, like the
+ * fetch cancel above: it must keep working while the enable/root state changes around it, it removes
  * uncommitted bytes rather than installing anything, and it grants nothing a LAN client does not
  * already have, because a new upload already supersedes a staged entry.
  */
 private suspend fun handleApkDiscard(call: OpCall, dependencies: ApkUploadRouteDependencies) {
     val parameters = receiveBoundedFormParameters(call) ?: return
-    val answer = synchronized(dependencies.pending) {
-        if (call.origin.admitsExecution()) discardApk(dependencies, parameters["token"].orEmpty()) else null
-    } ?: return call.refuseRestOptOut()
-    call.respond(answer)
+    call.respond(discardApk(dependencies, parameters["token"].orEmpty()))
 }
 
 internal fun discardApk(dependencies: ApkUploadRouteDependencies, ref: String): ControlPlaneAnswer {
@@ -724,7 +691,7 @@ private suspend fun handleApkUpload(call: OpCall, routes: ControlPlaneRouteDepen
     }
 }
 
-private suspend fun handlePlay(call: OpCall, dependencies: ControlPlaneRouteDependencies) {
+private suspend fun handlePlay(call: ApplicationCall, dependencies: ControlPlaneRouteDependencies) {
     val body = when (val receipt = receiveBoundedBody(call, PaneldServer.MAX_PLAY_BODY_BYTES)) {
         is BoundedBodyReceipt.Received -> String(receipt.bytes, Charsets.UTF_8)
         BoundedBodyReceipt.TooLarge -> {
@@ -741,8 +708,7 @@ private suspend fun handlePlay(call: OpCall, dependencies: ControlPlaneRouteDepe
         call.respondText("no-url\n", status = HttpStatusCode.BadRequest)
         return
     }
-    val playing = call.origin.runIfAdmitted { dependencies.playAudio(url, call.origin) } ?: return call.refuseRestOptOut()
-    if (!playing) {
+    if (!dependencies.playAudio(url)) {
         call.respondText("stopping\n", status = HttpStatusCode.ServiceUnavailable)
         return
     }
@@ -795,10 +761,7 @@ private suspend fun handleComponentInstall(
             HttpStatusCode.Conflict,
         )
         else -> {
-            val started = call.origin.runIfAdmitted {
-                dependencies.installComponent(name, action, version, call.origin)
-            } ?: return call.refuseRestOptOut()
-            val status = if (started) "started" else "busy"
+            val status = if (dependencies.installComponent(name, action, version)) "started" else "busy"
             call.respondText("""{"status":"$status"}""", ContentType.Application.Json)
         }
     }
@@ -810,37 +773,17 @@ private suspend fun handleBackup(call: OpCall, dependencies: ControlPlaneRouteDe
         is BackupRequest.Refused -> return call.respond(parsed.answer)
         is BackupRequest.Accepted -> parsed
     }
-    val refusal = buildAndDeliverBackup(dependencies, request, call.origin.admitsExecution) { built, release ->
+    val refusal = buildAndDeliverBackup(dependencies, request) { built, release ->
         call.response.headers.append(
             "Content-Disposition",
             "attachment; filename=\"${dependencies.backupFileStem()}-backup.${built.extension}\"",
         )
-        val http = call.http
-        val writeArchive: suspend OutputStream.() -> Unit = writeArchive@{
+        call.respondOutputStream(ContentType.Application.OctetStream) {
             try {
-                built.file.inputStream().use { input ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    while (call.origin.admitsExecution()) {
-                        val count = input.read(buffer)
-                        if (count < 0) return@writeArchive
-                        if (!call.origin.admitsExecution()) break
-                        write(buffer, 0, count)
-                    }
-                    if (http != null) throw IOException("Backup delivery authority was revoked")
-                }
+                built.file.inputStream().use { input -> input.copyTo(this) }
             } finally {
                 release()
             }
-        }
-        if (http != null) {
-            // The declared length lets HTTP clients detect an incomplete transfer after revocation.
-            http.respondOutputStream(
-                ContentType.Application.OctetStream,
-                contentLength = built.file.length(),
-                producer = writeArchive,
-            )
-        } else {
-            call.respondOutputStream(ContentType.Application.OctetStream, producer = writeArchive)
         }
     }
     if (refusal != null) call.respond(refusal)
@@ -885,12 +828,10 @@ internal fun backupRequest(parameters: Parameters): BackupRequest {
 internal suspend fun buildAndDeliverBackup(
     dependencies: ControlPlaneRouteDependencies,
     request: BackupRequest.Accepted,
-    admit: () -> Boolean = { true },
     deliver: suspend (PanelBackup.Artifact, release: () -> Unit) -> Unit,
 ): ControlPlaneAnswer? = deliverBackupInLane(
     build = { dependencies.buildBackup(request.companion, request.passphrase) },
     stateUnavailable = { it.stateUnavailable },
-    admit = admit,
     deliver = deliver,
 )
 
@@ -899,7 +840,6 @@ internal suspend fun <T : java.io.Closeable> deliverBackupInLane(
     build: suspend () -> T,
     stateUnavailable: (T) -> Boolean,
     requireCompleteRestore: Boolean = false,
-    admit: () -> Boolean = { true },
     deliver: suspend (T, release: () -> Unit) -> Unit,
 ): ControlPlaneAnswer? {
     val delivery = BackupDeliveryGate.acquire()
@@ -934,10 +874,9 @@ internal suspend fun <T : java.io.Closeable> deliverBackupInLane(
         if (requireCompleteRestore && InstallProgress.isRestoreJournalUnavailable()) {
             return ControlPlaneAnswer(HttpStatusCode.Conflict, """{"ok":false,"error":"restore-custody-unavailable"}""")
         }
-        val built = withContext(Dispatchers.IO) {
-            if (admit()) build().also { artifact = it } else null
-        } ?: return ControlPlaneAnswer(HttpStatusCode.Forbidden, RestApiGate.OFF_BODY)
-        if (!admit()) return ControlPlaneAnswer(HttpStatusCode.Forbidden, RestApiGate.OFF_BODY)
+        // Own the artifact before anything can cancel the hand-off back from its IO build, so a cancelled
+        // request still deletes the sensitive file and releases the lane in `finally`.
+        val built = withContext(NonCancellable) { build().also { artifact = it } }
         // The archive records its own incompleteness, but the owner is standing here now: a bundle whose
         // panel state could not be read must not report the same "backup ready" as a whole one, or the
         // silence simply moves from the manifest to the progress line.

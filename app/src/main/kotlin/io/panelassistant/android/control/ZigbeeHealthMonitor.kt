@@ -454,11 +454,11 @@ class ZigbeeHealthMonitor(
         }, 0L, sampleIntervalMs.coerceAtLeast(1L), TimeUnit.MILLISECONDS)
     }
 
-    fun explicitRetry(admit: () -> Boolean = { true }) {
+    fun explicitRetry() {
         val runGeneration = generation.get()
         try {
             executor.execute {
-                if (generation.get() != runGeneration || !admit()) return@execute
+                if (generation.get() != runGeneration) return@execute
                 containmentAttempted = false
                 // A user-driven retry must sample immediately, whatever the slow-sample backoff says.
                 slowSampleSkips = 0

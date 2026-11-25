@@ -21,6 +21,7 @@ import java.net.InetAddress
 import java.security.KeyPairGenerator
 import java.security.spec.ECGenParameterSpec
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Test
@@ -29,10 +30,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 internal class LanCameraApprovalRouteTest : PanelRuntimeRig() {
-    @Test fun turningRestOffRevokesAWaitingLanCameraCommand() = exerciseRevocation(reenableRest = false)
-
-    @Test fun reenablingRestDoesNotRestoreAPreviousLanCameraCommand() = exerciseRevocation(reenableRest = true)
-
     @Test fun closingVisitWithdrawsAnApprovalThatHasNotReachedTheSocket() = withFullReadServer { config, fixture ->
         val peer = "192.168.52.11"
         enableManagedRest(config, peer)
@@ -92,7 +89,43 @@ internal class LanCameraApprovalRouteTest : PanelRuntimeRig() {
             .put("channel", "camera_enabled").put("value", true).toString(),
     )
 
-    private fun exerciseRevocation(reenableRest: Boolean) = withFullReadServer { config, fixture ->
+    @Test fun closingVisitWithdrawsAPendingCameraPrompt() = withFullReadServer { config, fixture ->
+        val peer = "192.168.52.11"
+        enableManagedRest(config, peer)
+        val runtime = rig(sharedConfig = config, hasCamera = true)
+        val closed = CompletableDeferred<Unit>()
+        fixture.useDoor(object : ManageDoor by runtime.commands {
+            override fun closeOrigin(origin: CommandOrigin) {
+                runtime.commands.closeOrigin(origin)
+                closed.complete(Unit)
+            }
+        })
+        val broker = LocalApprovalBroker.instance
+        var approvalId: String? = null
+        try {
+            testApplication {
+                application { fixture.server.mount(this) { peer } }
+                val browser = createClient { install(WebSockets) }
+                browser.webSocket("/ui", request = { header(HttpHeaders.Host, "localhost") }) {
+                    outgoing.send(cameraRequest("pending"))
+                    val pending = withTimeout(10_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
+                    assertEquals("pending_approval", pending.optString("outcome"), pending.toString())
+                    approvalId = pending.getJSONObject("result").getString("approval_id")
+                    assertEquals(ApprovalBroker.State.PENDING, broker.state(requireNotNull(approvalId)))
+                }
+                withTimeout(10_000) { closed.await() }
+                withTimeout(10_000) {
+                    while (broker.state(requireNotNull(approvalId)) != ApprovalBroker.State.ABSENT) delay(20)
+                }
+                assertFalse(config.cameraEnabled)
+            }
+        } finally {
+            approvalId?.let(broker::deny)
+            runtime.close()
+        }
+    }
+
+    @Test fun aLanCameraApprovalBelongsToTheFrameThatAskedForIt() = withFullReadServer { config, fixture ->
         val peer = "192.168.52.11"
         enableManagedRest(config, peer)
         val runtime = rig(sharedConfig = config, hasCamera = true)
@@ -120,21 +153,14 @@ internal class LanCameraApprovalRouteTest : PanelRuntimeRig() {
                         return pending.getJSONObject("result").getString("approval_id").also(approvalIds::add)
                     }
 
-                    val previous = requestCamera("before-opt-out")
-                    restSetting(config, false)
-                    if (reenableRest) restSetting(config, true)
-                    broker.approve(previous)
-                    val refused = receive("before-opt-out")
-                    assertEquals("refused", refused.optString("outcome"), refused.toString())
-                    assertEquals(403, refused.optInt("status"), refused.toString())
-                    assertFalse(config.cameraEnabled)
-
-                    if (!reenableRest) restSetting(config, true)
-                    val fresh = requestCamera("after-opt-in")
-                    assertTrue(fresh != previous)
-                    assertTrue(broker.approve(fresh))
-                    assertEquals("applied", receive("after-opt-in").getString("outcome"))
+                    // Two frames from one address share an approval key; each still needs its own approval.
+                    val first = requestCamera("first")
+                    val second = requestCamera("second")
+                    assertTrue(first != second, "a second frame reused the first frame's approval")
+                    assertTrue(broker.approve(first))
+                    assertEquals("applied", receive("first").getString("outcome"))
                     assertTrue(config.cameraEnabled)
+                    assertEquals(ApprovalBroker.State.PENDING, broker.state(second))
                 }
             }
         } finally {

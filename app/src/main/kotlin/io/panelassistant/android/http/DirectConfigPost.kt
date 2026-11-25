@@ -15,7 +15,6 @@ import io.panelassistant.android.haRefreshToken
 import io.panelassistant.android.haToken
 import io.panelassistant.android.haUrl
 import io.panelassistant.android.sensors.HaPanelAreaPrerequisitePhase
-import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.setHaSetupHandover
 import io.panelassistant.android.setHaUrlHandover
@@ -88,16 +87,10 @@ internal class DirectConfigPost(
         // taken before the handover probe, which waits on the network: a save that lands during the
         // probe (an address typed while the handover was checking its own) must refuse this commit
         // rather than become its baseline and be overwritten.
-        val (admissionBaseline, currentHaUrl, requiresBindingAuthority) = config.synchronizedTransaction {
-            Triple(directMutationValues(), config.haUrl, requiresHaBindingAuthority(call))
+        val (admissionBaseline, currentHaUrl) = config.synchronizedTransaction {
+            directMutationValues() to config.haUrl
         }
         val admissionBaselineHash = io.panelassistant.android.config.ConfigHash.of(admissionBaseline)
-        // With no stored address, verifying a handover could adopt a new Home Assistant. Refuse
-        // that path before contacting any of the offered addresses.
-        if (requiresBindingAuthority && currentHaUrl.isBlank() && !normalizedPost["ha_url_handover"].isNullOrBlank()) {
-            respondHaBindingRefused(call)
-            return
-        }
         // Settle a handed-over Home Assistant URL before anything else looks at `ha_url`: every
         // admission decision below reads the posted parameters, and a handover that verified is an
         // ordinary `ha_url` write from here on.
@@ -116,11 +109,8 @@ internal class DirectConfigPost(
         val enablingAutoSleep = autoSleepRequiresHaAdmission(
             config.autoSleep, config.presenceMode.wire, requestedAutoSleep, requestedAutoSleepSource,
         )
-        var autoSleepPrerequisiteOwner: HaAuthOwner? = null
-        var prerequisiteDeviceUid: String? = null
         val prerequisitePanelId = config.panelId
         if (enablingAutoSleep) {
-            prerequisiteDeviceUid = config.deviceUid
             val connectionChanged = p["ha_url"]?.trimEnd('/')?.let { it != config.haUrl.trimEnd('/') } == true ||
                 listOf("ha_token", "ha_refresh_token", "ha_token_expiry", "ha_client_id").any { p[it] != null }
             val identityChanged = p["panel_id"]?.let { it != prerequisitePanelId } == true
@@ -138,7 +128,8 @@ internal class DirectConfigPost(
             val prerequisite = autoSleepHttpApi.prerequisite()
             when (prerequisite.phase) {
                 HaPanelAreaPrerequisitePhase.ASSIGNED -> {
-                    autoSleepPrerequisiteOwner = prerequisite.authOwner ?: run {
+                    // A connection that changed during the check fails the admission baseline at commit.
+                    if (prerequisite.authOwner == null) {
                         call.respondText(
                             autoSleepConfigErrorJson(
                                 "auto-sleep-prerequisite-stale",
@@ -175,7 +166,6 @@ internal class DirectConfigPost(
             }
         }
         val previousAmbientSource = config.autoBrightnessHaEntity
-        var ambientSourceOwner: io.panelassistant.android.HaAuthOwner? = null
         p["auto_brightness_ha_entity"]?.takeIf { it.isNotBlank() && it != previousAmbientSource }?.let { entityId ->
             val connectionChangesBesideSource = p["ha_url"]?.trimEnd('/')?.let { it != config.haUrl.trimEnd('/') } == true ||
                 listOf("ha_token", "ha_refresh_token", "ha_token_expiry", "ha_client_id").any { p[it] != null }
@@ -192,7 +182,7 @@ internal class DirectConfigPost(
                 respondAutoBrightnessAction(call, validation.action)
                 return
             }
-            ambientSourceOwner = validation.authOwner ?: run {
+            if (validation.authOwner == null) {
                 call.respondText(
                     """{"ok":false,"error":"ha-source-validation-stale","message":"Home Assistant settings changed during the check. Try again."}""",
                     ContentType.Application.Json,
@@ -261,11 +251,8 @@ internal class DirectConfigPost(
         val liveApplied = ArrayList<String>()
         val livePending = ArrayList<String>()
         val liveRejected = ArrayList<String>()
-        var ambientSourceValidationStale = false
-        var autoSleepPrerequisiteStale = false
         var directAdmissionStale = false
         var executionRefused = false
-        var haBindingRefused = false
         var previous: ConfigBundle? = null
         val committed = withContext(Dispatchers.IO) {
             synchronized(directConfigMutationLock) {
@@ -299,24 +286,6 @@ internal class DirectConfigPost(
                     )
                     if (mutationPlan.isNoOp) return@synchronizedTransaction true
                     val credentials = planDirectCredentialSettings(config.haAuthSnapshot(), postedValues)
-                    if (credentials.changesAuth && requiresHaBindingAuthority(call)) {
-                        haBindingRefused = true
-                        return@synchronizedTransaction false
-                    }
-                    if (ambientSourceOwner != null &&
-                        (config.haAuthSnapshot().stableOwner() != ambientSourceOwner || config.autoBrightnessHaEntity != previousAmbientSource)
-                    ) {
-                        ambientSourceValidationStale = true
-                        return@synchronizedTransaction false
-                    }
-                    if (autoSleepPrerequisiteOwner != null &&
-                        (config.haAuthSnapshot().stableOwner() != autoSleepPrerequisiteOwner ||
-                            config.deviceUid != prerequisiteDeviceUid || config.panelId != prerequisitePanelId ||
-                            (config.autoSleep && config.presenceMode == PresenceMode.HOME_ASSISTANT))
-                    ) {
-                        autoSleepPrerequisiteStale = true
-                        return@synchronizedTransaction false
-                    }
                     previous = ConfigBundle.fromValues(
                         revisionValues(), kind = ConfigBundle.KIND_REVISION,
                         exportedAt = System.currentTimeMillis().toString(), exportedBy = config.panelId,
@@ -495,29 +464,6 @@ internal class DirectConfigPost(
             call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
             return
         }
-        if (haBindingRefused) {
-            respondHaBindingRefused(call)
-            return
-        }
-        if (ambientSourceValidationStale) {
-            call.respondText(
-                """{"ok":false,"error":"ha-source-validation-stale","message":"Home Assistant settings changed during the check. Try again."}""",
-                ContentType.Application.Json,
-                HttpStatusCode.Conflict,
-            )
-            return
-        }
-        if (autoSleepPrerequisiteStale) {
-            call.respondText(
-                autoSleepConfigErrorJson(
-                    "auto-sleep-prerequisite-stale",
-                    "Home Assistant settings changed during the Area check. Try again.",
-                ),
-                ContentType.Application.Json,
-                status = HttpStatusCode.Conflict,
-            )
-            return
-        }
         if (directAdmissionStale) {
             respondConfigMutation(
                 call,
@@ -615,17 +561,6 @@ internal class DirectConfigPost(
         } finally {
             InstallProgress.finishConfigMutation(configMutationTicket)
         }
-    }
-
-    private fun requiresHaBindingAuthority(call: OpCall): Boolean =
-        !call.origin.isLoopback && !call.origin.isUser && config.restApiAuthorization().off
-
-    private suspend fun respondHaBindingRefused(call: OpCall) {
-        call.respondText(
-            """{"ok":false,"error":"ha-binding-owner-required","message":"Home Assistant connection settings can be changed on the panel or from Home Assistant's sidebar."}""",
-            ContentType.Application.Json,
-            HttpStatusCode.Forbidden,
-        )
     }
 
     /**

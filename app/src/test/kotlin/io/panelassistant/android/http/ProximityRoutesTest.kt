@@ -21,7 +21,7 @@ class ProximityRoutesTest {
             paneldRoot({ emptySet() }, { false }, { "/setup" }) {
                 serveOperations(table)
                 route("/api/v1") {
-                    proximityRoutes(hasProximity = { true }, proximityJson = { "{\"present\":true}" }, calibrate = { action, id, _ -> received = "$action/$id"; true })
+                    proximityRoutes(hasProximity = { true }, proximityJson = { "{\"present\":true}" }, calibrate = { action, id -> received = "$action/$id"; true })
                 }
                 socketDoorOnto(table)
             }
@@ -40,7 +40,7 @@ class ProximityRoutesTest {
             paneldRoot({ emptySet() }, { false }, { "/setup" }) {
                 serveOperations(table)
                 route("/api/v1") {
-                    proximityRoutes(hasProximity = { true }, proximityJson = { "{\"present\":true}" }, calibrate = { action, id, _ -> received = "$action/$id"; true })
+                    proximityRoutes(hasProximity = { true }, proximityJson = { "{\"present\":true}" }, calibrate = { action, id -> received = "$action/$id"; true })
                 }
             }
         }
@@ -70,7 +70,7 @@ class ProximityRoutesTest {
                     proximityRoutes(
                         hasProximity = { present },
                         proximityJson = { "{\"present\":$present}" },
-                        calibrate = { action, id, _ -> received = "$action/$id"; accepted },
+                        calibrate = { action, id -> received = "$action/$id"; accepted },
                     )
                 }
             }

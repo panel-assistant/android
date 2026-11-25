@@ -75,9 +75,7 @@ internal fun bindAcceptedHello(
         } else {
             updateRest == null || config.durableCommit(updateRest)
         }
-        if (!recorded) return@synchronizedTransaction false
-        config.recordPanelAssistantGrant(accepted.capabilities)
-        true
+        recorded
     }
     if (!bound) return false
     io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.replace(config, route, accepted.haFacts, accepted.token)

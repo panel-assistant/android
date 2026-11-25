@@ -187,18 +187,14 @@ internal class CompanionBackupOperations(
      * are still the bytes captured (EXPECT). Anything written since, by a launch from outside ha-paneld,
      * refuses the restore. Every refusal leaves the live files as they were.
      */
-    fun repairInternalUrls(admit: () -> Boolean = { true }): InstallOperationResult {
-        val cancelled = InstallOperationResult("cancelled", InstallPresentation("operation-cancelled"))
-        if (!admit()) return cancelled
+    fun repairInternalUrls(): InstallOperationResult {
         val pkg = installedCompanionPackage() ?: return InstallOperationResult("no HA Companion app installed")
         if (pkg !in CompanionInstaller.SUPPORTED_PACKAGES || !AndroidInput.isPackage(pkg)) {
             return InstallOperationResult("HA Companion package is not supported")
         }
-        if (!admit()) return cancelled
         if (!ensureCompanionHelper()) {
             return InstallOperationResult("Companion URL repair needs the current Panel Assistant helper")
         }
-        if (!admit()) return cancelled
         val lease = when (
             val acquisition = CompanionDataLease.acquireArmed(
                 pkg,
@@ -211,11 +207,6 @@ internal class CompanionBackupOperations(
                 return InstallOperationResult("another Companion data operation is running; nothing was changed")
             CompanionDataLease.Acquisition.MarkerFailed ->
                 return InstallOperationResult("Companion operation safety marker could not be persisted; nothing was changed")
-        }
-        if (!admit()) {
-            // No helper call has stopped Companion. Release the lease without launching it.
-            lease.settle(possiblyInFlight = false) {}
-            return cancelled
         }
         // Until the helper replies to a call, assume it may still hold Companion data.
         var backup: CompanionHelperProtocol.BackupResult = CompanionHelperProtocol.BackupResult.Indeterminate
@@ -251,7 +242,6 @@ internal class CompanionBackupOperations(
                 if (prepared.repairedInternalUrls == 0) {
                     return InstallOperationResult("nothing to repair — every server already has an internal URL")
                 }
-                if (!admit()) return cancelled
                 restored = CompanionHelperProtocol.RestoreResult.INDETERMINATE
                 val result = helper.restore(pkg, prepared.files.associate { it.relativePath to it.file }, live)
                 restored = result

@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
 import io.panelassistant.android.platform.DaemonLongResult
 import io.panelassistant.android.platform.DaemonStreamResult
@@ -41,49 +42,6 @@ import org.junit.rules.TemporaryFolder
 
 class GuardDbTerminalRetirementRoutesTest {
     @get:Rule val temporary = TemporaryFolder()
-
-    @Test fun `retirement requires the original grant for intent and settles an accepted receipt after opt-out`() =
-        testApplication {
-            val fixture = fixture()
-            lateinit var revoke: () -> Unit
-            val pair = fixture.stagePair()
-            var revokeBeforeIntent = true
-            val dependencies = fixture.dependencies().copy(securityReady = {
-                if (revokeBeforeIntent) revoke()
-                true
-            })
-            application {
-                intercept(ApplicationCallPipeline.Setup) { context.mutableOriginConnectionPoint.remoteAddress = DIRECT_PEER }
-                paneldRoot(
-                    allowedHosts = { emptySet() }, setupNeedsUser = { false }, setupRedirectLocation = { "/setup" },
-                    directPeer = { DIRECT_PEER }, observeRestApi = { listener -> revoke = listener; AutoCloseable {} },
-                ) {
-                    route("/api/v1/guard-db") { guardDbTerminalRetirementRoute(dependencies, fixture.staging) }
-                }
-            }
-            suspend fun approve() {
-                assertEquals(HttpStatusCode.Accepted, postRetirement(fixture.body, DIRECT_PEER).status)
-                assertTrue(fixture.broker.approve(fixture.broker.pending().single().id))
-            }
-            approve()
-            val refused = postRetirement(fixture.body, DIRECT_PEER)
-            assertEquals(HttpStatusCode.Forbidden, refused.status)
-            assertEquals(RestApiGate.OFF_BODY, refused.bodyAsText())
-            assertEquals(GuardDbTerminalRetirementLoad.Absent, fixture.store.load())
-            assertTrue(fixture.transport.longCommands.isEmpty())
-            pair.forEach { assertTrue(it.exists()) }
-            revokeBeforeIntent = false
-            fixture.transport.onRetire = {
-                assertEquals(fixture.intent, (fixture.store.load() as GuardDbTerminalRetirementLoad.Valid).retirement)
-                revoke()
-            }
-            approve()
-            assertEquals(HttpStatusCode.OK, postRetirement(fixture.body, DIRECT_PEER).status)
-            assertEquals(listOf(fixture.retireCommand), fixture.transport.longCommands)
-            assertEquals(GuardDbTerminalRetirementState.COMPLETE,
-                (fixture.store.load() as GuardDbTerminalRetirementLoad.Valid).retirement.state)
-            pair.forEach { assertFalse(it.exists()) }
-        }
 
     @Test fun `exact approved terminal retirement sends once and identical completion is idempotent`() =
         testApplication {
@@ -531,6 +489,32 @@ class GuardDbTerminalRetirementRoutesTest {
             assertFalse(InstallProgress.running)
         }
 
+    @Test fun `an opt-out after approval refuses retirement before its intent is written`() = testApplication {
+        val fixture = fixture()
+        val restOff = java.util.concurrent.atomic.AtomicBoolean(false)
+        application {
+            intercept(ApplicationCallPipeline.Setup) { context.mutableOriginConnectionPoint.remoteAddress = DIRECT_PEER }
+            paneldRoot(
+                allowedHosts = { emptySet() }, setupNeedsUser = { false }, setupRedirectLocation = { "/setup" },
+                restApiAuthorization = {
+                    io.panelassistant.android.RestApiAuthorization(restOff.get(), null, 0, null, emptyList())
+                },
+                directPeer = { DIRECT_PEER },
+            ) {
+                route("/api/v1/guard-db") { guardDbTerminalRetirementRoute(fixture.dependencies(), fixture.staging) }
+            }
+        }
+        assertEquals(HttpStatusCode.Accepted, postRetirement(fixture.body, DIRECT_PEER).status)
+        assertTrue(fixture.broker.approve(fixture.broker.pending().single().id))
+        fixture.afterApproved = { restOff.set(true) }
+
+        val refused = postRetirement(fixture.body, DIRECT_PEER)
+        assertEquals(HttpStatusCode.Forbidden, refused.status)
+        assertEquals(RestApiGate.OFF_BODY, refused.bodyAsText())
+        assertEquals(GuardDbTerminalRetirementLoad.Absent, fixture.store.load())
+        assertTrue(fixture.transport.longCommands.isEmpty())
+    }
+
     private fun ApplicationTestBuilder.install(fixture: Fixture) {
         application {
             intercept(ApplicationCallPipeline.Setup) {
@@ -633,11 +617,11 @@ class GuardDbTerminalRetirementRoutesTest {
             store = store,
             establishSecurityEpoch = { securityEpoch.takeIf { debugOff } },
             securityReady = { debugOff && it == securityEpoch },
-            authorize = { call, operation, payload, summary ->
+            authorize = { call, payload, summary ->
                 val authorized = authorizeSensitiveRequest(
                     call = call,
                     peer = call.request.origin.remoteAddress,
-                    operation = operation,
+                    operation = SensitiveOperation.GUARD_DB_MAINTENANCE,
                     payload = payload,
                     summary = summary,
                     broker = broker,

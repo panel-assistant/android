@@ -34,9 +34,9 @@
       "state": "machine-cross-checked"
     },
     "api.intro.network": {
-      "text": "Aucune authentification ; LAN uniquement.",
-      "sourceHash": "e7668612168c85895e82396278494d86417ce8ea9a061693d39cdc18638abff6",
-      "state": "machine-cross-checked"
+      "text": "LAN only, when REST API is on.",
+      "sourceHash": "c24f7fdf36f9ae54f042d7711c4e940df91f349442aa06c27f38ed4ecfd3ddbf",
+      "state": "english-fallback"
     },
     "api.request.body": {
       "text": "corps de la requête ({type})",

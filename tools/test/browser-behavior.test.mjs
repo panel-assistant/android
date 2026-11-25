@@ -1001,31 +1001,6 @@ browserTest('Sensitivity preview survives transient HA source loss after its sen
   assert.equal(await page.locator('[data-config-group="Display"]').count(), 1);
   assert.equal(sensitivity, '10');
 });
-browserTest('Configure shows a localized camera approval challenge on the row and puts the panel value back', async (t) => {
-  const schema = [{ key: 'camera_enabled', label: 'Serve panel camera', group: 'System', type: 'BOOL', available: true }];
-  const harness = await startHarness((path, request) => {
-    if (path === '/api/v1/config/schema') return json(schema);
-    if (path === '/api/v1/config') {
-      if (request.method === 'POST') return json({ error: 'approval-required', message: 'Approve this change on the panel.' }, 202);
-      return json({ settings: { camera_enabled: false }, ha_expose: {}, ha_auth: {} });
-    }
-    if (path === '/api/v1/apps') return json({ apps: [] });
-    if (path === '/api/v1/radio') return json({ present: false });
-    if (path === '/api/v1/proximity') return json({ present: false });
-  }, () => fixture({ 'configure.approval.retry': '请在面板上批准此请求，然后重试。' }));
-  const browser = await chromium.launch({ executablePath: chrome, headless: true });
-  const page = await browser.newPage();
-  page.setDefaultTimeout(1_500);
-  t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
-  await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
-  const camera = page.locator('#cfg-camera_enabled [role="switch"]');
-  await camera.click();
-  const challenge = '请在面板上批准此请求，然后重试。';
-  await page.locator('#cfg-camera_enabled .cfg-row-message').getByText(challenge, { exact: true }).waitFor();
-  await page.waitForFunction((text) => document.getElementById('cfg-msg').textContent === text, challenge);
-  assert.equal(await camera.getAttribute('aria-checked'), 'false', 'an unapproved change is not shown as the panel value');
-});
-
 browserTest('Configure preserves the selected locale in its Display Sizing deep link', async (t) => {
   const schema = [{
     key: 'dashboard_zoom', label: '缩放', help: '帮助', helpLanguage: 'zh-Hans', group: 'Dashboard',

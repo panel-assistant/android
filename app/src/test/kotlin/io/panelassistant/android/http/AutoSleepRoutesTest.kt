@@ -31,9 +31,7 @@ class AutoSleepRoutesTest {
             override suspend fun prerequisite() = HaPanelAreaPrerequisite(
                 HaPanelAreaPrerequisitePhase.ASSIGNED, "Kitchen", "ok",
             )
-            override fun setSourceIncluded(
-                areaKey: String, sourceKey: String, included: Boolean, admit: () -> Boolean,
-            ): HaPresenceSourceUpdate {
+            override fun setSourceIncluded(areaKey: String, sourceKey: String, included: Boolean): HaPresenceSourceUpdate {
                 received = "$areaKey/$sourceKey/$included"
                 return outcome
             }
@@ -42,7 +40,7 @@ class AutoSleepRoutesTest {
                 listOf("binary_sensor.kitchen_zone", "binary_sensor.gone"), listOf("binary_sensor.gone"),
                 listOf(HaPresencePickerRow("binary_sensor.kitchen_zone", "Kitchen zone", "Kitchen", "occupancy", "group")),
             )
-            override fun setPresenceSources(entityIds: List<String>, admit: () -> Boolean): HaPresenceSourceUpdate {
+            override fun setPresenceSources(entityIds: List<String>): HaPresenceSourceUpdate {
                 chosenSet = entityIds
                 return HaPresenceSourceUpdate.UPDATED
             }

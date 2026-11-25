@@ -1,5 +1,7 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.security.SensitiveOperation
+import io.ktor.server.application.ApplicationCall
 import android.content.Context
 import android.os.SystemClock
 import io.panelassistant.android.Config
@@ -39,27 +41,25 @@ internal fun guardDbBootstrapDependencies(
     inspectInstalled = {
         inspectGuardDbCandidate(appContext, File(appContext.applicationInfo.sourceDir))
     },
-    settingsAuthority = { origin ->
-        guardDbSettingsAuthorityStore(appContext).materializeExact { write -> origin.runIfAdmitted(write) == true }
+    settingsAuthority = {
+        guardDbSettingsAuthorityStore(appContext).materializeExact()
     },
     client = GuardDbMaintenance.client,
     sentinelStore = guardDbSentinelStore(appContext),
     bootNonce = ::guardDbBootNonce,
     monotonicMs = SystemClock::elapsedRealtime,
     httpPort = { config.httpPort },
-    establishSecurityEpoch = { origin ->
-        RemoteDebugSecurityTransitionGate.establishDebugOffAuthority(CdpRelay::proveAbsent, remoteDebugOff) { write ->
-            origin.runIfAdmitted(write) == true
-        }
+    establishSecurityEpoch = {
+        RemoteDebugSecurityTransitionGate.establishDebugOffAuthority(CdpRelay::proveAbsent, remoteDebugOff)
     },
     securityReady = { expectedEpoch -> guardDbSecurityReady(expectedEpoch, remoteDebugOff) },
-    commitSentinel = { expectedEpoch, sentinel, origin ->
+    commitSentinel = { expectedEpoch, sentinel ->
         when (val authority = RemoteDebugSecurityTransitionGate.withEpoch(expectedEpoch) {
             if (sentinel.securityAuthorityEpoch != expectedEpoch || !guardDbSecurityReady(expectedEpoch, remoteDebugOff)) {
                 return@withEpoch GuardDbSentinelCommit.SecurityRefused
             }
             val store = guardDbSentinelStore(appContext)
-            val written = origin.runIfAdmitted { store.write(sentinel) } ?: return@withEpoch GuardDbSentinelCommit.RestRefused
+            val written = store.write(sentinel)
             val load = store.load()
             if (written && load is io.panelassistant.android.util.GuardDbSentinelLoad.Valid &&
                 load.sentinel == sentinel
@@ -73,16 +73,7 @@ internal fun guardDbBootstrapDependencies(
             is RemoteDebugAuthorityResult.Value -> authority.value
         }
     },
-    authorize = { call, operation, payload, summary ->
-        authorizeSensitiveRequest(
-            call = call,
-            peer = call.request.origin.remoteAddress,
-            operation = operation,
-            payload = payload,
-            summary = summary,
-            broker = LocalApprovalBroker.instance,
-        )
-    },
+    authorize = ::guardDbOwnerApproval,
     prepare = { manifest, schedule ->
         GuardDbArmCoordinator.prepare(
             appContext,
@@ -105,22 +96,11 @@ internal fun guardDbBootstrapDependencies(
     terminalRetirement = GuardDbTerminalRetirementRouteDependencies(
         client = GuardDbMaintenance.client,
         store = guardDbTerminalRetirementStore(appContext),
-        establishSecurityEpoch = { origin ->
-            RemoteDebugSecurityTransitionGate.establishDebugOffAuthority(CdpRelay::proveAbsent, remoteDebugOff) { write ->
-                origin.runIfAdmitted(write) == true
-            }
+        establishSecurityEpoch = {
+            RemoteDebugSecurityTransitionGate.establishDebugOffAuthority(CdpRelay::proveAbsent, remoteDebugOff)
         },
         securityReady = { expectedEpoch -> guardDbSecurityReady(expectedEpoch, remoteDebugOff) },
-        authorize = { call, operation, payload, summary ->
-            authorizeSensitiveRequest(
-                call = call,
-                peer = call.request.origin.remoteAddress,
-                operation = operation,
-                payload = payload,
-                summary = summary,
-                broker = LocalApprovalBroker.instance,
-            )
-        },
+        authorize = ::guardDbOwnerApproval,
     ),
 )
 
@@ -131,4 +111,15 @@ private fun guardDbSecurityReady(expectedEpoch: Long, remoteDebugOff: () -> Bool
         durableDebugOffEpoch = RemoteDebugSecurityTransitionGate::debugOffAuthorityEpoch,
         relayAbsent = CdpRelay::proveAbsent,
         remoteDebugOff = remoteDebugOff,
+    )
+
+/** The owner's on-panel approval for a Guard DB request from [call]'s direct peer. */
+private suspend fun guardDbOwnerApproval(call: ApplicationCall, payload: String, summary: String): Boolean =
+    authorizeSensitiveRequest(
+        call = call,
+        peer = call.request.origin.remoteAddress,
+        operation = SensitiveOperation.GUARD_DB_MAINTENANCE,
+        payload = payload,
+        summary = summary,
+        broker = LocalApprovalBroker.instance,
     )

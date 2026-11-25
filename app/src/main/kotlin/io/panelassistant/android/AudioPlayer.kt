@@ -39,9 +39,6 @@ object AudioPlayer {
         return object : AudioPlaybackRunFactory {
             override fun create(url: String) = createRun(url, false)
             override fun createSpeech(url: String) = createRun(url, true)
-            override fun createAuthorized(url: String, origin: CommandOrigin) =
-                createRun(url, speech = false, clip = AndroidAudioClip(origin = origin), origin = origin)
-
             override fun createStream(streamId: String): AudioPlaybackRun = io.panelassistant.android.media.StreamedSpeechRun(
                 streams ?: throw UnsupportedOperationException("this panel has no voice stream"),
                 streamId,
@@ -78,14 +75,12 @@ object AudioPlayer {
                 speech: Boolean,
                 clip: AudioClip = AndroidAudioClip(),
                 transfer: AudioTransfer = HttpAudioTransfer(MAX_AUDIO_BYTES),
-                origin: CommandOrigin? = null,
             ) = DownloadedAudioRun(
                 url = url,
                 createTemp = { File.createTempFile(TEMP_PREFIX, TEMP_SUFFIX, cacheDir) },
                 transfer = transfer,
                 clip = clip,
                 preparation = if (speech) AndroidPcmAudioPreparation() else null,
-                origin = origin,
             )
         }
     }
@@ -116,36 +111,28 @@ internal class DownloadedAudioRun(
     private val clip: AudioClip,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val preparation: AudioPlaybackPreparation? = null,
-    private val origin: CommandOrigin? = null,
 ) : AudioPlaybackRun {
     override suspend fun execute() {
-        var file: File? = null
+        val file = withContext(dispatcher) { createTemp() }
         var prepared: File? = null
         try {
-            val downloaded = withContext(dispatcher) {
-                if (origin?.admitsExecution() == false) return@withContext null
-                createTemp().also {
-                    file = it
-                    transfer.download(url, it)
-                }
-            } ?: return
+            withContext(dispatcher) { transfer.download(url, file) }
             coroutineContext.ensureActive()
-            if (origin?.admitsExecution() == false) return
             if (preparation != null) {
                 withContext(dispatcher) {
-                    val destination = File.createTempFile(AudioPlayer.TEMP_PREFIX, AudioPlayer.TEMP_SUFFIX, downloaded.parentFile)
+                    val destination = File.createTempFile(AudioPlayer.TEMP_PREFIX, AudioPlayer.TEMP_SUFFIX, file.parentFile)
                     prepared = destination
-                    preparation.prepare(downloaded, destination)
+                    preparation.prepare(file, destination)
                 }
             }
             coroutineContext.ensureActive()
-            clip.play(prepared ?: downloaded)
+            clip.play(prepared ?: file)
         } finally {
             withContext(NonCancellable + dispatcher) {
                 runCatching { transfer.close() }
                 runCatching { clip.close() }
                 prepared?.delete()
-                file?.delete()
+                file.delete()
             }
         }
     }
@@ -250,10 +237,7 @@ internal class HttpAudioTransfer(
 internal class AudioDownloadDeadlineExceeded : IOException("audio download deadline exceeded")
 
 /** The last step between Android's prepared callback and the speaker. */
-internal class PreparedAudioStart(
-    private val origin: CommandOrigin? = null,
-    private val canStart: () -> Boolean,
-) {
+internal class PreparedAudioStart(private val canStart: () -> Boolean) {
     @Volatile var cancelled = false
         private set
 
@@ -266,12 +250,11 @@ internal class PreparedAudioStart(
         if (cancelled || !canStart()) return false
         // Let Stop mark the clip cancelled during policy checks. Once playback is ready, serialize
         // the actual start with cancellation so the speaker cannot start after Stop returns.
-        fun startUnlessCancelled(): Boolean = synchronized(this) {
-            if (cancelled) return@synchronized false
+        synchronized(this) {
+            if (cancelled) return false
             start()
-            true
         }
-        return if (origin == null) startUnlessCancelled() else origin.runIfAdmitted(::startUnlessCancelled) == true
+        return true
     }
 }
 
@@ -279,10 +262,9 @@ internal class PreparedAudioStart(
 internal class AndroidAudioClip(
     private val usage: Int = AudioAttributes.USAGE_MEDIA,
     private val contentType: Int = AudioAttributes.CONTENT_TYPE_SPEECH,
-    origin: CommandOrigin? = null,
     canStart: () -> Boolean = { true },
 ) : AudioClip {
-    private val preparedStart = PreparedAudioStart(origin, canStart)
+    private val preparedStart = PreparedAudioStart(canStart)
     private val player = AtomicReference<MediaPlayer?>()
     private val owner = Handler(Looper.getMainLooper())
 

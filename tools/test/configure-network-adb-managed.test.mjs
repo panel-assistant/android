@@ -40,7 +40,6 @@ async function harness(projection) {
     ha_expose: {}, ha_auth: { configured: false }, renderer_pending: [],
     apply_pending: projection.applyPending || {}, apply_stalled: [],
     network_adb_managed: projection.managed === true,
-    network_adb_owner_switch: projection.ownerSwitch ?? null,
     network_adb_external: projection.external === true,
     hardened_mode: projection.hardened === true,
   };
@@ -90,7 +89,7 @@ for (const engine of engines) {
   const engineTest = engine.available ? test : test.skip;
 
   engineTest(`${engine.name}: while Keep ADB off holds ADB the Network ADB switch still works and says what one press does`, async (t) => {
-    const h = await open(engine, t, { managed: true, ownerSwitch: 'available', settings: { adb_keep_off: true },
+    const h = await open(engine, t, { managed: true, settings: { adb_keep_off: true },
       // A desired ON an older version queued while its lease held ADB.
       applyPending: {} });
     const row = h.p.locator('#cfg-network_adb');
@@ -109,7 +108,7 @@ for (const engine of engines) {
   });
 
   engineTest(`${engine.name}: a legacy security projection does not block either ADB switch`, async (t) => {
-    const h = await open(engine, t, { managed: true, ownerSwitch: null, hardened: true });
+    const h = await open(engine, t, { managed: true, hardened: true });
     const adb = h.p.locator('#cfg-network_adb');
     const keep = h.p.locator('#cfg-adb_keep_off');
     const adbToggle = adb.getByRole('switch');
@@ -151,7 +150,7 @@ for (const engine of engines) {
   });
 
   engineTest(`${engine.name}: a lease an earlier version left is never blamed on Keep ADB off`, async (t) => {
-    const h = await open(engine, t, { managed: true, ownerSwitch: 'available' });
+    const h = await open(engine, t, { managed: true });
     const row = h.p.locator('#cfg-network_adb');
     assert.equal(await row.locator('[role=switch]').getAttribute('aria-disabled'), 'false');
     assert.doesNotMatch(await row.innerText(), /Keep ADB off is on|Hardened mode/);

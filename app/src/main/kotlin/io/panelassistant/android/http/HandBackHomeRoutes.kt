@@ -1,7 +1,6 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.Config
-import io.panelassistant.android.withHomeCustody
 import io.panelassistant.android.control.TameController
 import io.panelassistant.android.control.HandBackHomeController
 import io.panelassistant.android.control.handBackHomeController
@@ -31,9 +30,9 @@ import kotlinx.coroutines.withContext
 internal data class HandBackHomeRouteDependencies(
     /** Packages this panel's device profile names as ones ha-paneld tames on this hardware. */
     val profileKnownPackages: () -> Set<String>,
-    val handBack: (Set<String>, () -> Boolean) -> HandBackHomeController.Result?,
+    val handBack: (Set<String>) -> HandBackHomeController.Result,
     /** Record that something outside the app disabled `pkg`, so hand-back can reverse it later. */
-    val recordTamed: (String, () -> Boolean) -> HandBackHomePolicy.RecordOutcome?,
+    val recordTamed: (pkg: String) -> HandBackHomePolicy.RecordOutcome,
     val restoreVendorBrightness: () -> String = { "untouched" },
 )
 
@@ -49,11 +48,7 @@ internal fun Route.handBackHomeRoutes(dependencies: HandBackHomeRouteDependencie
          */
         post("/hand-back-home", name = PanelAssistantTransportProtocol.MANAGE_HAND_BACK_HOME) {
             val profileKnown = withContext(Dispatchers.IO) { dependencies.profileKnownPackages() }
-            val result = withContext(Dispatchers.IO) {
-                if (!call.origin.admitsExecution()) return@withContext null
-                dependencies.handBack(profileKnown, call.origin.admitsExecution)
-            } ?: return@post call.refuseRestOptOut()
-            when (result) {
+            when (val result = withContext(Dispatchers.IO) { dependencies.handBack(profileKnown) }) {
                 is HandBackHomeController.Result.Refused -> call.respondText(
                     """{"ok":false,"error":${Json.str(refusalCode(result.reason))}""" +
                         result.originalHome?.let { ""","original_home":${Json.str(it)}""" }.orEmpty() + "}",
@@ -115,10 +110,7 @@ internal fun Route.handBackHomeRoutes(dependencies: HandBackHomeRouteDependencie
                 )
                 return@post
             }
-            val outcome = withContext(Dispatchers.IO) {
-                if (!call.origin.admitsExecution()) return@withContext null
-                dependencies.recordTamed(pkg, call.origin.admitsExecution)
-            } ?: return@post call.refuseRestOptOut()
+            val outcome = withContext(Dispatchers.IO) { dependencies.recordTamed(pkg) }
             val status = when (outcome) {
                 HandBackHomePolicy.RecordOutcome.RECORDED -> HttpStatusCode.OK
                 // Not an error the caller can fix by retrying differently: the panel simply will not claim a
@@ -153,24 +145,14 @@ internal fun handBackHomeDependencies(
 ): HandBackHomeRouteDependencies =
     HandBackHomeRouteDependencies(
         profileKnownPackages = profileKnownPackages,
-        handBack = { profileKnown, admit ->
-            var denied = false
-            val result = handBackHomeController(
+        handBack = { profileKnown ->
+            val tame = tameController()
+            handBackHomeController(
                 config = config,
-                tame = tameController(),
+                tame = tame,
                 setHome = setHome,
                 ownPackage = ownPackage(),
-                clearDesiredState = {
-                    withHomeCustody {
-                        config.synchronizedTransaction {
-                            // First durable effect. Once this succeeds the handback must finish in owner order.
-                            denied = !admit()
-                            !denied && config.clearHandBackDesiredState()
-                        }
-                    }
-                },
             ).handBack(profileKnown)
-            result.takeUnless { denied }
         },
         restoreVendorBrightness = {
             synchronized(io.panelassistant.android.platform.LocalRpcVendorScreen.CUSTODY_LOCK) {
@@ -189,19 +171,21 @@ internal fun handBackHomeDependencies(
                 }
             }
         },
-        recordTamed = { pkg, admit ->
-            tameController().recordExternallyTamed(pkg) { persistMarker ->
-                config.synchronizedTransaction {
-                    if (!admit()) return@synchronizedTransaction null
-                    if (!persistMarker()) return@synchronizedTransaction false
-                    // A package outside the desired set would be restored on the next reconcile.
-                    runCatching {
-                        val desired = config.tameVendorPackages
-                        if (pkg !in desired) config.setTameVendorPackages((desired + pkg).joinToString(" "))
+        recordTamed = { pkg ->
+            val tame = tameController()
+            val outcome = tame.recordExternallyTamed(pkg)
+            // An ownership marker outside the desired set is what the reconciler restores, so a recorded
+            // package has to join the desired set or the next wake would undo the provisioner's work.
+            if (outcome == HandBackHomePolicy.RecordOutcome.RECORDED) {
+                runCatching {
+                    val desired = config.tameVendorPackages.toMutableList()
+                    if (pkg !in desired) {
+                        desired += pkg
+                        config.setTameVendorPackages(desired.joinToString(" "))
                     }
-                    true
                 }
             }
+            outcome
         },
     )
 

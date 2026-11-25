@@ -12,7 +12,6 @@ import android.content.Context
 import android.util.Log
 import io.panelassistant.android.Config
 import io.panelassistant.android.DiscoveryResult
-import io.panelassistant.android.GuidedSetupPresence
 import io.panelassistant.android.HaDiscovery
 import io.panelassistant.android.RendererResolver
 import io.panelassistant.android.commitSetupHomeDashboardChoice
@@ -53,41 +52,30 @@ internal class SetupState(
         effectiveDashboardIsBuiltin() &&
             haSignInPending(config.haUrl, config.haToken, config.haRefreshToken)
 
-    fun attest(admit: () -> Boolean = { true }): Boolean {
+    fun attest() {
         // A human at the panel (or looking at it) confirms the dashboard is actually
         // showing. Bound to the current configuration fingerprint, so changing the URL,
         // renderer or account silently voids it and the journey re-arms — nothing to
         // expire, nothing to clean up.
-        val fingerprint = setupProofFingerprint()
-        val complete = SetupJourney.evaluate(setupJourneyInputs(attestation = fingerprint)).complete
-        return config.synchronizedTransaction {
-            if (!admit()) return@synchronizedTransaction false
-            config.setupRenderAttestation = fingerprint
-            if (complete && fingerprint == setupProofFingerprint()) config.setupEverCompleted = true
-            true
-        }
+        config.setupRenderAttestation = setupProofFingerprint()
+        if (SetupJourney.evaluate(setupJourneyInputs()).complete) config.setupEverCompleted = true
     }
 
-    fun confirmIdentity(admit: () -> Boolean): Boolean = config.synchronizedTransaction {
+    fun confirmIdentity() {
         // Separate from POST /config on purpose. The panel name is an ordinary setting and
         // goes through the usual validated path; what this records is that a human saw the
         // consequence and accepted it, which is not a setting and must never appear on the
         // Configure form, in a config bundle or as a Home Assistant entity.
-        if (!admit()) return@synchronizedTransaction false
         config.setupIdentityConfirmed = true
-        true
     }
 
-    fun chooseHomeDashboard(admit: () -> Boolean): Boolean? {
+    fun chooseHomeDashboard(): Boolean {
         // Records that the dashboard question was answered — including "follow the account's
         // default", which leaves home_dashboard blank and is otherwise indistinguishable from
         // never having been asked. The value itself is an ordinary setting and has already
         // arrived via POST /config; no renderer side-effect here, because the first load stays
         // held until the entity-filter answer that necessarily follows this step.
-        val recorded = config.synchronizedTransaction {
-            if (admit()) config.commitSetupHomeDashboardChoice() else null
-        } ?: return null
-        if (!recorded) return false
+        if (!config.commitSetupHomeDashboardChoice()) return false
         // The entity-filter question is next, and it needs a COUNT — but on a fresh panel
         // every scan trigger is gated on dashboard_entity_learning, the very setting that
         // question asks about, so nothing would ever produce one and the card showed a
@@ -104,7 +92,7 @@ internal class SetupState(
         return true
     }
 
-    fun answerEntityFilter(admit: () -> Boolean): Boolean? {
+    fun answerEntityFilter(): Boolean {
         // Records that the question was ANSWERED, which is what releases the renderer's
         // first load. Turning the filter on is an ordinary setting and goes through POST
         // /config first, so by the time this arrives the filter is already committed and the
@@ -112,12 +100,11 @@ internal class SetupState(
         // loads. Recording the answer here rather than inferring it from the setting is what
         // lets a user decline and still get a dashboard.
         val recorded = config.synchronizedTransaction {
-            if (!admit()) return@synchronizedTransaction null
             if (config.dashboardEntityServerManaged) false else {
                 config.setupEntityFilterAnswered = true
                 true
             }
-        } ?: return null
+        }
         if (!recorded) return false
         if (effectiveDashboardIsBuiltin()) {
             // The renderer has been sitting on the pre-render surface waiting for exactly
@@ -132,12 +119,6 @@ internal class SetupState(
         return true
     }
 
-    fun noteGuidedPresence(admit: () -> Boolean): Boolean = config.synchronizedTransaction {
-        if (!admit()) return@synchronizedTransaction false
-        GuidedSetupPresence.noteHeartbeat(android.os.SystemClock.elapsedRealtime())
-        true
-    }
-
     /** Whether setup is waiting on a person — the one gate every first-run affordance shares. */
     fun setupComplete(): Boolean = SetupJourney.evaluate(setupJourneyInputs()).complete
 
@@ -150,7 +131,7 @@ internal class SetupState(
      * The renderer snapshot uses the same resolver the launcher does, so what setup reports and what the
      * panel actually opens cannot disagree.
      */
-    private fun setupJourneyInputs(attestation: String = config.setupRenderAttestation): SetupJourney.Inputs {
+    private fun setupJourneyInputs(): SetupJourney.Inputs {
         val resolved = system.resolveDashboard(config.dashboardPackage)
         val renderer = when {
             resolved == SystemController.BUILTIN_DASHBOARD -> SetupJourney.RendererChoice.Builtin
@@ -169,7 +150,7 @@ internal class SetupState(
             // A human said so, and against this exact configuration — the only proof a foreign renderer
             // can ever have. A stale attestation (fingerprint mismatch) is NONE, not "stale proof": the
             // journey should simply ask again rather than explain bookkeeping.
-            attestation.isNotBlank() && attestation == fingerprint ->
+            config.setupRenderAttestation.isNotBlank() && config.setupRenderAttestation == fingerprint ->
                 SetupJourney.RenderProof(
                     source = SetupJourney.ProofSource.USER_ATTESTED,
                     certain = true,

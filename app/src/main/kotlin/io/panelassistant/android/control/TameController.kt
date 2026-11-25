@@ -374,10 +374,7 @@ class TameController(
      * ownership record only, and an owned package outside the desired set is what the reconciler treats as
      * "restore this".
      */
-    internal fun recordExternallyTamed(
-        pkg: String,
-        commitMarker: (() -> Boolean) -> Boolean?,
-    ): HandBackHomePolicy.RecordOutcome? {
+    internal fun recordExternallyTamed(pkg: String): HandBackHomePolicy.RecordOutcome {
         // The same brick-guard the tame path uses. Without it a caller could claim ownership of a critical
         // package -- including this app's OTHER application id during the migration -- and an ownership
         // marker is exactly what puts a package into the hand-back set and the replacement-home ranking.
@@ -393,20 +390,14 @@ class TameController(
         val key = TameStatePolicy.markerKey(pkg)
         // Idempotent: a provisioning run that is repeated, or that reports the same package twice, must not
         // overwrite the captured mode with the post-tame one.
-        val alreadyRecorded = runCatching { state.contains(key) }.getOrDefault(false)
-        val mode = if (alreadyRecorded) {
-            null
-        } else {
-            observeOverlayMode(pkg)?.takeIf(TameStatePolicy::validOverlayMode)
-                ?: return HandBackHomePolicy.RecordOutcome.UNKNOWN
+        if (runCatching { state.contains(key) }.getOrDefault(false)) {
+            return HandBackHomePolicy.RecordOutcome.RECORDED
         }
-        val persisted = commitMarker {
-            // Another recorder may have committed the first mode while this one observed Android.
-            runCatching {
-                state.contains(key) ||
-                    (mode != null && state.commitWithDurableVisibility { putString(key, mode) })
-            }.getOrDefault(false)
-        } ?: return null
+        val mode = observeOverlayMode(pkg)?.takeIf(TameStatePolicy::validOverlayMode)
+            ?: return HandBackHomePolicy.RecordOutcome.UNKNOWN
+        val persisted = runCatching {
+            state.commitWithDurableVisibility { putString(key, mode) }
+        }.getOrDefault(false)
         return if (persisted) {
             HandBackHomePolicy.RecordOutcome.RECORDED
         } else {

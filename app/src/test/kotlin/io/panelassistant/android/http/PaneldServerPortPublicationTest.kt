@@ -88,8 +88,7 @@ class PaneldServerPortPublicationTest {
         private val persistence = JdbcStatePersistence(database)
         private val writer = Executors.newSingleThreadExecutor()
         private val prefs = SqliteStatePreferences(persistence, writer).also {
-            check(it.edit().putString("panel_id", "port-publication")
-                .putBoolean(Config.UI_ROUTES_CLOSED_PREF, true).commit())
+            check(it.edit().putString("panel_id", "port-publication").commit())
         }
         val config = Config(prefs)
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -115,7 +114,7 @@ class PaneldServerPortPublicationTest {
         }
         fun Any.readField(name: String): Any? = javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this)
         fun assertHttp(port: Int) {
-            val connection = URL("http://127.0.0.1:$port/api/v1/radio").openConnection().apply {
+            val connection = URL("http://127.0.0.1:$port/test").openConnection().apply {
                 connectTimeout = 2_000
                 readTimeout = 2_000
             } as java.net.HttpURLConnection

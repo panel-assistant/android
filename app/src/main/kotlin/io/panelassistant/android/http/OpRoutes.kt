@@ -71,12 +71,6 @@ internal abstract class OpCall {
 internal suspend fun OpCall.refuseRestOptOut() =
     respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
 
-/** Release a buffered read only while the grant captured at HTTP admission is still live. */
-internal suspend fun OpCall.respondRestRead(text: String, contentType: ContentType) {
-    if (origin.admitsExecution()) respondText(text, contentType)
-    else refuseRestOptOut()
-}
-
 internal class OpCallRequest(
     val queryParameters: Parameters,
     val headers: Headers,
@@ -198,7 +192,7 @@ internal class ManageOpCall(
     override suspend fun respondBytes(bytes: ByteArray, contentType: ContentType?, status: HttpStatusCode?) {
         val type = contentType ?: ContentType.Application.OctetStream
         val blobs = managed.blobs ?: return failNoBlobs()
-        answer(status ?: HttpStatusCode.OK, JSONObject().put("blob", blobs.put(bytes, type.toString(), origin.admitsExecution)), type)
+        answer(status ?: HttpStatusCode.OK, JSONObject().put("blob", blobs.put(bytes, type.toString())), type)
     }
 
     override suspend fun respondRedirect(url: String, permanent: Boolean) {

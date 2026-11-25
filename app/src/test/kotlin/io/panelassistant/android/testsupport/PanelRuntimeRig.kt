@@ -1,7 +1,6 @@
 package io.panelassistant.android.testsupport
 
 import io.panelassistant.android.testsupport.scratchDirectory
-
 import android.content.ContentResolver
 import android.content.Context
 import android.content.ContextWrapper
@@ -245,7 +244,6 @@ internal abstract class PanelRuntimeRig {
         systemAccessibility: io.panelassistant.android.platform.AccessibilityActions =
             io.panelassistant.android.input.PanelAccessibilityService,
         onZigbeeExplicitRetry: () -> Unit = {},
-        zigbeeController: ZigbeeController? = null,
         onBluetoothProxyChanged: (offerPermissions: Boolean) -> Unit = {},
         /** Retires a queued HTTP value an external command superseded; a test records the keys. */
         onExternalSettingApplied: (String) -> Boolean = { true },
@@ -360,7 +358,7 @@ internal abstract class PanelRuntimeRig {
         val autoSleepConfigChanges = AtomicInteger()
 
         val ledEffect = LedEffectController(led)
-        val zigbee = zigbeeController ?: ZigbeeController(fakeProfile(), FakeRootShell())
+        val zigbee = ZigbeeController(fakeProfile(), FakeRootShell())
         val metrics = io.panelassistant.android.control.FakeMetricSource(
             governor = cpuGovernor,
             availableGovernors = cpuGovernor?.let { "performance powersave schedutil" },
@@ -457,7 +455,7 @@ internal abstract class PanelRuntimeRig {
             goBack = navigation::back,
             kioskRecover = kioskRecover,
             onAutoSleepConfigChanged = { autoSleepConfigChanges.incrementAndGet() },
-            onZigbeeExplicitRetry = { admit -> if (admit()) onZigbeeExplicitRetry() },
+            onZigbeeExplicitRetry = onZigbeeExplicitRetry,
             onBluetoothProxyChanged = onBluetoothProxyChanged,
             onExternalSettingApplied = onExternalSettingApplied,
             helperSend = helperSend ?: io.panelassistant.android.util.HelperClient::send,

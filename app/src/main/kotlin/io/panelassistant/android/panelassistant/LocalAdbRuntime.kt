@@ -25,7 +25,10 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 
-internal data class LocalAdbState(val managed: Boolean, val recoveryHold: Boolean, val securityUnverified: Boolean = false, val buildId: String = BuildConfig.HELPER_BUILD_ID)
+internal data class LocalAdbState(val managed: Boolean, val recoveryHold: Boolean, val securityUnverified: Boolean = false, val buildId: String = BuildConfig.HELPER_BUILD_ID) {
+    /** Panel Assistant holds network ADB off, with no recovery reopen and a verified security state. */
+    val managedOff: Boolean get() = managed && !recoveryHold && !securityUnverified
+}
 internal interface LocalAdbEndpoint {
     fun state(): LocalAdbState?
     fun arm(nonce: String): Boolean

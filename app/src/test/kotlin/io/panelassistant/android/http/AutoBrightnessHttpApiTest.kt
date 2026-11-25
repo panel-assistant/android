@@ -24,9 +24,9 @@ class AutoBrightnessHttpApiTest {
         assertEquals(503, validation.action.statusCode)
         assertFalse(JSONObject(validation.action.json).getBoolean("ok"))
         listOf(
-            requireNotNull(api.selectHaSource(null) { true }),
-            requireNotNull(api.resetHistory { true }),
-            requireNotNull(api.resumeFullAuto { true }),
+            api.selectHaSource(null),
+            api.resetHistory(),
+            api.resumeFullAuto(),
         ).forEach { action ->
             assertEquals(503, action.statusCode)
             assertFalse(JSONObject(action.json).getBoolean("ok"))

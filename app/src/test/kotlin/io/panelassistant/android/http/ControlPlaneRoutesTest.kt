@@ -1,8 +1,6 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.backup.PanelBackup
-import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.ByteLimitExceeded
 import io.panelassistant.android.util.BoundedStreams
@@ -10,7 +8,6 @@ import io.panelassistant.android.util.InstallOutcome
 import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.InstallProgress
 import io.ktor.client.request.get
-import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsBytes
@@ -19,19 +16,13 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
-import io.ktor.server.cio.CIO
-import io.ktor.server.engine.embeddedServer
-import io.ktor.server.response.ApplicationSendPipeline
 import io.ktor.server.routing.routing
 import io.ktor.server.routing.post
 import io.ktor.server.response.respondText
 import io.ktor.server.application.call
 import io.ktor.server.testing.testApplication
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -45,143 +36,9 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
 import java.io.File
-import java.io.IOException
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.net.http.HttpTimeoutException
-import java.time.Duration
-import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 class ControlPlaneRoutesTest {
     @get:Rule val temporary = TemporaryFolder()
-
-    @Test
-    fun `HTTP backup withholds an archive built after REST opt out`() {
-        PaneldServerHttpFixture().use { fixture ->
-            val config = fixture.config
-            activateManagedRestPolicy(config)
-            val restApi = requireNotNull(SettingsRegistry.spec("rest_api"))
-            assertTrue(config.commitRaw(restApi, "true"))
-            val building = CompletableDeferred<Unit>()
-            val release = CompletableDeferred<Unit>()
-            val files = mutableListOf<File>()
-            val sample = "archive fixture"
-            var peer = "192.168.50.20"
-            testApplication {
-                application {
-                    paneldRoot(
-                        allowedHosts = { emptySet() }, setupNeedsUser = { false },
-                        setupRedirectLocation = { error("unused") },
-                        restApiAuthorization = config::restApiAuthorization, directPeer = { peer },
-                    ) {
-                        controlPlaneRoutes(dependencies(buildBackup = { _, _ ->
-                            building.complete(Unit)
-                            release.await()
-                            val file = File.createTempFile("test-backup-", ".hpb", fixture.directory)
-                            file.writeText(sample)
-                            files += file
-                            PanelBackup.Artifact(file)
-                        }))
-                    }
-                }
-                suspend fun download() = client.post("/api/v1/backup") {
-                    contentType(ContentType.Application.FormUrlEncoded)
-                    setBody("allow_plaintext=1&include_companion=0")
-                }
-                coroutineScope {
-                    val pending = async { download() }
-                    try {
-                        withTimeout(10_000) { building.await() }
-                        assertTrue(config.commitRaw(restApi, "false"))
-                    } finally {
-                        release.complete(Unit)
-                    }
-                    val refused = pending.await()
-                    assertEquals(refused.bodyAsText(), HttpStatusCode.Forbidden, refused.status)
-                    assertEquals(RestApiGate.OFF_BODY, refused.bodyAsText())
-                    assertNull(refused.headers[HttpHeaders.ContentDisposition])
-                    assertTrue(files.none(File::exists))
-                }
-                assertTrue(config.commitRaw(restApi, "true"))
-                assertEquals(sample, download().bodyAsText())
-                assertTrue(config.commitRaw(restApi, "false"))
-                peer = "127.0.0.1"
-                assertEquals(sample, download().bodyAsText())
-                assertEquals(3, files.size)
-                assertTrue(files.none(File::exists))
-                assertOperationLaneReleased()
-            }
-        }
-    }
-
-    @Test
-    fun `HTTP backup revoked during delivery fails as an incomplete download`() {
-        PaneldServerHttpFixture().use { fixture ->
-            val config = fixture.config
-            activateManagedRestPolicy(config)
-            val restApi = requireNotNull(SettingsRegistry.spec("rest_api"))
-            assertTrue(config.commitRaw(restApi, "true"))
-            val revokeFirstDownload = AtomicBoolean(true)
-            val files = ConcurrentLinkedQueue<File>()
-            val sample = "archive fixture".toByteArray()
-            val server = embeddedServer(CIO, host = "127.0.0.1", port = 0) {
-                sendPipeline.intercept(ApplicationSendPipeline.After) {
-                    if (revokeFirstDownload.compareAndSet(true, false)) {
-                        check(config.commitRaw(restApi, "false"))
-                        check(config.commitRaw(restApi, "true"))
-                    }
-                }
-                paneldRoot(
-                    allowedHosts = { emptySet() }, setupNeedsUser = { false },
-                    setupRedirectLocation = { error("unused") },
-                    restApiAuthorization = config::restApiAuthorization,
-                    directPeer = { "192.168.50.20" },
-                    observeRestApi = config::observeRestApiOptOut,
-                    serializeAdmission = config::synchronizedTransaction,
-                ) {
-                    controlPlaneRoutes(dependencies(buildBackup = { _, _ ->
-                        val file = File.createTempFile("test-backup-", ".hpb", fixture.directory)
-                        file.writeBytes(sample)
-                        files.add(file)
-                        PanelBackup.Artifact(file)
-                    }))
-                }
-            }.start(wait = false)
-            try {
-                val port = runBlocking { withTimeout(5_000) { server.engine.resolvedConnectors().single().port } }
-                val client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
-                    .connectTimeout(Duration.ofSeconds(5)).build()
-                val request = HttpRequest.newBuilder(URI("http://127.0.0.1:$port/api/v1/backup"))
-                    .timeout(Duration.ofSeconds(5))
-                    .header(HttpHeaders.ContentType, ContentType.Application.FormUrlEncoded.toString())
-                    .POST(HttpRequest.BodyPublishers.ofString("allow_plaintext=1&include_companion=0"))
-                    .build()
-                fun download() = client.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray())
-                    .get(5, TimeUnit.SECONDS)
-
-                val failure = assertThrows(ExecutionException::class.java) { download() }.cause
-                assertTrue(failure is IOException && failure !is HttpTimeoutException)
-                assertEquals(1, files.size)
-                assertTrue(files.none(File::exists))
-                assertOperationLaneReleased()
-
-                val fresh = download()
-                assertEquals(200, fresh.statusCode())
-                assertEquals(sample.size.toLong(), fresh.headers().firstValueAsLong(HttpHeaders.ContentLength).orElseThrow())
-                assertArrayEquals(sample, fresh.body())
-                assertEquals(2, files.size)
-                assertTrue(files.none(File::exists))
-                assertOperationLaneReleased()
-            } finally {
-                server.stop(0, 1_000)
-            }
-        }
-    }
 
     @Test
     fun playRoutesParseBoundedBodiesAndReflectAudioAdmission() = testApplication {
@@ -191,7 +48,7 @@ class ControlPlaneRoutesTest {
             routing {
                 controlPlaneRoutes(
                     dependencies(
-                        playAudio = { url, _ -> admitting.also { if (it) accepted += url } },
+                        playAudio = { url -> admitting.also { if (it) accepted += url } },
                     ),
                 )
             }
@@ -222,43 +79,6 @@ class ControlPlaneRoutesTest {
     }
 
     @Test
-    fun componentOwnerReceivesTheGrantOfEachAcceptedRequest() {
-        PaneldServerHttpFixture().use { fixture ->
-            val config = fixture.config
-            activateManagedRestPolicy(config)
-            val setting = requireNotNull(SettingsRegistry.spec("rest_api"))
-            assertTrue(config.commitRaw(setting, "true"))
-            val grants = mutableListOf<CommandOrigin>()
-            var peer = "192.0.2.1"
-            testApplication {
-                application {
-                    paneldRoot(
-                        allowedHosts = { emptySet() }, setupNeedsUser = { false },
-                        setupRedirectLocation = { error("unused") },
-                        restApiAuthorization = config::restApiAuthorization, directPeer = { peer },
-                        observeRestApi = config::observeRestApiOptOut,
-                        serializeAdmission = config::synchronizedTransaction,
-                    ) {
-                        controlPlaneRoutes(dependencies(installComponent = { _, _, _, origin ->
-                            grants += origin
-                            true
-                        }))
-                    }
-                }
-                assertJsonPost("name=companion", HttpStatusCode.OK, """{"status":"started"}""")
-                assertTrue(grants.single().admitsRestExecution())
-                assertTrue(config.commitRaw(setting, "false"))
-                peer = "127.0.0.1"
-                assertJsonPost("name=companion", HttpStatusCode.OK, """{"status":"started"}""")
-                assertTrue(config.commitRaw(setting, "true"))
-                peer = "192.0.2.1"
-                assertJsonPost("name=companion", HttpStatusCode.OK, """{"status":"started"}""")
-                assertEquals(listOf(false, true, true), grants.map { it.admitsRestExecution() })
-            }
-        }
-    }
-
-    @Test
     fun componentRouteValidatesBeforeAdmissionAndPreservesBusyContract() = testApplication {
         val admitted = mutableListOf<Triple<String, String, String>>()
         var admitting = true
@@ -267,7 +87,7 @@ class ControlPlaneRoutesTest {
                 controlPlaneRoutes(
                     dependencies(
                         installedComponentVersion = { name -> if (name == "companion") "0.9.3" else null },
-                        installComponent = { name, action, version, _ ->
+                        installComponent = { name, action, version ->
                             admitted += Triple(name, action, version)
                             admitting
                         },
@@ -1130,6 +950,31 @@ class ControlPlaneRoutesTest {
         assertEquals(0L, uploadStagingLimit(usableBytes = Long.MAX_VALUE, maxPayloadBytes = -1L))
     }
 
+    @Test fun aBackupCancelledAsItsBuildHandsBackIsDeletedAndReleasesTheLane() = runBlocking {
+        val file = File(temporary.root, "cancelled-backup.hpb")
+        lateinit var request: kotlinx.coroutines.Job
+        request = launch {
+            deliverBackupInLane(
+                build = {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        file.writeText("sensitive archive")
+                        // The request ends while the IO build is handing its artifact back.
+                        request.cancel()
+                        java.io.Closeable { file.delete() }
+                    }
+                },
+                stateUnavailable = { false },
+                deliver = { _, release ->
+                    kotlinx.coroutines.delay(1)
+                    release()
+                },
+            )
+        }
+        request.join()
+        assertFalse("the cancelled backup's file was deleted", file.exists())
+        assertFalse("the operation lane was released", InstallProgress.running)
+    }
+
     @Test fun uploadedApkReturnsItsBoundedFailureReasonForProgressAndReleasesInput() = runBlocking {
         val pending = PendingUploadStore(monotonicMs = { 0L }).apply { open() }
         val lease = (pending.begin() as PendingUploadStore.BeginResult.Granted).lease
@@ -1272,8 +1117,8 @@ class ControlPlaneRoutesTest {
     }
 
     private fun dependencies(
-        playAudio: (String, CommandOrigin) -> Boolean = { _, _ -> true },
-        installComponent: (String, String, String, CommandOrigin) -> Boolean = { _, _, _, _ -> true },
+        playAudio: (String) -> Boolean = { true },
+        installComponent: (String, String, String) -> Boolean = { _, _, _ -> true },
         installedComponentVersion: (String) -> String? = { null },
         buildBackup: suspend (CompanionBackupRequest, String) -> PanelBackup.Artifact = { _, _ ->
             PanelBackup.Artifact(temporary.newFile("unused-backup.hpb"))

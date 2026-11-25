@@ -31,7 +31,7 @@ class ServiceComponentOperationsTest {
         val holder = InstallProgress.start("restore")
         assertNotNull(holder)
 
-        val admitted = operations().installComponent("companion", "install", "", CommandOrigin.panelAssistant())
+        val admitted = operations().installComponent("companion", "install", "")
 
         assertFalse(admitted)
         assertTrue(InstallProgress.running)
@@ -41,35 +41,23 @@ class ServiceComponentOperationsTest {
 
     @Test fun retiredPanelPickerNeverStartsAnOperation() {
         var started = 0
-        assertFalse(operations().installComponent("paneld", "install", "v1.0", CommandOrigin.panelAssistant()) { started++ })
+        assertFalse(operations().installComponent("paneld", "install", "v1.0") { started++ })
         assertFalse(InstallProgress.running)
         assertEquals(0, started)
     }
 
     @Test fun anInstallThatFailsStillReleasesTheLaneWithItsError() {
-        val admitted = operations(profile = { error("no profile") }).installComponent("companion", "install", "2026.1.1", CommandOrigin.panelAssistant())
+        val admitted = operations(profile = { error("no profile") }).installComponent("companion", "install", "2026.1.1")
 
         assertTrue(admitted)
         awaitLaneReleased()
         assertEquals("error: no profile", InstallProgress.message)
     }
 
-    @Test fun aQueuedInstallReleasesItsTicketWhenTheOriginalGrantEnds() {
-        var allowed = true
-        val origin = CommandOrigin.peer("192.0.2.1").withExecutionAdmission(admit = { allowed })
-        val admitted = operations().installComponent("companion", "install", "2026.1.1", origin) {
-            allowed = false
-        }
-
-        assertTrue(admitted)
-        awaitLaneReleased()
-        assertEquals("cancelled", InstallProgress.message)
-    }
-
     @Test fun anInstallAdmittedAsTheServiceStopsDoesNotStrandTheLane() {
         scope.cancel()
 
-        val admitted = operations().installComponent("companion", "install", "", CommandOrigin.panelAssistant())
+        val admitted = operations().installComponent("companion", "install", "")
 
         assertTrue(admitted)
         awaitLaneReleased()

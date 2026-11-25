@@ -1,6 +1,5 @@
 package io.panelassistant.android.media
 
-import io.panelassistant.android.CommandOrigin
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -112,29 +111,6 @@ class AudioPlaybackCoordinatorTest {
         assertEquals(2L, coordinator.snapshot().generation)
         assertTrue(coordinator.close(1_000L))
         assertEquals(1, runs.getValue("second").cancelCalls)
-    }
-
-    @Test fun aRevokedQueuedRequestLeavesThePlayingAnnouncementAlone() = runTest {
-        val events = mutableListOf<String>()
-        val active = AtomicInteger()
-        val maximum = AtomicInteger()
-        var currentGrant = 1
-        val directOrigin = CommandOrigin.peer("192.0.2.1").withExecutionAdmission(admit = { currentGrant == 1 })
-        val factory = object : AudioPlaybackRunFactory {
-            override fun create(url: String) = FakeRun(url, events, active, maximum)
-            override fun createAuthorized(url: String, origin: CommandOrigin) = create(url)
-        }
-        val coordinator = AudioPlaybackCoordinator(factory, StandardTestDispatcher(testScheduler))
-        assertTrue(coordinator.submit("playing", directOrigin))
-        runCurrent()
-        val playing = coordinator.snapshot()
-        assertTrue(coordinator.submit("queued", directOrigin))
-        currentGrant = 2
-        runCurrent()
-
-        assertEquals(listOf("start:playing"), events)
-        assertEquals(playing, coordinator.snapshot())
-        assertTrue(coordinator.close(1_000L))
     }
 
     @Test fun queuedReplacementsConflateToTheNewestRequest() = runTest {

@@ -1,7 +1,5 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.CommandOrigin
-
 import android.content.Context
 import android.util.Log
 import io.panelassistant.android.Config
@@ -23,8 +21,8 @@ internal fun controlPlaneDependencies(
     config: Config,
     scope: CoroutineScope,
     pendingApks: PendingUploadStore,
-    playAudio: (String, CommandOrigin) -> Boolean,
-    onInstallComponent: (String, String, String, CommandOrigin) -> Boolean,
+    playAudio: (String) -> Boolean,
+    onInstallComponent: (String, String, String) -> Boolean,
     buildBackupArtifact: (CompanionBackupRequest, String) -> PanelBackup.Artifact,
     streamableBackup: () -> PanelBackupBuilder.Streamable,
 ): ControlPlaneRouteDependencies = ControlPlaneRouteDependencies(

@@ -1,5 +1,6 @@
 package io.panelassistant.android.panelassistant
 
+import io.panelassistant.android.security.ApprovalBroker
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
@@ -2642,7 +2643,7 @@ class PanelAssistantTransportOwnerTest {
             done(command.admit() ?: result)
         }
 
-        override fun approvalState(approvalId: String) = PanelAssistantApprovalState.PENDING
+        override fun approvalState(approvalId: String) = ApprovalBroker.State.PENDING
 
         override fun withdrawApproval(approvalId: String) {
             withdrawn += approvalId

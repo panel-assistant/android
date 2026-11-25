@@ -104,7 +104,7 @@ internal class PanelCommandDispatcher(
     // A successfully executed remote setting is newer truth than any HTTP generation which timed out
     // ahead of it, even though their dispatcher conflation keys intentionally differ.
     private val onExternalSettingApplied: (String) -> Boolean = { true },
-    private val onZigbeeExplicitRetry: (admit: () -> Boolean) -> Unit = {},
+    private val onZigbeeExplicitRetry: () -> Unit = {},
     // The root helper's command line, for the button backlight.
     private val helperSend: (String) -> String? = HelperClient::send,
     private val onAutoSleepConfigChanged: (Boolean) -> Unit = {},
@@ -160,8 +160,7 @@ internal class PanelCommandDispatcher(
     )
     private val zigbeeActuation = ZigbeeActuationCoordinators.forController(zigbee)
     private val zigbeeLease = zigbeeActuation.activate()
-    private data class ZigbeeWork(val desired: Boolean, val joinOrigin: CommandOrigin? = null)
-    private val zigbeeWorker = LatestDispatcher.singleSlot<ZigbeeWork>("zigbee-state", ::reconcileZigbeeDesired)
+    private val zigbeeWorker = LatestDispatcher.singleSlot<Boolean>("zigbee-state", ::reconcileZigbeeDesired)
 
     init {
         // A Zigbee gateway first seen live by a local pass gets the boot reconcile a connect once gave it.
@@ -516,17 +515,16 @@ internal class PanelCommandDispatcher(
         }
     }
 
-    /** The camera master switch, commanded from Home Assistant. Enabling arms the camera and nothing more:
-     *  Android still withholds the camera until somebody grants the permission at the panel, and every
-     *  enable direction waits for a local approval first, so no remote message alone can put this panel's
-     *  camera into service. Disabling ends a live session immediately. */
+    /** The camera master switch as a command, from Home Assistant or a `/ui` frame. Enabling arms the camera and
+     *  nothing more: Android still withholds the camera until somebody grants the permission at the panel, and a
+     *  command waits for a local approval first. A settings write admitted under the owner's REST opt-in can set
+     *  `camera_enabled` without that approval; on a private network that is the opt-in's trust. Disabling ends a
+     *  live session immediately. */
     private fun handleCameraEnabled(on: Boolean) {
-        val cameraAvailable = hasCamera() == true
-        config.synchronizedTransaction {
-            if (currentOrigin.get()?.admitsExecution?.invoke() == false) throw CommandAuthorityRevoked()
-            requireCameraEnableAdmission(on, cameraAvailable) { requireCameraApproval() }
-            check(config.commitCameraEnabled(on)) { "camera switch could not be persisted" }
+        requireCameraEnableAdmission(on, hasCamera() == true) {
+            requireCameraApproval()
         }
+        check(config.commitCameraEnabled(on)) { "camera switch could not be persisted" }
         // The same actuation the HTTP reconfigure path performs, so both routes converge on one owner.
         onCameraEnabledChanged()
         core.reconcile("camera_enabled")
@@ -587,19 +585,18 @@ internal class PanelCommandDispatcher(
     // thread. We publish the commanded state optimistically, then reconcile to the real running state
     // on a background thread (polling for the slow ON) so HA ends up correct without stalling the command worker.
     override fun handleZigbee(on: Boolean) {
-        if (on) onZigbeeExplicitRetry { true }
+        if (on) onZigbeeExplicitRetry()
         config.setZigbeeRouterEnabled(on) // persist desired state so it survives a reboot (boot-restore)
-        admitZigbee(ZigbeeWork(on))
+        admitZigbee(on)
     }
 
     /** User-initiated join retry from the local HTML UI. The persisted switch must already be ON;
      *  this reasserts Repeater mode through the same serialized actuator without spawning another guard. */
-    fun requestZigbeeJoin(origin: CommandOrigin): Boolean = origin.runIfAdmitted {
-        canJoinZigbee() && admitZigbee(ZigbeeWork(true, origin)) != LatestDispatcher.Admission.CLOSED
-    } == true
-
-    private fun canJoinZigbee(): Boolean =
-        lifecycle.isOpen() && config.zigbeeRouterConfigured && config.zigbeeRouterEnabled
+    fun requestZigbeeJoin(): Boolean {
+        if (!lifecycle.isOpen() || !config.zigbeeRouterConfigured || !config.zigbeeRouterEnabled) return false
+        onZigbeeExplicitRetry()
+        return admitZigbee(true) != LatestDispatcher.Admission.CLOSED
+    }
 
     // Boot/connect RECONCILE for the Zigbee router. Vendor firmware boot-starts the NSPanel Pro gateway
     // independently of us (and on 120P/3.7.1 the vendor guard CPU-spins), so we drive it to the user's
@@ -611,11 +608,11 @@ internal class PanelCommandDispatcher(
         val want = config.zigbeeRouterEnabled
         val running = zigbee.running() ?: return // An unreadable gateway is never proof of OFF.
         if (want == running) return // already in the desired state
-        admitZigbee(ZigbeeWork(want))
+        admitZigbee(want)
     }
 
-    private fun admitZigbee(work: ZigbeeWork): LatestDispatcher.Admission {
-        val admission = zigbeeWorker.submit(work)
+    private fun admitZigbee(desired: Boolean): LatestDispatcher.Admission {
+        val admission = zigbeeWorker.submit(desired)
         when (admission) {
             LatestDispatcher.Admission.COALESCED ->
                 FeatureCosts.registry.recordCoalesced(FeatureCostOperation.ZIGBEE_RECONCILE)
@@ -628,18 +625,11 @@ internal class PanelCommandDispatcher(
         return admission
     }
 
-    private fun reconcileZigbeeDesired(work: ZigbeeWork) {
-        val (desired, joinOrigin) = work
+    private fun reconcileZigbeeDesired(desired: Boolean) {
         FeatureCosts.registry.setBacklog(FeatureCostOperation.ZIGBEE_RECONCILE, 0)
         val cost = FeatureCosts.registry.span(FeatureCostOperation.ZIGBEE_RECONCILE).work(units = 1)
         try {
             val execution = zigbeeActuation.executeIfCurrent(zigbeeLease) {
-                if (joinOrigin != null) {
-                    val admit = { canJoinZigbee() && joinOrigin.admitsExecution() }
-                    if (!admit()) return@executeIfCurrent null
-                    onZigbeeExplicitRetry(admit)
-                    if (!admit()) return@executeIfCurrent null
-                }
                 val reconciled = zigbee.reconcile(desired)
                 if (desired && reconciled) for (i in 0 until 18) {
                     // A newer runtime generation or command is already authoritative. Stop waiting and
@@ -651,12 +641,11 @@ internal class PanelCommandDispatcher(
                 }
                 reconciled to zigbee.running()
             }
-            val result = execution.value
-            if (!execution.executed || !execution.currentAfter || result == null) {
+            if (!execution.executed || !execution.currentAfter) {
                 cost.outcome(FeatureCostOutcome.CANCELLED)
                 return
             }
-            val (reconciled, running) = result
+            val (reconciled, running) = requireNotNull(execution.value)
             if (!reconciled) cost.outcome(FeatureCostOutcome.FAILURE)
             if (lifecycle.isOpen()) core.reconcile("zigbee_router")
             Log.i(TAG, "zigbee reconcile -> ${if (desired) "on" else "off"}; running=$running")
@@ -766,6 +755,7 @@ internal class PanelCommandDispatcher(
     private fun requireCameraApproval() {
         val operation = SensitiveOperation.CAMERA_ENABLE
         val origin = checkNotNull(currentOrigin.get()) { "camera enable dispatched without an origin" }
+        // A socket frame's approval is scoped to its own replay (CommandOrigin.approvalScope).
         val payload = origin.approvalScope?.let { "camera_enabled\u0000enable\u0000$it" } ?: "camera_enabled\u0000enable"
         val (decision, approvalId) = LocalApprovalBroker.instance.request(
             operation, origin.approvalKey, payload, "Serve this panel's camera to Home Assistant",
@@ -1491,15 +1481,13 @@ private object ZigbeeActuationCoordinators {
 /** A sensitive remote command is waiting for [approvalId] to be approved on the panel's own screen. */
 internal class SensitiveApprovalPendingException(val approvalId: String, message: String) : IllegalStateException(message)
 
-private class CommandAuthorityRevoked : IllegalStateException("command authority was revoked")
-
 internal class ScreenSleepRefusalException : IllegalStateException("screen off was refused")
 
 /** How a command handler's outcome reads on the native transport. */
 internal fun panelAssistantCommandResult(failure: Exception?): PanelAssistantCommandResult = when (failure) {
     null -> PanelAssistantCommandResult.Applied
     is SensitiveApprovalPendingException -> PanelAssistantCommandResult.ApprovalPending(failure.approvalId)
-    is DeviceCredentialRebootRefusalException, is CommandAuthorityRevoked ->
+    is DeviceCredentialRebootRefusalException ->
         PanelAssistantCommandResult.Refused(PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE)
     is ScreenSleepRefusalException ->
         PanelAssistantCommandResult.Refused(PanelAssistantCommandProcessor.CODE_HARDWARE_UNAVAILABLE)

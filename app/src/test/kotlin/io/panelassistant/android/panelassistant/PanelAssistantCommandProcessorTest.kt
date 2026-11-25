@@ -1,5 +1,6 @@
 package io.panelassistant.android.panelassistant
 
+import io.panelassistant.android.security.ApprovalBroker
 import io.panelassistant.android.config.ChannelOption
 import io.panelassistant.android.media.PanelMediaCommand
 import org.json.JSONObject
@@ -110,7 +111,7 @@ class PanelAssistantCommandProcessorTest {
         assertEquals(1, fixture.sink.submitted.size)
         assertEquals(1_000L, fixture.processor.nextDeadline(0L))
 
-        fixture.sink.approvals["approval-1"] = PanelAssistantApprovalState.APPROVED
+        fixture.sink.approvals["approval-1"] = ApprovalBroker.State.APPROVED
         fixture.now = 2_000L
         fixture.processor.pollApprovals(fixture.now)
         val replay = fixture.sink.submitted[1]
@@ -135,12 +136,12 @@ class PanelAssistantCommandProcessorTest {
         fixture.answers()
         fixture.answers()
 
-        fixture.sink.approvals["denied"] = PanelAssistantApprovalState.ABSENT
+        fixture.sink.approvals["denied"] = ApprovalBroker.State.ABSENT
         fixture.now = TTL_MS - 1
         fixture.processor.pollApprovals(fixture.now)
         assertEquals("refused" to "approval_denied", outcome(fixture.answers()))
 
-        fixture.sink.approvals["expired"] = PanelAssistantApprovalState.ABSENT
+        fixture.sink.approvals["expired"] = ApprovalBroker.State.ABSENT
         fixture.now = 1_000L + TTL_MS
         fixture.processor.pollApprovals(fixture.now)
         assertEquals("refused" to "approval_timeout", outcome(fixture.answers()))
@@ -154,7 +155,7 @@ class PanelAssistantCommandProcessorTest {
         fixture.answers()
 
         fixture.processor.close()
-        fixture.sink.approvals["approval-1"] = PanelAssistantApprovalState.APPROVED
+        fixture.sink.approvals["approval-1"] = ApprovalBroker.State.APPROVED
         fixture.processor.pollApprovals(fixture.now)
 
         assertEquals(listOf("approval-1"), fixture.sink.withdrawn)
@@ -193,7 +194,7 @@ class PanelAssistantCommandProcessorTest {
         fixture.processor.onCommand(command("c1", "camera_enabled", true))
         fixture.sink.submitted.single().done(PanelAssistantCommandResult.ApprovalPending("approval-1"))
         fixture.answers()
-        fixture.sink.approvals["approval-1"] = PanelAssistantApprovalState.APPROVED
+        fixture.sink.approvals["approval-1"] = ApprovalBroker.State.APPROVED
         fixture.processor.pollApprovals(fixture.now)
 
         fixture.sink.submitted[1].done(PanelAssistantCommandResult.ApprovalPending("approval-2"))
@@ -208,7 +209,7 @@ class PanelAssistantCommandProcessorTest {
         val first = fixture.sink.submitted.single()
         first.done(PanelAssistantCommandResult.ApprovalPending("approval-1"))
         fixture.answers()
-        fixture.sink.approvals["approval-1"] = PanelAssistantApprovalState.APPROVED
+        fixture.sink.approvals["approval-1"] = ApprovalBroker.State.APPROVED
         fixture.processor.pollApprovals(fixture.now)
 
         first.done(PanelAssistantCommandResult.Applied)
@@ -322,15 +323,15 @@ class PanelAssistantCommandProcessorTest {
 
     private class FakeSink : PanelAssistantCommandSink {
         val submitted = mutableListOf<Submitted>()
-        val approvals = HashMap<String, PanelAssistantApprovalState>()
+        val approvals = HashMap<String, ApprovalBroker.State>()
         val withdrawn = mutableListOf<String>()
 
         override fun submit(command: PanelAssistantCommand, done: (PanelAssistantCommandResult) -> Unit) {
             submitted += Submitted(command, done)
         }
 
-        override fun approvalState(approvalId: String): PanelAssistantApprovalState =
-            approvals[approvalId] ?: PanelAssistantApprovalState.PENDING
+        override fun approvalState(approvalId: String): ApprovalBroker.State =
+            approvals[approvalId] ?: ApprovalBroker.State.PENDING
 
         override fun withdrawApproval(approvalId: String) {
             withdrawn += approvalId

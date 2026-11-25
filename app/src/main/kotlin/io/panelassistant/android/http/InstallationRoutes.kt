@@ -45,15 +45,7 @@ internal fun Route.installationRoutes(
         val version = p["version"]?.trim().orEmpty()
         if (label.isEmpty() || version.isEmpty())
             call.respondText("""{"ok":false}""", ContentType.Application.Json, HttpStatusCode.BadRequest)
-        else {
-            val saved = config.synchronizedTransaction {
-                if (!call.origin.admitsExecution()) return@synchronizedTransaction false
-                config.ignoreUpdate(label, version)
-                true
-            }
-            if (!saved) return@post call.refuseRestOptOut()
-            call.respondText("""{"ok":true}""", ContentType.Application.Json)
-        }
+        else { config.ignoreUpdate(label, version); call.respondText("""{"ok":true}""", ContentType.Application.Json) }
     }
     // Recent installable versions for a component's picker (name = companion;
     // channel ∈ {stable,prerelease}). Up to 10 choices plus one unavailable explanation on capped panels.
@@ -84,28 +76,20 @@ internal fun Route.installationRoutes(
             }
             """{"version":${Json.str(v.version)},"tag":${Json.str(v.tag)},"notes":${Json.str(v.notesUrl)},"installable":${v.installable},"unavailableReason":${v.unavailableReason?.let(Json::str) ?: "null"},"maxVersion":${v.maxVersion?.let(Json::str) ?: "null"},"action":${Json.str(action)},"apk":${Json.str(v.apkUrl ?: "")},"presentations":{"action":${presentation.json()}}}"""
         }
-        call.respondRestRead("""{"channel":$responseChannel,"versions":[$arr]}""", ContentType.Application.Json)
+        call.respondText("""{"channel":$responseChannel,"versions":[$arr]}""", ContentType.Application.Json)
     }
     get("/install/status") { call.respondText(InstallProgress.json(), ContentType.Application.Json) }
     // Enable/disable the APK-upload capability (the card's toggle).
     post("/install/apk/allow") {
         val on = (receiveBoundedFormParameters(call) ?: return@post)["on"]
             ?.let { it == "true" || it == "1" } ?: true
-        val saved = config.synchronizedTransaction {
-            if (!call.origin.admitsExecution()) return@synchronizedTransaction false
-            config.setApkUploadAllowed(on)
-            true
-        }
-        if (!saved) return@post call.refuseRestOptOut()
+        config.setApkUploadAllowed(on)
         if (!on) pendingApks.clear()
         call.respondText("""{"ok":true,"allowed":$on}""", ContentType.Application.Json)
     }
     // Removable apps (third-party + updated-system; excludes ha-paneld + stock system apps,
     // which pm can't uninstall anyway) for the Uninstall card's picker.
-    get("/packages") {
-        val json = withContext(Dispatchers.IO) { packagesJson(appContext, config) }
-        call.respondRestRead(json, ContentType.Application.Json)
-    }
+    get("/packages") { call.respondText(withContext(Dispatchers.IO) { packagesJson(appContext, config) }, ContentType.Application.Json) }
     // Launchable apps plus the supported installed Companion renderer choices —
     // populates the Configure tab's Dashboard-app / Launcher-app pickers.
     // Uninstall a package over root. Guarded: never ha-paneld itself; the picker only offers
@@ -120,7 +104,6 @@ internal fun Route.installationRoutes(
         if (pkg.isEmpty() || protected || !AndroidInput.isPackage(pkg) ||
             pkg !in removablePackages(appContext, config).mapTo(hashSetOf()) { it.first })
             return@post call.respondText("""{"ok":false,"error":"bad-package"}""", ContentType.Application.Json, HttpStatusCode.BadRequest)
-        if (!call.origin.admitsExecution()) return@post call.refuseRestOptOut()
         val progress = InstallProgress.start(
             "Uninstall",
             InstallPresentation("operation-working", mapOf("owner" to "package-uninstall")),
@@ -130,10 +113,9 @@ internal fun Route.installationRoutes(
         var progressPresentation: InstallPresentation? = InstallPresentation("operation-cancelled")
         try {
             val (out, path) = withContext(Dispatchers.IO) {
-                if (!call.origin.admitsExecution()) return@withContext null
                 Su.runOutput("pm uninstall $pkg")?.trim() to
                     Su.runOutput("pm path $pkg 2>/dev/null")?.trim()
-            } ?: return@post call.refuseRestOptOut()
+            }
             // Empty stdout can be a real persistent-shell success, but null means the probe failed.
             val ok = uninstallSucceeded(out, path)
             progressResult = if (ok) "uninstalled $pkg" else "uninstall failed: $pkg"

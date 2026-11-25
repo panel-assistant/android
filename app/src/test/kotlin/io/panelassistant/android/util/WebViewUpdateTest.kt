@@ -450,6 +450,19 @@ class WebViewUpdateTest {
         assertEquals(0, fixture.submissions)
     }
 
+    @Test fun `a REST opt-out during download prevents submission`() = runBlocking {
+        val fixture = Fixture()
+        var granted = true
+        fixture.beforeDownload = { granted = false }
+        val owner = fixture.owner(this)
+        assertEquals(202, owner.install("owner", fixture.spec.apkSha256, admit = { granted }).status)
+        finishWork()
+        val transaction = owner.observe().optJSONObject("transaction")
+        assertEquals("deferred", transaction?.optString("state"))
+        assertEquals("rest_api_off", transaction?.optString("reason"))
+        assertEquals(0, fixture.submissions)
+    }
+
     @Test fun `receipt failure never submits and releases shared operation ownership`() = runBlocking {
         val fixture = Fixture()
         fixture.failReceipt = true

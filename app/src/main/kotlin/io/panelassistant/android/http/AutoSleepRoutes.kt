@@ -55,8 +55,7 @@ internal fun Route.autoSleepRoutes(
                 status = HttpStatusCode.BadRequest,
             )
         }
-        when (api.setSourceIncluded(areaKey, sourceKey, includedValue, call.origin.admitsExecution)) {
-            HaPresenceSourceUpdate.REFUSED -> call.refuseRestOptOut()
+        when (api.setSourceIncluded(areaKey, sourceKey, includedValue)) {
             HaPresenceSourceUpdate.UPDATED -> call.respondText(
                 """{"ok":true,"included":$includedValue}""", ContentType.Application.Json,
             )
@@ -87,8 +86,7 @@ internal fun Route.autoSleepRoutes(
                 status = HttpStatusCode.BadRequest,
             )
         }
-        when (api.setPresenceSources(ids, call.origin.admitsExecution)) {
-            HaPresenceSourceUpdate.REFUSED -> call.refuseRestOptOut()
+        when (api.setPresenceSources(ids)) {
             HaPresenceSourceUpdate.UPDATED -> call.respondText(
                 """{"ok":true,"mode":"${if (ids.isEmpty()) "automatic" else "chosen"}"}""",
                 ContentType.Application.Json,
@@ -131,9 +129,7 @@ internal interface AutoSleepHttpApi {
     fun statusJson(): String
     suspend fun historyJson(hours: Int = 6): String
     suspend fun prerequisite(): HaPanelAreaPrerequisite
-    fun setSourceIncluded(
-        areaKey: String, sourceKey: String, included: Boolean, admit: () -> Boolean,
-    ): HaPresenceSourceUpdate
+    fun setSourceIncluded(areaKey: String, sourceKey: String, included: Boolean): HaPresenceSourceUpdate
 
     /** The panel's area changed; the runtime must re-read its configuration. Kept abstract so a service
      * implementation cannot silently compile with a no-op while the running discovery keeps stale room. */
@@ -143,7 +139,7 @@ internal interface AutoSleepHttpApi {
     suspend fun presenceSources(): HaPresenceSourceCatalog? = null
 
     /** Replaces the owner's chosen sources; an empty list restores automatic Area discovery. */
-    fun setPresenceSources(entityIds: List<String>, admit: () -> Boolean): HaPresenceSourceUpdate = HaPresenceSourceUpdate.UNAVAILABLE
+    fun setPresenceSources(entityIds: List<String>): HaPresenceSourceUpdate = HaPresenceSourceUpdate.UNAVAILABLE
 
     companion object {
         val UNAVAILABLE: AutoSleepHttpApi = object : AutoSleepHttpApi {
@@ -160,9 +156,7 @@ internal interface AutoSleepHttpApi {
 
             override fun noteAreaChanged() {} // no runtime exists to refresh
 
-            override fun setSourceIncluded(
-                areaKey: String, sourceKey: String, included: Boolean, admit: () -> Boolean,
-            ) =
+            override fun setSourceIncluded(areaKey: String, sourceKey: String, included: Boolean) =
                 HaPresenceSourceUpdate.UNAVAILABLE
         }
     }

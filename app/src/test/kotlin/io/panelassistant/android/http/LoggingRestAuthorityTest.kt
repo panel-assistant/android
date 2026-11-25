@@ -11,82 +11,42 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.KeyPairGenerator
 import java.security.spec.ECGenParameterSpec
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LoggingRestAuthorityTest {
-    @Test fun restoringRestDoesNotReviveALogViewerWaitingForRawBacklog() {
-        val dumpStarted = CountDownLatch(1)
-        val finishDump = CountDownLatch(1)
-        withLogServer(
-            helperDump = {
-                dumpStarted.countDown()
-                try {
-                    check(finishDump.await(5, TimeUnit.SECONDS))
-                } catch (_: InterruptedException) {
-                    // The helper call can outlive the request if it cannot be interrupted.
-                    check(finishDump.await(5, TimeUnit.SECONDS))
-                }
-                listOf("[ 11-24 14:10:36.000  123:  456 I/Paneld ]", "backlog-ready-after-opt-out", "")
-            },
-        ) { config, port, _, capture ->
-            val stream = openLogStream(port)
-            val request = CompletableFuture.supplyAsync { stream.responseCode }
-            try {
-                assertTrue("the open stream has reached its backlog read", dumpStarted.await(5, TimeUnit.SECONDS))
-                config.setRest(false)
-                config.setRest(true)
-                // Probe the sole slot while the shared helper dump still holds its barrier.
-                val slotAvailable = runBlocking { awaitViewerSlot(capture) }
-                finishDump.countDown()
-                assertEquals("no stale backlog body may start", 403, request.get(4, TimeUnit.SECONDS))
-                assertEquals(RestApiGate.OFF_BODY, stream.errorStream.bufferedReader().use { it.readText() })
-                assertTrue("revocation frees the slot independently of the dump", slotAvailable)
-            } finally {
-                finishDump.countDown()
-                stream.disconnect()
-            }
-        }
-    }
-
-    @Test fun restoringRestClosesTheLiveLanViewerAndLeavesTheLoopbackViewerAlone() =
-        withLogServer { config, port, live, _ ->
+    @Test fun anOptOutClosesTheLiveLanViewerAndLeavesTheLoopbackViewerAlone() =
+        withLogServer { config, port, live ->
             val lan = openLogStream(port)
             try {
-                live.trySend("visible-before-opt-out").getOrThrow()
                 assertEquals(200, lan.responseCode)
                 assertEquals("text/event-stream; charset=UTF-8", lan.contentType)
+                // Sent once the stream is subscribed, so a capture still winding down cannot swallow it.
+                live.trySend("visible-before-opt-out").getOrThrow()
                 lan.inputStream.bufferedReader().use { reader ->
                     reader.expectEvent("visible-before-opt-out")
                     config.setRest(false)
-                    config.setRest(true)
                     live.trySend("emitted-after-opt-out").getOrThrow()
                     assertNull("the prior LAN stream ended without another event", reader.readLine())
                 }
             } finally {
                 lan.disconnect()
             }
-            config.setRest(false)
             val loopback = openLogStream(port, loopback = true)
             try {
                 // This capture only admits one viewer, so 200 also establishes that the ended
                 // LAN stream released its lease.
-                live.trySend("loopback-while-rest-is-off").getOrThrow()
                 assertEquals(200, loopback.responseCode)
+                live.trySend("loopback-while-rest-is-off").getOrThrow()
                 loopback.inputStream.bufferedReader().use { reader ->
                     reader.expectEvent("loopback-while-rest-is-off")
                     config.setRest(true)
@@ -99,9 +59,82 @@ class LoggingRestAuthorityTest {
             }
         }
 
+    @Test fun anOptOutWhileTheBacklogIsReadRefusesTheStream() {
+        val dumpStarted = java.util.concurrent.CountDownLatch(1)
+        val finishDump = java.util.concurrent.CountDownLatch(1)
+        withLogServer(
+            helperDump = {
+                dumpStarted.countDown()
+                check(finishDump.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                listOf("[ 11-24 14:10:36.000  123:  456 I/Paneld ]", "backlog-ready-after-opt-out", "")
+            },
+        ) { config, port, _ ->
+            val stream = openLogStream(port)
+            val request = java.util.concurrent.CompletableFuture.supplyAsync { stream.responseCode }
+            try {
+                assertTrue("the open stream has reached its backlog read", dumpStarted.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                config.setRest(false)
+                finishDump.countDown()
+                assertEquals("no backlog body starts after the opt-out", 403, request.get(4, java.util.concurrent.TimeUnit.SECONDS))
+                assertEquals(RestApiGate.OFF_BODY, stream.errorStream.bufferedReader().use { it.readText() })
+            } finally {
+                finishDump.countDown()
+                stream.disconnect()
+            }
+        }
+    }
+
+    @Test fun anOptOutDuringTheSystemLogProbeRefusesTheStream() {
+        val probing = java.util.concurrent.CountDownLatch(1)
+        val finishProbe = java.util.concurrent.CountDownLatch(1)
+        withLogServer(systemProbe = {
+            probing.countDown()
+            check(finishProbe.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            true
+        }) { config, port, _ ->
+            val stream = openLogStream(port, source = "system-raw")
+            val request = java.util.concurrent.CompletableFuture.supplyAsync { stream.responseCode }
+            try {
+                assertTrue("the stream reached the system-log probe", probing.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                config.setRest(false)
+                config.setRest(true)
+                finishProbe.countDown()
+                assertEquals("an opt-out during the probe ends the stream", 403, request.get(4, java.util.concurrent.TimeUnit.SECONDS))
+            } finally {
+                finishProbe.countDown()
+                stream.disconnect()
+            }
+        }
+    }
+
+    @Test fun anOptOutReleasesTheCaptureAndViewerOfAStalledLanClient() {
+        val captureStopped = java.util.concurrent.CountDownLatch(1)
+        withLogServer(captureStopped = captureStopped) { config, port, live ->
+            val lan = openLogStream(port)
+            val loopback = openLogStream(port, loopback = true)
+            try {
+                assertEquals(200, lan.responseCode)
+                // The client stops reading while lines keep coming, so the panel's write blocks on a full socket.
+                val line = "x".repeat(60_000)
+                repeat(400) { live.trySend("$line-$it").getOrThrow() }
+                Thread.sleep(1_000)
+                config.setRest(false)
+                // The client is still connected and still not reading: the capture it alone held stops anyway.
+                assertTrue("the stalled stream's capture stopped", captureStopped.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                // This capture admits one viewer: 200 means the stalled LAN stream gave its viewer back.
+                assertEquals("the stalled stream's viewer was released", 200, loopback.responseCode)
+            } finally {
+                loopback.disconnect()
+                lan.disconnect()
+            }
+        }
+    }
+
     private fun withLogServer(
         helperDump: ((Int) -> List<String>)? = null,
-        block: (Config, Int, Channel<String>, LogCapture) -> Unit,
+        systemProbe: (() -> Boolean)? = null,
+        captureStopped: java.util.concurrent.CountDownLatch? = null,
+        block: (Config, Int, Channel<String>) -> Unit,
     ) = withFullReadServer { config, fixture ->
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val live = Channel<String>(Channel.UNLIMITED)
@@ -112,13 +145,21 @@ class LoggingRestAuthorityTest {
             maxViewers = 1,
             helperDump = helperDump,
             lineStream = { emit ->
-                for (line in live) emit(line)
-                awaitCancellation()
+                try {
+                    for (line in live) emit(line)
+                    awaitCancellation()
+                } finally {
+                    captureStopped?.countDown()
+                }
             },
         )
         PaneldServer::class.java.getDeclaredField("logApp").apply {
             isAccessible = true
             set(fixture.server, capture)
+        }
+        if (systemProbe != null) {
+            PaneldServer::class.java.getDeclaredField("logSystem").apply { isAccessible = true; set(fixture.server, capture) }
+            PaneldServer::class.java.getDeclaredField("systemLogAvailable").apply { isAccessible = true; set(fixture.server, systemProbe) }
         }
         val key = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }
             .generateKeyPair().public.encoded.joinToString("") { "%02x".format(it) }
@@ -132,7 +173,7 @@ class LoggingRestAuthorityTest {
             }
         }.start(wait = false)
         try {
-            block(config, runBlocking { server.engine.resolvedConnectors() }.single().port, live, capture)
+            block(config, runBlocking { server.engine.resolvedConnectors() }.single().port, live)
         } finally {
             server.stop(100, 1_000)
             live.close()
@@ -140,18 +181,8 @@ class LoggingRestAuthorityTest {
         }
     }
 
-    private suspend fun awaitViewerSlot(capture: LogCapture): Boolean = withTimeoutOrNull(2_000) {
-        var admitted = capture.admitViewer()
-        while (admitted == LogCapture.ViewerAdmission.CapacityExceeded) {
-            delay(10)
-            admitted = capture.admitViewer()
-        }
-        (admitted as LogCapture.ViewerAdmission.Accepted).lease.close()
-        true
-    } ?: false
-
-    private fun openLogStream(port: Int, loopback: Boolean = false): HttpURLConnection =
-        (URL("http://127.0.0.1:$port/api/v1/logs/stream?source=app-raw").openConnection() as HttpURLConnection).apply {
+    private fun openLogStream(port: Int, loopback: Boolean = false, source: String = "app-raw"): HttpURLConnection =
+        (URL("http://127.0.0.1:$port/api/v1/logs/stream?source=$source").openConnection() as HttpURLConnection).apply {
             connectTimeout = 3_000
             readTimeout = 4_000
             if (loopback) setRequestProperty("X-Test-Loopback", "1")

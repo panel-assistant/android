@@ -64,7 +64,6 @@ class WakeWordCatalog(
     }
 
     sealed interface ImportResult {
-        data object Revoked : ImportResult
         data class Imported(val config: MicroWakeWordModelConfig) : ImportResult
         /** [incomplete]: the files never arrived whole, so trying again later may succeed. */
         data class Refused(val reason: String, val incomplete: Boolean = false) : ImportResult
@@ -111,8 +110,7 @@ class WakeWordCatalog(
      * whole; a failure at any step leaves the previous model of that id untouched.
      */
     @Synchronized
-    fun import(name: String, manifest: ByteArray, model: ByteArray, admit: () -> Boolean = { true }): ImportResult {
-        if (!admit()) return ImportResult.Revoked
+    fun import(name: String, manifest: ByteArray, model: ByteArray): ImportResult {
         val id = idFor(name) ?: return ImportResult.Refused("the wake word needs a name made of letters or digits")
         if (id in bundled.ids()) return ImportResult.Refused("\"$id\" is a bundled wake word")
         if (manifest.size > MAX_MANIFEST_BYTES) return ImportResult.Refused("the .json file is too large")
@@ -133,17 +131,11 @@ class WakeWordCatalog(
         importDir.mkdirs()
         val staging = File(importDir, ".staging-$id")
         staging.deleteRecursively()
-        var revoked = false
         try {
             if (!staging.mkdirs()) throw IOException("cannot stage $id")
             // Flushed to the disk before the swap, so a power cut after it cannot leave an empty model.
             writeSynced(File(staging, "$id$JSON"), manifest)
             writeSynced(File(staging, config.modelFile), model)
-            if (!admit()) {
-                revoked = true
-                staging.deleteRecursively()
-                return ImportResult.Revoked
-            }
             val target = File(importDir, id)
             val previous = File(importDir, ".previous-$id")
             previous.deleteRecursively()
@@ -158,7 +150,7 @@ class WakeWordCatalog(
             return ImportResult.Refused(failed.message ?: "the model could not be saved")
         } finally {
             // Every change to the imported files passes here, under this lock.
-            if (!revoked) importGeneration.incrementAndGet()
+            importGeneration.incrementAndGet()
         }
         return ImportResult.Imported(config)
     }
@@ -216,12 +208,11 @@ class WakeWordCatalog(
      * is this download's earlier copy, which a newer pin may replace. The network is never awaited while the catalogue
      * is locked; downloads run one at a time, and each first clears what an interrupted one left.
      */
-    fun download(id: String, admit: () -> Boolean = { true }): ImportResult {
+    fun download(id: String): ImportResult {
         val entry = downloadable().firstOrNull { it.id == id }
             ?: return ImportResult.Refused("\"$id\" is not a wake word this panel can download")
         if (ownImport(entry)) return ImportResult.Refused(ownImportReason(id))
         downloadLock.withLock {
-            if (!admit()) return ImportResult.Revoked
             importDir.mkdirs()
             clearDownloads()
             val manifestFile = File(importDir, "$DOWNLOADING$id$JSON")
@@ -247,7 +238,7 @@ class WakeWordCatalog(
                 // that finished while the files were downloading must still win.
                 synchronized(this) {
                     if (ownImport(entry)) return ImportResult.Refused(ownImportReason(id))
-                    return import(id, manifest, model, admit)
+                    return import(id, manifest, model)
                 }
             } finally {
                 manifestFile.delete()
