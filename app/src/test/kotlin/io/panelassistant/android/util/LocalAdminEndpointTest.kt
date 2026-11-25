@@ -116,7 +116,6 @@ class LocalAdminEndpointTest {
                 true,
                 io.panelassistant.android.sensors.HaLifecycle.Snapshot(
                     state = io.panelassistant.android.sensors.HaLifecycleState.CONNECTION_LOST,
-                    refused = true,
                     revision = 0L,
                     backOnlineRemainingMs = 0L,
                     offlineGraceRemainingMs = 9_999_999_999L,

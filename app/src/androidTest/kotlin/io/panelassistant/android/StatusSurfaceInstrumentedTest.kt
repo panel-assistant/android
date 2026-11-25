@@ -561,7 +561,7 @@ class StatusSurfaceInstrumentedTest {
                         val description = "$locale font=$scale dark=$dark ${case.name}"
                         try {
                             val snapshot = HaLifecycle.Snapshot(case.state,
-                                false, 1L, if (case.state == HaLifecycleState.BACK_ONLINE) HaLifecycle.DEFAULT_BACK_ONLINE_WINDOW_MS else 0L,
+                                1L, if (case.state == HaLifecycleState.BACK_ONLINE) HaLifecycle.DEFAULT_BACK_ONLINE_WINDOW_MS else 0L,
                                 reason = HaLifecycleReason.CORE_UPDATE, elapsedMs = case.elapsed, expectedMs = case.expected)
                             bar.update(snapshot)
                             case.expectedTrack?.let { expected ->

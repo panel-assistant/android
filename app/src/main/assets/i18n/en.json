@@ -12544,31 +12544,12 @@
       "context": "Runtime diagnostics closed-state value; preserve the exact state distinction and render as text, not HTML.",
       "risk": "ordinary",
       "siblings": [
-        "dashboard.runtime.ha_events_refused",
         "dashboard.runtime.ha_watching"
       ],
       "placeholders": [],
       "frozen": [],
       "softMaxChars": 21,
       "hardMaxChars": 30
-    },
-    "dashboard.runtime.ha_events_refused": {
-      "text": "watching; Home Assistant does not permit WebSocket lifecycle events for this user",
-      "sourceHash": "cbd643272d6e1a58b031a7fabd38d256b9f99cb469f80990e5f286fde3c55b32",
-      "surface": "dashboard",
-      "context": "Runtime diagnostics closed-state value; preserve the exact state distinction and render as text, not HTML.",
-      "risk": "ordinary",
-      "siblings": [
-        "dashboard.runtime.ha_connection_lost",
-        "dashboard.runtime.ha_watching"
-      ],
-      "placeholders": [],
-      "frozen": [
-        "Home Assistant",
-        "WebSocket"
-      ],
-      "softMaxChars": 114,
-      "hardMaxChars": 162
     },
     "dashboard.runtime.ha_network_failing": {
       "text": "failing; {evidence}",
@@ -12938,8 +12919,7 @@
       "context": "Runtime diagnostics closed-state value; preserve the exact state distinction and render as text, not HTML.",
       "risk": "ordinary",
       "siblings": [
-        "dashboard.runtime.ha_connection_lost",
-        "dashboard.runtime.ha_events_refused"
+        "dashboard.runtime.ha_connection_lost"
       ],
       "placeholders": [],
       "frozen": [],

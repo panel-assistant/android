@@ -4413,11 +4413,6 @@
       "sourceHash": "fbe3bc3f09bc50985c450238be89be3c60b2291e769203da0f8865d147a0cc36",
       "state": "machine-cross-checked"
     },
-    "dashboard.runtime.ha_events_refused": {
-      "text": "monitorando; Home Assistant não permite eventos de ciclo de vida via WebSocket para este usuário",
-      "sourceHash": "cbd643272d6e1a58b031a7fabd38d256b9f99cb469f80990e5f286fde3c55b32",
-      "state": "machine-cross-checked"
-    },
     "dashboard.runtime.ha_network_failing": {
       "text": "falhando; {evidence}",
       "sourceHash": "6f6d79370acaca16ce643baf92f423497ffa6ac5091490b6892d5ccc8782d337",
