@@ -337,7 +337,11 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
 
     protected lateinit var restartAdbRuntime: () -> LocalAdbRuntime
 
-    protected fun keptOff(body: suspend TestScope.(Rig, AdbLeftAsThePanelHasItTest.Helper, LocalAdbRuntime) -> Unit) = panel { rig, helper, runtime ->
+    protected fun keptOff(
+        pressWaitMs: Long = 5_000L,
+        settlesInstantly: Boolean = false,
+        body: suspend TestScope.(Rig, AdbLeftAsThePanelHasItTest.Helper, LocalAdbRuntime) -> Unit,
+    ) = panel(pressWaitMs = pressWaitMs, settlesInstantly = settlesInstantly) { rig, helper, runtime ->
         assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
         assertTrue(ManagedNetworkAdb.managed)
         assertFalse(helper.listening)
@@ -345,7 +349,8 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
     }
 
     /** A panel (whose firmware opens ADB unless [firmwareOpen] is false) with a granted Panel Assistant session
-     *  up throughout, unless [session] is false. [before] sets the helper up before the session. */
+     *  up throughout, unless [session] is false. [before] sets the helper up before the session. [pressWaitMs] is
+     *  the runtime's wait for a press's turn; a test that outlasts it shrinks it with its stubs' delays. */
     protected fun panel(
         firmwareOpen: Boolean = true,
         session: Boolean = true,
@@ -353,6 +358,7 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
         settlesInstantly: Boolean = false,
         healthy: suspend () -> Boolean = { true },
         timeoutS: Long = 60,
+        pressWaitMs: Long = 5_000L,
         initialPreferences: Map<String, Any> = emptyMap(),
         body: suspend TestScope.(Rig, AdbLeftAsThePanelHasItTest.Helper, LocalAdbRuntime) -> Unit,
     ) = runTest(timeout = kotlin.time.Duration.parse("${timeoutS}s")) {
@@ -404,6 +410,7 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
             ownerOff = { config.networkAdbExplicitOff },
             leaseCustody = AdbLeaseCustody(rig.tmp) { custodyBootIdentity },
             healthy = healthy,
+            pressWaitMs = pressWaitMs,
         ).also { ManagedNetworkAdb.owner = it }
         val runtime = newRuntime()
         stopAdbRuntime = { runtimeJob.cancel() }
@@ -442,7 +449,7 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
     @Test fun r3a_keepAdbOffOffWithAnUnreadableStatusBeforeThePressEndsTheLease() = r3a(true)
     @Test fun r3a0_control_readable() = r3a(false)
 
-    @Test fun anOwnersOffDuringALiveKeepOffReleaseReplyClosesAdb() = keptOff { rig, helper, _ ->
+    @Test fun anOwnersOffDuringALiveKeepOffReleaseReplyClosesAdb() = keptOff(pressWaitMs = 500, settlesInstantly = true) { rig, helper, _ ->
         helper.afterRecoverSubmit = {
             assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
             assertFalse(rig.config.networkAdbEnabled)
@@ -452,7 +459,7 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
         assertFalse("the later Network ADB OFF leaves the switch off", rig.adb.isPersisted())
     }
 
-    @Test fun anOwnersOffDuringTheMigrationReplyStaysOffAndClosesAdb() = panel(session = false) { rig, helper, runtime ->
+    @Test fun anOwnersOffDuringTheMigrationReplyStaysOffAndClosesAdb() = panel(session = false, pressWaitMs = 500, settlesInstantly = true) { rig, helper, runtime ->
         helper.holdLeftByEarlierVersion()
         // The owner turns Network ADB off from Home Assistant after the helper reopened ADB, before its reply lands.
         helper.afterRecoverSubmit = {
@@ -1459,7 +1466,7 @@ internal class NetworkAdbOwnerSwitchReviewTest : NetworkAdbOwnerSwitchRig() {
 
     /** advB2: an ON answered Applied has taken effect when it is answered; one that could not have its turn is
      *  answered as not applied and has changed nothing. */
-    @Test fun advB2_aHomeAssistantOnAnsweredAppliedHasTakenEffect() = keptOff { rig, helper, _ ->
+    @Test fun advB2_aHomeAssistantOnAnsweredAppliedHasTakenEffect() = keptOff(pressWaitMs = 500) { rig, helper, _ ->
         val answer = java.util.concurrent.CompletableFuture<PanelAssistantCommandResult>()
         var atAnswer = ""
         var armed = true
@@ -1488,7 +1495,7 @@ internal class NetworkAdbOwnerSwitchReviewTest : NetworkAdbOwnerSwitchRig() {
     }
 
     @Test fun advH_aPageOnDuringTheSessionsHealthCheckIsAnsweredForWhatItDoes() =
-        panel(firmwareOpen = true, session = false, healthy = { kotlinx.coroutines.delay(1_000); true }) { rig, helper, runtime ->
+        panel(firmwareOpen = true, session = false, healthy = { kotlinx.coroutines.delay(1_000); true }, pressWaitMs = 500) { rig, helper, runtime ->
             assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
             runtime.session("panel-assistant", true)
             runCurrent()
@@ -1499,7 +1506,7 @@ internal class NetworkAdbOwnerSwitchReviewTest : NetworkAdbOwnerSwitchRig() {
                 outcome == LiveSettingRequestOutcome.APPLIED, helper.listening)
         }
 
-    @Test fun advC_aPageOnWhoseDoorTimedOutNeverReportsFailureForAnOnThatThenOpensAdb() = keptOff { rig, helper, _ ->
+    @Test fun advC_aPageOnWhoseDoorTimedOutNeverReportsFailureForAnOnThatThenOpensAdb() = keptOff(pressWaitMs = 500) { rig, helper, _ ->
         val outcome = java.util.concurrent.CompletableFuture<LiveSettingRequestOutcome>()
         var armed = true
         helper.duringRequest = { name ->
@@ -1560,14 +1567,15 @@ internal class NetworkAdbOwnerSwitchSlowHelperTest : NetworkAdbOwnerSwitchRig() 
             off == PanelAssistantCommandResult.Applied, !helper.listening)
     }
 
-    @Test fun r2e_aRestoredKeepAdbOffOffDuringASlowRenewalLeavesKeepAdbOffAsItIs() = keptOff { rig, helper, _ ->
+    @Test fun r2e_aRestoredKeepAdbOffOffDuringASlowRenewalLeavesKeepAdbOffAsItIs() = keptOff(pressWaitMs = 500) { rig, helper, _ ->
         val restored = java.util.concurrent.CompletableFuture<LiveSettingRequestOutcome>()
         var armed = true
         helper.duringRequest = { name ->
             if (armed && name == "beat") {
                 armed = false
                 Thread { restored.complete(unattended(rig, "adb_keep_off", "false")) }.start()
-                Thread.sleep(6_000)
+                // Outlasts the restore's 500 ms wait for its turn by as much as 6 s did the default 5 s, and more.
+                Thread.sleep(2_000)
             }
         }
         advanceTimeBy(30_000); runCurrent()
@@ -1579,14 +1587,15 @@ internal class NetworkAdbOwnerSwitchSlowHelperTest : NetworkAdbOwnerSwitchRig() 
             listOf(true, true, false), listOf(rig.config.adbKeepOff, ManagedNetworkAdb.managed, helper.listening))
     }
 
-    @Test fun r2e2_afterARestoreDuringASlowRenewalANewSessionKeepsTheLease() = keptOff { rig, helper, runtime ->
+    @Test fun r2e2_afterARestoreDuringASlowRenewalANewSessionKeepsTheLease() = keptOff(pressWaitMs = 500) { rig, helper, runtime ->
         var armed = true
         val restored = java.util.concurrent.CompletableFuture<LiveSettingRequestOutcome>()
         helper.duringRequest = { name ->
             if (armed && name == "beat") {
                 armed = false
                 Thread { restored.complete(unattended(rig, "adb_keep_off", "false")) }.start()
-                Thread.sleep(6_000)
+                // Outlasts the restore's 500 ms wait for its turn by as much as 6 s did the default 5 s, and more.
+                Thread.sleep(2_000)
             }
         }
         advanceTimeBy(30_000); runCurrent()
@@ -1643,9 +1652,9 @@ internal class NetworkAdbOwnerSwitchSlowHelperTest : NetworkAdbOwnerSwitchRig() 
 /** The second review round's slowest cases: an ON whose exchanges run past the turn's wait is answered for what it did. */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class NetworkAdbOwnerSwitchSlowAnswerTest : NetworkAdbOwnerSwitchRig() {
-    /** r2c with each give-back exchange slower than the turn's wait (19 s, past a 60 s cap that
-     *  is gone): an ON already running is answered for what it did. */
-    @Test fun r2c_anOnThatRunsPastTheTurnsWaitIsAnsweredForWhatItDid() = panel(timeoutS = 120) { rig, helper, runtime ->
+    /** r2c with each give-back exchange (1.5 s) slower than the turn's wait (1 s, shrunk from 5 s with the
+     *  exchanges): an ON already running is answered for what it did. */
+    @Test fun r2c_anOnThatRunsPastTheTurnsWaitIsAnsweredForWhatItDid() = panel(timeoutS = 120, pressWaitMs = 1_000) { rig, helper, runtime ->
         assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
         val answer = java.util.concurrent.CompletableFuture<PanelAssistantCommandResult>()
         var armed = true
@@ -1657,9 +1666,9 @@ internal class NetworkAdbOwnerSwitchSlowAnswerTest : NetworkAdbOwnerSwitchRig() 
                 awaitWaiting(runtime, 1)
                 slow = true
             }
-            if (slow && name == "recover") Thread.sleep(3_000)
+            if (slow && name == "recover") Thread.sleep(1_500)
         }
-        stateHook = { if (slow && !rig.config.adbKeepOff) Thread.sleep(3_000) }
+        stateHook = { if (slow && !rig.config.adbKeepOff) Thread.sleep(1_500) }
         advanceTimeBy(30_000); runCurrent()
         slow = false
         helper.duringRequest = {}
