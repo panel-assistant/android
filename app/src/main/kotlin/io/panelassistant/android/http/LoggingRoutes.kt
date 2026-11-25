@@ -139,13 +139,17 @@ private suspend fun serveLogStream(call: ApplicationCall, captures: LogCaptures,
                         flush()
                         while (true) {
                             val line = withTimeoutOrNull(15_000) { chan.receive() }
+                            // Nothing leaves after an opt-out, even before this stream is torn down.
+                            if (revoked.isCompleted) break
                             write(if (line == null) ": ping\n\n" else logSseEvent(line))
                             flush()
                         }
                     }
                     select<Unit> {
-                        // The viewer goes at once, even while a write to a stalled client is still blocked.
+                        // The subscription and viewer go at once, even while a write to a stalled client is still
+                        // blocked: the capture stops feeding this stream, and stops altogether if nothing else reads it.
                         revoked.onAwait {
+                            runCatching { sub.close() }
                             runCatching { viewer.close() }
                             output.cancel()
                         }

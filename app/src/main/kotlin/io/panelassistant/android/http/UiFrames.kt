@@ -110,13 +110,19 @@ internal class UiFrames(
         open.get() && subscriptions[id] === subscription && admits("manage", "subscribe", subscription.args)
 
     /**
-     * The owner opted out of REST: end every subscription that needed the opt-in, whatever the setting reads by the
-     * time this runs (an opt-out turned back on at once still ends what was open).
+     * The owner opted out of REST: the returned sweep ends every subscription open now that needed the opt-in,
+     * whatever the setting reads by the time it runs (an opt-out turned back on at once still ends what was open).
+     * A subscription opened after this call, once REST is back on, is not this opt-out's to end.
      */
-    @Synchronized fun endRestDependentSubscriptions() {
-        subscriptions.forEach { (id, subscription) ->
-            if (!admitsWithoutRest("manage", "subscribe", subscription.args) && subscriptions.remove(id, subscription)) {
-                subscription.handle.close()
+    fun restOptOutSweep(): () -> Unit {
+        val present = HashMap(subscriptions)
+        return {
+            synchronized(this) {
+                present.forEach { (id, subscription) ->
+                    if (!admitsWithoutRest("manage", "subscribe", subscription.args) && subscriptions.remove(id, subscription)) {
+                        subscription.handle.close()
+                    }
+                }
             }
         }
     }

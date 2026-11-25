@@ -429,9 +429,9 @@ private fun Route.uiSocket(
                 }
             }
         }
-        // The callback fires on an opt-out while the preference change publishes: it reads nothing there and only
-        // schedules ending the subscriptions that needed REST.
-        val authObserver = if (loopback) null else observeRestApi { launch { frames.endRestDependentSubscriptions() } }
+        // The callback fires on an opt-out while the preference change publishes: it reads no setting there, notes the
+        // subscriptions open at the opt-out and schedules ending those that needed REST.
+        val authObserver = if (loopback) null else observeRestApi { frames.restOptOutSweep().let { launch { it() } } }
         try {
             for (frame in incoming) {
                 if (frame !is Frame.Text) continue

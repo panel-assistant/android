@@ -192,8 +192,9 @@ class LogCapture(
             selected.add(listener)
             if (run == null) start()
         }
+        val released = AtomicBoolean(false)
         return AutoCloseable {
-            synchronized(this) {
+            if (released.compareAndSet(false, true)) synchronized(this) {
                 selected.remove(listener)
                 if (listeners.isEmpty() && rawListeners.isEmpty()) stop()
             }

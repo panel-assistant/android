@@ -107,28 +107,33 @@ class LoggingRestAuthorityTest {
         }
     }
 
-    @Test fun anOptOutReleasesTheViewerOfAStalledLanClient() = withLogServer { config, port, live ->
-        val lan = openLogStream(port)
-        val loopback = openLogStream(port, loopback = true)
-        try {
-            assertEquals(200, lan.responseCode)
-            // The client stops reading while lines keep coming, so the panel's write blocks on a full socket.
-            val line = "x".repeat(60_000)
-            repeat(400) { live.trySend("$line-$it").getOrThrow() }
-            Thread.sleep(1_000)
-            config.setRest(false)
-            Thread.sleep(200)
-            // This capture admits one viewer: 200 means the stalled LAN stream gave its viewer back.
-            assertEquals("the stalled stream's viewer was released", 200, loopback.responseCode)
-        } finally {
-            loopback.disconnect()
-            lan.disconnect()
+    @Test fun anOptOutReleasesTheCaptureAndViewerOfAStalledLanClient() {
+        val captureStopped = java.util.concurrent.CountDownLatch(1)
+        withLogServer(captureStopped = captureStopped) { config, port, live ->
+            val lan = openLogStream(port)
+            val loopback = openLogStream(port, loopback = true)
+            try {
+                assertEquals(200, lan.responseCode)
+                // The client stops reading while lines keep coming, so the panel's write blocks on a full socket.
+                val line = "x".repeat(60_000)
+                repeat(400) { live.trySend("$line-$it").getOrThrow() }
+                Thread.sleep(1_000)
+                config.setRest(false)
+                // The client is still connected and still not reading: the capture it alone held stops anyway.
+                assertTrue("the stalled stream's capture stopped", captureStopped.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                // This capture admits one viewer: 200 means the stalled LAN stream gave its viewer back.
+                assertEquals("the stalled stream's viewer was released", 200, loopback.responseCode)
+            } finally {
+                loopback.disconnect()
+                lan.disconnect()
+            }
         }
     }
 
     private fun withLogServer(
         helperDump: ((Int) -> List<String>)? = null,
         systemProbe: (() -> Boolean)? = null,
+        captureStopped: java.util.concurrent.CountDownLatch? = null,
         block: (Config, Int, Channel<String>) -> Unit,
     ) = withFullReadServer { config, fixture ->
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -140,8 +145,12 @@ class LoggingRestAuthorityTest {
             maxViewers = 1,
             helperDump = helperDump,
             lineStream = { emit ->
-                for (line in live) emit(line)
-                awaitCancellation()
+                try {
+                    for (line in live) emit(line)
+                    awaitCancellation()
+                } finally {
+                    captureStopped?.countDown()
+                }
             },
         )
         PaneldServer::class.java.getDeclaredField("logApp").apply {
