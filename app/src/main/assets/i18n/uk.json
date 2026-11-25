@@ -7474,8 +7474,8 @@
    "state": "machine-cross-checked"
   },
   "profiles.issue.activation-device-mismatch": {
-   "text": "Імпортований профіль не відповідає незмінному ідентифікатору збірки цього пристрою.",
-   "sourceHash": "803a8a72d48933f8471295da61e5dc1e708e154c948cbf3acc63756ed871f562",
+   "text": "Профіль не відповідає незмінному ідентифікатору збірки цього пристрою.",
+   "sourceHash": "ac0be9b302fe146698edad789e59ac962fc2268d1332fd65c2034ea90a4d56fb",
    "state": "machine-cross-checked"
   },
   "profiles.issue.activation-incompatible-recovery-persist-failed": {

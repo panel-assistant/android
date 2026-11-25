@@ -8604,8 +8604,8 @@
       "state": "machine-cross-checked"
     },
     "profiles.issue.activation-device-mismatch": {
-      "text": "Le profil importé ne correspond pas à l’identité de compilation immuable de cet appareil.",
-      "sourceHash": "803a8a72d48933f8471295da61e5dc1e708e154c948cbf3acc63756ed871f562",
+      "text": "Le profil ne correspond pas à l’identité de compilation immuable de cet appareil.",
+      "sourceHash": "ac0be9b302fe146698edad789e59ac962fc2268d1332fd65c2034ea90a4d56fb",
       "state": "machine-cross-checked"
     },
     "profiles.issue.activation-incompatible-recovery-persist-failed": {

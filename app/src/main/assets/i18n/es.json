@@ -8604,9 +8604,9 @@
       "text": "No se pudo preparar el perfil actualizado automáticamente; se conservó la revisión anterior."
     },
     "profiles.issue.activation-device-mismatch": {
-      "sourceHash": "803a8a72d48933f8471295da61e5dc1e708e154c948cbf3acc63756ed871f562",
+      "sourceHash": "ac0be9b302fe146698edad789e59ac962fc2268d1332fd65c2034ea90a4d56fb",
       "state": "machine-cross-checked",
-      "text": "El perfil importado no coincide con la identidad inmutable de la compilación de este dispositivo."
+      "text": "El perfil no coincide con la identidad inmutable de la compilación de este dispositivo."
     },
     "profiles.issue.activation-incompatible-recovery-persist-failed": {
       "sourceHash": "364d3f68b8536527a8aa81433ab372a3ae5c915c63bedaa4083ad36472f02eb9",

@@ -1241,12 +1241,14 @@ class RuntimeProfileRegistry internal constructor(
      * not at all, follows the asset. Retained snapshots of older revisions are never candidates. The
      * current asset is withheld while it is the recorded rejected successor: the last APPLYING rollback
      * found it unhealthy, or the administrator explicitly selected a retained revision instead of it.
-     * A newer asset is offered as soon as it ships; [select] rewrites the record with every explicit
-     * choice, and a re-pin to a newer asset clears it.
+     * A newer asset is offered as soon as it ships and passes the same eligibility checks as a pin.
+     * [select] rewrites the hold with every explicit choice, and a re-pin to a newer asset clears it.
      */
     private fun retiredBundledSuccessor(pinned: ProfileSelection.Pinned): StoredProfile? {
         if (pinnedOrigin(pinned) != ProfileOrigin.BUNDLED) return null
-        return currentBundledAsset(pinned)?.takeIf { it.ref != readRejectedSuccessor() }
+        return currentBundledAsset(pinned)?.takeIf {
+            it.ref != readRejectedSuccessor() && resolveSelection(ProfileSelection.Pinned(it.ref)).entry != null
+        }
     }
 
     /**
@@ -1617,24 +1619,21 @@ class RuntimeProfileRegistry internal constructor(
         if (entry.origin == ProfileOrigin.IMPORTED) return null
         val document = entry.document ?: return null
         if (document.hardware.relayCount == null || document.matches(facts)) return null
-        return ProfileIssue(
-            ProfileIssueSeverity.ERROR,
-            path,
-            "This profile switches relays found only on its own hardware, and this device's build identity does not match it.",
-            ProfilePresentation("activation-device-mismatch"),
-        )
+        return activationDeviceMismatch(path)
     }
+
+    private fun activationDeviceMismatch(path: String): ProfileIssue = profileIssue(
+        ProfileIssueSeverity.ERROR,
+        path,
+        "Profile does not match this device's immutable build identity.",
+        "activation-device-mismatch",
+    )
 
     private fun activationIssues(entry: StoredProfile): List<ProfileIssue> {
         if (entry.origin != ProfileOrigin.IMPORTED) return listOfNotNull(stockRelayIdentityIssue(entry, "selection.match"))
         val document = entry.document ?: return emptyList()
         if (!document.matches(facts)) {
-            return listOf(ProfileIssue(
-                ProfileIssueSeverity.ERROR,
-                "selection.match",
-                "Imported profile does not match this device's immutable build identity.",
-                ProfilePresentation("activation-device-mismatch"),
-            ))
+            return listOf(activationDeviceMismatch("selection.match"))
         }
         return document.input.evdevButtons.mapIndexedNotNull { index, button ->
             if (button.grab && evdevInspector.isTouchscreen(button.node) == true) {

@@ -25273,8 +25273,8 @@
       "hardMaxChars": 360
     },
     "profiles.issue.activation-device-mismatch": {
-      "text": "Imported profile does not match this device's immutable build identity.",
-      "sourceHash": "803a8a72d48933f8471295da61e5dc1e708e154c948cbf3acc63756ed871f562",
+      "text": "Profile does not match this device's immutable build identity.",
+      "sourceHash": "ac0be9b302fe146698edad789e59ac962fc2268d1332fd65c2034ea90a4d56fb",
       "surface": "profiles",
       "context": "profile API presentation fallback",
       "risk": "ordinary",

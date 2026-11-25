@@ -53,6 +53,49 @@ class PinnedBundledRevisionUpgradeTest {
         directory.deleteRecursively()
     }
 
+    @Test fun `a previously active Gen2 pin recovers on first-generation hardware after upgrade`() {
+        assertMismatchedGen2PinRecovers(ProfileActivationPhase.ACTIVE)
+    }
+
+    @Test fun `a pending Gen2 pin rolls back on first-generation hardware after upgrade`() {
+        assertMismatchedGen2PinRecovers(ProfileActivationPhase.PENDING)
+    }
+
+    private fun assertMismatchedGen2PinRecovers(phase: ProfileActivationPhase) {
+        val current = BundledProfileFixtures.rawByName()
+        val gen2Asset = "nspanel-pro-gen2.yaml"
+        // A YAML byte change retires the old hash without depending on a particular asset version.
+        val previousYaml = "# Previous bundled revision\n" + current.getValue(gen2Asset)
+        val previous = current + (gen2Asset to previousYaml)
+        val pin = ProfileSelection.Pinned(ProfileRef("nspanel-pro-gen2", ProfileYaml.sha256(previousYaml)))
+        // Seed the persisted pin through the public API on matching facts. Older builds also let
+        // first-generation owners create this same pin before the relay identity check existed.
+        val gen2 = DeviceFacts("unknown", "PX30_Android11", "")
+        val old = install(previous, gen2)
+        assertTrue(old.select(pin, old.status().catalogRevision) is ProfileMutation.Success)
+        if (phase == ProfileActivationPhase.ACTIVE) {
+            assertTrue(old.markActivationHealthy(generationOf(old.resolveForStartup())))
+        }
+        assertEquals(phase, old.status().activation.phase)
+
+        val firstGen = DeviceFacts("px30_evb", "px30_evb", "NSPanel86P_1.5.5")
+        val upgraded = install(current, firstGen)
+        val resolved = upgraded.resolveForStartup()
+
+        assertEquals("nspanel-pro", resolved.profile.id)
+        assertNull(resolved.activationGeneration)
+        assertEquals(ProfileActivationPhase.ROLLED_BACK, upgraded.status().activation.phase)
+        assertEquals(ProfileSelection.Auto, upgraded.status().selection)
+        if (phase == ProfileActivationPhase.ACTIVE) {
+            val mismatch = resolved.issues.single { it.presentation?.code == "activation-device-mismatch" }
+            assertAuthoritativeEnglishMatches(mismatch.message, mismatch.presentation!!)
+        }
+        assertTrue(upgraded.markResolvedStartupHealthy())
+        val restarted = install(current, firstGen).resolveForStartup()
+        assertEquals(resolved.summary.ref, restarted.summary.ref)
+        assertNull(restarted.activationGeneration)
+    }
+
     @Test fun `a healthy pin whose retained snapshot is gone follows the bundled successor instead of generic`() {
         pinHealthyOnReleaseOne()
         assertTrue(rollbackFile(oldRef).delete())

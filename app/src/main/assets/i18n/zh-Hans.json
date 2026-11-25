@@ -8579,9 +8579,9 @@
       "text": "无法暂存自动更新的配置文件；已保留先前修订版。"
     },
     "profiles.issue.activation-device-mismatch": {
-      "sourceHash": "803a8a72d48933f8471295da61e5dc1e708e154c948cbf3acc63756ed871f562",
+      "sourceHash": "ac0be9b302fe146698edad789e59ac962fc2268d1332fd65c2034ea90a4d56fb",
       "state": "machine-cross-checked",
-      "text": "导入的配置文件与此设备的不可变构建标识不匹配。"
+      "text": "配置文件与此设备的不可变构建标识不匹配。"
     },
     "profiles.issue.activation-incompatible-recovery-persist-failed": {
       "sourceHash": "364d3f68b8536527a8aa81433ab372a3ae5c915c63bedaa4083ad36472f02eb9",
