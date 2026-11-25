@@ -11,14 +11,10 @@ import io.panelassistant.android.panelAssistantDiscoveryId
  */
 internal fun haLifecycleHealthToken(watching: Boolean, snap: HaLifecycle.Snapshot?): String {
     if (!watching || snap == null) return ""
-    // The refusal rides the same observation because the diagnostics row explains it and that row is
-    // now refreshed from this line; deriving it from a second read would reintroduce the divergence
-    // between surfaces that the one-shot banner had.
-    val refused = if (snap.refused) " ha_refused=1" else ""
     val elapsed = snap.elapsedMs?.let { " ha_elapsed_ms=$it" }.orEmpty()
     val expected = snap.expectedMs?.let { " ha_expected_ms=$it" }.orEmpty()
     val grace = " ha_grace_ms=${snap.offlineGraceRemainingMs}"
-    return " ha=${snap.state.wireValue}$refused ha_reason=${snap.reason.wireValue}$elapsed$expected$grace"
+    return " ha=${snap.state.wireValue} ha_reason=${snap.reason.wireValue}$elapsed$expected$grace"
 }
 
 /** Present only while Home Assistant refuses the panel's sign-in, so a lost sign-in is visible without the screen. */

@@ -37,7 +37,7 @@ class HaLifecycleNoticeTest {
     }
 
     private fun snapshot(state: HaLifecycleState) =
-        HaLifecycle.Snapshot(state, false, 1L, 8_000L)
+        HaLifecycle.Snapshot(state, 1L, 8_000L)
 
     @Test fun aRefusedSignInDoesNotPretendThePanelIsRetryingAnOutage() {
         val rig = DashboardRendererRig()

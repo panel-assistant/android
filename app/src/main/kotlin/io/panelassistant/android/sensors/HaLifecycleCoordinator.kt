@@ -12,7 +12,7 @@ internal class HaLifecycleCoordinator(
     private val onChanged: () -> Unit = {},
 ) {
     private val lock = Any()
-    private var published = HaLifecycle.Snapshot(HaLifecycleState.NORMAL, false, 0L, 0L)
+    private var published = HaLifecycle.Snapshot(HaLifecycleState.NORMAL, 0L, 0L)
 
     fun onNativeNotice(notice: HaLifecycleNotice) {
         val now = nowMs()

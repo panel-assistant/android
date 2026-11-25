@@ -4398,11 +4398,6 @@
       "state": "machine-cross-checked",
       "text": "连接已断开"
     },
-    "dashboard.runtime.ha_events_refused": {
-      "sourceHash": "cbd643272d6e1a58b031a7fabd38d256b9f99cb469f80990e5f286fde3c55b32",
-      "state": "machine-cross-checked",
-      "text": "正在监听；Home Assistant 不允许此用户订阅 WebSocket 生命周期事件"
-    },
     "dashboard.runtime.ha_network_failing": {
       "text": "出现故障；{evidence}",
       "sourceHash": "6f6d79370acaca16ce643baf92f423497ffa6ac5091490b6892d5ccc8782d337",

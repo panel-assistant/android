@@ -15,7 +15,7 @@ import org.junit.Test
 /** The `/health` lifecycle token and the OpenAPI description that publishes it. */
 class HaLifecycleSurfaceContractTest {
     private fun snapshot(state: HaLifecycleState) =
-        HaLifecycle.Snapshot(state, refused = false, revision = 1L, backOnlineRemainingMs = 0L)
+        HaLifecycle.Snapshot(state, revision = 1L, backOnlineRemainingMs = 0L)
 
     @Test fun theHealthTokenIsAbsentWhenThePanelIsNotWatchingOrUnowned() {
         // The token must not degrade to a default value: an absent token means "nothing to say", which is
@@ -32,14 +32,6 @@ class HaLifecycleSurfaceContractTest {
         assertEquals(
             " ha=connection_lost ha_reason=unknown ha_grace_ms=0",
             haLifecycleHealthToken(true, snapshot(HaLifecycleState.CONNECTION_LOST)),
-        )
-    }
-
-    /** The refusal explains the idle row, so it rides the same observation instead of a second read. */
-    @Test fun theRefusalRidesTheSameObservation() {
-        assertEquals(
-            " ha=normal ha_refused=1 ha_reason=unknown ha_grace_ms=0",
-            haLifecycleHealthToken(true, snapshot(HaLifecycleState.NORMAL).copy(refused = true)),
         )
     }
 
