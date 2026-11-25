@@ -1399,36 +1399,40 @@ class RuntimeProfileRegistry internal constructor(
         data class Set(val selection: ProfileSelection?) : LastKnownGoodRollbackMutation()
     }
 
-    private fun summary(entry: StoredProfile, active: Boolean, selected: Boolean): ProfileSummary = ProfileSummary(
-        ref = entry.ref,
-        displayName = entry.document?.displayName ?: entry.ref.id,
-        origin = entry.origin,
-        schema = entry.document?.schema ?: 0,
-        minCoreVersion = entry.document?.requires?.minCoreVersion,
-        matchesThisDevice = entry.document?.matches(facts) == true,
-        active = active,
-        selected = selected,
-        risks = entry.document?.let { document ->
-            ProfileValidator.risks(document, entry.origin == ProfileOrigin.IMPORTED && entries.values.any { it.origin == ProfileOrigin.BUNDLED && it.ref.id == entry.ref.id })
-        }.orEmpty(),
-        contentVersion = entry.document?.version.orEmpty(),
-        author = entry.document?.metadata?.author,
-        maturity = entry.document?.metadata?.maturity ?: ProfileMaturity.DRAFT,
-        trustedProvenance = entry.origin == ProfileOrigin.BUNDLED,
-        compatible = entry.compatible,
-        issues = entry.issues,
-        soc = entry.document?.soc,
-        links = entry.document?.takeIf { entry.compatible }?.let { document ->
-            buildList {
-                document.metadata.source?.let { add(ProfileLink("Panel details", it)) }
-                addAll(document.metadata.links)
-            }.distinctBy { it.url }
-        }.orEmpty(),
-        importedAtEpochMs = entry.importedAtEpochMs.takeIf { entry.origin == ProfileOrigin.IMPORTED },
-        effectiveConfiguration = entry.document?.takeIf { entry.compatible }?.let {
-            ProfileEffectiveConfiguration.of(it, entry.origin)
-        },
-    )
+    private fun summary(entry: StoredProfile, active: Boolean, selected: Boolean): ProfileSummary {
+        val matchedRule = entry.document?.matchedRule(facts)
+        return ProfileSummary(
+            ref = entry.ref,
+            displayName = entry.document?.displayName ?: entry.ref.id,
+            origin = entry.origin,
+            schema = entry.document?.schema ?: 0,
+            minCoreVersion = entry.document?.requires?.minCoreVersion,
+            matchesThisDevice = matchedRule != null,
+            active = active,
+            selected = selected,
+            risks = entry.document?.let { document ->
+                ProfileValidator.risks(document, entry.origin == ProfileOrigin.IMPORTED && entries.values.any { it.origin == ProfileOrigin.BUNDLED && it.ref.id == entry.ref.id })
+            }.orEmpty(),
+            contentVersion = entry.document?.version.orEmpty(),
+            author = entry.document?.metadata?.author,
+            maturity = entry.document?.metadata?.maturity ?: ProfileMaturity.DRAFT,
+            trustedProvenance = entry.origin == ProfileOrigin.BUNDLED,
+            compatible = entry.compatible,
+            issues = entry.issues,
+            soc = entry.document?.soc,
+            links = entry.document?.takeIf { entry.compatible }?.let { document ->
+                buildList {
+                    document.metadata.source?.let { add(ProfileLink("Panel details", it)) }
+                    addAll(document.metadata.links)
+                }.distinctBy { it.url }
+            }.orEmpty(),
+            importedAtEpochMs = entry.importedAtEpochMs.takeIf { entry.origin == ProfileOrigin.IMPORTED },
+            effectiveConfiguration = entry.document?.takeIf { entry.compatible }?.let {
+                ProfileEffectiveConfiguration.of(it, entry.origin)
+            },
+            matchedRule = matchedRule,
+        )
+    }
 
     private fun statusLocked(): ProfileStatus {
         val activation = readActivation()

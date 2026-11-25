@@ -108,11 +108,26 @@ internal fun Route.profileRoutes(dependencies: ProfileRouteDependencies) {
     }
     route("/profiles") { ops {
         get("") {
+            // Migration and convergence consume the default catalogue under a fixed byte budget.
+            val includeMatchedRule = call.request.queryParameters["include_matched_rule"] == "1"
             val status = admin.status()
             val lastKnownGood = (status.lastKnownGood as? ProfileSelection.Pinned)?.ref
             val body = statusJson(status).apply {
                 put("profiles", JSONArray(admin.list().map { summary ->
-                    summaryJson(summary).put("last_known_good", summary.ref == lastKnownGood)
+                    summaryJson(summary).put("last_known_good", summary.ref == lastKnownGood).apply {
+                        if (includeMatchedRule) summary.matchedRule?.let { rule ->
+                            put("matched_rule", JSONObject().put("priority", rule.priority).put(
+                                "predicates",
+                                JSONArray(rule.predicates.map { predicate ->
+                                    JSONObject()
+                                        .put("field", predicate.field.yamlName)
+                                        .put("op", predicate.op.yamlName)
+                                        .put("value", predicate.value)
+                                        .put("actual", predicate.actual)
+                                }),
+                            ))
+                        }
+                    }
                 }))
             }
             call.respondProfileJson(body)

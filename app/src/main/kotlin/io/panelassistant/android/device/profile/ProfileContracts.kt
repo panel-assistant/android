@@ -331,6 +331,15 @@ enum class ProfileRisk {
     OVERRIDES_BUNDLED,
 }
 
+data class ProfileMatchedRule(val priority: Int, val predicates: List<ProfileMatchedPredicate>)
+
+data class ProfileMatchedPredicate(
+    val field: ProfileFact,
+    val op: ProfileMatchOp,
+    val value: String,
+    val actual: String,
+)
+
 data class ProfileSummary(
     val ref: ProfileRef,
     val displayName: String,
@@ -359,6 +368,7 @@ data class ProfileSummary(
      */
     val importedAtEpochMs: Long? = null,
     val effectiveConfiguration: ProfileEffectiveConfiguration? = null,
+    val matchedRule: ProfileMatchedRule? = null,
 )
 
 enum class ProfileDriverKind { LED, SCREEN, RADIO, RELAY, SENSOR, INPUT, UPDATE, ACCESS }

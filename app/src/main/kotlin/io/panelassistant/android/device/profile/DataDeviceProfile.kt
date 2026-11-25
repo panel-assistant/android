@@ -150,26 +150,34 @@ class DataDeviceProfile internal constructor(
     }
 }
 
-internal fun ProfileDocument.matchedGroupPriority(rawFacts: DeviceFacts): Int? {
+internal fun ProfileDocument.matchedRule(rawFacts: DeviceFacts): ProfileMatchedRule? {
     if (match.fallback) return null
     val facts = rawFacts.normalized()
-    return match.any.filter { group ->
-        group.all.all { predicate ->
-            val actual = when (predicate.field) {
-                ProfileFact.MODEL -> facts.model
-                ProfileFact.DEVICE -> facts.device
-                ProfileFact.PRODUCT_VERSION -> facts.productVersion
-            }
-            predicate.values.any { expected ->
-                when (predicate.op) {
-                    ProfileMatchOp.EQUALS -> actual == expected
-                    ProfileMatchOp.STARTS_WITH -> actual.startsWith(expected)
-                    ProfileMatchOp.CONTAINS -> expected in actual
-                }
-            }
-        }
-    }.maxOfOrNull { it.priority }
+    return match.any.asSequence()
+        .mapNotNull { it.matchRule(facts) }
+        .maxByOrNull { it.priority }
 }
+
+private fun ProfileMatchGroup.matchRule(facts: DeviceFacts): ProfileMatchedRule? {
+    val predicates = all.map { predicate ->
+        val actual = when (predicate.field) {
+            ProfileFact.MODEL -> facts.model
+            ProfileFact.DEVICE -> facts.device
+            ProfileFact.PRODUCT_VERSION -> facts.productVersion
+        }
+        val value = predicate.values.firstOrNull { expected ->
+            when (predicate.op) {
+                ProfileMatchOp.EQUALS -> actual == expected
+                ProfileMatchOp.STARTS_WITH -> actual.startsWith(expected)
+                ProfileMatchOp.CONTAINS -> expected in actual
+            }
+        } ?: return null
+        ProfileMatchedPredicate(predicate.field, predicate.op, value, actual)
+    }
+    return ProfileMatchedRule(priority, predicates)
+}
+
+internal fun ProfileDocument.matchedGroupPriority(rawFacts: DeviceFacts): Int? = matchedRule(rawFacts)?.priority
 
 internal fun ProfileDocument.matches(rawFacts: DeviceFacts): Boolean = matchedGroupPriority(rawFacts) != null
 

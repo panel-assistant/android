@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.ManageTable
 import io.panelassistant.android.device.profile.DeviceFacts
 import io.panelassistant.android.device.profile.PassiveProfileConfidence
 import io.panelassistant.android.device.profile.PassiveProfileDraft
@@ -13,11 +14,16 @@ import io.panelassistant.android.device.profile.ProfileDriverDescriptor
 import io.panelassistant.android.device.profile.ProfileDriverKind
 import io.panelassistant.android.device.profile.ProfileHelperAuthorityDemand
 import io.panelassistant.android.device.profile.ProfileFieldDescriptor
+import io.panelassistant.android.device.profile.ProfileFact
 import io.panelassistant.android.device.profile.ProfileIssue
 import io.panelassistant.android.device.profile.ProfileIssueSeverity
 import io.panelassistant.android.device.profile.ProfileLink
+import io.panelassistant.android.device.profile.ProfileMatch
+import io.panelassistant.android.device.profile.ProfileMatchGroup
+import io.panelassistant.android.device.profile.ProfileMatchOp
 import io.panelassistant.android.device.profile.ProfileMutation
 import io.panelassistant.android.device.profile.ProfileOrigin
+import io.panelassistant.android.device.profile.ProfilePredicate
 import io.panelassistant.android.device.profile.ProfilePresentation
 import io.panelassistant.android.device.profile.ProfilePreview
 import io.panelassistant.android.device.profile.ProfileRef
@@ -28,6 +34,10 @@ import io.panelassistant.android.device.profile.ProfileStatus
 import io.panelassistant.android.device.profile.ProfileSummary
 import io.panelassistant.android.device.profile.ProfileSoc
 import io.panelassistant.android.device.profile.ProfileCpuCoreCluster
+import io.panelassistant.android.device.profile.ProfileYaml
+import io.panelassistant.android.device.profile.RuntimeProfileRegistry
+import io.panelassistant.android.device.profile.TransientProfilePreferences
+import io.panelassistant.android.device.profile.testProfileDocument
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -47,6 +57,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.security.MessageDigest
+import kotlin.io.path.createTempDirectory
 
 class ProfileRoutesTest {
     @Test
@@ -135,6 +146,103 @@ class ProfileRoutesTest {
         val drivers = JSONObject(client.get("/api/v1/profiles/drivers").bodyAsText()).getJSONArray("drivers")
         assertEquals("relay", drivers.getJSONObject(0).getString("kind"))
         assertTrue(drivers.getJSONObject(0).getBoolean("privileged"))
+    }
+
+    @Test
+    fun catalogReportsTheHighestPriorityMatchingRuleOnlyWhenRequested() = testApplication {
+        fun devicePredicate() = ProfilePredicate(ProfileFact.DEVICE, ProfileMatchOp.EQUALS, listOf("test-device"))
+        val unmatched = ProfilePredicate(ProfileFact.MODEL, ProfileMatchOp.EQUALS, listOf("other-panel"))
+        val model = ProfilePredicate(ProfileFact.MODEL, ProfileMatchOp.STARTS_WITH, listOf("other", "test-", "test-panel"))
+        val firmware = ProfilePredicate(ProfileFact.PRODUCT_VERSION, ProfileMatchOp.CONTAINS, listOf("fw-1"))
+        val matched = testProfileDocument(id = "matched").copy(
+            match = ProfileMatch(
+                any = listOf(
+                    ProfileMatchGroup(1000, listOf(devicePredicate(), unmatched)),
+                    ProfileMatchGroup(100, listOf(devicePredicate())),
+                    ProfileMatchGroup(900, listOf(model, devicePredicate(), firmware)),
+                    ProfileMatchGroup(900, listOf(devicePredicate())),
+                ),
+            ),
+        )
+        val other = testProfileDocument(id = "other", facts = DeviceFacts("other-panel", "test-device", "fw-1"))
+        val generic = testProfileDocument(id = "generic", fallback = true)
+        val bundled = listOf(matched, other, generic).associate { "${it.id}.yaml" to ProfileYaml.serialize(it) }
+        val directory = createTempDirectory("profile-route-match").toFile()
+        try {
+            val registry = RuntimeProfileRegistry(
+                filesDir = directory,
+                preferences = TransientProfilePreferences(),
+                bundledLoader = { bundled },
+                facts = DeviceFacts("Test-Panel", "Test-Device", "OEM-FW-1"),
+                coreVersion = "1.0.0",
+                clock = { 0L },
+            )
+            val table = ManageTable()
+            application {
+                paneldRoot({ emptySet() }, { false }, { "/setup" }) {
+                    serveOperations(table)
+                    route("/api/v1") { profileRoutes(ProfileRouteDependencies(registry)) }
+                    socketDoorOnto(table)
+                }
+            }
+
+            fun rows(body: JSONObject): Map<String, JSONObject> {
+                val profiles = body.getJSONArray("profiles")
+                return (0 until profiles.length()).map(profiles::getJSONObject)
+                    .associateBy { it.getJSONObject("ref").getString("id") }
+            }
+
+            suspend fun restCatalog(query: String = ""): JSONObject {
+                val response = client.get("/api/v1/profiles$query")
+                assertEquals(HttpStatusCode.OK, response.status)
+                return JSONObject(response.bodyAsText())
+            }
+
+            suspend fun managedCatalog(args: JSONObject = JSONObject()): JSONObject {
+                val reply = socketRequest("profiles", args)
+                assertEquals(reply.toString(), "applied", reply.getString("outcome"))
+                return reply.getJSONObject("result")
+            }
+
+            for (default in listOf(restCatalog(), managedCatalog(), managedCatalog(JSONObject().put("include_matched_rule", "0")))) {
+                val defaultRows = rows(default)
+                assertTrue(defaultRows.getValue("matched").getBoolean("matches_this_device"))
+                assertFalse(default.toString(), defaultRows.values.any { it.has("matched_rule") })
+            }
+
+            val body = managedCatalog(JSONObject().put("include_matched_rule", "1"))
+            val byId = rows(body)
+            assertEquals(body.toString(), setOf("matched", "other", "generic"), byId.keys)
+            val row = byId.getValue("matched")
+            assertTrue(row.getBoolean("matches_this_device"))
+            assertTrue(row.toString(), row.has("matched_rule"))
+            val rule = row.getJSONObject("matched_rule")
+            val restRule = rows(restCatalog("?include_matched_rule=1")).getValue("matched").getJSONObject("matched_rule")
+            assertEquals(rule.toString(), restRule.toString())
+            assertEquals(900, rule.getInt("priority"))
+            val predicates = rule.getJSONArray("predicates")
+            val actual = (0 until predicates.length()).map { index ->
+                val predicate = predicates.getJSONObject(index)
+                listOf("field", "op", "value", "actual").map(predicate::getString)
+            }
+            assertEquals(
+                listOf(
+                    listOf("model", "starts_with", "test-", "test-panel"),
+                    listOf("device", "equals", "test-device", "test-device"),
+                    listOf("product_version", "contains", "fw-1", "oem-fw-1"),
+                ),
+                actual,
+            )
+            for (id in listOf("other", "generic")) {
+                val nonmatch = byId.getValue(id)
+                assertFalse(nonmatch.getBoolean("matches_this_device"))
+                assertFalse(nonmatch.has("matched_rule"))
+            }
+            assertEquals("matched", body.getJSONObject("active").getJSONObject("ref").getString("id"))
+            assertFalse(body.getJSONObject("active").has("matched_rule"))
+        } finally {
+            directory.deleteRecursively()
+        }
     }
 
     @Test
