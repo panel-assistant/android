@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.device.profile.ProfileMetadata
 import io.panelassistant.android.ManageTable
 import io.panelassistant.android.device.profile.DeviceFacts
 import io.panelassistant.android.device.profile.PassiveProfileConfidence
@@ -572,6 +573,28 @@ class ProfileRoutesTest {
 
     private suspend fun io.ktor.server.testing.ApplicationTestBuilder.postJson(path: String, body: String) =
         client.post(path) { contentType(ContentType.Application.Json); setBody(body) }
+
+    @Test
+    fun schemaAndDriversExposeWs2812StripAuthoring() = testApplication {
+        val admin = object : ProfileAdmin by FakeProfileAdmin() {
+            override fun schema() = ProfileMetadata.schema
+            override fun drivers() = ProfileMetadata.drivers
+        }
+        application { routing { route("/api/v1") { profileRoutes(ProfileRouteDependencies(admin)) } } }
+
+        val fields = JSONObject(client.get("/api/v1/profiles/schema").bodyAsText()).getJSONArray("fields")
+        val countField = (0 until fields.length()).map(fields::getJSONObject)
+            .single { it.getString("path") == "hardware.led.count" }
+        assertEquals("integer", countField.getString("type"))
+        assertFalse(countField.getBoolean("required"))
+
+        val drivers = JSONObject(client.get("/api/v1/profiles/drivers").bodyAsText()).getJSONArray("drivers")
+        val strip = (0 until drivers.length()).map(drivers::getJSONObject)
+            .single { it.getString("id") == "led.ws2812-pwm" }
+        assertEquals("led", strip.getString("kind"))
+        assertTrue(strip.getString("description").contains("/dev/ws2812_pwm"))
+        assertFalse(strip.getBoolean("privileged"))
+    }
 
     private class FakeProfileAdmin : ProfileAdmin {
         val bundled = summary("generic", "b".repeat(64), ProfileOrigin.BUNDLED, active = true)
