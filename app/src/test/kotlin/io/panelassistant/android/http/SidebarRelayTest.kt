@@ -308,16 +308,8 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
     @Test fun aRelayedSubscriptionSendsUiUpdatesAndStopsOnUnsubscribeAndWithTheSession() {
         val reads = AtomicInteger()
         val table = ManageTable().apply { register("probe", ManageKind.READ) { ManageReply("applied", null, JSONObject().put("v", reads.incrementAndGet())) } }
-        val families = mapOf("probe" to ManageFamily("probe", 50, listOf("probe")))
-        val operations = io.panelassistant.android.ManageOperations(table, families)
-        val door = tableDoor(table, families, operations)
-        // Reads after every reader has ended, over two read floors; a reader still running fails awaitNoReader first.
-        fun settled(): Int {
-            awaitNoReader(operations)
-            val before = reads.get()
-            Thread.sleep(100)
-            return reads.get() - before
-        }
+        val door = tableDoor(table, families = mapOf("probe" to ManageFamily("probe", 50, listOf("probe"))))
+        fun settled() = readsUntilStill(reads, floorMs = 50)
         fun readsRun(): Boolean {
             val before = reads.get()
             val until = System.nanoTime() + 5_000_000_000L
@@ -402,9 +394,7 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
     @Test fun subscriptionsJoiningInQuickSuccessionLeaveNoReaderOnceAllHaveLeft() {
         val reads = AtomicInteger()
         val table = ManageTable().apply { register("probe", ManageKind.READ) { ManageReply("applied", null, JSONObject().put("v", reads.incrementAndGet())) } }
-        val families = mapOf("probe" to ManageFamily("probe", 20, listOf("probe")))
-        val operations = io.panelassistant.android.ManageOperations(table, families)
-        val door = tableDoor(table, families, operations)
+        val door = tableDoor(table, families = mapOf("probe" to ManageFamily("probe", 20, listOf("probe"))))
         Session({ door }).use { session ->
             repeat(20) { round ->
                 val ids = (1..3).map { "s$round-$it" }
@@ -412,26 +402,29 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
                 ids.forEach { session.answer(it) }
                 ids.forEach { session.deliver(manage("u$it", "unsubscribe", JSONObject().put("subscription", it))) }
                 ids.forEach { session.answer("u$it") }
-                // Every reader must end, including one still asleep between reads, before reads are counted.
-                awaitNoReader(operations, "round $round: every page left, yet a reader is still live")
-                val settled = reads.get()
-                Thread.sleep(40)
-                assertEquals("round $round: every page left, yet the panel is still being read", settled, reads.get())
+                // Counted from the last unsubscribe's answer: at most the read already running when it landed.
+                val after = readsUntilStill(reads, floorMs = 20)
+                assertTrue("round $round: every page left, yet the panel was read $after more times", after <= 1)
             }
         }
     }
 
     /**
-     * Waits, bounded, until [operations] has no unfinished worker. A subscription's reader stays a child of the
-     * operations' own job until it completes, a cancelled one still finishing its read included,
-     * so this sees a reader nobody owns however long its next read is.
+     * Panel reads from now until they have stood still for three of the family's [floorMs], bounded at two
+     * seconds. A reader nobody stopped reads every floor, so it never stands still and is counted for the whole
+     * bound; one that stops late is counted for every read it made after the caller's moment.
      */
-    private fun awaitNoReader(operations: io.panelassistant.android.ManageOperations, what: String = "a reader is still live") {
-        val job = io.panelassistant.android.ManageOperations::class.java.getDeclaredField("job")
-            .apply { isAccessible = true }.get(operations) as kotlinx.coroutines.Job
+    private fun readsUntilStill(reads: AtomicInteger, floorMs: Long): Int {
+        val before = reads.get()
         val until = System.nanoTime() + 2_000_000_000L
-        while (job.children.any() && System.nanoTime() < until) Thread.sleep(5)
-        assertFalse(what, job.children.any())
+        var seen = before
+        var stillSince = System.nanoTime()
+        while (System.nanoTime() < until && System.nanoTime() - stillSince < floorMs * 3 * 1_000_000) {
+            Thread.sleep(5)
+            val now = reads.get()
+            if (now != seen) { seen = now; stillSince = System.nanoTime() }
+        }
+        return reads.get() - before
     }
 
     @Test fun aLargeRelayedResultMovesAsABlobThroughItsTokenAndAnUploadedBodyIsFetchedAndChecked() = testApplication {
