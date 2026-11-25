@@ -257,6 +257,16 @@ internal class UiFrames(
         } else {
             val active = Subscription(subscription, args)
             subscriptions[commandId] = active
+            // An opt-out between admission and here noted the subscriptions before this one: check once more, so a
+            // subscription that needed REST never outlives the opt-out.
+            if (!admitsWithoutRest("manage", "subscribe", args) && !admits("manage", "subscribe", args) &&
+                subscriptions.remove(commandId, active)
+            ) {
+                subscription.close()
+                answer(commandId, RestApiGate.refusedReply())
+                answered.complete(null)
+                return
+            }
             answer(commandId, PanelAssistantTransportProtocol.OUTCOME_APPLIED, result = JSONObject().put("subscription", commandId))
             answered.complete(active)
         }
