@@ -1054,13 +1054,9 @@ static int namespace_has_only_known_names(int dir) {
     return safe;
 }
 
-static int remove_reconciled_temps(int dir, const guard_plan *plan) {
-    if (hash_regular_at(dir, GUARD_A_APK, plan->a.bytes, plan->a.sha) != 0 ||
-        hash_regular_at(dir, GUARD_B_APK, plan->b.bytes, plan->b.sha) != 0 ||
-        hash_regular_at(dir, GUARD_BASELINE, plan->baseline_bytes, plan->baseline_sha) != 0 ||
-        !plan->settings_authority_staged ||
-        validate_settings_authority_at(dir, plan) != 0)
-        return -1;
+/* Only load_manifest_reconciled calls this, after it has hashed every staged artifact
+ * and validated the settings authority under the same guard lock. */
+static int remove_reconciled_temps(int dir) {
     static const char *const names[] = {
         GUARD_DRAFT_TMP, GUARD_MANIFEST_TMP, GUARD_JOURNAL_TMP, GUARD_CAPTURE_TMP,
         GUARD_A_UPLOAD, GUARD_B_UPLOAD, GUARD_BASELINE_TMP,
@@ -1132,7 +1128,7 @@ static int load_manifest_reconciled(int dir, guard_plan *plan, guard_journal *jo
     }
     if (journal_state != 1 || !journal_matches_plan(plan, journal) ||
         !journal_custody_exact(dir, plan, journal)) return -1;
-    if (remove_reconciled_temps(dir, plan) != 0) return -1;
+    if (remove_reconciled_temps(dir) != 0) return -1;
     if (cleanup_committed_capture_at(dir, draft_state == 1, capture_state == 1) !=
         GUARD_PUBLISH_COMMITTED) return -1;
     return 1;
