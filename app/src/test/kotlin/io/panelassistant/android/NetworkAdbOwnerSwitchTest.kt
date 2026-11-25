@@ -592,7 +592,7 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
     }
 
     @Test fun aPanelAnEarlierVersionClosedShowsNetworkAdbOnOnceItIsBackAndItsOffClosesIt() =
-        panel(before = { it.holdLeftByEarlierVersion() }) { rig, helper, _ ->
+        panel(before = { it.holdLeftByEarlierVersion() }, settlesInstantly = true) { rig, helper, _ ->
             assertTrue("the give-back reopened ADB", helper.listening)
             assertTrue("the switch reads what the panel now does", rig.adb.isPersisted())
             assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
@@ -600,7 +600,7 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
             assertFalse(rig.adb.isPersisted())
         }
 
-    @Test fun switchingKeepAdbOffOffOpensAdbWithTheSwitchReadingOnAndItsOffClosesIt() = panel(firmwareOpen = false) { rig, helper, _ ->
+    @Test fun switchingKeepAdbOffOffOpensAdbWithTheSwitchReadingOnAndItsOffClosesIt() = panel(firmwareOpen = false, settlesInstantly = true) { rig, helper, _ ->
         assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
         assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "false"))
         assertTrue("ending the lease reopens port 5555", helper.listening)
@@ -656,7 +656,7 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
         assertTrue("the switch says so, and its OFF would close it", rig.adb.isPersisted())
     }
 
-    @Test fun keepAdbOffWithoutASessionStillEndsNetworkAdbTheAppKept() = panel(firmwareOpen = false, session = false) { rig, helper, _ ->
+    @Test fun keepAdbOffWithoutASessionStillEndsNetworkAdbTheAppKept() = panel(firmwareOpen = false, session = false, settlesInstantly = true) { rig, helper, _ ->
         assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "network_adb", "true"))
         assertTrue(helper.listening)
         assertTrue(setting(rig, "adb_keep_off", "true") in setOf(LiveSettingRequestOutcome.APPLIED, LiveSettingRequestOutcome.DEFERRED))
@@ -676,7 +676,7 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
         assertFalse(ManagedNetworkAdb.managed)
     }
 
-    @Test fun aRecoveryHoldEndsWithTheSessionThatAskedForIt() = panel(firmwareOpen = false) { rig, helper, runtime ->
+    @Test fun aRecoveryHoldEndsWithTheSessionThatAskedForIt() = panel(firmwareOpen = false, settlesInstantly = true) { rig, helper, runtime ->
         assertEquals("applied", runtime.request("adb.recover", JSONObject(), { true }).outcome)
         assertTrue(helper.listening)
         assertFalse("Panel Assistant's own recovery changes no owner setting", rig.config.networkAdbEnabled)
@@ -1351,7 +1351,7 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
         assertTrue(rig.adb.isPersisted())
     }
 
-    @Test fun keepAdbOffOnWithoutALeaseToArmClosesAPortTheHelperReopened() = keptOff { rig, helper, runtime ->
+    @Test fun keepAdbOffOnWithoutALeaseToArmClosesAPortTheHelperReopened() = keptOff(settlesInstantly = true) { rig, helper, runtime ->
         assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "false"))
         assertTrue(helper.listening)
         assertFalse("the give-back writes no owner setting", rig.config.networkAdbEnabled)
@@ -1536,7 +1536,7 @@ internal class NetworkAdbOwnerSwitchReviewTest : NetworkAdbOwnerSwitchRig() {
         assertTrue("the port is still open and still this app's", rig.adb.isPersisted())
     }
 
-    @Test fun advE2_anOwnersOffAfterARefusedPanelAssistantRecoveryClosesThePort() = keptOff { rig, helper, runtime ->
+    @Test fun advE2_anOwnersOffAfterARefusedPanelAssistantRecoveryClosesThePort() = keptOff(settlesInstantly = true) { rig, helper, runtime ->
         assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "false"))
         assertTrue(helper.listening)
         helper.refuseRecovery = true
@@ -1551,7 +1551,7 @@ internal class NetworkAdbOwnerSwitchReviewTest : NetworkAdbOwnerSwitchRig() {
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class NetworkAdbOwnerSwitchSlowHelperTest : NetworkAdbOwnerSwitchRig() {
     // A slow or unreadable helper, inside its 20 s exchange budget.
-    @Test fun r2d_aRefusedRecoveryFollowedByAnUnreadableHelperKeepsThePortThisAppsToClose() = keptOff { rig, helper, runtime ->
+    @Test fun r2d_aRefusedRecoveryFollowedByAnUnreadableHelperKeepsThePortThisAppsToClose() = keptOff(settlesInstantly = true) { rig, helper, runtime ->
         assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "false"))
         assertTrue(helper.listening)
         assertTrue(rig.adb.isPersisted())
