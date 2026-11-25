@@ -15,6 +15,7 @@ import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.control.AdbController
 import io.panelassistant.android.control.ManagedNetworkAdb
 import io.panelassistant.android.control.NetworkAdbDisableTransitionMarker
+import io.panelassistant.android.testsupport.scratchDirectory
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Test
@@ -174,7 +175,7 @@ class NetworkAdbManagedConfigPostTest {
 
     /** The su-free live values as PaneldService.currentConfigLiveValues reads them, from a real controller. */
     private fun liveAsTheServiceReadsThem(fixture: PaneldServerHttpFixture, config: io.panelassistant.android.Config) {
-        val adb = AdbController(config, NetworkAdbDisableTransitionMarker(kotlin.io.path.createTempFile("adb-off").toFile()))
+        val adb = AdbController(config, NetworkAdbDisableTransitionMarker(java.io.File.createTempFile("adb-off", "", scratchDirectory("adb-off").toFile())))
         setField(fixture.server, "configLiveValues", { mapOf("network_adb" to adb.isPersisted().toString()) })
     }
 
