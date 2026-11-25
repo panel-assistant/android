@@ -414,12 +414,18 @@ class BundledHelperFreshInstallTest {
             setMode(fixture.live, 700)
             val guard = File(fixture.root, "data/local/.hapaneld-guard-db").apply { mkdirs() }
             val earlier = fixture.live.readBytes()
+            // Start the install only once the copy has installed its TERM trap.
+            val trapped = File(fixture.root, "trap-installed")
             val running = ProcessBuilder(
                 fixture.live.absolutePath, "-c",
-                "trap 'echo held > \"${guard.absolutePath}/journal.v1\"; exit 0' TERM; while :; do sleep 0.1; done",
+                "trap 'echo held > \"${guard.absolutePath}/journal.v1\"; exit 0' TERM; : > '${trapped.absolutePath}'; while :; do sleep 0.1; done",
             ).start()
             try {
-                Thread.sleep(300)
+                val deadline = System.nanoTime() + 10_000_000_000L
+                while (!trapped.exists()) {
+                    assertTrue("stopped copy never installed its TERM trap", System.nanoTime() < deadline && running.isAlive)
+                    Thread.sleep(5)
+                }
                 assertEquals(1, runTakeoverCommand(bundledFreshHelperInstallCommand(
                     sha256(fixture.stage), stagedBuild, filesystemRoot = fixture.root.absolutePath, polls = 1,
                 )))

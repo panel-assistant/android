@@ -309,10 +309,12 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
         val reads = AtomicInteger()
         val table = ManageTable().apply { register("probe", ManageKind.READ) { ManageReply("applied", null, JSONObject().put("v", reads.incrementAndGet())) } }
         val door = tableDoor(table, families = mapOf("probe" to ManageFamily("probe", 50, listOf("probe"))))
-        fun settled(): Int {
+        fun settled() = readsUntilStill(reads, floorMs = 50)
+        fun readsRun(): Boolean {
             val before = reads.get()
-            Thread.sleep(300)
-            return reads.get() - before
+            val until = System.nanoTime() + 5_000_000_000L
+            while (reads.get() - before < 2 && System.nanoTime() < until) Thread.sleep(10)
+            return reads.get() - before >= 2
         }
         Session({ door }).use { session ->
             session.deliver(manage("s1", "subscribe", JSONObject().put("family", "probe")))
@@ -329,7 +331,7 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
 
             session.deliver(manage("s2", "subscribe", JSONObject().put("family", "probe")))
             session.await("second update") { it.optString("subscription") == "s2" && it.has("observations") }
-            assertTrue("subscribed again: reads run", settled() > 1)
+            assertTrue("subscribed again: reads run", readsRun())
             session.close()
             assertTrue("the session ended: reads stop", settled() <= 1)
         }
@@ -400,12 +402,29 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
                 ids.forEach { session.answer(it) }
                 ids.forEach { session.deliver(manage("u$it", "unsubscribe", JSONObject().put("subscription", it))) }
                 ids.forEach { session.answer("u$it") }
-                Thread.sleep(100)
-                val settled = reads.get()
-                Thread.sleep(200)
-                assertEquals("round $round: every page left, yet the panel is still being read", settled, reads.get())
+                // Counted from the last unsubscribe's answer: at most the read already running when it landed.
+                val after = readsUntilStill(reads, floorMs = 20)
+                assertTrue("round $round: every page left, yet the panel was read $after more times", after <= 1)
             }
         }
+    }
+
+    /**
+     * Panel reads from now until they have stood still for three of the family's [floorMs], bounded at two
+     * seconds. A reader nobody stopped reads every floor, so it never stands still and is counted for the whole
+     * bound; one that stops late is counted for every read it made after the caller's moment.
+     */
+    private fun readsUntilStill(reads: AtomicInteger, floorMs: Long): Int {
+        val before = reads.get()
+        val until = System.nanoTime() + 2_000_000_000L
+        var seen = before
+        var stillSince = System.nanoTime()
+        while (System.nanoTime() < until && System.nanoTime() - stillSince < floorMs * 3 * 1_000_000) {
+            Thread.sleep(5)
+            val now = reads.get()
+            if (now != seen) { seen = now; stillSince = System.nanoTime() }
+        }
+        return reads.get() - before
     }
 
     @Test fun aLargeRelayedResultMovesAsABlobThroughItsTokenAndAnUploadedBodyIsFetchedAndChecked() = testApplication {

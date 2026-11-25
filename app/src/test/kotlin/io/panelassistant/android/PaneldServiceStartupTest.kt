@@ -86,7 +86,9 @@ class PaneldServiceStartupTest {
         val attempts = AtomicInteger()
         val actuations = LinkedBlockingQueue<CompletableFuture<NavbarModeApplyOutcome>>()
         val retried = CountDownLatch(1)
-        val dispatcher = CommandQueue(threadName = "navbar-late-retry-test")
+        // The dispatcher's result wait is shortened from its one-second default; the actuations stay pending
+        // until the test completes them, so each apply still returns PENDING and is deferred.
+        val dispatcher = CommandQueue(threadName = "navbar-late-retry-test", resultWaitMs = 100)
         val schedule = PaneldService::class.java.getDeclaredMethod("scheduleLiveSettingRetries", Set::class.java)
             .apply { isAccessible = true }
         fun scheduleRetry() { schedule.invoke(service, setOf("navbar_mode")) }
@@ -130,8 +132,9 @@ class PaneldServiceStartupTest {
             scheduleRetry()
             repeat(2) { index ->
                 val actuation = requireNotNull(actuations.poll(5, TimeUnit.SECONDS))
-                // Longer than both the real dispatcher wait and both one-second retry delays.
-                Thread.sleep(2_250)
+                // Longer than the 100 ms dispatcher wait plus the one-second retry delay armed after it, so
+                // every timer has expired and the retry that follows must come from the late failure itself.
+                Thread.sleep(1_500)
                 assertEquals(index + 1, attempts.get())
                 assertEquals(emptySet<String>(), authority.retryablePendingKeys())
                 actuation.complete(NavbarModeApplyOutcome("Swipe reveal", NavbarModeApplyStatus.FAILED))
