@@ -808,7 +808,8 @@
       .then(function () { return postForm("setup.home_dashboard", {}); })
       .then(function () {
         // A new setup defaults the filter on, before its answer releases the first dashboard render.
-        if (!(journey.entity_filter &&
+        // A repair (a re-armed journey on a panel that once completed setup) asks instead.
+        if (journey.repair || !(journey.entity_filter &&
           journey.entity_filter.relevant && !journey.entity_filter.answered)) return;
         return postForm("settings", { dashboard_entity_learning: "true" })
           .then(function () { return postForm("setup.entity_filter", {}); });

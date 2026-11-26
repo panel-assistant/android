@@ -663,6 +663,29 @@ browserTest('a new setup without a handover answers the filter on before releasi
   assert.equal(posts[2].body.includes('ha_token'), false);
 });
 
+browserTest('a repair after a completed setup leaves an unanswered filter to the user', async (t) => {
+  const dashboards = { queried: true, items: [{ group: 'panel', title: 'Wall', path: '/dashboard-wall' }], default: { explicit: true, path: '/dashboard-wall' } };
+  const rig = await openRig(t, {
+    initialJourney: journey('home_dashboard', { repair: true, home_dashboard: { value: '/dashboard-wall' } }),
+    locale: 'en',
+    dashboards,
+  });
+  await rig.page.locator('#wiz-home_dashboard').waitFor();
+  await rig.page.locator('button.wiz-primary').click();
+  await eventually(
+    () => Promise.resolve(rig.state.requests.filter((request) => request.method === 'POST').length),
+    (count) => count >= 2,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const posts = rig.state.requests.filter((request) => request.method === 'POST');
+  assert.deepEqual(posts.map((request) => request.path), ['/api/v1/config', '/api/v1/setup/home-dashboard']);
+  assert.equal(new URLSearchParams(posts[0].body).has('dashboard_entity_learning'), false);
+  await reloadJourney(rig, journey('entity_filter', { repair: true }), '/');
+  assert.equal(await rig.page.locator('button.wiz-primary').isVisible(), true);
+  assert.equal(await rig.page.locator('#ef-decline').isVisible(), true);
+  assert.equal(rig.state.requests.filter((request) => request.method === 'POST').length, 2, 'nothing chosen for the user');
+});
+
 browserTest('declining a previously enabled filter disables it before the answer', async (t) => {
   const rig = await openRig(t, {
     initialJourney: journey('entity_filter', {
