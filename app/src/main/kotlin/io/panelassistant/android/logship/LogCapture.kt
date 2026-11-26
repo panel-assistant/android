@@ -25,6 +25,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import kotlin.coroutines.CoroutineContext
 import kotlin.math.min
 
 /** One redacted native log event, retaining the device's event time and Android priority. */
@@ -82,6 +83,8 @@ class LogCapture(
     private val knownNoise: () -> Set<String> = { emptySet() },
     private val noiseSummaryIntervalMs: Long = 60_000L,
     private val warningLogger: (String) -> Unit = { Log.w(TAG, it); Unit },
+    /** Where the capture loop runs; tests pass a virtual-time dispatcher to drive the restart backoff. */
+    private val captureContext: CoroutineContext = Dispatchers.IO,
 ) {
     init {
         require(maxViewers > 0) { "maxViewers must be positive" }
@@ -393,7 +396,7 @@ class LogCapture(
         val r = Run()
         run = r
         val producer = lineStream
-        r.job = scope.launch(Dispatchers.IO) {
+        r.job = scope.launch(captureContext) {
             val summaries = launch {
                 while (isActive) {
                     delay(noiseSummaryIntervalMs)

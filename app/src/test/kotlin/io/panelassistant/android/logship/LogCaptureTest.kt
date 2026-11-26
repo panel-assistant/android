@@ -5,6 +5,8 @@ import io.panelassistant.android.metrics.FeatureCostRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -640,36 +642,42 @@ class LogCaptureTest {
     }
 
     @Test fun repeatingStartFailureBacksOffAndAHealthyPassResetsIt() {
-        val starts = AtomicInteger()
-        val healthy = java.util.concurrent.atomic.AtomicBoolean(false)
+        // Virtual time: every restart wait is a scheduler delay, so the cadence is exact under any load.
+        val scheduler = TestCoroutineScheduler()
+        val dispatcher = StandardTestDispatcher(scheduler)
+        val startedAt = mutableListOf<Long>()
+        var healthy = false
         val cap = LogCapture(
-            CoroutineScope(Dispatchers.IO),
+            CoroutineScope(dispatcher),
             streamCmd = listOf("logcat"),
             dumpCmd = { emptyList() },
             processStarter = {
-                starts.incrementAndGet()
-                if (healthy.get()) GateProcess("one line\n") else throw IOException("no logcat")
+                startedAt += scheduler.currentTime
+                if (healthy) GateProcess("one line\n") else throw IOException("no logcat")
             },
             restartBaseMs = 10,
             restartMaxMs = 160,
+            captureContext = dispatcher,
         )
         val sub = cap.subscribe { }
         try {
-            Thread.sleep(1_000)
-            // Fixed 10 ms retry would start ~100 times; 10,20,40,80,160,160... allows about 10.
-            assertTrue("starts=${starts.get()}", starts.get() in 3..14)
-            healthy.set(true)
-            Thread.sleep(400) // outlast the pending 160 ms wait; the next pass emits and resets
-            val atRecovery = starts.get()
-            Thread.sleep(300)
-            // After the reset the cadence is back at 10 ms, so a silent-EOF-free line each pass
-            // restarts quickly (well over what a 160 ms cadence would give in 300 ms).
-            assertTrue("recovered=${starts.get() - atRecovery}", starts.get() - atRecovery > 5)
+            scheduler.advanceTimeBy(1_000)
+            scheduler.runCurrent()
+            // Failures double the wait from 10 ms and hold at the 160 ms cap.
+            assertEquals(listOf(10L, 20, 40, 80, 160, 160, 160, 160, 160), gaps(startedAt))
+            healthy = true
+            val failed = startedAt.size
+            scheduler.advanceTimeBy(150)
+            scheduler.runCurrent()
+            // The pending capped wait finishes (950 -> 1110 ms); each healthy pass then resets it to 10 ms.
+            assertEquals(listOf(160L, 10, 10, 10, 10), gaps(startedAt.drop(failed - 1)))
         } finally {
             sub.close()
             cap.close()
         }
     }
+
+    private fun gaps(times: List<Long>): List<Long> = times.zipWithNext { a, b -> b - a }
 
     private fun operation(
         registry: FeatureCostRegistry,
