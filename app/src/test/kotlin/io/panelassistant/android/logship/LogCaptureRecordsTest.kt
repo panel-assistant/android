@@ -47,6 +47,30 @@ class LogCaptureRecordsTest {
             LogCaptureRecord("2026-11-26T22:00:00Z", 3, "webview/console", 900, "trace"),
             LogCaptureRecord("2026-11-26T22:00:00Z", 4, "webview/console", 900, "hint"),
         ), records)
+        assertTrue("a secret reached logcat: $logged", logged.none { "abc123secret" in it })
+    }
+
+    @Test fun dashboardConsoleRedactsMessageAndLocationBeforeLogcat() {
+        val written = mutableListOf<String>()
+        DashboardConsoleLog.log(
+            "ERROR", "Authorization: Bearer abc.def.ghi", "https://ha.example/x?access_token=topsecret", 4,
+        ) { _, _, text -> written.add(text) }
+        assertEquals(listOf("Authorization: Bearer *** (https://ha.example/x?access_token=***:4)"), written)
+    }
+
+    @Test fun dashboardConsoleKeepsTheLocationWithinLiblogsPayload() {
+        for (unit in listOf("a", "é", "😀")) {
+            val written = mutableListOf<String>()
+            DashboardConsoleLog.log("ERROR", unit.repeat(5_000), "https://ha.example/app.js", 9) { _, _, text -> written.add(text) }
+            val text = written.single()
+            assertTrue("$unit: ${text.toByteArray().size} bytes", text.toByteArray().size <= DashboardConsoleLog.MAX_TEXT_BYTES)
+            assertTrue("$unit: location lost", text.endsWith("… (https://ha.example/app.js:9)"))
+            assertEquals("$unit: split character", text, String(text.toByteArray(), Charsets.UTF_8))
+        }
+        val written = mutableListOf<String>()
+        DashboardConsoleLog.log("LOG", "short", "https://ha.example/" + "p".repeat(5_000), 1) { _, _, text -> written.add(text) }
+        assertTrue(written.single().toByteArray().size <= DashboardConsoleLog.MAX_TEXT_BYTES)
+        assertTrue(written.single().startsWith("short (https://ha.example/ppp"))
     }
 
     @Test fun appThreadtimeUsesTheDeviceTimezoneAndNearestYear() {
