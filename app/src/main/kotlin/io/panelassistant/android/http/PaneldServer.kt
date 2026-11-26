@@ -313,7 +313,8 @@ class PaneldServer internal constructor(
         { lastHaDiscovery }, { pageHealth.webViewOnce },
         ::effectiveDashboardIsBuiltin, scope, rendererPreparation,
     )
-    private val catalogueLoader by lazy { CatalogueLoader(asset) }
+    // The process-wide loader the dashboard's chips also use, so the catalogue is parsed once per process.
+    private val catalogueLoader by lazy { sharedCatalogueLoader(appContext) }
     private val pageHealth = PageHealth(appContext, config)
     private val pages get() = PageShell(config, catalogueLoader, { setupState.setupNeedsUser() }, ::buildToken, asset)
 
@@ -1127,6 +1128,9 @@ class PaneldServer internal constructor(
     }
 
     companion object {
+        /** The catalogue loader the HTTP routes resolve request strings from: the process-wide one. */
+        internal fun sharedCatalogueLoader(context: Context): CatalogueLoader = CatalogueLoader.assets(context)
+
         /** The session name for `GET /api/v1/status` (protocol section 20.3); `args.home_proof` adds the HOME proof. */
         internal const val MANAGE_STATUS = "status"
         private const val TAG = "ha-paneld/http"
