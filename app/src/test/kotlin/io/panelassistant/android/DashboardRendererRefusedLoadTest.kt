@@ -41,6 +41,7 @@ class DashboardRendererRefusedLoadTest {
         panel.rig.pacer.onScreenChanged(false)
         panel.web.calls.clear()
         panel.refuseMainFrame()
+        assertEquals("a dark refusal must not start a retry timer", 0, panel.watchdog.pending)
 
         panel.watchdog.advanceBy(60_000)
         assertEquals(listOf("loadData"), panel.navigations)
@@ -53,6 +54,9 @@ class DashboardRendererRefusedLoadTest {
     @Test fun aRefusedSubresourceLeavesTheHealthyDashboardAlone() = Scenario().use { panel ->
         panel.finishHealthyLoad()
         panel.client.onReceivedError(panel.web, Request(mainFrame = false), DashboardRefusedWebResourceError())
+        assertEquals(RendererPhase.CONNECTED, panel.rig.phase)
+        assertEquals(emptyList<String>(), panel.navigations)
+        assertEquals("a subresource error must not start a retry timer", 0, panel.watchdog.pending)
 
         panel.watchdog.advanceBy(60_000)
         assertEquals(emptyList<String>(), panel.navigations)
@@ -109,6 +113,7 @@ class DashboardRendererRefusedLoadTest {
     private class WatchdogClock {
         private var now = 0L
         private val tasks = mutableListOf<Pair<Runnable, Long>>()
+        val pending: Int get() = tasks.size
         val post: (Runnable, Long) -> Boolean = { task, delay -> tasks.add(task to now + delay) }
         val cancel: (Runnable) -> Unit = { task -> tasks.removeAll { it.first === task } }
 
