@@ -1045,7 +1045,7 @@ class RuntimeProfileRegistry internal constructor(
         val bundledMatches = bundled.filter { it.compatible && it.document?.matches(facts) == true }
         val chosenBundled = highestUnique(bundledMatches)
         if (chosenBundled.entry != null) return chosenBundled
-        if (bundledMatches.isNotEmpty()) return SelectionResolution(generic, chosenBundled.issues)
+        if (bundledMatches.isNotEmpty()) return SelectionResolution(generic, chosenBundled.issues + fallback.issues)
         // Local/community revisions are never activated from a fingerprint alone. Their match block is
         // preview information; an administrator must pin the immutable revision explicitly.
         return fallback
@@ -1055,6 +1055,13 @@ class RuntimeProfileRegistry internal constructor(
      * The one bundled generic fallback. None is an error, and so are two: which of them a panel runs
      * would otherwise depend on catalog order.
      */
+    /** An unresolved selection runs the bundled fallback, keeping the reason when there is none to run. */
+    private fun SelectionResolution.withFallback(): SelectionResolution {
+        if (entry != null) return this
+        val fallback = bundledFallback()
+        return SelectionResolution(fallback.entry, (issues + fallback.issues).distinct())
+    }
+
     private fun bundledFallback(): SelectionResolution {
         val fallbacks = entries.values.filter { it.isBundledFallback() }
         return when (fallbacks.size) {
@@ -1099,8 +1106,8 @@ class RuntimeProfileRegistry internal constructor(
     }
 
     private fun resolved(selection: ProfileSelection, generation: Long?, extraIssues: List<ProfileIssue> = emptyList()): ResolvedProfile {
-        val resolution = resolveSelection(selection)
-        val entry = resolution.entry ?: bundledFallback().entry
+        val resolution = resolveSelection(selection).withFallback()
+        val entry = resolution.entry
         if (entry == null) {
             return ResolvedProfile(
                 profile = EmergencyDeviceProfile,
@@ -1464,8 +1471,8 @@ class RuntimeProfileRegistry internal constructor(
         val automatic = autoResolve()
         fun resolveStatusSelection(selection: ProfileSelection) =
             if (selection == ProfileSelection.Auto) automatic else resolveSelection(selection)
-        val resolution = resolveStatusSelection(activeSelection)
-        val activeEntry = resolution.entry ?: bundledFallback().entry
+        val resolution = resolveStatusSelection(activeSelection).withFallback()
+        val activeEntry = resolution.entry
         val requestedRef = resolveStatusSelection(selection).entry?.ref
         val active = activeEntry?.let { summary(it, active = true, selected = it.ref == requestedRef) }
             ?: emergencySummary(active = true)
