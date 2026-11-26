@@ -28,6 +28,27 @@ class LogCaptureRecordsTest {
         assertEquals(input.map(LogCapture::redact), raw)
     }
 
+    @Test fun dashboardConsoleMessagesBecomeAppRecordsWithTheirOwnLevel() {
+        val logged = mutableListOf<String>()
+        val println = { priority: Int, tag: String, text: String ->
+            logged.add("11-26 22:00:00.000  900  901 ${"??VDIWEF"[priority]} $tag: $text")
+            Unit
+        }
+        DashboardConsoleLog.log("ERROR", "fetch failed\n  at load", "https://ha.example/frontend.js", 12, println)
+        DashboardConsoleLog.log("WARNING", "slow card", null, 0, println)
+        DashboardConsoleLog.log("LOG", "token=abc123secret", "", 3, println)
+        DashboardConsoleLog.log("DEBUG", "trace", null, 0, println)
+        DashboardConsoleLog.log("TIP", "hint", null, 0, println)
+        val (records, _) = capture(logged, false, "2026-11-26T22:00:01Z", "UTC")
+        assertEquals(listOf(
+            LogCaptureRecord("2026-11-26T22:00:00Z", 6, "webview/console", 900, "fetch failed ⏎   at load (https://ha.example/frontend.js:12)"),
+            LogCaptureRecord("2026-11-26T22:00:00Z", 5, "webview/console", 900, "slow card"),
+            LogCaptureRecord("2026-11-26T22:00:00Z", 4, "webview/console", 900, "token=***"),
+            LogCaptureRecord("2026-11-26T22:00:00Z", 3, "webview/console", 900, "trace"),
+            LogCaptureRecord("2026-11-26T22:00:00Z", 4, "webview/console", 900, "hint"),
+        ), records)
+    }
+
     @Test fun appThreadtimeUsesTheDeviceTimezoneAndNearestYear() {
         val (records, _) = capture(
             listOf("01-01 00:00:01.000  42  43 D Local: hello"), false,

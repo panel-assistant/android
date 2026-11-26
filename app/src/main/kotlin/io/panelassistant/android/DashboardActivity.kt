@@ -21,6 +21,7 @@ import io.panelassistant.android.control.PanelTouchObserver
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JsResult
 import android.webkit.PermissionRequest
@@ -56,6 +57,7 @@ import io.panelassistant.android.dashboard.EntityFilterTelemetry
 import io.panelassistant.android.dashboard.RendererEntityHold
 import io.panelassistant.android.dashboard.EntityObserverDocumentBridge
 import io.panelassistant.android.dashboard.HomeDashboardLaunchCache
+import io.panelassistant.android.logship.DashboardConsoleLog
 import io.panelassistant.android.panelassistant.PanelAssistantFilterObserverFactory
 import io.panelassistant.android.panelassistant.PanelAssistantFilterObserverRuntime
 import io.panelassistant.android.panelassistant.PanelAssistantEntityFilterPrototype
@@ -2509,6 +2511,11 @@ class DashboardActivity private constructor(
      * denied explicitly so the card shows its own error instead of hanging.
      */
     private fun dashboardChromeClient(generation: Long) = object : WebChromeClient() {
+        override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+            DashboardConsoleLog.log(message.messageLevel().name, message.message(), message.sourceId(), message.lineNumber())
+            return true
+        }
+
         override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {
             // Showing a dialog on a finishing/destroyed activity throws BadTokenException and takes the
             // whole process down. If we can't show it, cancel the JS call so the frontend isn't left hung.
