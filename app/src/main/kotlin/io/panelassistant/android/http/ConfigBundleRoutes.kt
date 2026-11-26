@@ -174,6 +174,10 @@ internal class ConfigBundleRoutes(
         unavailable.forEach { accepted.remove(it) }
         skipped += unavailable
         warn += unavailable.map { "$it: unavailable on this panel" }
+        if (accepted.isEmpty() && errors.isNotEmpty()) {
+            call.respondText(importJson("rejected", emptyList(), skipped, warn, errors), ContentType.Application.Json, HttpStatusCode.UnprocessableEntity)
+            return
+        }
         if (dryRun) {
             val current = values.currentValues()
             call.respondText(

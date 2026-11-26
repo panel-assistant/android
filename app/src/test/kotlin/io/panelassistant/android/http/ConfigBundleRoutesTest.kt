@@ -402,6 +402,51 @@ class ConfigBundleRoutesTest {
         }
     }
 
+    @Test fun `unsupported settings cannot make an invalid bundle importable`() {
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            assertTrue(config.setHaConnection("http://ha.test:8123", "access"))
+            val before = config.haAuthSnapshot()
+            val kiosk = mapOf("kiosk_lock" to "true")
+            val invalid = kiosk + ("ha_url" to "invalid-url")
+            testApplication {
+                application { mountConfigBundleRoutes(fixture) }
+                val responses = listOf("?dry_run=1", "").map { query ->
+                    client.post("/api/v1/config/import$query") {
+                        setBody(ConfigBundle.fromValues(invalid).serialize())
+                    }
+                }
+                assertEquals(
+                    responses.map { it.bodyAsText() }.joinToString(),
+                    List(2) { HttpStatusCode.UnprocessableEntity },
+                    responses.map { it.status },
+                )
+                for (response in responses) {
+                    val text = response.bodyAsText()
+                    val body = JSONObject(text)
+                    assertEquals("rejected", body.getString("status"))
+                    assertEquals("kiosk_lock", body.getJSONArray("skipped").getString(0))
+                    assertTrue(text, body.getJSONArray("warnings").getString(0).contains("unavailable"))
+                    assertTrue(text, body.getJSONArray("errors").getString(0).contains("ha_url"))
+                }
+                assertFalse(config.kioskLock)
+                assertEquals(before, config.haAuthSnapshot())
+                val noOp = client.post("/api/v1/config/import") {
+                    setBody(ConfigBundle.fromValues(kiosk).serialize())
+                }
+                assertEquals(noOp.bodyAsText(), HttpStatusCode.OK, noOp.status)
+                assertEquals("no-op", JSONObject(noOp.bodyAsText()).getString("status"))
+                val partial = client.post("/api/v1/config/import") {
+                    setBody(ConfigBundle.fromValues(invalid + ("friendly_name" to "Imported panel")).serialize())
+                }
+                assertEquals(partial.bodyAsText(), HttpStatusCode.OK, partial.status)
+                assertEquals("partial", JSONObject(partial.bodyAsText()).getString("status"))
+                assertEquals("Imported panel", config.friendlyName)
+                assertEquals(before, config.haAuthSnapshot())
+            }
+        }
+    }
+
     @Test fun `same-origin import preserves explicit sign-out clears`() {
         PaneldServerHttpFixture().use { fixture ->
             val config = fixture.config
