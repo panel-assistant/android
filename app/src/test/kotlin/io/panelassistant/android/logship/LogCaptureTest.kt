@@ -116,6 +116,9 @@ class LogCaptureTest {
             "{\"password\": \"correct\\\" horse battery staple\"}",
             "secret='correct\\' horse battery staple'",
             "password=\"correct horse battery staple",
+            "password=\"correct horse battery staple\\",
+            "secret='correct horse battery staple\\",
+            "password \"correct horse battery staple\"",
         )) {
             val out = redact(line)
             assertFalse(out, listOf("correct", "horse", "battery", "staple").any(out::contains))

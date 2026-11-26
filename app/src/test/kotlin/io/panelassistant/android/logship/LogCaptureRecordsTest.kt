@@ -53,6 +53,7 @@ class LogCaptureRecordsTest {
             Triple("ERROR", "token=\nabc123secret", null to 0),
             Triple("ERROR", "password=\"correct\nhorse battery staple\"", null to 0),
             Triple("ERROR", "{\"password\": \"correct\\\" horse battery staple\"}", null to 0),
+            Triple("ERROR", "password=\"correct horse battery staple\\", null to 0),
             Triple("ERROR", "password=hunter2", "https://ha.example/x?access_token=topsecret" to 4),
         )
         for (text in logged + records.map { it.message }) {
