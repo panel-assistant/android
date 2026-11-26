@@ -141,6 +141,8 @@ class MicrophoneFanOutRecoveryTest {
             awaitTrue("generation $generation starts") { recorders.size == generation + 1 && recorders[generation].recording }
             // One frame, then the audio server loses the recorder again.
             recorders[generation].offer(frame())
+            // Wait for the frame to be heard: the next generation's reset discards frames still queued.
+            awaitTrue("generation $generation is heard") { wake.frames.get() == generation + 1 }
             recorders[generation].offerCode(MIC_READ_DEAD_OBJECT)
             awaitTrue("generation $generation schedules a rebuild") { delays.size == generation + 1 }
             if (generation < 3) fireNextTimer()
