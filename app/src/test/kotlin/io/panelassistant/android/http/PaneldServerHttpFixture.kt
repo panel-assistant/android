@@ -171,11 +171,7 @@ internal class PaneldServerHttpFixture(
             },
         ))
         field("profile", io.panelassistant.android.control.fakeProfile())
-        field("catalogueLoader\$delegate", lazy {
-            // Source-text reason: load runtime catalogues as the app does, so full-mount requests
-            // exercise locale negotiation and translated responses without Android's AssetManager.
-            io.panelassistant.android.i18n.CatalogueLoader { File("src/main/assets", it).readText() }
-        })
+        installAssetCatalogue()
         field("entityLearning", allocate(io.panelassistant.android.dashboard.EntityLearningManager::class.java))
         field("appContext", context)
         field("pageHealth", PageHealth(context, config))
@@ -406,9 +402,7 @@ internal class PaneldServerHttpFixture(
         config.setDashboardPackage("com.example.dashboard")
         server.field("configLiveValues", { emptyMap<String, String>() })
         server.field("lastHaDiscovery", io.panelassistant.android.DiscoveryResult())
-        server.field("catalogueLoader\$delegate", lazy {
-            io.panelassistant.android.i18n.CatalogueLoader { name -> File("src/main/assets", name).readText() }
-        })
+        installAssetCatalogue()
         val system = pageSystem()
         server.field("system", system)
         val profile = Proxy.newProxyInstance(
@@ -592,3 +586,13 @@ internal class PaneldServerHttpFixture(
         }
     }
 }
+
+/**
+ * Make the process-wide catalogue loader, which the server's routes and the dashboard share, read the shipped
+ * catalogues from disk instead of Android's AssetManager. A test that installed its own loader first keeps it.
+ */
+internal fun installAssetCatalogue(): CatalogueLoader = CatalogueLoader.shared(create = {
+    // Source-text reason: load runtime catalogues as the app does, so full-mount requests
+    // exercise locale negotiation and translated responses without Android's AssetManager.
+    CatalogueLoader { File("src/main/assets", it).readText() }
+})

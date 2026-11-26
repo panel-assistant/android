@@ -250,7 +250,7 @@ private const val MAX_STALE_TARGET_CHARS = 16_384
 /** Asset-backed catalogue cache. A missing or malformed target rejects that locale to English. */
 class CatalogueLoader(private val readAsset: (String) -> String) {
     private val source: SourceCatalogue by lazy { SourceCatalogue.parse(readAsset("i18n/en.json")) }
-    private val targets = mutableMapOf<String, TargetCatalogue?>()
+    private val targets = java.util.concurrent.ConcurrentHashMap<String, Lazy<TargetCatalogue?>>()
 
     /**
      * Parses the catalogue for the native surfaces' language off the calling thread, so the dashboard's
@@ -261,19 +261,22 @@ class CatalogueLoader(private val readAsset: (String) -> String) {
         withContext(Dispatchers.IO) { strings(nativeLocale(uiLanguage)) }
     }
 
-    @Synchronized
+    /**
+     * Resolves [locale]'s catalogue. Each locale initialises on its own, so a cold parse of one language
+     * (a settings page asking for German) never holds up a lookup of another that is already loaded, such
+     * as a dashboard chip on the main thread.
+     */
     fun strings(locale: String): Strings = when (locale) {
         AppLocale.PSEUDO -> Strings(source, pseudo = true)
         AppLocale.ENGLISH -> Strings(source)
-        else -> {
-            val target = if (locale in targets) targets[locale] else runCatching {
-                TargetCatalogue.parse(readAsset("i18n/$locale.json"), source).also {
-                    require(it.locale == locale) { "target locale does not match its asset name" }
-                }
-            }.getOrNull().also { targets[locale] = it }
-            Strings(source, target)
-        }
+        else -> Strings(source, targets.computeIfAbsent(locale) { lazy { parseTarget(it) } }.value)
     }
+
+    private fun parseTarget(locale: String): TargetCatalogue? = runCatching {
+        TargetCatalogue.parse(readAsset("i18n/$locale.json"), source).also {
+            require(it.locale == locale) { "target locale does not match its asset name" }
+        }
+    }.getOrNull()
 
     companion object {
         @Volatile private var shared: CatalogueLoader? = null
@@ -283,11 +286,19 @@ class CatalogueLoader(private val readAsset: (String) -> String) {
          * hashed once per process rather than on the main thread at every dashboard build (a TPA10 ANR
          * trace, 2026-10-06, caught the main thread in that parse).
          */
-        fun assets(context: android.content.Context): CatalogueLoader = shared ?: synchronized(this) {
-            shared ?: context.applicationContext.let { app ->
+        fun assets(context: android.content.Context): CatalogueLoader = shared(create = {
+            context.applicationContext.let { app ->
                 CatalogueLoader { app.assets.open(it).bufferedReader().use { reader -> reader.readText() } }
-            }.also { shared = it }
+            }
+        })
+
+        /** The process-wide loader, made by [create] only when none exists yet. */
+        internal fun shared(create: () -> CatalogueLoader): CatalogueLoader = shared ?: synchronized(this) {
+            shared ?: create().also { shared = it }
         }
+
+        /** Forget the process-wide loader, so a test starts from a process that has parsed nothing. */
+        internal fun resetSharedForTest() = synchronized(this) { shared = null }
 
         /** The locale of the panel's own native surfaces (dashboard chips, notices): one rule for every caller. */
         fun nativeLocale(uiLanguage: String?): String = AppLocale.resolve(
