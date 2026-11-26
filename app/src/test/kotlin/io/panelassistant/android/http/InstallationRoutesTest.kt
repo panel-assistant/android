@@ -165,6 +165,14 @@ class InstallationRoutesTest {
         assertEquals(mapOf("com.seaky.nspanelpro.tools" to true), flags(json))
     }
 
+    @Test fun `an updated system Companion stays in the picker but is never offered as a leftover`() {
+        val json = packages(null, listOf(
+            InstalledApp("io.homeassistant.companion.android", "Home Assistant",
+                system or android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP),
+        ))
+        assertEquals(mapOf("io.homeassistant.companion.android" to false), flags(json))
+    }
+
     @Test fun `uninstall is reported unavailable without root`() {
         assertFalse(packages(null, emptyList(), root = false).getBoolean("uninstall_available"))
     }

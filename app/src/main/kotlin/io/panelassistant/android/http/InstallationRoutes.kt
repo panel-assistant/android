@@ -1,6 +1,7 @@
 package io.panelassistant.android.http
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.util.Log
 import io.panelassistant.android.Config
 import io.panelassistant.android.control.Su
@@ -141,11 +142,12 @@ internal fun Route.installationRoutes(
 
 }
 
-/** Removable apps for the Uninstall picker, each marked when the panel's previous setup left it, plus
+/** Removable apps for the Uninstall picker, each marked when the panel's previous setup left it (never a
+ *  system app, even an updated one the picker still lists), plus
  *  whether the `uninstall` op can run (it needs root). */
 private fun packagesJson(appContext: Context, config: Config, inventory: PackageInventory, uninstallAvailable: Boolean): String {
     val arr = removablePackages(appContext, config, inventory).joinToString(",") {
-        "{\"pkg\":${Json.str(it.pkg)},\"label\":${Json.str(it.label)},\"previous_setup\":${isPreviousSetupPackage(it.pkg, config)}}"
+        "{\"pkg\":${Json.str(it.pkg)},\"label\":${Json.str(it.label)},\"previous_setup\":${it.flags and ApplicationInfo.FLAG_SYSTEM == 0 && isPreviousSetupPackage(it.pkg, config)}}"
     }
     return "{\"packages\":[$arr],\"uninstall_available\":$uninstallAvailable}"
 }
