@@ -375,6 +375,33 @@ class ConfigBundleRoutesTest {
         }
     }
 
+    @Test fun `orphaned OAuth metadata cannot make an invalid bundle importable`() {
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            assertTrue(config.setHaConnection("http://ha.test:8123", "access"))
+            config.setHaClientId("panel-client")
+            val before = config.haAuthSnapshot()
+            val bundle = ConfigBundle.fromValues(mapOf(
+                "ha_url" to "invalid-url",
+                "ha_client_id" to "source-client",
+            )).serialize()
+            testApplication {
+                application { mountConfigBundleRoutes(fixture) }
+                val preview = client.post("/api/v1/config/import?dry_run=1") { setBody(bundle) }
+                val applied = client.post("/api/v1/config/import") { setBody(bundle) }
+                assertEquals(before, config.haAuthSnapshot())
+                for (response in listOf(preview, applied)) {
+                    val text = response.bodyAsText()
+                    assertEquals(text, HttpStatusCode.UnprocessableEntity, response.status)
+                    val body = JSONObject(text)
+                    assertEquals("rejected", body.getString("status"))
+                    assertEquals("ha_client_id", body.getJSONArray("skipped").getString(0))
+                    assertTrue(text, body.getJSONArray("errors").getString(0).contains("ha_url"))
+                }
+            }
+        }
+    }
+
     @Test fun `same-origin import preserves explicit sign-out clears`() {
         PaneldServerHttpFixture().use { fixture ->
             val config = fixture.config
