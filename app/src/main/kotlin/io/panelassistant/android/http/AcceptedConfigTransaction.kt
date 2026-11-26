@@ -1,6 +1,5 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.withoutUnpairedSignInProvenance
 import android.util.Log
 import android.content.Context
 import io.panelassistant.android.Config
@@ -103,7 +102,7 @@ internal class AcceptedConfigTransaction(
      *  Returns false without starting side-effects when the preference commit fails. */
 
     suspend fun applyAccepted(
-        requested: Map<String, String>,
+        accepted: Map<String, String>,
         expectedConfig: String? = null,
         expectedRevision: String? = null,
         expectedHaAuthOwner: HaAuthOwner? = null,
@@ -119,7 +118,6 @@ internal class AcceptedConfigTransaction(
          *  REST grant is withdrawn; a caller that owns its authority (an admitted restore, a rollback) says so. */
         admit: () -> Boolean,
     ): ApplyAcceptedResult = withContext(Dispatchers.IO) {
-        val accepted = withoutUnpairedSignInProvenance(requested)
         if (existingOperationTicket != null && !InstallProgress.owns(existingOperationTicket)) {
             return@withContext ApplyAcceptedResult.CompatibilityRefused(
                 "the owning panel operation is no longer active",

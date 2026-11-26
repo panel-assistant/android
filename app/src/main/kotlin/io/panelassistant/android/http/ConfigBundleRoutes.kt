@@ -164,6 +164,16 @@ internal class ConfigBundleRoutes(
         unavailable.forEach { accepted.remove(it) }
         skipped += unavailable
         warn += unavailable.map { "$it: unavailable on this panel" }
+        // Default exports omit secret tokens but can still carry the source OAuth client ID.
+        // Keep the target's token provenance together while previewing and applying this import.
+        // Backup restoration and its rollback need to keep explicit credential values, including clears.
+        if (accepted["ha_token"].isNullOrEmpty() && accepted["ha_refresh_token"].isNullOrEmpty()) {
+            val explicitSignOut = accepted["ha_token"] == "" && accepted["ha_refresh_token"] == ""
+            for ((key, cleared) in listOf("ha_client_id" to "", "ha_token_expiry" to "0")) {
+                if (explicitSignOut && accepted[key] == cleared) continue
+                if (accepted.remove(key) != null) skipped.add(key)
+            }
+        }
         if (dryRun) {
             val current = values.currentValues()
             call.respondText(

@@ -342,6 +342,69 @@ class ConfigBundleRoutesTest {
         }
     }
 
+    @Test fun `tokenless import omits orphaned provenance from preview and apply`() {
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            assertTrue(config.setHaConnection("http://ha.test:8123", "access"))
+            config.setHaRefreshToken("refresh")
+            config.setHaTokenExpiry(2_345_678_901L)
+            config.setHaClientId("panel-client")
+            val before = config.haAuthSnapshot()
+            val bundle = ConfigBundle.fromValues(mapOf("ha_client_id" to "source-client", "ha_token_expiry" to "1"))
+            testApplication {
+                application { mountConfigBundleRoutes(fixture) }
+                val preview = client.post("/api/v1/config/import?dry_run=1") { setBody(bundle.serialize()) }
+                val dryRun = JSONObject(preview.bodyAsText())
+                val noOp = client.post("/api/v1/config/import") { setBody(bundle.serialize()) }
+                val applied = client.post("/api/v1/config/import") {
+                    setBody(bundle.copy(values = bundle.values + ("friendly_name" to "Imported panel")).serialize())
+                }
+                assertEquals(dryRun.toString(), HttpStatusCode.OK, preview.status)
+                assertEquals(noOp.bodyAsText(), HttpStatusCode.OK, noOp.status)
+                assertEquals(applied.bodyAsText(), HttpStatusCode.OK, applied.status)
+                assertEquals(0, dryRun.getJSONArray("changes").length())
+                assertEquals(setOf("ha_client_id", "ha_token_expiry"), dryRun.getJSONArray("skipped").let {
+                    (0 until it.length()).map(it::getString).toSet()
+                })
+                assertEquals("no-op", JSONObject(noOp.bodyAsText()).getString("status"))
+                val appliedKeys = JSONObject(applied.bodyAsText()).getJSONArray("applied")
+                assertEquals(listOf("friendly_name"), (0 until appliedKeys.length()).map(appliedKeys::getString))
+                assertEquals("Imported panel", config.friendlyName)
+                assertEquals(before, config.haAuthSnapshot())
+            }
+        }
+    }
+
+    @Test fun `same-origin import preserves explicit sign-out clears`() {
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            val url = "http://ha.test:8123"
+            assertTrue(config.setHaConnection(url, "access"))
+            config.setHaRefreshToken("refresh")
+            config.setHaTokenExpiry(2_345_678_901L)
+            config.setHaClientId("panel-client")
+            val before = config.haAuthSnapshot()
+            val clears = mapOf("ha_token" to "", "ha_refresh_token" to "", "ha_client_id" to "", "ha_token_expiry" to "0")
+            val bundle = ConfigBundle.fromValues(clears + ("ha_url" to url)).serialize()
+            testApplication {
+                application { mountConfigBundleRoutes(fixture) }
+                val preview = client.post("/api/v1/config/import?dry_run=1") { setBody(bundle) }
+                val dryRun = JSONObject(preview.bodyAsText())
+                assertEquals(dryRun.toString(), HttpStatusCode.OK, preview.status)
+                val changes = dryRun.getJSONArray("changes")
+                assertEquals(clears.keys, (0 until changes.length()).map { changes.getJSONObject(it).getString("key") }.toSet())
+                assertEquals(0, dryRun.getJSONArray("skipped").length())
+                assertEquals(before, config.haAuthSnapshot())
+
+                val applied = client.post("/api/v1/config/import") { setBody(bundle) }
+                val result = JSONObject(applied.bodyAsText())
+                assertEquals(result.toString(), HttpStatusCode.OK, applied.status)
+                assertEquals("applied", result.getString("status"))
+                assertEquals(HaAuthSnapshot(url, "", "", 0L, ""), config.haAuthSnapshot())
+            }
+        }
+    }
+
     @Test fun `an import that moves the panel to another Home Assistant drops the previous sign-in`() {
         importOntoSignedInPanel("", mapOf("ha_url" to "http://b.test:8123")) { config ->
             assertEquals(HaAuthSnapshot("http://b.test:8123", "", "", 0L, ""), config.haAuthSnapshot())
