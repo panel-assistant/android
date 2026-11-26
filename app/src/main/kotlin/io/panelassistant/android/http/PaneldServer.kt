@@ -314,7 +314,7 @@ class PaneldServer internal constructor(
         ::effectiveDashboardIsBuiltin, scope, rendererPreparation,
     )
     // The process-wide loader the dashboard's chips also use, so the catalogue is parsed once per process.
-    private val catalogueLoader by lazy { sharedCatalogueLoader(appContext) }
+    private val catalogueLoader: CatalogueLoader get() = sharedCatalogueLoader(appContext)
     private val pageHealth = PageHealth(appContext, config)
     private val pages get() = PageShell(config, catalogueLoader, { setupState.setupNeedsUser() }, ::buildToken, asset)
 

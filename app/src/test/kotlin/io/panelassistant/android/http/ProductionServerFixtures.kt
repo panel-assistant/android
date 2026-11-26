@@ -50,10 +50,7 @@ internal fun withFullReadServer(block: (Config, PaneldServerHttpFixture) -> Unit
                 }
                 fixtureSetField(fixture.server, name, value)
             }
-            // Source-text reason: the shipped catalogue is runtime input, not a source-shape assertion.
-            fixtureSetField(fixture.server, "catalogueLoader\$delegate", lazyOf(
-                io.panelassistant.android.i18n.CatalogueLoader { File("src/main/assets", it).readText() },
-            ))
+            installAssetCatalogue()
             val profileType = io.panelassistant.android.device.DeviceProfile::class.java
             fixtureSetField(fixture.server, "profile", java.lang.reflect.Proxy.newProxyInstance(
                 profileType.classLoader, arrayOf(profileType),

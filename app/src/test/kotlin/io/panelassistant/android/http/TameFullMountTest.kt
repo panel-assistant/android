@@ -316,10 +316,7 @@ class TameFullMountTest {
     }
 
     private fun prepare(fixture: PaneldServerHttpFixture, onObservation: () -> Unit = {}) {
-        // Source-text reason: load the shipped locale data as runtime input, not a code-shape assertion.
-        field(fixture.server, "catalogueLoader\$delegate", lazyOf(CatalogueLoader {
-            File("src/main/assets", it).readText()
-        }))
+        installAssetCatalogue()
         // Android package inventory is unavailable in this JVM fixture. The real controller must
         // classify it as unknown and refuse taming, rather than assuming an unobserved app is safe.
         val tame = unsafe.allocateInstance(TameController::class.java) as TameController

@@ -5,21 +5,18 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
-import io.ktor.server.response.respondText
-import io.ktor.server.routing.get
-import io.ktor.server.routing.routing
+import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import io.panelassistant.android.i18n.AppLocale
 import io.panelassistant.android.i18n.CatalogueLoader
-import io.panelassistant.android.testsupport.TestSources
 import io.panelassistant.android.i18n.sourceHash
+import java.io.File
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -62,64 +59,40 @@ class SharedCatalogueParseTest {
       }
     }""".trimIndent()
 
+    private val germanMuted: String = org.json.JSONObject(File("src/main/assets/i18n/de.json").readText())
+        .getJSONObject("strings").getJSONObject("shell.microphone_muted").getString("text")
+
     private val reads: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
     @Before fun freshProcess() = CatalogueLoader.resetSharedForTest()
     @After fun forget() = CatalogueLoader.resetSharedForTest()
 
-    /**
-     * Every production loader is the shared one: a second `CatalogueLoader` parses the catalogue again.
-     * Source-text reason: PaneldServer needs an Android Context and 66 collaborators, so no JVM test can build
-     * it and observe which loader its routes use; its wiring line is checked as text instead.
-     */
-    @Test fun `no app source builds a catalogue loader of its own beside the shared one`() {
-        val strings = TestSources.appFile("src/main/kotlin/io/panelassistant/android/i18n/Strings.kt")
-        val root = strings.parentFile.parentFile.parentFile.parentFile.parentFile
-        val construction = Regex("""(?<![\w.])CatalogueLoader\s*[({]""")
-        val builders = root.walkTopDown().filter { it.extension == "kt" }.flatMap { file ->
-            file.readLines().mapIndexedNotNull { index, line ->
-                "${file.relativeTo(root)}:${index + 1}".takeIf { construction.containsMatchIn(line) }
-            }
-        }.toList()
-        // The class declaration and the one shared instance in CatalogueLoader.assets.
-        assertEquals(2, builders.size)
-        assertTrue(builders.toString(), builders.all { it.startsWith("io/panelassistant/android/i18n/Strings.kt:") })
-        val server = TestSources.appFile("src/main/kotlin/io/panelassistant/android/http/PaneldServer.kt").readText()
-        assertTrue(Regex("""catalogueLoader by lazy \{ sharedCatalogueLoader\(appContext\) \}""").containsMatchIn(server))
-    }
-
-    @Test fun `the HTTP strings route and the dashboard share one catalogue parse`() = testApplication {
-        // The process's first loader, over a reader that counts what it parses.
+    @Test fun `the server's localized routes and the dashboard share one catalogue parse`() {
+        // The process's first loader reads the shipped catalogues and counts what it parses.
+        // Source-text reason: the shipped catalogues are runtime input read without AssetManager, not code shape.
         CatalogueLoader.shared(create = {
-            CatalogueLoader { path ->
-                reads += path
-                if (path == "i18n/en.json") english else error("no asset $path")
-            }
+            CatalogueLoader { path -> reads += path; File("src/main/assets", path).readText() }
         })
-        val context = ContextWrapper(null)
-        application {
-            routing {
-                get("/strings") {
-                    val strings = resolvedRequestStrings(
-                        call, persistedLanguage = "en", deviceLanguageTag = "en",
-                        allowPseudo = false, catalogueLoader = PaneldServer.sharedCatalogueLoader(context),
-                    )
-                    call.respondText(strings.get("shell.microphone_muted"))
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.enablePages()
+            fixture.enableWarmDashboard()
+            testApplication {
+                application { fixture.server.mount(this) }
+                for (lang in listOf("de", "en", "de")) {
+                    val response = client.get("/api/v1/info?lang=$lang") { header(HttpHeaders.Cookie, "wiz_escape=1") }
+                    assertEquals(HttpStatusCode.OK, response.status)
+                    assertEquals(lang, response.headers[HttpHeaders.ContentLanguage]?.substringBefore(','))
                 }
             }
+            // The routes parsed through the process's loader, each catalogue once across three requests.
+            assertEquals(listOf("i18n/de.json", "i18n/en.json"), reads.toList().sorted())
+            // The dashboard's start-up preparation and its chips' lookup, on the same process.
+            val context = ContextWrapper(null)
+            kotlinx.coroutines.runBlocking { CatalogueLoader.assets(context).prepareNative("de") }
+            assertEquals(germanMuted, CatalogueLoader.assets(context).strings("de").get("shell.microphone_muted"))
         }
-
-        assertEquals("Microphone muted", client.get("/strings") { header(HttpHeaders.AcceptLanguage, "en") }.bodyAsText())
-        // The dashboard's start-up preparation and its chips' lookup.
-        CatalogueLoader.assets(context).prepareNative(AppLocale.ENGLISH)
-        assertEquals(
-            "Microphone muted",
-            CatalogueLoader.assets(context).strings(AppLocale.ENGLISH).get("shell.microphone_muted"),
-        )
-        assertEquals("Microphone muted", client.get("/strings").bodyAsText())
-
-        assertSame(CatalogueLoader.assets(context), PaneldServer.sharedCatalogueLoader(context))
-        assertEquals(listOf("i18n/en.json"), reads.toList())
+        // ...and the dashboard found both ready: nothing was parsed a second time.
+        assertEquals(listOf("i18n/de.json", "i18n/en.json"), reads.toList().sorted())
     }
 
     /** A settings page asking for a cold language never holds up a chip whose language is already loaded. */
