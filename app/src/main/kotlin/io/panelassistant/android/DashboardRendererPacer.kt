@@ -374,7 +374,10 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
     private fun onWatchdogTimeout() {
         // Never retry on a dead activity or latched — both runaway loops. While frozen (screen off) the
         // policy answers NONE: a paused page cannot complete the handshake, so that fire is not a miss.
-        if (host.destroyed || !host.owned || !host.phase.watched) return
+        if (host.destroyed || !host.owned || !host.phase.watched) {
+            if (!host.destroyed) Log.i(TAG, "handshake watchdog fired with nothing to retry (owned=${host.owned}, phase=${host.phase})")
+            return
+        }
         val step = retryPolicy.onWatchdogFired(screenAwake)
         if (step == HandshakeRecoveryStep.NONE) return
         if (host.handshakeTimedOut()) {

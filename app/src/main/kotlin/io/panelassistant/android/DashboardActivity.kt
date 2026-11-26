@@ -127,7 +127,11 @@ class DashboardActivity private constructor(
             if (!destroyed && BuiltinDashboard.ownsActivity(activityOwner) && web != null &&
                 signInShownForUrl == null && !interstitialShown && !authLatched &&
                 bridge.requiresEntityFilterGrantReload()
-            ) reloadTarget()
+            ) {
+                // Through the pacer's one load-start path, so the handshake watchdog covers this load too:
+                // the grant changes when the session drops, which is when Home Assistant may refuse it.
+                pacer.reload("entity filter grant changed")
+            }
         }
         BuiltinDashboard.setFilterGrantListener(activityOwner) {
             main.removeCallbacks(refresh)
