@@ -133,7 +133,8 @@ class PanelAssistantVoiceTest {
             }
         } finally {
             DashboardAssist.reset()
-            coordinator.close()
+            // Do not wait in real time for jobs that only this virtual-time scheduler can advance.
+            coordinator.shutdown(timeoutMs = 0)
             runCurrent()
         }
     }
