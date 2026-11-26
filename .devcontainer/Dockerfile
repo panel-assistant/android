@@ -32,12 +32,13 @@ ENV ANDROID_HOME=/opt/android-sdk \
 #   python3 python3-yaml ruby   tools/tests (ci_budget_test.py reads workflows with python3-yaml and Ruby's yaml,
 #                     as on CI's runner), tools/tokens, tools/brand and tools/i18n_catalogue.py
 #   fonts-dejavu-core fonts-dejavu-mono   the layout tests are tuned to DejaVu (.github/scripts/install-dejavu-fonts.sh)
+#   jq openssl        tools/tests/release_workflow_test.sh (CI's "Test tool and release contracts" step)
 #   sqlite3           CompanionSettingsCheckRootViewTest runs the host sqlite3 as a stand-in for Android's
 #   lib*, gstreamer*  Chromium's and WebKit's runtime libraries, Playwright 1.64.1's lists for ubuntu24.04; CI's
 #                     fixture browser gate runs in both browsers
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-        unzip xz-utils make gcc g++ libc6-dev git python3 python3-yaml ruby sqlite3 \
+        unzip xz-utils make gcc g++ libc6-dev git python3 python3-yaml ruby sqlite3 jq openssl \
         fonts-dejavu-core fonts-dejavu-mono fontconfig \
         libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 \
         libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 \

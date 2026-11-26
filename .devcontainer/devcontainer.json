@@ -4,7 +4,7 @@
   // Dockerfile beside this file, which carries the whole toolchain: JDK 17, the Android SDK packages, NDK and
   // CMake, platform-tools, Gradle, Node, Chromium and WebKit. Nothing is installed when the container is created.
   // To build the image yourself instead, replace "image" with: "build": { "dockerfile": "Dockerfile" }
-  "image": "ghcr.io/panel-assistant/android-devcontainer@sha256:9da70bc580a466edbe5233bafbe31fe6bcb8d1534370b69158e80d96497f0e8c",
+  "image": "ghcr.io/panel-assistant/android-devcontainer@sha256:d72a686c17b68f808347ef5d5f7c72fc7dd5f7c20ce168c9b9d0300ece9dea23",
   "remoteEnv": {
     "ANDROID_HOME": "/opt/android-sdk",
     "ANDROID_SDK_ROOT": "/opt/android-sdk"
