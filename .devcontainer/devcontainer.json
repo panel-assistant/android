@@ -2,9 +2,9 @@
   "name": "ha-paneld Android build",
   // The prebuilt image, pinned by its multi-architecture digest (amd64 and arm64). It is built from the
   // Dockerfile beside this file, which carries the whole toolchain: JDK 17, the Android SDK packages, NDK and
-  // CMake, platform-tools, Gradle, Node, Chromium and WebKit. Nothing is installed when the container is created.
+  // CMake, platform-tools (adb on PATH), Gradle, Node, Chromium and WebKit. Nothing is installed when the container is created.
   // To build the image yourself instead, replace "image" with: "build": { "dockerfile": "Dockerfile" }
-  "image": "ghcr.io/panel-assistant/android-devcontainer@sha256:d72a686c17b68f808347ef5d5f7c72fc7dd5f7c20ce168c9b9d0300ece9dea23",
+  "image": "ghcr.io/panel-assistant/android-devcontainer@sha256:8aa5638105309bbfbf30bfc1ed20ace8e86abce743c4bf12cef490bcc190fc2e",
   "remoteEnv": {
     "ANDROID_HOME": "/opt/android-sdk",
     "ANDROID_SDK_ROOT": "/opt/android-sdk"
