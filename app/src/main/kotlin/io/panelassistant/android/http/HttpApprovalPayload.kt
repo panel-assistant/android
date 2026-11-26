@@ -6,6 +6,7 @@ import io.panelassistant.android.util.Json
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.plugins.origin
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.uri
 import io.ktor.server.response.respondText
@@ -43,18 +44,14 @@ internal fun sha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SH
     .digest(bytes)
     .joinToString("") { "%02x".format(it) }
 
-/** Require one-shot physical approval bound to the caller and exact request. */
-internal suspend fun authorizeSensitiveRequest(
-    call: ApplicationCall,
-    peer: String,
-    operation: SensitiveOperation,
-    payload: String,
-    summary: String,
-    broker: ApprovalBroker,
-): Boolean {
-    val (decision, id) = broker.request(operation, peer, payload, summary)
+/**
+ * Ask for the owner's one-shot Guard DB approval on the panel, bound to this call's direct peer and [payload]. Until
+ * it is given, answer the 202 approval challenge and return false; the caller stops there.
+ */
+internal suspend fun ApplicationCall.approvedOnPanel(broker: ApprovalBroker, payload: String, summary: String): Boolean {
+    val (decision, id) = broker.request(SensitiveOperation.GUARD_DB_MAINTENANCE, request.origin.remoteAddress, payload, summary)
     if (decision == ApprovalBroker.Decision.APPROVED) return true
-    call.respondText(approvalRequiredBody(id), ContentType.Application.Json, HttpStatusCode.Accepted)
+    respondText(approvalRequiredBody(id), ContentType.Application.Json, HttpStatusCode.Accepted)
     return false
 }
 
