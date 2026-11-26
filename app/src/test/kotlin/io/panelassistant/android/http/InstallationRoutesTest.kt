@@ -119,7 +119,7 @@ class InstallationRoutesTest {
         }
     }
 
-    private fun packages(home: String?, apps: List<InstalledApp>, root: Boolean = true, previousHome: String? = "l.l/.Launcher"): JSONObject =
+    private fun packages(home: String?, apps: List<InstalledApp>, root: Boolean = true, previousHome: String? = "l.l/.Launcher", activeProbes: IntArray = IntArray(1)): JSONObject =
         PaneldServerHttpFixture().use { fixture ->
             previousHome?.let { fixture.values["device_local_previous_home_component"] = it }
             var body = ""
@@ -128,7 +128,8 @@ class InstallationRoutesTest {
                     installationRoutes(fixture.context, fixture.config,
                         io.panelassistant.android.control.fakeProfile(), fixture.pending,
                         packageInventory = { PackageInventory(home, apps) },
-                        rootAvailable = { root })
+                        rootAvailable = { activeProbes[0]++; true },
+                        rootObserved = { root })
                 } }
                 val response = client.get("/packages")
                 assertEquals(HttpStatusCode.OK, response.status)
@@ -166,5 +167,18 @@ class InstallationRoutesTest {
 
     @Test fun `uninstall is reported unavailable without root`() {
         assertFalse(packages(null, emptyList(), root = false).getBoolean("uninstall_available"))
+    }
+
+    @Test fun `a cold package list starts no su probe and reports uninstall unavailable`() {
+        val probes = IntArray(1)
+        val json = packages(null, emptyList(), root = false, activeProbes = probes)
+        assertEquals(0, probes[0])
+        assertFalse(json.getBoolean("uninstall_available"))
+    }
+
+    @Test fun `a package list after root was observed starts no su probe and reports uninstall available`() {
+        val probes = IntArray(1)
+        assertTrue(packages(null, emptyList(), root = true, activeProbes = probes).getBoolean("uninstall_available"))
+        assertEquals(0, probes[0])
     }
 }

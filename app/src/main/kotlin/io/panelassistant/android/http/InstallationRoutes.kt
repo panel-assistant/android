@@ -36,7 +36,10 @@ internal fun Route.installationRoutes(
         }
     },
     packageInventory: () -> PackageInventory = { systemPackageInventory(appContext) },
+    // Active: may start su. Only for the uninstall action about to use root.
     rootAvailable: () -> Boolean = Su::availableCachedIsolated,
+    // Passive: never starts a process; false until root has been observed working.
+    rootObserved: () -> Boolean = Su::observedUsable,
 ) = ops {
     // Dismiss a component update from the DASHBOARD banner only (per-version; re-surfaces when
     // a newer release ships). The Install tab still lists it. See Config.ignoreUpdate.
@@ -90,7 +93,7 @@ internal fun Route.installationRoutes(
     }
     // Removable apps (third-party + updated-system; excludes ha-paneld + stock system apps,
     // which pm can't uninstall anyway) for the Uninstall card's picker.
-    get("/packages") { call.respondText(withContext(Dispatchers.IO) { packagesJson(appContext, config, packageInventory(), rootAvailable()) }, ContentType.Application.Json) }
+    get("/packages") { call.respondText(withContext(Dispatchers.IO) { packagesJson(appContext, config, packageInventory(), rootObserved()) }, ContentType.Application.Json) }
     // Launchable apps plus the supported installed Companion renderer choices —
     // populates the Configure tab's Dashboard-app / Launcher-app pickers.
     // Uninstall a package over root. Guarded: never ha-paneld itself; the picker only offers
