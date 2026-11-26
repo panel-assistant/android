@@ -47,10 +47,11 @@ class LogCaptureRecordsTest {
     }
 
     @Test fun dashboardConsoleRedactsBeforeLogcatAndKeepsTheLineNumberThroughCapture() {
-        val secrets = listOf("abc.def.ghi", "abc123secret", "topsecret", "hunter2")
+        val secrets = listOf("abc.def.ghi", "abc123secret", "topsecret", "hunter2", "horse", "staple")
         val (records, logged) = consoleThroughCapture(
             Triple("ERROR", "Authorization:\nBearer abc.def.ghi", null to 0),
             Triple("ERROR", "token=\nabc123secret", null to 0),
+            Triple("ERROR", "password=\"correct\nhorse battery staple\"", null to 0),
             Triple("ERROR", "password=hunter2", "https://ha.example/x?access_token=topsecret" to 4),
         )
         for (text in logged + records.map { it.message }) {
