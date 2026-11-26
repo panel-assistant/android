@@ -17,7 +17,8 @@ internal object DashboardConsoleLog {
 
     /**
      * liblog keeps at most 4068 bytes of an entry's payload (`LOGGER_ENTRY_MAX_PAYLOAD`): one priority byte,
-     * the tag and its NUL, then the text and its NUL. Text beyond that is cut without a marker.
+     * the tag and its NUL, then the text and its NUL. Text beyond that is cut without a marker. `Log.println`
+     * hands liblog the text as JNI modified UTF-8, so the budget counts those bytes ([androidBytes]).
      */
     internal val MAX_TEXT_BYTES = 4_068 - 1 - (TAG.toByteArray().size + 1) - 1
     private const val MAX_LOCATION_BYTES = 512
@@ -33,15 +34,16 @@ internal object DashboardConsoleLog {
     }
 
     /**
-     * One redacted line within [MAX_TEXT_BYTES]: newlines folded so a stack trace stays one record, and the
-     * message shortened (never the script location) with a marker, at a character boundary.
+     * One redacted line within [MAX_TEXT_BYTES]: redacted before newlines are folded, so a secret split
+     * across lines is still found; then folded so a stack trace stays one record, and the message shortened
+     * (never the script location) with a marker, at a character boundary. The location ends the line as
+     * ` at <url> line <n>`: the space keeps the line number out of a redacted query value, at capture too.
      */
     fun text(message: String, sourceId: String?, line: Int): String {
         val location = sourceId?.takeIf(String::isNotBlank)
-            ?.let { bounded(LogCapture.redact(it), MAX_LOCATION_BYTES) + if (line > 0) ":$line" else "" }
-        val suffix = location?.let { " ($it)" }.orEmpty()
-        val flat = LogCapture.redact(message.replace(NEWLINES, " ⏎ "))
-        return bounded(flat, MAX_TEXT_BYTES - utf8(suffix)) + suffix
+            ?.let { " at " + bounded(fold(LogCapture.redact(it)), MAX_LOCATION_BYTES) + if (line > 0) " line $line" else "" }
+            .orEmpty()
+        return bounded(fold(LogCapture.redact(message)), MAX_TEXT_BYTES - androidBytes(location)) + location
     }
 
     /** Logs one console message. The caller returns true, so WebView does not log it again as `chromium`. */
@@ -53,22 +55,30 @@ internal object DashboardConsoleLog {
         println: (Int, String, String) -> Unit = { priority, tag, text -> Log.println(priority, tag, text) },
     ) = println(priority(level), TAG, text(message, sourceId, line))
 
-    private fun utf8(text: String) = text.toByteArray().size
+    private fun fold(text: String) = text.replace(NEWLINES, " ⏎ ")
+
+    /** Bytes of [text] in JNI modified UTF-8: NUL is two bytes and each surrogate of a pair is three. */
+    internal fun androidBytes(text: String): Int = text.sumOf { char ->
+        when {
+            char == '\u0000' -> 2
+            char < '\u0080' -> 1
+            char < '\u0800' -> 2
+            else -> 3
+        }
+    }
 
     private fun bounded(text: String, maxBytes: Int): String {
-        if (utf8(text) <= maxBytes) return text
-        val budget = maxBytes - utf8(MARKER)
-        val out = StringBuilder()
+        if (androidBytes(text) <= maxBytes) return text
+        val budget = maxBytes - androidBytes(MARKER)
         var bytes = 0
-        var index = 0
-        while (index < text.length) {
-            val codePoint = text.codePointAt(index)
-            val size = utf8(String(Character.toChars(codePoint)))
+        var end = 0
+        while (end < text.length) {
+            val next = end + Character.charCount(text.codePointAt(end))
+            val size = androidBytes(text.substring(end, next))
             if (bytes + size > budget) break
-            out.appendCodePoint(codePoint)
             bytes += size
-            index += Character.charCount(codePoint)
+            end = next
         }
-        return out.append(MARKER).toString()
+        return text.substring(0, end) + MARKER
     }
 }
