@@ -369,6 +369,28 @@ static void test_cancel_refuses_armed_plan_and_keeps_custody(void) {
         "cancel refuses an armed plan and keeps its custody (got %s / %s)\n", reply, status);
 }
 
+static void test_manifest_load_holds_on_tampered_custody(void) {
+    static const char *const files[] = { "a.apk", "b.apk", "baseline.db", "settings.v2" };
+    for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
+        char a_sha[65], b_sha[65], path[512], status[1024];
+        reach_prepared_at(0, a_sha, b_sha);
+        snprintf(path, sizeof path, CUSTODY "/%s", files[i]);
+        if (strcmp(files[i], "settings.v2") == 0) {
+            /* Same size and mode, different content; the fixture may not run as root. */
+            CHECK(chmod(path, 0600) == 0, "make %s writable\n", files[i]);
+            int fd = open(path, O_WRONLY | O_CLOEXEC);
+            CHECK(fd >= 0 && pwrite(fd, "X", 1, 0) == 1, "tamper %s fixture\n", files[i]);
+            if (fd >= 0) close(fd);
+            CHECK(chmod(path, 0400) == 0, "restore %s mode\n", files[i]);
+        } else {
+            CHECK(chmod(path, 0600) == 0, "tamper %s fixture\n", files[i]);
+        }
+        dispatch_once("GUARDSTATUS", status, sizeof status);
+        CHECK(strcmp(status, "ERR HOLD record\n") == 0,
+            "manifest load holds on tampered %s (got %s)\n", files[i], status);
+    }
+}
+
 static void test_cancel_refuses_inflight_capture(void) {
     setup();
     unsigned char database[128];
@@ -458,6 +480,7 @@ int main(void) {
     test_rollback_restore_refuses_unrecognised_primary();
     test_rollback_restore_never_promotes_non_durable_copy();
     test_cancel_refuses_armed_plan_and_keeps_custody();
+    test_manifest_load_holds_on_tampered_custody();
     test_cancel_refuses_inflight_capture();
     test_forward_deadline_tick_enters_rollback();
     test_package_mutation_refused_while_guard_draft_exists();
