@@ -651,6 +651,30 @@ class RuntimeProfileRegistryTest {
         assertTrue(corrupt.status().issues.any { "emergency" in it.message.lowercase() })
     }
 
+    @Test fun `two bundled generic fallbacks are an error and the panel runs the emergency profile`() {
+        val registry = registry(
+            mapOf(
+                "generic.yaml" to genericYaml(),
+                "generic-b.yaml" to ProfileYaml.serialize(testProfileDocument(id = "generic", version = "1.0.1", fallback = true)),
+            ),
+        )
+
+        assertEmergency(registry.resolveForStartup())
+        val status = registry.status()
+        assertEquals(2, registry.list().count { it.origin == ProfileOrigin.BUNDLED && it.ref.id == "generic" })
+        assertTrue(status.issues.any { "More than one bundled generic fallback" in it.message })
+    }
+
+    @Test fun `a stored selection with a trailing dash or dot or a double dot is not a pin and reads as automatic`() {
+        listOf("x-", "x.", "a..b").forEach { id ->
+            preferences.put("selection" to "$id@${"0".repeat(64)}")
+            val registry = registry(mapOf("generic.yaml" to genericYaml()))
+
+            assertEquals(id, ProfileSelection.Auto, registry.status().selection)
+            assertEquals(id, "generic", registry.resolveForStartup().summary.ref.id)
+        }
+    }
+
     @Test fun `startup does not read inactive imported revisions and admin list hydrates their issues`() {
         val inactive = (0 until 20).map { index ->
             val raw = "schema: [ # inactive-$index"
