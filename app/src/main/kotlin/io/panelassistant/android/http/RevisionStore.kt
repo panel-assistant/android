@@ -14,6 +14,11 @@ import java.io.File
  */
 class RevisionStore(filesDir: File) {
 
+    private companion object {
+        // The HTTP server and installer open independent stores for the same directory.
+        val writeLock = Any()
+    }
+
     private val dir = File(filesDir, "config-revisions").apply { runCatching { mkdirs() } }
 
     private fun ids(): List<Long> =
@@ -21,16 +26,26 @@ class RevisionStore(filesDir: File) {
             ?.mapNotNull { it.name.removeSuffix(".json").toLongOrNull() }
             ?: emptyList()).sorted()
 
-    /** Write [bundle] as a new revision (id = now, monotonic) and evict the oldest past the cap. */
-    fun snapshot(bundle: ConfigBundle): Long {
-        val existing = ids()
-        val id = maxOf(System.currentTimeMillis(), (existing.maxOrNull() ?: 0L) + 1)
+    /** Publish a revision and return its id, or return null if it could not be written. */
+    fun snapshot(bundle: ConfigBundle): Long? = snapshot { bundle }
+
+    internal fun snapshot(bundle: (Long) -> ConfigBundle): Long? = synchronized(writeLock) {
         runCatching {
-            val snapshot = bundle.copy(values = bundle.values.withoutRevisionHaConnection())
-            File(dir, "$id.json").writeText(snapshot.serialize())
+            check(dir.isDirectory || dir.mkdirs())
+            val existing = ids()
+            val id = maxOf(System.currentTimeMillis(), (existing.lastOrNull() ?: 0L) + 1)
+            val revision = bundle(id)
+            val snapshot = revision.copy(values = revision.values.withoutRevisionHaConnection())
+            val temporary = File.createTempFile(".$id.", ".partial", dir)
+            try {
+                temporary.writeText(snapshot.serialize())
+                check(temporary.renameTo(File(dir, "$id.json")))
+            } finally {
+                temporary.delete()
+            }
             RevisionRing.toEvict(existing).forEach { File(dir, "$it.json").delete() }
-        }
-        return id
+            id
+        }.getOrNull()
     }
 
     /** All revisions, newest first. */

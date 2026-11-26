@@ -12,10 +12,13 @@ import org.json.JSONObject
  * permission, changes on every boot and cannot be reused within one, which is exactly what separates
  * "two independent boots agreed" from "one boot retried twice".
  */
-internal fun kernelBootIdentity(): String? =
-    runCatching { File("/proc/sys/kernel/random/boot_id").readText().trim() }
-        .getOrNull()
-        ?.takeIf { BOOT_ID.matches(it) }
+internal fun kernelBootIdentity(): String? = kernelBootIdentity(::readKernelBootIdentity)
+
+internal fun kernelBootIdentity(readBootId: () -> String?): String? =
+    readBootId()?.takeIf(BOOT_ID::matches)
+
+internal fun readKernelBootIdentity(): String? =
+    runCatching { File("/proc/sys/kernel/random/boot_id").readText().trim() }.getOrNull()
 
 private val BOOT_ID =
     Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")

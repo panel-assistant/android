@@ -203,7 +203,7 @@ object UpdateChecker {
         return runCatching {
             val json = JSONObject(raw)
             fun stringField(key: String): String? = json.opt(key).takeIf { it is String } as String?
-            val version = stringField("version")?.takeIf { compareVersions(it, it) != null } ?: return null
+            val version = stringField("version")?.takeIf { compareCompanionVersions(it, it) != null } ?: return null
             val tag = stringField("tag")?.takeIf(ReleaseCatalog::validTag) ?: return null
             val releaseUrl = stringField("release_url")?.takeIf { it.isEmpty() || it.startsWith("https://") } ?: return null
             val channel = stringField("channel")?.takeIf { it == "stable" || it == "prerelease" } ?: return null
@@ -294,12 +294,40 @@ object UpdateChecker {
         val base = normalized.substringBefore('-')
         if (base.isEmpty()) return null
         val numeric = base.split('.').map { it.toIntOrNull() ?: return null }
-        return ParsedVersion(numeric, normalized.substringAfter('-', "").lowercase())
+        return ParsedVersion(numeric, normalized.substringAfter('-', ""))
     }
 
-    /** Compare dotted versions with stable > prerelease and alpha < beta < rc ordering. Null means one
-     *  input was malformed, allowing safety callers to fail closed instead of treating junk as version 0. */
+    /** Keep Companion release selection and installer decisions on the vendor's final-counter order. */
+    internal fun compareCompanionVersions(candidate: String, current: String): Int? =
+        compareDottedVersions(candidate, current) { left, right ->
+            comparePrerelease(left.lowercase(), right.lowercase())
+        }
+
+    /** Compare prerelease identifiers by SemVer after expanding compact release labels such as rc2. */
     internal fun compareVersions(candidate: String, current: String): Int? {
+        return compareDottedVersions(
+            withoutBuildMetadata(candidate) ?: return null,
+            withoutBuildMetadata(current) ?: return null,
+            ::compareSemVerPrerelease,
+        )
+    }
+
+    private val identifiers = Regex("[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*")
+    private val compactStage = Regex("(alpha|beta|preview|rc)([0-9]+)")
+
+    private fun withoutBuildMetadata(version: String): String? {
+        val value = version.trim()
+        val release = value.substringBefore('+')
+        if ('+' in value && !identifiers.matches(value.substringAfter('+'))) return null
+        if ('-' in release && !identifiers.matches(release.substringAfter('-'))) return null
+        return release
+    }
+
+    private fun compareDottedVersions(
+        candidate: String,
+        current: String,
+        compareSuffix: (String, String) -> Int,
+    ): Int? {
         val left = parseVersion(candidate) ?: return null
         val right = parseVersion(current) ?: return null
         for (i in 0 until maxOf(left.numeric.size, right.numeric.size)) {
@@ -309,7 +337,34 @@ object UpdateChecker {
         if (left.suffix == right.suffix) return 0
         if (left.suffix.isEmpty()) return 1
         if (right.suffix.isEmpty()) return -1
-        return comparePrerelease(left.suffix, right.suffix)
+        return compareSuffix(left.suffix, right.suffix)
+    }
+
+    private fun compareSemVerPrerelease(left: String, right: String): Int {
+        fun identifiers(value: String): List<String> {
+            val parts = value.split('.')
+            val stage = compactStage.matchEntire(parts.first()) ?: return parts
+            return stage.destructured.toList() + parts.drop(1)
+        }
+
+        val a = identifiers(left)
+        val b = identifiers(right)
+        for ((index, identifier) in a.withIndex()) {
+            val other = b.getOrNull(index) ?: return 1
+            val aNumeric = identifier.all { it in '0'..'9' }
+            val bNumeric = other.all { it in '0'..'9' }
+            val order = when {
+                aNumeric && bNumeric -> {
+                    val x = identifier.trimStart('0')
+                    val y = other.trimStart('0')
+                    x.length.compareTo(y.length).takeIf { it != 0 } ?: x.compareTo(y)
+                }
+                aNumeric != bNumeric -> bNumeric.compareTo(aNumeric)
+                else -> identifier.compareTo(other)
+            }
+            if (order != 0) return order
+        }
+        return a.size.compareTo(b.size)
     }
 
     private fun comparePrerelease(left: String, right: String): Int {

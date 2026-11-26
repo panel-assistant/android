@@ -1,5 +1,7 @@
 package io.panelassistant.android.util
 
+import io.panelassistant.android.kernelBootIdentity
+import io.panelassistant.android.readKernelBootIdentity
 import android.content.Context
 import android.system.Os
 import android.system.OsConstants
@@ -133,13 +135,9 @@ private fun guardDbSentinelDigest(bytes: ByteArray): String = MessageDigest.getI
     .digest(bytes).joinToString("") { "%02x".format(it) }
 
 internal fun guardDbBootNonce(
-    readBootId: () -> String? = {
-        runCatching { File("/proc/sys/kernel/random/boot_id").readText().trim() }.getOrNull()
-    },
+    readBootId: () -> String? = ::readKernelBootIdentity,
 ): String? {
-    val bootId = readBootId()?.takeIf {
-        Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").matches(it)
-    } ?: return null
+    val bootId = kernelBootIdentity(readBootId) ?: return null
     return guardDbSentinelDigest("hapaneld-guard-boot-v1\u0000$bootId".toByteArray(Charsets.US_ASCII))
 }
 

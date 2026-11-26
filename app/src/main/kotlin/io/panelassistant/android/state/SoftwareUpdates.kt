@@ -161,8 +161,10 @@ internal object SoftwareUpdates {
             companionAboveCap(inputs) -> parts +=
                 "Installed ${normalized(inputs.component, installed!!)} is above this panel's ${inputs.cap} safety cap; installing moves it to ${target.version}."
             else -> {
+                val compare = if (inputs.component == SoftwareComponent.COMPANION)
+                    UpdateChecker::compareCompanionVersions else UpdateChecker::compareVersions
                 if (target.capped) parts += "This panel's safety cap is ${inputs.cap}; the newest release is ${target.newestVersion}."
-                if (installed != null && UpdateChecker.compareVersions(
+                if (installed != null && compare(
                         normalized(inputs.component, target.version),
                         normalized(inputs.component, installed),
                     )?.let { it < 0 } == true

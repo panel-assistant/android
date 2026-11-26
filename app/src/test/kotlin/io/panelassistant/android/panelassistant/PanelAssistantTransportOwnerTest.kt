@@ -449,8 +449,14 @@ class PanelAssistantTransportOwnerTest {
     }
 
     @Test fun `legacy embedded Profile page offers central guidance without local controls`() {
-        val versions = listOf("1.0.3", "1.0.4", "1.1.0-rc1", "1.1.0")
-        val connections = versions.map { version ->
+        val versions = listOf(
+            "1.0.4" to false,
+            "1.1.0-rc0.2" to false,
+            "1.1.0-rc1" to true,
+            "1.1.0-rc1.0" to true,
+            "1.1.0" to true,
+        )
+        val connections = versions.map { (version, _) ->
             FakeConnection(Ha.accepting(capabilities = listOf("management"), integrationVersion = version))
         }
         PaneldServerHttpFixture().use { fixture ->
@@ -468,8 +474,8 @@ class PanelAssistantTransportOwnerTest {
                     fixture.usePanelAssistantTransport(harness.owner)
                     try {
                         for ((index, connection) in connections.withIndex()) {
-                            val version = versions[index]
-                            val text = if (version.startsWith("1.0.")) update else central
+                            val (version, usesCentralProfiles) = versions[index]
+                            val text = if (usesCentralProfiles) central else update
                             harness.owner.replaceDemand(DEMAND.copy(routeEpoch = index.toLong()))
                             runCurrent()
                             assertEquals(PanelAssistantTransportPhase.CONNECTED, harness.owner.status.phase)

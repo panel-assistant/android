@@ -1,15 +1,6 @@
 package io.panelassistant.android.util
 
-/**
- * One typed resolve -> compare -> decide pipeline for every release-backed component (ha-paneld itself and
- * the HA Companion app). Each component resolves its newest installable release through [ReleaseCatalog] in
- * its own way (a simple newest-APK for ha-paneld; a cap-aware target for the Companion), then the SAME
- * compare-and-decide core runs here so the "is this release an update over what is installed" verdict is not
- * hand-rolled per caller.
- *
- * The version comparison itself stays single-authority in [UpdateChecker.isNewer]/[UpdateChecker.compareVersions];
- * this object only owns the pipeline shape around it. Pure + unit-tested (ComponentUpdaterTest).
- */
+/** Resolve a Companion release and decide whether it updates the installed version. */
 object ComponentUpdater {
     /** The newest installable release for a component: display [version], its [apkUrl], release-notes
      * [releaseUrl], and (when the resolver retains it) exact source [tag]. */
@@ -36,15 +27,14 @@ object ComponentUpdater {
     /**
      * True when [targetVersion] should be applied over [installed]: either [force] is set, or the target
      * parses as strictly newer. [installedNormalize] strips any non-version suffix (e.g. the Companion's
-     * `-minimal`) from the installed version before comparison; identity by default. Malformed versions
-     * compare as not-newer via [UpdateChecker.isNewer] (fail closed), preserving existing edge-case behaviour.
+     * `-minimal`) from the installed version before comparison; identity by default. Malformed versions compare as not newer.
      */
     fun isUpdate(
         targetVersion: String,
         installed: String,
         force: Boolean = false,
         installedNormalize: (String) -> String = { it },
-    ): Boolean = force || UpdateChecker.isNewer(targetVersion, installedNormalize(installed))
+    ): Boolean = force || UpdateChecker.compareCompanionVersions(targetVersion, installedNormalize(installed))?.let { it > 0 } == true
 
     /**
      * Resolve a component's newest release via [resolve], then decide whether it is an update over [installed].

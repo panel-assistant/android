@@ -299,6 +299,6 @@ private val fixtureUnsafe: Unsafe = Unsafe::class.java.getDeclaredField("theUnsa
 @Suppress("UNCHECKED_CAST")
 private fun <T> fixtureAllocate(type: Class<T>): T = fixtureUnsafe.allocateInstance(type) as T
 
-private fun fixtureSetField(target: Any, name: String, value: Any?) {
+internal fun fixtureSetField(target: Any, name: String, value: Any?) {
     target.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(target, value)
 }

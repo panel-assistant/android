@@ -65,7 +65,7 @@ internal fun Route.installationRoutes(
             val installed = installedVersion?.let {
                 UpdateChecker.stripVariant(it)
             }
-            val comparison = installed?.let { UpdateChecker.compareVersions(candidate, it) }
+            val comparison = installed?.let { UpdateChecker.compareCompanionVersions(candidate, it) }
             val (action, presentation) = when {
                 comparison == null || comparison == 0 ->
                     "Install" to InstallPresentation("version-install")

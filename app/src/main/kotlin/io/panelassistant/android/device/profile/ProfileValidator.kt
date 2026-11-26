@@ -16,6 +16,7 @@ import io.panelassistant.android.audio.PreferredMicDevice
 import io.panelassistant.android.hardware.LedTransfer
 import io.panelassistant.android.hardware.TransferCurve
 import io.panelassistant.android.hardware.Ws2812LedController
+import io.panelassistant.android.util.UpdateChecker
 import java.net.URI
 
 internal object ProfileValidator {
@@ -191,7 +192,7 @@ internal object ProfileValidator {
         }
         document.requires.minCoreVersion?.let {
             if (it.length > 64 || !versionPattern.matches(it)) reject("requires.min_core_version", "Expected a bounded dotted release version.", "dotted-release-version-required")
-            else if (compareVersions(coreVersion, it) < 0) reject(
+            else if ((UpdateChecker.compareVersions(coreVersion, it) ?: -1) < 0) reject(
                 "requires.min_core_version",
                 "Requires Panel Assistant $it or newer; this core is $coreVersion.",
                 "core-version-required",
@@ -567,69 +568,6 @@ internal object ProfileValidator {
         }
     }
 
-    internal fun compareVersions(left: String, right: String): Int {
-        val a = ParsedVersion.parse(left)
-        val b = ParsedVersion.parse(right)
-        if (a == null || b == null) return if (left == right) 0 else left.compareTo(right)
-        for (index in 0 until maxOf(a.release.size, b.release.size)) {
-            val compared = (a.release.getOrNull(index) ?: 0).compareTo(b.release.getOrNull(index) ?: 0)
-            if (compared != 0) return compared
-        }
-        if (a.preRelease == null && b.preRelease == null) return 0
-        if (a.preRelease == null) return 1
-        if (b.preRelease == null) return -1
-        for (index in 0 until maxOf(a.preRelease.size, b.preRelease.size)) {
-            val x = a.preRelease.getOrNull(index) ?: return -1
-            val y = b.preRelease.getOrNull(index) ?: return 1
-            val xNumber = x.toIntOrNull()
-            val yNumber = y.toIntOrNull()
-            val compared = when {
-                xNumber != null && yNumber != null -> xNumber.compareTo(yNumber)
-                xNumber != null -> -1
-                yNumber != null -> 1
-                else -> comparePreReleaseIdentifier(x, y)
-            }
-            if (compared != 0) return compared
-        }
-        return 0
-    }
-
-    private fun comparePreReleaseIdentifier(left: String, right: String): Int {
-        val token = Regex("[A-Za-z-]+|[0-9]+")
-        val a = token.findAll(left).map { it.value }.toList()
-        val b = token.findAll(right).map { it.value }.toList()
-        for (index in 0 until maxOf(a.size, b.size)) {
-            val x = a.getOrNull(index) ?: return -1
-            val y = b.getOrNull(index) ?: return 1
-            val xNumeric = x.all(Char::isDigit)
-            val yNumeric = y.all(Char::isDigit)
-            val compared = when {
-                xNumeric && yNumeric -> compareNumericText(x, y)
-                xNumeric -> -1
-                yNumeric -> 1
-                else -> x.compareTo(y)
-            }
-            if (compared != 0) return compared
-        }
-        return left.compareTo(right)
-    }
-
-    private fun compareNumericText(left: String, right: String): Int {
-        val a = left.trimStart('0').ifEmpty { "0" }
-        val b = right.trimStart('0').ifEmpty { "0" }
-        return a.length.compareTo(b.length).takeIf { it != 0 } ?: a.compareTo(b)
-    }
-
-    private data class ParsedVersion(val release: List<Int>, val preRelease: List<String>?) {
-        companion object {
-            fun parse(value: String): ParsedVersion? {
-                if (!versionPattern.matches(value)) return null
-                val release = value.substringBefore('-').split('.').map { it.toIntOrNull() ?: return null }
-                val suffix = value.substringAfter('-', "").takeIf { '-' in value }?.split('.')
-                return ParsedVersion(release, suffix)
-            }
-        }
-    }
 }
 
 internal val BACKLIGHT_ROUTES = setOf("setting", "node")

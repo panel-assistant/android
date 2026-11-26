@@ -730,9 +730,10 @@ private suspend fun handleComponentInstall(
         dependencies.installedComponentVersion(name)?.takeIf { it.isNotBlank() }
     }
     val versionComparison = installedVersion?.let { current ->
-        val requested = if (name == "companion") UpdateChecker.stripVariant(version) else version
-        val installed = if (name == "companion") UpdateChecker.stripVariant(current) else current
-        UpdateChecker.compareVersions(requested, installed)
+        UpdateChecker.compareCompanionVersions(
+            UpdateChecker.stripVariant(version),
+            UpdateChecker.stripVariant(current),
+        )
     }
     when {
         name !in COMPONENT_NAMES -> call.respondText(

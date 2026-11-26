@@ -584,7 +584,7 @@ class ConfigPostProductionRouteTest {
                 assertEquals(incoming["ha_client_id"], importedValues.clientId)
                 assertEquals(2_345_678_902L, importedValues.tokenExpiry)
 
-                ConfigUpgradeBackup.writeSnapshot(config, fixture.directory)
+                assertTrue(ConfigUpgradeBackup.snapshot(config, fixture.directory))
                 val revisions = File(fixture.directory, "config-revisions").listFiles().orEmpty().map { file ->
                     requireNotNull(ConfigBundle.parse(file.readText())).values
                 }
