@@ -376,9 +376,12 @@ static void test_manifest_load_holds_on_tampered_custody(void) {
         reach_prepared_at(0, a_sha, b_sha);
         snprintf(path, sizeof path, CUSTODY "/%s", files[i]);
         if (strcmp(files[i], "settings.v2") == 0) {
+            /* Same size and mode, different content; the fixture may not run as root. */
+            CHECK(chmod(path, 0600) == 0, "make %s writable\n", files[i]);
             int fd = open(path, O_WRONLY | O_CLOEXEC);
             CHECK(fd >= 0 && pwrite(fd, "X", 1, 0) == 1, "tamper %s fixture\n", files[i]);
             if (fd >= 0) close(fd);
+            CHECK(chmod(path, 0400) == 0, "restore %s mode\n", files[i]);
         } else {
             CHECK(chmod(path, 0600) == 0, "tamper %s fixture\n", files[i]);
         }
