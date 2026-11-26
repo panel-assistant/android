@@ -21,7 +21,8 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
   test(`Setup dashboard route corpus preserves advisory checks and submitted values in ${engine}`, async (t) => {
     const matrix = JSON.parse(await readFile(new URL('./fixtures/dashboard-path-parity.json', import.meta.url), 'utf8'));
     const rig = await openRig(t, {
-      initialJourney: journey('home_dashboard', { home_dashboard: { value: '/alpha' } }),
+      // The filter is answered so these dashboard saves post only the dashboard.
+      initialJourney: journey('home_dashboard', { home_dashboard: { value: '/alpha' }, entity_filter: { relevant: true, answered: true, enabled: false, count: 321, level: 'green', confidence: 'estimated', tier: 'capable' } }),
       locale: 'en',
       dashboards: {
         queried: true,
@@ -639,10 +640,9 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
   });
 }
 
-browserTest('a Panel Assistant handover answers the filter on before releasing first render', async (t) => {
+browserTest('a new setup without a handover answers the filter on before releasing first render', async (t) => {
   const rig = await openRig(t, {
     initialJourney: journey('home_dashboard', {
-      handover: { source: true },
       home_dashboard: { value: '/dashboard-wall' },
     }),
     locale: 'en',
@@ -680,10 +680,9 @@ browserTest('declining a previously enabled filter disables it before the answer
   assert.equal(new URLSearchParams(posts[0].body).get('dashboard_entity_learning'), 'false');
 });
 
-browserTest('revisiting a handed-over dashboard does not undo an answered filter choice', async (t) => {
+browserTest('revisiting the dashboard step does not undo an answered filter choice', async (t) => {
   const rig = await openRig(t, {
     initialJourney: journey('home_dashboard', {
-      handover: { source: true },
       home_dashboard: { value: '/dashboard-wall' },
       statuses: { entity_filter: { status: 'satisfied' } },
       entity_filter: { relevant: true, answered: true, enabled: false },
@@ -955,6 +954,7 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
   const completed = () => journey('render_proof', {
     complete: true,
     home_dashboard: { value: '/home', answered: true },
+    entity_filter: { relevant: true, answered: true, enabled: false, count: 321, level: 'green', confidence: 'estimated', tier: 'capable' },
     statuses: { home_dashboard: { status: 'satisfied' }, render_proof: { status: 'satisfied' } },
   });
   const revisit = {
