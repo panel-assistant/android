@@ -161,6 +161,83 @@ class DashboardObserverReloadTest {
         mountedDashboardOnSuccessorGrant("/lovelace", initiallyGranted = false, learningEnabled = false)
     }
 
+    @Test fun grantLossReloadThatNeverConnectsIsRetriedByTheHandshakeWatchdog() = runTest {
+        val initial = NativeSocket(granted = true, source = ORIGINAL_SOURCE)
+        val successor = NativeSocket(granted = true, source = FRESH_SOURCE)
+        val sockets = ArrayDeque(listOf(initial, successor))
+        val reporter = PanelAssistantFilterReporter()
+        val loads = PanelAssistantFilterLoadOwner(reporter, monotonicMillis = { testScheduler.currentTime })
+        val credential = HaAuthOwner(DashboardRendererRig.HA, "", "", "token")
+        val demand = PanelAssistantTransportDemand(credential, PanelAssistantHelloIdentity("a".repeat(32), "1.1.0", 1))
+        val owner = PanelAssistantTransportOwner(
+            scope = backgroundScope,
+            auth = HaApiSessionProvider { HaApiSession(DashboardRendererRig.HA, "token", owner = credential) },
+            connector = PanelAssistantTransportConnector { _, _ -> sockets.removeFirst() },
+            workerDispatcher = StandardTestDispatcher(testScheduler),
+            monotonicMillis = { testScheduler.currentTime }, jitter = { it }, log = {},
+            observeForHello = { true }, filterReporter = reporter, filterLoads = loads,
+            onFilterGrantChanged = BuiltinDashboard::onEntityFilterGrantChanged,
+        )
+        val publication = PanelAssistantFilterObserverRuntime.Publication.forManagedLoads(
+            owner, loads, appliedAuthority = { EntityFilterAppliedAuthority("panel", null) }, available = { true },
+        )
+        SystemClock.beginSensorTest()
+        try {
+            PanelAssistantFilterObserverRuntime.install(publication)
+            owner.replaceDemand(demand)
+            runCurrent()
+            Fixture(home = "/lovelace", captureNative = PanelAssistantFilterObserverRuntime::captureDependencies).use { f ->
+                val watchdog = WatchdogClock()
+                f.rig.setPaced("postWatchdog", watchdog.post)
+                f.rig.setPaced("cancelWatchdog", watchdog.cancel)
+                f.mountForGrantChanges(serverManaged = false)
+                beginAndCapture(requireNotNull(f.documents.singleOrNull()), ORIGINAL_SOURCE)
+                assertTrue(f.view.calls.isEmpty())
+                assertFalse("a healthy connected dashboard has no handshake pending", watchdog.pending)
+
+                // The Panel Assistant session drops (Home Assistant shutting down) and retires the grant.
+                // The reload for the retired grant is refused, so the frontend never reports connected.
+                initial.disconnect()
+                runCurrent()
+                SystemClock.advanceSensorTest(0)
+                assertEquals("reload", f.view.calls.first())
+                assertTrue("the grant reload must arm the handshake watchdog", watchdog.pending)
+                f.view.calls.clear()
+
+                watchdog.advanceBy(DashboardRendererPacer.INITIAL_HANDSHAKE_MS)
+                assertTrue(
+                    "an unconnected grant reload must be retried without a wake: ${f.view.calls}",
+                    f.view.calls.any { it == "reload" || it == "loadData" || it.startsWith("loadUrl ") },
+                )
+            }
+        } finally {
+            SystemClock.endSensorTest()
+            AutoScopeVerification.invalidate()
+            PanelAssistantFilterObserverRuntime.uninstall(publication)
+            owner.close()
+            runCurrent()
+        }
+    }
+
+    private class WatchdogClock {
+        private var now = 0L
+        private val tasks = mutableListOf<Pair<Runnable, Long>>()
+        val pending get() = tasks.isNotEmpty()
+        val post: (Runnable, Long) -> Boolean = { task, delay -> tasks.add(task to now + delay) }
+        val cancel: (Runnable) -> Unit = { task -> tasks.removeAll { it.first === task } }
+
+        fun advanceBy(elapsed: Long) {
+            val end = now + elapsed
+            while (true) {
+                val next = tasks.minByOrNull { it.second }?.takeIf { it.second <= end } ?: break
+                tasks.remove(next)
+                now = next.second
+                next.first.run()
+            }
+            now = end
+        }
+    }
+
     private suspend fun TestScope.mountedDashboardOnSuccessorGrant(
         home: String,
         initiallyGranted: Boolean,
@@ -226,7 +303,8 @@ class DashboardObserverReloadTest {
                 val localFallback = initiallyGranted && !serverManaged
                 val afterLoss = f.platform.active.single()
                 if (localFallback) {
-                    assertEquals(listOf("reload"), f.view.calls)
+                    // The pacer's load-start path resumes the owner's timers and arms the handshake watchdog.
+                    assertEquals(listOf("reload", "resumeTimers"), f.view.calls)
                     assertTrue(initialRegistration.removed)
                     assertNotSame(initialRegistration, afterLoss)
                 } else {
@@ -250,7 +328,8 @@ class DashboardObserverReloadTest {
                 assertTrue("the native grant must post to the renderer thread", f.view.calls.isEmpty())
                 SystemClock.advanceSensorTest(0)
 
-                assertEquals(listOf("reload"), f.view.calls)
+                // The pacer's load-start path resumes the owner's timers and arms the handshake watchdog.
+                assertEquals(listOf("reload", "resumeTimers"), f.view.calls)
                 assertTrue(initialRegistration.removed)
                 assertTrue(afterLoss.removed)
                 assertEquals(1, f.filterRegistrations)
