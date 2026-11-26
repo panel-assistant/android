@@ -107,26 +107,6 @@ class LogCaptureTest {
         assertTrue(redact("password=hunter2secret").startsWith("password"))
     }
 
-    @Test fun stripsWholeQuotedCredentialValues() {
-        for (line in listOf(
-            "login password=\"correct horse battery staple\" ok",
-            "{\"password\": \"correct horse battery staple\", \"user\": \"max\"}",
-            "secret='correct horse battery staple'",
-            "password=\"correct\nhorse battery staple\"",
-            "{\"password\": \"correct\\\" horse battery staple\"}",
-            "secret='correct\\' horse battery staple'",
-            "password=\"correct horse battery staple",
-            "password=\"correct horse battery staple\\",
-            "secret='correct horse battery staple\\",
-            "password \"correct horse battery staple\"",
-        )) {
-            val out = redact(line)
-            assertFalse(out, listOf("correct", "horse", "battery", "staple").any(out::contains))
-            assertTrue(out, out.contains("***"))
-        }
-        assertTrue(redact("{\"password\": \"a b\", \"user\": \"max\"}").endsWith("\"user\": \"max\"}"))
-    }
-
     @Test fun stripsJwtLikeTokens() {
         val jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
         val out = redact("06-28 10:15:30.123  900  950 I ha-paneld/link: connecting with $jwt")

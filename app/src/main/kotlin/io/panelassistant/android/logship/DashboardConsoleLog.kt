@@ -34,16 +34,18 @@ internal object DashboardConsoleLog {
     }
 
     /**
-     * One redacted line within [MAX_TEXT_BYTES]: redacted before newlines are folded, so a secret split
-     * across lines is still found; then folded so a stack trace stays one record, and the message shortened
-     * (never the script location) with a marker, at a character boundary. The location ends the line as
-     * ` at <url> line <n>`: the space keeps the line number out of a redacted query value, at capture too.
+     * One redacted line within [MAX_TEXT_BYTES]. A page can print any amount, so the text is first cut to the
+     * size of one log line, the input every other captured line gives the redaction pass, then redacted
+     * before newlines are folded, so a secret split across lines is still found; then folded so a stack trace
+     * stays one record, and the message shortened (never the script location) with a marker, at a character
+     * boundary. The location ends the line as ` at <url> line <n>`: the space keeps the line number out of a
+     * redacted query value, at capture too.
      */
-    fun text(message: String, sourceId: String?, line: Int): String {
+    fun text(message: String, sourceId: String?, line: Int, redact: (String) -> String = LogCapture::redact): String {
         val location = sourceId?.takeIf(String::isNotBlank)
-            ?.let { " at " + bounded(fold(LogCapture.redact(it)), MAX_LOCATION_BYTES) + if (line > 0) " line $line" else "" }
+            ?.let { " at " + bounded(fold(redact(cut(it, MAX_LOCATION_BYTES))), MAX_LOCATION_BYTES) + if (line > 0) " line $line" else "" }
             .orEmpty()
-        return bounded(fold(LogCapture.redact(message)), MAX_TEXT_BYTES - androidBytes(location)) + location
+        return bounded(fold(redact(cut(message, MAX_TEXT_BYTES))), MAX_TEXT_BYTES - androidBytes(location)) + location
     }
 
     /** Logs one console message. The caller returns true, so WebView does not log it again as `chromium`. */
@@ -52,8 +54,16 @@ internal object DashboardConsoleLog {
         message: String,
         sourceId: String?,
         line: Int,
+        redact: (String) -> String = LogCapture::redact,
         println: (Int, String, String) -> Unit = { priority, tag, text -> Log.println(priority, tag, text) },
-    ) = println(priority(level), TAG, text(message, sourceId, line))
+    ) = println(priority(level), TAG, text(message, sourceId, line, redact))
+
+    /** At most [units] UTF-16 units, never splitting a pair, marked when anything was cut. */
+    private fun cut(text: String, units: Int): String {
+        if (text.length <= units) return text
+        val end = if (Character.isHighSurrogate(text[units - 1])) units - 1 else units
+        return text.substring(0, end) + MARKER
+    }
 
     private fun fold(text: String) = text.replace(NEWLINES, " ⏎ ")
 

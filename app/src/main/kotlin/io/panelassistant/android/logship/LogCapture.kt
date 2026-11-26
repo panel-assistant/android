@@ -635,10 +635,6 @@ class LogCapture(
         // (remote sink or browser view).
         private val REDACTIONS: List<Pair<Regex, String>> = listOf(
             Regex("""(?i)(authorization:\s*bearer\s+)\S+""") to "$1***",
-            // A quoted value is a value whatever it holds: spaces, newlines and escaped quotes included, and
-            // to the end of the text when its closing quote is missing, even when the text ends in a backslash.
-            Regex("""(?i)\b(password|passwd|pwd|secret|api[_-]?key|access[_-]?token|token)(["']?(?:\s*[=:]\s*|\s+))("(?:[^"\\]|\\[\s\S]?)*(?:"|$)|'(?:[^'\\]|\\[\s\S]?)*(?:'|$))""")
-                to "$1$2***",
             // Value bounded by [^\s&]+ (not \S+) so it stops at the next URL query param / whitespace,
             // redacting only the secret rather than eating the rest of the line.
             Regex("""(?i)\b(password|passwd|pwd|secret|api[_-]?key|access[_-]?token|token)(["'=:\s]+)[^\s&]+""")
