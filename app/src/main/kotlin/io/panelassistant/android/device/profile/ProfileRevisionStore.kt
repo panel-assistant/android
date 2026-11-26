@@ -155,8 +155,7 @@ internal class ProfileRevisionStore(
     fun expectedRef(file: File): ProfileRef? {
         val id = file.parentFile?.name ?: return null
         val revision = file.name.removeSuffix(".yaml")
-        if (!Regex("^[a-z0-9](?:[a-z0-9.-]{0,126}[a-z0-9])?$").matches(id) || ".." in id) return null
-        if (!Regex("^[0-9a-f]{64}$").matches(revision)) return null
+        if (!isProfileId(id) || !isProfileRevision(revision)) return null
         return ProfileRef(id, revision)
     }
 }

@@ -40,7 +40,6 @@ internal object ProfileValidator {
         return admitted
     }
 
-    private val idPattern = Regex("^[a-z0-9](?:[a-z0-9.-]{0,126}[a-z0-9])?$")
     private val packagePattern = Regex("^[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+)+$")
     // An instance name glob (letters, digits, hyphens and *) then a DNS-SD service: ShellyWallDisplay-*._shelly._tcp.
     private val vendorMdnsPattern = Regex("^[A-Za-z0-9*-]{1,63}\\._[a-z0-9-]{1,15}\\._(?:tcp|udp)$")
@@ -99,7 +98,7 @@ internal object ProfileValidator {
             "unsupported-schema",
             mapOf("actual" to document.schema.toString(), "expected" to ProfileMetadata.SCHEMA.toString()),
         )
-        if (!idPattern.matches(document.id) || ".." in document.id) reject("id", "Use 1-128 lowercase letters or digits with interior dots and hyphens; consecutive dots are not allowed.", "profile-id-invalid")
+        if (!isProfileId(document.id)) reject("id", "Use 1-128 lowercase letters or digits with interior dots and hyphens; consecutive dots are not allowed.", "profile-id-invalid")
         if (!contentVersionPattern.matches(document.version)) reject("version", "Expected semantic version MAJOR.MINOR.PATCH.", "semantic-version-required")
         fun boundedRequiredText(value: String, path: String, max: Int = 100) {
             if (value.isBlank() || value.length > max) {

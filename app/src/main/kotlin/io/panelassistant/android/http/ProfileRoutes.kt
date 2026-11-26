@@ -11,6 +11,8 @@ import io.panelassistant.android.device.profile.ProfileMutation
 import io.panelassistant.android.device.profile.ProfilePresentation
 import io.panelassistant.android.device.profile.ProfileRef
 import io.panelassistant.android.device.profile.ProfileSelection
+import io.panelassistant.android.device.profile.isProfileId
+import io.panelassistant.android.device.profile.isProfileRevision
 import io.panelassistant.android.device.profile.ProfileStatus
 import io.panelassistant.android.device.profile.ProfileSummary
 import io.panelassistant.android.device.profile.ProfileSoc
@@ -92,8 +94,6 @@ internal fun rejectFailedProfileRestart(
 
 internal const val MAX_PROFILE_YAML_BYTES = 256L * 1024L
 private const val MAX_PROFILE_ACTION_BYTES = 16L * 1024L
-private val PROFILE_ID = Regex("^[a-z0-9](?:[a-z0-9.-]{0,126}[a-z0-9])?$")
-private val PROFILE_REVISION = Regex("^[a-f0-9]{64}$")
 
 /**
  * Profile administration transport. The route owns bounds, explicit confirmations, optimistic
@@ -406,7 +406,7 @@ private fun JSONObject.parseProfileRef(): ProfileRefParse {
     return if (ref.valid()) ProfileRefParse.Valid(ref) else ProfileRefParse.Invalid
 }
 
-private fun ProfileRef.valid(): Boolean = PROFILE_ID.matches(id) && ".." !in id && PROFILE_REVISION.matches(revision)
+private fun ProfileRef.valid(): Boolean = isProfileId(id) && isProfileRevision(revision)
 
 private suspend fun OpCall.respondMutation(
     mutation: ProfileMutation,

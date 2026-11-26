@@ -596,19 +596,17 @@ data class ProfileBackup(
         ): ProfileRef? {
             val id = value.opt("id") as? String ?: ""
             val revision = value.opt("revision") as? String ?: ""
-            if (!PROFILE_ID.matches(id) || ".." in id) {
+            if (!isProfileId(id)) {
                 issues += backupIssue("$path.id", "Profile id is invalid.", "backup-profile-id-invalid")
             }
-            if (!REVISION.matches(revision)) {
+            if (!isProfileRevision(revision)) {
                 issues += backupIssue("$path.revision", "Revision must be a lowercase SHA-256.", "backup-revision-sha256-invalid")
             }
-            return if (PROFILE_ID.matches(id) && ".." !in id && REVISION.matches(revision)) {
+            return if (isProfileId(id) && isProfileRevision(revision)) {
                 ProfileRef(id, revision)
             } else null
         }
 
-        private val PROFILE_ID = Regex("^[a-z0-9](?:[a-z0-9.-]{0,126}[a-z0-9])?$")
-        private val REVISION = Regex("^[0-9a-f]{64}$")
     }
 }
 
@@ -784,3 +782,12 @@ data class PassiveProfileDraft(
     val report: PassiveProfileReport,
     val issues: List<ProfileIssue>,
 )
+
+private val PROFILE_ID = Regex("^[a-z0-9](?:[a-z0-9.-]{0,126}[a-z0-9])?$")
+private val PROFILE_REVISION = Regex("^[0-9a-f]{64}$")
+
+/** The one profile id rule: lowercase alphanumerics, dots and dashes, no leading or trailing dot or dash, no "..". */
+internal fun isProfileId(id: String): Boolean = PROFILE_ID.matches(id) && ".." !in id
+
+/** A profile revision is the lowercase SHA-256 of its raw bytes. */
+internal fun isProfileRevision(revision: String): Boolean = PROFILE_REVISION.matches(revision)

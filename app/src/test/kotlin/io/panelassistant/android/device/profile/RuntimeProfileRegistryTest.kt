@@ -651,6 +651,70 @@ class RuntimeProfileRegistryTest {
         assertTrue(corrupt.status().issues.any { "emergency" in it.message.lowercase() })
     }
 
+    @Test fun `two bundled generic fallbacks are an error that startup and status both report on every path to the fallback`() {
+        val twoGenerics = mapOf(
+            "generic.yaml" to genericYaml(),
+            "generic-b.yaml" to ProfileYaml.serialize(testProfileDocument(id = "generic", version = "1.0.1", fallback = true)),
+        )
+        val tie = mapOf(
+            "a.yaml" to ProfileYaml.serialize(testProfileDocument(id = "bundled.example.a", facts = facts)),
+            "b.yaml" to ProfileYaml.serialize(testProfileDocument(id = "bundled.example.b", facts = facts)),
+        )
+        val cases = mapOf<String, Pair<Map<String, String>, Array<Pair<String, Any?>>>>(
+            "automatic, nothing matches" to (twoGenerics to emptyArray()),
+            "automatic, two specific profiles tie" to (twoGenerics + tie to emptyArray()),
+            "missing pin" to (twoGenerics to arrayOf("selection" to "community.example.gone@${"0".repeat(64)}")),
+        )
+        cases.forEach { (name, case) ->
+            setUp()
+            preferences.put(*case.second)
+            val registry = registry(case.first)
+            assertEquals(name, 2, registry.list().count { it.origin == ProfileOrigin.BUNDLED && it.ref.id == "generic" })
+            // Status before startup reads the stored selection as it is, before any recovery rewrites it.
+            assertTrue(name, registry.status().issues.namesTwoFallbacks())
+
+            val startup = registry.resolveForStartup()
+            assertEmergency(startup)
+            assertTrue(name, startup.issues.namesTwoFallbacks())
+            assertTrue(name, registry.status().issues.namesTwoFallbacks())
+        }
+    }
+
+    @Test fun `two bundled generic fallbacks still let a unique match and a compatible pin run`() {
+        val unique = testProfileDocument(id = "bundled.example.unique", facts = facts)
+        val registry = registry(
+            mapOf(
+                "generic.yaml" to genericYaml(),
+                "generic-b.yaml" to ProfileYaml.serialize(testProfileDocument(id = "generic", version = "1.0.1", fallback = true)),
+                "unique.yaml" to ProfileYaml.serialize(unique),
+            ),
+        )
+        assertEquals(unique.id, registry.resolveForStartup().summary.ref.id)
+
+        val pinned = registry.list().first { it.ref.id == "generic" }.ref
+        setUp()
+        preferences.put("selection" to "${pinned.id}@${pinned.revision}", "activation_phase" to ProfileActivationPhase.ACTIVE.name)
+        val pinnedRegistry = registry(
+            mapOf(
+                "generic.yaml" to genericYaml(),
+                "generic-b.yaml" to ProfileYaml.serialize(testProfileDocument(id = "generic", version = "1.0.1", fallback = true)),
+            ),
+        )
+        assertEquals(pinned, pinnedRegistry.resolveForStartup().summary.ref)
+    }
+
+    private fun Iterable<ProfileIssue>.namesTwoFallbacks() = any { "More than one bundled generic fallback" in it.message }
+
+    @Test fun `a stored selection with a trailing dash or dot or a double dot is not a pin and reads as automatic`() {
+        listOf("x-", "x.", "a..b").forEach { id ->
+            preferences.put("selection" to "$id@${"0".repeat(64)}")
+            val registry = registry(mapOf("generic.yaml" to genericYaml()))
+
+            assertEquals(id, ProfileSelection.Auto, registry.status().selection)
+            assertEquals(id, "generic", registry.resolveForStartup().summary.ref.id)
+        }
+    }
+
     @Test fun `startup does not read inactive imported revisions and admin list hydrates their issues`() {
         val inactive = (0 until 20).map { index ->
             val raw = "schema: [ # inactive-$index"

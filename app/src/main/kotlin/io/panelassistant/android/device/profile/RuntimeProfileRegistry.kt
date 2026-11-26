@@ -1040,15 +1040,45 @@ class RuntimeProfileRegistry internal constructor(
 
     private fun autoResolve(): SelectionResolution {
         val bundled = entries.values.filter { it.origin == ProfileOrigin.BUNDLED && !it.rollbackOnly }
-        val generic = bundled.singleOrNull { it.isBundledFallback() }
+        val fallback = bundledFallback()
+        val generic = fallback.entry
         val bundledMatches = bundled.filter { it.compatible && it.document?.matches(facts) == true }
         val chosenBundled = highestUnique(bundledMatches)
         if (chosenBundled.entry != null) return chosenBundled
-        if (bundledMatches.isNotEmpty()) return SelectionResolution(generic, chosenBundled.issues)
+        if (bundledMatches.isNotEmpty()) return SelectionResolution(generic, chosenBundled.issues + fallback.issues)
         // Local/community revisions are never activated from a fingerprint alone. Their match block is
         // preview information; an administrator must pin the immutable revision explicitly.
-        return if (generic != null) SelectionResolution(generic, emptyList())
-        else SelectionResolution(null, listOf(profileIssue(ProfileIssueSeverity.ERROR, "catalog", "Bundled generic fallback is missing.", "bundled-generic-fallback-missing")))
+        return fallback
+    }
+
+    /**
+     * The one bundled generic fallback. None is an error, and so are two: which of them a panel runs
+     * would otherwise depend on catalog order.
+     */
+    /** An unresolved selection runs the bundled fallback, keeping the reason when there is none to run. */
+    private fun SelectionResolution.withFallback(): SelectionResolution {
+        if (entry != null) return this
+        val fallback = bundledFallback()
+        return SelectionResolution(fallback.entry, (issues + fallback.issues).distinct())
+    }
+
+    private fun bundledFallback(): SelectionResolution {
+        val fallbacks = entries.values.filter { it.isBundledFallback() }
+        return when (fallbacks.size) {
+            1 -> SelectionResolution(fallbacks.single(), emptyList())
+            0 -> SelectionResolution(null, listOf(profileIssue(ProfileIssueSeverity.ERROR, "catalog", "Bundled generic fallback is missing.", "bundled-generic-fallback-missing")))
+            else -> SelectionResolution(
+                null,
+                listOf(
+                    profileIssue(
+                        ProfileIssueSeverity.ERROR,
+                        "catalog",
+                        "More than one bundled generic fallback (${fallbacks.joinToString { it.ref.revision.take(12) }}); the capability-empty emergency profile will be used.",
+                        "catalog-fallback-invalid-emergency-used",
+                    ),
+                ),
+            )
+        }
     }
 
     private fun highestUnique(candidates: List<StoredProfile>): SelectionResolution {
@@ -1076,8 +1106,8 @@ class RuntimeProfileRegistry internal constructor(
     }
 
     private fun resolved(selection: ProfileSelection, generation: Long?, extraIssues: List<ProfileIssue> = emptyList()): ResolvedProfile {
-        val resolution = resolveSelection(selection)
-        val entry = resolution.entry ?: entries.values.firstOrNull { it.isBundledFallback() }
+        val resolution = resolveSelection(selection).withFallback()
+        val entry = resolution.entry
         if (entry == null) {
             return ResolvedProfile(
                 profile = EmergencyDeviceProfile,
@@ -1345,7 +1375,7 @@ class RuntimeProfileRegistry internal constructor(
         preferred: ProfileSelection?,
         excluding: ProfileRef? = null,
     ): ProfileSelection {
-        val generic = entries.values.firstOrNull { it.isBundledFallback() }?.let { ProfileSelection.Pinned(it.ref) }
+        val generic = bundledFallback().entry?.let { ProfileSelection.Pinned(it.ref) }
         val candidates = listOfNotNull(preferred, readLastKnownGood(), ProfileSelection.Auto, generic).distinct()
         return candidates.firstOrNull { candidate ->
             val resolvedRef = resolveSelection(candidate).entry?.ref
@@ -1441,8 +1471,8 @@ class RuntimeProfileRegistry internal constructor(
         val automatic = autoResolve()
         fun resolveStatusSelection(selection: ProfileSelection) =
             if (selection == ProfileSelection.Auto) automatic else resolveSelection(selection)
-        val resolution = resolveStatusSelection(activeSelection)
-        val activeEntry = resolution.entry ?: entries.values.firstOrNull { it.isBundledFallback() }
+        val resolution = resolveStatusSelection(activeSelection).withFallback()
+        val activeEntry = resolution.entry
         val requestedRef = resolveStatusSelection(selection).entry?.ref
         val active = activeEntry?.let { summary(it, active = true, selected = it.ref == requestedRef) }
             ?: emergencySummary(active = true)
@@ -1709,7 +1739,7 @@ class RuntimeProfileRegistry internal constructor(
         if (at <= 0) return null
         val id = encoded.substring(0, at)
         val revision = encoded.substring(at + 1)
-        if (!Regex("^[a-z0-9][a-z0-9.-]{0,127}$").matches(id) || !Regex("^[0-9a-f]{64}$").matches(revision)) return null
+        if (!isProfileId(id) || !isProfileRevision(revision)) return null
         return ProfileSelection.Pinned(ProfileRef(id, revision))
     }
 
