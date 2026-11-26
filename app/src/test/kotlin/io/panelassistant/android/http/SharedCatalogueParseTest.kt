@@ -67,7 +67,11 @@ class SharedCatalogueParseTest {
     @Before fun freshProcess() = CatalogueLoader.resetSharedForTest()
     @After fun forget() = CatalogueLoader.resetSharedForTest()
 
-    /** Every production loader is the shared one: a second `CatalogueLoader` parses the catalogue again. */
+    /**
+     * Every production loader is the shared one: a second `CatalogueLoader` parses the catalogue again.
+     * Source-text reason: PaneldServer needs an Android Context and 66 collaborators, so no JVM test can build
+     * it and observe which loader its routes use; its wiring line is checked as text instead.
+     */
     @Test fun `no app source builds a catalogue loader of its own beside the shared one`() {
         val strings = TestSources.appFile("src/main/kotlin/io/panelassistant/android/i18n/Strings.kt")
         val root = strings.parentFile.parentFile.parentFile.parentFile.parentFile
