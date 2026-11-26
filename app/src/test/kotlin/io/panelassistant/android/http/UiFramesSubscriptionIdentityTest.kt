@@ -64,32 +64,14 @@ class UiFramesSubscriptionIdentityTest {
         frames.close()
     }
 
-    @Test fun anOptOutSweepThatRunsLateLeavesAFollowerOpenedAfterTheOptOut() {
-        val frames = UiFrames(
-            door, CommandOrigin.peer("192.0.2.5"), CoroutineScope(Dispatchers.Default),
-            admitsWithoutRest = { _, _, _ -> false },
-        ) { _, after -> after() }
-
-        frames.request("before", "subscribe", JSONObject().put("family", "install"))
-        val sweep = frames.restOptOutSweep()
-        // REST is back on before the sweep runs, and a new follower is admitted and answered.
-        frames.request("after", "subscribe", JSONObject().put("family", "health"))
-        sweep()
-
-        assertEquals("only the subscription open at the opt-out ends", listOf("install"), closed)
-        frames.close()
-    }
-
     @Test fun aSubscriptionPublishedAfterAnOptOutSnapshotDoesNotOutliveTheOptOut() {
         var restOn = true
         lateinit var frames: UiFrames
-        lateinit var sweep: () -> Unit
         val answers = mutableListOf<JSONObject>()
         val opting = object : ManageDoor by door {
             override fun subscribe(family: String, origin: CommandOrigin, args: JSONObject, sink: ManageSink): ManageSubscription {
                 // REST goes off after this request was admitted and before its handle is published.
                 restOn = false
-                sweep = frames.restOptOutSweep()
                 return door.subscribe(family, origin, args, sink)
             }
         }
@@ -100,7 +82,7 @@ class UiFramesSubscriptionIdentityTest {
         ) { frame, after -> answers += frame; after() }
 
         frames.request("late", "subscribe", JSONObject().put("family", "logs"))
-        sweep()
+        frames.recheckSubscriptions()
 
         assertEquals("the subscription's capture is released", listOf("logs"), closed)
         assertEquals("refused", answers.single().getString("outcome"))

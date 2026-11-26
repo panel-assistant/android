@@ -109,20 +109,11 @@ internal class UiFrames(
     private fun admitsObservation(id: String, subscription: Subscription): Boolean =
         open.get() && subscriptions[id] === subscription && admits("manage", "subscribe", subscription.args)
 
-    /**
-     * The owner opted out of REST: the returned sweep ends every subscription open now that needed the opt-in,
-     * whatever the setting reads by the time it runs (an opt-out turned back on at once still ends what was open).
-     * A subscription opened after this call, once REST is back on, is not this opt-out's to end.
-     */
-    fun restOptOutSweep(): () -> Unit {
-        val present = HashMap(subscriptions)
-        return {
-            synchronized(this) {
-                present.forEach { (id, subscription) ->
-                    if (!admitsWithoutRest("manage", "subscribe", subscription.args) && subscriptions.remove(id, subscription)) {
-                        subscription.handle.close()
-                    }
-                }
+    /** Stop subscriptions revoked by a change to the direct peer's authorization. */
+    @Synchronized fun recheckSubscriptions() {
+        subscriptions.forEach { (id, subscription) ->
+            if (!admits("manage", "subscribe", subscription.args) && subscriptions.remove(id, subscription)) {
+                subscription.handle.close()
             }
         }
     }
@@ -257,7 +248,7 @@ internal class UiFrames(
         } else {
             val active = Subscription(subscription, args)
             subscriptions[commandId] = active
-            // An opt-out between admission and here noted the subscriptions before this one: check once more, so a
+            // An opt-out between admission and here rechecked the subscriptions before this one: check once more, so a
             // subscription that needed REST never outlives the opt-out.
             if (!admitsWithoutRest("manage", "subscribe", args) && !admits("manage", "subscribe", args) &&
                 subscriptions.remove(commandId, active)
