@@ -462,7 +462,9 @@ internal class PanelStateCore(
      * Drive the LED to [desired] and report it. Observation authority is cleared before [desired] runs, so
      * a value it persists is never reported as confirmed until this write succeeded.
      */
-    fun actuateLed(desired: () -> LedCommandPolicy.Desired): Boolean {
+    // Serialises intent reads with their writes, so a camera release and an HA command cannot cross and leave the
+    // LED showing an older colour than the stored state.
+    fun actuateLed(desired: () -> LedCommandPolicy.Desired): Boolean = synchronized(ledActuationLock) {
         ledActuationKnown = false
         val target = desired()
         ledActuationKnown = if (target.on && target.effect != null) {
@@ -479,8 +481,10 @@ internal class PanelStateCore(
             ledEffect.setOff()
         }
         reconcile("led")
-        return ledActuationKnown
+        ledActuationKnown
     }
+
+    private val ledActuationLock = Any()
 
     /**
      * Point "Open in Home Assistant" at this panel's device page: the device id Panel Assistant states, on the
