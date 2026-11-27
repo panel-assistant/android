@@ -164,9 +164,13 @@ jobs:
             checks="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_COMMIT/check-runs?per_page=100")"
             pending=()
             for name in "${required_checks[@]}"; do
+              # Android lint also runs nightly on the same commit. Any exact-source success counts for it, so a
+              # later nightly that timed out cannot refuse a commit whose push lint passed; the main push Lint
+              # run itself must still pass in the workflow-run check below. Every other check is judged latest.
               latest="$(jq -c --arg name "$name" --arg source "$SOURCE_COMMIT" \
                 '[.check_runs[] | select(.name == $name and .head_sha == $source and .app.slug == "github-actions")]
-                 | max_by(.id) // {}' <<<"$checks")"
+                 | (if $name == "Android lint" then map(select(.status == "completed" and .conclusion == "success")) | max_by(.id) else null end)
+                   // max_by(.id) // {}' <<<"$checks")"
               status="$(jq -r '.status // "pending"' <<<"$latest")"
               conclusion="$(jq -r '.conclusion // "pending"' <<<"$latest")"
               if [ "$status" = completed ]; then

@@ -278,6 +278,61 @@ else
   fail_test "integrated gate ignores runs that are not the main push"
 fi
 
+# The nightly lint re-lints a commit whose push lint already passed. A later Android lint check-run that
+# timed out, was cancelled or failed on the same source no longer refuses the release: Android lint is
+# judged by any exact-source success, while the main push Lint run must still have passed and finished.
+lint_rerun_checks() {  # file older_conclusion newer_status newer_conclusion
+  jq -cn --argjson names "$required_check_names" --arg older "$2" --arg status "$3" --arg conclusion "$4" '
+    {check_runs: ([$names[] as $name |
+      {id: 100, name: $name, head_sha: "1111111111111111111111111111111111111111", app: {slug: "github-actions"}, status: "completed",
+       conclusion: (if $name == "Android lint" then $older else "success" end)}] +
+      [{id: 200, name: "Android lint", head_sha: "1111111111111111111111111111111111111111", app: {slug: "github-actions"}, status: $status,
+        conclusion: (if $conclusion == "" then null else $conclusion end)}])}' > "$1"
+}
+{ main_run 10 1 CI main completed success; main_run 14 5 Lint main completed success; } | main_runs > "$TMP/runs-lint-green.json"
+for newer in timed_out cancelled failure; do
+  lint_rerun_checks "$TMP/lint-rerun-$newer.json" success completed "$newer"
+  if run_integrated_checks_step "$TMP/lint-rerun-$newer.json" "$TMP/lint-rerun-$newer.log" "$TMP/runs-lint-green.json"; then
+    pass "integrated gate accepts a passed push lint when a later nightly lint of the same source completed as $newer"
+  else
+    sed -n '1,20p' "$TMP/lint-rerun-$newer.log" >&2
+    fail_test "integrated gate accepts a passed push lint when a later nightly lint of the same source completed as $newer"
+  fi
+done
+
+lint_rerun_checks "$TMP/lint-rerun-queued.json" success queued ""
+if run_integrated_checks_step "$TMP/lint-rerun-queued.json" "$TMP/lint-rerun-queued.log" "$TMP/runs-lint-green.json"; then
+  pass "integrated gate does not wait for a later nightly lint once the push lint passed"
+else
+  sed -n '1,20p' "$TMP/lint-rerun-queued.log" >&2
+  fail_test "integrated gate does not wait for a later nightly lint once the push lint passed"
+fi
+
+lint_rerun_checks "$TMP/lint-no-success.json" failure completed timed_out
+if ! run_integrated_checks_step "$TMP/lint-no-success.json" "$TMP/lint-no-success.log" "$TMP/runs-lint-green.json" && \
+   grep -Fq 'Latest required Android lint check for 1111111111111111111111111111111111111111 completed as timed_out' "$TMP/lint-no-success.log"; then
+  pass "integrated gate refuses Android lint when no exact-source lint check succeeded"
+else
+  fail_test "integrated gate refuses Android lint when no exact-source lint check succeeded"
+fi
+
+lint_rerun_checks "$TMP/lint-rerun-timed-out.json" success completed timed_out
+{ main_run 10 1 CI main completed success; main_run 14 5 Lint main completed failure; } | main_runs > "$TMP/runs-lint-failed.json"
+if ! run_integrated_checks_step "$TMP/lint-rerun-timed-out.json" "$TMP/lint-push-failed.log" "$TMP/runs-lint-failed.json" && \
+   grep -Fq 'did not pass: Lint completed as failure' "$TMP/lint-push-failed.log"; then
+  pass "integrated gate refuses a failed main push Lint run even when an exact-source lint check succeeded"
+else
+  fail_test "integrated gate refuses a failed main push Lint run even when an exact-source lint check succeeded"
+fi
+
+{ main_run 10 1 CI main completed success; main_run 14 5 Lint main in_progress ""; } | main_runs > "$TMP/runs-lint-pending.json"
+if ! run_integrated_checks_step "$TMP/lint-rerun-timed-out.json" "$TMP/lint-push-pending.log" "$TMP/runs-lint-pending.json" && \
+   grep -Fq 'Lint workflow (in_progress)' "$TMP/lint-push-pending.log"; then
+  pass "integrated gate waits for a running main push Lint run even when an exact-source lint check succeeded"
+else
+  fail_test "integrated gate waits for a running main push Lint run even when an exact-source lint check succeeded"
+fi
+
 verify_job="$(awk '/^  verify:$/ { in_job=1 } /^  package:$/ { exit } in_job' "$WORKFLOW")"
 package_job="$(awk '/^  package:$/ { in_job=1 } /^  sign-and-publish:$/ { exit } in_job' "$WORKFLOW")"
 publish_job="$(awk '/^  sign-and-publish:$/ { in_job=1 } in_job' "$WORKFLOW")"
@@ -1186,6 +1241,43 @@ if [ "$(grep -Fc 'uses: gradle/actions/setup-gradle@' "$WORKFLOW")" -eq 2 ] && \
   pass "release builds only read main's Gradle cache and publication waits on lint from main"
 else
   fail_test "release builds only read main's Gradle cache and publication waits on lint from main"
+fi
+
+# The nightly lint skips the Gradle lint for a commit whose push lint already passed, so it never re-lints
+# that commit cold on the hosted runner (366 to 654 s against the 600 s cap). Schedules stay hosted and
+# the lint job keeps its cap; a commit without a passed push lint, or a failed look-up, is still linted.
+lint_job="$(awk '/^  lint:$/ { in_job=1; next } /^  [A-Za-z0-9_-]+:$/ { in_job=0 } in_job' "$LINT_WORKFLOW")"
+pushed_job="$(awk '/^  already-linted:$/ { in_job=1; next } /^  [A-Za-z0-9_-]+:$/ { in_job=0 } in_job' "$LINT_WORKFLOW")"
+run_push_lint_lookup() {  # gh_output gh_status output_file
+  lookup_bin="$TMP/lookup-bin"
+  mkdir -p "$lookup_bin"
+  printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >> "$LOOKUP_CALLS"' 'printf "%s\n" "$LOOKUP_OUTPUT"' 'exit "$LOOKUP_STATUS"' > "$lookup_bin/gh"
+  chmod +x "$lookup_bin/gh"
+  : > "$3"
+  : > "$TMP/lookup-calls"
+  PATH="$lookup_bin:$PATH" LOOKUP_OUTPUT="$1" LOOKUP_STATUS="$2" LOOKUP_CALLS="$TMP/lookup-calls" GITHUB_OUTPUT="$3" \
+    GITHUB_REPOSITORY=panel-assistant/android GITHUB_SHA=1111111111111111111111111111111111111111 \
+    bash <(awk '$0 == "        run: |" { in_script=1; next } in_script && /^      - / { exit } in_script { print substr($0, 11) }' <<<"$pushed_job") > /dev/null 2>&1
+}
+run_push_lint_lookup 1 0 "$TMP/lookup-passed.out"; lookup_passed=$?
+passed_call="$(cat "$TMP/lookup-calls")"
+run_push_lint_lookup 0 0 "$TMP/lookup-none.out"; lookup_none=$?
+run_push_lint_lookup "" 1 "$TMP/lookup-error.out"; lookup_error=$?
+if [ "$lookup_passed" -eq 0 ] && [ "$(cat "$TMP/lookup-passed.out")" = "linted=true" ] && \
+   grep -Fq 'actions/workflows/lint.yml/runs?head_sha=1111111111111111111111111111111111111111&event=push&branch=main&status=success' <<<"$passed_call" && \
+   [ "$lookup_none" -eq 0 ] && [ "$(cat "$TMP/lookup-none.out")" = "linted=false" ] && \
+   [ "$lookup_error" -ne 0 ] && ! grep -Fq 'linted=true' "$TMP/lookup-error.out" && \
+   grep -Fqx "    if: github.event_name == 'schedule'" <<<"$pushed_job" && \
+   grep -Fqx "    runs-on: ubuntu-24.04" <<<"$pushed_job" && \
+   grep -Fqx "      actions: read" <<<"$pushed_job" && \
+   grep -Fqx "      linted: \${{ steps.push-lint.outputs.linted }}" <<<"$pushed_job" && \
+   grep -Fqx "    needs: already-linted" <<<"$lint_job" && \
+   grep -Fqx "    if: \${{ !cancelled() && needs.already-linted.outputs.linted != 'true' }}" <<<"$lint_job" && \
+   grep -Fqx "    timeout-minutes: 10" <<<"$lint_job" && \
+   grep -Fq "runs-on: \${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && " <<<"$lint_job"; then
+  pass "the nightly lint skips a commit whose push lint passed, lints any other, and keeps its 10-minute cap"
+else
+  fail_test "the nightly lint skips a commit whose push lint passed, lints any other, and keeps its 10-minute cap"
 fi
 
 # Each job starts from a clean checkout of the tag, or none at all. A step may read a repository path

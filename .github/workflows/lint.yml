@@ -6,6 +6,8 @@ run-name: Lint · ${{ github.event_name == 'schedule' && 'nightly' || github.ref
 # fatal-only lint pass, which CI and the Release workflow skip. The Release workflow requires this
 # check to have passed on main for the exact commit it publishes, so it must run on every push to main
 # without a path filter, and not on tags, where a newer run would hold the release until it finished.
+# The nightly run lints only a commit whose push lint did not pass: re-linting a passed commit cold on the
+# hosted runner took up to 654 s, past the 10-minute cap.
 on:
   schedule:
     - cron: '23 2 * * *'
@@ -26,8 +28,34 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # A schedule looks up the push Lint run for this commit; a failed look-up leaves the output empty and lints.
+  already-linted:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      linted: ${{ steps.push-lint.outputs.linted }}
+    steps:
+      - name: Look for a passed push lint of this commit
+        id: push-lint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/lint.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&status=success&per_page=1" --jq '.total_count')"
+          if [ "$passed" -gt 0 ]; then
+            echo "The push lint of $GITHUB_SHA already passed; the nightly lint skips it."
+            echo "linted=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "linted=false" >> "$GITHUB_OUTPUT"
+          fi
+
   lint:
     name: Android lint
+    needs: already-linted
+    if: ${{ !cancelled() && needs.already-linted.outputs.linted != 'true' }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !endsWith(github.actor, '[bot]') && !endsWith(github.triggering_actor, '[bot]') && vars.CI_RUNNER == 'blacksmith' && (vars.CI_BLACKSMITH_HEAVY_RUNNER || 'blacksmith-4vcpu-ubuntu-2404') || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
@@ -100,7 +128,7 @@ jobs:
   # slowdown shows on the push that caused it rather than in the next weekly check. GitHub-hosted on purpose.
   budget:
     if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    needs: [lint]
+    needs: [already-linted, lint]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
