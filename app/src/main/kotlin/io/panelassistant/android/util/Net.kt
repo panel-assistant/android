@@ -25,20 +25,34 @@ fun localPanelAddresses(
     .toList()
 
 /**
- * First non-loopback IPv4 address of an up interface (works for both Wi-Fi and Ethernet panels),
+ * First usable (non-loopback, non-link-local) IPv4 address of an up interface (works for both Wi-Fi and Ethernet panels),
  * or null if none. Used for the `configuration_url` ("Visit" link) and the info page.
  */
-fun localIpv4(): String? {
+fun localIpv4(): String? = localIpv4(::upInterfaceAddresses)
+
+private fun upInterfaceAddresses(): Sequence<() -> Iterator<InetAddress>> =
+    NetworkInterface.getNetworkInterfaces().asSequence().map { nif ->
+        { if (!nif.isUp || nif.isLoopback) emptyList<InetAddress>().iterator() else nif.inetAddresses.iterator() }
+    }
+
+/** Interfaces are read lazily and in order: the first usable address wins, and a later failure cannot discard it. */
+internal fun localIpv4(interfaces: () -> Sequence<() -> Iterator<InetAddress>>): String? {
     runCatching {
-        for (nif in NetworkInterface.getNetworkInterfaces()) {
-            if (!nif.isUp || nif.isLoopback) continue
-            for (addr in nif.inetAddresses) {
-                if (!addr.isLoopbackAddress && addr is Inet4Address) return addr.hostAddress
+        for (addresses in interfaces()) {
+            for (addr in addresses()) {
+                if (isUsableIpv4(addr)) return addr.hostAddress
             }
         }
     }
     return null
 }
+
+/** An IPv4 address a peer can use to reach the panel: not loopback and not link-local (169.254/16). */
+internal fun isUsableIpv4(address: InetAddress): Boolean =
+    address is Inet4Address && !address.isLoopbackAddress && !address.isLinkLocalAddress
+
+internal fun firstUsableIpv4(addresses: Iterable<InetAddress>): String? =
+    addresses.firstOrNull(::isUsableIpv4)?.hostAddress
 
 /**
  * First global-scope IPv6 address (skips loopback and link-local `fe80::`), with any zone id stripped,
