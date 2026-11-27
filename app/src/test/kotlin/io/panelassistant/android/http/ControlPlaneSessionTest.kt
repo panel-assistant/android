@@ -302,6 +302,8 @@ class ControlPlaneSessionTest {
         ManageReplyVectors.assertWire("command_result_manage_backup_invalid_request", refusal("commit", JSONObject(exact.toString()).put("size", "1")))
         val other = JSONObject(exact.toString()).put("sha256", "0".repeat(64)).put("blob_token", "raw-db-upload-0009")
         ManageReplyVectors.assertWire("command_result_manage_backup_changed", refusal("read", other))
+        val closed = reclaimDatabaseBackup("backup_reclaim_inventory", JSONObject(), routes().supersededBackups(), blobs, authenticatedHa()) { "session_closed" }
+        ManageReplyVectors.assertWire("command_result_manage_backup_session_closed", closed)
     }
 
     @Test fun exactSupersededDatabaseCanBeOffloadedAndAnAcknowledgmentRetried() {
