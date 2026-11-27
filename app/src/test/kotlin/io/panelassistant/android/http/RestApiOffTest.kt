@@ -502,7 +502,7 @@ class RestApiOffTest {
             assertEquals(binding, HaConnectionRoutes.current(config))
         }
 
-    @Test fun `signed info from a changed address returns the production dashboard payload`() {
+    @Test fun `signed info from a changed address is refused because Panel Assistant never signs it`() {
         PaneldServerHttpFixture().use { fixture ->
             fixture.enablePages()
             fixture.enableWarmDashboard()
@@ -510,14 +510,10 @@ class RestApiOffTest {
             served(fixture) {
                 val info = "/api/v1/info"
                 assertOff(read(info), "unsigned info")
-                val wrongPath = challenge()
-                assertOff(proved(info, wrongPath, proof(wrongPath, HttpMethod.Get, installStatus)), "proof for another read")
-
                 val nonce = challenge()
-                val response = proved(info, nonce, proof(nonce, HttpMethod.Get, info))
-                assertApi(response, "paired info fallback")
-                val facts = JSONObject(response.bodyAsText()).getJSONObject("cards").getString("infotbl")
-                assertTrue(facts.contains("Warm &lt;panel&gt;"), facts)
+                assertOff(proved(info, nonce, proof(nonce, HttpMethod.Get, info)), "signed info")
+                val statusNonce = challenge()
+                assertApi(proved(installStatus, statusNonce, proof(statusNonce, HttpMethod.Get, installStatus)), "signed install status")
             }
         }
     }

@@ -1918,8 +1918,6 @@ class Config private constructor(
     companion object {
         internal const val TAG = "ha-paneld/config"
         internal const val PANEL_ASSISTANT_CONNECTION_SEEN_PREF = "migration_notice_connection_seen"
-        /** Retired: written by app 1.0.0 to 1.0.3 when a hello granted `rest_retired`, which none ever did. */
-        internal const val UI_ROUTES_CLOSED_PREF = "ui_routes_closed"
         internal const val REST_API_OPTIONAL_GRANTED_PREF = "rest_api_optional_granted"
         private const val REST_API_MANAGED_PREF = "device_local_rest_api_managed"
         private const val MANAGED_READD_PROOF_PREF = "device_local_managed_readd_proof"

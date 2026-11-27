@@ -203,7 +203,7 @@ internal class PanelAssistantLogs(
             val selected = spool.select(now)
             if (spool.stream != offeredStream) throw PanelAssistantProtocolException("log stream exhausted")
             val frame = selected ?: return null
-            frame.put("id", id).put("type", "panel_assistant/report_log").put("session", session)
+            frame.put("id", id).put("type", PanelAssistantTransportProtocol.COMMAND_REPORT_LOG).put("session", session)
             pending = Pending(id, frame.getJSONArray("records").length(), now + ACK_TIMEOUT_MS)
             return frame
         }
@@ -218,7 +218,7 @@ internal class PanelAssistantLogs(
             records.put(entry.json)
             batchBytes += entry.bytes + 1
         }
-        val frame = JSONObject().put("id", id).put("type", "panel_assistant/report_log")
+        val frame = JSONObject().put("id", id).put("type", PanelAssistantTransportProtocol.COMMAND_REPORT_LOG)
             .put("session", session).put("records", records).put("dropped", dropped)
         dropped = 0
         pending = Pending(id, records.length(), now + ACK_TIMEOUT_MS)

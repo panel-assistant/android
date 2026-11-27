@@ -288,9 +288,7 @@ internal object PanelAssistantTransportProtocol {
 
     const val CODE_UNKNOWN_COMMAND = "unknown_command"
     const val CODE_UNKNOWN_PANEL = "unknown_panel"
-    const val CODE_PROTOCOL_UNSUPPORTED = "protocol_unsupported"
     const val CODE_PANEL_USER_MISMATCH = "panel_user_mismatch"
-    const val CODE_PANEL_IDENTITY_UNAVAILABLE = "panel_identity_unavailable"
     const val CODE_INVALID_FORMAT = "invalid_format"
     const val CODE_SESSION_UNKNOWN = "session_unknown"
 

@@ -31,7 +31,7 @@ internal fun Application.paneldRoot(
     allowedHosts: () -> Set<String>,
     setupNeedsUser: () -> Boolean,
     setupRedirectLocation: (ApplicationCall) -> String,
-    /** Whether only the stub serves (protocol section 20.8); see [StubEndpoints]. */
+    /** Whether the server manages dashboard entities, so the local entity editor is gone; see [StubEndpoints.gone]. */
     localEntityEditsBlocked: () -> Boolean = { false },
     restApiAuthorization: () -> RestApiAuthorization? = { null },
     restApiProof: RestApiProof = RestApiProof(),
@@ -75,7 +75,7 @@ internal fun Application.paneldRoot(
             call.respondText("host not allowed\n", status = HttpStatusCode.Forbidden)
             return@intercept finish()
         }
-        // Protocol sections 20.7 and 20.8: past the guards, a path the stub does not serve is gone.
+        // Past the guards, a retired path, or the entity editor while the server manages it, is gone.
         if (gone) {
             goneCounts.count(call.request.httpMethod, StubEndpoints.normalize(call.request.path()))
             call.respondText(StubEndpoints.GONE_BODY, ContentType.Application.Json, HttpStatusCode.Gone)
