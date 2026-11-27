@@ -1,6 +1,5 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.security.SensitiveOperation
 import io.ktor.server.application.ApplicationCall
 import android.content.Context
 import android.os.SystemClock
@@ -19,7 +18,6 @@ import io.panelassistant.android.util.guardDbBootNonce
 import io.panelassistant.android.util.guardDbSentinelStore
 import io.panelassistant.android.util.guardDbTerminalRetirementStore
 import io.panelassistant.android.util.inspectGuardDbCandidate
-import io.ktor.server.plugins.origin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -115,11 +113,4 @@ private fun guardDbSecurityReady(expectedEpoch: Long, remoteDebugOff: () -> Bool
 
 /** The owner's on-panel approval for a Guard DB request from [call]'s direct peer. */
 private suspend fun guardDbOwnerApproval(call: ApplicationCall, payload: String, summary: String): Boolean =
-    authorizeSensitiveRequest(
-        call = call,
-        peer = call.request.origin.remoteAddress,
-        operation = SensitiveOperation.GUARD_DB_MAINTENANCE,
-        payload = payload,
-        summary = summary,
-        broker = LocalApprovalBroker.instance,
-    )
+    call.approvedOnPanel(LocalApprovalBroker.instance, payload, summary)

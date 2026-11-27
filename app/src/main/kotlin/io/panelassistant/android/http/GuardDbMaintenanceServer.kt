@@ -4,7 +4,6 @@ import android.content.Context
 import android.util.Log
 import io.panelassistant.android.security.ApprovalBroker
 import io.panelassistant.android.security.LocalApprovalBroker
-import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.ByteLimitExceeded
 import io.panelassistant.android.util.GuardDbMaintenanceClient
@@ -916,18 +915,3 @@ private suspend fun ApplicationCall.respondJsonError(status: HttpStatusCode, err
     ContentType.Application.Json,
     status,
 )
-
-/**
- * Ask for the owner's approval on the panel for [payload]. Until it is given, answer the 202 approval challenge and
- * return false; the caller stops there.
- */
-private suspend fun ApplicationCall.approvedOnPanel(broker: ApprovalBroker, payload: String, summary: String): Boolean {
-    val (decision, id) = broker.request(SensitiveOperation.GUARD_DB_MAINTENANCE, request.origin.remoteAddress, payload, summary)
-    if (decision == ApprovalBroker.Decision.APPROVED) return true
-    respondText(
-        "{\"ok\":false,\"error\":\"approval-required\",\"approval_id\":${Json.str(id)}}",
-        ContentType.Application.Json,
-        HttpStatusCode.Accepted,
-    )
-    return false
-}

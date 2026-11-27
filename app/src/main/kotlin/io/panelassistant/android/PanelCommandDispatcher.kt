@@ -758,7 +758,7 @@ internal class PanelCommandDispatcher(
         if (decision != ApprovalBroker.Decision.APPROVED) {
             throw SensitiveApprovalPendingException(
                 approvalId,
-                "approval required on the panel before ${operation.label.lowercase()}",
+                "approval required on the panel before enabling the panel camera",
             )
         }
     }

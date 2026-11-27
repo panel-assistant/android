@@ -1,6 +1,5 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.platform.DaemonLongResult
 import io.panelassistant.android.platform.DaemonStreamResult
 import io.panelassistant.android.control.RemoteDebugAuthorityResult
@@ -25,7 +24,6 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.plugins.mutableOriginConnectionPoint
-import io.ktor.server.plugins.origin
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
@@ -636,14 +634,7 @@ class GuardDbBootstrapRoutesTest {
             commitSentinel = { _, _ -> GuardDbSentinelCommit.SecurityRefused },
             authorize = { call, payload, summary ->
                 authorizationCalls++
-                val authorized = authorizeSensitiveRequest(
-                    call = call,
-                    peer = call.request.origin.remoteAddress,
-                    operation = SensitiveOperation.GUARD_DB_MAINTENANCE,
-                    payload = payload,
-                    summary = summary,
-                    broker = broker,
-                )
+                val authorized = call.approvedOnPanel(broker, payload, summary)
                 if (authorized) afterApproved()
                 authorized
             },
@@ -714,14 +705,7 @@ class GuardDbBootstrapRoutesTest {
                 }
             },
             authorize = { call, payload, summary ->
-                val authorized = authorizeSensitiveRequest(
-                    call = call,
-                    peer = call.request.origin.remoteAddress,
-                    operation = SensitiveOperation.GUARD_DB_MAINTENANCE,
-                    payload = payload,
-                    summary = summary,
-                    broker = broker,
-                )
+                val authorized = call.approvedOnPanel(broker, payload, summary)
                 if (authorized) afterApproved()
                 authorized
             },
