@@ -13,6 +13,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import io.panelassistant.android.PanelTokens
+import io.panelassistant.android.hardware.LedEffects
 import io.panelassistant.android.platform.RootShell
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -138,6 +139,8 @@ internal class PanelIdentifier(
     ledEffect: LedEffectController,
     /** Re-derive the LED from persisted intent through the current runtime, never from a snapshot. */
     restoreLed: () -> Unit,
+    /** The persisted LED state as one frame, read without locks: written by the LED controller's own close. */
+    storedLedFrame: () -> LedEffects.Frame?,
     publishScreenOn: () -> Unit,
     publishScreenOff: () -> Unit,
     root: RootShell = Su,
@@ -145,7 +148,7 @@ internal class PanelIdentifier(
     private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "panel-identify").apply { isDaemon = true }
     }
-    private val led = IdentifyLedBlink(ledEffect, restoreLed, BLINK_STEP_MS)
+    private val led = IdentifyLedBlink(ledEffect, restoreLed, BLINK_STEP_MS, storedLedFrame)
     private val session = PanelIdentifySession(
         screen = ScreenSeam(screen, publishScreenOn, publishScreenOff),
         overlay = IdentifyOverlayWindow(context, root),
@@ -342,6 +345,8 @@ internal class IdentifyLedBlink(
     private val ledEffect: LedEffectController,
     private val restoreLed: () -> Unit,
     private val stepMs: Long,
+    /** Persisted state as a frame, for a controller closed while the blink still holds the LED. */
+    private val storedFrame: (() -> LedEffects.Frame?)? = null,
 ) : PanelIdentifySession.Led {
     private val lock = Any()
     private var wanted = false
@@ -352,7 +357,7 @@ internal class IdentifyLedBlink(
             wanted = true
             if (worker != null) return
             // No LED, or another indication (the camera light) holds it: identify goes on without a blink.
-            val hold = ledEffect.hold() ?: return
+            val hold = ledEffect.hold(storedFrame) ?: return
             worker = Thread({ blink(hold) }, "panel-identify-led").apply { isDaemon = true; start() }
         }
     }

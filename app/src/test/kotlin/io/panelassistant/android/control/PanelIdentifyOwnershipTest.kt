@@ -76,8 +76,9 @@ internal class PanelIdentifyOwnershipTest {
         override fun available() = true
         override fun backend() = LedBackend.LEDJNI
         override fun colorCapable() = true
-        override fun setRgb(r: Int, g: Int, b: Int): Boolean { block(); writes.incrementAndGet(); return true }
-        override fun off(): Boolean { block(); writes.incrementAndGet(); return true }
+        @Volatile var last = ""
+        override fun setRgb(r: Int, g: Int, b: Int): Boolean { block(); writes.incrementAndGet(); last = "rgb $r,$g,$b"; return true }
+        override fun off(): Boolean { block(); writes.incrementAndGet(); last = "off"; return true }
         private fun block() {
             if (!first.getAndSet(false)) return
             entered.countDown()
@@ -119,5 +120,16 @@ internal class PanelIdentifyOwnershipTest {
         assertTrue("the worker let go within the bound", blink.drain(2_000))
         assertEquals("restored, after the hold was released, before drain returned", listOf(false), synchronized(restores) { restores.toList() })
         assertFalse(effect.held())
+    }
+
+    @Test fun aWhiteFrameThatOutlivesTheDrainIsReplacedByThePersistedStateWhenTheLedCloses() {
+        val led = SlowLed(slowMs = 1_500)
+        val effect = LedEffectController(led, scope)
+        val blink = IdentifyLedBlink(effect, restoreLed = { }, stepMs = 10, storedFrame = { io.panelassistant.android.hardware.LedEffects.Frame.Off })
+        blink.startBlinking()
+        assertTrue(led.entered.await(2, TimeUnit.SECONDS))
+        assertFalse("the write is still in the hardware", blink.drain(50))
+        effect.close()
+        assertEquals("the persisted state is the last write before the LED closes", "off", led.last)
     }
 }

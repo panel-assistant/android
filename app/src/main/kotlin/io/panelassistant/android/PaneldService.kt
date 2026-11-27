@@ -1009,6 +1009,7 @@ class PaneldService internal constructor(
             screen = displayPower.screen,
             ledEffect = controls.ledEffect,
             restoreLed = { runCatching { runtime.current().core.reapplyStoredLed() } },
+            storedLedFrame = { runCatching { runtime.current().core.storedLedFrame() }.getOrNull() },
             publishScreenOn = { runtime.current().core.publishScreenOn() },
             publishScreenOff = { runtime.current().core.publishScreenOff() },
         )
