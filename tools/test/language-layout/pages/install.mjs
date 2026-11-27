@@ -306,7 +306,6 @@ ${displayCard(s, b)}
 ${backupCard(s, b)}
 </div>
 <script src="assets/card-size-memory.js"></script>
-<script src="assets/card-column-alignment.js"></script>
 <script src="assets/install.js"></script>`;
     return tabbedPage({ ...context, active: 'install', sectionTitle: s.text('shell.nav.install'), body, prefixes: ['shell.', 'configure.hardened.', 'dashboard.banner.', 'install.', 'runtime.'] });
   },

@@ -311,7 +311,7 @@ export default {
       bodyAttrs: 'data-ver="0.9.8" data-build="layout-gate" data-hydrate="cold" data-hardened="1"',
       rightControls: `${haLink}${revealBtn} ${ghLink(s)}`,
       body: body(s),
-      extraScripts: '<script src="assets/card-size-memory.js"></script>\n<script src="assets/card-column-alignment.js"></script>\n<script src="info.js"></script>\n',
+      extraScripts: '<script src="assets/card-size-memory.js"></script>\n<script src="info.js"></script>\n',
     });
   },
   api(url, method, context) {

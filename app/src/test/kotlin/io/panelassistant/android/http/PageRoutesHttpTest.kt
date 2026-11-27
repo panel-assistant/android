@@ -160,6 +160,31 @@ class PageRoutesHttpTest {
         }
     }
 
+    @Test fun `every page with a masonry card wall loads the column alignment once before its own scripts`() {
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.enablePages()
+            fixture.enableWarmDashboard()
+            fixture.enableConfigurePage()
+            fixture.enableInstallPage()
+            fixture.enableEntityPage()
+            testApplication {
+                application { fixture.server.mount(this) }
+                val tag = "<script src=\"assets/card-column-alignment.js\"></script>"
+                val walls = Regex("class=\"cards[\" ]")
+                val masonry = mutableListOf<String>()
+                for (path in listOf("", "configure", "install", "entities", "setup", "profiles", "logs")) {
+                    val html = client.get("/$path?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }.bodyAsText()
+                    if (!walls.containsMatchIn(html)) continue
+                    masonry += path
+                    assertEquals("/$path loads the alignment once", 1, html.split(tag).size - 1)
+                    val firstPageScript = Regex("<script src=\"(?:info\\.js|assets/(?:configure|install|entities)[^\"]*)\"").find(html)
+                    if (firstPageScript != null) assertTrue("/$path loads it before its page scripts", html.indexOf(tag) < firstPageScript.range.first)
+                }
+                assertEquals(listOf("", "configure", "install", "entities"), masonry)
+            }
+        }
+    }
+
     @Test fun `simple pages render localized shell and bodies through guarded production mount`() {
         PaneldServerHttpFixture().use { fixture ->
             fixture.enablePages()

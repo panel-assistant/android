@@ -167,6 +167,8 @@ export function shellHtml({ s, catalogues, locale, theme, embed, active, section
 <title>${title}</title>
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="stylesheet" href="info.css">
+<!-- Every .cards masonry container keeps its columns on one top edge; loaded once here so no page can miss it. -->
+<script src="assets/card-column-alignment.js"></script>
 <script id="ha-i18n" type="application/json">${i18nPayload(catalogues, locale, prefixes)}</script>
 <script src="assets/i18n.js"></script>
 <script src="assets/transport.js"></script></head><body ${bodyAttrs}${embed ? ' data-embedded' : ''}${uiSocket && !embed ? ` data-ui-socket="${escapeHtml(uiSocket)}"` : ''}><div class="wrap">

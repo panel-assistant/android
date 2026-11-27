@@ -115,6 +115,8 @@ internal class PageShell(
 <title>$title</title>
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="stylesheet" href="info.css">
+<!-- Every .cards masonry container keeps its columns on one top edge; loaded once here so no page can miss it. -->
+<script src="assets/card-column-alignment.js"></script>
 <script id="ha-i18n" type="application/json">${browserI18nPayload(strings, translationPrefixes)}</script>
 <script src="assets/i18n.js"></script>
 <script src="assets/transport.js"></script>
