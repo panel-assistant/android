@@ -1002,6 +1002,18 @@ class PaneldService internal constructor(
         core.addEventSink(panelAssistantReporter::event)
     }
 
+    /** One identify episode for the service, so a runtime rebuild cannot orphan a showing overlay. */
+    private val panelIdentifier by lazy {
+        io.panelassistant.android.control.PanelIdentifier(
+            context = this,
+            screen = displayPower.screen,
+            ledEffect = controls.ledEffect,
+            restoreLed = { runCatching { runtime.current().core.reapplyStoredLed() } },
+            publishScreenOn = { runtime.current().core.publishScreenOn() },
+            publishScreenOff = { runtime.current().core.publishScreenOff() },
+        )
+    }
+
     private fun buildCommands(core: PanelStateCore): PanelCommandDispatcher = PanelCommandDispatcher(
         config, core, displayPower.brightness, displayPower.screen, controls.navigate, controls.volume, controls.system, controls.navbar,
         controls.watchdog, controls.touchSound, controls.bootChime, controls.zigbee, controls.relay, controls.cpu, controls.adb,
@@ -1025,6 +1037,7 @@ class PaneldService internal constructor(
         onExternalSettingApplied = liveSettingAuthority::discard,
         onZigbeeExplicitRetry = controls.zigbeeHealth::explicitRetry,
         goRecents = InteractiveController(canSu = profile.appCanSu)::recents,
+        identify = { name -> panelIdentifier.identify(name) },
         onAutoSleepConfigChanged = {
             acceptCommittedAutoSleepSetting(liveSettingAuthority) { displayPower.refreshAutoSleepPresence() }
         },

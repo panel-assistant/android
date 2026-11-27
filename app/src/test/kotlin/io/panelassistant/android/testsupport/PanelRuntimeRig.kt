@@ -252,6 +252,8 @@ internal abstract class PanelRuntimeRig {
         /** The kiosk controller's lock and its start-up recovery; a test records the calls. */
         kioskApply: (Boolean) -> Boolean = { true },
         kioskRecover: (Boolean) -> Boolean = { true },
+        /** The identify overlay; a test records the names it was asked to show. */
+        identify: (String) -> Boolean = { false },
         /** The panel's Back routes; by default neither root nor an accessibility service is there. */
         navigation: io.panelassistant.android.control.InteractiveController = io.panelassistant.android.control.InteractiveController(
             canSu = false,
@@ -462,6 +464,7 @@ internal abstract class PanelRuntimeRig {
             onExternalSettingApplied = onExternalSettingApplied,
             helperSend = helperSend ?: io.panelassistant.android.util.HelperClient::send,
             goRecents = navigation::recents,
+            identify = identify,
             manageTable = manageTable,
             manageFamilies = manageFamilies,
             commandLog = commandLog,

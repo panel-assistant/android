@@ -95,6 +95,8 @@ internal class PanelCommandDispatcher(
     private val goBack: () -> Boolean = { false },
     // Android's Recents through the same routes; false when none acted.
     private val goRecents: () -> Boolean = { false },
+    /** Show the panel's identify overlay with this name; false when it could not be shown. */
+    private val identify: (String) -> Boolean = { false },
     private val kioskRecover: (legacyMayBeActive: Boolean) -> Boolean,
     // A successfully executed remote setting is newer truth than any HTTP generation which timed out
     // ahead of it, even though their dispatcher conflation keys intentionally differ.
@@ -346,6 +348,8 @@ internal class PanelCommandDispatcher(
                 system.endDream()
                 if (!system.reloadDashboard(config.dashboardPackage)) throw LiveSettingUnavailableException("reload")
             }
+            // Applied once the overlay is showing; the episode then ends on its own countdown or a touch.
+            "identify" -> if (!identify(config.friendlyName)) throw LiveSettingUnavailableException(channel)
             // Kiosk lock keeps the panel on its dashboard, so neither leaves it while the lock is on.
             "android_settings" -> if (config.kioskLock || !system.launchAndroidSettings()) throw LiveSettingUnavailableException(channel)
             "launcher" -> if (config.kioskLock || !system.launchLauncher(config.launcherPackage)) throw LiveSettingUnavailableException(channel)
@@ -1041,7 +1045,7 @@ internal class PanelCommandDispatcher(
             "bluetooth_proxy",
         )
         /** Channels whose commands never conflate. */
-        private val ACTION_CHANNELS = setOf("reload", "reboot", "android_settings", "launcher", "dashboard", "back", "recents")
+        private val ACTION_CHANNELS = setOf("reload", "identify", "reboot", "android_settings", "launcher", "dashboard", "back", "recents")
 
         /** Keys accepted by [applySetting], declared once by [SettingsRegistry]. */
         internal val APPLY_SETTING_KEYS = SettingsRegistry.liveApplyKeys().toSet()

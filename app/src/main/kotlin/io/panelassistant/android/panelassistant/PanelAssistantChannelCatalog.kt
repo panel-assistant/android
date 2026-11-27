@@ -221,6 +221,11 @@ internal object PanelAssistantChannelCatalog {
             channel = "reload", platform = "button", translationKey = "reload",
             uniqueSuffix = "reload", kind = PanelAssistantValueKind.BUTTON,
         ),
+        // Shows the panel's name full screen so an owner can tell which physical panel is which.
+        PanelAssistantChannelDescriptor(
+            channel = "identify", platform = "button", translationKey = "identify",
+            uniqueSuffix = "identify", kind = PanelAssistantValueKind.BUTTON, deviceClass = "identify",
+        ),
         // Voice commands open these over the panel's own dashboard; the buttons stay off by default.
         PanelAssistantChannelDescriptor(
             channel = "android_settings", platform = "button", translationKey = "android_settings",
