@@ -273,4 +273,15 @@ class LedEffectControllerHoldTest {
         plain.close()
         assertEquals("a hold without a terminal frame writes nothing on close", before, plainLed.writes.size)
     }
+
+    @Test fun releasingAHoldWithATerminalFrameWritesItUnderTheSameLock() {
+        val led = RecordingLed()
+        val fx = LedEffectController(led)
+        val hold = fx.hold { io.panelassistant.android.hardware.LedEffects.Frame.Off }!!
+        assertTrue(hold.setSolid(255, 255, 255))
+        hold.close()
+        assertEquals("off", led.writes.last())
+        fx.close()
+        assertEquals("closing after the release writes nothing more", "off", led.writes.last())
+    }
 }

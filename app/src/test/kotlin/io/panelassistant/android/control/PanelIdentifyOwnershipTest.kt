@@ -132,4 +132,15 @@ internal class PanelIdentifyOwnershipTest {
         effect.close()
         assertEquals("the persisted state is the last write before the LED closes", "off", led.last)
     }
+
+    @Test fun aControllerClosedBetweenReleaseAndReapplyStillShowsThePersistedState() {
+        val led = SlowLed(slowMs = 0)
+        val effect = LedEffectController(led, scope)
+        // The worry: the worker lets go of its hold, then the controller closes before its re-derivation runs.
+        val blink = IdentifyLedBlink(effect, restoreLed = { effect.close() }, stepMs = 10, storedFrame = { io.panelassistant.android.hardware.LedEffects.Frame.Off })
+        blink.startBlinking()
+        awaitUntil { led.writes.get() >= 1 }
+        assertTrue(blink.drain(2_000))
+        assertEquals("the persisted state was written as the hold was released", "off", led.last)
+    }
 }

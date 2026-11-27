@@ -70,15 +70,23 @@ class LedEffectController(
 
         val active: Boolean get() = holder === this
 
+        /**
+         * Give the LED back. A hold with a [terminal] frame writes it before letting go, under the controller's
+         * lock, so the persisted state is on the LED even when the controller closes before the holder's own
+         * re-derivation can run.
+         */
         override fun close() = synchronized(this@LedEffectController) {
-            if (holder === this) holder = null
+            if (holder !== this) return@synchronized
+            if (status() != Status.CLOSED) terminal?.let { frame -> runCatching(frame).getOrNull()?.let { write(it) } }
+            holder = null
         }
     }
 
     /**
-     * Take the LED for an indication; null when closed or already held. Never restores on release. When the
-     * controller is closed while the hold is still taken, [terminal]'s frame (the persisted state the holder
-     * would have restored) is the last write before the LED closes, so a held frame cannot outlive teardown.
+     * Take the LED for an indication; null when closed or already held. A plain hold never restores on release.
+     * With [terminal] (the persisted state the holder would restore), that frame is written when the hold is
+     * released and, if the controller closes while it is still taken, as the last write before the LED closes,
+     * so a held frame can outlive neither.
      */
     @Synchronized
     fun hold(terminal: (() -> LedEffects.Frame?)? = null): Hold? {
