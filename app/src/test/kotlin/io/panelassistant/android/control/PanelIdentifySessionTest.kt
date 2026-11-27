@@ -12,9 +12,12 @@ import org.junit.Test
 internal class PanelIdentifySessionTest {
     private class Clock : PanelIdentifySession.Timer {
         var now = 0L
+        /** A shut-down executor refuses new work, as the service's does after teardown. */
+        var shut = false
         private val pending = mutableListOf<Triple<Long, () -> Unit, BooleanArray>>()
 
         override fun schedule(delayMs: Long, action: () -> Unit): () -> Unit {
+            if (shut) throw java.util.concurrent.RejectedExecutionException("shut")
             val cancelled = BooleanArray(1)
             pending += Triple(now + delayMs, action, cancelled)
             return { cancelled[0] = true }
@@ -138,5 +141,50 @@ internal class PanelIdentifySessionTest {
         val session = session(panel, Clock())
         assertFalse(session.identify("Upstairs"))
         assertEquals(emptyList<String>(), panel.calls)
+    }
+
+    @Test fun aTouchFromAnEndedEpisodesOverlayCannotEndTheNextOne() {
+        val panel = Panel(dark = true)
+        val clock = Clock()
+        val session = session(panel, clock)
+        assertTrue(session.identify("North"))
+        val firstTouch = panel.touch!!
+        clock.advance(10_000)
+        assertFalse(session.active())
+        assertTrue(session.identify("North"))
+        firstTouch()
+        clock.advance(0)
+        assertTrue("the expiring overlay's touch belongs to the first episode only", session.active())
+        assertEquals(1, panel.calls.count { it == "hide" })
+    }
+
+    @Test fun aTouchAfterAReStillEndsTheEpisodeItBelongsTo() {
+        val panel = Panel(dark = true)
+        val clock = Clock()
+        val session = session(panel, clock)
+        assertTrue(session.identify("North"))
+        clock.advance(4_000)
+        assertTrue(session.identify("North"))
+        panel.touch!!()
+        clock.advance(0)
+        assertFalse(session.active())
+        assertTrue(panel.dark)
+    }
+
+    @Test fun closeEndsTheRunningEpisodeOnceAndRefusesNewOnes() {
+        val panel = Panel(dark = true)
+        val clock = Clock()
+        val session = session(panel, clock)
+        assertTrue(session.identify("North"))
+        val touch = panel.touch!!
+        session.close()
+        assertFalse(session.active())
+        assertEquals(listOf("wake", "show North", "blink", "hide", "led restore", "release"), panel.calls)
+        assertTrue("a panel that was dark is dark again after teardown", panel.dark)
+        clock.shut = true
+        touch()
+        clock.advance(20_000)
+        assertFalse("no episode after teardown", session.identify("North"))
+        assertEquals("teardown releases exactly once", 1, panel.calls.count { it == "release" })
     }
 }

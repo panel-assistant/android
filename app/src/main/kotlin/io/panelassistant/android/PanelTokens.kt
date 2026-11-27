@@ -132,11 +132,6 @@ internal object PanelTokens {
         /** The slider's unfilled track, about 33% white. */
         const val NAVBAR_SLIDER_TRACK = 0x55FFFFFF.toInt()
         const val DASHBOARD_DARK = 0xFF121212.toInt()
-        /** The identify overlay: near-opaque charcoal so the name reads over any page. */
-        const val IDENTIFY_BACKDROP = 0xEB121212.toInt()
-        /** The identify overlay's pulsing border, the voice attention green. */
-        const val IDENTIFY_BORDER = VOICE_ATTENTION
-        const val IDENTIFY_TEXT = 0xFFFFFFFF.toInt()
     }
 
     /**

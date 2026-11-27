@@ -18,6 +18,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The `identify` button: the panel shows its own name full screen with a pulsing border and blinks its
@@ -65,39 +66,57 @@ internal class PanelIdentifySession(
         fun schedule(delayMs: Long, action: () -> Unit): () -> Unit
     }
 
-    private class Episode(val wasDark: Boolean, var generation: Long, var cancel: () -> Unit)
+    private class Episode(val wasDark: Boolean, var generation: Long) {
+        var cancel: () -> Unit = {}
+    }
 
     private val lock = Any()
     private var episode: Episode? = null
     private var generation = 0L
+    private var closed = false
 
     fun active(): Boolean = synchronized(lock) { episode != null }
 
     /** Start an episode, or restart the countdown of the running one. True once the overlay is showing. */
     fun identify(name: String): Boolean = synchronized(lock) {
+        if (closed) return false
         val token = ++generation
         episode?.let { running ->
             running.cancel()
             running.generation = token
-            running.cancel = timer.schedule(durationMs) { end(token) }
+            running.cancel = timer.schedule(durationMs) { end { it.generation == token } }
             return true
         }
         val wasDark = screen.wakeAndHold() ?: return false
-        // A touch arrives on the main thread while this thread may be waiting for it, so it only queues the end.
-        if (!overlay.show(name) { timer.schedule(0L) { end(null) } }) {
+        val mine = Episode(wasDark, token)
+        // A touch arrives on the main thread while this thread may be waiting for it, so it only queues the end,
+        // and only of the episode whose overlay was touched: a touch from an expiring overlay ends nothing newer.
+        val onTouch = {
+            runCatching { timer.schedule(0L) { end { it === mine } } }
+                .onFailure { Log.w(TAG, "identify touch after close", it) }
+            Unit
+        }
+        if (!overlay.show(name, onTouch)) {
             screen.release(wasDark)
             return false
         }
         led.startBlinking()
-        episode = Episode(wasDark, token, timer.schedule(durationMs) { end(token) })
+        mine.cancel = timer.schedule(durationMs) { end { it.generation == token } }
+        episode = mine
         true
     }
 
-    /** End the running episode; a countdown from an earlier press ([token] no longer current) ends nothing. */
-    private fun end(token: Long?) {
+    /** End any running episode and refuse new ones; the owner's teardown calls this once. */
+    fun close() {
+        synchronized(lock) { closed = true }
+        end { true }
+    }
+
+    /** End the running episode when [owns] it; a countdown from an earlier press or another episode's touch ends nothing. */
+    private fun end(owns: (Episode) -> Boolean) {
         synchronized(lock) {
             val running = episode ?: return
-            if (token != null && token != running.generation) return
+            if (!owns(running)) return
             episode = null
             running.cancel()
             runCatching { overlay.hide() }.onFailure { Log.w(TAG, "identify overlay hide failed", it) }
@@ -129,7 +148,7 @@ internal class PanelIdentifier(
     private val session = PanelIdentifySession(
         screen = ScreenSeam(screen, publishScreenOn, publishScreenOff),
         overlay = IdentifyOverlayWindow(context, root),
-        led = IdentifyLedBlink(ledEffect, restoreLed),
+        led = IdentifyLedBlink(ledEffect, restoreLed, BLINK_STEP_MS),
         timer = object : PanelIdentifySession.Timer {
             override fun schedule(delayMs: Long, action: () -> Unit): () -> Unit {
                 val future = executor.schedule(action, delayMs, TimeUnit.MILLISECONDS)
@@ -139,6 +158,12 @@ internal class PanelIdentifier(
     )
 
     fun identify(name: String): Boolean = session.identify(name)
+
+    /** Service teardown: end a running episode (overlay, LED and screen put back) and retire the timer thread. */
+    fun close() {
+        session.close()
+        executor.shutdownNow()
+    }
 
     /**
      * The visible hold wakes the screen and refuses every app-controlled off for the episode. A panel
@@ -169,40 +194,6 @@ internal class PanelIdentifier(
         }
     }
 
-    private class IdentifyLedBlink(
-        private val ledEffect: LedEffectController,
-        private val restoreLed: () -> Unit,
-    ) : PanelIdentifySession.Led {
-        @Volatile private var blinking: Thread? = null
-
-        override fun startBlinking() {
-            // No LED, or another indication (the camera light) holds it: identify goes on without a blink.
-            val hold = ledEffect.hold() ?: return
-            blinking = Thread({
-                var lit = false
-                try {
-                    while (!Thread.currentThread().isInterrupted) {
-                        lit = !lit
-                        if (lit) hold.setSolid(255, 255, 255) else hold.setOff()
-                        Thread.sleep(BLINK_STEP_MS)
-                    }
-                } catch (_: InterruptedException) {
-                    // Ending the episode.
-                } finally {
-                    hold.close()
-                    runCatching(restoreLed).onFailure { Log.w(TAG, "identify LED restore failed", it) }
-                }
-            }, "panel-identify-led").apply { isDaemon = true; start() }
-        }
-
-        override fun stopAndRestore() {
-            val thread = blinking ?: return
-            blinking = null
-            thread.interrupt()
-            thread.join(LED_JOIN_MS)
-        }
-    }
-
     /**
      * A full-screen `TYPE_APPLICATION_OVERLAY` window, the type the camera light, navigation bar and
      * touch-to-wake overlays already use, so it covers whatever app is in front, not only the built-in
@@ -216,36 +207,31 @@ internal class PanelIdentifier(
         override fun show(name: String, onTouch: () -> Unit): Boolean {
             val canDraw = { Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context) }
             if (!OwnOverlayPermission.ensure(context.packageName, root, canDraw, TAG)) return false
-            var attached = false
-            val done = CountDownLatch(1)
-            if (!main.post {
-                    try {
-                        view?.let { runCatching { wm.removeView(it) } }
-                        val candidate = IdentifyView(context, name, onTouch)
-                        val params = WindowManager.LayoutParams(
-                            WindowManager.LayoutParams.MATCH_PARENT,
-                            WindowManager.LayoutParams.MATCH_PARENT,
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                            else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
-                            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                            PixelFormat.TRANSLUCENT,
-                        )
-                        attached = runCatching { wm.addView(candidate, params); view = candidate; candidate.startPulse(); true }
-                            .onFailure { Log.w(TAG, "identify overlay addView failed: ${it.javaClass.simpleName}") }
-                            .getOrDefault(false)
-                    } finally {
-                        done.countDown()
-                    }
-                }
-            ) return false
-            return runCatching { done.await(MAIN_TIMEOUT_MS, TimeUnit.MILLISECONDS) }.getOrDefault(false) && attached
+            return attachOnMain(main::post, MAIN_TIMEOUT_MS, attach = {
+                removeShown()
+                val candidate = IdentifyView(context, name, onTouch)
+                val params = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT,
+                )
+                runCatching { wm.addView(candidate, params); view = candidate; candidate.startPulse(); true }
+                    .onFailure { Log.w(TAG, "identify overlay addView failed: ${it.javaClass.simpleName}") }
+                    .getOrDefault(false)
+            }, detach = ::removeShown)
         }
 
         override fun hide() {
-            main.post {
-                view?.let { it.stopPulse(); runCatching { wm.removeView(it) } }
-                view = null
-            }
+            main.post(::removeShown)
+        }
+
+        /** Main thread only. */
+        private fun removeShown() {
+            view?.let { it.stopPulse(); runCatching { wm.removeView(it) } }
+            view = null
         }
     }
 
@@ -253,12 +239,12 @@ internal class PanelIdentifier(
     private class IdentifyView(context: Context, private val name: String, private val onTouch: () -> Unit) : View(context) {
         private val density = context.resources.displayMetrics.density
         private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = PanelTokens.Overlay.IDENTIFY_BORDER
+            color = PanelTokens.Overlay.VOICE_ATTENTION
             style = Paint.Style.STROKE
             strokeWidth = BORDER_DP * density
         }
         private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = PanelTokens.Overlay.IDENTIFY_TEXT
+            color = android.graphics.Color.WHITE
             textAlign = Paint.Align.CENTER
             isFakeBoldText = true
         }
@@ -279,7 +265,7 @@ internal class PanelIdentifier(
         fun stopPulse() = removeCallbacks(pulse)
 
         override fun onDraw(canvas: Canvas) {
-            canvas.drawColor(PanelTokens.Overlay.IDENTIFY_BACKDROP)
+            canvas.drawColor(PanelTokens.Overlay.DASHBOARD_DARK)
             border.alpha = if (bright) 255 else 70
             val inset = border.strokeWidth / 2f
             canvas.drawRect(inset, inset, width - inset, height - inset, border)
@@ -303,10 +289,92 @@ internal class PanelIdentifier(
 
     companion object {
         private const val TAG = "ha-paneld/identify"
-        private const val BLINK_STEP_MS = 500L
-        private const val LED_JOIN_MS = 2_000L
+        internal const val BLINK_STEP_MS = 500L
         private const val MAIN_TIMEOUT_MS = 1_000L
         private const val BORDER_DP = 12
         private const val MARGIN_DP = 24
+    }
+}
+
+/**
+ * Attach a window on the main thread and wait up to [timeoutMs] for it. The attach, the caller's timeout
+ * and the cleanup share one state, so an attach the caller gave up on is never left on screen: a late
+ * attach that has not started does nothing, and one that finished after the caller gave up detaches itself.
+ */
+internal fun attachOnMain(post: (Runnable) -> Boolean, timeoutMs: Long, attach: () -> Boolean, detach: () -> Unit): Boolean {
+    val state = AtomicInteger(ATTACH_PENDING)
+    val done = CountDownLatch(1)
+    val posted = post(Runnable {
+        try {
+            if (state.get() != ATTACH_PENDING) return@Runnable
+            if (!attach()) state.compareAndSet(ATTACH_PENDING, ATTACH_FAILED)
+            else if (!state.compareAndSet(ATTACH_PENDING, ATTACH_DONE)) detach()
+        } finally {
+            done.countDown()
+        }
+    })
+    if (!posted) return false
+    runCatching { done.await(timeoutMs, TimeUnit.MILLISECONDS) }
+    if (state.compareAndSet(ATTACH_PENDING, ATTACH_ABANDONED)) return false
+    return state.get() == ATTACH_DONE
+}
+
+private const val ATTACH_PENDING = 0
+private const val ATTACH_DONE = 1
+private const val ATTACH_FAILED = 2
+private const val ATTACH_ABANDONED = 3
+
+/**
+ * The identify LED blink. One worker owns the LED hold from the first blink until it lets go, and letting go
+ * (close the hold, then re-derive the LED from persisted intent) happens under the same lock a new start
+ * takes, so the restore never lands on a newer episode's blink. A start that arrives while the last
+ * episode's worker is still inside a slow hardware call keeps that worker blinking instead of skipping.
+ */
+internal class IdentifyLedBlink(
+    private val ledEffect: LedEffectController,
+    private val restoreLed: () -> Unit,
+    private val stepMs: Long,
+) : PanelIdentifySession.Led {
+    private val lock = Any()
+    private var wanted = false
+    private var worker: Thread? = null
+
+    override fun startBlinking() {
+        synchronized(lock) {
+            wanted = true
+            if (worker != null) return
+            // No LED, or another indication (the camera light) holds it: identify goes on without a blink.
+            val hold = ledEffect.hold() ?: return
+            worker = Thread({ blink(hold) }, "panel-identify-led").apply { isDaemon = true; start() }
+        }
+    }
+
+    override fun stopAndRestore() {
+        synchronized(lock) {
+            wanted = false
+            worker?.interrupt()
+        }
+    }
+
+    private fun blink(hold: LedEffectController.Hold) {
+        var lit = false
+        try {
+            while (true) {
+                synchronized(lock) { if (!wanted) { letGo(hold); return } }
+                lit = !lit
+                runCatching { if (lit) hold.setSolid(255, 255, 255) else hold.setOff() }
+                try { Thread.sleep(stepMs) } catch (_: InterruptedException) { /* stop requested; the loop checks */ }
+            }
+        } finally {
+            synchronized(lock) { if (worker === Thread.currentThread()) letGo(hold) }
+        }
+    }
+
+    /** Under [lock], once per worker. */
+    private fun letGo(hold: LedEffectController.Hold) {
+        worker = null
+        hold.close()
+        Thread.interrupted()
+        runCatching(restoreLed).onFailure { Log.w("ha-paneld/identify", "identify LED restore failed", it) }
     }
 }

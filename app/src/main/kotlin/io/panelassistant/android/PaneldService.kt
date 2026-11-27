@@ -1003,7 +1003,7 @@ class PaneldService internal constructor(
     }
 
     /** One identify episode for the service, so a runtime rebuild cannot orphan a showing overlay. */
-    private val panelIdentifier by lazy {
+    private val panelIdentifierOwner = lazy {
         io.panelassistant.android.control.PanelIdentifier(
             context = this,
             screen = displayPower.screen,
@@ -1037,7 +1037,7 @@ class PaneldService internal constructor(
         onExternalSettingApplied = liveSettingAuthority::discard,
         onZigbeeExplicitRetry = controls.zigbeeHealth::explicitRetry,
         goRecents = InteractiveController(canSu = profile.appCanSu)::recents,
-        identify = { name -> panelIdentifier.identify(name) },
+        identify = { name -> panelIdentifierOwner.value.identify(name) },
         onAutoSleepConfigChanged = {
             acceptCommittedAutoSleepSetting(liveSettingAuthority) { displayPower.refreshAutoSleepPresence() }
         },
@@ -2130,6 +2130,7 @@ class PaneldService internal constructor(
         controls.closeAdmissions()
         displayPower.closeAdmission()
         if (::camera.isInitialized) camera.closeAdmission()
+        if (panelIdentifierOwner.isInitialized()) panelIdentifierOwner.value.close()
     }
 
     override fun onDestroy() {
