@@ -92,7 +92,6 @@ internal class DashboardPageHandler(
             rightControls = rightControls,
             embed = embed,
             extraScripts = """<script src="assets/card-size-memory.js"></script>
-<script src="assets/card-column-alignment.js"></script>
 <script src="info.js"></script>
 """,
             body = dashboardBody(

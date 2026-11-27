@@ -16,7 +16,7 @@ class CardColumnAlignmentAssetTest {
             function card(left,top,display){return {
               style:{position:'stale',top:'9px',display:display||''},
               classList:{contains(name){return name==='card'}},
-              getBoundingClientRect(){return {left:left,top:top}}
+              getBoundingClientRect(){return {left:left,top:top,width:display==="none"?0:400,height:display==="none"?0:100}}
             }}
             const first=card(0.2,10),second=card(99.6,12),third=card(100.4,51),hidden=card(200,30,'none');
             const root={children:[first,second,third,hidden]};

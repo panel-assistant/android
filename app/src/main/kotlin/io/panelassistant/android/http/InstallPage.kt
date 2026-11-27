@@ -32,5 +32,4 @@ $display
 $backup
 $allGood</div>
 <script src="assets/card-size-memory.js"></script>
-<script src="assets/card-column-alignment.js"></script>
 <script src="assets/install.js"></script>"""
