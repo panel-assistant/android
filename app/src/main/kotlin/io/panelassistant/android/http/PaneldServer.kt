@@ -455,7 +455,6 @@ class PaneldServer internal constructor(
                         ?.takeIf { it.phase == PanelAssistantTransportPhase.CONNECTED }
                         ?.session
                         ?.takeIf { PanelAssistantTransportProtocol.CAPABILITY_MANAGEMENT in it.capabilities }
-                        ?.integrationVersion
                 }
                 installPageRoute(::requestStrings, { pages }) { strings -> installPageHandler().body(strings) }
                 logsPageRoute(::requestStrings, { pages }) { config.httpPort }

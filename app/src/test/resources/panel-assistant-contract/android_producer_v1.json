@@ -169,6 +169,7 @@
           "force_update": false
         }],
         "contract_digest": "eb810633796151f43a5893c556b94b9ce1c8efefb1e31d3823ad540202bd4eed",
+        "features": ["ha_facts_panels_v1"],
         "managed_profiles": {"version": 1},
         "rest_api_fallback": 1,
         "id": 1,

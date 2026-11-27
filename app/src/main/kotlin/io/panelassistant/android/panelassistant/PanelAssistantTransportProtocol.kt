@@ -62,6 +62,8 @@ internal data class PanelAssistantSession(
     val restApiFallbackKey: String? = null,
     /** Audio was offered alongside the granted notification capabilities for this hello. */
     val notificationAudio: Boolean = false,
+    /** Panel Assistant granted `managed_profiles` at version 1, so it manages this panel's profiles centrally. */
+    val managedProfiles: Boolean = false,
 ) {
     /** The session token is a bearer for this session's requests; keep it out of logs. */
     override fun toString(): String =
@@ -299,6 +301,9 @@ internal object PanelAssistantTransportProtocol {
 
     const val REASON_SUPERSEDED = "superseded"
 
+    /** Hello feature code (not a capability): Panel Assistant may send the `panels` roster in the `ha` facts. */
+    const val FEATURE_HA_FACTS_PANELS = "ha_facts_panels_v1"
+
     /**
      * Capabilities a fully wired build serves. Advertising a capability it cannot serve would leave the
      * integration waiting.
@@ -378,6 +383,7 @@ internal object PanelAssistantTransportProtocol {
         )
         .put("contract_digest", CONTRACT_DIGEST)
         .put("capabilities", JSONArray(capabilities))
+        .put("features", JSONArray(listOf(FEATURE_HA_FACTS_PANELS)))
         .put("channels", JSONArray(channels.map { it.toJson() }))
         .apply { if (logs != null && CAPABILITY_LOGS in capabilities) put("logs", logs) }
         .apply { if (sharedSettings != null && CAPABILITY_MANAGEMENT in capabilities) put("shared_settings", sharedSettings) }
@@ -570,7 +576,8 @@ internal object PanelAssistantTransportProtocol {
                     ?.takeIf { restApiFallback && CAPABILITY_REST_API_OPTIONAL in capabilities }
                     ?.takeIf(PanelAssistantRestApiFallbackKey::hasWireShape),
                 notificationAudio = notificationAudioOffered && CAPABILITY_NOTIFICATIONS in capabilities &&
-                    CAPABILITY_NOTIFICATION_RICH in capabilities),
+                    CAPABILITY_NOTIFICATION_RICH in capabilities,
+                managedProfiles = result.optJSONObject("managed_profiles")?.opt("version") == 1),
         )
     }
 

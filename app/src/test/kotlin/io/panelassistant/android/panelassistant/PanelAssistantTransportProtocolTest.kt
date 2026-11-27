@@ -421,6 +421,28 @@ class PanelAssistantTransportProtocolTest {
         }
     }
 
+    @Test fun `hello states the roster feature`() {
+        val features = JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY)).getJSONArray("features")
+        assertEquals(listOf("ha_facts_panels_v1"), (0 until features.length()).map(features::getString))
+    }
+
+    @Test fun `managed profiles grant is read only at version 1`() {
+        fun grant(value: Any?) = session(accepted().apply { getJSONObject("result").putOpt("managed_profiles", value) }).managedProfiles
+        assertTrue(grant(JSONObject().put("version", 1)))
+        assertFalse(grant(null))
+        assertFalse(grant(JSONObject().put("version", 2)))
+        assertFalse(grant(JSONObject().put("version", "1")))
+        val page = { s: PanelAssistantSession? -> io.panelassistant.android.http.profilesManagementGuidanceKey(s) }
+        assertEquals("profiles.management.central", page(null))
+        assertEquals("profiles.management.central", page(session(accepted().apply {
+            getJSONObject("result").put("managed_profiles", JSONObject().put("version", 1))
+                .put("integration", JSONObject().put("version", "1.1.0-preview1"))
+        })))
+        assertEquals("profiles.management.update_integration", page(session(accepted().apply {
+            getJSONObject("result").put("integration", JSONObject().put("version", "1.2.0"))
+        })))
+    }
+
     private fun accepted(id: Int = 1): JSONObject = JSONObject()
         .put("id", id)
         .put("type", "result")
