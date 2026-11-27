@@ -461,7 +461,7 @@ class PaneldServer internal constructor(
                 // renders — the spec also imports into Swagger/Postman for fleet tooling.
                 apiPageRoute(::requestStrings, asset) { config.friendlyName }
 
-                // ---- /api/v1 — the REST API, served while the routes are open (protocol section 20.8).
+                // ---- /api/v1 — the REST API; direct LAN access follows the owner's REST policy.
                 // /play stays real at the root too for curl from Home Assistant automations. The stub above
                 // serves the pages, both spellings of /health and /diag, /ui and /blob. ----
                 route("/api/v1") {

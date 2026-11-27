@@ -51,7 +51,7 @@ import kotlinx.coroutines.launch
  */
 /**
  * An accepted hello binds this panel only while its route is still the current account's: it teaches the routes and
- * the entry, and its grant opens or closes the REST routes (protocol section 20.8). Its Home Assistant facts replace
+ * the entry, and its capabilities update the optional REST access grant and fallback key. Its Home Assistant facts replace
  * the stored set, and their listeners (Area, site, device link) follow.
  */
 internal fun bindAcceptedHello(

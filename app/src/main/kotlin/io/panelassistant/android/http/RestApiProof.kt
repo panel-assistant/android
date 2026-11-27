@@ -98,6 +98,6 @@ internal class RestApiProof(private val nowMs: () -> Long = { System.nanoTime() 
         val NONCE = Regex("[0-9a-f]{64}")
         // DER-encoded ECDSA contains a sequence and two integers. P-256 caps it at 72 bytes.
         val PROOF = Regex("[0-9a-f]{16,144}")
-        val FALLBACK_READ_PATHS = setOf("/api/v1/status", "/api/v1/info", "/api/v1/install/status")
+        val FALLBACK_READ_PATHS = setOf("/api/v1/status", "/api/v1/install/status")
     }
 }
