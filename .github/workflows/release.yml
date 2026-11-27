@@ -161,7 +161,9 @@ jobs:
           max_attempts=150
           sleep_seconds=10
           for ((attempt = 1; attempt <= max_attempts; attempt++)); do
-            checks="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_COMMIT/check-runs?per_page=100")"
+            # Every page: nightly runs add check-runs, so a commit's push lint success can sit past the first 100.
+            checks="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$SOURCE_COMMIT/check-runs?per_page=100" --jq '.check_runs[]' \
+              | jq -cs '{check_runs: .}')"
             pending=()
             for name in "${required_checks[@]}"; do
               # Android lint also runs nightly on the same commit. Any exact-source success counts for it, so a

@@ -81,7 +81,8 @@ run_integrated_checks_step() {
   printf '%s\n' \
     '#!/usr/bin/env bash' \
     'case "$*" in' \
-    '  *check-runs*) sed -n "p" "$MOCK_CHECKS_FILE" ;;' \
+    '  *check-runs*) pages="$MOCK_CHECKS_FILE"; [[ "$*" == *--paginate* ]] && pages="$pages $MOCK_CHECKS_PAGE2"' \
+    '    for page in $pages; do if [[ "$*" == *--jq* ]]; then jq -c ".check_runs[]" "$page"; else sed -n "p" "$page"; fi; done ;;' \
     '  *actions/runs\?head_sha=*) sed -n "p" "$MOCK_RUNS_FILE" ;;' \
     '  *code-scanning/alerts*) printf "%s\n" 0 ;;' \
     '  *) printf "unexpected gh invocation: %s\n" "$*" >&2; exit 2 ;;' \
@@ -90,6 +91,7 @@ run_integrated_checks_step() {
   PATH="$mock_bin:$PATH" \
     MOCK_CHECKS_FILE="$checks_file" \
     MOCK_RUNS_FILE="$runs_file" \
+    MOCK_CHECKS_PAGE2="${4:-}" \
     SOURCE_COMMIT=1111111111111111111111111111111111111111 \
     GITHUB_REPOSITORY=maxlyth/ha-paneld \
     GITHUB_ENV="$TMP/github-env" \
@@ -276,6 +278,24 @@ if run_integrated_checks_step "$latest_success_checks" "$TMP/runs-tag-output.log
 else
   sed -n '1,20p' "$TMP/runs-tag-output.log" >&2
   fail_test "integrated gate ignores runs that are not the main push"
+fi
+
+# A commit gathers check-runs from every nightly, so the gate reads every page of them: the push lint's
+# success on page two still counts, and a newer failure of another check on page two still refuses.
+jq -cn --argjson names "$required_check_names" '
+  {check_runs: ([$names[] as $name | select($name != "Android lint") |
+    {id: 100, name: $name, head_sha: "1111111111111111111111111111111111111111", app: {slug: "github-actions"}, status: "completed", conclusion: "success"}] +
+    [{id: 200, name: "Android lint", head_sha: "1111111111111111111111111111111111111111", app: {slug: "github-actions"}, status: "completed", conclusion: "timed_out"}])}' > "$TMP/paged-first.json"
+printf '%s\n' '{"check_runs":[{"id":50,"name":"Android lint","head_sha":"1111111111111111111111111111111111111111","app":{"slug":"github-actions"},"status":"completed","conclusion":"success"}]}' > "$TMP/paged-lint-success.json"
+printf '%s\n' '{"check_runs":[{"id":50,"name":"Android lint","head_sha":"1111111111111111111111111111111111111111","app":{"slug":"github-actions"},"status":"completed","conclusion":"success"},{"id":300,"name":"Android build","head_sha":"1111111111111111111111111111111111111111","app":{"slug":"github-actions"},"status":"completed","conclusion":"failure"}]}' > "$TMP/paged-build-failure.json"
+{ main_run 10 1 CI main completed success; main_run 14 5 Lint main completed success; } | main_runs > "$TMP/runs-paged.json"
+if run_integrated_checks_step "$TMP/paged-first.json" "$TMP/paged-lint.log" "$TMP/runs-paged.json" "$TMP/paged-lint-success.json" && \
+   ! run_integrated_checks_step "$TMP/paged-first.json" "$TMP/paged-build.log" "$TMP/runs-paged.json" "$TMP/paged-build-failure.json" && \
+   grep -Fq 'Latest required Android build check for 1111111111111111111111111111111111111111 completed as failure' "$TMP/paged-build.log"; then
+  pass "integrated gate reads every page of check-runs, for the push lint success and for a newer failure"
+else
+  sed -n '1,20p' "$TMP/paged-lint.log" "$TMP/paged-build.log" >&2
+  fail_test "integrated gate reads every page of check-runs, for the push lint success and for a newer failure"
 fi
 
 # The nightly lint re-lints a commit whose push lint already passed. A later Android lint check-run that
