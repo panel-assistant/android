@@ -3,7 +3,7 @@ package io.panelassistant.android.http
 import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.i18n.AppLocale
 import io.panelassistant.android.i18n.Strings as AppStrings
-import io.panelassistant.android.util.UpdateChecker
+import io.panelassistant.android.panelassistant.PanelAssistantSession
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.HttpHeaders
@@ -111,11 +111,16 @@ internal fun Route.setupPageRoute(
     }
 }
 
+/** Central guidance unless a connected management session lacks the `managed_profiles` grant. */
+internal fun profilesManagementGuidanceKey(managementSession: PanelAssistantSession?): String =
+    if (managementSession != null && !managementSession.managedProfiles) "profiles.management.update_integration"
+    else "profiles.management.central"
+
 internal fun Route.profilesPageRoute(
     requestStrings: (OpCall) -> AppStrings,
     pages: () -> PageShell,
     buildToken: () -> String,
-    managementIntegrationVersion: () -> String?,
+    managementSession: () -> PanelAssistantSession?,
 ) = ops {
     served("/profiles", name = "page.profiles") {
         // Older Panel Assistant versions can still request this page over the embed transport.
@@ -124,12 +129,7 @@ internal fun Route.profilesPageRoute(
             return@served call.respondText("", status = HttpStatusCode.NotFound)
         }
         val strings = requestStrings(call)
-        val versionComparison = managementIntegrationVersion()
-            ?.let { UpdateChecker.compareVersions(it, "1.1.0-rc1") }
-        val managementGuidance = strings.get(
-            if (versionComparison != null && versionComparison < 0) "profiles.management.update_integration"
-            else "profiles.management.central",
-        )
+        val managementGuidance = strings.get(profilesManagementGuidanceKey(managementSession()))
         call.response.headers.append(HttpHeaders.Vary, HttpHeaders.AcceptLanguage)
         call.response.headers.append(
             HttpHeaders.ContentLanguage,

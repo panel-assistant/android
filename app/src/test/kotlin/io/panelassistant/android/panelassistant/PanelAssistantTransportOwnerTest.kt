@@ -449,15 +449,19 @@ class PanelAssistantTransportOwnerTest {
     }
 
     @Test fun `legacy embedded Profile page offers central guidance without local controls`() {
-        val versions = listOf(
-            "1.0.4" to false,
-            "1.1.0-rc0.2" to false,
-            "1.1.0-rc1" to true,
-            "1.1.0-rc1.0" to true,
-            "1.1.0" to true,
+        // The hello's managed_profiles grant decides, whatever the integration's version name says.
+        val grants = listOf(
+            Triple("1.0.4", null, false),
+            Triple("1.1.0-preview1", JSONObject().put("version", 1), true),
+            Triple("1.1.0-rc1", null, false),
+            Triple("1.1.0", JSONObject().put("version", 2), false),
+            Triple("1.0.4", JSONObject().put("version", 1), true),
         )
-        val connections = versions.map { (version, _) ->
-            FakeConnection(Ha.accepting(capabilities = listOf("management"), integrationVersion = version))
+        val versions = grants.map { (version, _, central) -> version to central }
+        val connections = grants.map { (version, grant, _) ->
+            FakeConnection(
+                Ha.accepting(capabilities = listOf("management"), integrationVersion = version, managedProfiles = grant),
+            )
         }
         PaneldServerHttpFixture().use { fixture ->
             fixture.enablePages()
@@ -2821,6 +2825,7 @@ class PanelAssistantTransportOwnerTest {
             integrationVersion: String = "0.3.0",
             haFacts: JSONObject? = null,
             restApiFallbackKey: String? = null,
+            managedProfiles: JSONObject? = null,
         ): (JSONObject, FakeConnection) -> Unit = { frame, connection ->
             when (frame.getString("type")) {
                 "panel_assistant/hello" -> connection.inbound.trySend(
@@ -2837,6 +2842,7 @@ class PanelAssistantTransportOwnerTest {
                                 .put("integration", JSONObject().put("version", integrationVersion))
                                 .putOpt("ha", haFacts)
                                 .putOpt("rest_api_fallback_key", restApiFallbackKey)
+                                .putOpt("managed_profiles", managedProfiles)
                                 .put("channels", JSONObject().put("accepted", 0).put("unknown", JSONArray()))
                                 .apply { if (voiceStream != null) put("voice_stream_session", voiceStream) }
                                 .apply { if (logs != null) put("logs", JSONObject().put("sources", logs)) }
