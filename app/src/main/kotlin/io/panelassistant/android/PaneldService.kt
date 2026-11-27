@@ -82,6 +82,7 @@ import io.panelassistant.android.panelassistant.PanelAssistantStateReporter
 import io.panelassistant.android.panelassistant.PanelAssistantTransportDemand
 import io.panelassistant.android.storage.StorageHealthRuntime
 import io.panelassistant.android.storage.StorageHealthSnapshot
+import io.panelassistant.android.util.firstUsableIpv4
 import io.panelassistant.android.util.localIpv4
 import io.panelassistant.android.util.localIpv6
 import kotlinx.coroutines.CancellationException
@@ -135,7 +136,6 @@ import io.panelassistant.android.util.SystemProps
 import io.panelassistant.android.dashboard.shouldReloadBuiltinAfterEntityFilterChange
 import java.io.File
 import java.net.SocketTimeoutException
-import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
@@ -172,7 +172,7 @@ internal fun <T> runBoundedShutdownProof(timeoutMs: Long, proof: () -> T): T? {
 }
 
 internal fun defaultNetworkIpv4(addresses: Iterable<InetAddress>): String? =
-    addresses.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }?.hostAddress
+    firstUsableIpv4(addresses)
 
 /** Confirm declared Zigbee hardware when readable; preserve declared capability across probe failure. */
 internal fun zigbeeCapabilityPresent(
