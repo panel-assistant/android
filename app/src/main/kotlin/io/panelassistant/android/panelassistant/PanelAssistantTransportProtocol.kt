@@ -304,6 +304,9 @@ internal object PanelAssistantTransportProtocol {
     /** Hello feature code (not a capability): Panel Assistant may send the `panels` roster in the `ha` facts. */
     const val FEATURE_HA_FACTS_PANELS = "ha_facts_panels_v1"
 
+    /** Every hello feature this build states: one list, so a new feature joins it rather than a second `features`. */
+    val FEATURES: List<String> = listOf(FEATURE_HA_FACTS_PANELS)
+
     /**
      * Capabilities a fully wired build serves. Advertising a capability it cannot serve would leave the
      * integration waiting.
@@ -383,7 +386,7 @@ internal object PanelAssistantTransportProtocol {
         )
         .put("contract_digest", CONTRACT_DIGEST)
         .put("capabilities", JSONArray(capabilities))
-        .put("features", JSONArray(listOf(FEATURE_HA_FACTS_PANELS)))
+        .put("features", JSONArray(FEATURES))
         .put("channels", JSONArray(channels.map { it.toJson() }))
         .apply { if (logs != null && CAPABILITY_LOGS in capabilities) put("logs", logs) }
         .apply { if (sharedSettings != null && CAPABILITY_MANAGEMENT in capabilities) put("shared_settings", sharedSettings) }
