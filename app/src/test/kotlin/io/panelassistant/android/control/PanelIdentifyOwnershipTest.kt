@@ -108,4 +108,16 @@ internal class PanelIdentifyOwnershipTest {
         assertEquals("one restore, after the hold was released", listOf(false), synchronized(restores) { restores.toList() })
         assertFalse(effect.held())
     }
+
+    @Test fun teardownDrainsTheLedWorkerSoItRestoresBeforeTheControllerCloses() {
+        val led = SlowLed(slowMs = 300)
+        val effect = LedEffectController(led, scope)
+        val restores = mutableListOf<Boolean>()
+        val blink = IdentifyLedBlink(effect, restoreLed = { synchronized(restores) { restores += effect.held() } }, stepMs = 10)
+        blink.startBlinking()
+        assertTrue(led.entered.await(2, TimeUnit.SECONDS))
+        assertTrue("the worker let go within the bound", blink.drain(2_000))
+        assertEquals("restored, after the hold was released, before drain returned", listOf(false), synchronized(restores) { restores.toList() })
+        assertFalse(effect.held())
+    }
 }

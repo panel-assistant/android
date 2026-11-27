@@ -145,10 +145,11 @@ internal class PanelIdentifier(
     private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "panel-identify").apply { isDaemon = true }
     }
+    private val led = IdentifyLedBlink(ledEffect, restoreLed, BLINK_STEP_MS)
     private val session = PanelIdentifySession(
         screen = ScreenSeam(screen, publishScreenOn, publishScreenOff),
         overlay = IdentifyOverlayWindow(context, root),
-        led = IdentifyLedBlink(ledEffect, restoreLed, BLINK_STEP_MS),
+        led = led,
         timer = object : PanelIdentifySession.Timer {
             override fun schedule(delayMs: Long, action: () -> Unit): () -> Unit {
                 val future = executor.schedule(action, delayMs, TimeUnit.MILLISECONDS)
@@ -159,9 +160,14 @@ internal class PanelIdentifier(
 
     fun identify(name: String): Boolean = session.identify(name)
 
-    /** Service teardown: end a running episode (overlay, LED and screen put back) and retire the timer thread. */
+    /**
+     * Service teardown: end a running episode (overlay, LED and screen put back), wait a bounded time for the
+     * LED worker to hand its hold back and restore persisted intent (the service closes the LED controller
+     * after this), then retire the timer thread.
+     */
     fun close() {
         session.close()
+        if (!led.drain(LED_DRAIN_MS)) Log.w("ha-paneld/identify", "identify LED worker still in a hardware call at teardown")
         executor.shutdownNow()
     }
 
@@ -290,6 +296,8 @@ internal class PanelIdentifier(
     companion object {
         private const val TAG = "ha-paneld/identify"
         internal const val BLINK_STEP_MS = 500L
+        /** Teardown waits for the LED worker at most two blink steps: one step's write and sleep, then its restore. */
+        internal const val LED_DRAIN_MS = 2 * BLINK_STEP_MS
         private const val MAIN_TIMEOUT_MS = 1_000L
         private const val BORDER_DP = 12
         private const val MARGIN_DP = 24
@@ -354,6 +362,14 @@ internal class IdentifyLedBlink(
             wanted = false
             worker?.interrupt()
         }
+    }
+
+    /** Stop and wait up to [timeoutMs] for the worker to release its hold and restore; true when it has. */
+    fun drain(timeoutMs: Long): Boolean {
+        stopAndRestore()
+        val running = synchronized(lock) { worker } ?: return true
+        runCatching { running.join(timeoutMs) }
+        return !running.isAlive
     }
 
     private fun blink(hold: LedEffectController.Hold) {
