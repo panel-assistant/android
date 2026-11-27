@@ -26,6 +26,7 @@ import io.panelassistant.android.panelassistant.PanelAssistantHelloIdentity
 import io.panelassistant.android.panelassistant.PanelAssistantTransportConnection
 import io.panelassistant.android.panelassistant.PanelAssistantTransportOwner
 import io.panelassistant.android.panelassistant.PanelAssistantTransportPhase
+import io.panelassistant.android.panelassistant.ManageReplyVectors
 import io.panelassistant.android.panelassistant.PanelAssistantManageReply
 import io.panelassistant.android.panelassistant.PanelAssistantManagement
 import io.panelassistant.android.panelassistant.PanelAssistantManagementRequests
@@ -290,6 +291,17 @@ class ControlPlaneSessionTest {
     private fun reclaimRequest(op: String, args: JSONObject = JSONObject()): JSONObject = runBlocking {
         reclaimDatabaseBackup("backup_reclaim_$op", args, routes().supersededBackups(), blobs, authenticatedHa()) { it() }
             .result as JSONObject
+    }
+
+    @Test fun reclaimRefusalsUseContractCodesAndCarryTheirReason() = runBlocking {
+        suspend fun refusal(op: String, args: JSONObject, backups: SupersededDatabaseBackups? = routes().supersededBackups()) =
+            reclaimDatabaseBackup("backup_reclaim_$op", args, backups, blobs, authenticatedHa()) { it() }
+        ManageReplyVectors.assertWire("command_result_manage_backup_store_unsupported", refusal("inventory", JSONObject(), backups = null))
+        prepareReclaim()
+        val exact = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+        ManageReplyVectors.assertWire("command_result_manage_backup_invalid_request", refusal("commit", JSONObject(exact.toString()).put("size", "1")))
+        val other = JSONObject(exact.toString()).put("sha256", "0".repeat(64)).put("blob_token", "raw-db-upload-0009")
+        ManageReplyVectors.assertWire("command_result_manage_backup_changed", refusal("read", other))
     }
 
     @Test fun exactSupersededDatabaseCanBeOffloadedAndAnAcknowledgmentRetried() {
@@ -594,7 +606,7 @@ class ControlPlaneSessionTest {
             val wrongRouteToken = "raw-wrong-route-0002"
             socket.manage("backup_reclaim_read", JSONObject(exact.toString()).put("blob_token", wrongRouteToken))
             scheduler.runCurrent()
-            assertEquals("blob-unavailable", withTimeout(5_000) { replies.receive() }.code)
+            ManageReplyVectors.assertWire("command_result_manage_backup_blob_unavailable", withTimeout(5_000) { replies.receive() })
             assertEquals(listOf("127.0.0.1:${homeAssistant.address.port}"), destinations)
 
             val replacedToken = "raw-owner-late-0003"
@@ -610,8 +622,7 @@ class ControlPlaneSessionTest {
             val refused = withTimeout(5_000) { replies.receive() }
             assertTrue(pendingReached.isCompleted)
             assertFalse(socket.closed)
-            assertEquals("refused", refused.outcome)
-            assertEquals("session_closed", refused.code)
+            ManageReplyVectors.assertWire("command_result_manage_backup_session_closed", refused)
             assertEquals("a retired read never resolves a carrier", 2, globalResolutions)
             assertEquals(listOf("127.0.0.1:${homeAssistant.address.port}"), destinations)
             assertNull(received[replacedToken])
