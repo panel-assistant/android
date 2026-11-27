@@ -40,7 +40,6 @@ internal class PageShell(
             tab("configure", "configure", strings.get("shell.nav.configure")) +
             (if (config.dashboardEntityServerManaged) "" else tab("entities", "entities", strings.get("shell.nav.entities"))) +
             tab("install", "install", strings.get("shell.nav.install")) +
-            tab("logs", "logs", strings.get("shell.nav.logs")) +
             (if ("api" in hiddenTabs) "" else """<a href="${setupHref("api", strings, preserveExplicitEnglish)}">API</a>""") +
             "</div>"
     }

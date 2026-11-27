@@ -111,9 +111,9 @@ internal interface ManageDoor {
     fun onStopped(action: () -> Unit): AutoCloseable
 }
 
-/** The captures the `logs` family follows: the same ones, under the same checks, the Server-Sent Events stream reads. */
+/** The captures the `logs` family follows. */
 internal fun interface ManageLogSources {
-    /** The capture [source] (`app`, `system`, `webview`) names, or null when the stream would refuse it now. */
+    /** The capture [source] (`app`, `system`, either with `-raw`) names, or null when it cannot be followed now. */
     suspend fun select(source: String): ManageLogSource?
 }
 
@@ -450,7 +450,7 @@ internal class ManageOperations(
             }
         }
 
-        /** Follows the capture `args.source` names (`app` when absent); the stream's refusals are `unavailable`. */
+        /** Follows the capture `args.source` names (`app` when absent); a source that cannot be followed is `unavailable`. */
         private suspend fun followLogs() {
             val source = table.logSources?.select(args.optString("source").ifEmpty { "app" })
             val backlog = source?.backlog()

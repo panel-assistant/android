@@ -88,7 +88,6 @@
     "install.apk.from_url": "POST install/apk/from-url",
     "install.apk.pending": "GET install/apk/pending", "install.status": "GET install/status",
     "install.component": "POST install/component", "install.versions": "GET install/versions",
-    "logs.stream": "GET logs/stream",
     "peers": "GET peers",
     "perf": "GET perf", "perf.binding": "GET perf/binding",
     "power_safety": "GET power-safety", "power_safety.acknowledge": ["POST power-safety/acknowledge", { H: JSON_ANSWER }],
@@ -283,7 +282,8 @@
   };
   HttpTransport.prototype.start = function (sub) {
     var self = this, family = FAMILIES[sub.family];
-    if (family.append) return startEventStream(sub);
+    // An append family (logs) streams only over the frame protocol; plain HTTP has no route for it.
+    if (family.append) { sub.stopped = false; return sub.onValue(null, "unavailable"); }
     // Each start owns its loop: a poll still in flight from before a stop ends with it.
     var generation = sub.generation = (sub.generation || 0) + 1;
     var last = null;
@@ -317,21 +317,8 @@
   HttpTransport.prototype.stop = function (sub) {
     sub.stopped = true;
     if (sub.timer) clearTimeout(sub.timer);
-    if (sub.source) { sub.source.close(); sub.source = null; }
   };
   HttpTransport.prototype.close = function () {};
-
-  // The logs family keeps the existing Server-Sent Events stream in this implementation.
-  function startEventStream(sub) {
-    sub.stopped = false;
-    sub.fresh = true;
-    var url = httpRequestFor("logs.stream", sub.args).url;
-    var source = sub.source = new EventSource(url);
-    source.onopen = function () { if (!sub.stopped) sub.onValue([], "known"); };
-    // EventSource reconnects by itself and the panel replays the backlog, so the next opening starts afresh.
-    source.onerror = function () { if (!sub.stopped) { sub.fresh = true; sub.onValue(null, "unavailable"); } };
-    source.onmessage = function (event) { if (!sub.stopped) sub.onValue([event.data], "known"); };
-  }
 
   // ---- Frame implementation (20.2 objects over a carrier) -----------------------------------------
   // A carrier opens a link: connect(handlers) returns {send(message), close()} and calls handlers.open(),

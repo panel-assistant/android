@@ -7,7 +7,7 @@ import android.util.Log
  *
  * Without this, WebView writes every console message to logcat as `chromium` at INFO, errors included, so
  * a level floor of WARNING hides every console error. Logged here instead, a console error is an ERROR
- * record of the app source: it reaches the panel's Logs page, Panel Assistant's Logs tab and
+ * record of the app source: it reaches Panel Assistant's Logs tab and
  * its log destination under [TAG], through the same capture as every other app line, and needs
  * no root, no WebView debugging and no relay. The text is redacted before it is written, so logcat itself
  * never holds a secret the page printed.

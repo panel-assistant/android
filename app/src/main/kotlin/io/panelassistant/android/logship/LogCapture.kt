@@ -39,7 +39,7 @@ data class LogCaptureRecord(
 
 /**
  * Shared, demand-driven logcat capture. ONE subprocess and ONE redaction pass feed every consumer —
- * the Panel Assistant log stream and any live viewers on the `:8888` Logs tab — plus a bounded ring of
+ * the Panel Assistant log stream and any live `logs` subscribers on the panel's session — plus a bounded ring of
  * recent lines so a viewer that attaches while capture is already running gets instant backlog.
  *
  * Runs only while it has subscribers (idle-stop): with no Panel Assistant log grant and no viewer connected
@@ -47,11 +47,9 @@ data class LogCaptureRecord(
  *  - [app]: ha-paneld's own-process logcat (its `Log.*` output + the Ktor SLF4J lines) —
  *    own-uid, so readable with no `READ_LOGS` permission and no root.
  *  - [system]: full system logcat through the authenticated helper; unavailable without its LOGCAT capability.
- *  - [webView]: the dashboard WebView's JavaScript console, read over the CDP relay by an in-process
- *    [lineStream] instead of a subprocess (see [WebViewConsoleStream]).
  *
  * Every line is [redact]ed for tokens / passwords / URL secrets as it is captured, so both the
- * remote sink AND the local browser view only ever see scrubbed lines.
+ * remote sink AND every live viewer only ever see scrubbed lines.
  */
 class LogCapture(
     private val scope: CoroutineScope,
@@ -621,14 +619,6 @@ class LogCapture(
             longLogcatRecords = true,
             helperDump = helperDump,
             knownNoise = knownNoise,
-        )
-
-        /** Dashboard WebView console over an existing CDP relay. */
-        fun webView(scope: CoroutineScope) = LogCapture(
-            scope,
-            streamCmd = emptyList(),
-            dumpCmd = { emptyList() },
-            lineStream = WebViewConsoleStream()::run,
         )
 
         // Conservative redaction — strip the obvious secret shapes before a line reaches ANY consumer

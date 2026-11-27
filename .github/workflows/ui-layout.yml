@@ -58,11 +58,10 @@ jobs:
           - { shard: 2 }
           - { shard: 3 }
           - { browser: webkit, pages: configure install setup }
-          - { browser: webkit, pages: logs api }
+          - { browser: webkit, pages: api }
           - { browser: chromium, pages: configure install }
           - { browser: chromium, pages: api entities setup dashboard }
           - { browser: webkit, pages: dashboard entities }
-          - { browser: chromium, pages: logs }
     name: ${{ matrix.shard && format('suite · {0}/3', matrix.shard) || format('layout · {0} · {1}', matrix.browser, matrix.pages) }}
     env:
       LAYOUT_PAGE_LIST: ${{ matrix.pages }}

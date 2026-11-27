@@ -1,6 +1,6 @@
 // Over HTTP the page transport marks a family unavailable when a read fails and sends a fresh known value when it
-// recovers, even one equal to the value before the failure, as the socket door does; and the logs family follows
-// the selected source.
+// recovers, even one equal to the value before the failure, as the socket door does; and the logs family, which has
+// no HTTP route, is unavailable.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -52,10 +52,14 @@ test('a failing family read is unavailable and an identical recovery is known ag
   handle.close();
 });
 
-test('the logs family follows the selected source', async () => {
-  const opened = [];
-  class EventSource { constructor(url) { opened.push(String(url)); } close() {} }
-  const { transport } = load(() => reply(200, '{}'), { EventSource });
-  for (const name of ['app', 'system', 'webview']) transport.subscribe('logs', () => {}, { source: name }).close();
-  assert.deepEqual(opened.map((url) => new URL(url, 'http://panel.test/').searchParams.get('source')), ['app', 'system', 'webview']);
+test('the logs family is unavailable over HTTP and asks the panel for nothing', async () => {
+  let fetched = 0;
+  const { transport, timers } = load(() => { fetched++; return reply(200, '{}'); });
+  const seen = [];
+  const handle = transport.subscribe('logs', (value, state) => seen.push(state + ' ' + JSON.stringify(value)), { source: 'app' });
+  await settle();
+  assert.deepEqual(seen, ['unavailable null']);
+  assert.equal(fetched, 0);
+  assert.equal(timers.length, 0);
+  handle.close();
 });

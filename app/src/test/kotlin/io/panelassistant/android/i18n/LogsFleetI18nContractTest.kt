@@ -15,44 +15,12 @@ class LogsFleetI18nContractTest {
     private val releaseTargetLocales = AppLocale.RELEASE_LOCALES.filterNot { it == AppLocale.ENGLISH }
 
     private val expectedKeys = mapOf(
-        "logs" to setOf(
-            "logs.action.clear",
-            "logs.action.follow",
-            "logs.action.pause",
-            "logs.action.resume",
-            "logs.filter.placeholder",
-            "logs.level.debug",
-            "logs.level.error",
-            "logs.level.info",
-            "logs.level.minimum",
-            "logs.level.verbose",
-            "logs.level.warning",
-            "logs.note.privacy",
-            "logs.note.raw_stream",
-            "logs.note.sources",
-            "logs.source.app",
-            "logs.source.system",
-            "logs.source.system_root_check",
-            "logs.source.webview",
-            "logs.source.webview_hint",
-            "logs.state.app_live",
-            "logs.state.app_paused",
-            "logs.state.connecting",
-            "logs.state.hidden",
-            "logs.state.reconnecting",
-            "logs.state.system_live",
-            "logs.state.system_paused",
-            "logs.state.webview_live",
-            "logs.state.webview_paused",
-            "logs.title",
-        ),
+        "logs" to setOf("logs.management.central"),
     )
 
     @Test fun `Logs and Fleet catalogue contract matches the literal consumer keys`() {
         expectedKeys.forEach { (surface, expected) ->
-            val browserScript = if (surface == "logs") File(assets, "logs.js").readText() else ""
-            val consumed = literalKeys(serverSource, surface, "strings\\.get") +
-                literalKeys(browserScript, surface, "i18nText")
+            val consumed = literalKeys(serverSource, surface, "strings\\.get")
             assertEquals("$surface must consume its complete bounded catalogue slice", expected, consumed)
             expected.forEach { key ->
                 val entry = sourceCatalogue.strings[key]
@@ -74,7 +42,7 @@ class LogsFleetI18nContractTest {
             assertEquals(
                 "shared hidden fallback must be represented for /$surface",
                 listOf("de", "en"),
-                strings.languages(setOf("shell.", "$surface.")),
+                strings.languages(setOf("shell.", "$surface.management.")),
             )
         }
     }

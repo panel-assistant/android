@@ -29,6 +29,8 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
             key in KEEP_ADB_OFF_PENDING_TRANSLATION ||
             // The REST API setting has explicit English fallback records pending its translation pass.
             key in REST_API_PENDING_TRANSLATION ||
+            // The retired Logs page's pointer has explicit English fallback records pending its translation pass.
+            key in LOGS_POINTER_PENDING_TRANSLATION ||
             EarlyAccessReviewHold.holds(locale, key, translated)
 }
 
@@ -53,6 +55,9 @@ internal val KEEP_ADB_OFF_PENDING_TRANSLATION = setOf(
     "configure.network_adb.kept_off", "settings.adb_keep_off.help", "settings.adb_keep_off.label",
     "settings.adb_keep_off.summary",
 )
+
+/** English records the Logs page retirement added; the translation pass that reviews them removes this set. */
+internal val LOGS_POINTER_PENDING_TRANSLATION = setOf("logs.management.central")
 
 /** English records the REST API setting added; the translation pass that reviews them removes this set. */
 internal val REST_API_PENDING_TRANSLATION = setOf(

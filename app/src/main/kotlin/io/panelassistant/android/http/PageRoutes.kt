@@ -183,17 +183,31 @@ internal fun Route.installPageRoute(
 internal fun Route.logsPageRoute(
     requestStrings: (OpCall) -> AppStrings,
     pages: () -> PageShell,
-    httpPort: () -> Int,
+    buildToken: () -> String,
 ) = ops {
     served("/logs", name = "page.logs") {
+        // Older Panel Assistant versions can still request this page over the embed transport.
+        val embed = call.embedMode()
+        if (!call.origin.isUser || embed == null) {
+            return@served call.respondText("", status = HttpStatusCode.NotFound)
+        }
         val strings = requestStrings(call)
         call.response.headers.append(HttpHeaders.Vary, HttpHeaders.AcceptLanguage)
         call.response.headers.append(
             HttpHeaders.ContentLanguage,
-            strings.languages(setOf("shell.", "logs.")).joinToString(", "),
+            strings.languages(setOf("shell.", "logs.management.")).joinToString(", "),
         )
         call.respondText(
-            pages().page("logs", strings.get("shell.nav.logs"), logsBody(strings, httpPort()), strings, call.embedMode()),
+            pages().pageShell(
+                // Older PA proxies redirect an embedded page whose navigation has no active tab.
+                active = null,
+                sectionTitle = strings.get("shell.nav.logs"),
+                bodyAttrs = """data-build="${buildToken()}"""",
+                rightControls = "",
+                body = logsBody(strings),
+                strings = strings,
+                embed = embed,
+            ),
             ContentType.Text.Html,
         )
     }

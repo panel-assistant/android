@@ -18,7 +18,7 @@ import org.junit.Test
 class SidebarPageHttpTest {
     private val pages = mapOf(
         "info" to "/", "configure" to "/configure", "setup" to "/setup",
-        "install" to "/install", "logs" to "/logs", "entities" to "/entities",
+        "install" to "/install", "entities" to "/entities",
     )
 
     private fun relay(fixture: PaneldServerHttpFixture, op: String, args: JSONObject): io.panelassistant.android.ManageReply {
