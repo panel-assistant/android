@@ -138,13 +138,13 @@ internal class StubTest : PanelRuntimeRig() {
                     requireNotNull(Regex("<div class=\"nav\">(.*?)</div>").find(page)).groupValues[1],
                 ).map { it.groupValues[1] }.toList()
                 val plain = relayed(JSONObject())
-                assertTrue("an ordinary page links its install and logs tabs", tabs(plain).containsAll(listOf("install", "logs")))
+                assertTrue("an ordinary page links its dashboard and install tabs", tabs(plain).containsAll(listOf("./", "install")))
                 assertFalse("only an embedded page uses the relay", Regex("<body[^>]*data-ui-relay").containsMatchIn(plain))
-                val embedded = relayed(JSONObject().put("embed", "v=1;theme=dark;hide=install,logs").put("lang", "de"))
+                val embedded = relayed(JSONObject().put("embed", "v=1;theme=dark;hide=dashboard,install").put("lang", "de"))
                 assertTrue(Regex("<body[^>]*data-ui-relay").containsMatchIn(embedded))
                 assertFalse("an embedded page never opens the stub's socket", Regex("<body[^>]*data-ui-socket").containsMatchIn(embedded))
                 assertTrue(embedded.contains("data-theme=\"dark\""))
-                assertEquals("the named tabs are hidden, the rest stay", tabs(plain) - listOf("install", "logs"), tabs(embedded))
+                assertEquals("the named tabs are hidden, the rest stay", tabs(plain) - listOf("./", "install"), tabs(embedded))
                 assertTrue("the explicit language still applies", embedded.contains("<html lang=\"de\""))
             }
         }

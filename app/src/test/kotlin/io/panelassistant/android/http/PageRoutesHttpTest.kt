@@ -59,6 +59,44 @@ class PageRoutesHttpTest {
         }
     }
 
+    @Test fun `retired logs viewer is no longer served to a browser`() {
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.enablePages()
+            testApplication {
+                application { fixture.mount(this) }
+                val response = client.get("/logs?lang=en") {
+                    header(HttpHeaders.Cookie, "wiz_escape=1")
+                    header(HttpHeaders.Accept, "text/html")
+                }
+                assertEquals(HttpStatusCode.NotFound, response.status)
+                assertFalse(response.bodyAsText().contains("id=\"lg-out\""))
+            }
+        }
+    }
+
+    @Test fun `legacy embedded Logs page points to Panel Assistant's central Logs`() {
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.enablePages()
+            testApplication {
+                application { fixture.mount(this) }
+                startApplication()
+                val answer = java.util.concurrent.LinkedBlockingQueue<io.panelassistant.android.ManageReply>()
+                fixture.door.manage(
+                    java.util.UUID.randomUUID().toString(), "page.logs", JSONObject().put("embed", "v=1;lang=en"),
+                    io.panelassistant.android.CommandOrigin.user("0123456789abcdef0123456789abcdef").withConnection("relay-1"),
+                ) { answer.put(it) }
+                val reply = requireNotNull(answer.poll(20, java.util.concurrent.TimeUnit.SECONDS))
+                assertEquals(reply.toString(), "applied", reply.outcome)
+                val html = reply.result as String
+                assertTrue(html, html.contains("<p id=\"logs-management\">Panel logs are in Panel Assistant: All panels, Logs.</p>"))
+                assertTrue(Regex("<body[^>]*data-ui-relay").containsMatchIn(html))
+                assertFalse("the pointer carries no navigation", html.contains("class=\"nav\""))
+                assertFalse(html.contains("id=\"lg-out\""))
+                assertFalse(html.contains("assets/logs.js"))
+            }
+        }
+    }
+
     @Test fun `configure navigation does not offer a local profile tab`() {
         PaneldServerHttpFixture().use { fixture ->
             fixture.enablePages()
@@ -72,6 +110,7 @@ class PageRoutesHttpTest {
                 val html = response.bodyAsText()
                 assertTrue(html.contains("class=\"nav\""))
                 assertFalse(Regex("""<a href="profiles(?:[?"#])""").containsMatchIn(html))
+                assertFalse(Regex("""<a href="logs(?:[?"#])""").containsMatchIn(html))
             }
         }
     }
@@ -229,7 +268,6 @@ class PageRoutesHttpTest {
                 for ((path, marker) in listOf(
                     "setup" to "id=\"wiz-step\"",
                     "entities" to "entities.disabled.title",
-                    "logs" to "id=\"lg-out\"",
                 )) {
                     val response = client.get("/$path?lang=zh-Hans") {
                         header(HttpHeaders.Cookie, "wiz_escape=1")

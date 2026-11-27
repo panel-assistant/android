@@ -2,8 +2,7 @@ package io.panelassistant.android.dashboard
 
 import io.panelassistant.android.testsupport.Node
 import java.io.File
-import io.panelassistant.android.logship.CdpConsoleMapper
-import io.panelassistant.android.logship.LogCapture
+import io.panelassistant.android.logship.DashboardConsoleLog
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -46,16 +45,16 @@ class DashboardRejectionLoggingTest {
                 window.top={};
                 ${InjectionScript.rejectionLoggingJs()}
                 reject('one listener');assert.equal(records.length,0);
-                process.stdout.write(JSON.stringify({method:'Runtime.consoleAPICalled',params:{type:'error',timestamp:1,args:[{type:'string',value:longRecord+'\n'+reject({access_token:'sensitive-token-value',message:'request rejected'})}]}}));
+                process.stdout.write(longRecord+'\n'+reject({access_token:'sensitive-token-value',message:'request rejected'}));
             """.trimIndent())
             val (code, output) = Node.run(harness.absolutePath)
             assertEquals(output, 0, code)
-            val event = requireNotNull(CdpConsoleMapper.map(output))
-            val captured = CdpConsoleMapper.format(event.level, event.text, event.timestampMs)
-            assertTrue(captured.contains("E webview/console: Unhandled promise rejection: Error: long reason"))
+            // The record as the dashboard's console handler logs it: one app log line under the console tag.
+            assertTrue(output.contains("sensitive-token-value"))
+            val captured = DashboardConsoleLog.text(output, sourceId = null, line = 0)
+            assertTrue(captured, captured.startsWith("Unhandled promise rejection: Error: long reason"))
             assertTrue(captured.contains("at failingCard (card.js:42:7)"))
-            assertTrue(captured.contains("sensitive-token-value"))
-            assertTrue(!LogCapture.redact(captured).contains("sensitive-token-value"))
+            assertTrue(!captured.contains("sensitive-token-value"))
         } finally {
             harness.delete()
         }

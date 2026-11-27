@@ -123,12 +123,10 @@ class PaneldServer internal constructor(
     // picker's "Recommended" group).
     private val tame: TameController,
     private val tameProfileCandidates: List<TameCandidate> = emptyList(),
-    // Live log viewer sources (Logs tab / SSE stream). App = own-process logcat (no root); system =
-    // full logcat via su, gated on Su.available() at request time. Null → the viewer 404s.
+    // Sources of the session `logs` family. App = own-process logcat (no root); system = full logcat
+    // through the helper, gated on its LOGCAT capability at subscribe time. Null → the source is unavailable.
     private val logApp: LogCapture? = null,
     private val logSystem: LogCapture? = null,
-    // Dashboard WebView console over the owner-started CDP relay.
-    private val logWebView: LogCapture? = null,
     private val systemLogAvailable: () -> Boolean = ::systemLogReadable,
     // EFFECTIVE backlight (sysfs actual_brightness via BrightnessController, cached) — the sensors
     // endpoint + Live-state row report what the hardware is doing, not just the Android setting.
@@ -458,7 +456,7 @@ class PaneldServer internal constructor(
                         ?.integrationVersion
                 }
                 installPageRoute(::requestStrings, { pages }) { strings -> installPageHandler().body(strings) }
-                logsPageRoute(::requestStrings, { pages }) { config.httpPort }
+                logsPageRoute(::requestStrings, { pages }, ::buildToken)
                 entitiesPageRoute(::requestStrings, { pages }, { config.dashboardEntityServerManaged }) { config.dashboardEntityLearningEnabled && effectiveDashboardIsBuiltin() }
                 // Self-contained REST API explorer (no Swagger-UI CDN bundle) + the OpenAPI spec it
                 // renders — the spec also imports into Swagger/Postman for fleet tooling.
@@ -569,11 +567,7 @@ class PaneldServer internal constructor(
                         refreshStorage = refreshStorageHealth,
                         cachedStorage = storageHealth,
                     )
-                    loggingRoutes(
-                        logApp, logSystem, logWebView, systemLogAvailable,
-                        admitActiveRead = { admitActiveRead(it) },
-                        observeRestApiOptOut = config::observeRestApiOptOut,
-                    )
+                    loggingRoutes(logApp, logSystem, systemLogAvailable)
                     powerSafetyRoutes(
                         config, powerSafety,
                         powerSafetyAdvisory = { pageHealth.powerSafetyAdvisory(managementObservations.snapStaleOk().privilege, { profile.appCanSu }, powerSafety) },
@@ -1143,7 +1137,7 @@ class PaneldServer internal constructor(
         /** HTML pages that follow the panel into guided setup while it is waiting on a person. `/setup`
          *  itself, the API, assets and the OAuth callback are deliberately absent. */
         internal val WIZARD_REDIRECT_PAGES = setOf(
-            "/", "/configure", "/install", "/logs", "/entities", "/api",
+            "/", "/configure", "/install", "/entities", "/api",
         )
 
 

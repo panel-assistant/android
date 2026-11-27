@@ -5,7 +5,6 @@ import configure from './configure.mjs';
 import setup from './setup.mjs';
 import entities from './entities.mjs';
 import install from './install.mjs';
-import logs from './logs.mjs';
 import api from './api.mjs';
 
-export const PAGES = [dashboard, configure, setup, entities, install, logs, api];
+export const PAGES = [dashboard, configure, setup, entities, install, api];

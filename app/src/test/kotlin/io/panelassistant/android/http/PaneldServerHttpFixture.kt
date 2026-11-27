@@ -45,7 +45,6 @@ internal class PaneldServerHttpFixture(
     repairPowerSafety: () -> io.panelassistant.android.control.PowerSafetyRepairResult = { error("Unexpected power repair") },
     logApp: io.panelassistant.android.logship.LogCapture? = null,
     logSystem: io.panelassistant.android.logship.LogCapture? = null,
-    logWebView: io.panelassistant.android.logship.LogCapture? = null,
     systemLogAvailable: () -> Boolean = { false },
     /** Whether the panel's system font replaces Roboto (PanelFont.bundled). */
     panelFont: Boolean = false,
@@ -214,7 +213,6 @@ internal class PaneldServerHttpFixture(
         field("systemLogAvailable", systemLogAvailable)
         if (logApp != null) field("logApp", logApp)
         if (logSystem != null) field("logSystem", logSystem)
-        if (logWebView != null) field("logWebView", logWebView)
         field("powerSafety", powerSafety)
         field("onRepairPowerSafety", repairPowerSafety)
         field("freshPowerSafetyRepairCapability", { io.panelassistant.android.control.PowerRepairCapability.APP_ONLY })

@@ -397,7 +397,6 @@ class PaneldService internal constructor(
     private lateinit var wifiOutageTracker: WifiOutageTracker
     private lateinit var logCaptureApp: LogCapture
     private lateinit var logCaptureSystem: LogCapture
-    private lateinit var logCaptureWebView: LogCapture
 
     // Controllers are fields so the network runtime can be rebuilt on a panel_id change.
     private lateinit var haLinks: ServiceHaLinks
@@ -735,9 +734,6 @@ class PaneldService internal constructor(
             helperDump = HelperClient::logcatDump,
             knownNoise = { profile.knownLogNoise },
         )
-        // The dashboard's JavaScript console, read over a CDP relay the user started, only while a Logs
-        // viewer follows it.
-        logCaptureWebView = LogCapture.webView(scope)
 
         displayPower.buildControllers()
         voiceAudio.buildAnnouncements()
@@ -900,8 +896,8 @@ class PaneldService internal constructor(
             recommendedFontScale = profile.recommendedFontScale,
             // Vendor taming: the controller and this panel's curated recommendations (picker group 1).
             tame = controls.tame, tameProfileCandidates = profile.tameVendorCandidates,
-            // Live log viewer sources (Logs tab). System is gated on Su.available() per request.
-            logApp = logCaptureApp, logSystem = logCaptureSystem, logWebView = logCaptureWebView,
+            // Sources of the session `logs` family. System is gated on the helper's LOGCAT capability per subscription.
+            logApp = logCaptureApp, logSystem = logCaptureSystem,
             effectiveBrightness = { displayPower.brightness.getBrightness() },
             onRepairCompanionUrl = componentOperations::repairCompanionUrl,
             onInstallComponent = { name, action, version -> componentOperations.installComponent(name, action, version) },
@@ -2272,7 +2268,6 @@ class PaneldService internal constructor(
             closeOwner("performance reader") { io.panelassistant.android.http.PerfReader.stop() }
             closeOwner("app log capture") { logCaptureApp.close() }
             closeOwner("system log capture") { logCaptureSystem.close() }
-            closeOwner("webview console capture") { logCaptureWebView.close() }
         }
         if (!stopped) Log.w(TAG, "runtime teardown exceeded the service deadline; cleanup continues on its owner thread")
         if (!httpOwnersStopped.get()) Log.w(TAG, "HTTP owners did not stop cleanly before learner teardown")

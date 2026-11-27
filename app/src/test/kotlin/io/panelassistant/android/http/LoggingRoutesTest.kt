@@ -3,7 +3,6 @@ package io.panelassistant.android.http
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
-import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
@@ -33,34 +32,29 @@ class LoggingRoutesTest {
         }
     }
 
-    @Test fun `full mount preserves logging refusals`() {
-        PaneldServerHttpFixture().use { fixture ->
-            testApplication {
-                application { fixture.mount(this) }
-                val cases = listOf(
-                    "app" to (HttpStatusCode.NotFound to "log viewer unavailable\n"),
-                    "webview" to (HttpStatusCode.NotFound to "log viewer unavailable\n"),
-                    "system" to (HttpStatusCode.ServiceUnavailable to "system log needs a LOGCAT helper\n"),
-                    "app-raw" to (HttpStatusCode.NotFound to "log viewer unavailable\n"),
-                    "webview-raw" to (HttpStatusCode.NotFound to "log viewer unavailable\n"),
-                    "system-raw" to (HttpStatusCode.ServiceUnavailable to "system log needs a LOGCAT helper\n"),
-                    "invalid" to (HttpStatusCode.BadRequest to "unknown source 'invalid' (app|system|webview)\n"),
-                )
-                for ((source, expected) in cases) {
-                    val response = client.get("/api/v1/logs/stream?source=$source")
-                    assertEquals(expected.first, response.status)
-                    assertEquals(expected.second, response.bodyAsText())
-                    assertEquals("DENY", response.headers["X-Frame-Options"])
+    @Test fun `the retired live log stream answers gone for every source`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            PaneldServerHttpFixture(
+                logApp = LogCapture(scope, streamCmd = emptyList(), dumpCmd = { emptyList() }, lineStream = { awaitCancellation() }),
+                systemLogAvailable = { true },
+            ).use { fixture ->
+                testApplication {
+                    application { fixture.mount(this) }
+                    for (query in listOf("", "?source=app", "?source=system-raw", "?source=webview")) {
+                        val response = client.get("/api/v1/logs/stream$query")
+                        assertEquals(query, HttpStatusCode.Gone, response.status)
+                        assertEquals(query, StubEndpoints.GONE_BODY, response.bodyAsText())
+                    }
                 }
-                val refused = client.get("/api/v1/logs/stream") { header("Sec-Fetch-Site", "cross-site") }
-                assertEquals(HttpStatusCode.Forbidden, refused.status)
-                assertEquals("refused: this panel does not serve active reads to another site.\n", refused.bodyAsText())
             }
+        } finally {
+            scope.cancel()
         }
     }
 
-    /** The `logs` family over the socket follows the selected source under the stream's checks (protocol 20.4). */
-    @Test fun `each log source over the socket shows its own lines and the stream's refusals are unavailable`() {
+    /** The `logs` family over the socket follows the selected source (protocol 20.4). */
+    @Test fun `each log source over the socket shows its own lines and a source it cannot follow is unavailable`() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         fun capture(line: String) = LogCapture(
             scope, streamCmd = emptyList(), dumpCmd = { emptyList() },
@@ -71,7 +65,6 @@ class LoggingRoutesTest {
             PaneldServerHttpFixture(
                 logApp = capture("app-source-line"),
                 logSystem = capture("system-source-line"),
-                logWebView = capture("webview-source-line"),
                 systemLogAvailable = { systemReadable.get() },
             ).use { fixture ->
                 testApplication {
@@ -98,21 +91,21 @@ class LoggingRoutesTest {
                             seen
                         }
 
-                        for (source in listOf("app", "system", "webview", "app-raw", "system-raw", "webview-raw")) {
+                        for (source in listOf("app", "system", "app-raw", "system-raw")) {
                             val id = subscribe(source)
                             val seen = observe(id) { it.contains("-source-line") }
                             assertTrue(seen.toString(), seen.all { it.startsWith("known ") })
                             val lines = seen.joinToString()
                             val selected = source.removeSuffix("-raw")
                             assertTrue(lines, lines.contains("$selected-source-line"))
-                            for (other in listOf("app", "system", "webview") - selected) {
+                            for (other in listOf("app", "system") - selected) {
                                 assertFalse("$source shows $other: $lines", lines.contains("$other-source-line"))
                             }
                             unsubscribe(id)
                         }
 
                         systemReadable.set(false)
-                        for (source in listOf("system", "system-raw", "invalid")) {
+                        for (source in listOf("system", "system-raw", "webview", "webview-raw", "invalid")) {
                             val id = subscribe(source)
                             assertEquals(listOf("unavailable null"), observe(id) { it.startsWith("unavailable") })
                             unsubscribe(id)

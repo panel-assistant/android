@@ -1183,7 +1183,6 @@ class CatalogueTest(unittest.TestCase):
             "dashboard.live.volume": "Volume",
             "entities.disabled.badge": "experimental",
             "install.display.badge.experimental": "experimental",
-            "logs.source.app": "App",
             "profiles.catalog.option.local": "{name} · Local · {revision}",
             "profiles.maturity.experimental": "experimental",
             "profiles.origin.local": "Local",

@@ -49,7 +49,7 @@ internal object StubEndpoints {
     /** The rendered pages and the `page.<name>` each one answers. */
     val PAGES: Map<String, String> = linkedMapOf(
         "/" to "info", "/configure" to "configure", "/setup" to "setup",
-        "/install" to "install", "/logs" to "logs", "/entities" to "entities",
+        "/install" to "install", "/entities" to "entities",
     )
     val HEALTH = listOf("/health", "/api/v1/health")
     val DIAG = listOf("/diag", "/api/v1/diag")
@@ -79,7 +79,7 @@ internal object StubEndpoints {
         "/api/v1/proximity/threshold",
         "/api/v1/config/probe-log-sink", "/api/v1/logship/status", "/api/v1/perf/costs", "/api/v1/perf/history",
         "/api/v1/power-safety/state", "/api/v1/provisioning/plan", "/api/v1/provisioning/plan.txt",
-        "/api/v1/sensortrace", "/api/v1/ui/layout",
+        "/api/v1/sensortrace", "/api/v1/ui/layout", "/api/v1/logs/stream",
     )
 
     val GONE_BODY: String = JSONObject().put("error", "gone").put("docs", "https://github.com/panel-assistant/android/releases").toString()
