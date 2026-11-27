@@ -476,6 +476,7 @@ internal class LocalAdbRuntime(
         // A held helper lock clears by itself, so Panel Assistant may send the same command again.
         // The wire code must be one the transport contract lists; the helper reason rides in the result.
         fun busy() = PanelAssistantManageReply("failed", "failed", JSONObject().put("code", "busy"))
+        fun unavailable() = PanelAssistantManageReply("failed", "failed", JSONObject().put("code", "local_adb_unavailable"))
         val (current, requestNonce) = RemoteDebugSecurityTransitionGate.withLock { generation.get() to nonce }
         val command = if (op == "adb.shell") (args.opt("command") as? String)?.toByteArray(Charsets.UTF_8) else null
         val rawTimeout = args.opt("timeout_ms")
@@ -529,13 +530,13 @@ internal class LocalAdbRuntime(
                                 }
                                 false -> {
                                     if (runCatching { readOwnerState()?.managed }.getOrNull() == true) runCatching { helperOpened(false) }
-                                    PanelAssistantManageReply("failed", "local_adb_unavailable", null)
+                                    unavailable()
                                 }
                                 null -> refused("expired")
                             }
                         }
                     } catch (_: Exception) {
-                        PanelAssistantManageReply("failed", "local_adb_unavailable", null)
+                        unavailable()
                     }
                 }
                 return@withContext if (op == "adb.recover") withEffects { execute() } else shells.withLock { execute() }
@@ -565,8 +566,7 @@ internal class LocalAdbRuntime(
                     }
                     PanelAssistantManageReply("applied", null, result)
                 } catch (_: Exception) {
-                    val code = if (leasedPrepare || release != null) "failed" else "local_adb_unavailable"
-                    PanelAssistantManageReply("failed", code, null)
+                    if (leasedPrepare || release != null) PanelAssistantManageReply("failed", "failed", null) else unavailable()
                 }
             }
         }

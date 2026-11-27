@@ -129,9 +129,7 @@ class LocalAdbAssetTest {
             val runtime = backgroundScope.runtime(asset)
 
             val failed = runtime.prepareAsset()
-            assertEquals("failed", failed.outcome)
-            assertEquals("local_adb_unavailable", failed.code)
-            assertNull(failed.result)
+            ManageReplyVectors.assertWire("command_result_manage_local_adb_unavailable", failed)
             assertEquals(emptyList<String>(), cache.resolve("adb-recovery").list()!!.toList())
 
             rejectHelperMode = false

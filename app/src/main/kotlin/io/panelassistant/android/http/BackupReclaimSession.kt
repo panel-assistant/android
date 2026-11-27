@@ -3,6 +3,7 @@ package io.panelassistant.android.http
 import io.panelassistant.android.dashboard.SupersededDatabaseBackups
 import io.panelassistant.android.panelassistant.BackupReclaimAdmission
 import io.panelassistant.android.panelassistant.PanelAssistantBlobs
+import io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor
 import io.panelassistant.android.panelassistant.PanelAssistantManageReply
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.sensors.HaApiSession
@@ -75,5 +76,15 @@ internal suspend fun reclaimDatabaseBackup(
 private fun reclaimApplied(body: JSONObject) =
     PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, body)
 
-private fun reclaimRefused(reason: String) =
-    PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_REFUSED, reason, null)
+/** The wire code must be one the transport contract lists; the specific reason rides in the result. */
+internal fun reclaimRefused(reason: String) = PanelAssistantManageReply(
+    PanelAssistantTransportProtocol.OUTCOME_REFUSED,
+    when (reason) {
+        // Panel Assistant skips a panel that answers unknown_command, so a panel with no backup store costs no wait.
+        "unsupported" -> PanelAssistantCommandProcessor.CODE_UNKNOWN_COMMAND
+        "invalid-request" -> PanelAssistantCommandProcessor.CODE_INVALID_VALUE
+        "session_closed", PanelAssistantCommandProcessor.CODE_EXPIRED -> PanelAssistantCommandProcessor.CODE_EXPIRED
+        else -> PanelAssistantCommandProcessor.CODE_FAILED
+    },
+    JSONObject().put("code", reason),
+)

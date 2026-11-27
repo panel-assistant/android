@@ -857,7 +857,7 @@ class PaneldServer internal constructor(
         val routes = controlPlane()
         if (op == "backup_reclaim_preview") {
             val refused = admit.run { null }
-            if (refused != null) return PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_REFUSED, refused, null)
+            if (refused != null) return reclaimRefused(refused)
             val carrier = blobs.forSession(authenticated) { admit.run { null } == null }
             return checkNotNull(ControlPlaneSessionOps.request(op, args, routes, carrier))
         }
