@@ -4,6 +4,7 @@ import android.os.SystemClock
 import android.util.Log
 import io.panelassistant.android.Config
 import io.panelassistant.android.config.SettingValue
+import io.panelassistant.android.control.AppState
 import io.panelassistant.android.control.InteractiveController
 import io.panelassistant.android.control.DeviceCredentialRebootRefusalException
 import io.panelassistant.android.control.SystemController
@@ -70,6 +71,7 @@ internal class RemoteControlRoutes(
                         config.dashboardPackage,
                         launch = { system.endDream(); system.launchHome(it) },
                         reload = { system.endDream(); system.reloadDashboard(it) },
+                        shown = { system.dashboardState(it) == AppState.FG },
                     )
                 ) true else when (command.name) {
                     "back" -> interactive.back()

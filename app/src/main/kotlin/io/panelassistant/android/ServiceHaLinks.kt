@@ -261,6 +261,7 @@ internal class ServiceHaLinks(
                 }.getOrDefault(emptyList())
                 io.panelassistant.android.util.localPanelAddresses(primary)
             },
+            screenAccess = { server().screenAccess() },
             reporter = panelAssistantReporter,
             observeForHello = {
                 val observed = runtime().observe() ?: return@PanelAssistantTransportOwner false

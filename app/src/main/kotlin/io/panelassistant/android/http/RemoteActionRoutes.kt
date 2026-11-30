@@ -19,12 +19,15 @@ internal fun executeRemoteDashboardAction(
     dashboardPackage: String,
     launch: (String) -> Unit,
     reload: (String) -> Unit,
+    shown: (String) -> Boolean = { false },
 ): Boolean = when (action) {
     "dashboard" -> { launch(dashboardPackage); true }
     "reload" -> { reload(dashboardPackage); true }
+    // Panel Assistant's one Dashboard button: bring the dashboard forward, or reload it when it is already in front.
+    "dashboard_or_reload" -> { if (shown(dashboardPackage)) reload(dashboardPackage) else launch(dashboardPackage); true }
     else -> false
 }
 
 internal val REMOTE_ACTIONS = setOf(
-    "back", "recents", "launcher", "admin_launcher", "dashboard", "reload", "reboot", "volup", "voldn",
+    "back", "recents", "launcher", "admin_launcher", "dashboard", "reload", "dashboard_or_reload", "reboot", "volup", "voldn",
 )

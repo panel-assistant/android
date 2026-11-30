@@ -229,6 +229,8 @@ internal class PanelAssistantTransportOwner(
     private val voiceStream: PanelAssistantVoiceStream? = null,
     /** Fresh interface addresses for each hello; independent of demand identity. */
     private val addresses: () -> List<String> = { emptyList() },
+    /** Fresh screen view and control readiness for each hello; null states nothing. */
+    private val screenAccess: () -> JSONObject? = { null },
     private val onConnection: (io.panelassistant.android.sensors.HaApiSession, PanelAssistantSession) -> Boolean = { _, _ -> true },
     private val checkPreferred: suspend () -> Boolean = { false },
     private val onTransportFailure: (HaConnectionRoute) -> Unit = {},
@@ -716,6 +718,13 @@ internal class PanelAssistantTransportOwner(
         } catch (_: Exception) {
             emptyList()
         }
+        val screenAccessOffer = try {
+            screenAccess()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
         val logOffer = logs?.hello()
         val sharedSettingsOffer = sharedSettings?.let(PanelAssistantSharedSettings::offer)
         val bluetoothOffer = bluetooth?.hello()
@@ -739,7 +748,7 @@ internal class PanelAssistantTransportOwner(
             helloId, demand.identity, helloOffered, described, unsupported, currentAddresses, voiceStreamClientId, logOffer,
             sharedSettingsOffer, bluetoothOffer, presenceOffer,
             restApiFallback = offerRestFallback, notificationAudio = notificationAudioOffered,
-            readdSetupProof = offeredReaddProof,
+            readdSetupProof = offeredReaddProof, screenAccess = screenAccessOffer,
         )
         connection.send(hello())
         val deadline = monotonicMillis() + helloTimeoutMs

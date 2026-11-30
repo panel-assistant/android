@@ -202,6 +202,25 @@ class PanelAssistantPresenceTest {
         owner.close()
     }
 
+    @Test fun `the hello states what the screen view can do, and a failing probe states nothing`() = runTest {
+        val access = JSONObject().put("view", true).put("control", false)
+        val connection = FakeConnection()
+        val owner = owner(connection, PanelAssistantSessionRequests(offer = { null }), screenAccess = { access })
+        owner.replaceDemand(DEMAND)
+        runCurrent()
+        assertEquals(access.toString(), JSONObject(connection.sent.first()).getJSONObject("screen_access").toString())
+        owner.close()
+
+        val failing = FakeConnection()
+        val other = owner(failing, PanelAssistantSessionRequests(offer = { null }), screenAccess = { error("server not ready") })
+        other.replaceDemand(DEMAND)
+        runCurrent()
+        val hello = JSONObject(failing.sent.first())
+        assertFalse("a probe that throws states nothing", hello.has("screen_access"))
+        assertEquals(PanelAssistantTransportPhase.CONNECTED, other.status.phase)
+        other.close()
+    }
+
     @Test fun `a refused read carries Panel Assistant's code, and one with no session times out`() = runTest {
         val requests = PanelAssistantSessionRequests(offer = { null })
         assertEquals("an interactive read does not wait for a session", PanelAssistantHaReads.CODE_NO_SESSION,
@@ -423,6 +442,7 @@ class PanelAssistantPresenceTest {
     private fun TestScope.owner(
         connection: FakeConnection,
         requests: PanelAssistantSessionRequests,
+        screenAccess: () -> JSONObject? = { null },
         onConnection: (HaApiSession, PanelAssistantSession) -> Boolean = { _, _ -> true },
     ) = PanelAssistantTransportOwner(
         scope = backgroundScope,
@@ -436,6 +456,7 @@ class PanelAssistantPresenceTest {
         observeForHello = { true },
         onConnection = onConnection,
         requests = requests,
+        screenAccess = screenAccess,
     )
 
     /** Panel Assistant's side of the socket: accepts the hello with [RESULT] and answers the panel's requests. */
