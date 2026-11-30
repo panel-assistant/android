@@ -3174,17 +3174,17 @@
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.buttons_accessibility_not_verified": {
-      "text": "Tastenerfassung per Bedienungshilfe funktioniert; {count} profilierte physische Taste(n) nicht verifiziert ({detail})",
+      "text": "Tastenerfassung per Bedienungshilfe funktioniert; {count} physische Taste(n) aus dem Profil nicht verifiziert ({detail})",
       "sourceHash": "2366eae11f0e73209eaa8b91085c954f0589c330a03adb4f65f21c0e28834267",
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.buttons_accessibility_unverified_stream": {
-      "text": "Tastenerfassung per Bedienungshilfe plus {count} profilierte physische Taste(n) mit nicht verifiziertem Datenstrom ({detail})",
+      "text": "Tastenerfassung per Bedienungshilfe sowie {count} physische Taste(n) aus dem Profil mit nicht verifiziertem Datenstrom ({detail})",
       "sourceHash": "8f449ea1b2498436029c2ffd0a3f0b3ef1a1cf854ea8abce1dc3dd71ca6311dd",
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.buttons_accessibility_verified": {
-      "text": "Tastenerfassung per Bedienungshilfe sowie {count} profilierte physische Taste(n) mit verifiziertem Datenstrom des Hilfs-Daemons",
+      "text": "Tastenerfassung per Bedienungshilfe sowie {count} physische Taste(n) aus dem Profil mit verifiziertem Datenstrom des Hilfs-Daemons",
       "sourceHash": "8118541dec6bfaa414789c7f81da23fcdf1f47996565b62c7aaf5e349e0456b9",
       "state": "machine-cross-checked"
     },
@@ -3194,27 +3194,27 @@
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.buttons_not_verified": {
-      "text": "{count} profilierte physische Taste(n) nicht verifiziert ({detail})",
+      "text": "{count} physische Taste(n) aus dem Profil nicht verifiziert ({detail})",
       "sourceHash": "43215aff70fa1552c1f2d2c6d918f774b03e249d6a705129691ff14c5e398f23",
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.buttons_unverified_stream": {
-      "text": "{count} profilierte physische Taste(n) senden Daten, sind aber nicht verifiziert ({detail})",
+      "text": "Aktiver, unverifizierter Datenstrom für {count} physische Taste(n) aus dem Profil ({detail})",
       "sourceHash": "add3e029da3ad0f8711b007609a85cd7e021c34138e92ae08beae79caf523c4b",
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.buttons_verified": {
-      "text": "{count} profilierte physische Taste(n) mit verifiziertem Datenstrom des Hilfs-Daemons",
+      "text": "{count} physische Taste(n) aus dem Profil mit verifiziertem Datenstrom des Hilfs-Daemons",
       "sourceHash": "8addd3febfb811d8b7faf754ff7066df1e7636619c137d891440e97ef17c4d1e",
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.daemon_button_backlight": {
-      "text": "für die profilierte Tastenbeleuchtung erforderlich",
+      "text": "für die im Profil definierte Tastenbeleuchtung erforderlich",
       "sourceHash": "e03349a8e83008eccd77a5f30569dd960728b633b96dc891a77a8b4b08058c8a",
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.daemon_buttons": {
-      "text": "für {count} profilierte physische Taste(n) erforderlich, obwohl normale privilegierte Aktionen su verwenden können",
+      "text": "für {count} physische Taste(n) aus dem Profil erforderlich, obwohl normale privilegierte Aktionen su verwenden können",
       "sourceHash": "44768533635d18567cff1ab8a36a728ad147f2eeebb91209b2bad9057f3a4220",
       "state": "machine-cross-checked"
     },
