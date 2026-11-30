@@ -81,7 +81,7 @@ internal class ServiceGestures(
         if (result != VoiceTestTrigger.Result.Accepted) Log.i(TAG, "gesture Assist not started: $result")
     }
 
-    override fun report(trigger: String) = core().publishGesture(trigger)
+    override fun report(trigger: String, action: String) = core().publishGesture(trigger, action)
 
     private companion object {
         const val TAG = "ha-paneld/gesture"

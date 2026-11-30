@@ -33,7 +33,7 @@ internal class PanelGestureDispatcher(
         fun lock()
         fun assist()
         /** Report [trigger] on the `gesture` event channel. */
-        fun report(trigger: String)
+        fun report(trigger: String, action: String)
     }
 
     fun dispatch(trigger: String, action: String) {
@@ -53,7 +53,7 @@ internal class PanelGestureDispatcher(
             action == "lock" -> host.lock()
             action == "assist" -> host.assist()
             action.startsWith(PanelGestures.DASHBOARD_PREFIX) -> host.dashboard(action.removePrefix(PanelGestures.DASHBOARD_PREFIX))
-            PanelGestures.homeAssistantSide(action) -> host.report(trigger)
+            PanelGestures.homeAssistantSide(action) -> host.report(trigger, action)
             else -> log("gesture $trigger: $action is not performed by this build")
         }
     }
@@ -117,7 +117,7 @@ internal object PanelGestureRuntime {
         override fun launcher() { service()?.launcher() }
         override fun lock() { service()?.lock() }
         override fun assist() { service()?.assist() }
-        override fun report(trigger: String) { service()?.report(trigger) }
+        override fun report(trigger: String, action: String) { service()?.report(trigger, action) }
     })
 
     fun dispatch(trigger: String, action: String) = dispatcher.dispatch(trigger, action)

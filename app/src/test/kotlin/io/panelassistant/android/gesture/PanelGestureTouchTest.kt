@@ -40,7 +40,7 @@ class PanelGestureTouchTest {
         override fun launcher() { calls += "launcher" }
         override fun lock() { calls += "lock" }
         override fun assist() { calls += "assist" }
-        override fun report(trigger: String) { calls += "report:$trigger" }
+        override fun report(trigger: String, action: String) { calls += "report:$trigger:$action" }
     }
 
     @Before fun register() {
@@ -171,7 +171,7 @@ class PanelGestureTouchTest {
         assertEquals(List(down.size - 1) { false } + true, frame.feedAll(*down.toTypedArray()))
         val left = twoFingerSwipe(dx = -60f, start = 1_000)
         assertEquals(List(left.size - 1) { false } + true, frame.feedAll(*left.toTypedArray()))
-        assertEquals("a Home Assistant action is reported as the trigger", listOf("report:two_down", "dashboard:dashboard-energy"), calls)
+        assertEquals("a Home Assistant action is reported as the trigger", listOf("report:two_down:script:script.goodnight", "dashboard:dashboard-energy"), calls)
     }
 
     @Test fun anUnboundDirectionAPinchOrALateSecondFingerTakesNothing() {

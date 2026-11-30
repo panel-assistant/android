@@ -21,7 +21,7 @@ class PanelGestureDispatcherTest {
             override fun launcher() { calls += "launcher" }
             override fun lock() { calls += "lock" }
             override fun assist() { calls += "assist" }
-            override fun report(trigger: String) { calls += "report($trigger)" }
+            override fun report(trigger: String, action: String) { calls += "report($trigger,$action)" }
         },
         log = { logged += it },
     )
@@ -44,7 +44,7 @@ class PanelGestureDispatcherTest {
 
     @Test fun homeAssistantActionsReportTheTriggerOnTheGestureChannel() {
         listOf("script:script.goodnight", "automation:automation.hall", "area:lights_off", "area:lights_on", "event").forEach {
-            assertEquals(it, listOf("report(hold_top_left)"), run(it))
+            assertEquals(it, listOf("report(hold_top_left,$it)"), run(it))
         }
     }
 

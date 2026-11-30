@@ -116,7 +116,7 @@ internal class PanelStateCore(
     private val lifecycle = RetirableMutationGate()
     /** Notified when a local pass observed the capability probes; [CapabilityObservation.grew] means new channels. */
     @Volatile var onCapabilitiesObserved: ((CapabilityObservation) -> Unit)? = null
-    @Volatile private var nativeEventSink: ((channel: String, event: String) -> Unit)? = null
+    @Volatile private var nativeEventSink: ((channel: String, event: String, action: String?) -> Unit)? = null
     private var buttonSubscription: ButtonBus.Subscription? = null
 
     /** One immutable capability value per pass, with a short monotonic burst cache. */
@@ -306,7 +306,7 @@ internal class PanelStateCore(
     fun addStateSink(sink: StateSink) = converger.addSink(sink)
 
     /** Hand transient events (button presses) to the native transport; it never blocks the caller. */
-    fun addEventSink(sink: (channel: String, event: String) -> Unit) { nativeEventSink = sink }
+    fun addEventSink(sink: (channel: String, event: String, action: String?) -> Unit) { nativeEventSink = sink }
 
 
     fun reconcile(key: String, admit: () -> Boolean = { true }) = converger.reconcile(key, admit)
@@ -516,14 +516,17 @@ internal class PanelStateCore(
     private fun publishButton(event: String) {
         lifecycle.runIfOpen(Unit) {
             // The event type's wire code is its key name in lower case.
-            runCatching { nativeEventSink?.invoke(BUTTON_EVENT_CHANNEL, event.lowercase(Locale.ROOT)) }
+            runCatching { nativeEventSink?.invoke(BUTTON_EVENT_CHANNEL, event.lowercase(Locale.ROOT), null) }
         }
     }
 
-    /** A recognised gesture whose action Panel Assistant runs in Home Assistant: the trigger id on `gesture`. */
-    fun publishGesture(trigger: String) {
+    /**
+     * A recognised gesture whose action Panel Assistant runs in Home Assistant: the trigger id on `gesture`,
+     * with the [action] this panel resolved it to, so Panel Assistant runs exactly that.
+     */
+    fun publishGesture(trigger: String, action: String) {
         lifecycle.runIfOpen(Unit) {
-            runCatching { nativeEventSink?.invoke(GESTURE_EVENT_CHANNEL, trigger) }
+            runCatching { nativeEventSink?.invoke(GESTURE_EVENT_CHANNEL, trigger, action) }
         }
     }
 

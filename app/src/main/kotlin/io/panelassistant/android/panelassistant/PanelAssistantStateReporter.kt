@@ -38,7 +38,7 @@ internal class PanelAssistantStateReporter(
     private var phase = Phase.IDLE
     private var described: Set<String> = emptySet()
     /** Events waiting for the session loop, each a wire channel and its event code. */
-    private val events = ArrayDeque<Pair<String, String>>()
+    private val events = ArrayDeque<Triple<String, String, String?>>()
     private var lastEventId = 0L
 
     private var retryPhaseAt = 0L
@@ -132,23 +132,23 @@ internal class PanelAssistantStateReporter(
      * completed its full sync and describes [channel]: Home Assistant refuses events before that, and a
      * press replayed after a reconnect would fire an automation long after the person pressed.
      */
-    fun event(channel: String, event: String) {
+    fun event(channel: String, event: String, action: String? = null) {
         synchronized(lock) {
             if (phase != Phase.DELTA || channel !in described) return
             if (events.size >= MAX_EVENTS) events.removeFirst()
-            events.addLast(channel to event)
+            events.addLast(Triple(channel, event, action))
         }
         wake.trySend(Unit)
     }
 
     private fun nextEventLocked(id: Long, session: String): String? {
         while (phase == Phase.DELTA) {
-            val (channel, code) = events.removeFirstOrNull() ?: return null
+            val (channel, code, action) = events.removeFirstOrNull() ?: return null
             if (describe(channel)?.options?.contains(code) != true) {
                 log("native transport dropped an undeclared event channel=$channel")
                 continue
             }
-            return PanelAssistantTransportProtocol.reportEvent(id, session, channel, ++lastEventId, code)
+            return PanelAssistantTransportProtocol.reportEvent(id, session, channel, ++lastEventId, code, action)
         }
         return null
     }

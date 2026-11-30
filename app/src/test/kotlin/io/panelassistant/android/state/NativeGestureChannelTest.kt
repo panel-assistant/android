@@ -16,7 +16,7 @@ import org.junit.Test
 /** The `gesture` event channel through the real state core: described with the 13 triggers, reported by the service. */
 internal class NativeGestureChannelTest : PanelRuntimeRig() {
     @Test(timeout = 60_000)
-    fun aGestureBoundToAHomeAssistantActionIsReportedAsItsTriggerOnTheGestureChannel() {
+    fun aGestureBoundToAHomeAssistantActionIsReportedWithItsResolvedActionOnTheGestureChannel() {
         val rig = rig()
         val gestures = ServiceGestures(
             ServiceTeardownBoundary(), { error("config") }, { rig.core }, { error("screen") }, { error("controls") },
@@ -45,6 +45,7 @@ internal class NativeGestureChannelTest : PanelRuntimeRig() {
             assertEquals("panel_assistant/report_event", event.getString("type"))
             assertEquals("gesture", event.getString("channel"))
             assertEquals("two_down", event.getString("event_type"))
+            assertEquals("the panel names the action it resolved", "script:script.goodnight", event.getString("action"))
         } finally {
             PanelGestureRuntime.clearService(gestures)
             rig.close()
