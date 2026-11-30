@@ -3604,9 +3604,9 @@
     "state": "machine-cross-checked"
   },
   "dashboard.notification.critical": {
-    "text": "Critical",
+    "text": "Критичне",
     "sourceHash": "427dd2969bd140bec3c1bcc7983da982f4815938cd4510ad0b2bad48ac5b55f9",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "dashboard.notification.dismiss": {
     "text": "Видалити",
@@ -3634,9 +3634,9 @@
     "state": "machine-cross-checked"
   },
   "dashboard.notification.time_sensitive": {
-    "text": "Time-sensitive",
+    "text": "Термінове",
     "sourceHash": "a3676111e52d93cbc55922deaf89c799332c6997e6ae4312d5b4b75b86d97d79",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "dashboard.notification.view": {
     "text": "Переглянути сповіщення",
@@ -6944,9 +6944,9 @@
    "state": "machine-cross-checked"
   },
   "logs.management.central": {
-   "text": "Panel logs are in Panel Assistant: All panels, Logs.",
+   "text": "Журнали панелі доступні в Panel Assistant: «Усі панелі» → «Журнали».",
    "sourceHash": "56e8eb721bf565c0ff0133877626db93d0db13aeea8f9f627c5b619c657197cf",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "oauth.callback.action.back_to_configure": {
    "text": "Назад до налаштувань",
@@ -9064,19 +9064,19 @@
    "state": "machine-cross-checked"
   },
   "settings.dashboard_microphone.help": {
-   "text": "Lets the Home Assistant dashboard on this panel record from the microphone, so cards that listen, such as intercoms, work as they do in a browser. Only Home Assistant's own pages are allowed, never another site a dashboard links to or embeds. The wake word pauses while a page records and resumes when it stops.\n\nWhile the panel's voice assistant is on, the dashboard's Assist button uses it instead, on any address. Dashboard pages can record only on a secure address (HTTPS). Turn this off to keep dashboard pages from recording.",
+   "text": "Дозволяє інформаційній панелі Home Assistant на цій панелі записувати звук із мікрофона, щоб картки з аудіовходом, як-от домофони, працювали так само, як у браузері. Запис дозволено лише власним сторінкам Home Assistant. Інші сайти, на які посилається інформаційна панель або які вбудовано в неї, записувати не можуть. Розпізнавання слова активації призупиняється під час запису й відновлюється після його завершення.\n\nКоли голосовий помічник панелі ввімкнено, кнопка Assist на інформаційній панелі використовує саме його за будь-якою адресою. Сторінки інформаційної панелі можуть записувати звук лише за захищеною адресою (HTTPS). Вимкніть цей параметр, щоб заборонити сторінкам інформаційної панелі записувати звук.",
    "sourceHash": "9c2ce4c1e3fb7bcd602bb48d8b17a1f0ad0ddd033a37b8d1f9fe6d75e61b7708",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "settings.dashboard_microphone.label": {
-   "text": "Dashboard microphone",
+   "text": "Мікрофон інформаційної панелі",
    "sourceHash": "fc2c38002c555280d5dd9ffba1f1b4d3eeda568c9cb7911a1991d8b809b79cb9",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "settings.dashboard_microphone.summary": {
-   "text": "Let dashboard cards that listen, like intercoms, use the microphone.",
+   "text": "Дозволяє карткам з аудіовходом, як-от домофонам, використовувати мікрофон.",
    "sourceHash": "f000821fac9d004fc313edd5f41738ab7b0da74ad32a107b0abfeb3b0ac7fea5",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "settings.dashboard_native_kiosk.help": {
    "text": "Лише для вбудованого рендерера. Після підключення Home Assistant 2026.4.2+ просить його власний інтерфейс приховати навігацію.\n\nВимкнено за замовчуванням; якщо запит не підтримується або не вдається, інформаційна панель залишається без змін. Це не блокує Android і не вставляє CSS в інформаційну панель.",
@@ -12294,9 +12294,9 @@
    "state": "english-fallback"
   },
   "settings.rest_api.summary": {
-   "text": "The panel's HTTP API for your own scripts. Panel Assistant does not need it.",
+   "text": "HTTP API панелі для власних скриптів. Panel Assistant його не потребує.",
    "sourceHash": "ba06a9e1c26c2b602898682603ee714db1a9d0bc87e7a84e3bbf2aac290cb451",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   }
  }
 }

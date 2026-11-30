@@ -178,6 +178,6 @@
     <string name="listening_on_port">正在监听 :%1$d</string>
     <string name="degraded_profile_startup">降级 · 硬件配置启动失败</string>
     <string name="degraded_startup">降级 · 启动失败</string>
-    <string name="dashboard_assist_unavailable">The voice assistant can\'t listen right now</string>
-    <string name="dashboard_assist_other_assistant">This button asks for an assistant the panel\'s voice assistant doesn\'t use</string>
+    <string name="dashboard_assist_unavailable">语音助手目前无法聆听</string>
+    <string name="dashboard_assist_other_assistant">此按钮请求使用的助手并非面板语音助手所用的助手</string>
 </resources>

@@ -18,30 +18,14 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
         key in PENDING_BLUETOOTH_PROXY_DRAFTS
     TranslationState.ENGLISH_FALLBACK ->
         (locale to key) in APPROVED_PROFILES_ENGLISH_FALLBACKS ||
-            // The notification card's severity words have explicit English fallback records pending their
-            // translation pass; that pass removes this line.
-            key in PENDING_NOTIFICATION_SEVERITY_WORDS ||
-            // The Dashboard microphone setting ships English fallbacks pending its translation pass,
-            // which removes this line.
-            key in PENDING_DASHBOARD_MICROPHONE_KEYS ||
             // Keep ADB off has explicit English fallback records pending its translation pass.
             key in KEEP_ADB_OFF_PENDING_TRANSLATION ||
             // The REST API setting has explicit English fallback records pending its translation pass.
             key in REST_API_PENDING_TRANSLATION ||
-            // The retired Logs page's pointer has explicit English fallback records pending its translation pass.
-            key in LOGS_POINTER_PENDING_TRANSLATION ||
             EarlyAccessReviewHold.holds(locale, key, translated)
 }
 
 private val PENDING_BLUETOOTH_PROXY_DRAFTS = setOf("settings.bluetooth_proxy.label", "settings.bluetooth_proxy.summary")
-
-private val PENDING_NOTIFICATION_SEVERITY_WORDS = setOf("dashboard.notification.critical", "dashboard.notification.time_sensitive")
-
-internal val PENDING_DASHBOARD_MICROPHONE_KEYS = setOf(
-    "settings.dashboard_microphone.label",
-    "settings.dashboard_microphone.summary",
-    "settings.dashboard_microphone.help",
-)
 
 /** English records the Keep ADB off change added; the translation pass that reviews them removes this set. */
 internal val KEEP_ADB_OFF_PENDING_TRANSLATION = setOf(
@@ -49,12 +33,9 @@ internal val KEEP_ADB_OFF_PENDING_TRANSLATION = setOf(
     "settings.adb_keep_off.summary",
 )
 
-/** English records the Logs page retirement added; the translation pass that reviews them removes this set. */
-internal val LOGS_POINTER_PENDING_TRANSLATION = setOf("logs.management.central")
-
 /** English records the REST API setting added; the translation pass that reviews them removes this set. */
 internal val REST_API_PENDING_TRANSLATION = setOf(
-    "settings.rest_api.help", "settings.rest_api.label", "settings.rest_api.summary",
+    "settings.rest_api.help", "settings.rest_api.label",
     // The API Explorer's network note, reworded when REST became off by default.
     "api.intro.network",
 )

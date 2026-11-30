@@ -168,6 +168,6 @@
     <string name="listening_on_port">Прослуховування на :%1$d</string>
     <string name="degraded_profile_startup">Погіршена робота · не вдалося запустити профіль</string>
     <string name="degraded_startup">Погіршена робота · збій під час запуску</string>
-    <string name="dashboard_assist_unavailable">The voice assistant can\'t listen right now</string>
-    <string name="dashboard_assist_other_assistant">This button asks for an assistant the panel\'s voice assistant doesn\'t use</string>
+    <string name="dashboard_assist_unavailable">Голосовий помічник зараз не може слухати</string>
+    <string name="dashboard_assist_other_assistant">Для цієї кнопки вибрано помічника, якого не використовує голосовий помічник панелі</string>
 </resources>

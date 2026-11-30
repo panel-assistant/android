@@ -178,6 +178,6 @@
     <string name="listening_on_port">Lauscht auf :%1$d</string>
     <string name="degraded_profile_startup">Eingeschränkt · Profilstart fehlgeschlagen</string>
     <string name="degraded_startup">Eingeschränkt · Start fehlgeschlagen</string>
-    <string name="dashboard_assist_unavailable">The voice assistant can\'t listen right now</string>
-    <string name="dashboard_assist_other_assistant">This button asks for an assistant the panel\'s voice assistant doesn\'t use</string>
+    <string name="dashboard_assist_unavailable">Der Sprachassistent kann gerade nicht zuhören</string>
+    <string name="dashboard_assist_other_assistant">Diese Schaltfläche fordert einen Assistenten an, den der Sprachassistent des Panels nicht verwendet</string>
 </resources>
