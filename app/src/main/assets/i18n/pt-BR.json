@@ -10874,9 +10874,9 @@
       "state": "machine-cross-checked"
     },
     "settings.notifications_enabled.help": {
-      "text": "Show notifications over the dashboard and allow alert sounds. Dismiss messages from Home Assistant's Notifications list. Changing this reloads the dashboard.",
+      "text": "Exibe notificações sobre o painel de controle e permite sons de alerta. Feche as mensagens na lista de notificações do Home Assistant. Alterar essa opção recarrega o painel de controle.",
       "sourceHash": "9adf030aba6f99080f92d1572c1936d85a2d2e5e1ad9c686db203a360c43ed7f",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.notifications_enabled.label": {
       "text": "Notificações do painel",
@@ -10884,9 +10884,9 @@
       "state": "machine-cross-checked"
     },
     "settings.notifications_enabled.summary": {
-      "text": "Show and play panel notification alerts.",
+      "text": "Exibe avisos do painel e reproduz seus sons.",
       "sourceHash": "8d33e21c75455c9332dc3988b978674d739991b0f1f805be06cdcf87356d156b",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.panel_id.help": {
       "text": "Identificador estável usado em IDs de entidades (minúsculas, dígitos, sublinhados; máximo de 63 caracteres).",

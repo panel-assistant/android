@@ -10809,9 +10809,9 @@
       "state": "machine-cross-checked"
     },
     "settings.notifications_enabled.help": {
-      "text": "Show notifications over the dashboard and allow alert sounds. Dismiss messages from Home Assistant's Notifications list. Changing this reloads the dashboard.",
+      "text": "在仪表板上叠加显示通知，并允许播放提示音。请在 Home Assistant 的通知列表中关闭消息。更改此设置会重新加载仪表板。",
       "sourceHash": "9adf030aba6f99080f92d1572c1936d85a2d2e5e1ad9c686db203a360c43ed7f",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.notifications_enabled.label": {
       "text": "面板通知",
@@ -10819,9 +10819,9 @@
       "state": "machine-cross-checked"
     },
     "settings.notifications_enabled.summary": {
-      "text": "Show and play panel notification alerts.",
+      "text": "显示面板通知并播放提示音。",
       "sourceHash": "8d33e21c75455c9332dc3988b978674d739991b0f1f805be06cdcf87356d156b",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.panel_id.help": {
       "sourceHash": "f6f3b34b5d382474a82ac87481b3a630471efddad5ca8ed1b5cccdf94edae85e",
