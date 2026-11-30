@@ -12719,14 +12719,14 @@
       "state": "english-fallback"
     },
     "settings.adb_keep_off.label": {
-      "text": "Keep ADB off",
+      "text": "Nechat ADB vypnuté",
       "sourceHash": "9247975568c67aee1c2da39e47bcc85ed4e48bdc7f0370a735deccf95c5b3ec0",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.adb_keep_off.summary": {
-      "text": "More secure. Stops ADB, which Panel Assistant does not need on this panel.",
+      "text": "Bezpečnější volba. Vypne ADB, které Panel Assistant na tomto panelu nepotřebuje.",
       "sourceHash": "4e59d4bd6dc574a5cc9ac8eeb6028aaa613ce95785dd063e0a08e83ea575c986",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.adb_keep_off.waiting": {
       "text": "Keep ADB off is on. ADB closes when the panel connects to Home Assistant.",
