@@ -197,7 +197,7 @@ internal object PanelPermissionRepair {
      * is not run, so the restore's own write cannot remove anything. Android enables accessibility
      * itself once the list names a bound service. The helper and su are the fallbacks [repair] uses.
      */
-    fun restoreAccessibility(context: Context): Outcome {
+    fun restoreAccessibility(context: Context, admitted: () -> Boolean): Outcome {
         val resolver = context.contentResolver
         val key = Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
         val read = { Settings.Secure.getString(resolver, key) }
@@ -211,6 +211,7 @@ internal object PanelPermissionRepair {
             } else null,
             helper = HelperClient,
             root = Su,
+            admitted = admitted,
         )
     }
 
@@ -220,6 +221,7 @@ internal object PanelPermissionRepair {
         appendOwn: (() -> Boolean)?,
         helper: Daemon,
         root: RootShell?,
+        admitted: () -> Boolean,
     ): Outcome {
         fun listedNow() = runCatching(listed).getOrNull()
         when (listedNow()) {
@@ -227,11 +229,13 @@ internal object PanelPermissionRepair {
             null -> return Outcome.UNREADABLE
             false -> Unit
         }
-        if (appendOwn != null) runCatching(appendOwn)
-        val reply = if (listedNow() == false) {
+        // Each route is admitted on its own: teardown or Guard DB maintenance may start while one blocks.
+        fun missing() = admitted() && listedNow() == false
+        if (appendOwn != null && admitted()) runCatching(appendOwn)
+        val reply = if (missing()) {
             runCatching { helper.sendLong("GRANT $packageName ${Grant.ACCESSIBILITY.name}", TIMEOUT_MS) }.getOrNull()
         } else null
-        if (listedNow() == false && root != null && root.available()) grantAccessibilityAsRoot(root, packageName)
+        if (missing() && root != null && root.available()) grantAccessibilityAsRoot(root, packageName)
         return when (listedNow()) {
             true -> Outcome.CLAIMED
             null -> Outcome.UNREADABLE

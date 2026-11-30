@@ -27,6 +27,9 @@ class AccessibilityRestoreObserverTest {
         val helperSent = mutableListOf<String>()
         val tasks = mutableListOf<Pair<Long, () -> Unit>>()
         var stopping = false
+        var duringHelper: () -> Unit = {}
+        /** A dispatched check cannot be withdrawn: cancel then only marks it, as a running coroutine. */
+        var cancelRemovesTask = true
         val root = FakeRootShell(
             outputs = mapOf("settings get secure enabled_accessibility_services" to "${services ?: "null"}\n"),
             available = rootAvailable,
@@ -42,13 +45,14 @@ class AccessibilityRestoreObserverTest {
             override fun sendBytes(cmd: String): ByteArray? = error("unexpected $cmd")
             override fun sendLong(cmd: String, timeoutMs: Long): DaemonLongResult {
                 helperSent += cmd
+                duringHelper()
                 if (helperReply != DaemonLongResult.NotSubmitted) write(listOfNotNull(services, ours).joinToString(":"))
                 return helperReply
             }
         }
         val observer = AccessibilityRestoreObserver(
             listed = { PanelPermissionRepair.accessibilityHeld(AppIdentity.OWN, services, true) },
-            restore = {
+            restore = { admitted ->
                 PanelPermissionRepair.restoreAccessibility(
                     AppIdentity.OWN,
                     listed = { PanelPermissionRepair.accessibilityHeld(AppIdentity.OWN, services, true) },
@@ -57,12 +61,13 @@ class AccessibilityRestoreObserverTest {
                     } else null,
                     helper = helper,
                     root = root,
+                    admitted = admitted,
                 )
             },
             schedule = { delay, check ->
                 val task = delay to check
                 tasks += task
-                val cancel: () -> Unit = { tasks.remove(task) }
+                val cancel: () -> Unit = { if (cancelRemovesTask) tasks.remove(task) }
                 cancel
             },
             isStopping = { stopping },
@@ -145,7 +150,7 @@ class AccessibilityRestoreObserverTest {
         val panel = Panel(other, ownGrant = false)
         assertEquals(Outcome.NO_HELPER, PanelPermissionRepair.restoreAccessibility(
             AppIdentity.OWN, { PanelPermissionRepair.accessibilityHeld(AppIdentity.OWN, panel.services, true) },
-            null, panel.helper, panel.root,
+            null, panel.helper, panel.root, admitted = { true },
         ))
         assertEquals(other, panel.services)
         assertTrue(panel.writes.isEmpty())
@@ -164,5 +169,48 @@ class AccessibilityRestoreObserverTest {
         closed.changeBy(other)
         assertTrue(closed.tasks.isEmpty())
         assertEquals(other, closed.services)
+    }
+
+    @Test fun aCheckAlreadyDispatchedWhenReplacedNeitherWritesNorClearsItsReplacement() {
+        val panel = Panel(ours)
+        panel.cancelRemovesTask = false
+        panel.changeBy(other)
+        panel.changeBy(other)
+        val (stale, replacement) = panel.tasks.toList()
+        stale.second()
+        assertTrue("the stale check writes nothing", panel.writes.isEmpty())
+        panel.observer.close()
+        replacement.second()
+        assertTrue("close still stops the replacement", panel.writes.isEmpty())
+        assertEquals(other, panel.services)
+    }
+
+    @Test fun stoppingWhileTheHelperBlocksStartsNoSuWrite() {
+        val panel = Panel(other, ownGrant = false, rootAvailable = true)
+        panel.duringHelper = { panel.stopping = true }
+        panel.changeBy(other)
+        panel.runDue()
+        assertEquals(1, panel.helperSent.size)
+        assertTrue(panel.root.ran.isEmpty())
+        assertEquals(other, panel.services)
+    }
+
+    @Test fun closingBeforeOrDuringRegistrationLeavesNothingRegistered() {
+        var stopping = false
+        val closedEarly = AccessibilityRestoreRegistration { stopping }
+        closedEarly.close()
+        var registered = 0
+        closedEarly.open { registered++; AutoCloseable {} }
+        assertEquals("a close before open registers nothing", 0, registered)
+
+        var released = 0
+        val racing = AccessibilityRestoreRegistration { stopping }
+        racing.open {
+            stopping = true // teardown marks the service stopping before its close runs
+            AutoCloseable { released++ }
+        }
+        assertEquals("the late registration is closed", 1, released)
+        racing.close()
+        assertEquals(1, released)
     }
 }
