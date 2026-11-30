@@ -23278,24 +23278,8 @@
       "siblings": [
         "profiles.toolbar.activation_label",
         "profiles.action.save_revision",
-        "profiles.action.use_automatic",
         "profiles.action.rollback",
         "profiles.action.delete"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 24,
-      "hardMaxChars": 44
-    },
-    "profiles.action.cancel": {
-      "text": "Cancel",
-      "sourceHash": "19766ed6ccb2f4a32778eed80d1928d2c87a18d7c275ccb163ec6709d3eb2e27",
-      "surface": "profiles",
-      "context": "modal action",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.modal.default_title",
-        "profiles.action.confirm"
       ],
       "placeholders": [],
       "frozen": [],
@@ -23316,71 +23300,6 @@
       "frozen": [],
       "softMaxChars": 24,
       "hardMaxChars": 44
-    },
-    "profiles.action.confirm": {
-      "text": "Confirm",
-      "sourceHash": "eebdd24a77d9ad32222660c07777163bf5f6732df2b172351f3f8d5783e4f529",
-      "surface": "profiles",
-      "context": "modal action",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.modal.default_title",
-        "profiles.action.cancel"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 24,
-      "hardMaxChars": 44
-    },
-    "profiles.action.confirm_restart": {
-      "text": "Confirm and restart",
-      "sourceHash": "acaaded18333f207fd4295f1fc8f5258236341051e2d2b542ec3e62d01fc5d1d",
-      "surface": "profiles",
-      "context": "consequential modal action",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.error.activation_wrong_device",
-        "profiles.modal.rollback_title",
-        "profiles.modal.activate_title",
-        "profiles.status.rollback_starting",
-        "profiles.status.activating",
-        "profiles.status.selection_saved",
-        "profiles.error.activation_catalog_changed",
-        "profiles.error.activation_failed",
-        "profiles.action.confirm_rollback",
-        "profiles.error.restart_slow",
-        "profiles.status.active_healthy",
-        "profiles.error.auto_rollback"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 32,
-      "hardMaxChars": 64
-    },
-    "profiles.action.confirm_rollback": {
-      "text": "Confirm rollback",
-      "sourceHash": "294bceb0244a2f4aedefc8213cfddb6647f09493c58308ff2481fd3ee1ddf2b1",
-      "surface": "profiles",
-      "context": "consequential modal action",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.error.activation_wrong_device",
-        "profiles.modal.rollback_title",
-        "profiles.modal.activate_title",
-        "profiles.status.rollback_starting",
-        "profiles.status.activating",
-        "profiles.status.selection_saved",
-        "profiles.error.activation_catalog_changed",
-        "profiles.error.activation_failed",
-        "profiles.action.confirm_restart",
-        "profiles.error.restart_slow",
-        "profiles.status.active_healthy",
-        "profiles.error.auto_rollback"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 32,
-      "hardMaxChars": 64
     },
     "profiles.action.copy_draft": {
       "text": "Copy draft to edit",
@@ -23410,7 +23329,6 @@
         "profiles.toolbar.activation_label",
         "profiles.action.save_revision",
         "profiles.action.activate",
-        "profiles.action.use_automatic",
         "profiles.action.rollback"
       ],
       "placeholders": [],
@@ -23445,24 +23363,6 @@
       "siblings": [
         "profiles.action.new",
         "profiles.action.fork",
-        "profiles.action.import",
-        "profiles.action.export"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 24,
-      "hardMaxChars": 44
-    },
-    "profiles.action.export": {
-      "text": "Export",
-      "sourceHash": "3664895579f0a7e68c4aa09c91316e20239bc74499010e6423ece40cad7c28f7",
-      "surface": "profiles",
-      "context": "YAML file action",
-      "risk": "ordinary",
-      "siblings": [
-        "profiles.action.new",
-        "profiles.action.edit",
-        "profiles.action.fork",
         "profiles.action.import"
       ],
       "placeholders": [],
@@ -23479,8 +23379,7 @@
       "siblings": [
         "profiles.action.new",
         "profiles.action.edit",
-        "profiles.action.import",
-        "profiles.action.export"
+        "profiles.action.import"
       ],
       "placeholders": [],
       "frozen": [],
@@ -23514,8 +23413,7 @@
       "siblings": [
         "profiles.action.new",
         "profiles.action.edit",
-        "profiles.action.fork",
-        "profiles.action.export"
+        "profiles.action.fork"
       ],
       "placeholders": [],
       "frozen": [],
@@ -23531,8 +23429,7 @@
       "siblings": [
         "profiles.action.edit",
         "profiles.action.fork",
-        "profiles.action.import",
-        "profiles.action.export"
+        "profiles.action.import"
       ],
       "placeholders": [],
       "frozen": [],
@@ -23549,7 +23446,6 @@
         "profiles.toolbar.activation_label",
         "profiles.action.save_revision",
         "profiles.action.activate",
-        "profiles.action.use_automatic",
         "profiles.action.delete"
       ],
       "placeholders": [],
@@ -23565,25 +23461,6 @@
       "risk": "consequential",
       "siblings": [
         "profiles.toolbar.activation_label",
-        "profiles.action.activate",
-        "profiles.action.use_automatic",
-        "profiles.action.rollback",
-        "profiles.action.delete"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 24,
-      "hardMaxChars": 44
-    },
-    "profiles.action.use_automatic": {
-      "text": "Use automatic",
-      "sourceHash": "539ca38b10265667d2ecca6424e6bec15d47aaed08577648ad463be14c6b75b2",
-      "surface": "profiles",
-      "context": "resume automatic device-profile matching",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.toolbar.activation_label",
-        "profiles.action.save_revision",
         "profiles.action.activate",
         "profiles.action.rollback",
         "profiles.action.delete"
@@ -23609,34 +23486,6 @@
       ],
       "softMaxChars": 24,
       "hardMaxChars": 44
-    },
-    "profiles.activation.applying": {
-      "text": "applying",
-      "sourceHash": "61c1c8cded1d1a291011fa526f8332d7b515decf6398f0a31953862c661c88ad",
-      "surface": "profiles",
-      "context": "activation badge",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.activation.pending"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 32,
-      "hardMaxChars": 64
-    },
-    "profiles.activation.pending": {
-      "text": "pending",
-      "sourceHash": "62a2fed3d6e08c44835fce71f02210b1ddabfb066e39edf1e6c261988f824dd3",
-      "surface": "profiles",
-      "context": "activation badge",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.activation.applying"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 32,
-      "hardMaxChars": 64
     },
     "profiles.catalog.healthy": {
       "text": "Catalogue and active runtime are healthy.",
@@ -24324,112 +24173,6 @@
       "softMaxChars": 32,
       "hardMaxChars": 64
     },
-    "profiles.error.activation_catalog_changed": {
-      "text": "The profile catalogue changed in another tab. Reload and confirm again.",
-      "sourceHash": "215620db13fa4503cad47cf1e43ea580030eb7b320873482e52b1423f322ca2e",
-      "surface": "profiles",
-      "context": "stale concurrency",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.error.activation_wrong_device",
-        "profiles.modal.rollback_title",
-        "profiles.modal.activate_title",
-        "profiles.status.rollback_starting",
-        "profiles.status.activating",
-        "profiles.status.selection_saved",
-        "profiles.error.activation_failed",
-        "profiles.action.confirm_rollback",
-        "profiles.action.confirm_restart",
-        "profiles.error.restart_slow",
-        "profiles.status.active_healthy",
-        "profiles.error.auto_rollback"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 180,
-      "hardMaxChars": 360
-    },
-    "profiles.error.activation_failed": {
-      "text": "Activation failed: {error}",
-      "sourceHash": "5a21d4f81c0f4e6d08025ce49dafc5d5eb287eac47c088a21b113dfe30a50e9d",
-      "surface": "profiles",
-      "context": "activation error",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.error.activation_wrong_device",
-        "profiles.modal.rollback_title",
-        "profiles.modal.activate_title",
-        "profiles.status.rollback_starting",
-        "profiles.status.activating",
-        "profiles.status.selection_saved",
-        "profiles.error.activation_catalog_changed",
-        "profiles.action.confirm_rollback",
-        "profiles.action.confirm_restart",
-        "profiles.error.restart_slow",
-        "profiles.status.active_healthy",
-        "profiles.error.auto_rollback"
-      ],
-      "placeholders": [
-        "{error}"
-      ],
-      "frozen": [
-        "{error}"
-      ],
-      "softMaxChars": 180,
-      "hardMaxChars": 360
-    },
-    "profiles.error.activation_wrong_device": {
-      "text": "Activation blocked: this imported profile does not match this device's immutable build identity.",
-      "sourceHash": "4b7e21806ed40bcf34f0604610805002d92144677fe4fc49d8b46bb6dc750428",
-      "surface": "profiles",
-      "context": "pre-request guard",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.modal.rollback_title",
-        "profiles.modal.activate_title",
-        "profiles.status.rollback_starting",
-        "profiles.status.activating",
-        "profiles.status.selection_saved",
-        "profiles.error.activation_catalog_changed",
-        "profiles.error.activation_failed",
-        "profiles.action.confirm_rollback",
-        "profiles.action.confirm_restart",
-        "profiles.error.restart_slow",
-        "profiles.status.active_healthy",
-        "profiles.error.auto_rollback"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 180,
-      "hardMaxChars": 360
-    },
-    "profiles.error.auto_rollback": {
-      "text": "The candidate did not become healthy; Panel Assistant automatically restored the last-known-good profile.",
-      "sourceHash": "3b57c670932a72ccb49f158e7e64d09a97887662c0ce068cda2553844affe071",
-      "surface": "profiles",
-      "context": "health-gated rollback result",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.error.activation_wrong_device",
-        "profiles.modal.rollback_title",
-        "profiles.modal.activate_title",
-        "profiles.status.rollback_starting",
-        "profiles.status.activating",
-        "profiles.status.selection_saved",
-        "profiles.error.activation_catalog_changed",
-        "profiles.error.activation_failed",
-        "profiles.action.confirm_rollback",
-        "profiles.action.confirm_restart",
-        "profiles.error.restart_slow",
-        "profiles.status.active_healthy"
-      ],
-      "placeholders": [],
-      "frozen": [
-        "Panel Assistant"
-      ],
-      "softMaxChars": 180,
-      "hardMaxChars": 360
-    },
     "profiles.error.build_draft": {
       "text": "Could not build the passive draft: {error}",
       "sourceHash": "c8b730122d1ca3eaf1f0e9667215ce13d2fe469876be1a98b97a36f0367c151d",
@@ -24437,8 +24180,6 @@
       "context": "draft error",
       "risk": "ordinary",
       "siblings": [
-        "profiles.error.load_catalog",
-        "profiles.error.load_profile",
         "profiles.error.validation_failed",
         "profiles.error.create_template",
         "profiles.error.read_file"
@@ -24459,8 +24200,6 @@
       "context": "template error",
       "risk": "ordinary",
       "siblings": [
-        "profiles.error.load_catalog",
-        "profiles.error.load_profile",
         "profiles.error.validation_failed",
         "profiles.error.build_draft",
         "profiles.error.read_file"
@@ -24531,50 +24270,6 @@
       "softMaxChars": 80,
       "hardMaxChars": 150
     },
-    "profiles.error.load_catalog": {
-      "text": "Could not load profiles: {error}",
-      "sourceHash": "a856264b55e0d7c154b75aae0dddb4ddbeed2401499c38f3324d0ef517c5dc8b",
-      "surface": "profiles",
-      "context": "load error",
-      "risk": "ordinary",
-      "siblings": [
-        "profiles.error.load_profile",
-        "profiles.error.validation_failed",
-        "profiles.error.create_template",
-        "profiles.error.build_draft",
-        "profiles.error.read_file"
-      ],
-      "placeholders": [
-        "{error}"
-      ],
-      "frozen": [
-        "{error}"
-      ],
-      "softMaxChars": 180,
-      "hardMaxChars": 360
-    },
-    "profiles.error.load_profile": {
-      "text": "Could not load profile: {error}",
-      "sourceHash": "1347c80a39b758ddf59a3edf3ab76dfb8d01a3d31d9c0c078ec2294e2f6112cd",
-      "surface": "profiles",
-      "context": "load error",
-      "risk": "ordinary",
-      "siblings": [
-        "profiles.error.load_catalog",
-        "profiles.error.validation_failed",
-        "profiles.error.create_template",
-        "profiles.error.build_draft",
-        "profiles.error.read_file"
-      ],
-      "placeholders": [
-        "{error}"
-      ],
-      "frozen": [
-        "{error}"
-      ],
-      "softMaxChars": 180,
-      "hardMaxChars": 360
-    },
     "profiles.error.must_validate": {
       "text": "Profile must validate before it can be saved",
       "sourceHash": "481d9b91ba9125d86b9a808e0d35c0d90638d50c0aa5e1dbd5aff39f18485c2a",
@@ -24601,8 +24296,6 @@
       "context": "local file error",
       "risk": "ordinary",
       "siblings": [
-        "profiles.error.load_catalog",
-        "profiles.error.load_profile",
         "profiles.error.validation_failed",
         "profiles.error.create_template",
         "profiles.error.build_draft"
@@ -24613,31 +24306,6 @@
       "frozen": [
         "{error}"
       ],
-      "softMaxChars": 180,
-      "hardMaxChars": 360
-    },
-    "profiles.error.restart_slow": {
-      "text": "The restart is taking longer than expected. Reload to check the active profile.",
-      "sourceHash": "27fc3e61492dee6b8a0d3b60c126eae440ed79b51f9910a1b48fcf4811f46be4",
-      "surface": "profiles",
-      "context": "health polling timeout",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.error.activation_wrong_device",
-        "profiles.modal.rollback_title",
-        "profiles.modal.activate_title",
-        "profiles.status.rollback_starting",
-        "profiles.status.activating",
-        "profiles.status.selection_saved",
-        "profiles.error.activation_catalog_changed",
-        "profiles.error.activation_failed",
-        "profiles.action.confirm_rollback",
-        "profiles.action.confirm_restart",
-        "profiles.status.active_healthy",
-        "profiles.error.auto_rollback"
-      ],
-      "placeholders": [],
-      "frozen": [],
       "softMaxChars": 180,
       "hardMaxChars": 360
     },
@@ -24702,8 +24370,6 @@
       "context": "validation error",
       "risk": "ordinary",
       "siblings": [
-        "profiles.error.load_catalog",
-        "profiles.error.load_profile",
         "profiles.error.create_template",
         "profiles.error.build_draft",
         "profiles.error.read_file"
@@ -26851,29 +26517,11 @@
       "context": "Read-only local profile status page; central profile management guidance. Earliest availability is the 1.1 development line.",
       "risk": "ordinary",
       "siblings": [
-        "profiles.management.central",
-        "profiles.management.offline"
+        "profiles.management.central"
       ],
       "placeholders": [],
       "frozen": [
         "Panel Assistant"
-      ],
-      "softMaxChars": 180,
-      "hardMaxChars": 320
-    },
-    "profiles.management.offline": {
-      "text": "The panel keeps its active profile and recovery copy available while Home Assistant is offline.",
-      "sourceHash": "d287baa4b7dbf6a9cb3c516d5439f34354bf64a19a48151cf6f4b3c81a708dab",
-      "surface": "profiles",
-      "context": "Read-only local profile status page; central profile management guidance. Earliest availability is the 1.1 development line.",
-      "risk": "ordinary",
-      "siblings": [
-        "profiles.management.central",
-        "profiles.management.offline"
-      ],
-      "placeholders": [],
-      "frozen": [
-        "Home Assistant"
       ],
       "softMaxChars": 180,
       "hardMaxChars": 320
@@ -26959,31 +26607,6 @@
       "softMaxChars": 32,
       "hardMaxChars": 64
     },
-    "profiles.modal.activate_title": {
-      "text": "Activate profile?",
-      "sourceHash": "ac56d653cda06155eab8c306c769cd96cd766ca06a0e0b21f819cf2e74b97030",
-      "surface": "profiles",
-      "context": "consequential modal",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.error.activation_wrong_device",
-        "profiles.modal.rollback_title",
-        "profiles.status.rollback_starting",
-        "profiles.status.activating",
-        "profiles.status.selection_saved",
-        "profiles.error.activation_catalog_changed",
-        "profiles.error.activation_failed",
-        "profiles.action.confirm_rollback",
-        "profiles.action.confirm_restart",
-        "profiles.error.restart_slow",
-        "profiles.status.active_healthy",
-        "profiles.error.auto_rollback"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 80,
-      "hardMaxChars": 150
-    },
     "profiles.modal.compare_title": {
       "text": "Compare with active profile",
       "sourceHash": "456ab4b961c8ed538ac3b99bcef537031b14adfbb63d8d9c6f4ca4e99849fff0",
@@ -27008,10 +26631,7 @@
       "surface": "profiles",
       "context": "modal initial heading",
       "risk": "consequential",
-      "siblings": [
-        "profiles.action.cancel",
-        "profiles.action.confirm"
-      ],
+      "siblings": [],
       "placeholders": [],
       "frozen": [],
       "softMaxChars": 32,
@@ -27054,179 +26674,6 @@
         "profiles.error.delete_catalog_changed",
         "profiles.error.delete_failed",
         "profiles.action.delete_revision"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 80,
-      "hardMaxChars": 150
-    },
-    "profiles.modal.no_risks_line": {
-      "text": "Privileged/risk flags: none declared",
-      "sourceHash": "058a077a112bcaf6030b110fcaf3f2dec2df3d44093026b3b2f5fd48b07eeead",
-      "surface": "profiles",
-      "context": "activation modal detail",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.modal.profile_line",
-        "profiles.modal.profile_auto_line",
-        "profiles.modal.revision_line",
-        "profiles.modal.revision_auto_line",
-        "profiles.modal.risks_line",
-        "profiles.modal.restart_warning"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 180,
-      "hardMaxChars": 360
-    },
-    "profiles.modal.profile_auto_line": {
-      "text": "Profile: automatic device matching",
-      "sourceHash": "ff5123bf9104a7dd83004fec2b2731da4ee50af00fac9a3832f31702da62d4a6",
-      "surface": "profiles",
-      "context": "activation modal detail",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.modal.profile_line",
-        "profiles.modal.revision_line",
-        "profiles.modal.revision_auto_line",
-        "profiles.modal.risks_line",
-        "profiles.modal.no_risks_line",
-        "profiles.modal.restart_warning"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 80,
-      "hardMaxChars": 150
-    },
-    "profiles.modal.profile_line": {
-      "text": "Profile: {profile}",
-      "sourceHash": "d55d35ec5b3e8f7adaa02ab9dcb9f7b53697fdaa5f7d7c2e706f1b7f37ce36ba",
-      "surface": "profiles",
-      "context": "activation modal detail",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.modal.profile_auto_line",
-        "profiles.modal.revision_line",
-        "profiles.modal.revision_auto_line",
-        "profiles.modal.risks_line",
-        "profiles.modal.no_risks_line",
-        "profiles.modal.restart_warning"
-      ],
-      "placeholders": [
-        "{profile}"
-      ],
-      "frozen": [
-        "{profile}"
-      ],
-      "softMaxChars": 80,
-      "hardMaxChars": 150
-    },
-    "profiles.modal.restart_warning": {
-      "text": "The panel service will restart. If the revision does not become healthy, Panel Assistant will return to the last-known-good profile.",
-      "sourceHash": "9e5d170f1bd135db3e5579a04d8fc9f5be6139ba2b870e143dd07c67530dbb3f",
-      "surface": "profiles",
-      "context": "activation guarantee boundary",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.modal.profile_line",
-        "profiles.modal.profile_auto_line",
-        "profiles.modal.revision_line",
-        "profiles.modal.revision_auto_line",
-        "profiles.modal.risks_line",
-        "profiles.modal.no_risks_line"
-      ],
-      "placeholders": [],
-      "frozen": [
-        "Panel Assistant"
-      ],
-      "softMaxChars": 260,
-      "hardMaxChars": 520
-    },
-    "profiles.modal.revision_auto_line": {
-      "text": "Revision: the best compatible profile selected at restart",
-      "sourceHash": "6b0bbe1c04809906049a2a7ee0be7e25513a77b63f482220f338e57e52b47f06",
-      "surface": "profiles",
-      "context": "activation modal detail",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.modal.profile_line",
-        "profiles.modal.profile_auto_line",
-        "profiles.modal.revision_line",
-        "profiles.modal.risks_line",
-        "profiles.modal.no_risks_line",
-        "profiles.modal.restart_warning"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 180,
-      "hardMaxChars": 360
-    },
-    "profiles.modal.revision_line": {
-      "text": "Revision: sha256:{sha256}",
-      "sourceHash": "ac2bf07cc8f5be2bce6a7cc7c8af8eae01c3e904f8fad5b0e7e9206b60054466",
-      "surface": "profiles",
-      "context": "activation modal detail",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.modal.profile_line",
-        "profiles.modal.profile_auto_line",
-        "profiles.modal.revision_auto_line",
-        "profiles.modal.risks_line",
-        "profiles.modal.no_risks_line",
-        "profiles.modal.restart_warning"
-      ],
-      "placeholders": [
-        "{sha256}"
-      ],
-      "frozen": [
-        "{sha256}",
-        "sha256:"
-      ],
-      "softMaxChars": 80,
-      "hardMaxChars": 150
-    },
-    "profiles.modal.risks_line": {
-      "text": "Privileged/risk flags: {risks}",
-      "sourceHash": "debc03c985ce26a22f5f17e5a5e311b19a64693760cc24489b7aa9a68026ee90",
-      "surface": "profiles",
-      "context": "activation modal detail",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.modal.profile_line",
-        "profiles.modal.profile_auto_line",
-        "profiles.modal.revision_line",
-        "profiles.modal.revision_auto_line",
-        "profiles.modal.no_risks_line",
-        "profiles.modal.restart_warning"
-      ],
-      "placeholders": [
-        "{risks}"
-      ],
-      "frozen": [
-        "{risks}"
-      ],
-      "softMaxChars": 180,
-      "hardMaxChars": 360
-    },
-    "profiles.modal.rollback_title": {
-      "text": "Roll back profile?",
-      "sourceHash": "3cc17c41ff0e2a2c29ab8d6beb9949c17924c6e96c2bc8109b8fb654bf310a49",
-      "surface": "profiles",
-      "context": "consequential modal",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.error.activation_wrong_device",
-        "profiles.modal.activate_title",
-        "profiles.status.rollback_starting",
-        "profiles.status.activating",
-        "profiles.status.selection_saved",
-        "profiles.error.activation_catalog_changed",
-        "profiles.error.activation_failed",
-        "profiles.action.confirm_rollback",
-        "profiles.action.confirm_restart",
-        "profiles.error.restart_slow",
-        "profiles.status.active_healthy",
-        "profiles.error.auto_rollback"
       ],
       "placeholders": [],
       "frozen": [],
@@ -29137,24 +28584,6 @@
       "softMaxChars": 24,
       "hardMaxChars": 44
     },
-    "profiles.state.active": {
-      "text": "Active",
-      "sourceHash": "92340695899bd2d86223e4a007620e0d6502fc0e08809773634c7e0743764a9c",
-      "surface": "profiles",
-      "context": "badge",
-      "risk": "ordinary",
-      "siblings": [
-        "profiles.state.label",
-        "profiles.state.incompatible",
-        "profiles.state.does_not_match",
-        "profiles.state.selected",
-        "profiles.state.last_known_good"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 32,
-      "hardMaxChars": 64
-    },
     "profiles.state.does_not_match": {
       "text": "Does not match this device",
       "sourceHash": "deaea6df3b48541ef017ec6c6c19c97065bf2b29163bf56def023e0854f05d67",
@@ -29163,10 +28592,7 @@
       "risk": "consequential",
       "siblings": [
         "profiles.state.label",
-        "profiles.state.incompatible",
-        "profiles.state.active",
-        "profiles.state.selected",
-        "profiles.state.last_known_good"
+        "profiles.state.incompatible"
       ],
       "placeholders": [],
       "frozen": [],
@@ -29181,10 +28607,7 @@
       "risk": "consequential",
       "siblings": [
         "profiles.state.label",
-        "profiles.state.does_not_match",
-        "profiles.state.active",
-        "profiles.state.selected",
-        "profiles.state.last_known_good"
+        "profiles.state.does_not_match"
       ],
       "placeholders": [],
       "frozen": [],
@@ -29199,28 +28622,7 @@
       "risk": "ordinary",
       "siblings": [
         "profiles.state.incompatible",
-        "profiles.state.does_not_match",
-        "profiles.state.active",
-        "profiles.state.selected",
-        "profiles.state.last_known_good"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 32,
-      "hardMaxChars": 64
-    },
-    "profiles.state.last_known_good": {
-      "text": "Last known good",
-      "sourceHash": "f352aca110ce966b98af6211665ab16a127210a9b397d9cb50d4f009cf2537ea",
-      "surface": "profiles",
-      "context": "rollback badge",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.state.label",
-        "profiles.state.incompatible",
-        "profiles.state.does_not_match",
-        "profiles.state.active",
-        "profiles.state.selected"
+        "profiles.state.does_not_match"
       ],
       "placeholders": [],
       "frozen": [],
@@ -29234,76 +28636,7 @@
       "context": "catalogue empty state",
       "risk": "ordinary",
       "siblings": [
-        "profiles.status.loading_catalog",
         "profiles.status.loading_profile"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 80,
-      "hardMaxChars": 150
-    },
-    "profiles.state.selected": {
-      "text": "Selected",
-      "sourceHash": "57fd7a0cf33f2666eede69e44f8857159653f2f28e4fd7482a5e16d4af628d2a",
-      "surface": "profiles",
-      "context": "badge",
-      "risk": "ordinary",
-      "siblings": [
-        "profiles.state.label",
-        "profiles.state.incompatible",
-        "profiles.state.does_not_match",
-        "profiles.state.active",
-        "profiles.state.last_known_good"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 32,
-      "hardMaxChars": 64
-    },
-    "profiles.status.activating": {
-      "text": "Activating profile…",
-      "sourceHash": "32e115cfe78b0d2eeb09595c07b0954643a91bc484f26d2135bb29200c85ffa6",
-      "surface": "profiles",
-      "context": "activation status",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.error.activation_wrong_device",
-        "profiles.modal.rollback_title",
-        "profiles.modal.activate_title",
-        "profiles.status.rollback_starting",
-        "profiles.status.selection_saved",
-        "profiles.error.activation_catalog_changed",
-        "profiles.error.activation_failed",
-        "profiles.action.confirm_rollback",
-        "profiles.action.confirm_restart",
-        "profiles.error.restart_slow",
-        "profiles.status.active_healthy",
-        "profiles.error.auto_rollback"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 80,
-      "hardMaxChars": 150
-    },
-    "profiles.status.active_healthy": {
-      "text": "Profile is active and healthy.",
-      "sourceHash": "d096359d35956b7ee6fa95e303fb32ec41f4ca116a5dee0333b61917c5ffd393",
-      "surface": "profiles",
-      "context": "activation success",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.error.activation_wrong_device",
-        "profiles.modal.rollback_title",
-        "profiles.modal.activate_title",
-        "profiles.status.rollback_starting",
-        "profiles.status.activating",
-        "profiles.status.selection_saved",
-        "profiles.error.activation_catalog_changed",
-        "profiles.error.activation_failed",
-        "profiles.action.confirm_rollback",
-        "profiles.action.confirm_restart",
-        "profiles.error.restart_slow",
-        "profiles.error.auto_rollback"
       ],
       "placeholders": [],
       "frozen": [],
@@ -29417,21 +28750,6 @@
       "softMaxChars": 180,
       "hardMaxChars": 360
     },
-    "profiles.status.loading_catalog": {
-      "text": "Loading profiles…",
-      "sourceHash": "16b0bbfd1d1194f9a0945fd375147f113cf0a53efff54cdfb07642aba2ad1570",
-      "surface": "profiles",
-      "context": "initial and live status",
-      "risk": "ordinary",
-      "siblings": [
-        "profiles.state.no_profiles",
-        "profiles.status.loading_profile"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 80,
-      "hardMaxChars": 150
-    },
     "profiles.status.loading_profile": {
       "text": "Loading {id}…",
       "sourceHash": "55b0ded7e248acb17b82596a8937412fac9eb3a79bf8a2046feb1398c9a39ee8",
@@ -29439,7 +28757,6 @@
       "context": "load status",
       "risk": "ordinary",
       "siblings": [
-        "profiles.status.loading_catalog",
         "profiles.state.no_profiles"
       ],
       "placeholders": [
@@ -29490,31 +28807,6 @@
       "softMaxChars": 180,
       "hardMaxChars": 360
     },
-    "profiles.status.rollback_starting": {
-      "text": "Starting rollback…",
-      "sourceHash": "eae5ea3e45366eab4999c68790d0a1eaf14bdb42234f20b2efceed47b40adf03",
-      "surface": "profiles",
-      "context": "activation status",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.error.activation_wrong_device",
-        "profiles.modal.rollback_title",
-        "profiles.modal.activate_title",
-        "profiles.status.activating",
-        "profiles.status.selection_saved",
-        "profiles.error.activation_catalog_changed",
-        "profiles.error.activation_failed",
-        "profiles.action.confirm_rollback",
-        "profiles.action.confirm_restart",
-        "profiles.error.restart_slow",
-        "profiles.status.active_healthy",
-        "profiles.error.auto_rollback"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 80,
-      "hardMaxChars": 150
-    },
     "profiles.status.saved": {
       "text": "Profile revision saved.",
       "sourceHash": "2f3e54b7b64e95df6f4fb4180a1b245c4f137b22441b3e5c1d76ce7d29fe7bae",
@@ -29546,31 +28838,6 @@
       "frozen": [],
       "softMaxChars": 80,
       "hardMaxChars": 150
-    },
-    "profiles.status.selection_saved": {
-      "text": "Selection saved; waiting for the panel service to restart.",
-      "sourceHash": "199716428c521ddcaff134cb1c9249987690802e8ce6ad48e1915fc57b684514",
-      "surface": "profiles",
-      "context": "activation fallback",
-      "risk": "consequential",
-      "siblings": [
-        "profiles.error.activation_wrong_device",
-        "profiles.modal.rollback_title",
-        "profiles.modal.activate_title",
-        "profiles.status.rollback_starting",
-        "profiles.status.activating",
-        "profiles.error.activation_catalog_changed",
-        "profiles.error.activation_failed",
-        "profiles.action.confirm_rollback",
-        "profiles.action.confirm_restart",
-        "profiles.error.restart_slow",
-        "profiles.status.active_healthy",
-        "profiles.error.auto_rollback"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 180,
-      "hardMaxChars": 360
     },
     "profiles.status.valid_hash": {
       "text": "Valid profile · sha256:{sha256}",
@@ -29718,7 +28985,6 @@
       "siblings": [
         "profiles.action.save_revision",
         "profiles.action.activate",
-        "profiles.action.use_automatic",
         "profiles.action.rollback",
         "profiles.action.delete"
       ],

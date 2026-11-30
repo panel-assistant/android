@@ -8023,29 +8023,9 @@
       "sourceHash": "24433c70eba5b15368fe2e1dda94fe3d61db2357aa144363b9ab487e60235ab2",
       "state": "machine-cross-checked"
     },
-    "profiles.action.cancel": {
-      "text": "Annuler",
-      "sourceHash": "19766ed6ccb2f4a32778eed80d1928d2c87a18d7c275ccb163ec6709d3eb2e27",
-      "state": "machine-cross-checked"
-    },
     "profiles.action.compare": {
       "text": "Comparer",
       "sourceHash": "e888155d8c7d2e3c3f9eb1bf57e8d81ba1a3c182b5e94b01e09de2cb2cca81f9",
-      "state": "machine-cross-checked"
-    },
-    "profiles.action.confirm": {
-      "text": "Confirmer",
-      "sourceHash": "eebdd24a77d9ad32222660c07777163bf5f6732df2b172351f3f8d5783e4f529",
-      "state": "machine-cross-checked"
-    },
-    "profiles.action.confirm_restart": {
-      "text": "Confirmer et redémarrer",
-      "sourceHash": "acaaded18333f207fd4295f1fc8f5258236341051e2d2b542ec3e62d01fc5d1d",
-      "state": "machine-cross-checked"
-    },
-    "profiles.action.confirm_rollback": {
-      "text": "Confirmer le retour en arrière",
-      "sourceHash": "294bceb0244a2f4aedefc8213cfddb6647f09493c58308ff2481fd3ee1ddf2b1",
       "state": "machine-cross-checked"
     },
     "profiles.action.copy_draft": {
@@ -8066,11 +8046,6 @@
     "profiles.action.edit": {
       "text": "Modifier",
       "sourceHash": "464c4ffd019e1e9691dcf0537c797353ef2b1c1d4833d3d463e5b74ae4547344",
-      "state": "machine-cross-checked"
-    },
-    "profiles.action.export": {
-      "text": "Exporter",
-      "sourceHash": "3664895579f0a7e68c4aa09c91316e20239bc74499010e6423ece40cad7c28f7",
       "state": "machine-cross-checked"
     },
     "profiles.action.fork": {
@@ -8103,24 +8078,9 @@
       "sourceHash": "eb074fcae339a541f74c2d85c18a4720e883249aa98c215df93ac2c29412f97a",
       "state": "machine-cross-checked"
     },
-    "profiles.action.use_automatic": {
-      "text": "Passer en automatique",
-      "sourceHash": "539ca38b10265667d2ecca6424e6bec15d47aaed08577648ad463be14c6b75b2",
-      "state": "machine-cross-checked"
-    },
     "profiles.action.validate_yaml": {
       "text": "Valider le YAML",
       "sourceHash": "679c47605ba71c0f34b0d814e33481caf9be394b2dcd02077eadd7640ccea284",
-      "state": "machine-cross-checked"
-    },
-    "profiles.activation.applying": {
-      "text": "application en cours",
-      "sourceHash": "61c1c8cded1d1a291011fa526f8332d7b515decf6398f0a31953862c661c88ad",
-      "state": "machine-cross-checked"
-    },
-    "profiles.activation.pending": {
-      "text": "en attente",
-      "sourceHash": "62a2fed3d6e08c44835fce71f02210b1ddabfb066e39edf1e6c261988f824dd3",
       "state": "machine-cross-checked"
     },
     "profiles.catalog.healthy": {
@@ -8343,26 +8303,6 @@
       "sourceHash": "964b668e53a234e345ed1baf6482fedb7c654894af88673f4c36ee7bcdfe9197",
       "state": "machine-cross-checked"
     },
-    "profiles.error.activation_catalog_changed": {
-      "text": "Le catalogue de profils a été modifié dans un autre onglet. Rechargez la page et confirmez à nouveau.",
-      "sourceHash": "215620db13fa4503cad47cf1e43ea580030eb7b320873482e52b1423f322ca2e",
-      "state": "machine-cross-checked"
-    },
-    "profiles.error.activation_failed": {
-      "text": "Échec de l’activation : {error}",
-      "sourceHash": "5a21d4f81c0f4e6d08025ce49dafc5d5eb287eac47c088a21b113dfe30a50e9d",
-      "state": "machine-cross-checked"
-    },
-    "profiles.error.activation_wrong_device": {
-      "text": "Activation bloquée : ce profil importé ne correspond pas à l’identité de compilation immuable de cet appareil.",
-      "sourceHash": "4b7e21806ed40bcf34f0604610805002d92144677fe4fc49d8b46bb6dc750428",
-      "state": "machine-cross-checked"
-    },
-    "profiles.error.auto_rollback": {
-      "text": "Le profil candidat n’est pas devenu opérationnel ; Panel Assistant a automatiquement rétabli le dernier profil fonctionnel connu.",
-      "sourceHash": "3b57c670932a72ccb49f158e7e64d09a97887662c0ce068cda2553844affe071",
-      "state": "machine-cross-checked"
-    },
     "profiles.error.build_draft": {
       "text": "Impossible de créer le brouillon passif : {error}",
       "sourceHash": "c8b730122d1ca3eaf1f0e9667215ce13d2fe469876be1a98b97a36f0367c151d",
@@ -8388,16 +8328,6 @@
       "sourceHash": "d9df8d88fd764eaa40677f0612d7e4983588c7698a9f43c6a4c76c10112f9b26",
       "state": "english-fallback"
     },
-    "profiles.error.load_catalog": {
-      "text": "Impossible de charger les profils : {error}",
-      "sourceHash": "a856264b55e0d7c154b75aae0dddb4ddbeed2401499c38f3324d0ef517c5dc8b",
-      "state": "machine-cross-checked"
-    },
-    "profiles.error.load_profile": {
-      "text": "Impossible de charger le profil : {error}",
-      "sourceHash": "1347c80a39b758ddf59a3edf3ab76dfb8d01a3d31d9c0c078ec2294e2f6112cd",
-      "state": "machine-cross-checked"
-    },
     "profiles.error.must_validate": {
       "text": "Le profil doit être validé avant de pouvoir être enregistré",
       "sourceHash": "481d9b91ba9125d86b9a808e0d35c0d90638d50c0aa5e1dbd5aff39f18485c2a",
@@ -8406,11 +8336,6 @@
     "profiles.error.read_file": {
       "text": "Impossible de lire le profil : {error}",
       "sourceHash": "cb71bdeb76675f671de3a755ff244be09a9897b9bf686f0668e7b8b8d370160c",
-      "state": "machine-cross-checked"
-    },
-    "profiles.error.restart_slow": {
-      "text": "Le redémarrage prend plus de temps que prévu. Rechargez la page pour vérifier le profil actif.",
-      "sourceHash": "27fc3e61492dee6b8a0d3b60c126eae440ed79b51f9910a1b48fcf4811f46be4",
       "state": "machine-cross-checked"
     },
     "profiles.error.save_failed": {
@@ -9083,11 +9008,6 @@
       "sourceHash": "300cc6041fda9bfb73c6812e3f3b2197f33e6c9caa2a07e47450f0262cb0f06f",
       "state": "machine-cross-checked"
     },
-    "profiles.management.offline": {
-      "text": "Le panneau conserve son profil actif et sa copie de récupération lorsque Home Assistant est hors ligne.",
-      "sourceHash": "d287baa4b7dbf6a9cb3c516d5439f34354bf64a19a48151cf6f4b3c81a708dab",
-      "state": "machine-cross-checked"
-    },
     "profiles.management.update_integration": {
       "text": "Mettez à jour l’intégration Panel Assistant dans Home Assistant pour gérer les profils.",
       "sourceHash": "7a780b773b67845e9816ed50ca7cbc04c498613cba6fa67480f2a3ba85b005e2",
@@ -9113,11 +9033,6 @@
       "sourceHash": "79b46a980fb01f245384e906d3625227c032be5bacd019030aa8c228cf5ad942",
       "state": "machine-cross-checked"
     },
-    "profiles.modal.activate_title": {
-      "text": "Activer le profil ?",
-      "sourceHash": "ac56d653cda06155eab8c306c769cd96cd766ca06a0e0b21f819cf2e74b97030",
-      "state": "machine-cross-checked"
-    },
     "profiles.modal.compare_title": {
       "text": "Comparer au profil actif",
       "sourceHash": "456ab4b961c8ed538ac3b99bcef537031b14adfbb63d8d9c6f4ca4e99849fff0",
@@ -9136,46 +9051,6 @@
     "profiles.modal.delete_title": {
       "text": "Supprimer la révision de profil inactive ?",
       "sourceHash": "795b8e62bdfa34949363beec88f202c706bb44d841c8b027264d5720134e7405",
-      "state": "machine-cross-checked"
-    },
-    "profiles.modal.no_risks_line": {
-      "text": "Indicateurs de privilège/risque : aucun indicateur déclaré",
-      "sourceHash": "058a077a112bcaf6030b110fcaf3f2dec2df3d44093026b3b2f5fd48b07eeead",
-      "state": "machine-cross-checked"
-    },
-    "profiles.modal.profile_auto_line": {
-      "text": "Profil : sélection automatique selon l’appareil",
-      "sourceHash": "ff5123bf9104a7dd83004fec2b2731da4ee50af00fac9a3832f31702da62d4a6",
-      "state": "machine-cross-checked"
-    },
-    "profiles.modal.profile_line": {
-      "text": "Profil : {profile}",
-      "sourceHash": "d55d35ec5b3e8f7adaa02ab9dcb9f7b53697fdaa5f7d7c2e706f1b7f37ce36ba",
-      "state": "machine-cross-checked"
-    },
-    "profiles.modal.restart_warning": {
-      "text": "Le service du panneau va redémarrer. Si la révision ne devient pas opérationnelle, Panel Assistant rétablira le dernier profil fonctionnel connu.",
-      "sourceHash": "9e5d170f1bd135db3e5579a04d8fc9f5be6139ba2b870e143dd07c67530dbb3f",
-      "state": "machine-cross-checked"
-    },
-    "profiles.modal.revision_auto_line": {
-      "text": "Révision : le meilleur profil compatible sélectionné au redémarrage",
-      "sourceHash": "6b0bbe1c04809906049a2a7ee0be7e25513a77b63f482220f338e57e52b47f06",
-      "state": "machine-cross-checked"
-    },
-    "profiles.modal.revision_line": {
-      "text": "Révision : sha256:{sha256}",
-      "sourceHash": "ac2bf07cc8f5be2bce6a7cc7c8af8eae01c3e904f8fad5b0e7e9206b60054466",
-      "state": "machine-cross-checked"
-    },
-    "profiles.modal.risks_line": {
-      "text": "Indicateurs de privilège/risque : {risks}",
-      "sourceHash": "debc03c985ce26a22f5f17e5a5e311b19a64693760cc24489b7aa9a68026ee90",
-      "state": "machine-cross-checked"
-    },
-    "profiles.modal.rollback_title": {
-      "text": "Effectuer un retour en arrière du profil ?",
-      "sourceHash": "3cc17c41ff0e2a2c29ab8d6beb9949c17924c6e96c2bc8109b8fb654bf310a49",
       "state": "machine-cross-checked"
     },
     "profiles.observed.note": {
@@ -9673,11 +9548,6 @@
       "sourceHash": "4bd9354bb652233497a0f42647464b81b83a83654fcf1511263a5d0120d74c91",
       "state": "machine-cross-checked"
     },
-    "profiles.state.active": {
-      "text": "Actif",
-      "sourceHash": "92340695899bd2d86223e4a007620e0d6502fc0e08809773634c7e0743764a9c",
-      "state": "machine-cross-checked"
-    },
     "profiles.state.does_not_match": {
       "text": "Ne correspond pas à cet appareil",
       "sourceHash": "deaea6df3b48541ef017ec6c6c19c97065bf2b29163bf56def023e0854f05d67",
@@ -9693,29 +9563,9 @@
       "sourceHash": "6f1d5befd2ffa600d40d2e5d377425c1dda51b4509448bf52999178fdcf70f85",
       "state": "machine-cross-checked"
     },
-    "profiles.state.last_known_good": {
-      "text": "Dernier profil fonctionnel connu",
-      "sourceHash": "f352aca110ce966b98af6211665ab16a127210a9b397d9cb50d4f009cf2537ea",
-      "state": "machine-cross-checked"
-    },
     "profiles.state.no_profiles": {
       "text": "Aucun profil n’est disponible.",
       "sourceHash": "d0501e246b22c5ffff9bcabf7bb715500a6b298dd840c38a5bdf5363d765ff4a",
-      "state": "machine-cross-checked"
-    },
-    "profiles.state.selected": {
-      "text": "Sélectionné",
-      "sourceHash": "57fd7a0cf33f2666eede69e44f8857159653f2f28e4fd7482a5e16d4af628d2a",
-      "state": "machine-cross-checked"
-    },
-    "profiles.status.activating": {
-      "text": "Activation du profil…",
-      "sourceHash": "32e115cfe78b0d2eeb09595c07b0954643a91bc484f26d2135bb29200c85ffa6",
-      "state": "machine-cross-checked"
-    },
-    "profiles.status.active_healthy": {
-      "text": "Le profil est actif et opérationnel.",
-      "sourceHash": "d096359d35956b7ee6fa95e303fb32ec41f4ca116a5dee0333b61917c5ffd393",
       "state": "machine-cross-checked"
     },
     "profiles.status.deleted": {
@@ -9748,11 +9598,6 @@
       "sourceHash": "1f1966898c27b3db2d4b64795097ae2403379e3c49ebc90c9d073d3ab35ea662",
       "state": "machine-cross-checked"
     },
-    "profiles.status.loading_catalog": {
-      "text": "Chargement des profils…",
-      "sourceHash": "16b0bbfd1d1194f9a0945fd375147f113cf0a53efff54cdfb07642aba2ad1570",
-      "state": "machine-cross-checked"
-    },
     "profiles.status.loading_profile": {
       "text": "Chargement de {id}…",
       "sourceHash": "55b0ded7e248acb17b82596a8937412fac9eb3a79bf8a2046feb1398c9a39ee8",
@@ -9768,11 +9613,6 @@
       "sourceHash": "86e4a415aa81649dc516c636f55d1833452124e77a938d6e890484745d34049a",
       "state": "machine-cross-checked"
     },
-    "profiles.status.rollback_starting": {
-      "text": "Démarrage du retour en arrière…",
-      "sourceHash": "eae5ea3e45366eab4999c68790d0a1eaf14bdb42234f20b2efceed47b40adf03",
-      "state": "machine-cross-checked"
-    },
     "profiles.status.saved": {
       "text": "Révision du profil enregistrée.",
       "sourceHash": "2f3e54b7b64e95df6f4fb4180a1b245c4f137b22441b3e5c1d76ce7d29fe7bae",
@@ -9781,11 +9621,6 @@
     "profiles.status.saving": {
       "text": "Enregistrement de la révision immuable…",
       "sourceHash": "8f24c49de2a7a8e15cb0e529555b2e87d2c33f97b0436901e55742571918b348",
-      "state": "machine-cross-checked"
-    },
-    "profiles.status.selection_saved": {
-      "text": "Sélection enregistrée ; en attente du redémarrage du service du panneau.",
-      "sourceHash": "199716428c521ddcaff134cb1c9249987690802e8ce6ad48e1915fc57b684514",
       "state": "machine-cross-checked"
     },
     "profiles.status.valid_hash": {
