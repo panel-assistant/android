@@ -21,7 +21,8 @@ class DashboardV2CompatibilityTest {
         assertFalse(DashboardV2Compatibility.eligible("2026.4.1", true))
         assertTrue(DashboardV2Compatibility.eligible("2026.4.2", true))
         assertTrue(DashboardV2Compatibility.eligible("2026.5.0", true))
-        assertTrue(DashboardV2Compatibility.eligible("2026.4.2b0", true).not())
+        assertTrue(DashboardV2Compatibility.eligible("2026.4.2b0", true))
+        assertFalse(DashboardV2Compatibility.eligible("2026.4.1rc1", true))
         assertFalse(DashboardV2Compatibility.eligible("2026.4.2-beta.1", true))
         assertFalse(DashboardV2Compatibility.eligible("2026.13.1", true))
         assertFalse(DashboardV2Compatibility.eligible(null, true))
@@ -55,10 +56,24 @@ class DashboardV2CompatibilityProbeTest {
             DashboardV2ProbeResult.UnsupportedHa("2026.4.1"),
             probe(listOf(HaApiSession(URL, "token")), JSONObject().put("version", "2026.4.1")).check(),
         )
-        assertEquals(
-            DashboardV2ProbeResult.Unverifiable("2026.4.2b0"),
-            probe(listOf(HaApiSession(URL, "token")), JSONObject().put("version", "2026.4.2b0")).check(),
-        )
+    }
+
+    // android #224: a beta, release-candidate or dev Core counts as the release it precedes, so the
+    // dashboard opens instead of parking at version_unverifiable; anything else stays unverifiable.
+    @Test fun `pre-release Core versions are classified as their release`() = runTest {
+        listOf("2026.12.0b2", "2026.12.0.dev20261129", "2026.12.0rc1", "2026.4.2b0").forEach { version ->
+            assertEquals(version, DashboardV2ProbeResult.Compatible(version), probeVersion(version))
+        }
+        listOf("2026.4.1b3", "2026.4.1rc1", "2026.4.1.dev20260301").forEach { version ->
+            assertEquals(version, DashboardV2ProbeResult.UnsupportedHa(version), probeVersion(version))
+        }
+        listOf(
+            "2026.12.0-beta.1", "2026.12.0b", "2026.12.0rc", "2026.12.0.dev", "2026.12.0dev1",
+            "2026.12.0b2rc1", "2026.12.0 b2", "2026.12.0.b2", "2026.13.0b1",
+            "2026.12b1", "garbage", "",
+        ).forEach { version ->
+            assertEquals(version, DashboardV2ProbeResult.Unverifiable(version), probeVersion(version))
+        }
     }
 
     @Test fun `REST rejection performs exactly one forced credential refresh`() = runTest {
@@ -263,6 +278,9 @@ class DashboardV2CompatibilityProbeTest {
         Dispatchers.Unconfined,
         requiresProvenRoute = { true },
     )
+
+    private suspend fun probeVersion(version: String): DashboardV2ProbeResult =
+        probe(listOf(HaApiSession(URL, "token")), JSONObject().put("version", version)).check()
 
     private fun probe(sessions: List<HaApiSession>, response: JSONObject): DashboardV2CompatibilityProbe {
         val remaining = ArrayDeque(sessions)
