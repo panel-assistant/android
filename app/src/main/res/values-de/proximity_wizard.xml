@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="proximity_wizard_wave_twice">Zweimal winken</string>
-    <string name="proximity_wizard_wave_twice_hint">Zwei schnelle Handbewegungen, dann entfernen.</string>
+    <string name="proximity_wizard_wave_twice_hint">Führe die Hand zweimal schnell zum Bildschirm und zieh sie dann zurück.</string>
     <string name="proximity_wizard_normal_position">Zur normalen Position zurückkehren</string>
     <string name="proximity_wizard_hands_down">Lass die Hände unten.</string>
     <string name="proximity_wizard_presence_refused_hint">Der Sensor erkennt nicht zuverlässig, dass du hier stehst, daher bleibt die Anwesenheitserkennung aus. Lass die Hände unten.</string>
@@ -20,7 +20,7 @@
     <string name="proximity_wizard_stay_clear">Bereich frei halten</string>
     <string name="proximity_wizard_stay_clear_hint">Der freie Bereich wird geprüft.</string>
     <string name="proximity_wizard_hand_near">Hand annähern</string>
-    <string name="proximity_wizard_hand_near_hint">Halte die Hand am Sensor.</string>
+    <string name="proximity_wizard_hand_near_hint">Halte die Hand in die Nähe des Sensors.</string>
     <string name="proximity_wizard_wave_now">Hand näher bringen</string>
     <string name="proximity_wizard_wave_now_hint">Nähere die Hand zügig wie zum Tippen. Danach darfst du den Bildschirm berühren.</string>
     <string name="proximity_wizard_preparing">Vorbereitung</string>
@@ -68,14 +68,14 @@
     <string name="proximity_wizard_speech_waiting">Bewege eine Hand zum Panel und wieder zurück. Ich prüfe, ob der Sensor reagiert.</string>
     <string name="proximity_wizard_speech_intro">Ich lerne zuerst, wo du normalerweise stehst, und prüfe dann eine schnelle Handbewegung zum Aufwecken. Am großen Rohwert erkennst du den nutzbaren Bereich des Sensors. Tippe auf Starten, wenn du bereit bist.</string>
     <string name="proximity_wizard_speech_intro_binary">Dieser Sensor meldet nur nah oder frei. Sein Erkennungsabstand lässt sich daher nicht einstellen. Ich prüfe die Richtung und Zuverlässigkeit für Anwesenheit und Aufweckgesten. Tippe auf Starten, wenn du bereit bist.</string>
-    <string name="proximity_wizard_speech_clear">Treten Sie zuerst zurück und lassen Sie den Bereich vor dem Panel frei. Bleiben Sie ruhig, während ich den freien Messwert erfasse.</string>
+    <string name="proximity_wizard_speech_clear">Tritt zuerst zurück und lass den Bereich vor dem Panel frei. Bleib still stehen, während ich den Messwert für den freien Bereich erfasse.</string>
     <string name="proximity_wizard_speech_near">Der freie Messwert ist erfasst. Geh jetzt zum Panel und bleib dort stehen, wo du es normalerweise bedienst. Halte dann still.</string>
-    <string name="proximity_wizard_speech_return_clear">Ich habe deine normale Position erkannt. Tritt wieder zurück und halte den Bereich frei, während ich prüfe, ob der Sensor zurückgesetzt wird.</string>
+    <string name="proximity_wizard_speech_return_clear">Ich habe deine normale Position erkannt. Tritt wieder zurück und halte den Bereich frei, während ich prüfe, ob der Sensor wieder frei meldet.</string>
     <string name="proximity_wizard_speech_wave_baseline">Der Anwesenheitstest ist abgeschlossen. Kehre an deine normale Position zurück, halte den Körper ruhig und lass die Hände unten, während ich den Ausgangswert erfasse.</string>
     <string name="proximity_wizard_speech_wave_single">Wenn der Countdown endet, führe eine Hand schnell zum Bildschirm, als wolltest du ihn berühren, und zieh sie dann zurück.</string>
     <string name="proximity_wizard_speech_wave_double">Wenn der Countdown endet, führe eine Hand zweimal schnell zum Bildschirm und zieh sie dann zurück.</string>
     <string name="proximity_wizard_speech_waves_start">Ich habe die Handbewegung erkannt. Wiederhole jeweils eine schnelle Annäherung und zieh die Hand zwischen den Prüfungen ganz zurück.</string>
-    <string name="proximity_wizard_speech_wave_count">Gut. Prüfung %1$d von %2$d wurde erkannt. Zieh die Hand zurück und wiederhole die Bewegung.</string>
+    <string name="proximity_wizard_speech_wave_count">Gut. Ich habe Geste %1$d von %2$d erkannt. Zieh die Hand zurück und wiederhole die Bewegung.</string>
     <string name="proximity_wizard_speech_review_both">Anwesenheit und Aufweckgeste wurden bestätigt. Wähle Speichern, um diese Messwerte zu verwenden, oder Abbrechen, um deine bisherigen Einstellungen zu behalten.</string>
     <string name="proximity_wizard_speech_review_presence">Die Anwesenheit wurde bestätigt, eine eigene Aufweckgeste jedoch nicht. Wähle Speichern für die Anwesenheitserkennung oder Abbrechen, um deine bisherigen Einstellungen zu behalten.</string>
     <string name="proximity_wizard_speech_review_wave">Die Aufweckgeste wurde bestätigt, die normale Anwesenheit jedoch nicht. Wähle Speichern für das Aufwecken durch Winken oder Abbrechen, um deine bisherigen Einstellungen zu behalten.</string>

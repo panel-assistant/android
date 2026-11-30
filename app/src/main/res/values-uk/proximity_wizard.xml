@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="proximity_wizard_wave_twice">Махніть двічі</string>
-    <string name="proximity_wizard_wave_twice_hint">Два швидкі помахи, потім відійдіть.</string>
+    <string name="proximity_wizard_wave_twice_hint">Два швидкі помахи, потім відведіть руку.</string>
     <string name="proximity_wizard_normal_position">Поверніться у звичайне положення</string>
     <string name="proximity_wizard_hands_down">Тримайте руки опущеними.</string>
     <string name="proximity_wizard_presence_refused_hint">Датчик не може надійно визначити, що ви тут стоїте, тому присутність залишається вимкненою. Тримайте руки опущеними.</string>
@@ -22,7 +22,7 @@
     <string name="proximity_wizard_hand_near">Наблизьте руку</string>
     <string name="proximity_wizard_hand_near_hint">Тримайте руку біля датчика.</string>
     <string name="proximity_wizard_wave_now">Піднесіть руку ближче</string>
-    <string name="proximity_wizard_wave_now_hint">Наближайтеся швидко, ніби збираєтеся торкнутися. Торкнутися потім теж можна.</string>
+    <string name="proximity_wizard_wave_now_hint">Швидко піднесіть руку, ніби збираєтеся торкнутися екрана. Після цього можна торкнутися екрана.</string>
     <string name="proximity_wizard_preparing">Приготуйтеся</string>
     <string name="proximity_wizard_capturing">Вимірювання</string>
     <string name="proximity_wizard_wave_window">Рука ближче</string>
@@ -33,11 +33,11 @@
     <string name="proximity_wizard_saved_presence_only">Налаштування присутності збережено.\nПробудження помахом недоступне.</string>
     <string name="proximity_wizard_waiting_reading">Наблизьте руку,\nпотім відведіть</string>
     <string name="proximity_wizard_waiting_reading_hint">Очікування на реакцію датчика.</string>
-    <string name="proximity_wizard_title">Налаштування наближення</string>
-    <string name="proximity_wizard_intro">Налаштуйте присутність і помах</string>
+    <string name="proximity_wizard_title">Налаштування датчика наближення</string>
+    <string name="proximity_wizard_intro">Налаштуйте виявлення присутності й помахів</string>
     <string name="proximity_wizard_intro_hint">Дотримуйтеся кроків на цій панелі.\nНатисніть «Почати», коли будете готові.</string>
     <string name="proximity_wizard_clear">Відведіть руку</string>
-    <string name="proximity_wizard_clear_hint">Опустіть руку. Залишайтеся нерухомими до наступної перевірки.</string>
+    <string name="proximity_wizard_clear_hint">Опустіть руку. Залишайтеся нерухомими під час наступної перевірки.</string>
     <string name="proximity_wizard_near">Наблизьте руку до датчика</string>
     <string name="proximity_wizard_near_hint">Тримайте руку нерухомо біля датчика, поки не з\'явиться наступний крок.</string>
     <string name="proximity_wizard_return_clear">Знову відведіть руку</string>
@@ -65,17 +65,17 @@
     <string name="proximity_wizard_cancel">Скасувати</string>
     <string name="proximity_wizard_done">Готово</string>
     <string name="proximity_wizard_action_failed">Не вдалося виконати цей крок. Ваші попередні налаштування у безпеці.</string>
-    <string name="proximity_wizard_speech_waiting">Порухайте рукою до панелі й назад. Перевіряю, чи реагує датчик.</string>
+    <string name="proximity_wizard_speech_waiting">Наблизьте руку до панелі, а потім відведіть її. Я перевіряю, чи реагує датчик.</string>
     <string name="proximity_wizard_speech_intro">Я визначу, де ви зазвичай стоїте, а потім перевірю швидке наближення руки для пробудження. Стежте за великим необробленим значенням, щоб знайти корисний діапазон датчика. Натисніть «Почати», коли будете готові.</string>
-    <string name="proximity_wizard_speech_intro_binary">Цей датчик повідомляє лише «близько» або «вільно», тому відстань виявлення налаштувати не можна. Я перевірю його напрямок і надійність для присутності та жестів пробудження. Натисніть «Почати», коли будете готові.</string>
+    <string name="proximity_wizard_speech_intro_binary">Цей датчик визначає лише наявність або відсутність об’єкта поблизу, тому відстань виявлення налаштувати не можна. Я перевірю, який стан відповідає наближенню та чи надійно датчик розпізнає присутність і жести пробудження. Натисніть «Почати», коли будете готові.</string>
     <string name="proximity_wizard_speech_clear">Спочатку відійдіть і залиште простір перед панеллю вільним. Завмріть, поки я фіксую показник вільного простору.</string>
     <string name="proximity_wizard_speech_near">Показник вільного простору записано. Тепер підійдіть до панелі й зупиніться там, де зазвичай стоїте, коли користуєтеся нею. Потім завмріть.</string>
-    <string name="proximity_wizard_speech_return_clear">Я визначив ваше звичайне положення. Знову відійдіть і тримайте зону вільною, поки я підтверджую скидання датчика.</string>
+    <string name="proximity_wizard_speech_return_clear">Я визначив ваше звичайне положення. Знову відійдіть і залиште простір вільним, поки я перевірю, чи повернеться показник датчика до стану без наближення.</string>
     <string name="proximity_wizard_speech_wave_baseline">Перевірку присутності завершено. Поверніться у звичайне положення, завмріть і тримайте руки опущеними, поки я фіксую початкове значення.</string>
     <string name="proximity_wizard_speech_wave_single">Коли відлік завершиться, швидко піднесіть одну руку до екрана, ніби збираєтеся торкнутися, а потім відведіть її.</string>
     <string name="proximity_wizard_speech_wave_double">Коли відлік завершиться, швидко піднесіть одну руку до екрана двічі, а потім відведіть її.</string>
     <string name="proximity_wizard_speech_waves_start">Я виявив рух руки. Повторюйте по одному швидкому наближенню, відводячи руку між перевірками.</string>
-    <string name="proximity_wizard_speech_wave_count">Добре. Виявлено перевірку %1$d з %2$d. Відведіть руку й повторіть.</string>
+    <string name="proximity_wizard_speech_wave_count">Добре. Розпізнано жестів: %1$d з %2$d. Відведіть руку й повторіть.</string>
     <string name="proximity_wizard_speech_review_both">Присутність і жест пробудження підтверджено. Виберіть «Зберегти», щоб використати ці вимірювання, або «Скасувати», щоб зберегти попередні налаштування.</string>
     <string name="proximity_wizard_speech_review_presence">Присутність підтверджено, але окремий жест пробудження — ні. Виберіть «Зберегти», щоб використати виявлення присутності, або «Скасувати», щоб зберегти попередні налаштування.</string>
     <string name="proximity_wizard_speech_review_wave">Жест пробудження підтверджено, але звичайну присутність — ні. Виберіть «Зберегти», щоб використовувати «Пробудження помахом», або «Скасувати», щоб зберегти попередні налаштування.</string>

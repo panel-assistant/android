@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="proximity_wizard_wave_twice">Faites deux gestes</string>
-    <string name="proximity_wizard_wave_twice_hint">Deux gestes rapides, puis éloignez la main.</string>
+    <string name="proximity_wizard_wave_twice_hint">Approchez deux fois rapidement la main de l’écran, puis éloignez-la.</string>
     <string name="proximity_wizard_normal_position">Reprenez votre position habituelle</string>
     <string name="proximity_wizard_hands_down">Gardez les mains baissées.</string>
     <string name="proximity_wizard_presence_refused_hint">Le capteur ne détecte pas de façon fiable que vous êtes ici, la détection de présence reste donc désactivée. Gardez les mains baissées.</string>
@@ -33,8 +33,8 @@
     <string name="proximity_wizard_saved_presence_only">Réglages de présence enregistrés.\nLe réveil par geste est indisponible.</string>
     <string name="proximity_wizard_waiting_reading">Approchez la main,\npuis éloignez-la</string>
     <string name="proximity_wizard_waiting_reading_hint">En attente de la réponse du capteur.</string>
-    <string name="proximity_wizard_title">Configuration de la proximité</string>
-    <string name="proximity_wizard_intro">Configurer présence et geste</string>
+    <string name="proximity_wizard_title">Configuration du capteur de proximité</string>
+    <string name="proximity_wizard_intro">Configurer la présence et le geste de réveil</string>
     <string name="proximity_wizard_intro_hint">Suivez les étapes sur le panneau.\nAppuyez sur Démarrer quand vous êtes prêt.</string>
     <string name="proximity_wizard_clear">Éloignez la main</string>
     <string name="proximity_wizard_clear_hint">Baissez la main. Gardez le corps immobile pour le prochain test.</string>
@@ -66,16 +66,16 @@
     <string name="proximity_wizard_done">Terminé</string>
     <string name="proximity_wizard_action_failed">Cette étape n’a pas pu être terminée. Vos réglages précédents sont préservés.</string>
     <string name="proximity_wizard_speech_waiting">Approchez une main du panneau, puis éloignez-la. Je vérifie que le capteur réagit.</string>
-    <string name="proximity_wizard_speech_intro">Je vais d’abord apprendre où vous vous tenez habituellement, puis tester une approche rapide de la main pour le réveil. Observez la grande valeur brute pour repérer la portée utile du capteur. Appuyez sur Démarrer quand vous êtes prêt.</string>
-    <string name="proximity_wizard_speech_intro_binary">Ce capteur indique seulement proche ou dégagé. Sa distance de détection ne peut donc pas être réglée. Je vais vérifier son sens et sa fiabilité pour la présence et les gestes de réveil. Appuyez sur Démarrer quand vous êtes prêt.</string>
+    <string name="proximity_wizard_speech_intro">Je vais d’abord apprendre où vous vous tenez habituellement, puis tester une approche rapide de la main pour réveiller le panneau. Regardez la valeur brute affichée en grand pour repérer la portée utile du capteur. Appuyez sur Démarrer quand vous êtes prêt.</string>
+    <string name="proximity_wizard_speech_intro_binary">Ce capteur indique seulement si quelque chose est proche ou si l’espace est dégagé. Sa distance de détection ne peut donc pas être réglée. Je vais vérifier qu’il distingue correctement ces deux états et qu’il fonctionne de manière fiable pour la détection de présence et les gestes de réveil. Appuyez sur Démarrer quand vous êtes prêt.</string>
     <string name="proximity_wizard_speech_clear">Commencez par reculer et laissez libre l’espace devant le panneau. Restez immobile pendant que j’enregistre la mesure dégagée.</string>
-    <string name="proximity_wizard_speech_near">La mesure dégagée est enregistrée. Approchez maintenant du panneau et arrêtez-vous à l’endroit où vous l’utilisez habituellement. Restez ensuite immobile.</string>
-    <string name="proximity_wizard_speech_return_clear">J’ai détecté votre position habituelle. Reculez de nouveau et laissez l’espace dégagé pendant que je vérifie la réinitialisation du capteur.</string>
+    <string name="proximity_wizard_speech_near">La mesure de l’espace dégagé a été enregistrée. Approchez maintenant du panneau et arrêtez-vous à l’endroit où vous l’utilisez habituellement. Restez ensuite immobile.</string>
+    <string name="proximity_wizard_speech_return_clear">J’ai détecté votre position habituelle. Reculez de nouveau et laissez l’espace dégagé pendant que je vérifie que le capteur indique de nouveau que la zone est libre.</string>
     <string name="proximity_wizard_speech_wave_baseline">Le test de présence est terminé. Reprenez votre position habituelle, gardez le corps immobile et les mains baissées pendant que j’enregistre la valeur de départ.</string>
     <string name="proximity_wizard_speech_wave_single">À la fin du compte à rebours, approchez rapidement une main de l’écran comme pour le toucher, puis éloignez-la.</string>
     <string name="proximity_wizard_speech_wave_double">À la fin du compte à rebours, approchez rapidement une main de l’écran deux fois, puis éloignez-la.</string>
     <string name="proximity_wizard_speech_waves_start">J’ai détecté le mouvement de la main. Répétez une approche rapide à la fois et éloignez bien la main entre les vérifications.</string>
-    <string name="proximity_wizard_speech_wave_count">Bien. J’ai détecté le test %1$d sur %2$d. Éloignez la main, puis recommencez.</string>
+    <string name="proximity_wizard_speech_wave_count">Bien. J’ai détecté le geste %1$d sur %2$d. Éloignez la main, puis recommencez.</string>
     <string name="proximity_wizard_speech_review_both">La présence et le geste de réveil sont vérifiés. Sélectionnez Enregistrer pour utiliser ces mesures, ou Annuler pour conserver vos réglages précédents.</string>
     <string name="proximity_wizard_speech_review_presence">La présence est vérifiée, mais aucun geste de réveil distinct ne l’est. Sélectionnez Enregistrer pour utiliser la présence, ou Annuler pour conserver vos réglages précédents.</string>
     <string name="proximity_wizard_speech_review_wave">Le geste de réveil est vérifié, mais pas la présence normale. Sélectionnez Enregistrer pour utiliser le réveil par geste, ou Annuler pour conserver vos réglages précédents.</string>

@@ -20,7 +20,7 @@
     <string name="notice_line_ha_dashboard">het Home Assistant-dashboard</string>
     <string name="notice_line_reading_entities">Je entiteiten lezen</string>
     <string name="notice_line_reading_entities_total">Je entiteiten lezen — %1$s van ongeveer %2$s</string>
-    <string name="notice_line_building_filter">De gefilterde set opbouwen</string>
+    <string name="notice_line_building_filter">Gefilterde lijst met entiteiten wordt opgebouwd</string>
     <string name="notice_line_entities_need_decision">entiteiten wachten op een beslissing voordat het dashboard opent</string>
     <string name="notice_line_sign_in_needed">Er kan niets laden totdat het paneel een Home Assistant-login heeft.</string>
     <string name="notice_line_sign_in_stopped">De opgeslagen login werkt niet meer.</string>
@@ -37,7 +37,7 @@
     <string name="entity_step_open">Openen</string>
     <string name="reload_title">Herladen</string>
     <string name="reload_applying_changes">Je wijzigingen toepassen</string>
-    <string name="reload_optimising_entities">Optimaliseren welke entiteiten het gebruikt; het kan opnieuw laden terwijl het paneel leert</string>
+    <string name="reload_optimising_entities">De lijst met gebruikte entiteiten wordt geoptimaliseerd. Het dashboard kan opnieuw laden terwijl het paneel leert</string>
     <string name="network_chip_dropping">Netwerk verliest pakketten</string>
     <string name="network_chip_failing">Netwerk valt uit</string>
     <string name="network_chip_high_latency">Hoge latentie</string>

@@ -6,12 +6,12 @@
     <string name="notice_pill_sign_in">登录</string>
     <string name="notice_pill_reconnecting">重新连接中</string>
     <string name="notice_pill_learning">学习中</string>
-    <string name="notice_pill_setup">初始设置</string>
+    <string name="notice_pill_setup">设置</string>
     <string name="notice_pill_not_set_up">未设置</string>
     <string name="notice_hero_version_check">版本检查</string>
     <string name="notice_hero_finding_dashboards">查找仪表盘</string>
     <string name="notice_hero_upgrade_ha">升级 HA</string>
-    <string name="notice_hero_ancient_webview">古董 WebView</string>
+    <string name="notice_hero_ancient_webview">WebView 版本过旧</string>
     <string name="notice_hero_filter_failed">筛选失败</string>
     <string name="notice_hero_filter_refused">筛选被拒</string>
     <string name="notice_hero_reading">读取中</string>
@@ -37,7 +37,7 @@
     <string name="entity_step_open">打开</string>
     <string name="reload_title">重新加载</string>
     <string name="reload_applying_changes">正在应用您的更改</string>
-    <string name="reload_optimising_entities">正在优化其使用的实体；面板学习期间可能会再次重新加载</string>
+    <string name="reload_optimising_entities">正在优化仪表盘使用的实体；面板学习期间，仪表盘可能还会重新加载</string>
     <string name="network_chip_dropping">网络丢包</string>
     <string name="network_chip_failing">网络故障</string>
     <string name="network_chip_high_latency">延迟较高</string>
