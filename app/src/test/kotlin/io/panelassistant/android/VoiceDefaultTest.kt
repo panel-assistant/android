@@ -14,7 +14,7 @@ class VoiceDefaultTest {
         }
 
     @Test fun `a panel whose profile declares a microphone starts with voice on`() {
-        listOf("nspanel-pro", "wf1589t", "tpa10", "shelly-wall-display-x2i").forEach { id ->
+        listOf("nspanel-pro", "nspanel-pro-gen2", "wf1589t", "tpa10", "shelly-wall-display-x2i").forEach { id ->
             assertTrue(id, configOn(id).voiceEnabled)
         }
     }

@@ -1,6 +1,6 @@
 schema: 2
 id: nspanel-pro-gen2
-version: 1.0.1
+version: 1.0.2
 display_name: Sonoff NSPanel Pro Gen2
 soc_class: RK3326-S
 soc:
@@ -27,6 +27,7 @@ requires:
     - access.android-su
     - relay.sysfs
     - screen.brightness-zero
+    - sensor.android
 match:
   priority: 500
   fallback: false
@@ -60,8 +61,13 @@ hardware:
     mechanism: none
     transfer: identity
   screen_off: brightness-zero
+  # An owner's two Gen2 86 units (Sonoff firmware 4.6.0 and 4.7.0) passed the panel's own voice check.
+  microphone: true
   has_button_backlight: false
 sensors:
+  # Android lists a Sensortek STK3A light and proximity part on these units, as on the first generation.
+  proximity_technology: Infrared
+  light_technology: Ambient light
   cht8305: false
   room_temp_offset_c: 0.0
 identity:
