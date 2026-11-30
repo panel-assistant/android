@@ -18,6 +18,9 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
         (locale to key) in APPROVED_PROFILES_ENGLISH_FALLBACKS ||
             // Keep ADB off has explicit English fallback records pending its translation pass.
             key in KEEP_ADB_OFF_PENDING_TRANSLATION ||
+            // The Network ADB and Keep ADB off wording pass has explicit English fallback records pending its
+            // translation pass; that pass removes this line.
+            key in ADB_COMBINATIONS_PENDING_TRANSLATION ||
             // The REST API setting has explicit English fallback records pending its translation pass.
             key in REST_API_PENDING_TRANSLATION ||
             EarlyAccessReviewHold.holds(locale, key, translated)
@@ -27,6 +30,12 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
 internal val KEEP_ADB_OFF_PENDING_TRANSLATION = setOf(
     "configure.adb_keep_off.waiting", "settings.adb_keep_off.label",
     "settings.adb_keep_off.summary",
+)
+
+/** English the Network ADB and Keep ADB off wording pass changed; the translation pass that reviews them removes this set. */
+internal val ADB_COMBINATIONS_PENDING_TRANSLATION = setOf(
+    "settings.adb_keep_off.help", "settings.adb_keep_off.summary", "settings.network_adb.help", "settings.network_adb.summary",
+    "configure.network_adb.external_closing",
 )
 
 /** English records the REST API setting added; the translation pass that reviews them removes this set. */

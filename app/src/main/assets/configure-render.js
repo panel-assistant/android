@@ -28,16 +28,20 @@
       "aria-label": cfg.i18nText("configure.advanced.marker", "Advanced setting")
     }) : null;
     labelText.appendChild(cfg.el("span", { class: "flabel-tail" }, [lastWord, advancedMark, cfg.helpButton(f)]));
-    // Explain the owner's choices when Keep ADB off holds ADB or when the firmware opened it.
+    // Explain the owner's choices when Keep ADB off holds ADB or when the firmware opened it. Keep ADB off says
+    // it is waiting only until it holds ADB closed; the firmware note says when Keep ADB off will close that ADB.
     var adbHeld = f.key === "network_adb" && cfg.networkAdbManaged === true;
     var keepOffChosen = cfg.values.adb_keep_off === "true";
     var adbNoteText = adbHeld ? (keepOffChosen ?
           cfg.i18nText("configure.network_adb.kept_off", "ADB is off because Keep ADB off is on. Turning this on switches that option off and opens ADB.")
         : null)
-      : f.key === "adb_keep_off" && keepOffChosen ?
-        cfg.i18nText("configure.adb_keep_off.waiting", "Keep ADB off is on. ADB closes when the panel connects to Home Assistant.")
-      : f.key === "network_adb" && cfg.networkAdbExternal === true && cfg.values.network_adb !== "true" ?
-        cfg.i18nText("configure.network_adb.external", "ADB is open on this panel: its own system opened it. Anyone on your network can use it without a password. Keep ADB off below closes it.")
+      : f.key === "adb_keep_off" && keepOffChosen && cfg.networkAdbManaged !== true ?
+        cfg.i18nText("configure.adb_keep_off.waiting", "Keep ADB off is on but is not holding ADB closed yet. It can only do so while the panel is connected to Home Assistant.")
+      // Observed before intended: open ADB is named whatever desired value is still queued (configure.js shows
+      // a queued value in place of the observed one).
+      : f.key === "network_adb" && cfg.networkAdbExternal === true ? (keepOffChosen ?
+          cfg.i18nText("configure.network_adb.external_closing", "ADB is open on this panel: its own system opened it. Keep ADB off is on but has not closed it yet.")
+        : cfg.i18nText("configure.network_adb.external", "ADB is open on this panel: its own system opened it. Anyone on your network can use it without a password. Keep ADB off below closes it."))
       : null;
     var managedNote = adbNoteText ? cfg.el("small", { id: "cfg-" + f.key + "-managed", class: "managed-status", text: adbNoteText }) : null;
     var label = cfg.el("div", { class: "flabel" }, [
@@ -45,7 +49,8 @@
       summary,
       secretNote,
       managedNote,
-      Object.prototype.hasOwnProperty.call(cfg.applyPending, f.key) ?
+      // An ADB row's state note already accounts for a queued value, so it is the row's one state line.
+      !(managedNote && (f.key === "network_adb" || f.key === "adb_keep_off")) && Object.prototype.hasOwnProperty.call(cfg.applyPending, f.key) ?
         cfg.el("small", { class: "apply-pending-status", text: cfg.applyPendingStatusText(f.key) })
       : cfg.rendererPending[f.key] === true ?
         cfg.el("small", { class: "renderer-pending-status", text: cfg.i18nText("configure.renderer.pending", "Saved; not on the dashboard yet.") }) : null,
