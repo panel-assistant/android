@@ -95,6 +95,12 @@ internal class InteractiveController(
         }
     }
 
+    /** Whether a screenshot route is there now: root, the helper or the accessibility capture. */
+    fun canView(): Boolean = root.observedUsable() || accessibility.canScreenshot() || daemon.available()
+
+    /** Whether the one route [tapOnceWithRoute] uses is live: su on a su profile, otherwise the accessibility service. */
+    fun canControl(): Boolean = if (canSu) root.observedUsable() else accessibility.connected()
+
     /** Whether a route [back] uses is live: the accessibility service is connected, or su is known to
      *  answer. Read on every reconcile, so it never starts su itself. */
     fun canBack(): Boolean = accessibility.connected() || root.observedUsable()

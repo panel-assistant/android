@@ -371,6 +371,8 @@ internal object PanelAssistantTransportProtocol {
         restApiFallback: Boolean = true,
         notificationAudio: Boolean = false,
         readdSetupProof: String? = null,
+        /** What Panel Assistant's screen view can do here (`view`, `control`); a top-level object, not a capability. */
+        screenAccess: JSONObject? = null,
     ): String = JSONObject()
         .put("id", id)
         .put("type", COMMAND_HELLO)
@@ -392,6 +394,7 @@ internal object PanelAssistantTransportProtocol {
         .apply { if (restApiFallback && CAPABILITY_REST_API_OPTIONAL in capabilities) put("rest_api_fallback", 1) }
         .apply { if (bluetooth != null) put("bluetooth", bluetooth) }
         .apply { if (presence != null) put("presence", presence) }
+        .apply { if (screenAccess != null) put("screen_access", screenAccess) }
         .apply { if (notificationAudio && CAPABILITY_NOTIFICATION_RICH in capabilities) put("notification_audio", true) }
         .apply { if (addresses.isNotEmpty()) put("addresses", JSONArray(addresses)) }
         .apply { if (readdSetupProof != null) put("readd_setup_proof", readdSetupProof) }

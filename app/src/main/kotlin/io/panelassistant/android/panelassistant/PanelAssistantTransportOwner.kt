@@ -229,6 +229,8 @@ internal class PanelAssistantTransportOwner(
     private val voiceStream: PanelAssistantVoiceStream? = null,
     /** Fresh interface addresses for each hello; independent of demand identity. */
     private val addresses: () -> List<String> = { emptyList() },
+    /** Fresh screen view and control readiness for each hello; null states nothing. */
+    private val screenAccess: () -> JSONObject? = { null },
     private val onConnection: (io.panelassistant.android.sensors.HaApiSession, PanelAssistantSession) -> Boolean = { _, _ -> true },
     private val checkPreferred: suspend () -> Boolean = { false },
     private val onTransportFailure: (HaConnectionRoute) -> Unit = {},
@@ -699,6 +701,15 @@ internal class PanelAssistantTransportOwner(
         else -> Retry.Slow(code)
     }
 
+    /** Screen view readiness as of this wire hello, so a retried hello states it afresh; a failing probe states nothing. */
+    private fun screenAccessNow(): JSONObject? = try {
+        screenAccess()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
     private suspend fun handshake(
         connection: PanelAssistantTransportConnection,
         demand: PanelAssistantTransportDemand,
@@ -739,7 +750,7 @@ internal class PanelAssistantTransportOwner(
             helloId, demand.identity, helloOffered, described, unsupported, currentAddresses, voiceStreamClientId, logOffer,
             sharedSettingsOffer, bluetoothOffer, presenceOffer,
             restApiFallback = offerRestFallback, notificationAudio = notificationAudioOffered,
-            readdSetupProof = offeredReaddProof,
+            readdSetupProof = offeredReaddProof, screenAccess = screenAccessNow(),
         )
         connection.send(hello())
         val deadline = monotonicMillis() + helloTimeoutMs

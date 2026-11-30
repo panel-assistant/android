@@ -832,6 +832,10 @@ class PaneldServer internal constructor(
         post("/config", name = "settings") { directConfigPost().handle(call, capabilityProvider) }
     }
 
+    /** What Panel Assistant's screen view can do on this panel, stated in each hello. */
+    internal fun screenAccess(): JSONObject =
+        JSONObject().put("view", interactive.canView()).put("control", interactive.canControl())
+
     /** Health and status for the authenticated Panel Assistant session. */
     internal suspend fun managementSnapshot() = withContext(Dispatchers.IO) {
         io.panelassistant.android.panelassistant.PanelAssistantManagementSnapshot(
