@@ -34,6 +34,8 @@ internal class ProximityCalibrationRuntime(
     private val touchStore: ProximityTouchStore = ProximityTouchStore.NONE,
     /** Runs after setup saves a calibration; Automatic hands over to Hybrid so the capture is used. */
     private val onExplicitSave: () -> Unit = {},
+    /** Profile ids this panel may have run under before; a calibration of this same source saved under one is carried over. */
+    formerProfileIds: Collection<String> = emptyList(),
 ) : AutoCloseable {
     data class Decision(val reportMask: Int, val near: Boolean?, val normalizedLevel: Int?, val deliberateGesture: Boolean, val presenceApproach: Boolean = false)
 
@@ -43,6 +45,12 @@ internal class ProximityCalibrationRuntime(
     private val fingerprint = calibrationKey(profileId, sourceIdentity)
     // The key before that change, which also hashed the revision. Read once, when the new key misses.
     private val legacyFingerprint = profileRevision?.let { fingerprint("$profileId|$it|$sourceIdentity") }
+    // A panel whose profile changed under it (an NSPanel Pro Gen2 moved from nspanel-pro to its own profile in
+    // 1.0.5) keeps the same sensor, so a calibration and touch learning saved for this source under another
+    // profile id still describe its readings. They are read only when this profile's own key misses.
+    private val formerIds = formerProfileIds.filter { it != profileId }.distinct()
+    private val formerFingerprints = formerIds.map { calibrationKey(it, sourceIdentity) }
+    private val formerTouchKeys = formerIds.map { touchKey(it, sourceIdentity) }
     private val reportGate = ProximityReportGate(densePresenceStabilityMs = 0)
     private var userOverride = false
     private var readFailed = false
@@ -58,10 +66,10 @@ internal class ProximityCalibrationRuntime(
     }
     /** The calibration saved by the on-panel setup, after admission; null when there is none. */
     private var wizard: ProximityCalibrationEngine.Calibration? = null
-    private val touchKey = digest("touch-learned-v1|$profileId|$sourceIdentity")
+    private val touchKey = touchKey(profileId, sourceIdentity)
     private var appliedMode = presenceMode()
     private var learner = newLearner(readCalibration(), appliedMode).also { learner ->
-        runCatching { touchStore.read(touchKey)?.let { learner.restore(JSONObject(it), elapsed()) } }
+        runCatching { (touchStore.read(touchKey) ?: carriedTouchState())?.let { learner.restore(JSONObject(it), elapsed()) } }
             .onFailure { Log.w(TAG, "touch-learned proximity state could not be read", it) }
     }
     private var adopted: ProximityCalibrationEngine.Calibration? = null
@@ -110,9 +118,11 @@ internal class ProximityCalibrationRuntime(
         keepStoredInsideDriftBand: Boolean = false,
         presenceMode: () -> PresenceMode = { PresenceMode.MANUAL },
         onExplicitSave: () -> Unit = {},
+        store: ProximityModelStore = SqliteProximityModelStore(EntityCatalogStore(context.applicationContext)),
+        formerProfileIds: Collection<String> = emptyList(),
     ) : this(
         sourceIdentity, profileId, profile?.let(::fromProfile),
-        SqliteProximityModelStore(EntityCatalogStore(context.applicationContext)),
+        store,
         requestedWavePattern = profileWavePattern(profile),
         observedSourceMode = observedSourceMode,
         profileRevision = profileRevision,
@@ -122,6 +132,7 @@ internal class ProximityCalibrationRuntime(
         presenceMode = presenceMode,
         touchStore = ProximityTouchStore.preferences(context.applicationContext),
         onExplicitSave = onExplicitSave,
+        formerProfileIds = formerProfileIds,
     )
 
     @Synchronized
@@ -355,10 +366,11 @@ internal class ProximityCalibrationRuntime(
     @Synchronized
     fun resetToProfile(): Boolean {
         if (closed || view.active || saving || baseline == null) return false
-        // The old key too: a calibration carried from it would otherwise be carried back at the next start.
+        // The old keys too: a calibration carried from one would otherwise be carried back at the next start.
         if (runCatching {
                 store.clearProximityLearning(fingerprint)
                 legacyFingerprint?.let(store::clearProximityLearning)
+                formerFingerprints.forEach(store::clearProximityLearning)
             }.isFailure) return false
         userOverride = false
         readFailed = false
@@ -382,7 +394,7 @@ internal class ProximityCalibrationRuntime(
     @Synchronized
     fun reloadStored(): Boolean {
         if (closed || view.active || saving) return false
-        val restored = runCatching { stored(fingerprint) }.getOrNull()?.second ?: return false
+        val restored = runCatching { storedOrCarried() }.getOrNull()?.second ?: return false
         val margined = admitStored(restored)
         if (margined == null) {
             if (driftUnsafe && !userOverride) return false
@@ -525,14 +537,19 @@ internal class ProximityCalibrationRuntime(
         return Decision(reportGate.project(near, level, now, sparseReporting), near, level, gesture, approach)
     }
 
+    /** This key's calibration; else the one under the revision-hashed key, or the newest under another profile
+     *  id for this source, carried to this key once so a later change cannot hide it again. Failing that write
+     *  costs nothing: the old row stays and is read the same way next start. */
+    private fun storedOrCarried(): Pair<EntityCatalogStore.ProximityModelRow, ProximityCalibrationEngine.Calibration>? =
+        stored(fingerprint) ?: (legacyFingerprint?.let(::stored) ?: formerFingerprints.mapNotNull(::stored).maxByOrNull { it.first.updatedAt })
+            ?.also { (row, _) -> runCatching { store.insertProximityModelIfAbsent(row.copy(fingerprint = fingerprint)) } }
+
+    /** Touch learning saved for this source under another profile id, copied to this key on first read. */
+    private fun carriedTouchState(): String? = formerTouchKeys.firstNotNullOfOrNull(touchStore::read)
+        ?.also { runCatching { touchStore.write(touchKey, it) } }
+
     private fun readCalibration(): ProximityCalibrationEngine.Calibration? {
-        val value = runCatching {
-            stored(fingerprint) ?: legacyFingerprint?.let(::stored)?.also { (row, _) ->
-                // Carry it to the current key once, so a later revision cannot hide it again. Failing that
-                // write costs nothing: the old row stays and is read the same way next start.
-                runCatching { store.insertProximityModelIfAbsent(row.copy(fingerprint = fingerprint)) }
-            }
-        }.getOrElse { failure ->
+        val value = runCatching { storedOrCarried() }.getOrElse { failure ->
             Log.w(TAG, "saved proximity calibration could not be read", failure)
             readFailed = true
             return baseline
@@ -598,6 +615,9 @@ internal class ProximityCalibrationRuntime(
         const val STORAGE_UNREADABLE_MESSAGE = "The saved proximity calibration could not be read. It has not been changed."
 
         fun fingerprint(identity: String): String = digest("explicit-proximity-v1|$identity")
+
+        /** The key for touch-learned state, kept in its own store beside the calibration table. */
+        fun touchKey(profileId: String, sourceIdentity: String): String = digest("touch-learned-v1|$profileId|$sourceIdentity")
 
         /** The store key for a calibration: [profileId] and [sourceIdentity], never the profile's revision. */
         fun calibrationKey(profileId: String, sourceIdentity: String): String =

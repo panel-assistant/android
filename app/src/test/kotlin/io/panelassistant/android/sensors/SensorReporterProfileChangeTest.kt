@@ -1,0 +1,283 @@
+package io.panelassistant.android.sensors
+
+import android.content.ContentResolver
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
+import android.content.res.Resources
+import android.hardware.ProximitySensorManager
+import android.hardware.Sensor
+import android.os.SystemClock
+import io.panelassistant.android.BuildConfig
+import io.panelassistant.android.Config
+import io.panelassistant.android.dashboard.EntityCatalogStore
+import io.panelassistant.android.device.DeviceProfile
+import io.panelassistant.android.device.profile.BundledProfileFixtures
+import io.panelassistant.android.device.profile.DeviceFacts
+import io.panelassistant.android.device.profile.ProfilePreferences
+import io.panelassistant.android.device.profile.RuntimeProfileRegistry
+import io.panelassistant.android.testsupport.scratchDirectory
+import java.io.File
+import java.lang.reflect.Proxy
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/**
+ * A Sonoff NSPanel Pro Gen2 ran the first-generation `nspanel-pro` profile until 1.0.5 added its own
+ * (`device equals px30_android11`). The update changes only the profile: the panel, its proximity and
+ * light sensors and its app data are the same. Each case drives the service-owned reporter on one
+ * panel's storage, first under the profile the old catalogue resolved, then under the one the new
+ * catalogue resolves, and asks what the owner sees afterwards.
+ */
+class SensorReporterProfileChangeTest {
+    private val reporters = mutableListOf<SensorReporter>()
+    private val touchListeners = mutableListOf<() -> Unit>()
+
+    @Before fun beginTimeline() = SystemClock.beginSensorTest()
+    @After fun closeTimeline() {
+        try { reporters.forEach { it.stop().get() } } finally { SystemClock.endSensorTest() }
+    }
+
+    @Test fun theUpdateMovesAGen2PanelFromTheFirstGenerationProfileToItsOwn() {
+        assertEquals("nspanel-pro", before.id)
+        assertEquals("nspanel-pro-gen2", after.id)
+    }
+
+    @Test fun aSetupSavedUnderTheFirstGenerationProfileIsStillTheCalibrationAfterTheSwitch() {
+        val panel = Panel()
+        val first = panel.reporter(before)
+        first.deliver(CLEAR)
+        assertEquals("none", first.json().getString("calibrationSource"))
+        first.setUp()
+        assertEquals("user", first.json().getString("calibrationSource"))
+        first.stop()
+
+        val second = panel.reporter(after)
+        second.deliver(CLEAR)
+        val status = second.json()
+        assertFalse(status.getBoolean("calibrationReadFailed"))
+        assertEquals("ready", status.getString("phase"))
+        assertEquals("user", status.getString("calibrationSource"))
+        second.hold(CLEAR, 6_000)
+        assertTrue(second.reporter.proximityPresenceReady())
+        assertFalse(second.reporter.proximityPresenceNear())
+        second.hold(NEAR, 6_000)
+        assertTrue("the saved near level is still near", second.reporter.proximityPresenceNear())
+        // It is carried, not moved: the first-generation row is still there, and one more start adds nothing.
+        assertEquals(2, panel.models.rows.size)
+        second.stop()
+        val third = panel.reporter(after)
+        third.deliver(CLEAR)
+        assertEquals("user", third.json().getString("calibrationSource"))
+        assertEquals(2, panel.models.rows.size)
+    }
+
+    @Test fun touchLearningMadeUnderTheFirstGenerationProfileCarriesOn() {
+        val panel = Panel(mapOf("presence_mode" to "automatic"))
+        val first = panel.reporter(before)
+        first.replayTouches()
+        assertTrue("calibrated from touches", first.reporter.hasLearnedProximity())
+        first.stop()
+
+        val second = panel.reporter(after)
+        second.deliver(CLEAR)
+        assertTrue("still calibrated from the same touches", second.reporter.hasLearnedProximity())
+        val learning = second.json().getJSONObject("touchLearning")
+        assertTrue(learning.getBoolean("ready"))
+    }
+
+    @Test fun theIlluminanceEntityStaysAfterTheSwitch() {
+        val panel = Panel(light = true)
+        val first = panel.reporter(before)
+        first.sensors.emitLight(42f)
+        assertEquals(true, first.reporter.lightChannel())
+        first.stop()
+
+        val second = panel.reporter(after)
+        assertEquals(true, second.reporter.lightChannel())
+    }
+
+    @Test fun aGen2PanelNewToPanelAssistantOffersIlluminanceOnceItsSensorReports() {
+        val reporter = Panel(light = true).reporter(after)
+        // Not settled absent before the sensor has had its chance: the profile names a light sensor.
+        assertEquals(null, reporter.reporter.lightChannel())
+        reporter.sensors.emitLight(42f)
+        assertEquals(true, reporter.reporter.lightChannel())
+    }
+
+    @Test fun voiceStaysOnAfterTheSwitchWhenTheOwnerNeverChangedIt() {
+        val panel = Panel()
+        panel.config.attachProfile(before)
+        assertTrue(panel.config.voiceEnabled)
+        panel.config.attachProfile(after)
+        assertTrue(panel.config.voiceEnabled)
+        assertFalse("still the profile default, not a stored choice", panel.prefs.contains("voice_enabled"))
+    }
+
+    private inner class Panel(stored: Map<String, String> = emptyMap(), light: Boolean = false) {
+        val sensors = ProximitySensorManager(Sensor.REPORTING_MODE_CONTINUOUS, withLight = light)
+        val files: File = scratchDirectory("profile-change").toFile()
+        val prefs = preferences().also { prefs -> prefs.edit().apply { stored.forEach { (k, v) -> putString(k, v) } }.commit() }
+        val models = MemoryModels()
+        private val context = object : ContextWrapper(null) {
+            private val resolver = object : ContentResolver(null) {}
+            override fun getApplicationContext(): Context = this
+            override fun getSystemService(name: String): Any? = if (name == Context.SENSOR_SERVICE) sensors else null
+            override fun getContentResolver(): ContentResolver = resolver
+            override fun getFilesDir(): File = files
+            override fun getNoBackupFilesDir(): File = files
+            override fun getDatabasePath(name: String): File = File(files, name)
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = prefs
+            override fun getPackageName(): String = "io.github.maxlyth.hapaneld"
+        }
+        val config: Config = Config::class.java.declaredConstructors.single {
+            it.parameterTypes.contentEquals(arrayOf(
+                SharedPreferences::class.java, ContentResolver::class.java,
+                SharedPreferences::class.java, SharedPreferences::class.java, Resources::class.java,
+            ))
+        }.apply { isAccessible = true }.newInstance(prefs, context.contentResolver, prefs, prefs, null) as Config
+
+        fun reporter(profile: DeviceProfile): Running {
+            config.attachProfile(profile)
+            val reporter = SensorReporter(
+                context, config, profile,
+                subscribeToTouches = { listener -> touchListeners += listener; AutoCloseable { touchListeners.remove(listener) } },
+                proximityModels = { models },
+                profileIds = { BundledProfileFixtures.bundledById.keys },
+            ).also { reporters += it; it.prepare() }
+            reporter.start(onLux = {}, onProximity = { _, _, _ -> })
+            advance(0)
+            return Running(reporter, sensors)
+        }
+    }
+
+    private inner class Running(val reporter: SensorReporter, val sensors: ProximitySensorManager) {
+        private var session = ""
+        fun json() = JSONObject(reporter.proximityJson())
+        fun stage() = json().getString("stage")
+
+        /** The freshness gate pairs the timestamp with both clocks and the timeline moves only one, so repeat each reading. */
+        fun deliver(raw: Float) { sensors.emit(raw); advance(1); sensors.emit(raw) }
+
+        fun stop() { reporter.stop().get(); reporters.remove(reporter) }
+
+        /** A quarter second of a dense source, 5 ms apart: the gate refuses a sample whose clocks moved apart by more. */
+        private fun step(raw: Float) {
+            if (session.isNotEmpty()) { reporter.proximityCalibrationHeartbeat(session); reporter.proximityCalibrationVisible() }
+            repeat(50) { sensors.emit(raw); advance(5) }
+        }
+
+        fun hold(raw: Float, ms: Long) = repeat((ms / 250).toInt()) { step(raw) }
+
+        private fun holdUntil(raw: Float, next: String) {
+            var waited = 0L
+            while (stage() != next) {
+                assertTrue("stuck in ${stage()} waiting for $next: ${json()}", waited < 120_000)
+                step(raw); waited += 250
+            }
+        }
+
+        /** The owner's on-panel setup, run through the reporter's own calibration calls, then Save. */
+        fun setUp() {
+            assertTrue(reporter.startProximityCalibration())
+            session = json().getString("sessionId")
+            repeat(4) { step(CLEAR) }
+            assertTrue(json().toString(), reporter.proximityCalibrationAction("begin"))
+            holdUntil(CLEAR, "near")
+            holdUntil(NEAR, "return_clear")
+            holdUntil(CLEAR, "wave_baseline")
+            holdUntil(NEAR, "wave_capture")
+            holdUntil(NEAR, "review")
+            reporter.proximityCalibrationVisible()
+            assertTrue(json().toString(), reporter.proximityCalibrationAction("save"))
+            session = ""
+            advance(1)
+        }
+
+        /** A real panel's touches and readings, the capture touch learning is proven on. */
+        fun replayTouches() {
+            val replay = ProximityTouchReplay.load("office-taps.csv")
+            var clock = 0L
+            for ((at, raw) in replay.events()) {
+                advance((at - clock).coerceAtLeast(0)); clock = maxOf(clock, at) + 1
+                if (raw == null) touchListeners.toList().forEach { it() } else deliver(raw)
+            }
+        }
+    }
+
+    /** The calibration table as SQLite keeps it, for a JVM without SQLite: rows by key, insert-if-absent never replaces. */
+    class MemoryModels : ProximityModelStore {
+        val rows = linkedMapOf<String, EntityCatalogStore.ProximityModelRow>()
+        override fun readProximityModel(fingerprint: String) = rows[fingerprint]
+        override fun writeProximityBatch(model: EntityCatalogStore.ProximityModelRow, rollups: List<EntityCatalogStore.ProximityRollupRow>,
+            episodes: List<EntityCatalogStore.ProximityEpisodeRow>, now: Long) { rows[model.fingerprint] = model }
+        override fun clearProximityLearning(fingerprint: String) { rows.remove(fingerprint) }
+        override fun insertProximityModelIfAbsent(model: EntityCatalogStore.ProximityModelRow): Boolean =
+            if (model.fingerprint in rows) false else { rows[model.fingerprint] = model; true }
+        override fun close() = Unit
+    }
+
+    private companion object {
+        const val CLEAR = 100f
+        const val NEAR = 50f
+
+        // The Gen2's identity as its update packages require it. The old catalogue is 1.0.4's: no Gen2 profile.
+        val GEN2 = DeviceFacts("unknown", "PX30_Android11", "")
+        val before: DeviceProfile by lazy { resolve { it - "nspanel-pro-gen2.yaml" } }
+        val after: DeviceProfile by lazy { resolve { it } }
+
+        fun resolve(catalogue: (Map<String, String>) -> Map<String, String>): DeviceProfile = RuntimeProfileRegistry(
+            filesDir = scratchDirectory("profile-change-registry").toFile(),
+            preferences = MemoryProfilePreferences(),
+            bundledLoader = { catalogue(BundledProfileFixtures.rawByName()) },
+            facts = GEN2,
+            coreVersion = BuildConfig.VERSION_NAME,
+            clock = { 1_000L },
+        ).resolveForStartup().profile
+
+        fun advance(millis: Long) = SystemClock.advanceSensorTest(millis)
+
+        fun preferences(): SharedPreferences {
+            val values = mutableMapOf<String, Any>()
+            val editor = Proxy.newProxyInstance(SharedPreferences.Editor::class.java.classLoader,
+                arrayOf(SharedPreferences.Editor::class.java)) { proxy, method, args ->
+                when (method.name) {
+                    "putString", "putInt", "putLong", "putFloat", "putBoolean", "putStringSet" -> {
+                        val key = args!![0] as String
+                        args[1]?.let { values[key] = it } ?: values.remove(key)
+                        proxy
+                    }
+                    "remove" -> { values.remove(args!![0] as String); proxy }
+                    "clear" -> { values.clear(); proxy }
+                    "commit" -> true
+                    else -> null
+                }
+            } as SharedPreferences.Editor
+            return Proxy.newProxyInstance(SharedPreferences::class.java.classLoader,
+                arrayOf(SharedPreferences::class.java)) { _, method, args ->
+                when (method.name) {
+                    "getAll" -> values.toMap()
+                    "getString", "getInt", "getLong", "getFloat", "getBoolean", "getStringSet" -> values[args!![0]] ?: args[1]
+                    "contains" -> values.containsKey(args!![0])
+                    "edit" -> editor
+                    else -> null
+                }
+            } as SharedPreferences
+        }
+    }
+
+    private class MemoryProfilePreferences : ProfilePreferences {
+        private val values = mutableMapOf<String, Any?>()
+        override fun getString(key: String, default: String): String = values[key] as? String ?: default
+        override fun getLong(key: String, default: Long): Long = values[key] as? Long ?: default
+        override fun put(vararg values: Pair<String, Any?>): Boolean {
+            values.forEach { (key, value) -> if (value == null) this.values.remove(key) else this.values[key] = value }
+            return true
+        }
+    }
+}
