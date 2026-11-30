@@ -1682,6 +1682,7 @@ class PaneldService : Service() {
             reconcileHelperInstallStaging()
             displayPower.registerBrightnessPreferenceObserver()
             controls.startUsbDebuggingFeedback()
+            controls.startAccessibilityRestore()
             displayPower.startAdaptive()
             EntityLearningRuntime.attach(entityLearning)
             componentOperations.attachSoftwareUpdateObservers()
@@ -2117,6 +2118,7 @@ class PaneldService : Service() {
         teardownBoundary.markStopping()
         portalNameAccessibility.cancelPortalRename()
         controls.closeUsbDebuggingFeedback()
+        controls.closeAccessibilityRestore()
         notifications.releaseForeground()
         portalStartupOverlayDismissal?.close()
         if (guardDbRedirect) {
