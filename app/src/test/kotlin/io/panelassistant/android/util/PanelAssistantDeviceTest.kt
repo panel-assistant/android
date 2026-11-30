@@ -47,6 +47,19 @@ class PanelAssistantDeviceTest {
         assertEquals("Wall Display X2i", device.optString("model", null))
     }
 
+    /**
+     * One NSPanel Pro profile covers the 86P and the 120P, so the device card's model is the family; the
+     * hardware facts name the exact model the panel's product version shows, without its firmware.
+     */
+    @Test fun theHardwareFactsNameTheExactModelWhereAProfileCoversSeveral() {
+        val profile = BundledProfileFixtures.profile("nspanel-pro", "s6_android_4.0.12")
+        val facts = JSONObject(PanelAssistantDevice.hardwareJson(
+            "x", "8.1.0", null, "id", modelVariant = profile.panelModelLabel("s6_android_4.0.12"),
+        ))
+        assertEquals("NSPanel 86P", facts.getString("model_variant"))
+        assertFalse(JSONObject(PanelAssistantDevice.hardwareJson("x", "8.1.0", null, "id")).has("model_variant"))
+    }
+
     @Test fun theApplicationMarkerNeverReachesTheHardwareModel() {
         assertEquals("WF1589T", project(model = "WF1589T (ha-paneld)").getString("model"))
         assertEquals("WF1589T", project(model = "WF1589T (ha-paneld) ").getString("model"))

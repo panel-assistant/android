@@ -218,6 +218,7 @@ internal fun managementStatusJson(
                 Build.FINGERPRINT,
                 vendorSoftware,
                 metadata = vendorMetadata,
+                modelVariant = config.profile?.panelModelLabel(io.panelassistant.android.util.SystemProps.get("ro.product.version")),
             )
         }," +
         "\"zigbee_gateway\":$zigbee,\"storage_health\":${storage.statusJson()}," +

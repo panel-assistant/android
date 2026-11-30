@@ -91,6 +91,7 @@ object PanelAssistantDevice {
         networkMacs: List<String> = emptyList(),
         buildFingerprint: String? = null,
         vendorSoftware: VendorSoftwareState? = null,
+        modelVariant: String? = null,
         metadata: PublicVendorMetadata? = PublicVendorMetadata.from(vendorSoftware),
     ): String {
         fun hardwareField(value: String?): String? = field(if (metadata == null) value else metadata.vendorText(value))
@@ -124,6 +125,9 @@ object PanelAssistantDevice {
                 }
             }
             hardwareField(androidRelease)?.let { add("\"android_release\":${JSONObject.quote(it)}") }
+            // The exact model where one profile covers several (NSPanel Pro 86P or 120P), without the
+            // firmware the label may add, so Panel Assistant can show that model's own picture.
+            field(modelVariant?.substringBefore(" · "))?.let { add("\"model_variant\":${JSONObject.quote(it)}") }
             (field(hardwareSerial) ?: field(androidId))?.let { add("\"serial_number\":${JSONObject.quote(it)}") }
             if (networkMacs.isNotEmpty()) {
                 add("\"network_macs\":[${networkMacs.joinToString(",") { JSONObject.quote(it) }}]")
