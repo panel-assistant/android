@@ -138,6 +138,22 @@ static void bounds_and_network(void) {
     CHECK(mkfifo(ZIGBEE_DATA "/netinfo",0600)==0,"Zigbee FIFO fixture created");command("ZIGBEEHEALTH",out,sizeof out);CHECK(strstr(out,"netinfo=-\nEND\n")!=NULL,"Zigbee nonregular canonical source never falls back");
     memset(raw,'x',65537);bytes(ZIGBEE_DIR "/guard_process.sh",raw,65537,0600);command("ZIGBEEHEALTH",out,sizeof out);CHECK(!strcmp(out,"ERR\n"),"Zigbee bounded guard read never returns a false recursive flag");
 }
+static void zygote_padding(void) {
+    // Captured 2026-11-30 from an NSPanel 86 on firmware 4.0.12 and one on 1.5.6: zygote and every app it
+    // forks rewrite their title over argv and leave the rest NUL-padded, 69 to 103 empty arguments.
+    setup();layout();process(71,0,100);char out[10000],path[1024],zygote[99]={0};
+    memcpy(zygote,"zygote64",8);
+    snprintf(path,sizeof path,"%s/251",ZIGBEE_PROC);CHECK(mkdir(path,0700)==0,"Zigbee zygote fixture created");
+    proc_stat(251,50,0,'S');bytes(ZIGBEE_PROC "/251/cmdline",zygote,sizeof zygote,0600);
+    command("ZIGBEESTATE",out,sizeof out);
+    CHECK(strstr(out,"binary=1\nbroker=1\npackage_marker=0\nrunning=1\nguard_running=0\n")!=NULL,"Zigbee scan skips NUL-padded app titles and still finds the gateway");
+    command("ZIGBEEHEALTH",out,sizeof out);CHECK(strstr(out,"gateway_pid=71\n")!=NULL,"Zigbee health survives NUL-padded app titles");
+    // Exact guard admission is unchanged: padding after the script path is not the two-argument guard.
+    process(72,1,200);{ char guard[sizeof("sh\0" ZIGBEE_DIR "/guard_process.sh")+4]={0};
+    memcpy(guard,"sh\0" ZIGBEE_DIR "/guard_process.sh",sizeof("sh\0" ZIGBEE_DIR "/guard_process.sh"));
+    bytes(ZIGBEE_PROC "/72/cmdline",guard,sizeof guard,0600); }
+    command("ZIGBEESTATE",out,sizeof out);CHECK(strstr(out,"running=1\nguard_running=0\n")!=NULL,"Zigbee guard admission still needs exactly two arguments");
+}
 static void roles(void) {
     setup();layout();char out[10000];
     sysexec_stub_add_popen("mosquitto_sub","{\"role\":\"Repeater\"}\n",0);command("ZIGBEEROLE",out,sizeof out);CHECK(!strcmp(out,"ZIGBEEROLE 7b22726f6c65223a225265706561746572227d0a\n"),"Zigbee role frames the complete bounded broker response");
@@ -145,4 +161,4 @@ static void roles(void) {
     sysexec_stub_clear_popen_rules();command("ZIGBEEROLE",out,sizeof out);CHECK(!strcmp(out,"ERR\n"),"Zigbee role rejects empty broker output");
     sysexec_stub_timeout_run("mosquitto_sub");command("ZIGBEEROLE",out,sizeof out);CHECK(!strcmp(out,"ERR\n"),"Zigbee role rejects deadline expiry");
 }
-int main(void) { admission_and_absence();identities();failures_remain_unknown();process_bounds();bounds_and_network();roles();clean();if(failures)return 1;puts("ZIGBEE BOUNDARY OK");return 0; }
+int main(void) { admission_and_absence();identities();failures_remain_unknown();process_bounds();bounds_and_network();zygote_padding();roles();clean();if(failures)return 1;puts("ZIGBEE BOUNDARY OK");return 0; }

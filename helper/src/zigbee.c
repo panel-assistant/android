@@ -193,13 +193,15 @@ static int scan_processes(observation *out) {
         snprintf(path, sizeof path, "%s/%s/cmdline", ZIGBEE_PROC, entry->d_name);
         if (read_file(path, raw, sizeof raw, &used)) { if (vanished()) continue; ok = 0; break; }
         if (!used || raw[used-1] != 0) { ok = 0; break; }
-        const char *argv[64]; size_t argc = 0, offset = 0;
+        // Admission reads argv[0] and argv[1] only. Zygote children rewrite their title over the
+        // original argv and leave the rest NUL-padded (about 90 empty arguments), so the count is
+        // kept, never capped: a cap failed every scan on every Android panel.
+        const char *argv[2] = { 0 }; size_t argc = 0, offset = 0;
         while (offset < used) {
-            if (argc == 64) { ok = 0; break; }
-            argv[argc++] = (char *)raw + offset;
+            if (argc < 2) argv[argc] = (char *)raw + offset;
+            argc++;
             offset += strlen((char *)raw + offset) + 1;
         }
-        if (!ok) break;
         int gateway = !strcmp(argv[0], ZIGBEE_DIR "/zgateway") || !strcmp(argv[0], "zgateway");
         int guard = argc == 2 && (!strcmp(argv[0], "sh") || !strcmp(argv[0], ZIGBEE_SH)) &&
             !strcmp(argv[1], ZIGBEE_DIR "/guard_process.sh");
