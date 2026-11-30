@@ -4604,7 +4604,7 @@
    "state": "machine-cross-checked"
   },
   "entities.bulk.auto_selected": {
-   "text": "Automatisch geselecteerd",
+   "text": "Selectie op Auto zetten",
    "sourceHash": "bcdd1196df6de9d85a9b0bea729aa5e35b56d6897d71f50f2f48db4a509d2ece",
    "state": "machine-cross-checked"
   },
@@ -5374,7 +5374,7 @@
    "state": "machine-cross-checked"
   },
   "entities.scan.complete_unchanged": {
-   "text": "Scan voltooid. Gecatalogiseerd: {catalogued}; voorgesteld: {suggested}. Aantal live-abonnementen ongewijzigd: {current}.",
+   "text": "Scan voltooid. Gecatalogiseerd: {catalogued}; voorgesteld: {suggested}. Aantal entiteiten in het live-abonnement ongewijzigd: {current}.",
    "sourceHash": "700d9dd54f5cbdb25b1daf336f7ac7afc0bd5713f4e109c8065af376a65b2033",
    "state": "machine-cross-checked"
   },
@@ -9094,7 +9094,7 @@
    "state": "machine-cross-checked"
   },
   "runtime.zigbee.warning.degraded_high_cpu": {
-   "text": "De gekoppelde Zigbee-gateway heeft aanhoudend hoog CPU-gebruik — hij blijft draaien omdat gekoppelde routers alleen waarschuwen.",
+   "text": "De gekoppelde Zigbee-gateway heeft aanhoudend hoog CPU-gebruik — hij blijft draaien omdat gekoppelde routers alleen een waarschuwing krijgen.",
    "sourceHash": "53a2652fe79d1c63c6d65c8a486a25f656878dace5b7c7c8b213300618542d71",
    "state": "machine-cross-checked"
   },
@@ -10834,7 +10834,7 @@
    "state": "machine-cross-checked"
   },
   "setup.proof.milestone.entities_read_count.one": {
-   "text": "✓ Entiteiten gelezen ({count})",
+   "text": "✓ Entiteit gelezen ({count})",
    "sourceHash": "cae6b70b078df3414f2bedd7117beea5f09754226b276d9f18ab3cd8ddac5270",
    "state": "machine-cross-checked"
   },

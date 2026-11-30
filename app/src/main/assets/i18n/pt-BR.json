@@ -5044,7 +5044,7 @@
       "state": "machine-cross-checked"
     },
     "entities.bulk.failed": {
-      "text": "Falha na substituição em lote",
+      "text": "Falha ao alterar o modo das entidades em lote",
       "sourceHash": "36941e6910702fea428a60ceeeed35583842648c0bba0264ae63a77bcfec913f",
       "state": "machine-cross-checked"
     },
@@ -5644,7 +5644,7 @@
       "state": "machine-cross-checked"
     },
     "entities.override.failed": {
-      "text": "Falha na substituição de entidade",
+      "text": "Falha ao alterar o modo da entidade",
       "sourceHash": "b42ba8ad55e097922c0c1b5bb2122a798ffa01e071c205d78086dc166c3e8347",
       "state": "machine-cross-checked"
     },

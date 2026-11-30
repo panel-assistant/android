@@ -3914,7 +3914,7 @@
       "text": "Non disponibile con la modalità protetta attiva. Passa alla modalità permissiva prima di esporre alla LAN gli strumenti di sviluppo WebView."
     },
     "dashboard.inspect.instructions": {
-      "text": "Per un'analisi più approfondita, apri chrome://inspect → Configure…, aggiungi {host}, poi premi Attiva. Companion richiede anche Impostazioni → Risoluzione dei problemi → debug remoto WebView e la riapertura della plancia. L'inoltro richiede root.",
+      "text": "Per un'analisi più approfondita, apri chrome://inspect → Configure…, aggiungi {host}, poi premi Abilita. Companion richiede anche Impostazioni → Risoluzione dei problemi → debug remoto WebView e la riapertura della plancia. L'inoltro richiede root.",
       "sourceHash": "4d4bde17b98b24bd56c637a96ebcb90b9adc7cdfb9a6e43f14eead421735fed7",
       "state": "machine-cross-checked"
     },
@@ -3934,7 +3934,7 @@
       "text": "· attivo"
     },
     "dashboard.inspect.running": {
-      "text": "Inoltro attivo. In chrome://inspect la plancia appare ora sotto Remote Target: fai clic su Ispeziona. Se non compare, aggiungi l'host prima dell'attivazione: inserisci {host} in Configure…, poi aggiorna chrome://inspect. Finché è attivo espone DevTools alla LAN; al termine premi Arresta.",
+      "text": "Inoltro attivo. In chrome://inspect la plancia appare ora sotto Remote Target: fai clic su inspect. Se non compare, aggiungi l'host prima dell'attivazione: inserisci {host} in Configure…, poi aggiorna chrome://inspect. Finché è attivo espone DevTools alla LAN; al termine premi Interrompi.",
       "sourceHash": "2e061fb7d41c99241a10ac0799976d3994087845144cc55526eeb1e3585b8fa6",
       "state": "machine-cross-checked"
     },
@@ -5174,7 +5174,7 @@
       "state": "machine-cross-checked"
     },
     "entities.dynamic.body": {
-      "text": "Queste espressioni non sono errori di configurazione. Interagisci con la plancia e attiva tutti gli stati pertinenti, affinché l'osservazione durante l'esecuzione possa rilevare ID entità concreti. I modelli elaborati da Home Assistant sul server, come {{ ... }} e {% ... %}, vengono valutati prima di raggiungere la plancia; perciò queste interazioni non riveleranno mai le entità lette dai modelli. Non è necessario rilevarle: Home Assistant invia il risultato elaborato tramite una sottoscrizione separata, non interessata da questo filtro, quindi non occorre fare nulla per tali entità. Deve essere aggiunta manualmente soltanto un'entità che il modello produce come riferimento a una scheda.",
+      "text": "Queste espressioni non sono errori di configurazione. Interagisci con la plancia e attiva tutti gli stati pertinenti, affinché l'osservazione durante l'esecuzione possa rilevare ID entità concreti. I modelli elaborati da Home Assistant sul server, come {{ ... }} e {% ... %}, vengono valutati prima di raggiungere la plancia; perciò queste interazioni non riveleranno mai le entità lette dai modelli. Non è necessario rilevarle: Home Assistant invia il risultato elaborato tramite una sottoscrizione separata, non interessata da questo filtro, quindi non occorre fare nulla per tali entità. Va aggiunta manualmente solo un'entità che il modello restituisce come riferimento usato da una scheda.",
       "sourceHash": "b71078752a0fda1c44508c52871014086acdfd547b2ea28da0bb0be8c02e005f",
       "state": "machine-cross-checked"
     },
@@ -5376,7 +5376,7 @@
     "entities.issue.default-unbounded.recommendation": {
       "sourceHash": "d714413bd8c2e44d31e88af3b74b728fe19cfc282c90d2d77af0aaa986ce1939",
       "state": "machine-cross-checked",
-      "text": "Aggiungi un vincolo per ID entità esplicito, modello di entità, dominio, area, piano o etichetta."
+      "text": "Aggiungi un vincolo per ID entità esplicito, schema di corrispondenza degli identificativi, dominio, area, piano o etichetta."
     },
     "entities.issue.default_dashboard": {
       "sourceHash": "67b696468610b879ed7f224dbf6b0861f27e39d20454cb9d7af1ec52d3e5eeaa",
@@ -5696,7 +5696,7 @@
     "entities.policy.static": {
       "sourceHash": "ab548e1a8d2f9568a455bfebdc0b65ecd7dd593c4e850ab62116c4d54223c298",
       "state": "machine-cross-checked",
-      "text": "Aggiungi le entità configurate nella dashboard"
+      "text": "Aggiungi le entità individuate analizzando la configurazione della plancia"
     },
     "entities.reason.config": {
       "text": "Configurazione della plancia",
@@ -12011,7 +12011,7 @@
     "setup.proof.milestone.entities_read_count.one": {
       "sourceHash": "cae6b70b078df3414f2bedd7117beea5f09754226b276d9f18ab3cd8ddac5270",
       "state": "machine-cross-checked",
-      "text": "✓ Entità lette ({count})"
+      "text": "✓ Entità letta ({count})"
     },
     "setup.proof.milestone.entities_read_count.other": {
       "sourceHash": "cae6b70b078df3414f2bedd7117beea5f09754226b276d9f18ab3cd8ddac5270",

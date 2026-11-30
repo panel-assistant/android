@@ -1919,7 +1919,7 @@
       "text": "正在设置此面板？"
     },
     "configure.setup.strategy_allowed.body": {
-      "text": "Home Assistant 根据策略生成本面板的仪表盘，其实体发现检查已允许，因此卡片仅会显示订阅范围内的实体。",
+      "text": "Home Assistant 根据策略生成本面板的仪表盘，其实体发现检查已获允许，因此只有订阅范围内的实体才会显示对应的卡片。",
       "sourceHash": "775e7bde2d357258f45f814e974079a72d8e907dfd0678208bc0685908dd0cc9",
       "state": "machine-cross-checked"
     },
@@ -3909,7 +3909,7 @@
       "text": "· 已开启"
     },
     "dashboard.inspect.running": {
-      "text": "中继已开启。仪表盘现在会显示在 chrome://inspect 的“远程目标”下，请点击“检查”。如果未显示，须先添加主机再启用：在 Configure… 中添加 {host}，然后刷新 chrome://inspect。开启期间会向 LAN 开放 DevTools；完成后请按“停止”。",
+      "text": "中继已开启。请在 chrome://inspect 的远程目标列表中找到仪表盘，然后点击该条目下的调试链接。如果没有出现，须先添加主机再启用：在 Configure… 中添加 {host}，然后刷新 chrome://inspect。开启期间会向 LAN 开放 DevTools；完成后请按“停止”。",
       "sourceHash": "2e061fb7d41c99241a10ac0799976d3994087845144cc55526eeb1e3585b8fa6",
       "state": "machine-cross-checked"
     },
@@ -5949,7 +5949,7 @@
       "text": "正在同步"
     },
     "entities.status.strategy_allowed": {
-      "text": "策略仪表盘：订阅范围外的实体不会显示卡片",
+      "text": "策略仪表盘：订阅范围外的实体没有对应的卡片",
       "sourceHash": "7dd9184b9ea1dd56153da981907ac50a2a063e2cec62c51674c3a25fd465a1f4",
       "state": "machine-cross-checked"
     },
@@ -7436,7 +7436,7 @@
     "install.presentation.status_zigbee_high_cpu": {
       "sourceHash": "fb0d9f1ae1e44847a3da28752f6aae197cb7932443060bb89d57cd90e25e9f7e",
       "state": "machine-cross-checked",
-      "text": "⚠ 已入网的 Zigbee 网关持续高 CPU 占用 — 由于已入网的路由器仅发出警告，因此它仍在运行。"
+      "text": "⚠ 已入网的 Zigbee 网关持续高 CPU 占用 — 对已入网的路由器只发出警告，因此它仍会继续运行。"
     },
     "install.presentation.status_zigbee_legacy_watchdog": {
       "sourceHash": "6abc75262af7807330939d0b7370ce47040682e61d387578b8adc9c96fcb2706",
@@ -7451,7 +7451,7 @@
     "install.presentation.status_zigbee_runaway": {
       "sourceHash": "3e0c7c80a21f56afec7ff637b568ab1aaaf3548356d9e0cc4da584ba6b058bd2",
       "state": "machine-cross-checked",
-      "text": "⛔ Zigbee 网关已失控 — 正在自动控制。"
+      "text": "⛔ Zigbee 网关已失控 — 正在自动遏制失控状态。"
     },
     "install.presentation.version_downgrade": {
       "sourceHash": "d955b7e8fdb14a071c0eebd39f710dd252254d0966eee5ce6addcde4b294063d",
@@ -8139,7 +8139,7 @@
       "state": "machine-cross-checked"
     },
     "oauth.callback.ambient_warning": {
-      "text": "Home Assistant 已配置，但所选环境光源需要注意。",
+      "text": "Home Assistant 已配置，但所选的环境光数据来源需要检查。",
       "sourceHash": "c78fcf2f6d3db79e150a52552aea094c1fa8af3dad4accfd061ef4a5dc5fa251",
       "state": "machine-cross-checked"
     },
@@ -10051,27 +10051,27 @@
     "runtime.mdns.not_running": {
       "sourceHash": "01a513fea56bed79f9fcc15d4eef742b1ca0205a07be76f2c652a9e8c5d2a7d9",
       "state": "machine-cross-checked",
-      "text": "⚠ 面板发现服务未运行 — 此面板不会出现在其他面板的切换器菜单或 Home Assistant 发现中。请将面板重新连接到网络或重启 Panel Assistant。"
+      "text": "⚠ 面板发现服务（多播域名系统）未运行 — 此面板不会出现在其他面板的切换器菜单或 Home Assistant 发现中。请将面板重新连接到网络或重启 Panel Assistant。"
     },
     "runtime.mdns.recovering": {
       "sourceHash": "c61385635cb7cd2cbbdaf2053f4333441ac1969d38e3d0b91d869aafc2d732e9",
       "state": "machine-cross-checked",
-      "text": "⚠ 面板发现服务正在恢复 — {reason_code}。"
+      "text": "⚠ 面板发现服务（多播域名系统）正在恢复 — {reason_code}。"
     },
     "runtime.mdns.stale_address": {
       "sourceHash": "8677f10a52a47c0e7df96907de1da8b86cd875d30bb03b25092a3d63c725157c",
       "state": "machine-cross-checked",
-      "text": "⚠ 面板发现服务的地址已过期（{bound_ip}，当前为 {lan_ip}）— 在重新绑定前，其他面板无法通过切换器访问此面板。"
+      "text": "⚠ 面板发现服务（多播域名系统）的地址已过期（{bound_ip}，当前为 {lan_ip}）— 在重新绑定前，其他面板无法通过切换器访问此面板。"
     },
     "runtime.mdns.unresponsive.one": {
       "sourceHash": "6fab2700d7e21ae092f454eb3fbe172f29cdf49f60827b5ca109ee92ea8c1394",
       "state": "machine-cross-checked",
-      "text": "⚠ 面板发现服务无响应 — 自动恢复在 {attempts} 次尝试后停止（{reason_code}）。请将面板重新连接到网络或重启 Panel Assistant。"
+      "text": "⚠ 面板发现服务（多播域名系统）无响应 — 自动恢复在 {attempts} 次尝试后停止（{reason_code}）。请将面板重新连接到网络或重启 Panel Assistant。"
     },
     "runtime.mdns.unresponsive.other": {
       "sourceHash": "09a443043b7c68887964adec02d812d20ae28e65149626da789193609f60e2b2",
       "state": "machine-cross-checked",
-      "text": "⚠ 面板发现服务无响应 — 自动恢复在 {attempts} 次尝试后停止（{reason_code}）。请将面板重新连接到网络或重启 Panel Assistant。"
+      "text": "⚠ 面板发现服务（多播域名系统）无响应 — 自动恢复在 {attempts} 次尝试后停止（{reason_code}）。请将面板重新连接到网络或重启 Panel Assistant。"
     },
     "runtime.power_safety.ack.endpoint_failed": {
       "sourceHash": "8db0a9affb0f9ccc6412f17d2e0e8a38c47fd0f4ba8e7692b3031b628a68a4e2",
@@ -10249,7 +10249,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.runaway": {
-      "text": "Zigbee 网关已失控 — 正在自动控制。",
+      "text": "Zigbee 网关已失控 — 正在自动遏制失控状态。",
       "sourceHash": "0853c48982725c3ca3cd938cf0d637ddcde721f725b0d344a6d601989e00e89f",
       "state": "machine-cross-checked"
     },
@@ -11431,7 +11431,7 @@
     "setup.dashboard.action.follow_default": {
       "sourceHash": "6c6cfb2c5bf349ea601bc08b9f6737cd027a15697c3e5012db95d114b8bff1a8",
       "state": "machine-cross-checked",
-      "text": "跟随账号默认设置"
+      "text": "使用账号的默认仪表盘"
     },
     "setup.dashboard.action.use": {
       "sourceHash": "d9395d97350965b957bc22b70c2465e8faf01cfbac479a9cc0986da7db0bfda7",
@@ -11451,7 +11451,7 @@
     "setup.dashboard.fetch_failed.continue": {
       "sourceHash": "bacf492386070db8a7643fa9a7eb1431691747007576c440d2223ac2fdc2cd18",
       "state": "machine-cross-checked",
-      "text": "请在下方继续使用账号默认设置。"
+      "text": "请在下方继续使用账号的默认仪表盘。"
     },
     "setup.dashboard.fetch_failed.explanation": {
       "sourceHash": "f0c4e217c9fae5b20583b49878cbd3abbd5d75bd688dac4d979f4dc4fb8ae8ea",
@@ -11859,7 +11859,7 @@
       "state": "machine-cross-checked"
     },
     "setup.ha_url.handover.explanation": {
-      "text": "这通常是 Home Assistant 对自身的地址，而不是本面板能访问的地址。请输入你在本网络中打开 Home Assistant 所用的地址。",
+      "text": "这通常是 Home Assistant 所知的自身地址，本面板不一定能访问。请输入您在此网络中打开 Home Assistant 时使用的地址。",
       "sourceHash": "b30424a6ce1fdbd27c3bce9f2166cf47dbe9e6d573414c478e197be49f789b6d",
       "state": "machine-cross-checked"
     },

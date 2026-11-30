@@ -4604,7 +4604,7 @@
    "state": "machine-cross-checked"
   },
   "entities.bulk.auto_selected": {
-   "text": "Wybrane automatycznie",
+   "text": "Ustaw wybrane na Auto",
    "sourceHash": "bcdd1196df6de9d85a9b0bea729aa5e35b56d6897d71f50f2f48db4a509d2ece",
    "state": "machine-cross-checked"
   },
@@ -5039,7 +5039,7 @@
    "state": "machine-cross-checked"
   },
   "entities.issue.potential.other": {
-   "text": "{count} potencjalne encje",
+   "text": "Potencjalne encje: {count}",
    "sourceHash": "7a260af11075e3860a3e8fe30c1b4a9ec6c00af5216b3052f8957541ba070d4e",
    "state": "machine-cross-checked"
   },
@@ -5234,7 +5234,7 @@
    "state": "machine-cross-checked"
   },
   "entities.override.failed": {
-   "text": "Nie udało się nadpisać encji",
+   "text": "Nie udało się zmienić trybu encji",
    "sourceHash": "b42ba8ad55e097922c0c1b5bb2122a798ffa01e071c205d78086dc166c3e8347",
    "state": "machine-cross-checked"
   },
@@ -6939,12 +6939,12 @@
    "state": "machine-cross-checked"
   },
   "install.status.companion_url_missing.one": {
-   "text": "⚠ Home Assistant Companion nie ma wewnętrznego adresu URL dla {count} serwera — pulpit może zgłaszać błąd „Brak nagłówka 'Host'”. Napraw to w zakładce Instalacja.",
+   "text": "⚠ Home Assistant Companion nie ma wewnętrznego adresu URL dla {count} serwera — pulpit może zgłaszać błąd „Missing 'Host' header”. Napraw to w zakładce Instalacja.",
    "sourceHash": "6ec34cbc2c652fbcf870b2d71fb669d7d4ae9e8d53a769d7d775816ce539c94b",
    "state": "machine-cross-checked"
   },
   "install.status.companion_url_missing.other": {
-   "text": "⚠ Home Assistant Companion nie ma wewnętrznego adresu URL dla serwerów (liczba serwerów: {count}) — pulpit może zgłaszać błąd „Brak nagłówka 'Host'”. Napraw je w zakładce Instalacja.",
+   "text": "⚠ Home Assistant Companion nie ma wewnętrznego adresu URL dla serwerów (liczba serwerów: {count}) — pulpit może zgłaszać błąd „Missing 'Host' header”. Napraw je w zakładce Instalacja.",
    "sourceHash": "0e438c28f54290449d21614ea11cf55a5fee35079ca10181de7174535f670dc5",
    "state": "machine-cross-checked"
   },
@@ -9109,7 +9109,7 @@
    "state": "machine-cross-checked"
   },
   "runtime.zigbee.warning.resolve": {
-   "text": "Rozwiąż konfigurację Zigbee →",
+   "text": "Napraw konfigurację Zigbee →",
    "sourceHash": "a3e1ee4e02fb8ad443c2e66c6d6331a19f727ceab84dd5abf4cd216241261573",
    "state": "machine-cross-checked"
   },

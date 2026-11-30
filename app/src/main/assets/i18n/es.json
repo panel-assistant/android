@@ -7131,7 +7131,7 @@
     "install.presentation.install_durable_rejection": {
       "sourceHash": "9db26fbbcef40ecc31fdf592e4bc29ffc05ab027fb642ce568ab02f9a7805b07",
       "state": "machine-cross-checked",
-      "text": "La instalación de {component} fue rechazada por una comprobación de seguridad persistente."
+      "text": "Se rechazó la instalación de {component} por seguridad. Repetir el mismo intento no servirá."
     },
     "install.presentation.install_guard_db_owned": {
       "sourceHash": "e3c6a60060e2c3e9defd463280b50063329de1fb528dc2cec6ec257e99556b6a",
@@ -10249,7 +10249,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.containment_failed": {
-      "text": "La contención de la puerta de enlace Zigbee fue incompleta — el relanzador se detuvo donde fue posible y el trabajo restante se degradó. Revisa los diagnósticos antes de reintentar.",
+      "text": "La contención de la puerta de enlace Zigbee fue incompleta: se detuvo el relanzador cuando fue posible y se redujo la prioridad de los procesos restantes. Revisa los diagnósticos antes de reintentar.",
       "sourceHash": "88cf537529fee87a4b905a65852ef15cc37dfae417d97c8947252bc92fc972ec",
       "state": "machine-cross-checked"
     },
@@ -11626,7 +11626,7 @@
     "setup.done.taming_intro": {
       "sourceHash": "6d14294f68aa2357c0ed5e750772feae399b94b436e5c6604dd0d5e25a4d7a52",
       "state": "machine-cross-checked",
-      "text": "Opcional: los paneles suelen incluir aplicaciones del fabricante que aparecen sobre el panel de control. Panel Assistant puede silenciarlas."
+      "text": "Opcional: los paneles suelen incluir aplicaciones del fabricante que aparecen sobre el panel de control. Panel Assistant puede reducir esas interrupciones."
     },
     "setup.done.taming_link": {
       "sourceHash": "956a23e9e8dd79a2ed5b094a9725e0ac7d1dbaccd3ca53d7c5389c8faaaaaa89",

@@ -4604,7 +4604,7 @@
    "state": "machine-cross-checked"
   },
   "entities.bulk.auto_selected": {
-   "text": "Вибрано автоматично",
+   "text": "Установити «Авто» для вибраного",
    "sourceHash": "bcdd1196df6de9d85a9b0bea729aa5e35b56d6897d71f50f2f48db4a509d2ece",
    "state": "machine-cross-checked"
   },
@@ -6469,7 +6469,7 @@
    "state": "machine-cross-checked"
   },
   "install.presentation.managed_up_to_date": {
-   "text": "{component} {current} вже оновлено.",
+   "text": "Уже встановлено актуальну версію {component} — {current}.",
    "sourceHash": "5edf6e5b58865569fb9e26fba5cb6fcbc5e7cb1295941aac7dec6aa1c236c657",
    "state": "machine-cross-checked"
   },
@@ -10689,7 +10689,7 @@
    "state": "machine-cross-checked"
   },
   "setup.ha_url.handover.unresolvable": {
-   "text": "Ця панель не змогла визначити цю адресу у своїй мережі.",
+   "text": "Панелі не вдалося визначити мережеву адресу за іменем хоста у своїй мережі.",
    "sourceHash": "69b4cc0e2371cf0f76677d9487594e37cc3fd8648d5dc3401d4b1f3db32bde3f",
    "state": "machine-cross-checked"
   },

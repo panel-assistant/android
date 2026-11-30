@@ -5424,7 +5424,7 @@
       "state": "machine-cross-checked"
     },
     "entities.issue.kiosk-mode-limited-support.reason": {
-      "text": "Literale Entitäts-IDs in clientseitigen Vorlagen werden gescannt, aber berechnete Referenzen sowie die Aufzählung von Entitäten, Domänen oder Registrierungen können nicht sicher ausgewertet werden.",
+      "text": "Literale Entitäts-IDs in clientseitigen Vorlagen werden gescannt, aber berechnete Referenzen sowie das Auflisten von Entitäten, Domänen oder Registern können nicht sicher ausgewertet werden.",
       "sourceHash": "45fc404517466e160d28ad59823726bfb75d79d467999f978ee60ffff324abcb",
       "state": "machine-cross-checked"
     },
@@ -7409,12 +7409,12 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.status_power_caution": {
-      "text": "⚠ Energiesparschutz des Panels: eingeschränkt — die Erreichbarkeit des Panels hängt derzeit von nur einer erkannten Schutzmaßnahme ab.",
+      "text": "⚠ Energieschutz des Panels: Vorsicht — die Erreichbarkeit des Panels hängt derzeit von nur einer erkannten Schutzmaßnahme ab.",
       "sourceHash": "273989e72a98d72372d95ba1d2feaf622938b7d790190778fe97601d39eb31f2",
       "state": "machine-cross-checked"
     },
     "install.presentation.status_power_unknown": {
-      "text": "⚠ Energiesparschutz des Panels: unbekannt — der Schutzstatus konnte nicht ermittelt werden, weil mindestens eine Android-Energiesparprüfung nicht verfügbar oder uneindeutig war.",
+      "text": "⚠ Energieschutz des Panels: unbekannt — der Schutzstatus konnte nicht ermittelt werden, weil mindestens eine Prüfung der Android-Energieeinstellungen nicht verfügbar oder uneindeutig war.",
       "sourceHash": "4860f8deecc3d0e600a76ea9939ee63a388c57f725018c5fdcef7e2a4d102a94",
       "state": "machine-cross-checked"
     },

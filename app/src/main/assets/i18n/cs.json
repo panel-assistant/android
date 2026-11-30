@@ -5244,7 +5244,7 @@
       "state": "machine-cross-checked"
     },
     "entities.issue.area-registry-incomplete.summary": {
-      "text": "Metadata registru karet oblasti jsou neúplná",
+      "text": "Metadata registru oblastí pro tuto kartu jsou neúplná",
       "sourceHash": "d25c1fe35add58e9f0e38d8c03485387e1f1ff193fc1830b5387cda97495c1f7",
       "state": "machine-cross-checked"
     },
@@ -5659,7 +5659,7 @@
       "state": "machine-cross-checked"
     },
     "entities.policy.legend": {
-      "text": "Automatické povýšení",
+      "text": "Automatické zařazování entit",
       "sourceHash": "372f3c684e518a002fa11b80b3fe86e3fbdaae24f4b7c51cf68befd1a1f32db4",
       "state": "machine-cross-checked"
     },
@@ -7109,7 +7109,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.install_durable_rejection": {
-      "text": "Instalaci {component} odmítla trvale uložená bezpečnostní kontrola.",
+      "text": "Instalace {component} byla zamítnuta bezpečnostní kontrolou; opakování stejného pokusu nepomůže.",
       "sourceHash": "9db26fbbcef40ecc31fdf592e4bc29ffc05ab027fb642ce568ab02f9a7805b07",
       "state": "machine-cross-checked"
     },
@@ -11444,7 +11444,7 @@
       "state": "machine-cross-checked"
     },
     "setup.attest.no": {
-      "text": "Ne — je prázdné nebo nesprávné",
+      "text": "Ne — je prázdný nebo nesprávný",
       "sourceHash": "ef3c7d7d0f3d50f8afa0b6ec09fb18e59dcce91bbcb4dbb96cf461cfee792c7d",
       "state": "machine-cross-checked"
     },
@@ -11479,7 +11479,7 @@
       "state": "machine-cross-checked"
     },
     "setup.dashboard.fetch_failed.continue": {
-      "text": "Pokračujte s výchozím nastavením účtu níže.",
+      "text": "Pokračujte níže s výchozím ovládacím panelem účtu.",
       "sourceHash": "bacf492386070db8a7643fa9a7eb1431691747007576c440d2223ac2fdc2cd18",
       "state": "machine-cross-checked"
     },
@@ -11634,7 +11634,7 @@
       "state": "machine-cross-checked"
     },
     "setup.done.configure_note": {
-      "text": "Všechno ostatní – jas, režim spánku, zvuky, chování – najdete na záložce „Konfigurace“ a výchozí nastavení je rozumné, takže nemusíte nic měnit.",
+      "text": "Všechno ostatní – jas, režim spánku, zvuky a chování – najdete na kartě „Konfigurovat“. Výchozí nastavení je rozumné, takže nemusíte nic měnit.",
       "sourceHash": "757739c4bc0ae5e756963d2084fb258949f4e865524355a5bd8482da6a1b1ed6",
       "state": "machine-cross-checked"
     },
@@ -11704,7 +11704,7 @@
       "state": "machine-cross-checked"
     },
     "setup.filter.amber.consequence": {
-      "text": "Bez filtrování panel tráví čas zpracováním entit, které se na obrazovce vůbec nezobrazují. Toto nastavení můžete později změnit na kartě Konfigurace.",
+      "text": "Bez filtrování panel tráví čas zpracováním entit, které se na obrazovce vůbec nezobrazují. Toto nastavení můžete později změnit na kartě „Konfigurovat“.",
       "sourceHash": "cf4d2d14f40cccfc2e0408e9e8971d30671ce568c0376bd9bf8fb5c1a208b5cc",
       "state": "machine-cross-checked"
     },
@@ -11779,7 +11779,7 @@
       "state": "machine-cross-checked"
     },
     "setup.filter.green.consequence": {
-      "text": "Filtrování se stále vyplatí zapnout – udržuje rychlost i při rozšiřování vaší konfigurace a můžete jej později změnit na kartě Konfigurace.",
+      "text": "Filtrování se stále vyplatí zapnout – udržuje rychlost i při rozšiřování vaší konfigurace a můžete jej později změnit na kartě „Konfigurovat“.",
       "sourceHash": "67d02e994972201b5c55e28b3edba21ffb3384ea23c04611b4eb69b9b2ce2a79",
       "state": "machine-cross-checked"
     },

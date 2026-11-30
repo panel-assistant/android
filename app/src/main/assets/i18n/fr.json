@@ -5694,7 +5694,7 @@
       "state": "machine-cross-checked"
     },
     "entities.policy.static": {
-      "text": "Ajouter les entités configurées dans le tableau de bord",
+      "text": "Ajouter les entités détectées par l’analyse de la configuration du tableau de bord",
       "sourceHash": "ab548e1a8d2f9568a455bfebdc0b65ecd7dd593c4e850ab62116c4d54223c298",
       "state": "machine-cross-checked"
     },
@@ -11789,7 +11789,7 @@
       "state": "machine-cross-checked"
     },
     "setup.filter.red.measured": {
-      "text": "Nous avons testé la même puce avec environ autant d’entités. Sans filtre, la partie qui dessine le tableau de bord était occupée 81% du temps au lieu de 6%, et réagissait au toucher environ 60% plus lentement.",
+      "text": "Nous avons testé la même puce avec environ autant d’entités. Sans filtre, la partie qui dessine le tableau de bord était occupée 81% du temps au lieu de 6%, et il lui fallait environ 60% de temps en plus pour réagir au toucher.",
       "sourceHash": "7878b513a5c08ab953c30dd50e2cb8d4ec9e39dc3642e450882b53e9809d65f6",
       "state": "machine-cross-checked"
     },
