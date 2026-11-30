@@ -3366,7 +3366,7 @@
     "dashboard.capability.verified_operations": {
       "sourceHash": "915a6bc11072c301c0f6504d5e7139c4736c62e0798fb0e221d55321a3049414",
       "state": "machine-cross-checked",
-      "text": "Aggiornamento app verificato / screenshot / schermo"
+      "text": "Aggiornamento app / screenshot / controllo schermo verificati"
     },
     "dashboard.card.behaviour": {
       "sourceHash": "12b98040fac50b169837bb79f5a07579e361a23f9cee4f31ce46080c58b1d07d",
@@ -7746,7 +7746,7 @@
     "install.tame.error.selection_commit": {
       "sourceHash": "6d59b2bd714654f51c7eaba2f074088b469cb849da87ba2cd9215737c34348c4",
       "state": "machine-cross-checked",
-      "text": "salvataggio della selezione del produttore non riuscito"
+      "text": "Impossibile salvare la selezione dei pacchetti del produttore"
     },
     "install.tame.find": {
       "sourceHash": "1420c824157d194bfb0f0d4ba2a38feb1696d652b95e1236b069ff902b2f56a4",

@@ -3004,7 +3004,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.capability.verified_operations": {
-   "text": "Перевірене оновлення / знімок екрана / дисплей",
+   "text": "Перевірені: оновлення застосунку / знімок екрана / керування екраном",
    "sourceHash": "915a6bc11072c301c0f6504d5e7139c4736c62e0798fb0e221d55321a3049414",
    "state": "machine-cross-checked"
   },
@@ -3439,7 +3439,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.fact.storage": {
-   "text": "Зберігання",
+   "text": "Сховище",
    "sourceHash": "a69c4dece144a46e40d430726395533d8f335a7d601d8ca292220b3a4a7faca4",
    "state": "machine-cross-checked"
   },
@@ -3979,7 +3979,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.runtime.camera.live_many_streaming": {
-   "text": "камера відкрита для клієнтів: {count} (транслюють: {streaming}); {stream}",
+   "text": "камера відкрита для клієнтів: {count} (відеопотік отримують: {streaming}); {stream}",
    "sourceHash": "14dab5a8d2cb9593b30a4f8333b3244357e2fb96b8c38d182c10857186cd022f",
    "state": "machine-cross-checked"
   },
@@ -3989,7 +3989,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.runtime.camera.live_one_streaming": {
-   "text": "камера відкрита для {count} клієнта (транслюють: {streaming}); {stream}",
+   "text": "камера відкрита для {count} клієнта ({streaming} отримує відеопотік); {stream}",
    "sourceHash": "35ea89d501f3ff4087ef7db859fa6fce0e6cc3a97b3e6f4f2877660b8402db7a",
    "state": "machine-cross-checked"
   },
@@ -3999,7 +3999,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.runtime.camera.opening": {
-   "text": "відкриття камери; {stream}",
+   "text": "камера відкривається; {stream}",
    "sourceHash": "9d2e38cfe58a6393e51ee6baceed4200b3cc3179b8dd949b6fc42a1e36a4ad28",
    "state": "machine-cross-checked"
   },
@@ -10829,12 +10829,12 @@
    "state": "machine-cross-checked"
   },
   "shell.runtime.ha_network.banner_severe": {
-   "text": "Мережевий шлях до Home Assistant не працює: {evidence}. Пакети не проходять. Перевірте шлях Wi-Fi між цією панеллю та Home Assistant, перш ніж звинувачувати панель.",
+   "text": "На мережевому шляху до Home Assistant виникають збої: {evidence}. Пакети не проходять. Перевірте шлях Wi-Fi між цією панеллю та Home Assistant, перш ніж звинувачувати панель.",
    "sourceHash": "a0604e58e3dc82e450c3d696c5cae33f4449228cf6246c592677dd3743c9e1dc",
    "state": "machine-cross-checked"
   },
   "shell.runtime.ha_network.banner_warning": {
-   "text": "Запити до Home Assistant втрачаються: {evidence}. Пакети не проходять. Перевірте шлях Wi-Fi між цією панеллю та Home Assistant, перш ніж звинувачувати панель.",
+   "text": "Діагностичні запити до Home Assistant втрачаються: {evidence}. Пакети не проходять. Перевірте шлях Wi-Fi між цією панеллю та Home Assistant, перш ніж звинувачувати панель.",
    "sourceHash": "fb7cc6147f03ef52ad2f09f02f66dc4980cec9d33e72ed47df1251d72d8ebfed",
    "state": "machine-cross-checked"
   },
@@ -10849,22 +10849,22 @@
    "state": "machine-cross-checked"
   },
   "shell.runtime.ha_network_evidence_no_reply_missed": {
-   "text": "немає відповіді, {missCount} з {probeCount} запитів пропущено за останні 5 хв",
+   "text": "немає відповіді; за останні 5 хв {missCount} з {probeCount} запитів залишилися без відповіді",
    "sourceHash": "91632b179b17726f8beecc801ba088b2c4a7a243b4aa897260e0705df5e0a1d9",
    "state": "machine-cross-checked"
   },
   "shell.runtime.ha_network_evidence_no_reply_no_misses": {
-   "text": "відповіді немає, пропусків за останні 5 хвилин немає",
+   "text": "відповіді немає; за останні 5 хв втрачених запитів немає",
    "sourceHash": "fed3de412af67c81a2d9919ce2f95cbe85a66cf5f703cb83f8b57d65ce7d0528",
    "state": "machine-cross-checked"
   },
   "shell.runtime.ha_network_evidence_p95_missed": {
-   "text": "p95 {p95Ms} мс, {missCount} з {probeCount} запитів пропущено за останні 5 хв",
+   "text": "p95 {p95Ms} мс, за останні 5 хв {missCount} з {probeCount} запитів без відповіді",
    "sourceHash": "29a99757d7b4706415aea5c8666e6fdaaee9cc74e7a29e4c9e958572a78c1572",
    "state": "machine-cross-checked"
   },
   "shell.runtime.ha_network_evidence_p95_no_misses": {
-   "text": "p95 {p95Ms} мс, жодних пропусків за останні 5 хв",
+   "text": "p95 {p95Ms} мс, за останні 5 хв втрачених запитів немає",
    "sourceHash": "a08cd2009df8200e13ce7cdb0024bd922a85da3afde81dcc4c13bafa1749ae99",
    "state": "machine-cross-checked"
   },
