@@ -3969,9 +3969,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.notification.critical": {
-      "text": "Critical",
+      "text": "Critique",
       "sourceHash": "427dd2969bd140bec3c1bcc7983da982f4815938cd4510ad0b2bad48ac5b55f9",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.notification.dismiss": {
       "text": "Supprimer",
@@ -3999,9 +3999,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.notification.time_sensitive": {
-      "text": "Time-sensitive",
+      "text": "Urgente",
       "sourceHash": "a3676111e52d93cbc55922deaf89c799332c6997e6ae4312d5b4b75b86d97d79",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.notification.view": {
       "text": "Voir les notifications",
@@ -7944,9 +7944,9 @@
       "text": "la progression apparaît dans Composants gérés ci-dessous."
     },
     "logs.management.central": {
-      "text": "Panel logs are in Panel Assistant: All panels, Logs.",
+      "text": "Les journaux du panneau se trouvent dans Panel Assistant, sous « Tous les panneaux » → « Journaux ».",
       "sourceHash": "56e8eb721bf565c0ff0133877626db93d0db13aeea8f9f627c5b619c657197cf",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "oauth.callback.action.back_to_configure": {
       "text": "Retour à Configurer",
@@ -10174,19 +10174,19 @@
       "state": "machine-cross-checked"
     },
     "settings.dashboard_microphone.help": {
-      "text": "Lets the Home Assistant dashboard on this panel record from the microphone, so cards that listen, such as intercoms, work as they do in a browser. Only Home Assistant's own pages are allowed, never another site a dashboard links to or embeds. The wake word pauses while a page records and resumes when it stops.\n\nWhile the panel's voice assistant is on, the dashboard's Assist button uses it instead, on any address. Dashboard pages can record only on a secure address (HTTPS). Turn this off to keep dashboard pages from recording.",
+      "text": "Autorise le tableau de bord de Home Assistant sur ce panneau à enregistrer avec le micro. Les cartes avec entrée audio, comme les interphones, fonctionnent ainsi comme dans un navigateur. Seules les pages de Home Assistant peuvent enregistrer, jamais les sites externes liés au tableau de bord ou intégrés à celui-ci. La détection du mot d’activation se met en pause pendant l’enregistrement et reprend ensuite.\n\nQuand l’assistant vocal du panneau est activé, le bouton Assist du tableau de bord l’utilise, quelle que soit l’adresse. Les pages du tableau de bord ne peuvent enregistrer qu’à partir d’une adresse sécurisée (HTTPS). Désactivez cette option pour empêcher ces pages d’enregistrer.",
       "sourceHash": "9c2ce4c1e3fb7bcd602bb48d8b17a1f0ad0ddd033a37b8d1f9fe6d75e61b7708",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.dashboard_microphone.label": {
-      "text": "Dashboard microphone",
+      "text": "Micro du tableau de bord",
       "sourceHash": "fc2c38002c555280d5dd9ffba1f1b4d3eeda568c9cb7911a1991d8b809b79cb9",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.dashboard_microphone.summary": {
-      "text": "Let dashboard cards that listen, like intercoms, use the microphone.",
+      "text": "Autorise les cartes avec entrée audio, comme les interphones, à utiliser le micro.",
       "sourceHash": "f000821fac9d004fc313edd5f41738ab7b0da74ad32a107b0abfeb3b0ac7fea5",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.presence_mode.help": {
       "text": "Comment le panneau sait qu’une personne est à proximité. Toucher l’écran compte toujours comme une présence.\n\n- **Automatique** calibre le capteur de proximité à partir de vos interactions tactiles.\n- **Appareil Home Assistant** utilise les appareils de présence de la zone Home Assistant du panneau. Sans appareil utilisable, le délai tactile s’applique.\n- **Manuel** utilise les mesures enregistrées avec l’assistant de calibrage.\n- **Hybride** part des mesures de l’assistant et continue d’apprendre des interactions tactiles.\n- **Désactivé** ignore la présence ; la veille automatique éteint l’écran après le délai tactile.",
@@ -12459,9 +12459,9 @@
       "state": "english-fallback"
     },
     "settings.rest_api.summary": {
-      "text": "The panel's HTTP API for your own scripts. Panel Assistant does not need it.",
+      "text": "L’API HTTP du panneau pour vos scripts. Panel Assistant n’en a pas besoin.",
       "sourceHash": "ba06a9e1c26c2b602898682603ee714db1a9d0bc87e7a84e3bbf2aac290cb451",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     }
   }
 }

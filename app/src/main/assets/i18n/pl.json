@@ -3604,9 +3604,9 @@
     "state": "machine-cross-checked"
   },
   "dashboard.notification.critical": {
-    "text": "Critical",
+    "text": "Krytyczne",
     "sourceHash": "427dd2969bd140bec3c1bcc7983da982f4815938cd4510ad0b2bad48ac5b55f9",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "dashboard.notification.dismiss": {
     "text": "Usuń",
@@ -3634,9 +3634,9 @@
     "state": "machine-cross-checked"
   },
   "dashboard.notification.time_sensitive": {
-    "text": "Time-sensitive",
+    "text": "Pilne",
     "sourceHash": "a3676111e52d93cbc55922deaf89c799332c6997e6ae4312d5b4b75b86d97d79",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "dashboard.notification.view": {
     "text": "Pokaż powiadomienia",
@@ -6944,9 +6944,9 @@
    "state": "machine-cross-checked"
   },
   "logs.management.central": {
-   "text": "Panel logs are in Panel Assistant: All panels, Logs.",
+   "text": "Dzienniki panelu znajdziesz w Panel Assistant: „Wszystkie panele” → „Dzienniki”.",
    "sourceHash": "56e8eb721bf565c0ff0133877626db93d0db13aeea8f9f627c5b619c657197cf",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "oauth.callback.action.back_to_configure": {
    "text": "Powrót do Konfiguracji",
@@ -9229,19 +9229,19 @@
    "state": "machine-cross-checked"
   },
   "settings.dashboard_microphone.help": {
-   "text": "Lets the Home Assistant dashboard on this panel record from the microphone, so cards that listen, such as intercoms, work as they do in a browser. Only Home Assistant's own pages are allowed, never another site a dashboard links to or embeds. The wake word pauses while a page records and resumes when it stops.\n\nWhile the panel's voice assistant is on, the dashboard's Assist button uses it instead, on any address. Dashboard pages can record only on a secure address (HTTPS). Turn this off to keep dashboard pages from recording.",
+   "text": "Umożliwia pulpitowi Home Assistant na tym panelu nagrywanie z mikrofonu, dzięki czemu karty nasłuchujące, na przykład interkomy, działają tak jak w przeglądarce. Nagrywać mogą wyłącznie strony samego Home Assistant. Inne witryny, do których pulpit prowadzi lub które osadza, nie mogą nagrywać. Wykrywanie słowa aktywującego jest wstrzymywane podczas nagrywania i wznawiane po jego zakończeniu.\n\nGdy asystent głosowy panelu jest włączony, przycisk Assist na pulpicie korzysta z tego asystenta pod dowolnym adresem. Strony pulpitu mogą nagrywać tylko pod bezpiecznym adresem (HTTPS). Wyłącz tę opcję, aby uniemożliwić stronom pulpitu nagrywanie.",
    "sourceHash": "9c2ce4c1e3fb7bcd602bb48d8b17a1f0ad0ddd033a37b8d1f9fe6d75e61b7708",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "settings.dashboard_microphone.label": {
-   "text": "Dashboard microphone",
+   "text": "Mikrofon pulpitu",
    "sourceHash": "fc2c38002c555280d5dd9ffba1f1b4d3eeda568c9cb7911a1991d8b809b79cb9",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "settings.dashboard_microphone.summary": {
-   "text": "Let dashboard cards that listen, like intercoms, use the microphone.",
+   "text": "Pozwól kartom nasłuchującym, takim jak interkomy, używać mikrofonu.",
    "sourceHash": "f000821fac9d004fc313edd5f41738ab7b0da74ad32a107b0abfeb3b0ac7fea5",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "settings.dashboard_native_kiosk.help": {
    "text": "Tylko wbudowany renderer. Po połączeniu z Home Assistant 2026.4.2+ prosi jego natywny interfejs o ukrycie nawigacji.\n\nDomyślnie wyłączone; nieobsługiwane lub nieudane żądanie pozostawia pulpit bez zmian. Nie blokuje systemu Android ani nie wstrzykuje CSS do pulpitu.",
@@ -12459,9 +12459,9 @@
    "state": "english-fallback"
   },
   "settings.rest_api.summary": {
-   "text": "The panel's HTTP API for your own scripts. Panel Assistant does not need it.",
+   "text": "HTTP API panelu dla własnych skryptów. Panel Assistant go nie potrzebuje.",
    "sourceHash": "ba06a9e1c26c2b602898682603ee714db1a9d0bc87e7a84e3bbf2aac290cb451",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   }
  }
 }

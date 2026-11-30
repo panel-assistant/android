@@ -3944,9 +3944,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.notification.critical": {
-      "text": "Critical",
+      "text": "严重",
       "sourceHash": "427dd2969bd140bec3c1bcc7983da982f4815938cd4510ad0b2bad48ac5b55f9",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.notification.dismiss": {
       "text": "清除",
@@ -3974,9 +3974,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.notification.time_sensitive": {
-      "text": "Time-sensitive",
+      "text": "紧急",
       "sourceHash": "a3676111e52d93cbc55922deaf89c799332c6997e6ae4312d5b4b75b86d97d79",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.notification.view": {
       "text": "查看通知",
@@ -7919,9 +7919,9 @@
       "text": "进度显示在下方的“托管组件”中。"
     },
     "logs.management.central": {
-      "text": "Panel logs are in Panel Assistant: All panels, Logs.",
+      "text": "可在 Panel Assistant 的“所有面板”→“日志”中查看面板日志。",
       "sourceHash": "56e8eb721bf565c0ff0133877626db93d0db13aeea8f9f627c5b619c657197cf",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "oauth.callback.action.back_to_configure": {
       "text": "返回设置",
@@ -10149,19 +10149,19 @@
       "state": "machine-cross-checked"
     },
     "settings.dashboard_microphone.help": {
-      "text": "Lets the Home Assistant dashboard on this panel record from the microphone, so cards that listen, such as intercoms, work as they do in a browser. Only Home Assistant's own pages are allowed, never another site a dashboard links to or embeds. The wake word pauses while a page records and resumes when it stops.\n\nWhile the panel's voice assistant is on, the dashboard's Assist button uses it instead, on any address. Dashboard pages can record only on a secure address (HTTPS). Turn this off to keep dashboard pages from recording.",
+      "text": "允许此面板上的 Home Assistant 仪表盘通过麦克风录音，让对讲等需要收听声音的卡片像在浏览器中一样工作。只有 Home Assistant 自身的页面可以录音，仪表盘链接或嵌入的其他网站均不可录音。页面录音期间会暂停检测唤醒词，停止录音后会恢复检测。\n\n面板的语音助手开启时，仪表盘上的 Assist 按钮会改用面板的语音助手，不受页面地址限制。仪表盘页面则只能在安全地址 (HTTPS) 上录音。关闭此选项可禁止仪表盘页面录音。",
       "sourceHash": "9c2ce4c1e3fb7bcd602bb48d8b17a1f0ad0ddd033a37b8d1f9fe6d75e61b7708",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.dashboard_microphone.label": {
-      "text": "Dashboard microphone",
+      "text": "仪表盘麦克风",
       "sourceHash": "fc2c38002c555280d5dd9ffba1f1b4d3eeda568c9cb7911a1991d8b809b79cb9",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.dashboard_microphone.summary": {
-      "text": "Let dashboard cards that listen, like intercoms, use the microphone.",
+      "text": "允许对讲等需要收听声音的仪表盘卡片使用麦克风。",
       "sourceHash": "f000821fac9d004fc313edd5f41738ab7b0da74ad32a107b0abfeb3b0ac7fea5",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.presence_mode.help": {
       "text": "面板如何判断附近是否有人。触摸屏幕始终视为有人在场。\n\n- **自动**根据你的触摸校准接近传感器。\n- **Home Assistant 设备**使用面板所在 Home Assistant 区域的存在设备。没有可用设备时，使用触摸后的延迟时间。\n- **手动**使用你通过校准向导记录的读数。\n- **混合**以向导读数为起点，并继续根据触摸学习。\n- **关闭**不使用存在检测；自动休眠会在触摸延迟时间结束后关闭屏幕。",
@@ -12459,9 +12459,9 @@
       "state": "english-fallback"
     },
     "settings.rest_api.summary": {
-      "text": "The panel's HTTP API for your own scripts. Panel Assistant does not need it.",
+      "text": "供您自己的脚本使用的面板 HTTP API。Panel Assistant 无需使用它。",
       "sourceHash": "ba06a9e1c26c2b602898682603ee714db1a9d0bc87e7a84e3bbf2aac290cb451",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     }
   }
 }

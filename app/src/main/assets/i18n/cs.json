@@ -3949,9 +3949,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.notification.critical": {
-      "text": "Critical",
+      "text": "Kritické",
       "sourceHash": "427dd2969bd140bec3c1bcc7983da982f4815938cd4510ad0b2bad48ac5b55f9",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.notification.dismiss": {
       "text": "Odstranit",
@@ -3979,9 +3979,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.notification.time_sensitive": {
-      "text": "Time-sensitive",
+      "text": "Časově citlivé",
       "sourceHash": "a3676111e52d93cbc55922deaf89c799332c6997e6ae4312d5b4b75b86d97d79",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.notification.view": {
       "text": "Zobrazit oznámení",
@@ -7959,9 +7959,9 @@
       "state": "machine-cross-checked"
     },
     "logs.management.central": {
-      "text": "Panel logs are in Panel Assistant: All panels, Logs.",
+      "text": "Protokoly panelu najdete v Panel Assistant: „Všechny panely“ → „Protokoly“.",
       "sourceHash": "56e8eb721bf565c0ff0133877626db93d0db13aeea8f9f627c5b619c657197cf",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "oauth.callback.action.back_to_configure": {
       "text": "Zpět na kartu Konfigurovat",
@@ -10189,19 +10189,19 @@
       "state": "machine-cross-checked"
     },
     "settings.dashboard_microphone.help": {
-      "text": "Lets the Home Assistant dashboard on this panel record from the microphone, so cards that listen, such as intercoms, work as they do in a browser. Only Home Assistant's own pages are allowed, never another site a dashboard links to or embeds. The wake word pauses while a page records and resumes when it stops.\n\nWhile the panel's voice assistant is on, the dashboard's Assist button uses it instead, on any address. Dashboard pages can record only on a secure address (HTTPS). Turn this off to keep dashboard pages from recording.",
+      "text": "Umožní ovládacímu panelu Home Assistant na tomto zařízení nahrávat z mikrofonu, aby karty, které poslouchají, například interkomy, fungovaly stejně jako v prohlížeči. Nahrávat mohou jen vlastní stránky Home Assistant. Jiné weby, na které ovládací panel odkazuje nebo které vkládá, nahrávat nemohou. Rozpoznávání aktivačního slova se po dobu nahrávání pozastaví a po jeho skončení se obnoví.\n\nJe-li hlasový asistent panelu zapnutý, tlačítko Assist na ovládacím panelu používá tohoto asistenta bez ohledu na adresu stránky. Stránky ovládacího panelu mohou nahrávat jen na zabezpečené adrese (HTTPS). Vypnutím této volby nahrávání z těchto stránek zakážete.",
       "sourceHash": "9c2ce4c1e3fb7bcd602bb48d8b17a1f0ad0ddd033a37b8d1f9fe6d75e61b7708",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.dashboard_microphone.label": {
-      "text": "Dashboard microphone",
+      "text": "Mikrofon pro ovládací panel",
       "sourceHash": "fc2c38002c555280d5dd9ffba1f1b4d3eeda568c9cb7911a1991d8b809b79cb9",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.dashboard_microphone.summary": {
-      "text": "Let dashboard cards that listen, like intercoms, use the microphone.",
+      "text": "Umožní kartám, které poslouchají, například interkomům, používat mikrofon.",
       "sourceHash": "f000821fac9d004fc313edd5f41738ab7b0da74ad32a107b0abfeb3b0ac7fea5",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.presence_mode.help": {
       "text": "Jak panel pozná, že je někdo poblíž. Dotyk obrazovky se vždy počítá jako přítomnost.\n\n- **Automaticky** kalibruje senzor přiblížení podle vašich dotyků.\n- **Zařízení Home Assistant** používá zařízení přítomnosti v oblasti panelu v Home Assistant. Bez použitelného zařízení platí prodleva od posledního dotyku.\n- **Ručně** používá hodnoty zaznamenané průvodcem kalibrací.\n- **Hybridní** začíná hodnotami z průvodce a dále se učí z dotyků.\n- **Vypnuto** nepoužívá přítomnost; automatický spánek vypne obrazovku po prodlevě od posledního dotyku.",
@@ -12459,9 +12459,9 @@
       "state": "english-fallback"
     },
     "settings.rest_api.summary": {
-      "text": "The panel's HTTP API for your own scripts. Panel Assistant does not need it.",
+      "text": "HTTP API panelu pro vaše vlastní skripty. Panel Assistant ho nepotřebuje.",
       "sourceHash": "ba06a9e1c26c2b602898682603ee714db1a9d0bc87e7a84e3bbf2aac290cb451",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     }
   }
 }

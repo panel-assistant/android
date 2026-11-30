@@ -178,6 +178,6 @@
     <string name="listening_on_port">Escuchando en :%1$d</string>
     <string name="degraded_profile_startup">Degradado · falló el inicio del perfil</string>
     <string name="degraded_startup">Degradado · falló el inicio</string>
-    <string name="dashboard_assist_unavailable">The voice assistant can\'t listen right now</string>
-    <string name="dashboard_assist_other_assistant">This button asks for an assistant the panel\'s voice assistant doesn\'t use</string>
+    <string name="dashboard_assist_unavailable">El asistente de voz no puede escuchar en este momento</string>
+    <string name="dashboard_assist_other_assistant">Este botón solicita un asistente que el asistente de voz del dispositivo no utiliza</string>
 </resources>
