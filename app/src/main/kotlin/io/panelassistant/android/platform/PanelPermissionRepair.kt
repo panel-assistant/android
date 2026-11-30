@@ -192,6 +192,62 @@ internal object PanelPermissionRepair {
     }
 
     /**
+     * Puts this app's service back after something removed it from Android's list while the app runs.
+     * Append only: every other entry stays as Android lists it, and the startup remove-and-add toggle
+     * is not run, so the restore's own write cannot remove anything. Android enables accessibility
+     * itself once the list names a bound service. The helper and su are the fallbacks [repair] uses.
+     */
+    fun restoreAccessibility(context: Context): Outcome {
+        val resolver = context.contentResolver
+        val key = Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        val read = { Settings.Secure.getString(resolver, key) }
+        return restoreAccessibility(
+            context.packageName,
+            listed = { accessibilityHeld(context.packageName, read(), true) },
+            appendOwn = if (context.checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) ==
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                { appendAccessibility(context.packageName, read) { Settings.Secure.putString(resolver, key, it) } }
+            } else null,
+            helper = HelperClient,
+            root = Su,
+        )
+    }
+
+    fun restoreAccessibility(
+        packageName: String,
+        listed: () -> Boolean,
+        appendOwn: (() -> Boolean)?,
+        helper: Daemon,
+        root: RootShell?,
+    ): Outcome {
+        fun listedNow() = runCatching(listed).getOrNull()
+        when (listedNow()) {
+            true -> return Outcome.HELD
+            null -> return Outcome.UNREADABLE
+            false -> Unit
+        }
+        if (appendOwn != null) runCatching(appendOwn)
+        val reply = if (listedNow() == false) {
+            runCatching { helper.sendLong("GRANT $packageName ${Grant.ACCESSIBILITY.name}", TIMEOUT_MS) }.getOrNull()
+        } else null
+        if (listedNow() == false && root != null && root.available()) grantAccessibilityAsRoot(root, packageName)
+        return when (listedNow()) {
+            true -> Outcome.CLAIMED
+            null -> Outcome.UNREADABLE
+            false -> if (reply == DaemonLongResult.NotSubmitted) Outcome.NO_HELPER else Outcome.REFUSED
+        }
+    }
+
+    /** Adds this app's component to the list unless it is already there; nothing else changes. */
+    internal fun appendAccessibility(packageName: String, read: () -> String?, write: (String) -> Boolean): Boolean {
+        val entries = read().orEmpty().split(':').filter { it.isNotBlank() && it != "null" }
+        if (entries.any { accessibilityHeld(packageName, it, true) }) return false
+        val component = "$packageName/${AppIdentity.CODE_PACKAGE}.input.PanelAccessibilityService"
+        return write((entries + component).joinToString(":"))
+    }
+
+    /**
      * The helper's GRANT ACCESSIBILITY over su: a read-modify-write of the shared list that appends
      * this app's component, then enables accessibility. A list it cannot account for is not written
      * back, which also keeps every value free of shell metacharacters.

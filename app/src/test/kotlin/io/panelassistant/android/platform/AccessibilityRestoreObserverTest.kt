@@ -1,0 +1,168 @@
+package io.panelassistant.android.platform
+
+import io.panelassistant.android.AppIdentity
+import io.panelassistant.android.control.FakeRootShell
+import io.panelassistant.android.platform.PanelPermissionRepair.Outcome
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The observer as the running service drives it: Android's enabled list changes, the observer's
+ * delayed check runs, and the real restore writes the list. Only the settings store, the scheduler,
+ * the helper and su are stand-ins.
+ */
+class AccessibilityRestoreObserverTest {
+    private val ours = "${AppIdentity.OWN}/${AppIdentity.CODE_PACKAGE}.input.PanelAccessibilityService"
+    private val other = "com.vendor/.Reader"
+
+    /** Android's secure setting plus the app's three write routes. */
+    private inner class Panel(
+        var services: String?,
+        var ownGrant: Boolean = true,
+        helperReply: DaemonLongResult = DaemonLongResult.NotSubmitted,
+        rootAvailable: Boolean = false,
+    ) {
+        val writes = mutableListOf<String>()
+        val helperSent = mutableListOf<String>()
+        val tasks = mutableListOf<Pair<Long, () -> Unit>>()
+        var stopping = false
+        val root = FakeRootShell(
+            outputs = mapOf("settings get secure enabled_accessibility_services" to "${services ?: "null"}\n"),
+            available = rootAvailable,
+            onRun = { cmd ->
+                if (cmd.startsWith("settings put secure enabled_accessibility_services ")) {
+                    write(cmd.removePrefix("settings put secure enabled_accessibility_services "))
+                }
+            },
+        )
+        val helper = object : Daemon {
+            override fun available() = helperReply != DaemonLongResult.NotSubmitted
+            override fun send(cmd: String): String? = error("unexpected $cmd")
+            override fun sendBytes(cmd: String): ByteArray? = error("unexpected $cmd")
+            override fun sendLong(cmd: String, timeoutMs: Long): DaemonLongResult {
+                helperSent += cmd
+                if (helperReply != DaemonLongResult.NotSubmitted) write(listOfNotNull(services, ours).joinToString(":"))
+                return helperReply
+            }
+        }
+        val observer = AccessibilityRestoreObserver(
+            listed = { PanelPermissionRepair.accessibilityHeld(AppIdentity.OWN, services, true) },
+            restore = {
+                PanelPermissionRepair.restoreAccessibility(
+                    AppIdentity.OWN,
+                    listed = { PanelPermissionRepair.accessibilityHeld(AppIdentity.OWN, services, true) },
+                    appendOwn = if (ownGrant) {
+                        { PanelPermissionRepair.appendAccessibility(AppIdentity.OWN, { services }, ::write) }
+                    } else null,
+                    helper = helper,
+                    root = root,
+                )
+            },
+            schedule = { delay, check ->
+                val task = delay to check
+                tasks += task
+                val cancel: () -> Unit = { tasks.remove(task) }
+                cancel
+            },
+            isStopping = { stopping },
+        )
+
+        fun write(value: String): Boolean {
+            writes += value
+            services = value
+            return true
+        }
+
+        /** Another writer changes the list; Android notifies the observer. */
+        fun changeBy(value: String?) {
+            services = value
+            observer.onChange()
+        }
+
+        fun runDue() {
+            val due = tasks.toList()
+            tasks.clear()
+            due.forEach { (delay, check) ->
+                assertEquals(AccessibilityRestoreObserver.DELAY_MS, delay)
+                check()
+            }
+        }
+    }
+
+    @Test fun aRemovalByAnotherWriterIsRestoredWithTheOtherEntriesKept() {
+        val panel = Panel("$other:$ours")
+        panel.changeBy(other)
+        assertEquals("nothing written before the delay", 0, panel.writes.size)
+        panel.runDue()
+        assertEquals("$other:$ours", panel.services)
+        assertEquals(1, panel.writes.size)
+        // The restore's own write is a change too; its check finds the service listed and writes nothing.
+        panel.observer.onChange()
+        panel.runDue()
+        assertEquals(1, panel.writes.size)
+    }
+
+    @Test fun aShortRemoveAndAddBySelfSettlesBeforeTheCheckAndWritesNothing() {
+        val panel = Panel(ours)
+        panel.changeBy("")
+        panel.changeBy(ours)
+        assertEquals("the later change replaces the pending check", 1, panel.tasks.size)
+        panel.runDue()
+        assertTrue(panel.writes.isEmpty())
+    }
+
+    @Test fun anotherAppsRemovalNeverRemovesOrAddsAnythingElse() {
+        val panel = Panel("$other:$ours")
+        panel.changeBy(ours)
+        panel.runDue()
+        assertEquals(ours, panel.services)
+        assertTrue(panel.writes.isEmpty())
+    }
+
+    @Test fun anUnsetListGetsTheComponentAlone() {
+        val panel = Panel(ours)
+        panel.changeBy(null)
+        panel.runDue()
+        assertEquals(ours, panel.services)
+    }
+
+    @Test fun withoutTheOwnGrantTheHelperThenSuRestoreIt() {
+        val viaHelper = Panel(other, ownGrant = false, helperReply = DaemonLongResult.Reply("OK"))
+        viaHelper.changeBy(other)
+        viaHelper.runDue()
+        assertEquals(listOf("GRANT ${AppIdentity.OWN} ACCESSIBILITY"), viaHelper.helperSent)
+        assertEquals("$other:$ours", viaHelper.services)
+
+        val viaSu = Panel(other, ownGrant = false, rootAvailable = true)
+        viaSu.changeBy(other)
+        viaSu.runDue()
+        assertEquals("$other:$ours", viaSu.services)
+        assertTrue(viaSu.root.ran.contains("settings put secure accessibility_enabled 1"))
+    }
+
+    @Test fun noRouteLeavesTheListAsItWasAndReportsNoHelper() {
+        val panel = Panel(other, ownGrant = false)
+        assertEquals(Outcome.NO_HELPER, PanelPermissionRepair.restoreAccessibility(
+            AppIdentity.OWN, { PanelPermissionRepair.accessibilityHeld(AppIdentity.OWN, panel.services, true) },
+            null, panel.helper, panel.root,
+        ))
+        assertEquals(other, panel.services)
+        assertTrue(panel.writes.isEmpty())
+    }
+
+    @Test fun nothingRunsWhileStoppingOrAfterClose() {
+        val stopping = Panel(ours)
+        stopping.stopping = true
+        stopping.changeBy(other)
+        assertTrue(stopping.tasks.isEmpty())
+
+        val closed = Panel(ours)
+        closed.changeBy(other)
+        closed.observer.close()
+        assertTrue("close cancels the pending check", closed.tasks.isEmpty())
+        closed.changeBy(other)
+        assertTrue(closed.tasks.isEmpty())
+        assertEquals(other, closed.services)
+    }
+}
