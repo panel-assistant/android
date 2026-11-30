@@ -330,7 +330,8 @@ internal class PanelStateCore(
             "back" to (canBack() || system.isBuiltinDashboardTarget(config.dashboardPackage)), "recents" to true)
         // A panel profiled without physical keys never fires a key event, so the entity would only sit unknown.
         val noKeys = buttonKeys == PanelButtonKeys.NONE
-        val events = listOf(BUTTON_EVENT_CHANNEL).filter { !noKeys && (buttonsEnabled || buttonKeys == PanelButtonKeys.PROFILED) }
+        val events = listOf(BUTTON_EVENT_CHANNEL).filter { !noKeys && (buttonsEnabled || buttonKeys == PanelButtonKeys.PROFILED) } +
+            GESTURE_EVENT_CHANNEL
         return PanelAssistantChannelShape(
             served + actions.filter { it.second }.map { it.first } + events,
             unsupported + actions.filterNot { it.second }.map { it.first } + PanelAssistantChannelCatalog.RETIRED_CHANNELS +
@@ -516,6 +517,13 @@ internal class PanelStateCore(
         lifecycle.runIfOpen(Unit) {
             // The event type's wire code is its key name in lower case.
             runCatching { nativeEventSink?.invoke(BUTTON_EVENT_CHANNEL, event.lowercase(Locale.ROOT)) }
+        }
+    }
+
+    /** A recognised gesture whose action Panel Assistant runs in Home Assistant: the trigger id on `gesture`. */
+    fun publishGesture(trigger: String) {
+        lifecycle.runIfOpen(Unit) {
+            runCatching { nativeEventSink?.invoke(GESTURE_EVENT_CHANNEL, trigger) }
         }
     }
 
@@ -923,6 +931,8 @@ internal class PanelStateCore(
         internal const val MEDIA_CHANNEL = "media"
         /** The hardware button event channel: no state, only `report_event`. */
         internal const val BUTTON_EVENT_CHANNEL = "button"
+        /** The gesture event channel: a trigger id when its action runs in Home Assistant. */
+        internal const val GESTURE_EVENT_CHANNEL = "gesture"
         /**
          * Described only once proven (maintainer, 2026-10-06): a light sensor that has never reported is left out until its
          * first reading, because its answer can settle absent seconds after a hello, and describing it first would end that

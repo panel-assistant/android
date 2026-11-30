@@ -8,26 +8,35 @@ internal data class PanelAssistantSharedSettingsRevision(val id: String, val rev
 /** Where the applied revision lives: on the panel, outside its settings backup, forgotten with the Home Assistant binding. */
 internal interface PanelAssistantSharedSettingsStore {
     fun applied(): PanelAssistantSharedSettingsRevision?
-    fun record(applied: PanelAssistantSharedSettingsRevision): Boolean
+
+    /** Record [applied] with the shared gesture map it carried, `{}` when it carried none, in one commit. */
+    fun record(applied: PanelAssistantSharedSettingsRevision, gestures: Map<String, String>): Boolean
 
     companion object {
         /** `device_local_` and unregistered in Config: never exported, never restored. */
         internal const val ID_PREF = "device_local_shared_settings_id"
         internal const val REVISION_PREF = "device_local_shared_settings_revision"
+        /** The applied fleet gesture map as a JSON object; the built-in defaults fill what it leaves out. */
+        internal const val GESTURES_PREF = "device_local_shared_settings_gestures"
 
         fun of(config: io.panelassistant.android.Config): PanelAssistantSharedSettingsStore = object : PanelAssistantSharedSettingsStore {
             override fun applied(): PanelAssistantSharedSettingsRevision? = config.synchronizedTransaction {
                 val id = config.prefs.getString(ID_PREF, null) ?: return@synchronizedTransaction null
+                // A revision an older build applied without reading its gestures is offered as none, so Panel
+                // Assistant sends it again and the map it carried takes effect.
+                if (!config.prefs.contains(GESTURES_PREF)) return@synchronizedTransaction null
                 val revision = config.prefs.getLong(REVISION_PREF, 0L)
                 if (PanelAssistantSharedSettings.valid(id, revision)) PanelAssistantSharedSettingsRevision(id, revision) else null
             }
 
-            override fun record(applied: PanelAssistantSharedSettingsRevision): Boolean = config.synchronizedTransaction {
-                config.durableCommit {
-                    putString(ID_PREF, applied.id)
-                    putLong(REVISION_PREF, applied.revision)
+            override fun record(applied: PanelAssistantSharedSettingsRevision, gestures: Map<String, String>): Boolean =
+                config.synchronizedTransaction {
+                    config.durableCommit {
+                        putString(ID_PREF, applied.id)
+                        putLong(REVISION_PREF, applied.revision)
+                        putString(GESTURES_PREF, io.panelassistant.android.gesture.PanelGestures.toJson(gestures))
+                    }
                 }
-            }
         }
     }
 }
@@ -71,6 +80,13 @@ internal object PanelAssistantSharedSettings {
         } else {
             null
         }
+        // Gestures: a map of the wrong shape is refused; an entry this build does not know keeps its default.
+        // No `gestures` key means the built-in defaults.
+        val gestures = if (settings.has("gestures")) {
+            io.panelassistant.android.gesture.PanelGestures.parse(settings.opt("gestures")) ?: return invalid
+        } else {
+            emptyMap()
+        }
         val applied = PanelAssistantSharedSettingsRevision(id, revision)
         val answer = PanelAssistantManageReply(
             PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, JSONObject().put("id", id).put("revision", revision),
@@ -82,7 +98,7 @@ internal object PanelAssistantSharedSettings {
         // The settings first, the record after: a revision is recorded only once it took effect, so a failed
         // attempt is tried again by a repeat or the next hello rather than skipped as already applied.
         if (logs != null && logsGranted && !regrant(logs)) return failed
-        if (!store.record(applied)) return failed
+        if (!store.record(applied, gestures)) return failed
         return answer
     }
 }

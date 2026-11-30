@@ -40,6 +40,8 @@ import io.panelassistant.android.control.InteractiveController
 import io.panelassistant.android.control.NavbarController
 import io.panelassistant.android.control.PrivilegedRouteObservation
 import io.panelassistant.android.control.WakeOutcome
+import io.panelassistant.android.gesture.PanelGestureRuntime
+import io.panelassistant.android.gesture.PanelGestures
 import io.panelassistant.android.control.AndroidWifiDiagnostics
 import io.panelassistant.android.control.AndroidWifiOutageStore
 import io.panelassistant.android.control.WifiDiagnosticDemand
@@ -494,6 +496,11 @@ class PaneldService internal constructor(
         this, teardownBoundary, voiceAudio.microphoneMute,
         { controls.vendorServiceStarter }, { displayPower.screen }, { core }, { webViewRebindRestart },
         onPackageChanged = { pkg -> vendorSoftware.observe(pkg) },
+    )
+    // The service's gesture primitives, registered while the runtime runs.
+    private val gestures = ServiceGestures(
+        teardownBoundary, { config }, { core }, { displayPower.screen }, { controls },
+        { runtime.current().commands }, { voiceAudio.voice },
     )
     private val vendorSoftware = ServiceVendorSoftware(
         this, scope, teardownBoundary, { profile }, { controls.system }, { config },
@@ -1703,6 +1710,7 @@ class PaneldService internal constructor(
             displayPower.registerBrightnessPreferenceObserver()
             controls.startUsbDebuggingFeedback()
             displayPower.startAdaptive()
+            gestures.start()
             EntityLearningRuntime.attach(entityLearning)
             componentOperations.attachSoftwareUpdateObservers()
             val kioskRecoveredAtStartup = controls.recoverKioskAtStartup()
@@ -1864,7 +1872,8 @@ class PaneldService internal constructor(
                 },
                 onGesture = gesture@{
                     val token = sensors.proximityGestureToken()
-                    if (!config.wakeOnWave || !sensors.proximityReady()) {
+                    val waveAction = PanelGestureRuntime.waveAction(config, sensors.proximityReady())
+                    if (waveAction == PanelGestures.NONE) {
                         sensors.completeProximityGesture(token, false)
                         return@gesture
                     }
@@ -1872,6 +1881,13 @@ class PaneldService internal constructor(
                     val generation = displayPower.screen.currentOffGeneration()
                     if (generation == null) {
                         sensors.completeProximityGesture(token, false)
+                        return@gesture
+                    }
+                    if (waveAction != PanelGestures.WAKE) {
+                        // Another binding runs in place of the wake, still only while the screen is off. Accepted,
+                        // so the detector's cooldown holds and one wave runs it once.
+                        sensors.completeProximityGesture(token, true)
+                        PanelGestureRuntime.dispatch(PanelGestures.WAVE, waveAction)
                         return@gesture
                     }
                     val settingGeneration = config.wakeOnWaveGeneration
@@ -2279,6 +2295,7 @@ class PaneldService internal constructor(
                 }
             }
             controls.closeLedEffect(::closeOwner)
+            gestures.close(::closeOwnerResult, asyncTeardownDeadline)
             displayPower.closeWakeAndPower(::closeOwnerResult, asyncTeardownDeadline)
             closeOwner("performance reader") { io.panelassistant.android.http.PerfReader.stop() }
             closeOwner("app log capture") { logCaptureApp.close() }

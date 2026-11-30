@@ -56,6 +56,9 @@ import io.panelassistant.android.dashboard.EntityFilterAppliedAuthority
 import io.panelassistant.android.dashboard.EntityFilterTelemetry
 import io.panelassistant.android.dashboard.RendererEntityHold
 import io.panelassistant.android.dashboard.EntityObserverDocumentBridge
+import io.panelassistant.android.gesture.PanelGestureDispatcher
+import io.panelassistant.android.gesture.PanelGestureRuntime
+import io.panelassistant.android.gesture.PanelGestures
 import io.panelassistant.android.dashboard.HomeDashboardLaunchCache
 import io.panelassistant.android.logship.DashboardConsoleLog
 import io.panelassistant.android.panelassistant.PanelAssistantFilterObserverFactory
@@ -487,6 +490,7 @@ class DashboardActivity private constructor(
         }
         activityOwner = BuiltinDashboard.acquireActivityOwner()
         BuiltinDashboard.setBackHandler(activityOwner) { onMain(::goBackInHistory) == true }
+        PanelGestureRuntime.setPage(activityOwner, gesturePage)
         if (dashboardIsTopResumed) {
             BuiltinDashboard.setActivityForeground(activityOwner, true)
         }
@@ -604,6 +608,7 @@ class DashboardActivity private constructor(
         pacer.wakeMediaRecovery.close()
         rendererGate.close()
         entityGate.stopLease()
+        PanelGestureRuntime.clearPage(activityOwner)
         BuiltinDashboard.releaseActivityOwner(activityOwner)
         BuiltinDashboard.clearScreenListener(screenListener)
         rendererScreenHold.detach()
@@ -1313,6 +1318,36 @@ class DashboardActivity private constructor(
         // No page-load events fire for a bus navigate — clear the spinner after a short beat.
         val generation = rendererGeneration
         main.postDelayed({ if (rendererCurrent(generation, w)) swipe?.isRefreshing = false }, LIGHT_REFRESH_SPINNER_MS)
+    }
+
+    private fun gestureAction(trigger: String): String = PanelGestureRuntime.action(activityConfig, trigger)
+
+    /** A recognised dashboard gesture. Gestures act only while the screen is on. */
+    private fun dispatchGesture(trigger: String, action: String) {
+        if (pacer.screenAwake) PanelGestureRuntime.dispatch(trigger, action)
+    }
+
+    /** This dashboard's own gesture primitives, run on the main thread whichever thread asks. */
+    private val gesturePage = object : PanelGestureDispatcher.Page {
+        override fun back() { main.post { if (!destroyed) goBackInHistory() } }
+        override fun defaultDashboard() { main.post { gestureNavigate(resolvedHomeDashboard(activityConfig)) } }
+        override fun reload() { main.post { if (!destroyed) lightRefresh() } }
+        override fun dashboard(urlPath: String) { main.post { gestureNavigate(urlPath) } }
+        override fun settings() {
+            main.post {
+                if (!destroyed) startActivity(Intent(this@DashboardActivity, ConfigActivity::class.java).putExtra("path", "/configure"))
+            }
+        }
+    }
+
+    /** A gesture's dashboard: a frontend navigate that adds history, as a Home Assistant navigate does. */
+    private fun gestureNavigate(path: String?) {
+        if (destroyed) return
+        if (path == null || web == null || !frontendConnected) {
+            Log.i(TAG, "gesture navigation skipped — ${if (path == null) "the home dashboard is not resolved" else "the frontend is not connected"}")
+            return
+        }
+        sendBusNavigate(path, replace = false)
     }
 
     /** A voice Back: the previous page in this WebView's history, false when there is none. */
@@ -2285,19 +2320,31 @@ class DashboardActivity private constructor(
         // its ORIGIN (see EdgePullRefreshLayout) — a downward drag that begins inside the dashboard
         // content never triggers it, so scrolling views and adjusting cards behave normally (#29).
         // The spinner is cleared when the page finishes (or errors) — see the WebViewClient.
-        val refresh = EdgePullRefreshLayout(this).apply {
+        // The pull is the `edge_top` gesture: Reload by default, as before; another binding runs that action.
+        val refresh = EdgePullRefreshLayout(this) { gestureAction(PanelGestures.EDGE_TOP) }.apply {
             addView(w, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            setOnRefreshListener { lightRefresh() }
+            setOnRefreshListener {
+                topPullRefreshed(
+                    gestureAction(PanelGestures.EDGE_TOP),
+                    lightRefresh = ::lightRefresh,
+                    stopSpinner = { swipe?.isRefreshing = false },
+                    dispatch = ::dispatchGesture,
+                )
+            }
         }
         swipe = refresh
         // A dark root behind the (transparent) WebView so a reload never flashes white — very visible on
         // a wall panel at night. Also hosts the fullscreen-video view from onShowCustomView. The root is a
-        // BottomSwipeFrame so a bottom-edge swipe-up reveals the soft navbar in-process (see the class) —
-        // replacing the service's overlay strip that made the dashboard's bottom band tap-dead.
-        val container = BottomSwipeFrame(
+        // DashboardGestureFrame so a bottom-edge swipe-up reveals the soft navbar in-process (see the class) —
+        // replacing the service's overlay strip that made the dashboard's bottom band tap-dead — and the
+        // configurable gestures are recognised where every touch passes.
+        val container = DashboardGestureFrame(
             this,
             enabled = { BuiltinDashboard.navbarSwipeEnabled },
             onSwipeUp = { BuiltinDashboard.requestNavbarReveal() },
+            gesturesEnabled = { pacer.screenAwake },
+            action = ::gestureAction,
+            onGesture = ::dispatchGesture,
         ).apply {
             setBackgroundColor(BG_DARK)
             addView(refresh, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))

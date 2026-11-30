@@ -162,7 +162,7 @@ object BuiltinDashboard {
     //
     // Non-null exactly while navbar mode is "Swipe reveal" (set/cleared by [NavbarController.apply]), so
     // the renderer's edge detector arms only when a reveal can actually happen — never steals a scroll
-    // gesture for a no-op. The renderer's `BottomSwipeFrame` reads [navbarSwipeEnabled] at each DOWN and
+    // gesture for a no-op. The renderer's `DashboardGestureFrame` reads [navbarSwipeEnabled] at each DOWN and
     // calls [requestNavbarReveal] on a qualifying edge-swipe.
     @Volatile private var navbarReveal: (() -> Unit)? = null
 
@@ -172,7 +172,7 @@ object BuiltinDashboard {
     /** True while a bottom-edge swipe should reveal the soft navbar (i.e. navbar mode is "Swipe reveal"). */
     val navbarSwipeEnabled: Boolean get() = navbarReveal != null
 
-    /** Fired by the renderer's `BottomSwipeFrame` when a bottom-edge swipe qualifies; no-op if unset. */
+    /** Fired by the renderer's `DashboardGestureFrame` when a bottom-edge swipe qualifies; no-op if unset. */
     fun requestNavbarReveal() { navbarReveal?.invoke() }
 
     /** The dashboard path the renderer should show — set by a `navigate` command, then the

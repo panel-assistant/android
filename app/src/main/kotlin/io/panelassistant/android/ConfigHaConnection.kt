@@ -260,6 +260,7 @@ internal fun Config.forgetHaRoutes(editor: SharedPreferences.Editor) {
     // A shared-settings revision belongs to the Home Assistant that sent it (section 25.1).
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.ID_PREF)
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.REVISION_PREF)
+    editor.remove(io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.GESTURES_PREF)
     editor.putLong(HaConnectionRoutes.EPOCH_KEY, haRouteEpoch() + 1)
 }
 

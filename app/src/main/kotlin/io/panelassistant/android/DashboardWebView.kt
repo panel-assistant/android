@@ -7,6 +7,7 @@ import android.content.Context
 import android.util.Log
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
 import android.webkit.WebView
@@ -16,6 +17,9 @@ import io.panelassistant.android.control.BottomSwipeDetector
 import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
 import io.panelassistant.android.dashboard.InjectionScript
+import io.panelassistant.android.gesture.PanelGestureRecognizer
+import io.panelassistant.android.gesture.PanelGestures
+import io.panelassistant.android.gesture.PanelTouch
 import io.panelassistant.android.util.DashboardTheme
 
 private const val TAG = DashboardActivity.TAG
@@ -269,22 +273,45 @@ internal fun webViewCaptureGrants(
  * Gating on the gesture's origin makes scroll position irrelevant: a drag whose initial touch lands
  * below the edge band is never intercepted, so the content underneath sees it untouched.
  */
-internal class EdgePullRefreshLayout(context: Context) : SwipeRefreshLayout(context) {
+internal class EdgePullRefreshLayout(
+    context: Context,
+    /** The `edge_top` gesture's effective action, read at each DOWN: [PanelGestures.NONE] never arms the pull. */
+    private val topAction: () -> String,
+) : SwipeRefreshLayout(context) {
     private val edgePx = (EDGE_BAND_DP * resources.displayMetrics.density).toInt()
     private var armed = false
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) armed = ev.y <= edgePx
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) armed = topPullArms(ev.y, edgePx, topAction())
         return armed && super.onInterceptTouchEvent(ev)
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean = armed && super.onTouchEvent(ev)
 
-    private companion object {
+    companion object {
         // Wide enough that a quick bezel swipe's first sampled touch still lands inside it; narrow
         // enough that a drag starting on dashboard content (HA's header alone is ~56dp) never does.
         const val EDGE_BAND_DP = 24
     }
+}
+
+/** Whether a DOWN at [y] arms the top-edge pull: inside the band, and only while `edge_top` does something. */
+internal fun topPullArms(y: Float, edgePx: Int, action: String): Boolean = y <= edgePx && action != PanelGestures.NONE
+
+/**
+ * The top-edge pull completed (the layout's refresh fired). Bound to [PanelGestures.RELOAD], it is today's
+ * pull-to-refresh, two-stage reload and spinner included ([lightRefresh]). Bound to anything else the same
+ * pull runs that action instead, and the spinner it started is put away.
+ */
+internal fun topPullRefreshed(
+    action: String,
+    lightRefresh: () -> Unit,
+    stopSpinner: () -> Unit,
+    dispatch: (trigger: String, action: String) -> Unit,
+) {
+    if (action == PanelGestures.RELOAD) return lightRefresh()
+    stopSpinner()
+    dispatch(PanelGestures.EDGE_TOP, action)
 }
 
 /**
@@ -295,17 +322,27 @@ internal class EdgePullRefreshLayout(context: Context) : SwipeRefreshLayout(cont
  * ORIGIN in a bottom edge band, never by content-scroll state — the same principle as
  * [EdgePullRefreshLayout] at the top edge. A gesture that never crosses the upward-travel threshold is
  * NEVER intercepted, so taps and scrolls reach the WebView untouched with zero latency.
+ *
+ * The same container recognises the configurable gestures ([PanelGestureRecognizer]: side edges, two
+ * fingers, held corners) on the same terms: nothing is taken until a bound trigger is recognised, and then
+ * the page sees a touchcancel. The bottom-edge swipe stays fixed and is checked first.
  */
-internal class BottomSwipeFrame(
+internal class DashboardGestureFrame(
     context: Context,
     private val enabled: () -> Boolean,
     private val onSwipeUp: () -> Unit,
+    /** The screen is on: configurable gestures act only then. Read at each DOWN and when a hold runs out. */
+    private val gesturesEnabled: () -> Boolean,
+    action: (String) -> String,
+    onGesture: (trigger: String, action: String) -> Unit,
 ) : FrameLayout(context) {
     private val density = resources.displayMetrics.density
     private val detector = BottomSwipeDetector(
         bandPx = BottomSwipeDetector.BAND_DP * density,
         minTravelPx = BottomSwipeDetector.MIN_TRAVEL_DP * density,
     )
+    private val gestures = PanelGestureRecognizer(dashboardGestureMetrics(context, density), action, onGesture)
+    private var holdTick: Runnable? = null
     private var stolen = false
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
@@ -314,10 +351,25 @@ internal class BottomSwipeFrame(
             MotionEvent.ACTION_POINTER_DOWN -> detector.abort() // a pinch on a bottom-band card is not a reveal
             MotionEvent.ACTION_MOVE -> if (detector.onMove(ev.x, ev.y)) {
                 stolen = true
+                gestures.abort()
+                cancelHold()
                 onSwipeUp()
                 return true // steal: the framework CANCELs the child chain (page sees a normal touchcancel)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> detector.abort()
+        }
+        val down = ev.actionMasked == MotionEvent.ACTION_DOWN
+        val take = gestures.onTouch(PanelTouch.of(ev), width, height, enabled = down && gesturesEnabled())
+        if (down) {
+            cancelHold()
+            if (gestures.holdArmed) armHold(gestures.holdSeq)
+        } else if (!gestures.holdArmed) {
+            cancelHold()
+        }
+        if (take) {
+            stolen = true
+            cancelHold()
+            return true
         }
         return false
     }
@@ -327,9 +379,42 @@ internal class BottomSwipeFrame(
 
     /** WebView content (slider/map cards handling their own drag) calls this to stop us intercepting;
      *  honour it for everything EXCEPT an edge-origin gesture we're still tracking, so page content can't
-     *  defeat the reveal (the DrawerLayout edge-swipe precedent). */
+     *  defeat the reveal (the DrawerLayout edge-swipe precedent). A gesture candidate is held the same way. */
     override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
-        if (disallowIntercept && detector.tracking) return
+        if (disallowIntercept && (detector.tracking || gestures.tracking)) return
         super.requestDisallowInterceptTouchEvent(disallowIntercept)
     }
+
+    /** A still finger sends no events, so a corner hold is timed here; the next event then takes the stream. */
+    private fun armHold(seq: Long) {
+        val tick = Runnable { gestures.onHoldElapsed(seq, gesturesEnabled()) }
+        holdTick = tick
+        postDelayed(tick, PanelGestureRecognizer.CORNER_HOLD_MS)
+    }
+
+    private fun cancelHold() {
+        holdTick?.let(::removeCallbacks)
+        holdTick = null
+    }
 }
+
+/**
+ * The recogniser's thresholds, each from an existing constant or Android's own: the edge band is the top
+ * pull's ([EdgePullRefreshLayout.EDGE_BAND_DP]); edge and two-finger travel are the bottom swipe's
+ * ([BottomSwipeDetector.MIN_TRAVEL_DP]); corners are the bottom band's square ([BottomSwipeDetector.BAND_DP],
+ * the 48 dp the kiosk unlock corner also uses); stillness is the platform touch slop; a second finger belongs
+ * to the gesture within the double-tap timeout, a tap ends within the long-press timeout, and two taps pair
+ * within the double-tap timeout; a corner hold is [PanelGestureRecognizer.CORNER_HOLD_MS].
+ */
+private fun dashboardGestureMetrics(context: Context, density: Float): PanelGestureRecognizer.Metrics =
+    PanelGestureRecognizer.Metrics(
+        edgeBandPx = EdgePullRefreshLayout.EDGE_BAND_DP * density,
+        edgeTravelPx = BottomSwipeDetector.MIN_TRAVEL_DP * density,
+        cornerPx = BottomSwipeDetector.BAND_DP * density,
+        touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
+        twoFingerTravelPx = BottomSwipeDetector.MIN_TRAVEL_DP * density,
+        secondPointerMs = ViewConfiguration.getDoubleTapTimeout().toLong(),
+        doubleTapMs = ViewConfiguration.getDoubleTapTimeout().toLong(),
+        tapMs = ViewConfiguration.getLongPressTimeout().toLong(),
+        holdMs = PanelGestureRecognizer.CORNER_HOLD_MS,
+    )
