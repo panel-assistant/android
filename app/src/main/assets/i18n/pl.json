@@ -2544,7 +2544,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.camera.fault.indication": {
-   "text": "nie udało się wskazać użycia kamery",
+   "text": "nie zadziałała sygnalizacja użycia kamery",
    "sourceHash": "ce7ed97611a2429091a87b70434de24f04c56fdd61a2985ac5f3e6223ac03ba9",
    "state": "machine-cross-checked"
   },
@@ -2704,7 +2704,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.camera.settings_on": {
-   "text": "Ustawienia są włączone",
+   "text": "Ustawienia znajdziesz w",
    "sourceHash": "f54672066b62686eee5b39929797b9ee07554d3e99cc56533d05f27e4f009527",
    "state": "machine-cross-checked"
   },
@@ -2739,7 +2739,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.camera.watchers.streaming": {
-   "text": "{watching}, transmitujący: {count}",
+   "text": "{watching}, odbiorcy strumienia: {count}",
    "sourceHash": "52c5073dc7077b9b8690d6b29f8e1601d78e75726863511203273f255040d078",
    "state": "machine-cross-checked"
   },
@@ -3134,7 +3134,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.cause.dashboard_or_state_proxy": {
-   "text": "Ładowanie pulpitu lub stanu (pośrednio)",
+   "text": "Obciążenie pulpitu lub stanów (pośrednio)",
    "sourceHash": "425a2c150980fd510bf9ef45900a5091dd5d49faafcdca8e8f8f1ef3bab89bd9",
    "state": "machine-cross-checked"
   },
@@ -3204,7 +3204,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.common.stable": {
-   "text": "· stabilna",
+   "text": "· stabilnie",
    "sourceHash": "d866a5a42ca124e6cc277c956d3f5caf6ebd2929164fc7d70983fa71e29755bd",
    "state": "machine-cross-checked"
   },
@@ -3294,7 +3294,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.display.tamed_packages": {
-   "text": "Pakiety z korektą wyświetlania",
+   "text": "Poskromione pakiety",
    "sourceHash": "e38849aa0ab033321995ee3221ee0c546606c9812f0280fa0607e69da81610ba",
    "state": "machine-cross-checked"
   },
@@ -3924,7 +3924,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.responsiveness.time_to_interactive": {
-   "text": "Czas do interakcji",
+   "text": "Czas do gotowości na interakcję",
    "sourceHash": "081eb4e83635e8d5c696b5c24b567ba6cf7fc01ce417cb9f94844ff01504ebbc",
    "state": "machine-cross-checked"
   },
@@ -4279,7 +4279,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.screenshot.view_only": {
-   "text": "Tylko podgląd — zdalne wprowadzanie jest wyłączone w trybie Hardened.",
+   "text": "Tylko podgląd — zdalne sterowanie ekranem jest wyłączone w trybie Hardened.",
    "sourceHash": "2f4ca77457f5d3fc7b1c457c80ca61dc1db05f16d7b5682219a71740c6866fed",
    "state": "machine-cross-checked"
   },
@@ -4479,7 +4479,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.status.waiting_entity_contributors": {
-   "text": "oczekiwanie na źródła encji…",
+   "text": "oczekiwanie na dane o ruchu generowanym przez encje…",
    "sourceHash": "8d853cc97d307450b3b312a935bb50fc732cdf86bf67d4bed62c7888f2290ce4",
    "state": "machine-cross-checked"
   },
@@ -4779,7 +4779,7 @@
    "state": "machine-cross-checked"
   },
   "entities.dynamic.unavailable": {
-   "text": "Problemy z konfiguracją pulpitu są chwilowo niedostępne.",
+   "text": "Uwagi dotyczące konfiguracji pulpitu są chwilowo niedostępne.",
    "sourceHash": "97d2f9ead197e0a0f6d72fbc2ec76b03e1b3d7a5f90688459226ab29fc796c7c",
    "state": "machine-cross-checked"
   },
@@ -5674,7 +5674,7 @@
    "state": "machine-cross-checked"
   },
   "entities.table.select_page": {
-   "text": "Wybierz tę stronę",
+   "text": "Zaznacz encje na tej stronie",
    "sourceHash": "80796358926c43086751a9de59ca57f9060de6678bf656840aed33656a6a8cba",
    "state": "machine-cross-checked"
   },
@@ -7249,7 +7249,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.action.generate_draft": {
-   "text": "Wygeneruj wersję roboczą urządzenia",
+   "text": "Wygeneruj wersję roboczą profilu urządzenia",
    "sourceHash": "bcecae09789b6ba68b4901ebb2e3db9766d4f1ddbc9cdd5568c9a63b6981cf23",
    "state": "machine-cross-checked"
   },
@@ -8854,7 +8854,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.status.yaml_changed_issue": {
-   "text": "Zmieniono YAML; sprawdź poprawność, aby odświeżyć problemy i porównanie.",
+   "text": "Zmieniono YAML. Sprawdź poprawność, aby odświeżyć wyniki walidacji i porównanie.",
    "sourceHash": "6191d73daeae7558c61491e343a0a24283573283a2ca831dcadda453251e03a0",
    "state": "machine-cross-checked"
   },
@@ -10524,7 +10524,7 @@
    "state": "machine-cross-checked"
   },
   "setup.filter.confidence.counting_explanation": {
-   "text": "Odczytuję twoją listę encji. Rekomendacja ustali się po zakończeniu liczenia.",
+   "text": "Odczytuję listę twoich encji. Rekomendacja będzie ostateczna po zakończeniu liczenia.",
    "sourceHash": "e40620797658003121ff4aa9917df9e43c82e0a4c9071859e03d5a5911756b68",
    "state": "machine-cross-checked"
   },
@@ -10924,7 +10924,7 @@
    "state": "machine-cross-checked"
   },
   "setup.revisit.notice": {
-   "text": "Wracasz do poprzedniego kroku.",
+   "text": "Wracasz do wcześniejszego kroku.",
    "sourceHash": "1eda0d6d519704cf03777c93baa662b2346af8223bd8f4e19da72b0297b938b0",
    "state": "machine-cross-checked"
   },
@@ -11174,7 +11174,7 @@
    "state": "machine-cross-checked"
   },
   "shell.runtime.ha_lifecycle.offline": {
-   "text": "Home Assistant przeszedł w tryb offline — sterowanie może być chwilowo niedostępne.",
+   "text": "Home Assistant jest offline — sterowanie może być chwilowo niedostępne.",
    "sourceHash": "bc0771747fb73bf88b5191f576ebbccc4ec6687e7de8f6437a0249f368117a76",
    "state": "machine-cross-checked"
   },
@@ -11469,7 +11469,7 @@
    "state": "machine-cross-checked"
   },
   "install.apk.description": {
-   "text": "Zainstaluj aplikację (np. renderer pulpitu) z pliku na swoim urządzeniu lub z linku https://, który panel pobierze sam — w obu przypadkach przed instalacją zobaczysz jej pakiet, wersję i podpisującego.",
+   "text": "Zainstaluj aplikację (np. renderer pulpitu) z pliku na swoim urządzeniu lub z linku https://. W drugim przypadku panel sam pobierze plik. W obu przypadkach przed instalacją zobaczysz pakiet, wersję i podpisującego.",
    "sourceHash": "75dc85bc1ebe01d6dd6a1e7bd4ebefb3b58bbc75b27d134a7d1590f6a9a41055",
    "state": "machine-cross-checked"
   },
@@ -11744,7 +11744,7 @@
    "state": "machine-cross-checked"
   },
   "install.display.result.applied": {
-   "text": "Zastosowano rozmiar wyświetlacza.",
+   "text": "Zastosowano skalowanie wyświetlania.",
    "sourceHash": "93dad308df29648911ed2dd92ca7ada3b01217b778c0b7364ab3c4d2e14bae39",
    "state": "machine-cross-checked"
   },
@@ -11754,7 +11754,7 @@
    "state": "machine-cross-checked"
   },
   "install.display.return": {
-   "text": "Powrót do sekcji „Rozmiar wyświetlacza”",
+   "text": "Wróć do sekcji „Skalowanie wyświetlania”",
    "sourceHash": "88aa2e92a88a0d5331f35eb6ce94045526e6806b2cd908dbb316c3807c8b631b",
    "state": "machine-cross-checked"
   },
@@ -11769,7 +11769,7 @@
    "state": "machine-cross-checked"
   },
   "install.display.title": {
-   "text": "Rozmiar wyświetlacza",
+   "text": "Skalowanie wyświetlania",
    "sourceHash": "75aebbbcd5f71341cc126ea916a97a7a1ece8578d4c559f53039d4228fec6d57",
    "state": "machine-cross-checked"
   },
@@ -11954,12 +11954,12 @@
    "state": "machine-cross-checked"
   },
   "install.tame.result.applying_recommended": {
-   "text": "Stosowanie zalecanego poskramiania pakietów dostawców.",
+   "text": "Poskramianie zalecanych pakietów dostawców.",
    "sourceHash": "44dd56a6ca5fd07d13f582f357846894e053f0d14f5805a9650f9cc4b7e7a6e1",
    "state": "machine-cross-checked"
   },
   "install.tame.result.applying_recommended_progress": {
-   "text": "stosowanie zalecanego poskramiania aplikacji dostawców…",
+   "text": "poskramianie zalecanych aplikacji dostawców…",
    "sourceHash": "9218e52c42743c2c02acee7eb6dc8e11e6873f7dd0ba056a126fb8e5175d48fb",
    "state": "machine-cross-checked"
   },
@@ -12069,7 +12069,7 @@
    "state": "machine-cross-checked"
   },
   "install.warning.no_renderer.progress": {
-   "text": "Postęp jest widoczny w sekcji „Zarządzane komponenty” poniżej.",
+   "text": "Postęp jest widoczny w sekcji „Komponenty zarządzane” poniżej.",
    "sourceHash": "e44a9bcadf0eb8b464b5dcb387834d5eade7ed452fc4ce9b161eb4e41ca6ee6a",
    "state": "machine-cross-checked"
   },
@@ -12144,7 +12144,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.editor.codemirror.no_diagnostics": {
-   "text": "Brak diagnostyki",
+   "text": "Brak komunikatów diagnostycznych",
    "sourceHash": "a11096c4bf86d8ac44076a905d60c8d462280a6ba4e33d1b3f9e844c49b83467",
    "state": "machine-cross-checked"
   },

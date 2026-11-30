@@ -2469,7 +2469,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.camera.encoder.output_unavailable": {
-   "text": "· розмір вихідних даних недоступний",
+   "text": "· розмір вихідного кадру недоступний",
    "sourceHash": "22f1442df9b228b9b287aa441c2ccc7db7db297a2344a2d77ac4bc45d9d48988",
    "state": "machine-cross-checked"
   },
@@ -2704,7 +2704,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.camera.settings_on": {
-   "text": "Параметри увімкнені",
+   "text": "Налаштування тут:",
    "sourceHash": "f54672066b62686eee5b39929797b9ee07554d3e99cc56533d05f27e4f009527",
    "state": "machine-cross-checked"
   },
@@ -3134,7 +3134,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.cause.dashboard_or_state_proxy": {
-   "text": "Завантаження інформаційної панелі або стану (проксі)",
+   "text": "Навантаження від інформаційної панелі або станів (проксі)",
    "sourceHash": "425a2c150980fd510bf9ef45900a5091dd5d49faafcdca8e8f8f1ef3bab89bd9",
    "state": "machine-cross-checked"
   },
@@ -3169,7 +3169,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.cause.system_contention": {
-   "text": "Конфлікт системних процесів",
+   "text": "Конкуренція за ресурси між системними процесами",
    "sourceHash": "fb25a25eda210413e67a46008a712956153a263d2663f2fbcbed5741de46c019",
    "state": "machine-cross-checked"
   },
@@ -3514,12 +3514,12 @@
    "state": "machine-cross-checked"
   },
   "dashboard.ha_stream.note": {
-   "text": "Корисне навантаження — нестиснений JSON застосунку. Час головного потоку вимірює відправлення до моменту, коли браузер поступається виконанням; він не вважається часом CPU лише Home Assistant.",
+   "text": "Корисне навантаження — нестиснений JSON застосунку. Інтервал у головному потоці вимірюється від початку обробки події в браузері до повернення керування циклу подій. Цей показник не дає змоги визначити час роботи CPU саме для Home Assistant.",
    "sourceHash": "9b65016afe1dd47652a9e591e65590d3ee03222949e36b90ca73328855c4ec81",
    "state": "machine-cross-checked"
   },
   "dashboard.ha_stream.open_diagnostics": {
-   "text": "Відкрити діагностику сутності",
+   "text": "Відкрити діагностику сутностей",
    "sourceHash": "a1472369deb306a985ccd17e86efbad6029805fcc72ec6515fc900b268d4f23b",
    "state": "machine-cross-checked"
   },
@@ -3704,7 +3704,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.proximity.learning_gestures": {
-   "text": "Присутність готова; вивчення навмисних жестів пробудження",
+   "text": "Виявлення присутності готове. Триває вивчення навмисних жестів пробудження",
    "sourceHash": "bcfb4fefb4dc05108ad8035b32a4497a4dcfe27d324c457a8095d64a40494080",
    "state": "machine-cross-checked"
   },
@@ -3884,7 +3884,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.responsiveness.main_blocked": {
-   "text": "потік заблоковано",
+   "text": "головний потік заблок.",
    "sourceHash": "b84651e67134ecde0463e65385615b773465a325921910113cb2f8b5a0757842",
    "state": "machine-cross-checked"
   },
@@ -3894,7 +3894,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.responsiveness.reload_seconds": {
-   "text": "· оновлення {seconds}с",
+   "text": "· онов. стор. {seconds}с",
    "sourceHash": "d530dc9cb597968d5d0a680d40db823d377490d0b95825faf6fa34c31b1e9f34",
    "state": "machine-cross-checked"
   },
@@ -3909,7 +3909,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.responsiveness.tap_breakdown": {
-   "text": "· найгірший {worst} ms = вхідні дані {input} + обробник {handler} + презентація {presentation}",
+   "text": "· найгірший {worst} мс = введення {input} + обробник {handler} + показ кадру {presentation}",
    "sourceHash": "3da84bb8f3d0181768aa5e7d55fdd0f22e23288206ceef41ce02701f685b4245",
    "state": "machine-cross-checked"
   },
@@ -4479,7 +4479,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.status.waiting_entity_contributors": {
-   "text": "очікування на джерела сутностей…",
+   "text": "Очікування даних про сутності, що створюють трафік стану…",
    "sourceHash": "8d853cc97d307450b3b312a935bb50fc732cdf86bf67d4bed62c7888f2290ce4",
    "state": "machine-cross-checked"
   },
@@ -5514,7 +5514,7 @@
    "state": "machine-cross-checked"
   },
   "entities.status.last_scan": {
-   "text": "останнє сканування {age}",
+   "text": "Останнє сканування: {age}",
    "sourceHash": "b70b794e055dc60c640d84eb53ec08456348f4f8d25de12f07ebf9143c817917",
    "state": "machine-cross-checked"
   },
@@ -5714,7 +5714,7 @@
    "state": "machine-cross-checked"
   },
   "install.apk.dynamic.discarded": {
-   "text": "Очікуваний APK відкинуто.",
+   "text": "Підготовлений APK видалено.",
    "sourceHash": "143171ae08dadd852e0bdf13743ec6719fd75da928b61a9ba6b0c14ed329eb3e",
    "state": "machine-cross-checked"
   },
@@ -5784,7 +5784,7 @@
    "state": "machine-cross-checked"
   },
   "install.apk.dynamic.signer": {
-   "text": "Підписувач SHA-256",
+   "text": "SHA-256 сертифіката підписувача",
    "sourceHash": "6f7e8eaa608ae1f8bb4345f53479c3e7c4cd93a1f9e21ee9be94414af1ec3fb3",
    "state": "machine-cross-checked"
   },
@@ -6794,7 +6794,7 @@
    "state": "machine-cross-checked"
   },
   "install.progress.done_reload": {
-   "text": "{component}: {result} — перезавантаження…",
+   "text": "{component}: {result} — оновлення сторінки…",
    "sourceHash": "a229b17b07a8cbc45162c5a3fa9eea4af1797a0c23ba5447198a8443ef519620",
    "state": "machine-cross-checked"
   },
@@ -8584,7 +8584,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.risk.evdev_grab": {
-   "text": "захоплення evdev",
+   "text": "Монопольне захоплення evdev",
    "sourceHash": "97e9718b523627243120eb0b090b1cf3f2e63b925532fc1569304387967b5d6e",
    "state": "machine-cross-checked"
   },
@@ -8854,7 +8854,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.status.yaml_changed_issue": {
-   "text": "YAML змінено; перевірте, щоб оновити проблеми та порівняння.",
+   "text": "YAML змінено. Перевірте його, щоб оновити список проблем і порівняння.",
    "sourceHash": "6191d73daeae7558c61491e343a0a24283573283a2ca831dcadda453251e03a0",
    "state": "machine-cross-checked"
   },
@@ -8874,7 +8874,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.toolbar.review_label": {
-   "text": "Перегляд профілю",
+   "text": "Перевірка профілю",
    "sourceHash": "b19653ed8d27808ae09e132f14f2ccf6bf9bf4809910ba82817f5b74f790cfcd",
    "state": "machine-cross-checked"
   },
@@ -8889,7 +8889,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.toolbar.show_superseded": {
-   "text": "Показати застарілі версії",
+   "text": "Показати замінені версії",
    "sourceHash": "45e23ea6f6e48b9a82ac11ec04490dad65aa20aef837ccfe94f9c4596fd0c58f",
    "state": "machine-cross-checked"
   },
@@ -11544,7 +11544,7 @@
    "state": "machine-cross-checked"
   },
   "install.backup.companion.include_login": {
-   "text": "Включити вхід Home Assistant Companion",
+   "text": "Дані входу в Home Assistant Companion",
    "sourceHash": "80cdd425c53ed182ee00322c6c00ec352b456131019758e77ed61b60307b9c4f",
    "state": "machine-cross-checked"
   },
@@ -11744,7 +11744,7 @@
    "state": "machine-cross-checked"
   },
   "install.display.result.applied": {
-   "text": "Розмір екрана застосовано.",
+   "text": "Масштабування екрана застосовано.",
    "sourceHash": "93dad308df29648911ed2dd92ca7ada3b01217b778c0b7364ab3c4d2e14bae39",
    "state": "machine-cross-checked"
   },
@@ -11754,7 +11754,7 @@
    "state": "machine-cross-checked"
   },
   "install.display.return": {
-   "text": "Повернутися до розділу «Розмір екрана»",
+   "text": "Повернутися до розділу «Масштабування екрана»",
    "sourceHash": "88aa2e92a88a0d5331f35eb6ce94045526e6806b2cd908dbb316c3807c8b631b",
    "state": "machine-cross-checked"
   },
@@ -11769,7 +11769,7 @@
    "state": "machine-cross-checked"
   },
   "install.display.title": {
-   "text": "Розмір екрана",
+   "text": "Масштабування екрана",
    "sourceHash": "75aebbbcd5f71341cc126ea916a97a7a1ece8578d4c559f53039d4228fec6d57",
    "state": "machine-cross-checked"
   },
@@ -12079,7 +12079,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.editor.codemirror.by_word": {
-   "text": "за словом",
+   "text": "цілі слова",
    "sourceHash": "f2a09985e60505f2548ed456c48912cc4f1834bc4099ea0cbd6b0be9c2c737b8",
    "state": "machine-cross-checked"
   },
@@ -12574,12 +12574,12 @@
    "state": "machine-cross-checked"
   },
   "shell.runtime.ha_network_echo_evidence": {
-   "text": "95-й процентиль: {p95Ms} мс, {missCount} із {probeCount} перевірок мережі без відповіді за {burstCount} серій",
+   "text": "95-й процентиль: {p95Ms} мс, перевірки мережі без відповіді: {missCount} із {probeCount}, серій перевірок: {burstCount}",
    "sourceHash": "e0be4e0f11a38e2bb80f14fc572e87f6c58ed19239d135c9ab19a13748b4b00c",
    "state": "machine-cross-checked"
   },
   "shell.runtime.ha_network_echo_no_reply": {
-   "text": "немає відповіді, {missCount} із {probeCount} перевірок мережі без відповіді за {burstCount} серій",
+   "text": "Немає відповіді, перевірки мережі без відповіді: {missCount} із {probeCount}, серій перевірок: {burstCount}",
    "sourceHash": "bdd1a4e418c8f95e7f9470f012c6f1497656821a6ea2ce4df4051d7f2ed97362",
    "state": "machine-cross-checked"
   },

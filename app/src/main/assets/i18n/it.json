@@ -3081,7 +3081,7 @@
     "dashboard.camera.settings_on": {
       "sourceHash": "f54672066b62686eee5b39929797b9ee07554d3e99cc56533d05f27e4f009527",
       "state": "machine-cross-checked",
-      "text": "Impostazioni attive"
+      "text": "Impostazioni disponibili in"
     },
     "dashboard.camera.status.starting": {
       "sourceHash": "407944301e010c98c59b6de3b65332dc6541e40a88977303c32f342d28b52a50",
@@ -3891,7 +3891,7 @@
     "dashboard.ha_stream.note": {
       "sourceHash": "9b65016afe1dd47652a9e591e65590d3ee03222949e36b90ca73328855c4ec81",
       "state": "machine-cross-checked",
-      "text": "Il payload è JSON applicativo non compresso. Il tempo del thread principale misura dall'invio finché il browser cede il controllo; non viene attribuito alla sola CPU di Home Assistant."
+      "text": "Il payload è JSON applicativo non compresso. Il tempo del thread principale parte alla consegna dell’evento e termina quando il browser cede il controllo. Non misura il tempo di CPU di Home Assistant."
     },
     "dashboard.ha_stream.open_diagnostics": {
       "sourceHash": "a1472369deb306a985ccd17e86efbad6029805fcc72ec6515fc900b268d4f23b",
@@ -4001,7 +4001,7 @@
     "dashboard.noisy.none": {
       "sourceHash": "96cf06a322c649c2843d4f4fb795866cb90f7235a115a8c95fd402f5ec6f6f8b",
       "state": "machine-cross-checked",
-      "text": "Nessun contributore rumoroso in questo campione"
+      "text": "Nessuna entità con traffico elevato in questo campione"
     },
     "dashboard.noisy.payload": {
       "sourceHash": "99733344956dde482674bdb7ee44a5a2f203569c8a0a5c7a10284f97cd5d65c8",
@@ -4266,7 +4266,7 @@
     "dashboard.responsiveness.main_blocked": {
       "sourceHash": "b84651e67134ecde0463e65385615b773465a325921910113cb2f8b5a0757842",
       "state": "machine-cross-checked",
-      "text": "thread bloccato"
+      "text": "thread princ. bloccato"
     },
     "dashboard.responsiveness.main_thread_blocking": {
       "sourceHash": "18da563e4cb2b6f88024f77b0b3be5eef18bb2531d435872feee022f5160d1c2",
@@ -4766,7 +4766,7 @@
     "dashboard.sensors.note": {
       "sourceHash": "1f6f4f6027a437487039e5c3332f9644a9bd582a3212f1acb1a5c689f20f55b1",
       "state": "machine-cross-checked",
-      "text": "Letture in tempo reale dai sensori del pannello — mostrate anche quando un valore è nascosto in Home Assistant."
+      "text": "Letture in tempo reale dai sensori del pannello, mostrate anche quando un valore non viene condiviso con Home Assistant."
     },
     "dashboard.sensors.phase_calibrating": {
       "sourceHash": "eec6ff86e2b6ebc5476d202d3ae6a45925f96deaa8be53f487796862f9c5e253",
@@ -6216,7 +6216,7 @@
     "install.apk.dynamic.signer": {
       "sourceHash": "6f7e8eaa608ae1f8bb4345f53479c3e7c4cd93a1f9e21ee9be94414af1ec3fb3",
       "state": "machine-cross-checked",
-      "text": "Firmatario SHA-256"
+      "text": "Impronta SHA-256 del firmatario"
     },
     "install.apk.dynamic.stale": {
       "sourceHash": "3af6c7bf18bf62cb45bc6d3b0edfb340dc24f09ab9a89263156556259e24dbb1",
@@ -6414,7 +6414,7 @@
       "state": "machine-cross-checked"
     },
     "install.backup.companion.include_login": {
-      "text": "Con accesso a Home Assistant Companion",
+      "text": "Credenziali Home Assistant Companion",
       "sourceHash": "80cdd425c53ed182ee00322c6c00ec352b456131019758e77ed61b60307b9c4f",
       "state": "machine-cross-checked"
     },
@@ -6916,7 +6916,7 @@
     "install.display.result.applied": {
       "sourceHash": "93dad308df29648911ed2dd92ca7ada3b01217b778c0b7364ab3c4d2e14bae39",
       "state": "machine-cross-checked",
-      "text": "Dimensioni dello schermo applicate."
+      "text": "Impostazioni della scala di visualizzazione applicate."
     },
     "install.display.result.failed": {
       "sourceHash": "9085a4a51781ac21a82a34b13505d3e35804e0f4f70796c3f7a3dac6db41224a",
@@ -6926,7 +6926,7 @@
     "install.display.return": {
       "sourceHash": "88aa2e92a88a0d5331f35eb6ce94045526e6806b2cd908dbb316c3807c8b631b",
       "state": "machine-cross-checked",
-      "text": "Torna a Dimensioni dello schermo"
+      "text": "Torna a Scala di visualizzazione"
     },
     "install.display.root_required": {
       "text": "Con un accesso privilegiato supportato al pannello, Panel Assistant può adattare la densità e le dimensioni del testo della plancia allo schermo fisico.",
@@ -6941,7 +6941,7 @@
     "install.display.title": {
       "sourceHash": "75aebbbcd5f71341cc126ea916a97a7a1ece8578d4c559f53039d4228fec6d57",
       "state": "machine-cross-checked",
-      "text": "Dimensioni dello schermo"
+      "text": "Scala di visualizzazione"
     },
     "install.import.apply_question": {
       "sourceHash": "3681133a75776a670ae87e94396cd9789687fd91aab68352223285603b6cdf3e",
@@ -7751,7 +7751,7 @@
     "install.tame.action.tame": {
       "sourceHash": "c85a15907c0bd6abe4808730c7d422f32a57b8247f11402e47f72ef842b049ed",
       "state": "machine-cross-checked",
-      "text": "Controlla"
+      "text": "Limita"
     },
     "install.tame.approval.package": {
       "sourceHash": "699fa472f4a1b392599fc62e2cbbd912a7658ef16b5276c0d156da5090153d15",
@@ -7769,14 +7769,14 @@
       "text": "consigliato"
     },
     "install.tame.description": {
-      "text": "Il controllo arresta forzatamente un’app, ne impedisce il riavvio all’avvio e le vieta di sovrapporsi alla plancia; viene applicato subito e a ogni avvio. La riabilitazione annulla queste modifiche. Le app di sistema essenziali non vengono mai proposte e nulla cambia finché non premi un pulsante.",
+      "text": "L’azione «Limita» arresta forzatamente un’app, ne impedisce il riavvio all’avvio e le vieta di sovrapporsi alla plancia. Ha effetto subito e a ogni avvio. «Riabilita» annulla le modifiche. Le app di sistema essenziali non vengono mai proposte e nulla cambia finché non premi un pulsante.",
       "sourceHash": "c8e1bf9423f5c649f86cfd13f5ebc7febeb598ec77ded15e361f3ec478710626",
       "state": "machine-cross-checked"
     },
     "install.tame.dialog.description": {
       "sourceHash": "90509ec5716b821b042c4dec4152d4a11a6b254973eda945231926b965d1d16b",
       "state": "machine-cross-checked",
-      "text": "App presenti sul pannello che potresti voler controllare: selezionane una su cui intervenire. Non tutte le voci sono indesiderate; intervieni solo sulle app che riconosci."
+      "text": "App presenti sul pannello che potresti voler limitare: selezionane una su cui intervenire. Non tutte le voci sono indesiderate; limita solo le app che riconosci."
     },
     "install.tame.dialog.list_failed": {
       "sourceHash": "531a8caebdccc2a084ce37e0f045e2c12b7480dae2317d72077feabb318da5e0",
@@ -7791,7 +7791,7 @@
     "install.tame.empty": {
       "sourceHash": "a981e300306491f64f11d63e52e6717d9f2fc3b9b8504f73e980ed3de78a031c",
       "state": "machine-cross-checked",
-      "text": "Nessun pacchetto ancora controllato. Premi Trova un pacchetto… per vedere cosa è presente sul pannello."
+      "text": "Nessun pacchetto ancora limitato. Premi Trova un pacchetto… per vedere cosa è presente sul pannello."
     },
     "install.tame.error.invalid_or_protected": {
       "sourceHash": "90087905ff9c9f3a0c2a97476a419ae53497edf6984f94172b9ef5e95a100d9c",
@@ -7861,12 +7861,12 @@
     "install.tame.result.applying_recommended": {
       "sourceHash": "44dd56a6ca5fd07d13f582f357846894e053f0d14f5805a9650f9cc4b7e7a6e1",
       "state": "machine-cross-checked",
-      "text": "Applicazione del controllo consigliato ai pacchetti del produttore."
+      "text": "Applicazione delle limitazioni consigliate ai pacchetti del produttore."
     },
     "install.tame.result.applying_recommended_progress": {
       "sourceHash": "9218e52c42743c2c02acee7eb6dc8e11e6873f7dd0ba056a126fb8e5175d48fb",
       "state": "machine-cross-checked",
-      "text": "applicazione del controllo consigliato alle app del produttore…"
+      "text": "applicazione delle limitazioni consigliate alle app del produttore…"
     },
     "install.tame.result.reenabling": {
       "sourceHash": "82a18262ec1179153502829ef003b92634511def6476def26a4a15383eaa478c",
@@ -7901,7 +7901,7 @@
     "install.tame.suggest.all_recommended": {
       "sourceHash": "0790cffb17e5594b9161338a945622906deb76441ef1a6c46b0c71edd9f43df7",
       "state": "machine-cross-checked",
-      "text": "Controlla tutti i consigliati"
+      "text": "Limita tutte le app consigliate"
     },
     "install.tame.suggest.none": {
       "sourceHash": "13915b13d9ae64ddbe741da3fea94afbf3f422848a695f74accf6c6fabee2f9f",
@@ -7911,7 +7911,7 @@
     "install.tame.suggest.none_found": {
       "sourceHash": "f9d4b4c3489e6a81c635863cd0de78db7c49ef9e1b07f920ccbd0116e1fd0776",
       "state": "machine-cross-checked",
-      "text": "Nessun altro pacchetto trovato; puoi comunque controllarne uno specificandone il nome."
+      "text": "Nessun altro pacchetto trovato; puoi comunque limitarne uno specificandone il nome."
     },
     "install.tame.suggest.recommended_hint": {
       "sourceHash": "96398f11d6dabc58ca6aac668c85c5c3f3a416028ba47b64f36c865068c54f0a",
@@ -7946,7 +7946,7 @@
     "install.uninstall.description_prefix": {
       "sourceHash": "79c449af384e00f3e24c16346f64baaabad0a7ec83802889a46fdffbb523d4a7",
       "state": "machine-cross-checked",
-      "text": "Rimuovi un’app installata. Vengono elencate solo le app rimovibili (di terze parti o aggiornate); Panel Assistant e le app di sistema preinstallate sono escluse. Per limitarti a nascondere un’app del produttore,"
+      "text": "Rimuovi un’app installata. Vengono elencate solo le app rimovibili (di terze parti o aggiornate). Panel Assistant e le app di sistema nella versione originale sono esclusi. Per limitarti a nascondere un’app del produttore,"
     },
     "install.uninstall.description_suffix": {
       "sourceHash": "1462a8fa2c5b0daa167e77a39e18f19c323d99aab25200867a59af48ea5b344b",
@@ -7986,7 +7986,7 @@
     "install.uninstall.tame_link": {
       "sourceHash": "77cf9a363c0fb1f0b9cc1bfe00c819a7abfa9cf339454950669e3f890c155bab",
       "state": "machine-cross-checked",
-      "text": "controllala"
+      "text": "limitala"
     },
     "install.uninstall.title": {
       "sourceHash": "d1eb4f43f07eaf3e5808ba989b8fa77fadf5bf6898af4321c2e808e669c111f9",

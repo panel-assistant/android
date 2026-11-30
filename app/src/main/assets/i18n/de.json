@@ -3079,7 +3079,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.camera.settings_on": {
-      "text": "Einstellungen sind aktiv",
+      "text": "Einstellungen unter",
       "sourceHash": "f54672066b62686eee5b39929797b9ee07554d3e99cc56533d05f27e4f009527",
       "state": "machine-cross-checked"
     },
@@ -3509,7 +3509,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.cause.dashboard_or_state_proxy": {
-      "text": "Dashboard- oder Statusladen (Proxy)",
+      "text": "Dashboard- oder Zustandslast (indirekt)",
       "sourceHash": "425a2c150980fd510bf9ef45900a5091dd5d49faafcdca8e8f8f1ef3bab89bd9",
       "state": "machine-cross-checked"
     },
@@ -3569,7 +3569,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.common.entity_count": {
-      "text": "{count} Entitäten",
+      "text": "Entitäten: {count}",
       "sourceHash": "7a24f136c7962dbfb2cad102d51fcf50fffb4eacebe8395e9677cfe6d467bfbe",
       "state": "machine-cross-checked"
     },
@@ -4069,7 +4069,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.profile_note.prefix": {
-      "text": "Von diesem Panel deklarierte Werte im",
+      "text": "Werte aus dem für dieses Panel geltenden",
       "sourceHash": "6c19166398f5f8511969fe7145afb7da147b9c1a60194b35013e4dcf789606c1",
       "state": "machine-cross-checked"
     },
@@ -4309,7 +4309,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.reveal.title": {
-      "text": "Unscharfe Werte zum Bearbeiten ein-/ausblenden – standardmäßig sind sie unscharf, damit Screenshots sie nicht preisgeben",
+      "text": "Unschärfe zum Bearbeiten aufheben oder wiederherstellen. Standardmäßig sind die Werte unscharf, damit Screenshots sie nicht preisgeben.",
       "sourceHash": "b6976c2d96968d679b621136f2b8b300db6db5d6fadfaa0961e2bad94841fb4b",
       "state": "machine-cross-checked"
     },
@@ -4764,7 +4764,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.sensors.note": {
-      "text": "Live-Messwerte der Sensoren dieses Panels — auch wenn ein Wert in Home Assistant ausgeblendet ist.",
+      "text": "Live-Messwerte der Sensoren dieses Panels — auch wenn ein Wert nicht an Home Assistant weitergegeben wird.",
       "sourceHash": "1f6f4f6027a437487039e5c3332f9644a9bd582a3212f1acb1a5c689f20f55b1",
       "state": "machine-cross-checked"
     },
@@ -5199,7 +5199,7 @@
       "state": "machine-cross-checked"
     },
     "entities.dynamic.unavailable": {
-      "text": "Probleme mit der Dashboard-Konfiguration sind vorübergehend nicht verfügbar.",
+      "text": "Hinweise zur Dashboard-Konfiguration sind vorübergehend nicht verfügbar.",
       "sourceHash": "97d2f9ead197e0a0f6d72fbc2ec76b03e1b3d7a5f90688459226ab29fc796c7c",
       "state": "machine-cross-checked"
     },
@@ -6121,7 +6121,7 @@
     "install.apk.description": {
       "sourceHash": "75dc85bc1ebe01d6dd6a1e7bd4ebefb3b58bbc75b27d134a7d1590f6a9a41055",
       "state": "machine-cross-checked",
-      "text": "Installiere eine App (z. B. einen Dashboard-Renderer) aus einer Datei auf deinem Gerät oder über einen https://-Link, den das Panel selbst herunterlädt. In beiden Fällen werden vor der Installation Paket, Version und Signatur angezeigt."
+      "text": "Installiere eine App (z. B. einen Dashboard-Renderer) aus einer Datei auf deinem Gerät oder über einen https://-Link. Bei einem Link lädt das Panel die Datei selbst herunter. In beiden Fällen werden vor der Installation Paket, Version und Signaturzertifikat angezeigt."
     },
     "install.apk.dynamic.cancel": {
       "text": "Abbrechen",
@@ -6214,7 +6214,7 @@
       "state": "machine-cross-checked"
     },
     "install.apk.dynamic.signer": {
-      "text": "Signierer-SHA-256",
+      "text": "SHA-256 des Signaturzertifikats",
       "sourceHash": "6f7e8eaa608ae1f8bb4345f53479c3e7c4cd93a1f9e21ee9be94414af1ec3fb3",
       "state": "machine-cross-checked"
     },
@@ -8279,7 +8279,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.action.generate_draft": {
-      "text": "Geräteentwurf erstellen",
+      "text": "Profilentwurf fürs Gerät erstellen",
       "sourceHash": "bcecae09789b6ba68b4901ebb2e3db9766d4f1ddbc9cdd5568c9a63b6981cf23",
       "state": "machine-cross-checked"
     },
@@ -9744,7 +9744,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.risk.evdev_grab": {
-      "text": "evdev-Zugriffssperre",
+      "text": "Exklusiver evdev-Zugriff",
       "sourceHash": "97e9718b523627243120eb0b090b1cf3f2e63b925532fc1569304387967b5d6e",
       "state": "machine-cross-checked"
     },

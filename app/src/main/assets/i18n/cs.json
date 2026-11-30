@@ -2909,7 +2909,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.camera.fault.permission": {
-      "text": "chybí oprávnění kamery",
+      "text": "chybí oprávnění k použití kamery",
       "sourceHash": "7487273eba77da5fbe1abf855e6d80b10df248bb211fdcb0e39dafe3c047a170",
       "state": "machine-cross-checked"
     },
@@ -2999,7 +2999,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.camera.note": {
-      "text": "Co bylo od proudu požadováno a co poskytuje. Nejedná se o údaj typu „CPU“: kódování probíhá na hardwaru kodeku, přes kompozitor i v této aplikaci, takže žádný jednotlivý proces nepředstavuje výpočetní zátěž kamery — celkové zatížení panelu si přečtěte na kartách „Výkon“ a „Nejvyužitější procesy“.",
+      "text": "Co bylo od streamu požadováno a co skutečně dodává. Nejde o údaj o vytížení CPU: kódování probíhá v hardwarovém kodeku, v kompozitoru i v této aplikaci. Žádný jednotlivý proces proto neukazuje celkovou zátěž způsobenou kamerou. Celkové zatížení panelu najdete na kartách „Výkon“ a „Nejnáročnější procesy“.",
       "sourceHash": "bb5a06ff9300a2fa1d7bba9f81f2cedb4f380f6f1ac622abfb2c080c640e67c8",
       "state": "machine-cross-checked"
     },
@@ -3419,7 +3419,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.card.live_panel": {
-      "text": "živý panel",
+      "text": "přímo z panelu",
       "sourceHash": "625551c38ad565af2c78b5c6c04e2133fe35999189ee5b7b43045a87198c71d7",
       "state": "machine-cross-checked"
     },
@@ -3524,7 +3524,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.cause.system_contention": {
-      "text": "Konflikty systémových procesů",
+      "text": "Systémové procesy soupeří o prostředky",
       "sourceHash": "fb25a25eda210413e67a46008a712956153a263d2663f2fbcbed5741de46c019",
       "state": "machine-cross-checked"
     },
@@ -3629,7 +3629,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.diagnostics_dump.explanation": {
-      "text": "zpráva pro kopírování a vložení obsahující údaje o hardwaru, firmwaru, sondách typu „SELinux“, „su“ a „node“ tohoto panelu pro účely hlášení chyb.",
+      "text": "výpis údajů o hardwaru, firmwaru, SELinux a su i kontrol uzlů zařízení, který lze zkopírovat do hlášení chyby.",
       "sourceHash": "d6301b1bff4840ec7fc5c53bd52cff5bcbd29b94cae72db0d4500e9e96639efc",
       "state": "machine-cross-checked"
     },
@@ -3649,7 +3649,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.display.tamed_packages": {
-      "text": "Zkrocené balíčky",
+      "text": "Omezené balíčky",
       "sourceHash": "e38849aa0ab033321995ee3221ee0c546606c9812f0280fa0607e69da81610ba",
       "state": "machine-cross-checked"
     },
@@ -4254,7 +4254,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.responsiveness.reload_seconds": {
-      "text": "· načtení {seconds}s",
+      "text": "· obnovení {seconds}s",
       "sourceHash": "d530dc9cb597968d5d0a680d40db823d377490d0b95825faf6fa34c31b1e9f34",
       "state": "machine-cross-checked"
     },
@@ -4499,7 +4499,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.runtime.ha_network_not_measured": {
-      "text": "neměřeno; tento panel neobsahuje žádný ověřený socket Home Assistant",
+      "text": "neměřeno; panel nemá autentizované socketové připojení k Home Assistant",
       "sourceHash": "0cecb6edb9d044c440671a9fab915ce705b495fd6d898e9d7db9bb02981fbb67",
       "state": "machine-cross-checked"
     },
@@ -4794,7 +4794,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.state_stream.filtered": {
-      "text": "filtrováno na {count} entit",
+      "text": "Filtrováno – počet entit: {count}",
       "sourceHash": "e4299f6547e8811e899fd27c9c0cffe48f1de78d69bff4280f2bcba5fc393117",
       "state": "machine-cross-checked"
     },
@@ -6074,7 +6074,7 @@
       "state": "machine-cross-checked"
     },
     "entities.table.select_page": {
-      "text": "Vybrat tuto stránku",
+      "text": "Vybrat entity na této stránce",
       "sourceHash": "80796358926c43086751a9de59ca57f9060de6678bf656840aed33656a6a8cba",
       "state": "machine-cross-checked"
     },
@@ -6114,7 +6114,7 @@
       "state": "machine-cross-checked"
     },
     "install.apk.dynamic.discard_failed": {
-      "text": "Zrušení se nezdařilo.",
+      "text": "APK se nepodařilo odstranit.",
       "sourceHash": "9fd6b197d4bf01eed95b3dc9a3e75eb929d40bf3ce6dfccae02808acb5a7f5c3",
       "state": "machine-cross-checked"
     },
@@ -6124,7 +6124,7 @@
       "state": "machine-cross-checked"
     },
     "install.apk.dynamic.discarded": {
-      "text": "Čekající APK byl zrušen.",
+      "text": "Připravený APK byl odstraněn.",
       "sourceHash": "143171ae08dadd852e0bdf13743ec6719fd75da928b61a9ba6b0c14ed329eb3e",
       "state": "machine-cross-checked"
     },
@@ -6194,7 +6194,7 @@
       "state": "machine-cross-checked"
     },
     "install.apk.dynamic.signer": {
-      "text": "Podpisovatel SHA-256",
+      "text": "Otisk podpisovatele SHA-256",
       "sourceHash": "6f7e8eaa608ae1f8bb4345f53479c3e7c4cd93a1f9e21ee9be94414af1ec3fb3",
       "state": "machine-cross-checked"
     },
@@ -6894,7 +6894,7 @@
       "state": "machine-cross-checked"
     },
     "install.display.result.applied": {
-      "text": "Byla použita změna velikosti displeje.",
+      "text": "Měřítko zobrazení bylo nastaveno.",
       "sourceHash": "93dad308df29648911ed2dd92ca7ada3b01217b778c0b7364ab3c4d2e14bae39",
       "state": "machine-cross-checked"
     },
@@ -6904,7 +6904,7 @@
       "state": "machine-cross-checked"
     },
     "install.display.return": {
-      "text": "Vrátit se k nastavení velikosti displeje",
+      "text": "Zpět na Měřítko zobrazení",
       "sourceHash": "88aa2e92a88a0d5331f35eb6ce94045526e6806b2cd908dbb316c3807c8b631b",
       "state": "machine-cross-checked"
     },
@@ -6919,7 +6919,7 @@
       "state": "machine-cross-checked"
     },
     "install.display.title": {
-      "text": "Velikost displeje",
+      "text": "Měřítko zobrazení",
       "sourceHash": "75aebbbcd5f71341cc126ea916a97a7a1ece8578d4c559f53039d4228fec6d57",
       "state": "machine-cross-checked"
     },
@@ -7569,7 +7569,7 @@
       "state": "machine-cross-checked"
     },
     "install.radio.configure_join": {
-      "text": "Konfigurace → Připojit se k síti Zigbee",
+      "text": "Konfigurovat → Připojit se k síti Zigbee",
       "sourceHash": "843846f36311ad7aba87d1c8536aa89c973a28e63d593e45550d9b1c83f175d2",
       "state": "machine-cross-checked"
     },
@@ -7809,7 +7809,7 @@
       "state": "machine-cross-checked"
     },
     "install.tame.group.other_hint": {
-      "text": "Aplikace na tomto panelu, které nejsou součástí jádra systému Android.",
+      "text": "Aplikace na tomto panelu, které nepatří mezi základní součásti systému Android.",
       "sourceHash": "439ed72206442cb714a94d01902328530ff10143627594fba65f514686f881cf",
       "state": "machine-cross-checked"
     },
@@ -7959,7 +7959,7 @@
       "state": "machine-cross-checked"
     },
     "install.uninstall.description_prefix": {
-      "text": "Odstranění nainstalované aplikace. Jsou uvedeny pouze odstranitelné (aplikace třetích stran / aktualizované) aplikace — Panel Assistant a systémové aplikace jsou vyloučeny. Chcete-li pouze skrýt aplikaci výrobce,",
+      "text": "Odstranění nainstalované aplikace. V seznamu jsou pouze odstranitelné aplikace (od třetích stran nebo aktualizované). Panel Assistant a systémové aplikace v původní verzi jsou vyloučeny. Chcete-li pouze skrýt aplikaci výrobce,",
       "sourceHash": "79c449af384e00f3e24c16346f64baaabad0a7ec83802889a46fdffbb523d4a7",
       "state": "machine-cross-checked"
     },
@@ -8079,7 +8079,7 @@
       "state": "machine-cross-checked"
     },
     "logs.note.raw_stream": {
-      "text": "Surový proud:",
+      "text": "Surový datový tok:",
       "sourceHash": "274e34ddb494266b9106b7319dd1c673e96b57c7205322db619d39a63e8e4a4c",
       "state": "machine-cross-checked"
     },
@@ -9394,7 +9394,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.observed.note": {
-      "text": "Pouze pozorování v běhovém prostředí — nejedná se o pole typu „YAML“. Použijte je k výběru predikátů shody a podporovaných polí profilu.",
+      "text": "Pouze údaje zjištěné za běhu — nejde o pole YAML. Použijte je k výběru odpovídajících podmínek a podporovaných polí profilu.",
       "sourceHash": "ca3df739093d38d007d7eec57c053e79f6d7f14cf3e3ddabf6bcec3fdc87a448",
       "state": "machine-cross-checked"
     },
@@ -10029,7 +10029,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.status.yaml_changed_issue": {
-      "text": "YAML změněno; ověřte jej, aby se aktualizovaly problémy a srovnání.",
+      "text": "YAML se změnilo. Ověřením obnovíte výsledky kontroly a srovnání.",
       "sourceHash": "6191d73daeae7558c61491e343a0a24283573283a2ca831dcadda453251e03a0",
       "state": "machine-cross-checked"
     },

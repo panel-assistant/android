@@ -3486,7 +3486,7 @@
     "dashboard.cause.dashboard_or_state_proxy": {
       "sourceHash": "425a2c150980fd510bf9ef45900a5091dd5d49faafcdca8e8f8f1ef3bab89bd9",
       "state": "machine-cross-checked",
-      "text": "仪表盘或状态负载（代理）"
+      "text": "仪表盘或状态负载（间接估计）"
     },
     "dashboard.cause.dashboard_script": {
       "sourceHash": "db93f478db12c742d1a6130f62649e31b5d7b4431cb8a48fc360d8ec73d0de97",
@@ -3566,7 +3566,7 @@
     "dashboard.controls.admin_launcher": {
       "sourceHash": "9eb21edbd62bb8c67ed58687e8d853b3965faf19f4b68ad587e0667e3667e582",
       "state": "machine-cross-checked",
-      "text": "面板管理"
+      "text": "管理启动器"
     },
     "dashboard.controls.back": {
       "sourceHash": "76900f1bfd16c8d4dd3d25e6f46638d7165aee23883ccea6bfe071c514421769",
@@ -3596,7 +3596,7 @@
     "dashboard.controls.no_separate_launcher": {
       "sourceHash": "a0116188ce3a91b305615048528239170e2e9c75bac41e89dc3d0da3b369403c",
       "state": "machine-cross-checked",
-      "text": "此面板没有单独的启动器——等同于面板管理"
+      "text": "此面板没有单独的启动器——与管理启动器相同"
     },
     "dashboard.controls.reboot": {
       "sourceHash": "fba023ca78ebb022146bbfe95e638d252b0727075bff6b4661f26dbe1e1a8fd0",
@@ -4359,7 +4359,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.runtime.camera.permission_needed": {
-      "text": "摄像头已开启，但 Android 尚未授予摄像头权限",
+      "text": "摄像头设置已启用，但 Android 尚未授予摄像头权限",
       "sourceHash": "37df57d9ed8efdbd533eb9c3462692cfd2694a5e1af230434a548ff55bea397a",
       "state": "machine-cross-checked"
     },
@@ -5176,7 +5176,7 @@
     "entities.dynamic.unavailable": {
       "sourceHash": "97d2f9ead197e0a0f6d72fbc2ec76b03e1b3d7a5f90688459226ab29fc796c7c",
       "state": "machine-cross-checked",
-      "text": "仪表盘配置问题暂时不可用。"
+      "text": "暂时无法查看仪表盘配置问题。"
     },
     "entities.error.mutation_ownership_changed": {
       "sourceHash": "51a27bda55e91fb4c7c10831f0361f218210190aac463b96faec5b7b76d7b90f",
@@ -6389,14 +6389,14 @@
       "state": "machine-cross-checked"
     },
     "install.backup.companion.include_login": {
-      "text": "包括 Home Assistant 配套应用登录",
+      "text": "包含 Home Assistant 配套应用的登录状态",
       "sourceHash": "80cdd425c53ed182ee00322c6c00ec352b456131019758e77ed61b60307b9c4f",
       "state": "machine-cross-checked"
     },
     "install.backup.config_bundle.description": {
       "sourceHash": "35f454e577b5b356501fa24c7f754d8f5cdd8400c1ab232b4c77431548c645b1",
       "state": "machine-cross-checked",
-      "text": "在面板之间复制设置，不包括应用数据。应用前可预览导入内容；有效条目会被应用，不受支持的条目会被跳过。"
+      "text": "在面板之间复制设置，不包括应用数据。应用前请先预览导入内容；有效条目会被应用，不受支持的条目会被跳过。"
     },
     "install.backup.config_bundle.export": {
       "sourceHash": "4431ea74c18455170de9138c781878cdeb6676ce31f2fadfde8a2e420ca2ad8b",
@@ -6436,7 +6436,7 @@
     "install.backup.dynamic.accepted_without_archive": {
       "sourceHash": "dfeabb50516e6c317db6cb96c74c6bceab73a7fc964a6b627944cad2ca26ba38",
       "state": "machine-cross-checked",
-      "text": "备份请求已接受，但未生成归档。"
+      "text": "备份请求已接受，但未收到归档文件。"
     },
     "install.backup.dynamic.building_encrypted": {
       "sourceHash": "0d04c198eae05f56fda1e16ba30d99f4d20fb60414510cae03c83efa8393bc27",
@@ -7481,7 +7481,7 @@
     "install.progress.audit_clean": {
       "sourceHash": "0c308ba34530d02ab24532c6ef364b5996f244ed20c14a57e469a58eff0d4b3e",
       "state": "machine-cross-checked",
-      "text": "未检测到问题 — 此面板已准备就绪。"
+      "text": "未检测到问题 — 此面板似乎已准备就绪。"
     },
     "install.progress.audit_failed": {
       "sourceHash": "92ef48b5511c479ba16193ca379cba613c8d42a19e5d7b321601097492611d96",
@@ -7581,7 +7581,7 @@
     "install.radio.note_prefix": {
       "sourceHash": "9826954ce0ab47870f4e5026c43631c629d449185c859ca06e12bdab31d2b929",
       "state": "machine-cross-checked",
-      "text": "此面板的 Silicon Labs EFR32 上运行着 Zigbee 网关。可从"
+      "text": "此面板的 Silicon Labs EFR32 上运行着 Zigbee 网关。若要启用入网或重试，请前往"
     },
     "install.radio.thread_planned": {
       "sourceHash": "7891edb2cba374dfaf02489aff727159d6ab084079c75383abaccf4b0cad8192",
@@ -10024,7 +10024,7 @@
       "text": "配置文件修订版"
     },
     "profiles.toolbar.show_superseded": {
-      "text": "显示已取代的修订版",
+      "text": "显示已被取代的修订版",
       "sourceHash": "45e23ea6f6e48b9a82ac11ec04490dad65aa20aef837ccfe94f9c4596fd0c58f",
       "state": "machine-cross-checked"
     },

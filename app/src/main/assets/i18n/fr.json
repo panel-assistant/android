@@ -2829,17 +2829,17 @@
       "state": "machine-cross-checked"
     },
     "dashboard.camera.delivery.ok": {
-      "text": "fournit le débit demandé",
+      "text": "fournit la fréquence d’images demandée",
       "sourceHash": "636605e8e8d86c3c6c20da380d75decac101f59b598e67dfecb39e52b967efe0",
       "state": "machine-cross-checked"
     },
     "dashboard.camera.delivery.short": {
-      "text": "débit insuffisant",
+      "text": "cadence insuffisante",
       "sourceHash": "ea0e6d628d45112790380f49ec0d4eacbc1a1fa66b3b912cf507a8b13bc1a2ab",
       "state": "machine-cross-checked"
     },
     "dashboard.camera.delivery.short_help": {
-      "text": "· réduisez la fréquence d’images ou la résolution dans Configurer → Caméra, ou acceptez le débit fourni par ce panneau ; la cause de l’insuffisance n’est pas établie ici",
+      "text": "· réduisez la fréquence d’images ou la résolution dans Configurer → Caméra, ou acceptez la fréquence d’images fournie par ce panneau. La cause de l’insuffisance n’est pas établie ici",
       "sourceHash": "df7455427a2aa173ab64715f3d544617593051440b36c4dc33aa5d30533b97fc",
       "state": "machine-cross-checked"
     },
@@ -2949,7 +2949,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.camera.frame_rate.comparison": {
-      "text": "· débit fourni par rapport à celui demandé",
+      "text": "· fréquence d’images fournie par rapport à celle demandée",
       "sourceHash": "e89313db19102da00d7745687f8b78bc49b4dfb11ff058df3d9f51e00bc33be0",
       "state": "machine-cross-checked"
     },
@@ -3079,7 +3079,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.camera.settings_on": {
-      "text": "Réglages activés",
+      "text": "Réglages dans",
       "sourceHash": "f54672066b62686eee5b39929797b9ee07554d3e99cc56533d05f27e4f009527",
       "state": "machine-cross-checked"
     },
@@ -3509,7 +3509,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.cause.dashboard_or_state_proxy": {
-      "text": "Chargement du tableau de bord ou de l’état (proxy)",
+      "text": "Charge du tableau de bord ou des états (indicateur)",
       "sourceHash": "425a2c150980fd510bf9ef45900a5091dd5d49faafcdca8e8f8f1ef3bab89bd9",
       "state": "machine-cross-checked"
     },
@@ -3889,7 +3889,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.ha_stream.note": {
-      "text": "La charge utile est du JSON d’application non compressé. Le temps du thread principal est mesuré jusqu’à ce que le navigateur rende la main ; il n’est pas présenté comme du CPU exclusivement imputable à Home Assistant.",
+      "text": "La charge utile est du JSON d’application non compressé. Le temps du thread principal est mesuré du déclenchement du traitement jusqu’au moment où le navigateur rend la main. Cette mesure n’est pas présentée comme du temps CPU exclusivement imputable à Home Assistant.",
       "sourceHash": "9b65016afe1dd47652a9e591e65590d3ee03222949e36b90ca73328855c4ec81",
       "state": "machine-cross-checked"
     },
@@ -4014,7 +4014,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.noisy.top_entities": {
-      "text": "Entités principales",
+      "text": "Entités les plus actives",
       "sourceHash": "0689cb4c56fa65718de91eaf61efdc8ec712b2f74c43f211aa556b360e85606e",
       "state": "machine-cross-checked"
     },
@@ -4084,7 +4084,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.proximity.learning_gestures": {
-      "text": "Présence prête ; apprentissage des gestes de réveil intentionnels",
+      "text": "Détection de présence prête. Apprentissage des gestes de réveil intentionnels.",
       "sourceHash": "bcfb4fefb4dc05108ad8035b32a4497a4dcfe27d324c457a8095d64a40494080",
       "state": "machine-cross-checked"
     },
@@ -4274,12 +4274,12 @@
       "state": "machine-cross-checked"
     },
     "dashboard.responsiveness.reload_seconds": {
-      "text": "· recharge {seconds}s",
+      "text": "· recharg. {seconds}s",
       "sourceHash": "d530dc9cb597968d5d0a680d40db823d377490d0b95825faf6fa34c31b1e9f34",
       "state": "machine-cross-checked"
     },
     "dashboard.responsiveness.renderer_reloads": {
-      "text": "Rechargements du rendu (24 h)",
+      "text": "Rechargements du moteur de rendu (24 h)",
       "sourceHash": "6de68adfd9cd8d609e785bb92ce376b13cc94c28eb884e377cf56003c3619f22",
       "state": "machine-cross-checked"
     },
@@ -4394,7 +4394,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.runtime.camera.stream_not_listening": {
-      "text": "le flux n’est pas à l’écoute",
+      "text": "Le serveur vidéo n’écoute pas",
       "sourceHash": "e3a40cd0634618399becf4bea497de031a554cc4e1db0324c6af3e5e3092e0d8",
       "state": "machine-cross-checked"
     },
@@ -4764,7 +4764,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.sensors.note": {
-      "text": "Mesures en direct des capteurs de ce panneau — affichées même lorsqu’une valeur est masquée dans Home Assistant.",
+      "text": "Mesures en direct des capteurs de ce panneau, même lorsqu’une valeur n’est pas exposée à Home Assistant.",
       "sourceHash": "1f6f4f6027a437487039e5c3332f9644a9bd582a3212f1acb1a5c689f20f55b1",
       "state": "machine-cross-checked"
     },
@@ -5199,7 +5199,7 @@
       "state": "machine-cross-checked"
     },
     "entities.dynamic.unavailable": {
-      "text": "Les problèmes de configuration du tableau de bord sont temporairement indisponibles.",
+      "text": "La liste des problèmes de configuration du tableau de bord est temporairement indisponible.",
       "sourceHash": "97d2f9ead197e0a0f6d72fbc2ec76b03e1b3d7a5f90688459226ab29fc796c7c",
       "state": "machine-cross-checked"
     },
@@ -5329,7 +5329,7 @@
       "state": "machine-cross-checked"
     },
     "entities.issue.candidate_set": {
-      "text": "Ensemble candidat",
+      "text": "Ensemble d’entités candidates",
       "sourceHash": "9cceb5a05dd99f8b85ad074abfc602d24570ae707fc49d2b76e9f4130253976e",
       "state": "machine-cross-checked"
     },
@@ -6414,7 +6414,7 @@
       "state": "machine-cross-checked"
     },
     "install.backup.companion.include_login": {
-      "text": "Inclure l’accès Home Assistant Companion",
+      "text": "Identifiants Home Assistant Companion",
       "sourceHash": "80cdd425c53ed182ee00322c6c00ec352b456131019758e77ed61b60307b9c4f",
       "state": "machine-cross-checked"
     },
@@ -6549,7 +6549,7 @@
       "state": "machine-cross-checked"
     },
     "install.backup.dynamic.passphrase_required": {
-      "text": "Saisissez une phrase secrète ou confirmez explicitement le ZIP en texte clair non chiffré.",
+      "text": "Saisissez une phrase secrète ou acceptez explicitement la création d’un ZIP non chiffré, en clair.",
       "sourceHash": "21fa937d903a62786539fd74490cc60a541ca8c8bb1154f7eeb5f6b204847dc6",
       "state": "machine-cross-checked"
     },
@@ -7901,7 +7901,7 @@
     "install.tame.suggest.all_recommended": {
       "sourceHash": "0790cffb17e5594b9161338a945622906deb76441ef1a6c46b0c71edd9f43df7",
       "state": "machine-cross-checked",
-      "text": "Tout neutraliser selon les recommandations"
+      "text": "Neutraliser toutes les applications recommandées"
     },
     "install.tame.suggest.none": {
       "sourceHash": "13915b13d9ae64ddbe741da3fea94afbf3f422848a695f74accf6c6fabee2f9f",
@@ -8069,7 +8069,7 @@
       "state": "machine-cross-checked"
     },
     "logs.note.sources": {
-      "text": "Application = journal du processus Panel Assistant (root non requis). Système = logcat complet de l’appareil (root). Console du navigateur = console JavaScript du tableau de bord (nécessite le transfert des journaux configuré).",
+      "text": "Application = journal du processus Panel Assistant (root non requis). Système = logcat complet de l’appareil (root). Console du navigateur = console JavaScript du tableau de bord (nécessite de configurer le transfert des journaux).",
       "sourceHash": "bc3fafe4a43cf34de976ae7f51161722867dca7fd1ea468c328e5a47a4043a2d",
       "state": "machine-cross-checked"
     },
@@ -12234,7 +12234,7 @@
       "state": "machine-cross-checked"
     },
     "shell.menu.label": {
-      "text": "Ouvrir le menu",
+      "text": "Menu principal",
       "sourceHash": "99af6606ff9d6cd5154d4d4e9c21e325086d3e904677cdb41d363c8a3480f862",
       "state": "machine-cross-checked"
     },

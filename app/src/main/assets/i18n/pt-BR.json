@@ -3659,7 +3659,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.display.tamed_packages": {
-      "text": "Pacotes controlados",
+      "text": "Pacotes restringidos",
       "sourceHash": "e38849aa0ab033321995ee3221ee0c546606c9812f0280fa0607e69da81610ba",
       "state": "machine-cross-checked"
     },
@@ -4254,7 +4254,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.responsiveness.main_blocked": {
-      "text": "principal bloqueada",
+      "text": "Thread princ. bloqueada",
       "sourceHash": "b84651e67134ecde0463e65385615b773465a325921910113cb2f8b5a0757842",
       "state": "machine-cross-checked"
     },
@@ -4804,7 +4804,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.state_stream.filtered": {
-      "text": "filtrado para {count} entidades",
+      "text": "Filtrado (entidades: {count})",
       "sourceHash": "e4299f6547e8811e899fd27c9c0cffe48f1de78d69bff4280f2bcba5fc393117",
       "state": "machine-cross-checked"
     },
@@ -4889,7 +4889,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.status.waiting_entity_contributors": {
-      "text": "aguardando entidades contribuintes…",
+      "text": "aguardando dados das entidades que geram tráfego…",
       "sourceHash": "8d853cc97d307450b3b312a935bb50fc732cdf86bf67d4bed62c7888f2290ce4",
       "state": "machine-cross-checked"
     },
@@ -5189,7 +5189,7 @@
       "state": "machine-cross-checked"
     },
     "entities.dynamic.unavailable": {
-      "text": "Problemas de configuração do dashboard estão temporariamente indisponíveis.",
+      "text": "Os resultados da verificação do dashboard estão temporariamente indisponíveis.",
       "sourceHash": "97d2f9ead197e0a0f6d72fbc2ec76b03e1b3d7a5f90688459226ab29fc796c7c",
       "state": "machine-cross-checked"
     },
@@ -6109,7 +6109,7 @@
       "state": "machine-cross-checked"
     },
     "install.apk.description": {
-      "text": "Instale um app fora da loja (por exemplo, um renderizador de dashboard) a partir de um arquivo no seu dispositivo ou de um link https:// que o próprio painel baixa — em ambos os casos, você verá o pacote, a versão e o assinante antes da instalação.",
+      "text": "Instale um app fora da loja (por exemplo, um renderizador de dashboard) a partir de um arquivo no seu dispositivo ou de um link https://. Se você usar um link, o próprio painel baixará o arquivo. Nos dois casos, você verá o pacote, a versão e a impressão digital do certificado de assinatura antes da instalação.",
       "sourceHash": "75dc85bc1ebe01d6dd6a1e7bd4ebefb3b58bbc75b27d134a7d1590f6a9a41055",
       "state": "machine-cross-checked"
     },
@@ -7579,7 +7579,7 @@
       "state": "machine-cross-checked"
     },
     "install.radio.configure_join": {
-      "text": "Configurar → Conectar à rede Zigbee",
+      "text": "Configurar → Entrar na rede Zigbee",
       "sourceHash": "843846f36311ad7aba87d1c8536aa89c973a28e63d593e45550d9b1c83f175d2",
       "state": "machine-cross-checked"
     },
@@ -8304,7 +8304,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.action.generate_draft": {
-      "text": "Gerar rascunho do dispositivo",
+      "text": "Gerar rascunho de perfil do dispositivo",
       "sourceHash": "bcecae09789b6ba68b4901ebb2e3db9766d4f1ddbc9cdd5568c9a63b6981cf23",
       "state": "machine-cross-checked"
     },
@@ -8434,7 +8434,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.editor.codemirror.by_word": {
-      "text": "por palavra",
+      "text": "palavras inteiras",
       "sourceHash": "f2a09985e60505f2548ed456c48912cc4f1834bc4099ea0cbd6b0be9c2c737b8",
       "state": "machine-cross-checked"
     },
@@ -12164,7 +12164,7 @@
       "state": "machine-cross-checked"
     },
     "setup.revisit.notice": {
-      "text": "Você está voltando a uma etapa anterior.",
+      "text": "Você está revendo uma etapa anterior.",
       "sourceHash": "1eda0d6d519704cf03777c93baa662b2346af8223bd8f4e19da72b0297b938b0",
       "state": "machine-cross-checked"
     },
@@ -12209,7 +12209,7 @@
       "state": "machine-cross-checked"
     },
     "setup.sign_in.state.in_progress": {
-      "text": "O painel está mostrando um login do Home Assistant. Faça login nele ou use este navegador.",
+      "text": "O painel está mostrando uma tela de login do Home Assistant. Faça login no painel ou use este navegador.",
       "sourceHash": "036ad1c96e2d2814578a7aec0bc7526208edfed6775f97427f055a327914486c",
       "state": "machine-cross-checked"
     },
@@ -12389,7 +12389,7 @@
       "state": "machine-cross-checked"
     },
     "shell.pickles.back": {
-      "text": "Voltar ao dashboard",
+      "text": "Voltar ao painel de controle",
       "sourceHash": "97ba1d394fab183d035d1f789a8fac45d0aa61b00fb378dbe152b014df418639",
       "state": "machine-cross-checked"
     },

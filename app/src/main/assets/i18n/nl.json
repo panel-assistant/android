@@ -44,7 +44,7 @@
    "state": "machine-cross-checked"
   },
   "api.request.body": {
-   "text": "verzoektekst ({type})",
+   "text": "Inhoud van verzoek ({type})",
    "sourceHash": "7fee98b74029a31776212fad2d26b6e5dde5accfa5a1096746c6ac5bcbcbdf39",
    "state": "machine-cross-checked"
   },
@@ -2684,7 +2684,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.camera.session.opening": {
-   "text": "openen",
+   "text": "wordt geopend",
    "sourceHash": "2b3fdf05c4dda454998927370bf2cf20b0c17bcf1e3d3f294a550e341033ed61",
    "state": "machine-cross-checked"
   },
@@ -2704,7 +2704,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.camera.settings_on": {
-   "text": "Instellingen zijn ingeschakeld",
+   "text": "Instellingen staan onder",
    "sourceHash": "f54672066b62686eee5b39929797b9ee07554d3e99cc56533d05f27e4f009527",
    "state": "machine-cross-checked"
   },
@@ -3134,7 +3134,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.cause.dashboard_or_state_proxy": {
-   "text": "Laden van dashboard of status (proxy)",
+   "text": "Belasting door dashboard of statusupdates (proxy)",
    "sourceHash": "425a2c150980fd510bf9ef45900a5091dd5d49faafcdca8e8f8f1ef3bab89bd9",
    "state": "machine-cross-checked"
   },
@@ -3294,7 +3294,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.display.tamed_packages": {
-   "text": "Bijgestuurde pakketten",
+   "text": "Getemde pakketten",
    "sourceHash": "e38849aa0ab033321995ee3221ee0c546606c9812f0280fa0607e69da81610ba",
    "state": "machine-cross-checked"
   },
@@ -3514,7 +3514,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.ha_stream.note": {
-   "text": "De payload is ongecomprimeerde applicatie-JSON. De hoofdthreadtijd meet de dispatch totdat de browser de controle teruggeeft; dit wordt niet voorgesteld als CPU-gebruik van alleen Home Assistant.",
+   "text": "De payload is ongecomprimeerde applicatie-JSON. De hoofdthreadtijd loopt vanaf het doorgeven van de gebeurtenis tot de browser de controle teruggeeft. Dit is geen maat voor alleen het CPU-gebruik van Home Assistant.",
    "sourceHash": "9b65016afe1dd47652a9e591e65590d3ee03222949e36b90ca73328855c4ec81",
    "state": "machine-cross-checked"
   },
@@ -3619,7 +3619,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.noisy.none": {
-   "text": "Geen luidruchtige bijdragers in deze steekproef",
+   "text": "Geen entiteiten met veel verkeer in deze steekproef",
    "sourceHash": "96cf06a322c649c2843d4f4fb795866cb90f7235a115a8c95fd402f5ec6f6f8b",
    "state": "machine-cross-checked"
   },
@@ -4109,7 +4109,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.runtime.ha_network_not_measured": {
-   "text": "niet gemeten; dit paneel heeft geen geverifieerde Home Assistant-socket",
+   "text": "niet gemeten; dit paneel heeft geen geauthenticeerde Home Assistant-socket",
    "sourceHash": "0cecb6edb9d044c440671a9fab915ce705b495fd6d898e9d7db9bb02981fbb67",
    "state": "machine-cross-checked"
   },
@@ -4399,7 +4399,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.state_stream.initial_hydration": {
-   "text": "Eerste hydratie",
+   "text": "Aanvankelijk geladen entiteiten",
    "sourceHash": "ca50fb27c987cb0a17008609810589315ade038c1bfa44bcb2dad0e06fb8e99d",
    "state": "machine-cross-checked"
   },
@@ -4479,7 +4479,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.status.waiting_entity_contributors": {
-   "text": "Wachten op bijdragers voor entiteiten…",
+   "text": "Wachten op entiteiten die bijdragen aan het statusverkeer…",
    "sourceHash": "8d853cc97d307450b3b312a935bb50fc732cdf86bf67d4bed62c7888f2290ce4",
    "state": "machine-cross-checked"
   },
@@ -4719,7 +4719,7 @@
    "state": "machine-cross-checked"
   },
   "entities.control.scan_in_progress": {
-   "text": "Scannen bezig…",
+   "text": "Bezig met scannen…",
    "sourceHash": "c19b8ea94d1d20590e8f1e4a1f486865cdc0d6db3fca68c91da1331005d26ebe",
    "state": "machine-cross-checked"
   },
@@ -5644,7 +5644,7 @@
    "state": "machine-cross-checked"
   },
   "entities.table.override": {
-   "text": "Overschrijving",
+   "text": "Handmatige keuze",
    "sourceHash": "43bc0f5fc035108f88cb7436ade1a103b0c710ba82c733cb5835a2b89dc4568f",
    "state": "machine-cross-checked"
   },
@@ -5774,7 +5774,7 @@
    "state": "machine-cross-checked"
   },
   "install.apk.dynamic.pending": {
-   "text": "Het paneel bewaart een eerder geïnspecteerde APK: {package} {version}. Als je een nieuwe APK uploadt of ophaalt, wordt deze vervangen.",
+   "text": "Het paneel bewaart een eerder geïnspecteerde APK: {package} {version}. Als je een nieuwe APK uploadt of ophaalt, vervangt die het eerder gecontroleerde bestand.",
    "sourceHash": "1bc476509cdca006dccba0b9436a26cab15739166effe31f1f936bd01a350cfa",
    "state": "machine-cross-checked"
   },
@@ -5784,7 +5784,7 @@
    "state": "machine-cross-checked"
   },
   "install.apk.dynamic.signer": {
-   "text": "Ondertekenaar SHA-256",
+   "text": "SHA-256-vingerafdruk ondertekenaar",
    "sourceHash": "6f7e8eaa608ae1f8bb4345f53479c3e7c4cd93a1f9e21ee9be94414af1ec3fb3",
    "state": "machine-cross-checked"
   },
@@ -6004,7 +6004,7 @@
    "state": "machine-cross-checked"
   },
   "install.backup.dynamic.passphrase_required": {
-   "text": "Voer een wachtwoordzin in, of bevestig expliciet de niet-versleutelde ZIP met platte tekst.",
+   "text": "Voer een wachtwoordzin in of bevestig expliciet dat je een onversleuteld ZIP-bestand wilt maken.",
    "sourceHash": "21fa937d903a62786539fd74490cc60a541ca8c8bb1154f7eeb5f6b204847dc6",
    "state": "machine-cross-checked"
   },
@@ -8854,7 +8854,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.status.yaml_changed_issue": {
-   "text": "YAML gewijzigd; valideer het om problemen en vergelijking te vernieuwen.",
+   "text": "YAML gewijzigd. Valideer dit om de bevindingen en de vergelijking bij te werken.",
    "sourceHash": "6191d73daeae7558c61491e343a0a24283573283a2ca831dcadda453251e03a0",
    "state": "machine-cross-checked"
   },
@@ -10649,12 +10649,12 @@
    "state": "machine-cross-checked"
   },
   "setup.frame.loading": {
-   "text": "Installatie wordt geladen…",
+   "text": "Instelwizard wordt geladen…",
    "sourceHash": "f0e4e00078be3f48ea68569a89f1abfed01ba10f4f6090cce5f58f2611619e14",
    "state": "machine-cross-checked"
   },
   "setup.frame.progress_label": {
-   "text": "Voortgang van de installatie",
+   "text": "Voortgang van de instelwizard",
    "sourceHash": "e9b4495ace7263301df379aa8775e027d543b8860baac2b82354d057de9e7656",
    "state": "machine-cross-checked"
   },
@@ -10919,7 +10919,7 @@
    "state": "machine-cross-checked"
   },
   "setup.revisit.continue": {
-   "text": "Ga verder met de installatie →",
+   "text": "Ga verder met instellen →",
    "sourceHash": "e91e73300eb0a7c785c9ef3ab67a355f3b9301912c0dc363d6a83e13e8235ec8",
    "state": "machine-cross-checked"
   },
@@ -11099,7 +11099,7 @@
    "state": "machine-cross-checked"
   },
   "shell.new_version.installed": {
-   "text": "Een nieuwere Panel Assistant is geïnstalleerd",
+   "text": "Een nieuwere versie van Panel Assistant is geïnstalleerd",
    "sourceHash": "ba41dd76206c00c1648a9704b306fe5c3904d846b8bed0954010aa897f185f47",
    "state": "machine-cross-checked"
   },
@@ -11824,7 +11824,7 @@
    "state": "machine-cross-checked"
   },
   "install.ready": {
-   "text": "Er zijn geen installatieproblemen gedetecteerd — dit paneel lijkt klaar te zijn.",
+   "text": "Geen configuratieproblemen gevonden — dit paneel lijkt klaar te zijn.",
    "sourceHash": "dc58e98e6af15e943f469a0545cdc4eebe7a6d6e3a38ab96d11f60ffccbf1eac",
    "state": "machine-cross-checked"
   },
@@ -11864,7 +11864,7 @@
    "state": "machine-cross-checked"
   },
   "install.tame.description": {
-   "text": "Temmen stopt een app geforceerd, voorkomt dat die bij het opstarten opnieuw start en blokkeert dat die over het dashboard tekent — direct toegepast en bij elke opstart. Opnieuw inschakelen maakt dit ongedaan. Kritieke systeemapps worden nooit aangeboden; er verandert niets totdat je op een knop drukt.",
+   "text": "Temmen stopt een app geforceerd, voorkomt dat die bij het opstarten opnieuw start en verhindert dat die boven het dashboard wordt weergegeven. Dit geldt direct en bij elke opstart. Opnieuw inschakelen maakt dit ongedaan. Kritieke systeemapps worden nooit aangeboden; er verandert niets totdat je op een knop drukt.",
    "sourceHash": "c8e1bf9423f5c649f86cfd13f5ebc7febeb598ec77ded15e361f3ec478710626",
    "state": "machine-cross-checked"
   },
@@ -11994,7 +11994,7 @@
    "state": "machine-cross-checked"
   },
   "install.tame.suggest.all_recommended": {
-   "text": "Alle aanbevolen temmen",
+   "text": "Alle aanbevolen apps temmen",
    "sourceHash": "0790cffb17e5594b9161338a945622906deb76441ef1a6c46b0c71edd9f43df7",
    "state": "machine-cross-checked"
   },
@@ -12079,7 +12079,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.editor.codemirror.by_word": {
-   "text": "per woord",
+   "text": "hele woorden",
    "sourceHash": "f2a09985e60505f2548ed456c48912cc4f1834bc4099ea0cbd6b0be9c2c737b8",
    "state": "machine-cross-checked"
   },
