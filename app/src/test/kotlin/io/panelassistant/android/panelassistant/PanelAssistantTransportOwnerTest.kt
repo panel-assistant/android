@@ -2009,6 +2009,29 @@ class PanelAssistantTransportOwnerTest {
         harness.owner.close()
     }
 
+    @Test fun eachWireHelloStatesScreenAccessAsProbedForThatHello() = runTest {
+        val rest = PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL
+        val legacy = Ha.accepting(capabilities = listOf(rest))
+        val connection = FakeConnection { frame, socket ->
+            if (frame.has("rest_api_fallback")) Ha.refusing("invalid_format")(frame, socket)
+            else legacy(frame, socket)
+        }
+        // The first probe sees control; by the retry the accessibility service has gone, then the probe throws.
+        val probes = ArrayDeque<() -> JSONObject?>(listOf(
+            { JSONObject().put("view", true).put("control", true) },
+            { error("probe failed") },
+        ))
+        val harness = harness(connection, management = FakeManagement(), screenAccess = { probes.removeFirst()() })
+        harness.owner.replaceDemand(DEMAND)
+        runCurrent()
+
+        val hellos = connection.sent.map(::JSONObject).filter { it.optString("type") == "panel_assistant/hello" }
+        assertEquals(2, hellos.size)
+        assertTrue(hellos.first().getJSONObject("screen_access").getBoolean("control"))
+        assertFalse("the accepted retry states what its own probe found: nothing", hellos.last().has("screen_access"))
+        harness.owner.close()
+    }
+
     @Test fun helloRetainsTheExtensionAcceptedByAStrictMixedVersionPeer() = runTest {
         val both = true to true
         val audioOnly = false to true
@@ -2693,6 +2716,7 @@ class PanelAssistantTransportOwnerTest {
         voiceStream: PanelAssistantVoiceStream? = null,
         clock: (() -> Long)? = null,
         addresses: () -> List<String> = { emptyList() },
+        screenAccess: () -> JSONObject? = { null },
         onConnection: (HaApiSession, PanelAssistantSession) -> Boolean = { _, _ -> true },
         checkPreferred: suspend () -> Boolean = { false },
         onTransportFailure: (HaConnectionRoute) -> Unit = {},
@@ -2725,6 +2749,7 @@ class PanelAssistantTransportOwnerTest {
             management = management,
             voiceStream = voiceStream,
             addresses = addresses,
+            screenAccess = screenAccess,
             onConnection = onConnection,
             checkPreferred = checkPreferred,
             onTransportFailure = onTransportFailure,

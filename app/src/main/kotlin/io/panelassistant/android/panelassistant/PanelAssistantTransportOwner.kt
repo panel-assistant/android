@@ -701,6 +701,15 @@ internal class PanelAssistantTransportOwner(
         else -> Retry.Slow(code)
     }
 
+    /** Screen view readiness as of this wire hello, so a retried hello states it afresh; a failing probe states nothing. */
+    private fun screenAccessNow(): JSONObject? = try {
+        screenAccess()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
     private suspend fun handshake(
         connection: PanelAssistantTransportConnection,
         demand: PanelAssistantTransportDemand,
@@ -717,13 +726,6 @@ internal class PanelAssistantTransportOwner(
             throw cancelled
         } catch (_: Exception) {
             emptyList()
-        }
-        val screenAccessOffer = try {
-            screenAccess()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null
         }
         val logOffer = logs?.hello()
         val sharedSettingsOffer = sharedSettings?.let(PanelAssistantSharedSettings::offer)
@@ -748,7 +750,7 @@ internal class PanelAssistantTransportOwner(
             helloId, demand.identity, helloOffered, described, unsupported, currentAddresses, voiceStreamClientId, logOffer,
             sharedSettingsOffer, bluetoothOffer, presenceOffer,
             restApiFallback = offerRestFallback, notificationAudio = notificationAudioOffered,
-            readdSetupProof = offeredReaddProof, screenAccess = screenAccessOffer,
+            readdSetupProof = offeredReaddProof, screenAccess = screenAccessNow(),
         )
         connection.send(hello())
         val deadline = monotonicMillis() + helloTimeoutMs
