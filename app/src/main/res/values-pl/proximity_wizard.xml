@@ -56,7 +56,7 @@
     <string name="proximity_wizard_failed">Nie udało się zweryfikować czujnika</string>
     <string name="proximity_wizard_unavailable">Konfiguracja nie jest już aktywna</string>
     <string name="proximity_wizard_unavailable_hint">Twoje poprzednie ustawienia zostały zachowane. Możesz ponownie rozpocząć konfigurację ze strony konfiguracji.</string>
-    <string name="proximity_wizard_binary">Ten czujnik wykrywa wyłącznie blisko lub wolne. Odległości wykrywania nie można dostosować.</string>
+    <string name="proximity_wizard_binary">Ten czujnik rozpoznaje tylko dwa stany: obiekt jest blisko albo jest poza zasięgiem. Odległości wykrywania nie można dostosować.</string>
     <string name="proximity_wizard_progress">Zaliczone kontrole: %1$d z %2$d</string>
     <string name="proximity_wizard_time">Pozostało %1$d s</string>
     <string name="proximity_wizard_start">Start</string>
@@ -75,7 +75,7 @@
     <string name="proximity_wizard_speech_wave_single">Gdy odliczanie się zakończy, szybko zbliż jedną rękę do ekranu, jakbyś miał go dotknąć, a następnie odsuń ją.</string>
     <string name="proximity_wizard_speech_wave_double">Gdy odliczanie się zakończy, szybko zbliż jedną rękę do ekranu dwa razy, a następnie odsuń ją.</string>
     <string name="proximity_wizard_speech_waves_start">Wykryłem ruch ręki. Powtarzaj po jednym szybkim zbliżeniu, odsuwając rękę między kontrolami.</string>
-    <string name="proximity_wizard_speech_wave_count">Dobrze. Wykryłem kontrolę %1$d z %2$d. Odsuń rękę i powtórz.</string>
+    <string name="proximity_wizard_speech_wave_count">Dobrze. Wykryłem gest %1$d z %2$d. Odsuń rękę i powtórz.</string>
     <string name="proximity_wizard_speech_review_both">Obecność i gest wybudzania zostały zweryfikowane. Wybierz Zapisz, aby użyć tych pomiarów, lub Anuluj, aby zachować poprzednie ustawienia.</string>
     <string name="proximity_wizard_speech_review_presence">Obecność została zweryfikowana, ale osobny gest wybudzania nie. Wybierz Zapisz, aby użyć wykrywania obecności, lub Anuluj, aby zachować poprzednie ustawienia.</string>
     <string name="proximity_wizard_speech_review_wave">Gest wybudzania został zweryfikowany, ale zwykła obecność nie. Wybierz Zapisz, aby użyć wybudzania machnięciem, lub Anuluj, aby zachować poprzednie ustawienia.</string>

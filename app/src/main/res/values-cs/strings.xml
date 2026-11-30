@@ -30,7 +30,7 @@
     <string name="unable_verify_remote_adb">Nelze ověřit vzdálené ADB</string>
     <string name="unable_verify_remote_adb_detail">Režim zvýšené bezpečnosti nebyl zapnut, protože panel nemohl ověřit, že klasické síťové ADB a bezdrátové ladění Android jsou vypnuté. Vypněte obě cesty vzdáleného ovládání v nastavení pro vývojáře systému Android a poté to zkuste znovu.</string>
     <string name="turn_off_remote_adb_first">Nejprve vypněte vzdálené ADB</string>
-    <string name="turn_off_remote_adb_first_detail">Režim zvýšené bezpečnosti nemůže chránit schválení přímo na panelu, pokud je aktivní klasické síťové ADB nebo bezdrátové ladění Android. Vypněte obě funkce v nastavení pro vývojáře systému Android a poté znovu zapněte režim zvýšené bezpečnosti.</string>
+    <string name="turn_off_remote_adb_first_detail">Režim zvýšené bezpečnosti nemůže chránit schválení přímo na panelu, pokud je aktivní klasické síťové ADB nebo bezdrátové ladění systému Android. V nastavení panelu zapněte volbu „Nechat ADB vypnuté“, nebo vypněte obě funkce v možnostech pro vývojáře systému Android. Poté znovu zapněte režim zvýšené bezpečnosti.</string>
     <string name="unable_enable_hardened_mode">Nelze zapnout režim zvýšené bezpečnosti</string>
     <string name="unable_enable_hardened_mode_detail">Změnu bezpečnostního režimu se nepodařilo uložit. Nadále zůstává aktivní uvolněný režim.</string>
     <string name="pending_approvals">Čekající schválení</string>
@@ -103,14 +103,14 @@
     <string name="sign_in_rejected_fix">Řešení: otevřete %1$s → Připojení k Home Assistant a použijte Přihlášení v prohlížeči. Při změně přihlášení se ovládací panel automaticky znovu načte.</string>
     <string name="dashboard_reconnecting">Opětovné připojování k Home Assistant…</string>
     <string name="dashboard_unreachable_retry">Nový pokus každých %1$d až %2$d s.</string>
-    <string name="web_viewer_too_old_title">Webový prohlížeč tohoto panelu je příliš starý</string>
+    <string name="web_viewer_too_old_title">Prohlížečové jádro tohoto panelu je příliš staré</string>
     <string name="web_viewer_too_old_detail">Vestavěný ovládací panel potřebuje novější Android System WebView, než má tento panel. Jiná aplikace ovládacího panelu může stále fungovat.</string>
     <string name="checking_ha_compatibility">Kontrola kompatibility s Home Assistant</string>
     <string name="checking_ha_compatibility_detail">Před otevřením probíhá ověření, zda tato verze Home Assistant funguje s ovládacím panelem tohoto panelu.</string>
     <string name="ha_upgrade_required">Home Assistant vyžaduje aktualizaci</string>
     <string name="ha_upgrade_required_detail">Vestavěný ovládací panel potřebuje Home Assistant 2026.4.2 nebo novější; tento server hlásí %1$s. Aktualizujte Home Assistant a klepněte na Zkusit znovu. Tuto verzi potřebuje pouze vestavěný ovládací panel, jiná aplikace ovládacího panelu může stále fungovat.</string>
     <string name="ha_version_unverifiable">Verzi Home Assistant nelze ověřit</string>
-    <string name="ha_version_unverifiable_detail">Panel před otevřením ovládacího panelu zkontroluje verzi a odpověď%1$s nebyla rozpoznána. Obvyklou příčinou je proxy nebo portál s omezeným přístupem, který odpovídá místo Home Assistant. Panel pokračuje v kontrole.</string>
+    <string name="ha_version_unverifiable_detail">Panel před otevřením ovládacího panelu zkontroluje verzi a odpověď%1$s nebyla rozpoznána. Obvyklou příčinou je proxy server nebo síťový přihlašovací portál, který odpovídá místo Home Assistant. Panel pokračuje v kontrole.</string>
     <string name="ha_sign_in_needed">Je nutné přihlášení k Home Assistant</string>
     <string name="ha_sign_in_rejected">Přihlášení k Home Assistant zamítnuto</string>
     <string name="ha_sign_in_needed_detail">Nic se nemůže načíst, dokud panel není přihlášen k Home Assistant. Přihlášení najdete v nastavení tohoto panelu v části Připojení k Home Assistant. Jakmile přihlášení funguje, ovládací panel se otevře automaticky.</string>
@@ -127,7 +127,7 @@
     <string name="ha_transport_http_status">Home Assistant nebo proxy server vrátil chybu „HTTP“ namísto své konfigurace.</string>
     <string name="ha_transport_protocol">Odpověď nebyla platnými konfiguračními daty Home Assistant. Zkontrolujte, zda nejde o proxy nebo přihlašovací portál.</string>
     <string name="ha_transport_unknown">Připojení selhalo z důvodu, který panel nedokázal zařadit.</string>
-    <string name="ha_sign_in_page_failed">Stránka pro přihlášení do služby Home Assistant se nenačte</string>
+    <string name="ha_sign_in_page_failed">Stránku pro přihlášení do služby Home Assistant se nepodařilo načíst</string>
     <string name="ha_sign_in_page_failed_detail">Tlačítko „Konfigurovat“ otevře nastavení tohoto panelu. Zkontrolujte zde adresu Home Assistant nebo použijte Přihlášení v prohlížeči na stejné stránce.</string>
     <string name="no_dashboard_title">Tento účet nemá žádný ovládací panel, který by bylo možné otevřít</string>
     <string name="no_dashboard_detail">Home Assistant neuvádí žádný ovládací panel, který smí účet tohoto panelu otevřít. Vytvořte ovládací panel v Home Assistant nebo dejte účtu přístup k již existujícímu. Panel pokračuje v kontrole.</string>

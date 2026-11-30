@@ -30,7 +30,7 @@
     <string name="unable_verify_remote_adb">Não foi possível verificar o ADB remoto</string>
     <string name="unable_verify_remote_adb_detail">O modo reforçado não foi habilitado porque o painel não conseguiu verificar se o ADB de rede clássico e a depuração sem fio do Android estão desativados. Desative ambos os caminhos de controle remoto nas configurações do desenvolvedor do Android e tente novamente.</string>
     <string name="turn_off_remote_adb_first">Desative primeiro o ADB remoto</string>
-    <string name="turn_off_remote_adb_first_detail">O modo reforçado não pode proteger as aprovações físicas enquanto o ADB de rede clássico ou a depuração sem fio do Android estiver ativo. Desative ambos nas configurações do desenvolvedor do Android e habilite o modo reforçado novamente.</string>
+    <string name="turn_off_remote_adb_first_detail">O modo reforçado não pode proteger as aprovações físicas enquanto o ADB de rede clássico ou a depuração sem fio do Android estiver ativo. Ative Manter o ADB desativado nas configurações do painel ou desative ambos nas opções do desenvolvedor do Android. Depois, habilite o modo reforçado novamente.</string>
     <string name="unable_enable_hardened_mode">Não foi possível habilitar o modo reforçado</string>
     <string name="unable_enable_hardened_mode_detail">Não foi possível salvar a alteração do modo de segurança. O modo flexível continua ativo.</string>
     <string name="pending_approvals">Aprovações pendentes</string>
@@ -139,11 +139,11 @@
     <string name="home_assistant_could_not_open">Não foi possível abrir o Home Assistant</string>
     <string name="home_assistant_could_not_open_detail">O visualizador web do painel não iniciou o Home Assistant. O painel continua tentando. Se a falha persistir, é preciso atualizar ou reparar o visualizador web; ele se chama Android System WebView, e reinstalar a mesma versão repara uma instalação danificada.</string>
     <string name="skip_load_dashboard">Pular e carregar o dashboard agora</string>
-    <string name="skip_entity_filter_detail">Ao pular, todas as entidades do Home Assistant são carregadas, o que deixa este painel mais lento. Você pode habilitar a filtragem depois, em Configurar → Dashboard.</string>
+    <string name="skip_entity_filter_detail">Ao pular, todas as entidades do Home Assistant são carregadas, o que deixa este painel mais lento. Você pode habilitar a filtragem depois, em Configurar → Painel.</string>
     <string name="optimized_subscription_unavailable">Assinatura otimizada do dashboard indisponível</string>
     <string name="ha_refused_entity_scan">O Home Assistant recusou a verificação das entidades</string>
     <string name="dashboard_scan_failed">Não foi possível concluir a verificação do dashboard</string>
-    <string name="entity_filter_hold_detail">%1$s O Home Assistant não foi aberto, pois carregar todas as entidades deixaria este painel lento. Tente novamente ou desabilite o filtro de entidades em Configurar, nas configurações do Dashboard.</string>
+    <string name="entity_filter_hold_detail">%1$s O Home Assistant não foi aberto, pois carregar todas as entidades deixaria este painel lento. Tente novamente ou desabilite o filtro de entidades em Configurar, nas configurações do Painel.</string>
     <string name="entity_filter_invalid_config">A lista de entidades salva neste painel é inválida e não pode ser usada.</string>
     <string name="entity_filter_webview_too_old">O visualizador web deste painel, Android System WebView, é antigo demais para filtrar o que o Home Assistant envia. Atualizá-lo deve resolver o problema.</string>
     <string name="entity_filter_setup_failed">O painel não conseguiu configurar a filtragem de entidades desta vez.</string>

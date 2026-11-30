@@ -32,7 +32,7 @@
     <string name="unable_verify_remote_adb">Impossibile verificare ADB remoto</string>
     <string name="unable_verify_remote_adb_detail">La modalità protetta non è stata attivata perché il pannello non ha potuto verificare che ADB di rete classico e Debug wireless Android siano disattivati. Disattiva entrambi i percorsi di controllo remoto nelle impostazioni sviluppatore di Android, quindi riprova.</string>
     <string name="turn_off_remote_adb_first">Disattiva prima ADB remoto</string>
-    <string name="turn_off_remote_adb_first_detail">La modalità protetta non può tutelare le approvazioni fisiche mentre ADB di rete classico o Debug wireless Android è attivo. Disattivali entrambi nelle impostazioni sviluppatore di Android, quindi attiva nuovamente la modalità protetta.</string>
+    <string name="turn_off_remote_adb_first_detail">La modalità protetta non può tutelare le approvazioni fisiche mentre ADB di rete classico o Debug wireless Android è attivo. Attiva Mantieni ADB disattivato nelle impostazioni del pannello oppure disattivali entrambi nelle opzioni sviluppatore di Android, quindi attiva nuovamente la modalità protetta.</string>
     <string name="unable_enable_hardened_mode">Impossibile attivare la modalità protetta</string>
     <string name="unable_enable_hardened_mode_detail">Non è stato possibile salvare la modifica della modalità di sicurezza. La modalità permissiva rimane attiva.</string>
     <string name="pending_approvals">Approvazioni in attesa</string>
@@ -105,7 +105,7 @@
     <string name="home_assistant_unresponsive_detail">La pagina è stata caricata, ma il pannello non riesce a controllarla, quindi la plancia non funzionerebbe. Il pannello continua a riprovare. Se il problema persiste, il visualizzatore web deve essere aggiornato o riparato; si chiama Android System WebView e reinstallando la stessa build si ripara un’installazione danneggiata.</string>
     <string name="sign_in_rejected_title">Accesso a Home Assistant rifiutato</string>
     <string name="sign_in_rejected_terminal_detail">L’accesso a Home Assistant salvato ha smesso di funzionare, quindi il pannello ha interrotto i tentativi.</string>
-    <string name="sign_in_rejected_fix">Soluzione: apri %1$s → Connessione Home Assistant, quindi usa Accesso dal browser. La plancia si ricarica automaticamente quando cambia l’accesso.</string>
+    <string name="sign_in_rejected_fix">Soluzione: apri %1$s → Connessione a Home Assistant, quindi usa Accesso dal browser. La plancia si ricarica automaticamente quando cambia l’accesso.</string>
     <string name="dashboard_reconnecting">Riconnessione a Home Assistant…</string>
     <string name="dashboard_unreachable_retry">Nuovo tentativo ogni %1$d–%2$d secondi.</string>
     <string name="web_viewer_too_old_title">Il visualizzatore web del pannello è troppo vecchio</string>
@@ -118,8 +118,8 @@
     <string name="ha_version_unverifiable_detail">Il pannello verifica la versione prima di aprire una plancia e la risposta%1$s non è stata riconosciuta. Solitamente ciò è dovuto a un proxy o un captive portal che risponde al posto di Home Assistant. Il pannello continua a controllare.</string>
     <string name="ha_sign_in_needed">È necessario accedere a Home Assistant</string>
     <string name="ha_sign_in_rejected">Accesso a Home Assistant rifiutato</string>
-    <string name="ha_sign_in_needed_detail">Non è possibile caricare nulla finché il pannello non dispone di un accesso a Home Assistant. L’accesso si trova nelle impostazioni di questo pannello, sotto Connessione Home Assistant. La plancia si apre da sola non appena l’accesso funziona.</string>
-    <string name="ha_sign_in_rejected_detail">L’accesso salvato ha smesso di funzionare, quindi la plancia non si è aperta. Accedi di nuovo nelle impostazioni di questo pannello, sotto Connessione Home Assistant, e la plancia tornerà automaticamente. Tocca invece Riprova se l’account è stato ripristinato sul server Home Assistant.</string>
+    <string name="ha_sign_in_needed_detail">Non è possibile caricare nulla finché il pannello non dispone di un accesso a Home Assistant. L’accesso si trova nelle impostazioni di questo pannello, sotto Connessione a Home Assistant. La plancia si apre da sola non appena l’accesso funziona.</string>
+    <string name="ha_sign_in_rejected_detail">L’accesso salvato ha smesso di funzionare, quindi la plancia non si è aperta. Accedi di nuovo nelle impostazioni di questo pannello, sotto Connessione a Home Assistant, e la plancia tornerà automaticamente. Tocca invece Riprova se l’account è stato ripristinato sul server Home Assistant.</string>
     <string name="cannot_reach_ha">Il pannello non riesce a raggiungere Home Assistant</string>
     <string name="cannot_reach_ha_detail">Il pannello non ha potuto leggere la versione di Home Assistant, quindi non ha aperto una plancia. Verifica che Home Assistant sia in esecuzione e che il pannello sia connesso alla rete. Il pannello continua a riprovare.\n\nMotivo: %1$s\n\nDettagli diagnostici non tradotti:\n%2$s</string>
     <string name="ha_transport_not_ready">La connessione a Home Assistant non è ancora pronta.</string>
@@ -153,7 +153,7 @@
     <string name="entity_filter_webview_too_old">Il visualizzatore web del pannello, Android System WebView, è troppo vecchio per filtrare ciò che Home Assistant invia. Aggiornarlo dovrebbe risolvere il problema.</string>
     <string name="entity_filter_setup_failed">Questa volta il pannello non ha potuto configurare il filtro delle entità.</string>
     <string name="too_many_flagged_entities">Non c’è alcun problema con Home Assistant. Sono state contrassegnate troppe entità da esaminare sul pannello. Apri le impostazioni delle entità per semplificare la plancia oppure tocca Disattiva filtro entità.</string>
-    <string name="entity_scan_auth_rejected">Home Assistant ha rifiutato l’accesso del pannello quando il pannello ha richiesto quali entità mostrare. La plancia non è stata aperta. Configura apre le impostazioni di questo pannello, dove Connessione Home Assistant contiene l’accesso; la plancia tornerà automaticamente non appena l’accesso funzionerà.</string>
+    <string name="entity_scan_auth_rejected">Home Assistant ha rifiutato l’accesso del pannello quando il pannello ha richiesto quali entità mostrare. La plancia non è stata aperta. Configura apre le impostazioni di questo pannello, dove Connessione a Home Assistant contiene l’accesso; la plancia tornerà automaticamente non appena l’accesso funzionerà.</string>
     <string name="entity_scan_failed_detail">La scansione delle entità non è terminata, quindi la plancia non è stata aperta. Verifica che Home Assistant sia in esecuzione e che il pannello sia connesso alla rete, quindi riprova.</string>
     <string name="entity_scan_preparing_detail">Home Assistant si aprirà quando il primo set di entità filtrate sarà pronto.</string>
     <string name="entity_learning_reload_notice">Una volta aperto, Home Assistant potrebbe ricaricarsi alcune volte mentre il pannello apprende. È normale.</string>

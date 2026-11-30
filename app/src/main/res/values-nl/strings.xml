@@ -30,7 +30,7 @@
     <string name="unable_verify_remote_adb">Kan ADB op afstand niet verifiëren</string>
     <string name="unable_verify_remote_adb_detail">De Hardened-modus is niet ingeschakeld omdat het paneel niet kon verifiëren dat klassieke netwerk-ADB en Draadloze foutopsporing van Android uit staan. Schakel beide paden voor bediening op afstand uit in de ontwikkelaarsinstellingen van Android en probeer het daarna nog eens.</string>
     <string name="turn_off_remote_adb_first">Schakel eerst ADB op afstand uit</string>
-    <string name="turn_off_remote_adb_first_detail">De Hardened-modus kan fysieke goedkeuringen niet beschermen zolang klassieke netwerk-ADB of Draadloze foutopsporing van Android actief is. Schakel beide uit in de ontwikkelaarsinstellingen van Android en schakel daarna de Hardened-modus opnieuw in.</string>
+    <string name="turn_off_remote_adb_first_detail">De Hardened-modus kan fysieke goedkeuringen niet beschermen zolang klassieke netwerk-ADB of Draadloze foutopsporing van Android actief is. Schakel in de paneelinstellingen ‘ADB uitgeschakeld houden’ in of schakel beide uit in de ontwikkelaarsinstellingen van Android. Schakel daarna de Hardened-modus opnieuw in.</string>
     <string name="unable_enable_hardened_mode">Kan de Hardened-modus niet inschakelen</string>
     <string name="unable_enable_hardened_mode_detail">De wijziging van de beveiligingsmodus kon niet worden opgeslagen. De Relaxed-modus blijft actief.</string>
     <string name="pending_approvals">Openstaande goedkeuringen</string>
@@ -174,7 +174,7 @@
     <string name="guard_db_journal_status">Root-logboek: %1$s · generatie %2$d</string>
     <string name="guard_db_outcome">" · resultaat %1$s"</string>
     <string name="guard_db_deadline">Strikte deadline: %1$d elapsed-ms</string>
-    <string name="guard_db_forward_deadline">" · vooruit: %1$d"</string>
+    <string name="guard_db_forward_deadline">" · vervolgstappen tot: %1$d"</string>
     <string name="guard_db_unreachable">De root-helper wordt opnieuw opgestart of is niet bereikbaar. Er zijn geen wijzigingen toegestaan.</string>
     <string name="guard_db_malformed">Het antwoord van het root-logboek is onjuist opgebouwd. Het herstel is opgeschort.</string>
     <string name="guard_db_unsupported">De geïnstalleerde helper kan dit herstel niet uitvoeren. Het herstel is opgeschort.</string>

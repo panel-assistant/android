@@ -22,8 +22,8 @@
     <string name="notice_line_reading_entities_total">Lecture de vos entités — %1$s sur environ %2$s</string>
     <string name="notice_line_building_filter">Création de l’ensemble filtré</string>
     <string name="notice_line_entities_need_decision">entités attendent une décision avant l’ouverture du tableau de bord</string>
-    <string name="notice_line_sign_in_needed">Rien ne peut se charger tant que le panneau n’a pas de connexion à Home Assistant.</string>
-    <string name="notice_line_sign_in_stopped">La connexion enregistrée ne fonctionne plus.</string>
+    <string name="notice_line_sign_in_needed">Rien ne peut se charger tant que le panneau n’est pas authentifié auprès de Home Assistant.</string>
+    <string name="notice_line_sign_in_stopped">Les identifiants enregistrés ne sont plus acceptés.</string>
     <string name="notice_line_setup_question">Une question de configuration reste ouverte sur ce panneau</string>
     <string name="notice_attention_explanation">Home Assistant fonctionne normalement. Le panneau a besoin d’une réponse sur des contrôles de sécurité détectés pendant la lecture de vos entités avant de pouvoir ouvrir le tableau de bord.</string>
     <string name="notice_qr_sign_in">Scannez pour vous connecter depuis un téléphone</string>

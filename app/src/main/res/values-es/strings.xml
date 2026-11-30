@@ -32,7 +32,7 @@
     <string name="unable_verify_remote_adb">No se puede verificar ADB remoto</string>
     <string name="unable_verify_remote_adb_detail">El modo reforzado no se activó porque el panel no pudo verificar que ADB clásico por red y la depuración inalámbrica de Android estuvieran desactivados. Desactiva ambas vías de control remoto en las opciones para desarrolladores de Android y vuelve a intentarlo.</string>
     <string name="turn_off_remote_adb_first">Desactiva primero ADB remoto</string>
-    <string name="turn_off_remote_adb_first_detail">El modo reforzado no puede proteger las aprobaciones físicas mientras ADB clásico por red o la depuración inalámbrica de Android estén activos. Desactiva ambos en las opciones para desarrolladores de Android y vuelve a activar el modo reforzado.</string>
+    <string name="turn_off_remote_adb_first_detail">El modo reforzado no puede proteger las aprobaciones físicas mientras ADB clásico por red o la depuración inalámbrica de Android estén activos. Activa Mantener ADB desactivado en la configuración del panel o desactiva ambos en las opciones para desarrolladores de Android. Después, vuelve a activar el modo reforzado.</string>
     <string name="unable_enable_hardened_mode">No se puede activar el modo reforzado</string>
     <string name="unable_enable_hardened_mode_detail">No se pudo guardar el cambio del modo de seguridad. El modo relajado sigue activo.</string>
     <string name="pending_approvals">Aprobaciones pendientes</string>

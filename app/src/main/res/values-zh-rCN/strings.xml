@@ -32,7 +32,7 @@
     <string name="unable_verify_remote_adb">无法验证远程 ADB</string>
     <string name="unable_verify_remote_adb_detail">未启用强化模式，因为面板无法确认传统网络 ADB 和 Android 无线调试均已关闭。请在 Android 开发者设置中关闭这两种远程控制方式，然后重试。</string>
     <string name="turn_off_remote_adb_first">请先关闭远程 ADB</string>
-    <string name="turn_off_remote_adb_first_detail">传统网络 ADB 或 Android 无线调试处于活动状态时，强化模式无法保护面板现场批准。请在 Android 开发者设置中将两者都关闭，然后再次启用强化模式。</string>
+    <string name="turn_off_remote_adb_first_detail">传统网络 ADB 或 Android 无线调试处于活动状态时，强化模式无法保护面板现场批准。请在面板设置中开启“保持 ADB 关闭”，或在 Android 开发者设置中将两者都关闭，然后再次启用强化模式。</string>
     <string name="unable_enable_hardened_mode">无法启用强化模式</string>
     <string name="unable_enable_hardened_mode_detail">无法保存安全模式更改。宽松模式仍处于活动状态。</string>
     <string name="pending_approvals">待批准请求</string>
