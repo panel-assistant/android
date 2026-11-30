@@ -576,7 +576,7 @@
     "configure.auto_sleep.value.lease_expired": {
       "sourceHash": "5cb259acb0d490eee8a52312868848492ced856e24a4d26b07f238aed5d5d9a4",
       "state": "machine-cross-checked",
-      "text": "Concesión caducada"
+      "text": "Venció la vigencia de la actividad"
     },
     "configure.auto_sleep.value.live": {
       "sourceHash": "b64ac05f17e64d037db81a98f51e2688216e292ae9748f979f04dfbac49fd7fc",
@@ -629,7 +629,7 @@
       "text": "Retraso por actividad de la fuente"
     },
     "configure.auto_sleep.value.source_loss_wake": {
-      "text": "Activado por pérdida de fuentes",
+      "text": "Despertó al perder las fuentes",
       "sourceHash": "cf758982533e3c7806e0014c6358f33c16c79ed9f8a4018162729c3380958936",
       "state": "machine-cross-checked"
     },
@@ -656,7 +656,7 @@
     "configure.badge.preview": {
       "sourceHash": "5975cf1bba432391c94667f5886225f69377c0aa8b9fa21fddfb21c89bcf9092",
       "state": "machine-cross-checked",
-      "text": "Vista previa"
+      "text": "Versión preliminar"
     },
     "configure.brightness.chart_label": {
       "sourceHash": "de769cd44d5e548e3985585296f2a48b20eba114b6696b24fb84400fbb5b2579",
@@ -676,7 +676,7 @@
     "configure.brightness.earlier_weekly_range": {
       "sourceHash": "ffe18e02d3f72a037a299602b0beb5cc9ae458db16fafd0939da887072028ca3",
       "state": "machine-cross-checked",
-      "text": " · historial anterior como intervalo semanal"
+      "text": " · historial anterior como rango semanal mín.–máx."
     },
     "configure.brightness.first_sample_waiting": {
       "sourceHash": "81c711aa33fcf89527035511182841cb0cf323a417931949e11e843932dfd437",
@@ -716,7 +716,7 @@
     "configure.brightness.minute_buckets": {
       "sourceHash": "3a2141eeca1428c7b0e373581cb4b6974273cf866f16904b1f17c73e65e3977b",
       "state": "machine-cross-checked",
-      "text": " · {count} intervalos de un minuto"
+      "text": " · intervalos de {count} min"
     },
     "configure.brightness.new_history_loading": {
       "sourceHash": "f7b80f7520a1d24d417104888dff804ba685028d6e55c64d5d9d1b6c4e13f9ab",

@@ -179,17 +179,17 @@
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.clear": {
-      "text": "Vymazat",
+      "text": "Nezjištěno",
       "sourceHash": "83b12c2216efb4fdc924e1deb5182e905e4926ed0c1c324d467107f46d5a26a9",
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.clear_lower": {
-      "text": "vymazat",
+      "text": "nezjištěno",
       "sourceHash": "913a4cb91be20332f3559f8070255d7ac3e6228bb423f4441551d3f783e7d4f4",
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.clear_sleep": {
-      "text": "Vymazat / Spánek",
+      "text": "Nezjištěno / Spánek",
       "sourceHash": "4728051aef17473f3d71fc1a5275829c4d54ee568764bf4eda95c869348a9bff",
       "state": "machine-cross-checked"
     },
@@ -374,7 +374,7 @@
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.panel_setup_help": {
-      "text": "Využívá kalibrovanou přítomnost na tomto panelu. Nejprve nastavte detekci přiblížení; automatické uspání se pozastaví, pokud není senzor k dispozici.",
+      "text": "Využívá kalibrovanou detekci přítomnosti u tohoto panelu. Nejprve nastavte detekci přiblížení; automatické uspání se pozastaví, pokud není senzor k dispozici.",
       "sourceHash": "cdb0778f8a3ee174e25f92b9caf13755073d1df3c8d9c280503eb2555871fed2",
       "state": "machine-cross-checked"
     },
@@ -519,7 +519,7 @@
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.summary_accessible": {
-      "text": "Oblast v Home Assistant: {area} · Fáze: {phase} · Důvod: {reason} · Naučené zpoždění: {delay} · Zdroje: {count} · Ruční přepsání obrazovky: {state}",
+      "text": "Oblast v Home Assistant: {area} · Fáze: {phase} · Důvod: {reason} · Naučené zpoždění: {delay} · Zdroje: {count} · Ruční ovládání obrazovky: {state}",
       "sourceHash": "f1dcfd36e4d02143027d8dcafd61b6aa90e72aaed405edabe9fbee6599149de6",
       "state": "machine-cross-checked"
     },
@@ -619,7 +619,7 @@
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.value.partial_source_loss": {
-      "text": "Částečná ztráta zdroje",
+      "text": "Některé zdroje jsou nedostupné",
       "sourceHash": "4cb807a5f92adb45a1af71ae848b02696649df0cbc7d08f89119a57754a08e12",
       "state": "machine-cross-checked"
     },
@@ -669,7 +669,7 @@
       "state": "machine-cross-checked"
     },
     "configure.badge.preview": {
-      "text": "náhled",
+      "text": "Předběžná verze",
       "sourceHash": "5975cf1bba432391c94667f5886225f69377c0aa8b9fa21fddfb21c89bcf9092",
       "state": "machine-cross-checked"
     },
@@ -999,7 +999,7 @@
       "state": "machine-cross-checked"
     },
     "configure.display.sizing": {
-      "text": "Velikost zobrazení",
+      "text": "Velikost displeje",
       "sourceHash": "75aebbbcd5f71341cc126ea916a97a7a1ece8578d4c559f53039d4228fec6d57",
       "state": "machine-cross-checked"
     },
@@ -2004,7 +2004,7 @@
       "state": "machine-cross-checked"
     },
     "configure.time.days_ago": {
-      "text": "před {count} dny",
+      "text": "před {count} d",
       "sourceHash": "b9724f3a20eef5c65ae4af50856f38f0338d73fc80f01b8829d5faa2477ef331",
       "state": "machine-cross-checked"
     },
@@ -2039,7 +2039,7 @@
       "state": "machine-cross-checked"
     },
     "configure.voice.configure_wake_word_first": {
-      "text": "Nejprve nakonfigurujte výše uvedené aktivační slovo.",
+      "text": "Nejprve výše nastavte aktivační slovo.",
       "sourceHash": "29db9e0656abb9d76014f07d2f3faac2ece244b4b3e8c217ae984de03ab4aff8",
       "state": "machine-cross-checked"
     },
@@ -2134,7 +2134,7 @@
       "state": "machine-cross-checked"
     },
     "configure.voice.preferred_pipeline": {
-      "text": "Preferovaný postup",
+      "text": "Preferovaná pipeline",
       "sourceHash": "9a789161001e3b76ebe9ac218c75adf8be5646374ffb1dcca89748408b0371ea",
       "state": "machine-cross-checked"
     },
@@ -2424,7 +2424,7 @@
       "state": "machine-cross-checked"
     },
     "configure.zigbee.enable_first": {
-      "text": "Nejprve zapněte přepínač routeru „Zigbee“ a uložte nastavení.",
+      "text": "Nejprve zapněte přepínač „Zigbee router“ a uložte nastavení.",
       "sourceHash": "203b6dca078ad6f9946f39f0401986fcedd9a545423d5ca4a2c469a6b75766c2",
       "state": "machine-cross-checked"
     },

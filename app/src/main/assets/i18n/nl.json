@@ -354,7 +354,7 @@
    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.no_replay_data": {
-   "text": "Geen herhalingsgegevens",
+   "text": "Geen gegevens voor reconstructie",
    "sourceHash": "625bea612c8b37ce135e18d5456f9ed605093b0321a80bb73cbe4ce311ff4dd5",
    "state": "machine-cross-checked"
   },
@@ -694,7 +694,7 @@
    "state": "machine-cross-checked"
   },
   "configure.brightness.minute_buckets": {
-   "text": " · {count} minuutvakjes",
+   "text": " · {count} min per interval",
    "sourceHash": "3a2141eeca1428c7b0e373581cb4b6974273cf866f16904b1f17c73e65e3977b",
    "state": "machine-cross-checked"
   },
@@ -1109,7 +1109,7 @@
    "state": "machine-cross-checked"
   },
   "configure.oauth.browser_recommended": {
-   "text": "Inloggen via de browser wordt aanbevolen; het langdurige token blijft beschikbaar als geavanceerde terugvaloptie.",
+   "text": "Inloggen via de browser wordt aanbevolen. Het toegangstoken met lange geldigheidsduur blijft beschikbaar als geavanceerd alternatief.",
    "sourceHash": "cf970982eab16b244e4b741429787443be4627c11c694862e71bd2b3981661b5",
    "state": "machine-cross-checked"
   },
@@ -1169,7 +1169,7 @@
    "state": "machine-cross-checked"
   },
   "configure.oauth.method_token": {
-   "text": "Token met lange levensduur geconfigureerd",
+   "text": "Toegangstoken met lange geldigheidsduur ingesteld",
    "sourceHash": "6ddb5d45086947c3e4a313263a84db398c60d2b7422016e781b85ca709a937b4",
    "state": "machine-cross-checked"
   },

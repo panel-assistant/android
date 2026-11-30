@@ -409,7 +409,7 @@
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.sensors_automatic": {
-      "text": "Automatique : capteurs de mouvement, d’occupation et de présence dans la zone de ce panneau.",
+      "text": "Automatique : capteurs de mouvement, d’occupation et de présence dans la pièce de ce panneau.",
       "sourceHash": "26feb6e1dd1692c1088699da59c69d419a4a560d9003d7b13d55fdaa0aa6a172",
       "state": "machine-cross-checked"
     },
@@ -439,7 +439,7 @@
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.sensors_no_area": {
-      "text": "Aucune zone",
+      "text": "Aucune pièce",
       "sourceHash": "3fd59f11b54e96933a2b02aa304ac4702497072e362651bddfe49cffc8ba393d",
       "state": "machine-cross-checked"
     },
@@ -654,7 +654,7 @@
       "state": "machine-cross-checked"
     },
     "configure.badge.preview": {
-      "text": "Aperçu",
+      "text": "Version préliminaire",
       "sourceHash": "5975cf1bba432391c94667f5886225f69377c0aa8b9fa21fddfb21c89bcf9092",
       "state": "machine-cross-checked"
     },
@@ -684,7 +684,7 @@
       "state": "machine-cross-checked"
     },
     "configure.brightness.focus_to_load": {
-      "text": "Placez le curseur ici pour charger les capteurs d’éclairement Home Assistant.",
+      "text": "Placez le focus sur ce champ pour charger les capteurs d’éclairement Home Assistant.",
       "sourceHash": "17f6cb65300b343bdaa7f8133b90fdd44aef0e76d730956404f4e85255bdfab5",
       "state": "machine-cross-checked"
     },
@@ -714,7 +714,7 @@
       "state": "machine-cross-checked"
     },
     "configure.brightness.minute_buckets": {
-      "text": " · {count} tranches d’une minute",
+      "text": " · tranches de {count} min",
       "sourceHash": "3a2141eeca1428c7b0e373581cb4b6974273cf866f16904b1f17c73e65e3977b",
       "state": "machine-cross-checked"
     },
@@ -754,7 +754,7 @@
       "state": "machine-cross-checked"
     },
     "configure.brightness.resume_auto": {
-      "text": "Reprendre le mode auto",
+      "text": "Reprendre le mode entièrement auto",
       "sourceHash": "c83cd37928e25326389e1a1bb82ca363d3436de99b1722833c08c6965ca735fa",
       "state": "machine-cross-checked"
     },
@@ -1169,7 +1169,7 @@
       "state": "machine-cross-checked"
     },
     "configure.exposure.expose_title": {
-      "text": "Masqué dans Home Assistant — cliquez pour l’exposer",
+      "text": "Non exposé à Home Assistant — cliquez pour l’exposer",
       "sourceHash": "b08fdfe608433be2531aaf092763f77ca8a2a26ba55a018ced56a51d98f2c821",
       "state": "machine-cross-checked"
     },
@@ -1179,7 +1179,7 @@
       "state": "machine-cross-checked"
     },
     "configure.exposure.hidden": {
-      "text": "Masqué dans Home Assistant",
+      "text": "Non exposé à Home Assistant",
       "sourceHash": "0f75fa073e40f7e53dca80d45f440f414483e9b08065923db4e5d9118c2073d1",
       "state": "machine-cross-checked"
     },
@@ -1384,7 +1384,7 @@
       "state": "machine-cross-checked"
     },
     "configure.oauth.open_sign_in": {
-      "text": "Ouvrir la connexion",
+      "text": "Ouvrir la page de connexion",
       "sourceHash": "c766817ace23b0a631e0fc10b24576d12fd716fe3c26705eca57a31a23d278e1",
       "state": "machine-cross-checked"
     },
@@ -1899,7 +1899,7 @@
       "state": "machine-cross-checked"
     },
     "configure.renderer.pending": {
-      "text": "Enregistré ; pas encore sur le tableau de bord.",
+      "text": "Enregistré ; pas encore appliqué au tableau de bord.",
       "sourceHash": "44013c8871c7f55df0a65f5c8d41f6f23b275a63586cc1091488eaad2e84b82b",
       "state": "machine-cross-checked"
     },

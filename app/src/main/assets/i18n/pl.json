@@ -644,7 +644,7 @@
    "state": "machine-cross-checked"
   },
   "configure.brightness.daily_learning": {
-   "text": "Codzienne uczenie światła otoczenia",
+   "text": "Uczenie dobowego wzorca oświetlenia",
    "sourceHash": "d9f73b481b834be66de36755506fda88fe16fc0c1956a00e8194cc37a121655d",
    "state": "machine-cross-checked"
   },
@@ -654,7 +654,7 @@
    "state": "machine-cross-checked"
   },
   "configure.brightness.earlier_weekly_range": {
-   "text": " · wcześniejsze dane wyświetlane w przedziale tygodniowym",
+   "text": " · wcześniejsze dane jako zakres min–maks z tygodnia",
    "sourceHash": "ffe18e02d3f72a037a299602b0beb5cc9ae458db16fafd0939da887072028ca3",
    "state": "machine-cross-checked"
   },
@@ -664,7 +664,7 @@
    "state": "machine-cross-checked"
   },
   "configure.brightness.focus_to_load": {
-   "text": "Kliknij pole, aby załadować czujniki natężenia oświetlenia Home Assistant.",
+   "text": "Ustaw fokus w polu, aby wczytać czujniki natężenia oświetlenia z Home Assistant.",
    "sourceHash": "17f6cb65300b343bdaa7f8133b90fdd44aef0e76d730956404f4e85255bdfab5",
    "state": "machine-cross-checked"
   },
@@ -694,7 +694,7 @@
    "state": "machine-cross-checked"
   },
   "configure.brightness.minute_buckets": {
-   "text": " · przedziały minutowe: {count}",
+   "text": " · przedziały {count}-minutowe",
    "sourceHash": "3a2141eeca1428c7b0e373581cb4b6974273cf866f16904b1f17c73e65e3977b",
    "state": "machine-cross-checked"
   },
@@ -944,7 +944,7 @@
    "state": "machine-cross-checked"
   },
   "configure.display.sizing": {
-   "text": "Rozmiar ekranu",
+   "text": "Rozmiar wyświetlacza",
    "sourceHash": "75aebbbcd5f71341cc126ea916a97a7a1ece8578d4c559f53039d4228fec6d57",
    "state": "machine-cross-checked"
   },
@@ -1669,7 +1669,7 @@
    "state": "machine-cross-checked"
   },
   "configure.voice.configure_wake_word_first": {
-   "text": "Najpierw skonfiguruj słowo aktywujące powyżej.",
+   "text": "Najpierw ustaw słowo budzące w polu powyżej.",
    "sourceHash": "29db9e0656abb9d76014f07d2f3faac2ece244b4b3e8c217ae984de03ab4aff8",
    "state": "machine-cross-checked"
   },
@@ -1759,7 +1759,7 @@
    "state": "machine-cross-checked"
   },
   "configure.voice.microphone_muted": {
-   "text": "Mikrofon wyciszony. Panel nic nie słyszy, dopóki mikrofon nie zostanie włączony.",
+   "text": "Mikrofon jest wyciszony. Panel nic nie słyszy do chwili cofnięcia wyciszenia mikrofonu.",
    "sourceHash": "1c8015177506eead973a22ded414317f38c61b3a5c615315b2467e717f7f7c87",
    "state": "machine-cross-checked"
   },

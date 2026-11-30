@@ -576,7 +576,7 @@
     "configure.auto_sleep.value.lease_expired": {
       "sourceHash": "5cb259acb0d490eee8a52312868848492ced856e24a4d26b07f238aed5d5d9a4",
       "state": "machine-cross-checked",
-      "text": "Concessione scaduta"
+      "text": "Tempo di mantenimento attivo scaduto"
     },
     "configure.auto_sleep.value.live": {
       "sourceHash": "b64ac05f17e64d037db81a98f51e2688216e292ae9748f979f04dfbac49fd7fc",
@@ -624,7 +624,7 @@
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.value.source_activity_lease": {
-      "text": "Durata attività della fonte",
+      "text": "Validità attività della fonte",
       "sourceHash": "93f2b55eedc32def17bde4d6e631e57bd3406c63aec017be0327130d7fd57cc6",
       "state": "machine-cross-checked"
     },
@@ -671,7 +671,7 @@
     "configure.brightness.days_drawn": {
       "sourceHash": "22510ad6fa1c6865498fbbf6eb06cfe92bd5e3527e6849e62426a16e934cb1bf",
       "state": "machine-cross-checked",
-      "text": "{count} giorni tracciati singolarmente"
+      "text": "Giorni tracciati singolarmente: {count}"
     },
     "configure.brightness.earlier_weekly_range": {
       "sourceHash": "ffe18e02d3f72a037a299602b0beb5cc9ae458db16fafd0939da887072028ca3",
@@ -686,7 +686,7 @@
     "configure.brightness.focus_to_load": {
       "sourceHash": "17f6cb65300b343bdaa7f8133b90fdd44aef0e76d730956404f4e85255bdfab5",
       "state": "machine-cross-checked",
-      "text": "Seleziona per caricare i sensori di illuminamento di Home Assistant."
+      "text": "Porta il focus sul campo per caricare i sensori di illuminamento di Home Assistant."
     },
     "configure.brightness.history_none": {
       "sourceHash": "f9b4b91dfd8e0c7c28521809000f4e2c168b76565864ea842aeda33484dfa8f8",
@@ -716,7 +716,7 @@
     "configure.brightness.minute_buckets": {
       "sourceHash": "3a2141eeca1428c7b0e373581cb4b6974273cf866f16904b1f17c73e65e3977b",
       "state": "machine-cross-checked",
-      "text": " · {count} intervalli da un minuto"
+      "text": " · intervalli da {count} min"
     },
     "configure.brightness.new_history_loading": {
       "sourceHash": "f7b80f7520a1d24d417104888dff804ba685028d6e55c64d5d9d1b6c4e13f9ab",
@@ -814,7 +814,7 @@
       "text": "Aggiornamento sorgente luce ambientale… · Sorgente: {source}"
     },
     "configure.brightness.sources_available": {
-      "text": "Sono disponibili {count} sorgenti di illuminamento. Se vuoto, usa il sensore del pannello.",
+      "text": "Sorgenti di illuminamento disponibili: {count}. Lascia vuoto per usare il sensore del pannello.",
       "sourceHash": "fe7de22f40d775fb2cd572245be9319f093b17dba2fd588af64bfed7faa1caa5",
       "state": "machine-cross-checked"
     },
@@ -1311,7 +1311,7 @@
     "configure.oauth.browser_recommended": {
       "sourceHash": "cf970982eab16b244e4b741429787443be4627c11c694862e71bd2b3981661b5",
       "state": "machine-cross-checked",
-      "text": "È consigliato l'accesso dal browser; il token a lungo termine resta disponibile come opzione avanzata."
+      "text": "È consigliato l'accesso dal browser; il token a lungo termine resta disponibile come alternativa avanzata."
     },
     "configure.oauth.browser_sign_in": {
       "sourceHash": "5db278ec4eec0987c1ef9ed55e817c498622433d61be782224386d481f9fd11b",
@@ -2001,12 +2001,12 @@
     "configure.time.days_ago": {
       "sourceHash": "b9724f3a20eef5c65ae4af50856f38f0338d73fc80f01b8829d5faa2477ef331",
       "state": "machine-cross-checked",
-      "text": "{count} giorni fa"
+      "text": "{count} g fa"
     },
     "configure.time.hours_ago": {
       "sourceHash": "20c1a815375f840035e51ecfbf6c1c339b0d2764248e8134ba2695b9d79233ed",
       "state": "machine-cross-checked",
-      "text": "{count} ore fa"
+      "text": "{count} h fa"
     },
     "configure.time.just_now": {
       "sourceHash": "7ddb44d8a533a7535d85cedddf35d7f3414632ad4e10a0d7ca697723e1d97993",
@@ -2016,7 +2016,7 @@
     "configure.time.minutes_ago": {
       "sourceHash": "6bf264f3fc92ac66510a3b9279e1c08391841c9e78bd0e9bbe3ea6d624feb426",
       "state": "machine-cross-checked",
-      "text": "{count} minuti fa"
+      "text": "{count} min fa"
     },
     "configure.time.updated": {
       "sourceHash": "f30f0038ab9360511cab3626792d2c21140065599d0e2d78bca81a55b116ba63",
@@ -2041,7 +2041,7 @@
     "configure.voice.configure_wake_word_first": {
       "sourceHash": "29db9e0656abb9d76014f07d2f3faac2ece244b4b3e8c217ae984de03ab4aff8",
       "state": "machine-cross-checked",
-      "text": "Configura prima la parola di attivazione."
+      "text": "Configura prima una parola di attivazione qui sopra."
     },
     "configure.voice.download_author": {
       "text": "Di {author}",

@@ -79,7 +79,7 @@
    "state": "machine-cross-checked"
   },
   "configure.advanced.show": {
-   "text": "Показати {count} розширених налаштувань",
+   "text": "Показати розширені налаштування ({count})",
    "sourceHash": "9434fab91d8b47be7204cbac457ef3d8a6deb989c492c3a3fd07cd7fc3f234a1",
    "state": "machine-cross-checked"
   },
@@ -109,7 +109,7 @@
    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.activity": {
-   "text": "Активність у режимі автоматичного сну",
+   "text": "Активність для автоматичного сну",
    "sourceHash": "2881db2f92f7c139d4f0856ff75de63b3784b62c7b8c629a23de3943f1b77111",
    "state": "machine-cross-checked"
   },
@@ -179,17 +179,17 @@
    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.clear": {
-   "text": "Вільно",
+   "text": "Не виявлено",
    "sourceHash": "83b12c2216efb4fdc924e1deb5182e905e4926ed0c1c324d467107f46d5a26a9",
    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.clear_lower": {
-   "text": "вільно",
+   "text": "не виявлено",
    "sourceHash": "913a4cb91be20332f3559f8070255d7ac3e6228bb423f4441551d3f783e7d4f4",
    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.clear_sleep": {
-   "text": "Вільно / Сон",
+   "text": "Не виявлено / Сон",
    "sourceHash": "4728051aef17473f3d71fc1a5275829c4d54ee568764bf4eda95c869348a9bff",
    "state": "machine-cross-checked"
   },
@@ -404,7 +404,7 @@
    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.sensors_automatic": {
-   "text": "Автоматично: датчики руху, зайнятості та присутності в зоні цього панеля.",
+   "text": "Автоматично: датчики руху, зайнятості та присутності в приміщенні цієї панелі.",
    "sourceHash": "26feb6e1dd1692c1088699da59c69d419a4a560d9003d7b13d55fdaa0aa6a172",
    "state": "machine-cross-checked"
   },
@@ -434,7 +434,7 @@
    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.sensors_no_area": {
-   "text": "Немає зони",
+   "text": "Немає приміщення",
    "sourceHash": "3fd59f11b54e96933a2b02aa304ac4702497072e362651bddfe49cffc8ba393d",
    "state": "machine-cross-checked"
   },
@@ -634,7 +634,7 @@
    "state": "machine-cross-checked"
   },
   "configure.badge.preview": {
-   "text": "Попередній перегляд",
+   "text": "Попередня версія",
    "sourceHash": "5975cf1bba432391c94667f5886225f69377c0aa8b9fa21fddfb21c89bcf9092",
    "state": "machine-cross-checked"
   },
@@ -694,7 +694,7 @@
    "state": "machine-cross-checked"
   },
   "configure.brightness.minute_buckets": {
-   "text": " · Хвилинних інтервалів: {count}",
+   "text": " · Інтервали тривалістю {count} хв",
    "sourceHash": "3a2141eeca1428c7b0e373581cb4b6974273cf866f16904b1f17c73e65e3977b",
    "state": "machine-cross-checked"
   },
@@ -1029,7 +1029,7 @@
    "state": "machine-cross-checked"
   },
   "configure.group.display": {
-   "text": "Відображення",
+   "text": "Дисплей",
    "sourceHash": "34e108c0896d0158ca4f2797d4f12a143943803be2151aa5d2136ea1bcd9a468",
    "state": "machine-cross-checked"
   },
@@ -1189,7 +1189,7 @@
    "state": "machine-cross-checked"
   },
   "configure.oauth.panel_reachability": {
-   "text": "Щоб завершити вхід, цей браузер має мати доступ до адреси панелі. Якщо доступу немає, відкрийте налаштування з мережі панелі або увійдіть безпосередньо на панелі.",
+   "text": "Щоб завершити вхід, браузер має мати доступ до адреси панелі. Якщо доступу немає, відкрийте «Налаштування» з мережі панелі або увійдіть безпосередньо на панелі.",
    "sourceHash": "f7ee3e4333f5fae799f75a5610c7c5841932d0a5a5b3bd32f19183136611ce89",
    "state": "machine-cross-checked"
   },
@@ -1734,7 +1734,7 @@
    "state": "english-fallback"
   },
   "configure.voice.import_guide": {
-   "text": "Як навчити власне слово активації",
+   "text": "Як навчити модель для власного слова активації",
    "sourceHash": "5a8bf4330ceea02e5f36f113f6beac65fbf27c8ac589ac557dcfed326d559913",
    "state": "machine-cross-checked"
   },
@@ -1749,7 +1749,7 @@
    "state": "machine-cross-checked"
   },
   "configure.voice.import_wake_word": {
-   "text": "Імпортувати навчене слово активації",
+   "text": "Імпортувати навчену модель слова активації",
    "sourceHash": "67ca4b530450a4ac62a77d2916c15496edc7a423f82f7639dd6ff386eddee540",
    "state": "machine-cross-checked"
   },
@@ -12444,7 +12444,7 @@
    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.panel_setup_help": {
-   "text": "Використовує відкалібровану присутність біля цієї панелі. Спершу налаштуйте наближення; автоматичний сон призупиняється, якщо датчик недоступний.",
+   "text": "Використовує відкаліброване виявлення присутності біля цієї панелі. Спершу налаштуйте датчик наближення; автоматичний сон призупиняється, якщо датчик недоступний.",
    "sourceHash": "cdb0778f8a3ee174e25f92b9caf13755073d1df3c8d9c280503eb2555871fed2",
    "state": "machine-cross-checked"
   },

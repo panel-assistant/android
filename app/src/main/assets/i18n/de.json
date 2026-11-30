@@ -714,7 +714,7 @@
       "state": "machine-cross-checked"
     },
     "configure.brightness.minute_buckets": {
-      "text": " · {count} Minutenintervalle",
+      "text": " · {count} Min. pro Intervall",
       "sourceHash": "3a2141eeca1428c7b0e373581cb4b6974273cf866f16904b1f17c73e65e3977b",
       "state": "machine-cross-checked"
     },
@@ -1169,7 +1169,7 @@
       "state": "machine-cross-checked"
     },
     "configure.exposure.expose_title": {
-      "text": "In Home Assistant ausgeblendet — zum Freigeben klicken",
+      "text": "Für Home Assistant nicht freigegeben — zum Freigeben klicken",
       "sourceHash": "b08fdfe608433be2531aaf092763f77ca8a2a26ba55a018ced56a51d98f2c821",
       "state": "machine-cross-checked"
     },
@@ -1179,12 +1179,12 @@
       "state": "machine-cross-checked"
     },
     "configure.exposure.hidden": {
-      "text": "In Home Assistant ausgeblendet",
+      "text": "Für Home Assistant nicht freigegeben",
       "sourceHash": "0f75fa073e40f7e53dca80d45f440f414483e9b08065923db4e5d9118c2073d1",
       "state": "machine-cross-checked"
     },
     "configure.exposure.hide_title": {
-      "text": "Für Home Assistant freigegeben — zum Ausblenden klicken",
+      "text": "Für Home Assistant freigegeben — zum Entziehen klicken",
       "sourceHash": "17c904c6124636a4c4eb0337c86bc636e15e675e2256ec752dc8cb918b58c01c",
       "state": "machine-cross-checked"
     },
@@ -1239,7 +1239,7 @@
       "state": "machine-cross-checked"
     },
     "configure.group.ha_reporting_note": {
-      "text": " · Home Assistant-Berichte",
+      "text": " · Meldungen an Home Assistant",
       "sourceHash": "2122476a018a2cae123346c82932ad9882b567190b4b81df0b65027341111eef",
       "state": "machine-cross-checked"
     },
@@ -1389,7 +1389,7 @@
       "state": "machine-cross-checked"
     },
     "configure.oauth.panel_reachability": {
-      "text": "Zum Abschließen der Anmeldung muss dieser Browser die Adresse des Panels erreichen. Falls das nicht möglich ist, öffne Konfigurieren aus dem Netzwerk des Panels oder melde dich direkt am Panel an.",
+      "text": "Zum Abschließen der Anmeldung muss dieser Browser die Adresse des Panels erreichen. Andernfalls öffne „Konfiguration“ im Netzwerk des Panels oder melde dich direkt am Panel an.",
       "sourceHash": "f7ee3e4333f5fae799f75a5610c7c5841932d0a5a5b3bd32f19183136611ce89",
       "state": "machine-cross-checked"
     },
@@ -2129,7 +2129,7 @@
       "state": "machine-cross-checked"
     },
     "configure.voice.microphone_muted": {
-      "text": "Mikrofon stummgeschaltet. Das Panel hört nichts, bis sein Mikrofon wieder eingeschaltet ist.",
+      "text": "Mikrofon stummgeschaltet. Das Panel hört nichts, bis die Stummschaltung des Mikrofons aufgehoben wird.",
       "sourceHash": "1c8015177506eead973a22ded414317f38c61b3a5c615315b2467e717f7f7c87",
       "state": "machine-cross-checked"
     },

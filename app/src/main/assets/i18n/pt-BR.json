@@ -309,7 +309,7 @@
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.included": {
-      "text": "incluído",
+      "text": "incluída",
       "sourceHash": "7f0f70e643bcb02dfc5f7e678cc06d692e53875ee9ead594e50bae7d3354b305",
       "state": "machine-cross-checked"
     },
@@ -339,7 +339,7 @@
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.manual_override": {
-      "text": "Substituição manual: {state}",
+      "text": "Controle manual da tela: {state}",
       "sourceHash": "4bc8faafa960b63173114d6ddc443e477303a41f4e648438e74c819aec55edb1",
       "state": "machine-cross-checked"
     },
@@ -519,17 +519,17 @@
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.summary_accessible": {
-      "text": "Área do Home Assistant: {area} · Fase: {phase} · Motivo: {reason} · Atraso aprendido: {delay} · Fontes: {count} · Substituição manual da tela: {state}",
+      "text": "Área do Home Assistant: {area} · Fase: {phase} · Motivo: {reason} · Atraso aprendido: {delay} · Fontes: {count} · Controle manual da tela: {state}",
       "sourceHash": "f1dcfd36e4d02143027d8dcafd61b6aa90e72aaed405edabe9fbee6599149de6",
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.suppressed_lower": {
-      "text": "suprimido",
+      "text": "suprimida",
       "sourceHash": "f63d5b6b4de4fca716f2be8a179211b92682dc2e030b7063aea1d4a210f40033",
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.suppressed_suffix": {
-      "text": " · Suprimido",
+      "text": " · Suprimida",
       "sourceHash": "aef22950fc7f0def0168ad339d096caa458d6c00e7651196b2b21674ca758b80",
       "state": "machine-cross-checked"
     },

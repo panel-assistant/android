@@ -201,7 +201,7 @@
     "configure.auto_sleep.click_suppress": {
       "sourceHash": "e5a224eb62bd80882d63054d0856259c73d05eefb977f647c1ba6662a787a866",
       "state": "machine-cross-checked",
-      "text": "点击以停用此活动源"
+      "text": "点击以排除此活动源"
     },
     "configure.auto_sleep.delay_sources": {
       "sourceHash": "06a133492c219f08226ca11a8e430fb8beb55a478c5ce681d9ca211a5fd5277d",
@@ -516,12 +516,12 @@
     "configure.auto_sleep.suppressed_lower": {
       "sourceHash": "f63d5b6b4de4fca716f2be8a179211b92682dc2e030b7063aea1d4a210f40033",
       "state": "machine-cross-checked",
-      "text": "已停用"
+      "text": "已排除"
     },
     "configure.auto_sleep.suppressed_suffix": {
       "sourceHash": "aef22950fc7f0def0168ad339d096caa458d6c00e7651196b2b21674ca758b80",
       "state": "machine-cross-checked",
-      "text": " · 已停用"
+      "text": " · 已排除"
     },
     "configure.auto_sleep.timestamps_unreadable": {
       "sourceHash": "e92b03d3c12c9ff62897a7e3b1bff6466f8c0a2b9ac1fd0a6e1dce3133a1b080",
@@ -1034,7 +1034,7 @@
       "state": "machine-cross-checked"
     },
     "configure.enum.dashboard_theme.ambient": {
-      "text": "环境",
+      "text": "跟随环境光",
       "sourceHash": "44bb0e5fb3702293c83edb7bdaefd20b9521497b1648f0db735696698e8950de",
       "state": "machine-cross-checked"
     },
@@ -1834,7 +1834,7 @@
       "state": "machine-cross-checked"
     },
     "configure.proximity.title": {
-      "text": "存在与唤醒",
+      "text": "在场感应与唤醒",
       "sourceHash": "285ddd52ae6ab42b287d85dbaa0dd509fece2d3cb53dbb3cde9c1c7915e5b4f8",
       "state": "machine-cross-checked"
     },
@@ -1874,7 +1874,7 @@
       "text": "{package} · 已配置外部渲染器"
     },
     "configure.renderer.pending": {
-      "text": "已保存；仪表盘上尚未显示。",
+      "text": "已保存，尚未在仪表盘上生效。",
       "sourceHash": "44013c8871c7f55df0a65f5c8d41f6f23b275a63586cc1091488eaad2e84b82b",
       "state": "machine-cross-checked"
     },
@@ -2131,7 +2131,7 @@
     "configure.voice.preferred_pipeline": {
       "sourceHash": "9a789161001e3b76ebe9ac218c75adf8be5646374ffb1dcca89748408b0371ea",
       "state": "machine-cross-checked",
-      "text": "首选管道"
+      "text": "首选流水线"
     },
     "configure.voice.tuning.cancel": {
       "text": "取消",
