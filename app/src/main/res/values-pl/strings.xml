@@ -69,7 +69,7 @@
     <string name="sign_in_rejected_fix">Rozwiązanie: otwórz %1$s → Połączenie z Home Assistant, a następnie użyj opcji „Logowanie przez przeglądarkę”. Pulpit odświeży się automatycznie po zmianie logowania.</string>
     <string name="dashboard_reconnecting">Ponowne łączenie z Home Assistant…</string>
     <string name="dashboard_unreachable_retry">Ponowna próba co %1$d–%2$d s.</string>
-    <string name="web_viewer_too_old_title">Przeglądarka internetowa tego panelu jest zbyt stara</string>
+    <string name="web_viewer_too_old_title">Komponent WebView na tym panelu jest zbyt stary</string>
     <string name="web_viewer_too_old_detail">Wbudowany pulpit wymaga nowszej wersji Android System WebView niż zainstalowana na tym panelu. Inna aplikacja pulpitu na tym panelu może nadal działać.</string>
     <string name="checking_ha_compatibility">Sprawdzanie zgodności z Home Assistant</string>
     <string name="checking_ha_compatibility_detail">Sprawdzanie, czy ta wersja Home Assistant współpracuje z pulpitem panelu, przed jego otwarciem.</string>
@@ -140,7 +140,7 @@
     <string name="guard_db_journal_status">Dziennik root: %1$s · generacja %2$d</string>
     <string name="guard_db_outcome">" · wynik %1$s"</string>
     <string name="guard_db_deadline">Ostateczny termin: %1$d elapsed-ms</string>
-    <string name="guard_db_forward_deadline">" · dalej: %1$d"</string>
+    <string name="guard_db_forward_deadline">" · kolejne kroki do: %1$d"</string>
     <string name="guard_db_unreachable">Narzędzie Root Helper uruchamia się ponownie lub jest niedostępne. Nie wolno wprowadzać żadnych zmian.</string>
     <string name="guard_db_malformed">Odpowiedź dziennika root jest nieprawidłowa. Odzyskiwanie zostało wstrzymane.</string>
     <string name="guard_db_unsupported">Zainstalowany pomocnik nie może przeprowadzić tego odzyskiwania. Odzyskiwanie jest wstrzymane.</string>
@@ -149,12 +149,12 @@
     <string name="approval_exact_detail">Przed zatwierdzeniem sprawdź działanie i dokładne dane żądania.\n\nSzczegóły żądania (angielski):\n%1$s\n\nDokładne żądanie od %2$s. Zatwierdzenie jest jednorazowe i wygasa.</string>
     <string name="camera_channel">Aparat</string>
     <string name="camera_in_use">Aparat jest w użyciu</string>
-    <string name="storage_health_channel">Stan pamięci</string>
-    <string name="storage_health_channel_description">Krytyczne awarie pamięci panelu i SQLite</string>
+    <string name="storage_health_channel">Stan pamięci masowej</string>
+    <string name="storage_health_channel_description">Krytyczne awarie pamięci masowej panelu i SQLite</string>
     <string name="panel_agent_channel_description">Agent sprzętowy panelu dla Home Assistant</string>
-    <string name="storage_pressure_title">Krytyczne obciążenie pamięci panelu/bazy danych</string>
+    <string name="storage_pressure_title">Krytyczny stan pamięci masowej lub bazy danych panelu</string>
     <string name="storage_capacity_suffix">" (%1$d MiB wolnego miejsca w systemie plików)"</string>
-    <string name="storage_pressure_body">Obciążenie pamięci lub plików bazy danych jest krytyczne%1$s. Otwórz Panel Assistant i sprawdź wolne miejsce oraz przyrost WAL przed zmianą konfiguracji.</string>
+    <string name="storage_pressure_body">Wykorzystanie pamięci masowej lub rozmiar plików bazy danych osiągnęły poziom krytyczny%1$s. Otwórz Panel Assistant i sprawdź wolne miejsce oraz przyrost WAL przed zmianą konfiguracji.</string>
     <string name="database_attention_title">Baza danych panelu wymaga uwagi</string>
     <string name="database_during_suffix">" podczas %1$s"</string>
     <string name="database_full_body">Zapis do bazy danych panelu%1$s nie powiódł się, gdy pamięć masowa była pełna. Otwórz Panel Assistant; odzyskiwanie nie zostało jeszcze zweryfikowane.</string>

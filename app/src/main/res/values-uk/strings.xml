@@ -66,7 +66,7 @@
     <string name="home_assistant_unresponsive_detail">Сторінка завантажилася, але панель не може нею керувати, тому ніщо на інформаційній панелі не працювало б. Панель продовжує спроби. Якщо збій повторюватиметься, веб-переглядач потрібно оновити або відновити; він називається Android System WebView, і перевстановлення тієї самої збірки відновлює пошкоджений.</string>
     <string name="sign_in_rejected_title">Вхід у Home Assistant відхилено</string>
     <string name="sign_in_rejected_terminal_detail">Збережений вхід у Home Assistant перестав працювати, тому панель припинила повторні спроби.</string>
-    <string name="sign_in_rejected_fix">Як виправити: відкрийте %1$s → «З’єднання з Home Assistant», потім скористайтеся входом через браузер. Інформаційна панель автоматично перезавантажиться після зміни даних входу.</string>
+    <string name="sign_in_rejected_fix">Як виправити: відкрийте %1$s → «З’єднання з Home Assistant», потім натисніть «Вхід через браузер». Інформаційна панель автоматично перезавантажиться після зміни даних входу.</string>
     <string name="dashboard_reconnecting">Повторне підключення до Home Assistant…</string>
     <string name="dashboard_unreachable_retry">Нова спроба кожні %1$d–%2$d с.</string>
     <string name="web_viewer_too_old_title">Веб-переглядач цієї панелі занадто застарілий</string>
@@ -94,7 +94,7 @@
     <string name="ha_transport_protocol">Відповідь не є дійсними даними конфігурації Home Assistant. Перевірте, чи немає проксі-сервера або порталу авторизації.</string>
     <string name="ha_transport_unknown">З’єднання не вдалося встановити з причини, яку панель не змогла класифікувати.</string>
     <string name="ha_sign_in_page_failed">Сторінка входу Home Assistant не завантажується</string>
-    <string name="ha_sign_in_page_failed_detail">«Налаштувати» відкриває налаштування цієї панелі. Перевірте там адресу Home Assistant або скористайтеся входом через браузер на тій самій сторінці.</string>
+    <string name="ha_sign_in_page_failed_detail">«Налаштувати» відкриває налаштування цієї панелі. Перевірте там адресу Home Assistant або натисніть «Вхід через браузер» на тій самій сторінці.</string>
     <string name="no_dashboard_title">Цей обліковий запис не має інформаційної панелі, яку можна відкрити</string>
     <string name="no_dashboard_detail">Home Assistant не має жодної інформаційної панелі, яку дозволено відкривати обліковому запису панелі. Створіть її в Home Assistant або надайте обліковому запису доступ до наявної. Панель продовжує перевірку.</string>
     <string name="no_dashboard_cache_clear_detail">Home Assistant не має жодної інформаційної панелі, яку дозволено відкривати обліковому запису панелі. Панель також не змогла очистити збережену інформаційну панель. Створіть її в Home Assistant або надайте обліковому запису доступ до наявної. Панель продовжує спроби.</string>
@@ -140,7 +140,7 @@
     <string name="guard_db_journal_status">Журнал root: %1$s · генерація %2$d</string>
     <string name="guard_db_outcome">" · результат %1$s"</string>
     <string name="guard_db_deadline">Жорсткий кінцевий термін: %1$d мс від завантаження</string>
-    <string name="guard_db_forward_deadline">" · вперед: %1$d"</string>
+    <string name="guard_db_forward_deadline">" · термін виконання наступних кроків: %1$d"</string>
     <string name="guard_db_unreachable">Допоміжна служба з правами суперкористувача перезапускається або недоступна. Зміни не допускаються.</string>
     <string name="guard_db_malformed">Відповідь журналу root має неправильний формат. Відновлення призупинено.</string>
     <string name="guard_db_unsupported">Встановлений допоміжний модуль не може виконати це відновлення. Відновлення призупинено.</string>
