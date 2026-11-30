@@ -28,7 +28,10 @@ internal data class HomeAssistantVersion(val year: Int, val month: Int, val patc
             return HomeAssistantVersion(values[0], values[1], values[2])
         }
 
-        private val VERSION = Regex("^(\\d{4})\\.(\\d{1,2})\\.(\\d{1,3})$")
+        /** A Home Assistant pre-release (`2026.12.0b2`, `2026.12.0rc1`, `2026.12.0.dev20261129`) counts as
+         *  the release it precedes: its suffix is matched and ignored, so beta and dev Core installs get the
+         *  dashboard rather than parking at `version_unverifiable`. */
+        private val VERSION = Regex("^(\\d{4})\\.(\\d{1,2})\\.(\\d{1,3})(?:b\\d{1,3}|rc\\d{1,3}|\\.dev\\d{1,14})?$")
     }
 }
 
