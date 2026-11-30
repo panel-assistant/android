@@ -14,7 +14,9 @@ import io.panelassistant.android.presenceMode
 import io.panelassistant.android.resolveLegacyPanelPresence
 import android.util.Log
 import io.panelassistant.android.Config
+import io.panelassistant.android.dashboard.EntityCatalogStore
 import io.panelassistant.android.device.DeviceProfile
+import io.panelassistant.android.device.profile.RuntimeProfileRegistry
 import io.panelassistant.android.metrics.PanelMetrics
 import io.panelassistant.android.metrics.RoomClimate
 import java.util.Locale
@@ -148,7 +150,7 @@ internal fun environmentalEndpointJson(
  * hardware-neutral fixed calibration. Device-native proximity values never become HA state: HA sees only a
  * calibrated binary and, when trustworthy, a fleet-normalized 0 (far) to 100 (near) level.
  */
-class SensorReporter(
+class SensorReporter internal constructor(
     context: Context,
     private val config: Config,
     private val profile: DeviceProfile,
@@ -156,6 +158,10 @@ class SensorReporter(
     private val subscribeToTouches: ((() -> Unit) -> AutoCloseable?) = { callback ->
         io.panelassistant.android.control.PanelTouchObserver.shared(context).subscribeWithActivityFallback(callback)
     },
+    /** Where proximity calibrations are kept. */
+    private val proximityModels: (Context) -> ProximityModelStore = { SqliteProximityModelStore(EntityCatalogStore(it)) },
+    /** Every profile id a calibration of this same source may have been saved under. */
+    private val profileIds: () -> Collection<String> = { RuntimeProfileRegistry.bundledProfileIds(context) },
 ) {
     /** True while the screen is intended off, so a touch is the tap that wakes it. Set by the service. */
     @Volatile var screenDark: () -> Boolean = { false }
@@ -367,6 +373,8 @@ class SensorReporter(
             keepStoredInsideDriftBand = proximityKeepsStoredInsideDriftBand(proximityAcquisition),
             presenceMode = { config.presenceMode },
             onExplicitSave = { config.adoptHybridAfterSetup() },
+            store = proximityModels(appContext),
+            formerProfileIds = runCatching(profileIds).getOrDefault(emptyList()),
         )
         updateLearnedEligibility()
         resolveLegacyPresence()

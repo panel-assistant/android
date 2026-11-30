@@ -1471,10 +1471,17 @@ class RuntimeProfileRegistry internal constructor(
             Build.DISPLAY.orEmpty(),
         )
 
-        private fun bundledAssets(context: Context): Map<String, String> =
+        private fun bundledNames(context: Context): List<String> =
             context.applicationContext.assets.list(BUNDLED_PROFILE_DIR).orEmpty()
                 .filter { it.endsWith(".yaml") || it.endsWith(".yml") }
                 .sorted()
+
+        /** The bundled profiles' ids, which their file names carry (BundledProfileParityTest holds them equal). */
+        internal fun bundledProfileIds(context: Context): List<String> =
+            bundledNames(context).map { it.substringBeforeLast('.') }
+
+        private fun bundledAssets(context: Context): Map<String, String> =
+            bundledNames(context)
                 .associateWith { name ->
                     context.applicationContext.assets.open("$BUNDLED_PROFILE_DIR/$name").bufferedReader().use { it.readText() }
                 }
