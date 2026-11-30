@@ -133,7 +133,9 @@ internal class ServiceSystemControls(
     val usbDebugging by lazy { io.panelassistant.android.control.UsbDebuggingObserver(service) }
     private var usbDebuggingFeedback: io.panelassistant.android.control.UsbDebuggingFeedback? = null
 
-    private var accessibilityRestore: AutoCloseable? = null
+    private val accessibilityRestore = io.panelassistant.android.platform.AccessibilityRestoreRegistration(
+        isStopping = { teardownBoundary.isStopping },
+    )
 
     /** Closed first in onDestroy, before any early return, so even a partly built service releases it. */
     fun closeUsbDebuggingFeedback() {
@@ -142,27 +144,28 @@ internal class ServiceSystemControls(
 
     /** Closed in onDestroy beside the USB feedback, before any early return. */
     fun closeAccessibilityRestore() {
-        accessibilityRestore?.close()
+        accessibilityRestore.close()
     }
 
     /** Runtime lane, startup: put this app's accessibility service back if something removes it. */
     fun startAccessibilityRestore() {
-        if (accessibilityRestore != null || teardownBoundary.isStopping) return
-        accessibilityRestore = io.panelassistant.android.platform.AccessibilityRestoreObserver.observe(
-            service,
-            schedule = { delayMs, check ->
-                val job = scope.launch(Dispatchers.IO) {
-                    kotlinx.coroutines.delay(delayMs)
-                    check()
-                }
-                val cancel: () -> Unit = { job.cancel() }
-                cancel
-            },
-            isStopping = {
-                teardownBoundary.isStopping ||
-                    !io.panelassistant.android.util.GuardDbProcessAdmission.ordinaryMutationsAllowed()
-            },
-        )
+        accessibilityRestore.open {
+            io.panelassistant.android.platform.AccessibilityRestoreObserver.observe(
+                service,
+                schedule = { delayMs, check ->
+                    val job = scope.launch(Dispatchers.IO) {
+                        kotlinx.coroutines.delay(delayMs)
+                        check()
+                    }
+                    val cancel: () -> Unit = { job.cancel() }
+                    cancel
+                },
+                isStopping = {
+                    teardownBoundary.isStopping ||
+                        !io.panelassistant.android.util.GuardDbProcessAdmission.ordinaryMutationsAllowed()
+                },
+            )
+        }
     }
 
     fun buildLighting(preparedLed: LedController) {
