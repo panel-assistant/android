@@ -12694,7 +12694,7 @@
    "state": "machine-cross-checked"
   },
   "configure.adb_keep_off.hardened": {
-   "text": "Режим посиленої безпеки тримає ADB вимкненим. Щоб це змінити, перейдіть у звичайний режим безпосередньо на панелі.",
+   "text": "Режим «Hardened» тримає ADB вимкненим. Щоб це змінити, перейдіть у режим «Relaxed» безпосередньо на панелі.",
    "sourceHash": "f704d983d727c746f0c4b8ac8c894eadfca06968c6ea6e48c63640b09d9d7389",
    "state": "machine-cross-checked"
   },
@@ -12704,7 +12704,7 @@
    "state": "machine-cross-checked"
   },
   "configure.network_adb.hardened": {
-   "text": "Режим посиленої безпеки тримає ADB вимкненим. Щоб увімкнути «ADB через мережу», перейдіть у звичайний режим безпосередньо на панелі.",
+   "text": "Режим «Hardened» тримає ADB вимкненим. Щоб увімкнути «ADB через мережу», перейдіть у режим «Relaxed» безпосередньо на панелі.",
    "sourceHash": "d7f1c233561f6c39879253427c1d0830b804c38bba2f48d5e92a9d348d89c605",
    "state": "machine-cross-checked"
   },

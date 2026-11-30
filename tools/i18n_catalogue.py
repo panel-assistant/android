@@ -354,6 +354,9 @@ TARGET_LITERAL_EXCEPTIONS = {
     ("uk", "install.presentation.status_zigbee_legacy_watchdog"): ("LD_LIBRARY_PATH",),
     ("uk", "settings.kiosk_lock.help"): ("root",),
     ("uk", "api.approval.conditional"): ("Hardened",),
+    # The on-panel Ukrainian security dialog uses these exact mode names.
+    ("uk", "configure.adb_keep_off.hardened"): ("Hardened", "Relaxed"),
+    ("uk", "configure.network_adb.hardened"): ("Hardened", "Relaxed"),
     ("uk", "configure.oauth.enter_url"): ("URL",),
     ("uk", "configure.oauth.valid_url_first"): ("URL",),
     ("uk", "configure.proximity.detail.local"): ("Touch-to-wake",),
