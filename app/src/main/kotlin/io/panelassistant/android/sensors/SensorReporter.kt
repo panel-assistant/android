@@ -374,7 +374,11 @@ class SensorReporter internal constructor(
             presenceMode = { config.presenceMode },
             onExplicitSave = { config.adoptHybridAfterSetup() },
             store = proximityModels(appContext),
-            formerProfileIds = runCatching(profileIds).getOrDefault(emptyList()),
+            // Without the list, nothing saved under another profile is carried; the panel still starts.
+            formerProfileIds = runCatching(profileIds).getOrElse {
+                Log.w(TAG, "bundled profile ids could not be listed; proximity saved under another profile is not carried", it)
+                emptyList()
+            },
         )
         updateLearnedEligibility()
         resolveLegacyPresence()
