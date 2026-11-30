@@ -6836,7 +6836,7 @@
     "install.display.approval": {
       "sourceHash": "815c1f48a68f28f90917791a55c702e08b9b4acf37701d75caaa925a6a29ae73",
       "state": "machine-cross-checked",
-      "text": "永久更改显示密度或文字大小"
+      "text": "更改显示密度或文字大小（重启后保留）"
     },
     "install.display.badge.experimental": {
       "sourceHash": "748be63c87c9fad252fbd0a2e16d0bdd446d2f7acb456b820ed417e9b1f451df",
@@ -6984,7 +6984,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.backup_restored_selection_staged": {
-      "text": "配置文件目录已恢复；所选配置已暂存，等待受健康检查把关的重启。",
+      "text": "配置文件目录已恢复；所选配置已暂存，将在重启时应用，并在通过状态检查后保留。",
       "sourceHash": "aa91880b368b255aac60bb9778680a5b198e091df54e473a6f0bb3235a54f881",
       "state": "machine-cross-checked"
     },
@@ -7341,7 +7341,7 @@
     "install.presentation.restore_profiles_object_invalid": {
       "sourceHash": "d78738aebcd5ea1dfc4defcd4d0993450538457477490c07f5b2bad23b8ffe5f",
       "state": "machine-cross-checked",
-      "text": "配置文件对象无效"
+      "text": "配置文件数据对象无效"
     },
     "install.presentation.restore_request_rejected": {
       "sourceHash": "64ddbd6fc50543ab1864168d8cc4d9b31651a7398a21b69e5bb35c4edf0ae07f",
@@ -10089,7 +10089,7 @@
       "text": "正在保存确认…"
     },
     "runtime.power_safety.action.acknowledgeable": {
-      "text": "应用的 CPU/Wi-Fi 锁和无限超时已启用，但无法通过此面板的当前通道更改 Android 保持唤醒和 Doze 设置。可以隐藏这一特定注意事项；如果证据或功能发生变化，它将重新出现。",
+      "text": "应用已启用保持 CPU 和 Wi-Fi 活跃的保护，并将屏幕超时设为无限，但此面板的当前通道无法更改 Android 的保持唤醒和 Doze 设置。可隐藏此注意事项；如果证据或能力发生变化，它会重新出现。",
       "sourceHash": "54602ea6c3a55fe72a8109d82bb47beaad03647a29f9a4e04449c1d2b8e223fa",
       "state": "machine-cross-checked"
     },
@@ -10114,7 +10114,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.action.repair_limited": {
-      "text": "使用“修复电源安全”启用并验证应用的 CPU/Wi-Fi 锁和无限超时。无法通过此面板的当前通道更改 Android 保持唤醒和 Doze 设置。",
+      "text": "使用“修复电源安全”启用并验证应用的保护措施，使 CPU 和 Wi-Fi 保持活跃，并将屏幕超时设为无限。此面板的当前通道无法更改 Android 的保持唤醒和 Doze 设置。",
       "sourceHash": "4524b3525e8bddcd709de253886b1737e2e5afd6d19c89b90d3b0fddd7dd842a",
       "state": "machine-cross-checked"
     },
@@ -12056,7 +12056,7 @@
     "setup.renderer.action.open_dashboard_setting": {
       "sourceHash": "c5d268cd415c70ca4aea5846a37468004b27384beabc5f9ca171e7ed1ecb484d",
       "state": "machine-cross-checked",
-      "text": "打开“仪表盘”设置"
+      "text": "打开“仪表盘应用”设置"
     },
     "setup.renderer.failure.explanation": {
       "sourceHash": "89457edb6167b9b02c6b64d12b9b1816eb9f7fec76ba11facc009ebd59d1d9fa",

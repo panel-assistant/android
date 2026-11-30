@@ -2644,7 +2644,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.banner.schema_rollback.configure_action": {
-      "text": "Verifique Configurar →",
+      "text": "Revise a aba Configurar →",
       "sourceHash": "d8ec542d4afb557de9d173fa65c10ad47c3b9357a741084ceb548c815c8df1af",
       "state": "machine-cross-checked"
     },
@@ -5714,7 +5714,7 @@
       "state": "machine-cross-checked"
     },
     "entities.reset.complete_no_scan": {
-      "text": "Redefinição concluída. Evidências aprendidas, substituições manuais e decisões de ignorar verificações de segurança foram removidas. A assinatura ativa atual foi mantida, mas a nova varredura não foi iniciada; use {scan_action} para tentar novamente.",
+      "text": "Redefinição concluída. Evidências aprendidas, substituições manuais e decisões de ignorar verificações de segurança foram removidas. A assinatura ativa atual foi mantida, mas a nova varredura não foi iniciada; use o botão “{scan_action}” para tentar novamente.",
       "sourceHash": "f0198d70c226424f7a78ff65f1545e155230fd732de12e08ed4474cbaf7451c6",
       "state": "machine-cross-checked"
     },
@@ -6999,7 +6999,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.backup_restored_selection_staged": {
-      "text": "Catálogo de perfis restaurado; seleção preparada para reinício condicionado a verificações de saúde.",
+      "text": "Catálogo de perfis restaurado. Após o reinício, a seleção só será mantida se passar na verificação de funcionamento.",
       "sourceHash": "aa91880b368b255aac60bb9778680a5b198e091df54e473a6f0bb3235a54f881",
       "state": "machine-cross-checked"
     },
@@ -7409,7 +7409,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.status_schema_rollback": {
-      "text": "⚠ Banco de dados mais recente preservado após retorno a uma versão anterior ({from_schema} → {to_schema}) — esta compilação abriu um novo armazenamento de estado porque seu esquema é mais antigo; algumas configurações podem ter sido redefinidas. O banco de dados anterior está preservado no painel para recuperação. Verifique Configurar ou restaure um backup.",
+      "text": "⚠ Banco de dados mais recente preservado após retorno a uma versão anterior ({from_schema} → {to_schema}) — esta compilação abriu um novo armazenamento de estado porque seu esquema é mais antigo; algumas configurações podem ter sido redefinidas. O banco de dados anterior está preservado no painel para recuperação. Revise a aba Configurar ou restaure um backup.",
       "sourceHash": "ff545e82f7b3e9d88e6e9660d1be124df64ff521098d5cbfe7290f766b84be88",
       "state": "machine-cross-checked"
     },
@@ -9579,7 +9579,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.result.bundled-profile-delete-forbidden": {
-      "text": "Revisões de perfis incluídos no app não podem ser excluídas.",
+      "text": "Revisões de perfil incluídas no app não podem ser excluídas.",
       "sourceHash": "a2a525256aa742328bfdea814bed6f58165e7fd0faf2eac86d9276975b72400b",
       "state": "machine-cross-checked"
     },
@@ -9859,7 +9859,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.schema.description.webview_artifact": {
-      "text": "Artefato APK e raiz de confiança do assinante pertencentes ao núcleo.",
+      "text": "Artefato APK e raiz de confiança do signatário, ambos sob controle do núcleo.",
       "sourceHash": "139ebdeeda56385d56e264d1551ba06f4a507eb4ffefba9056b927362fc7d1a1",
       "state": "machine-cross-checked"
     },
@@ -10154,17 +10154,17 @@
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.action.repair_degraded": {
-      "text": "Use Reparar proteção de energia para verificar as proteções do app e tentar novamente a via de acesso root direto deste painel, atualmente degradada. O reparo nunca reinicia o painel.",
+      "text": "Use o botão “Reparar proteção de energia” para verificar as proteções do app e tentar novamente a via de acesso root direto deste painel, atualmente degradada. O reparo nunca reinicia o painel.",
       "sourceHash": "acb7d2bc475d897202962a44cc3c84ebffcdb1e55369edeadd13ab130dbf0735",
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.action.repair_direct": {
-      "text": "Use Reparar proteção de energia para habilitar e verificar as proteções de energia do app e do Android. O reparo nunca reinicia o painel.",
+      "text": "Use o botão “Reparar proteção de energia” para habilitar e verificar as proteções de energia do app e do Android. O reparo nunca reinicia o painel.",
       "sourceHash": "859f3c8f143b1312e483dad2877843a088142206381cb2164b6027605c0d7ff0",
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.action.repair_limited": {
-      "text": "Use Reparar proteção de energia para habilitar e verificar os bloqueios de CPU/Wi-Fi e o tempo limite infinito do app. Alterar a opção de manter o Android ativo e o Doze não está disponível pelo método de acesso atual deste painel.",
+      "text": "Use o botão “Reparar proteção de energia” para ativar e verificar a proteção do app que mantém CPU e Wi-Fi ativos e o tempo limite ilimitado da tela. A via atual não permite alterar o Doze nem a opção do Android de manter a tela ligada enquanto o painel estiver conectado à energia.",
       "sourceHash": "4524b3525e8bddcd709de253886b1737e2e5afd6d19c89b90d3b0fddd7dd842a",
       "state": "machine-cross-checked"
     },
@@ -12119,12 +12119,12 @@
       "state": "machine-cross-checked"
     },
     "setup.renderer.action.open_dashboard_setting": {
-      "text": "Abrir a configuração de Dashboard",
+      "text": "Abrir a configuração “Aplicativo do dashboard”",
       "sourceHash": "c5d268cd415c70ca4aea5846a37468004b27384beabc5f9ca171e7ed1ecb484d",
       "state": "machine-cross-checked"
     },
     "setup.renderer.failure.explanation": {
-      "text": "Escolha o renderizador integrado do Panel Assistant (ou outro app instalado) no cartão Painel de Todas as configurações e volte aqui.",
+      "text": "Escolha o renderizador integrado do Panel Assistant (ou outro app instalado) no cartão “Painel” da página “Configurar” e volte aqui.",
       "sourceHash": "89457edb6167b9b02c6b64d12b9b1816eb9f7fec76ba11facc009ebd59d1d9fa",
       "state": "machine-cross-checked"
     },

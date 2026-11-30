@@ -4249,7 +4249,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.screenshot.remote_input_disabled": {
-   "text": "У режимі «Hardened» віддалене введення даних вимкнено.",
+   "text": "У режимі «Hardened» дистанційні натискання вимкнено.",
    "sourceHash": "5d609daee3c51423c9b0ebb999e71eed684b12917155d781cab803d35bfefda9",
    "state": "machine-cross-checked"
   },
@@ -5304,7 +5304,7 @@
    "state": "machine-cross-checked"
   },
   "entities.reset.complete_no_scan": {
-   "text": "Скидання завершено. Зібрані дані про сутності, ручні перевизначення та рішення про ігнорування перевірок безпеки видалено. Поточну активну підписку збережено, але нове сканування не розпочалося; скористайтеся {scan_action}, щоб спробувати ще раз.",
+   "text": "Скидання завершено. Зібрані дані про сутності, ручні перевизначення та рішення про ігнорування перевірок безпеки видалено. Поточну активну підписку збережено, але нове сканування не розпочалося. Щоб спробувати ще раз, натисніть «{scan_action}».",
    "sourceHash": "f0198d70c226424f7a78ff65f1545e155230fd732de12e08ed4474cbaf7451c6",
    "state": "machine-cross-checked"
   },
@@ -6264,7 +6264,7 @@
    "state": "machine-cross-checked"
   },
   "install.presentation.backup_restored_selection_staged": {
-   "text": "Каталог профілів відновлено; вибір підготовлено для перезапуску з контролем результату за перевіркою працездатності.",
+   "text": "Каталог профілів відновлено. Вибір застосують під час перезапуску й збережуть лише після успішної перевірки.",
    "sourceHash": "aa91880b368b255aac60bb9778680a5b198e091df54e473a6f0bb3235a54f881",
    "state": "machine-cross-checked"
   },
@@ -6534,7 +6534,7 @@
    "state": "machine-cross-checked"
   },
   "install.presentation.restore_config_invalid": {
-   "text": "недійсна конфігурація резервної копії",
+   "text": "Недійсна конфігурація в резервній копії",
    "sourceHash": "dcd891bdf459f53bf7457d82777ce818c15000e0a4b0e3cce1be201fc5e0484c",
    "state": "machine-cross-checked"
   },
@@ -6614,7 +6614,7 @@
    "state": "machine-cross-checked"
   },
   "install.presentation.restore_profiles_object_invalid": {
-   "text": "недійсний об’єкт профілів",
+   "text": "Недійсний об’єкт із даними профілів",
    "sourceHash": "d78738aebcd5ea1dfc4defcd4d0993450538457477490c07f5b2bad23b8ffe5f",
    "state": "machine-cross-checked"
   },
@@ -10879,12 +10879,12 @@
    "state": "machine-cross-checked"
   },
   "setup.renderer.action.open_dashboard_setting": {
-   "text": "Відкрити налаштування «Інформаційна панель»",
+   "text": "Відкрити налаштування «Застосунок інформаційної панелі»",
    "sourceHash": "c5d268cd415c70ca4aea5846a37468004b27384beabc5f9ca171e7ed1ecb484d",
    "state": "machine-cross-checked"
   },
   "setup.renderer.failure.explanation": {
-   "text": "Виберіть вбудований рендерер Panel Assistant (або інший встановлений застосунок) у картці «Інформаційна панель» розділу «Усі налаштування», а потім поверніться сюди.",
+   "text": "Виберіть вбудований рендерер Panel Assistant (або інший встановлений застосунок) у картці «Інформаційна панель» на сторінці «Налаштування», а потім поверніться сюди.",
    "sourceHash": "89457edb6167b9b02c6b64d12b9b1816eb9f7fec76ba11facc009ebd59d1d9fa",
    "state": "machine-cross-checked"
   },
@@ -11689,7 +11689,7 @@
    "state": "machine-cross-checked"
   },
   "install.display.approval": {
-   "text": "Постійно змінити щільність відображення або розмір тексту",
+   "text": "Змінити щільність відображення або розмір тексту зі збереженням після перезапуску",
    "sourceHash": "815c1f48a68f28f90917791a55c702e08b9b4acf37701d75caaa925a6a29ae73",
    "state": "machine-cross-checked"
   },

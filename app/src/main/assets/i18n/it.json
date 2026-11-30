@@ -286,7 +286,7 @@
     "configure.auto_sleep.history_unavailable": {
       "sourceHash": "5aaf10839ba6548520e231457a3d610731375f0c03eb5fb668a82656ff0949de",
       "state": "machine-cross-checked",
-      "text": "Cronologia dell’attività di sospensione automatica non disponibile."
+      "text": "Cronologia dell’attività per la sospensione automatica non disponibile."
     },
     "configure.auto_sleep.history_unreadable": {
       "sourceHash": "db5e16b3ed5b2267f932e70e20a893501ec73d599bd03b113911ca199a4991ac",
@@ -4236,7 +4236,7 @@
     "dashboard.responsiveness.heap_churn": {
       "sourceHash": "842308abc8a73d056c45c4a0f01d1ac06217ee529e0adf91c77f9bfb38be6f7d",
       "state": "machine-cross-checked",
-      "text": "· variazioni heap/OOM"
+      "text": "· instabilità heap/OOM"
     },
     "dashboard.responsiveness.interact_to_measure": {
       "text": "interagisci con la plancia per misurare",
@@ -6861,7 +6861,7 @@
     "install.display.approval": {
       "sourceHash": "815c1f48a68f28f90917791a55c702e08b9b4acf37701d75caaa925a6a29ae73",
       "state": "machine-cross-checked",
-      "text": "Modifica in modo permanente la densità dello schermo o le dimensioni del testo"
+      "text": "Modifica la densità dello schermo o le dimensioni del testo. Le modifiche persistono dopo il riavvio."
     },
     "install.display.badge.experimental": {
       "sourceHash": "748be63c87c9fad252fbd0a2e16d0bdd446d2f7acb456b820ed417e9b1f451df",
@@ -7009,7 +7009,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.backup_restored_selection_staged": {
-      "text": "Catalogo dei profili ripristinato; selezione predisposta per un riavvio subordinato a una verifica di funzionamento.",
+      "text": "Catalogo dei profili ripristinato. Selezione predisposta: verrà confermata dopo il riavvio se il profilo funziona.",
       "sourceHash": "aa91880b368b255aac60bb9778680a5b198e091df54e473a6f0bb3235a54f881",
       "state": "machine-cross-checked"
     },
@@ -7256,7 +7256,7 @@
     "install.presentation.restore_archive_entries_invalid": {
       "sourceHash": "05160b8fa6ac6f7af161dc55f176491aae6c19ec889c921e906f10882782e671",
       "state": "machine-cross-checked",
-      "text": "l’archivio di backup contiene file mancanti o imprevisti"
+      "text": "Nell’archivio di backup mancano file previsti o sono presenti file imprevisti."
     },
     "install.presentation.restore_archive_metadata_invalid": {
       "sourceHash": "6ffe50cd9f252c5ebcd3e6fa40b1e28cffed6aa320fb0c86d2a9a71ea914abbd",
@@ -7286,7 +7286,7 @@
     "install.presentation.restore_config_invalid": {
       "sourceHash": "dcd891bdf459f53bf7457d82777ce818c15000e0a4b0e3cce1be201fc5e0484c",
       "state": "machine-cross-checked",
-      "text": "configurazione del backup non valida"
+      "text": "Configurazione nel backup non valida"
     },
     "install.presentation.restore_config_missing": {
       "sourceHash": "962d91f91c159609946bea90a455438cb41c4f84438b0d3236d20b83fc83a74d",
@@ -9736,7 +9736,7 @@
     "profiles.result.selection-persist-failed": {
       "sourceHash": "1f32848586368c7199e89c4447d78102a7651b5da1aa4c4851af3d93090c8b15",
       "state": "machine-cross-checked",
-      "text": "Impossibile rendere permanente la selezione predisposta."
+      "text": "Impossibile salvare la selezione predisposta per il riavvio."
     },
     "profiles.result.yaml-content-type-required": {
       "sourceHash": "e6d52ad7452e2714e0e4692ed5ecbec08d7559f0b80c12a1e5f0371c2e6f1795",
@@ -10114,7 +10114,7 @@
       "text": "Salvataggio della conferma…"
     },
     "runtime.power_safety.action.acknowledgeable": {
-      "text": "I blocchi CPU/Wi-Fi dell’app e il timeout infinito sono attivi, ma Mantieni attivo e Doze di Android non possono essere modificati tramite il percorso attuale di questo pannello. Puoi nascondere questa esatta avvertenza; ricomparirà se cambiano le prove o le capacità.",
+      "text": "Sono attivi i blocchi dell’app che tengono attivi CPU e Wi-Fi e il tempo di spegnimento dello schermo impostato su infinito. Il percorso attuale non consente di modificare «Mantieni attivo» né Doze di Android. Puoi nascondere questa avvertenza; ricomparirà se cambiano i riscontri o le funzionalità disponibili.",
       "sourceHash": "54602ea6c3a55fe72a8109d82bb47beaad03647a29f9a4e04449c1d2b8e223fa",
       "state": "machine-cross-checked"
     },
@@ -10139,7 +10139,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.action.repair_limited": {
-      "text": "Usa «Ripara sicurezza dell’alimentazione» per attivare e verificare i blocchi CPU/Wi-Fi dell’app e il timeout infinito. Le modifiche a Mantieni attivo e Doze di Android non sono disponibili tramite il percorso attuale di questo pannello.",
+      "text": "Usa «Ripara sicurezza dell’alimentazione» per attivare e verificare i blocchi dell’app che tengono attivi CPU e Wi-Fi e il tempo di spegnimento dello schermo impostato su infinito. Il percorso attuale non consente di modificare «Mantieni attivo» né Doze di Android.",
       "sourceHash": "4524b3525e8bddcd709de253886b1737e2e5afd6d19c89b90d3b0fddd7dd842a",
       "state": "machine-cross-checked"
     },

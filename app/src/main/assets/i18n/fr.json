@@ -7009,7 +7009,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.backup_restored_selection_staged": {
-      "text": "Catalogue de profils restauré ; sélection préparée pour un redémarrage conditionné par un contrôle de bon fonctionnement.",
+      "text": "Catalogue de profils restauré. La sélection s’appliquera au redémarrage et sera conservée si le contrôle d’état réussit.",
       "sourceHash": "aa91880b368b255aac60bb9778680a5b198e091df54e473a6f0bb3235a54f881",
       "state": "machine-cross-checked"
     },
@@ -7254,7 +7254,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.restore_archive_entries_invalid": {
-      "text": "l’archive de sauvegarde contient des fichiers manquants ou inattendus",
+      "text": "L’archive de sauvegarde est incomplète ou contient des fichiers inattendus.",
       "sourceHash": "05160b8fa6ac6f7af161dc55f176491aae6c19ec889c921e906f10882782e671",
       "state": "machine-cross-checked"
     },
@@ -7284,7 +7284,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.restore_config_invalid": {
-      "text": "configuration de sauvegarde non valide",
+      "text": "Configuration sauvegardée invalide.",
       "sourceHash": "dcd891bdf459f53bf7457d82777ce818c15000e0a4b0e3cce1be201fc5e0484c",
       "state": "machine-cross-checked"
     },
@@ -10114,7 +10114,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.action.acknowledgeable": {
-      "text": "Les verrous CPU/Wi-Fi de l’application et le délai d’expiration infini sont actifs, mais les fonctions Android de maintien de l’activité et de Doze ne peuvent pas être modifiées par la voie actuelle de ce panneau. Vous pouvez masquer cet avertissement précis ; il réapparaîtra si les preuves ou les capacités changent.",
+      "text": "Le CPU et le Wi-Fi restent actifs grâce à l’application, et l’écran a un délai d’extinction illimité. Cette voie ne permet de modifier ni Doze ni le réglage Android qui garde l’écran allumé quand le panneau est branché. Vous pouvez masquer cet avertissement précis. Il réapparaîtra si les résultats des vérifications ou les capacités changent.",
       "sourceHash": "54602ea6c3a55fe72a8109d82bb47beaad03647a29f9a4e04449c1d2b8e223fa",
       "state": "machine-cross-checked"
     },
@@ -10139,12 +10139,12 @@
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.action.repair_limited": {
-      "text": "Utilisez « Réparer la gestion de l’alimentation » pour activer et vérifier les verrous CPU/Wi-Fi de l’application et le délai d’expiration infini. Les modifications des fonctions Android de maintien de l’activité et de Doze ne sont pas disponibles par la voie actuelle de ce panneau.",
+      "text": "Utilisez « Réparer la gestion de l’alimentation » pour activer et vérifier les protections de l’application qui gardent le CPU et le Wi-Fi actifs, ainsi que le délai d’extinction illimité de l’écran. Cette voie ne permet de modifier ni Doze ni le réglage Android qui garde l’écran allumé quand le panneau est branché.",
       "sourceHash": "4524b3525e8bddcd709de253886b1737e2e5afd6d19c89b90d3b0fddd7dd842a",
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.action.review": {
-      "text": "Vérifiez les protections d’alimentation observées. Les modifications des fonctions Android de maintien de l’activité et de Doze nécessitent un accès root direct ; les actions de gestion de l’alimentation ne redémarrent jamais le panneau.",
+      "text": "Vérifiez les protections d’alimentation observées. Modifier Doze ou le réglage Android qui garde l’écran allumé quand le panneau est branché exige un accès root direct. Aucune action de gestion de l’alimentation ne redémarre le panneau.",
       "sourceHash": "a449f72ec34777c6f2723e91a028c388bdfb91e3b06585275c0d95ad37139dbb",
       "state": "machine-cross-checked"
     },

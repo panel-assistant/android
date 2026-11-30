@@ -2199,7 +2199,7 @@
       "state": "machine-cross-checked"
     },
     "configure.voice.tuning.level_value": {
-      "text": "Úroveň {rms} dBFS, špička {peak} dBFS, místnost {floor} dBFS",
+      "text": "Úroveň {rms} dBFS, špička {peak} dBFS, hluk na pozadí {floor} dBFS",
       "sourceHash": "742576a41d30df8f996a844d24645b0b1adbdab27792a261083be78d836741b3",
       "state": "machine-cross-checked"
     },
@@ -6989,7 +6989,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.backup_restored_selection_staged": {
-      "text": "Katalog profilů byl obnoven; výběr byl připraven pro restart podmíněný ověřením funkčnosti.",
+      "text": "Katalog profilů byl obnoven. Výběr je připraven k použití při restartu a potvrdí se až po úspěšné kontrole stavu po restartu.",
       "sourceHash": "aa91880b368b255aac60bb9778680a5b198e091df54e473a6f0bb3235a54f881",
       "state": "machine-cross-checked"
     },

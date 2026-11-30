@@ -2169,7 +2169,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.banner.auth_rejected.explanation": {
-   "text": "zapisane ustawienia logowania zostały odrzucone, więc pulpit przestał ponawiać próbę (na panelu wyświetlają się instrukcje naprawy). Użyj opcji „Logowanie przez przeglądarkę” na",
+   "text": "zapisane ustawienia logowania zostały odrzucone, więc pulpit przestał ponawiać próbę (na panelu wyświetlają się instrukcje naprawy). Użyj opcji „Logowanie przez przeglądarkę” w sekcji",
    "sourceHash": "e414f00aea1c8c8d9ac8a59a1fa6902c8fca809a1ad9990d1bed61898c4d8e96",
    "state": "machine-cross-checked"
   },
@@ -4249,7 +4249,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.screenshot.remote_input_disabled": {
-   "text": "W trybie Hardened zdalne wprowadzanie danych jest wyłączone.",
+   "text": "Zdalne dotknięcia ekranu są wyłączone w trybie Hardened.",
    "sourceHash": "5d609daee3c51423c9b0ebb999e71eed684b12917155d781cab803d35bfefda9",
    "state": "machine-cross-checked"
   },
@@ -5304,7 +5304,7 @@
    "state": "machine-cross-checked"
   },
   "entities.reset.complete_no_scan": {
-   "text": "Reset zakończony. Usunięto dane o encjach zebrane podczas uczenia zależności, ręczne przypięcia i wykluczenia oraz decyzje o ignorowaniu kontroli bezpieczeństwa. Bieżąca subskrypcja na żywo została zachowana, ale skanowanie zastępcze się nie rozpoczęło; użyj {scan_action}, aby spróbować ponownie.",
+   "text": "Reset zakończony. Usunięto dane o encjach zebrane podczas uczenia zależności, ręczne przypięcia i wykluczenia oraz decyzje o ignorowaniu kontroli bezpieczeństwa. Bieżąca subskrypcja na żywo została zachowana, ale skanowanie zastępcze się nie rozpoczęło; użyj przycisku „{scan_action}”, aby spróbować ponownie.",
    "sourceHash": "f0198d70c226424f7a78ff65f1545e155230fd732de12e08ed4474cbaf7451c6",
    "state": "machine-cross-checked"
   },
@@ -6264,7 +6264,7 @@
    "state": "machine-cross-checked"
   },
   "install.presentation.backup_restored_selection_staged": {
-   "text": "Katalog profili przywrócony; wybór przygotowany do ponownego uruchomienia z kontrolą stanu.",
+   "text": "Katalog profili przywrócony; wybór czeka na restart i zostanie zachowany po pomyślnej kontroli stanu.",
    "sourceHash": "aa91880b368b255aac60bb9778680a5b198e091df54e473a6f0bb3235a54f881",
    "state": "machine-cross-checked"
   },
@@ -9079,7 +9079,7 @@
    "state": "machine-cross-checked"
   },
   "runtime.renderer_recovery.external": {
-   "text": "Aplikacja pulpitu nawigacyjnego ciągle się zawiesza — mechanizm watchdog przestał ją ponownie uruchamiać, żeby uniknąć lawiny restartów. Zainstaluj ponownie lub przywróć starszą wersję aplikacji pulpitu/Companion albo zrestartuj panel.",
+   "text": "Aplikacja pulpitu ulega awariom w pętli — mechanizm watchdog przestał ją ponownie uruchamiać, żeby uniknąć lawiny restartów. Zainstaluj ponownie lub przywróć starszą wersję aplikacji pulpitu/Companion albo zrestartuj panel.",
    "sourceHash": "065bba7b903c3f1072e1c3d3008b809f3147884454fd6a7cfc657adf334d3f0e",
    "state": "machine-cross-checked"
   },
@@ -10879,7 +10879,7 @@
    "state": "machine-cross-checked"
   },
   "setup.renderer.action.open_dashboard_setting": {
-   "text": "Otwórz ustawienia pulpitu",
+   "text": "Otwórz ustawienie „Aplikacja pulpitu”",
    "sourceHash": "c5d268cd415c70ca4aea5846a37468004b27384beabc5f9ca171e7ed1ecb484d",
    "state": "machine-cross-checked"
   },

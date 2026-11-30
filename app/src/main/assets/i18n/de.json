@@ -2579,12 +2579,12 @@
       "state": "machine-cross-checked"
     },
     "dashboard.banner.companion_url.summary_many": {
-      "text": "({count} Server) – beim Laden des Dashboards kann folgender Fehler auftreten:",
+      "text": "({count} Server) – das Laden des Dashboards kann mit folgendem Fehler fehlschlagen:",
       "sourceHash": "aa53e84cf786b06f13cee6812a280e46bae647fd0290b0849b9a20237e899afe",
       "state": "machine-cross-checked"
     },
     "dashboard.banner.companion_url.summary_one": {
-      "text": "({count} Server) – beim Laden des Dashboards kann folgender Fehler auftreten:",
+      "text": "({count} Server) – das Laden des Dashboards kann mit folgendem Fehler fehlschlagen:",
       "sourceHash": "56203c170dac72c1625b265579265ec88a750300873d2accad41690efe1e0a0f",
       "state": "machine-cross-checked"
     },
@@ -5359,7 +5359,7 @@
       "state": "machine-cross-checked"
     },
     "entities.issue.default-broad.reason": {
-      "text": "Der strukturelle Kandidatensatz überschreitet das Sicherheitslimit pro Auswahl. Dynamische Filter, Sortierung und Anzeigelimits können ihn nicht sicher verkleinern.",
+      "text": "Der strukturelle Kandidatensatz überschreitet das Sicherheitslimit für Abonnements pro Auswahl. Dynamische Filter, Sortierung und Anzeigelimits können ihn nicht sicher verkleinern.",
       "sourceHash": "09254a3ff2f9fc0d2023d14ba0326bf5a9837be72fd87261b842cd2ec6cfb154",
       "state": "machine-cross-checked"
     },
@@ -7009,7 +7009,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.backup_restored_selection_staged": {
-      "text": "Profilkatalog wiederhergestellt; Auswahl für einen Neustart nach bestandener Zustandsprüfung vorgemerkt.",
+      "text": "Profilkatalog wiederhergestellt. Die Auswahl wird beim Neustart angewendet und nach bestandener Zustandsprüfung beibehalten.",
       "sourceHash": "aa91880b368b255aac60bb9778680a5b198e091df54e473a6f0bb3235a54f881",
       "state": "machine-cross-checked"
     },
@@ -7254,7 +7254,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.restore_archive_entries_invalid": {
-      "text": "Sicherungsarchiv enthält fehlende oder unerwartete Dateien",
+      "text": "Im Sicherungsarchiv fehlen Dateien, oder es enthält unerwartete Dateien.",
       "sourceHash": "05160b8fa6ac6f7af161dc55f176491aae6c19ec889c921e906f10882782e671",
       "state": "machine-cross-checked"
     },
@@ -7364,7 +7364,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.restore_profiles_object_invalid": {
-      "text": "ungültiges Profilobjekt",
+      "text": "ungültiges profiles-Objekt",
       "sourceHash": "d78738aebcd5ea1dfc4defcd4d0993450538457477490c07f5b2bad23b8ffe5f",
       "state": "machine-cross-checked"
     },
@@ -10114,7 +10114,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.action.acknowledgeable": {
-      "text": "Die CPU-/Wi-Fi-Sperren der App und das unbegrenzte Zeitlimit sind aktiv, aber Android „Aktiv lassen“ und Doze können über den aktuellen Zugriffsweg dieses Panels nicht geändert werden. Du kannst genau diesen Vorsichtshinweis ausblenden; er kehrt zurück, wenn sich die Nachweise oder Fähigkeiten ändern.",
+      "text": "Die Wachhaltefunktionen der App für CPU und Wi-Fi sowie der unbegrenzte Bildschirm-Timeout sind aktiv. Android „Aktiv lassen“ und Doze lassen sich über den aktuellen Zugriffsweg dieses Panels nicht ändern. Du kannst genau diesen Vorsichtshinweis ausblenden; er kehrt zurück, wenn sich die Nachweise oder Fähigkeiten ändern.",
       "sourceHash": "54602ea6c3a55fe72a8109d82bb47beaad03647a29f9a4e04449c1d2b8e223fa",
       "state": "machine-cross-checked"
     },
@@ -10139,7 +10139,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.action.repair_limited": {
-      "text": "Nutze „Energieschutz reparieren“, um die CPU-/Wi-Fi-Sperren der App und das unbegrenzte Zeitlimit zu aktivieren und zu prüfen. Änderungen an Android „Aktiv lassen“ und Doze sind über den aktuellen Zugriffsweg dieses Panels nicht verfügbar.",
+      "text": "Nutze „Energieschutz reparieren“, um die Wachhaltefunktionen der App für CPU und Wi-Fi sowie den unbegrenzten Bildschirm-Timeout zu aktivieren und zu prüfen. Änderungen an Android „Aktiv lassen“ und Doze sind über den aktuellen Zugriffsweg dieses Panels nicht verfügbar.",
       "sourceHash": "4524b3525e8bddcd709de253886b1737e2e5afd6d19c89b90d3b0fddd7dd842a",
       "state": "machine-cross-checked"
     },

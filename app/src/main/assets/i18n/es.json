@@ -7009,7 +7009,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.backup_restored_selection_staged": {
-      "text": "Catálogo de perfiles restaurado; selección preparada para un reinicio condicionado por la comprobación de estado.",
+      "text": "Catálogo de perfiles restaurado. La selección se aplicará al reiniciar y se mantendrá si supera la comprobación de estado.",
       "sourceHash": "aa91880b368b255aac60bb9778680a5b198e091df54e473a6f0bb3235a54f881",
       "state": "machine-cross-checked"
     },
@@ -7256,7 +7256,7 @@
     "install.presentation.restore_archive_entries_invalid": {
       "sourceHash": "05160b8fa6ac6f7af161dc55f176491aae6c19ec889c921e906f10882782e671",
       "state": "machine-cross-checked",
-      "text": "el archivo de la copia de seguridad contiene archivos faltantes o inesperados"
+      "text": "Faltan archivos en la copia de seguridad o hay archivos inesperados."
     },
     "install.presentation.restore_archive_metadata_invalid": {
       "sourceHash": "6ffe50cd9f252c5ebcd3e6fa40b1e28cffed6aa320fb0c86d2a9a71ea914abbd",
@@ -10114,7 +10114,7 @@
       "text": "Guardando confirmación…"
     },
     "runtime.power_safety.action.acknowledgeable": {
-      "text": "Los bloqueos de CPU/Wi-Fi de la aplicación y el tiempo de espera infinito están activos, pero mantener activo y Doze de Android no pueden cambiarse mediante la ruta actual de este panel. Puedes ocultar esta precaución exacta; volverá si cambian las pruebas o la capacidad.",
+      "text": "La aplicación mantiene activos la CPU y el Wi-Fi y usa un tiempo de espera de pantalla ilimitado, pero la ruta actual de este panel no permite cambiar Mantener activo ni Doze de Android. Puedes ocultar esta advertencia concreta; volverá si cambian las pruebas o la capacidad.",
       "sourceHash": "54602ea6c3a55fe72a8109d82bb47beaad03647a29f9a4e04449c1d2b8e223fa",
       "state": "machine-cross-checked"
     },
@@ -10139,7 +10139,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.action.repair_limited": {
-      "text": "Usa «Reparar seguridad de alimentación» para activar y verificar los bloqueos de CPU/Wi-Fi de la aplicación y el tiempo de espera infinito. Los cambios de mantener activo y Doze de Android no están disponibles mediante la ruta actual de este panel.",
+      "text": "Usa «Reparar seguridad de alimentación» para activar y verificar que la aplicación mantenga activos la CPU y el Wi-Fi y use un tiempo de espera de pantalla ilimitado. La ruta actual de este panel no permite cambiar Mantener activo ni Doze de Android.",
       "sourceHash": "4524b3525e8bddcd709de253886b1737e2e5afd6d19c89b90d3b0fddd7dd842a",
       "state": "machine-cross-checked"
     },
@@ -12056,7 +12056,7 @@
     "setup.renderer.action.open_dashboard_setting": {
       "sourceHash": "c5d268cd415c70ca4aea5846a37468004b27384beabc5f9ca171e7ed1ecb484d",
       "state": "machine-cross-checked",
-      "text": "Abrir el ajuste Panel de control"
+      "text": "Abrir el ajuste «Aplicación del panel de control»"
     },
     "setup.renderer.failure.explanation": {
       "sourceHash": "89457edb6167b9b02c6b64d12b9b1816eb9f7fec76ba11facc009ebd59d1d9fa",
