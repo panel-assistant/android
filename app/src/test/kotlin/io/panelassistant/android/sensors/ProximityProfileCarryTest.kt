@@ -17,13 +17,30 @@ import org.junit.Test
  * same through the reporter on a real profile switch. Also: why a session the panel ended stopped.
  */
 class ProximityProfileCarryTest {
-    @Test fun aCalibrationSavedUnderTheNewProfileIsNeverReplacedByTheOldOne() {
-        val models = Models(row(OLD, SOURCE, FIRST, at = 2L), row(NEW, SOURCE, SECOND, at = 1L))
-        val runtime = runtime(models)
-        assertEquals("user", runtime.status().getString("calibrationSource"))
-        assertTrue(runtime.resetToProfile())
-        assertEquals("the row in use is cleared last", key(NEW, SOURCE), models.cleared.last())
-        assertEquals(0, models.inserts)
+    @Test fun theNewestCalibrationOfThisSensorIsUsedWhicheverProfileSavedIt() {
+        for ((old, new, used) in listOf(Triple(2L, 1L, OLD), Triple(1L, 2L, NEW), Triple(1L, 1L, NEW))) {
+            val models = Models(row(OLD, SOURCE, FIRST, at = old), row(NEW, SOURCE, OPPOSITE, at = new))
+            val runtime = runtime(models)
+            assertEquals("user", runtime.status().getString("calibrationSource"))
+            assertEquals("$old/$new", if (used == OLD) "near_is_lower" else "near_is_higher", runtime.status().getString("polarity"))
+            assertTrue(runtime.resetToProfile())
+            assertEquals("$old/$new: the row in use is cleared last", key(used, SOURCE), models.cleared.last())
+            assertEquals(0, models.inserts)
+        }
+    }
+
+    /** A same-panel restore during setup brings an older row under the new profile's key; the save still wins. */
+    @Test fun aSetupSavedAfterARestoreDuringItIsTheCalibrationAfterARestart() {
+        val models = Models(row(OLD, SOURCE, OPPOSITE, at = 500L))
+        val panel = Wizard(models)
+        assertEquals("near_is_higher", panel.status().getString("polarity"))
+        panel.toReview(clear = 100f, near = 50f)
+        models.rows[key(NEW, SOURCE)] = row(NEW, SOURCE, OPPOSITE, at = 1_000L)
+        assertFalse("no reload while setup runs", panel.runtime.reloadStored())
+        assertTrue(panel.runtime.localAction("save"))
+        assertEquals("near_is_lower", panel.status().getString("polarity"))
+        panel.runtime.close()
+        assertEquals("near_is_lower", Wizard(models).status().getString("polarity"))
     }
 
     @Test fun anotherSensorsCalibrationIsNeverUsed() {
@@ -182,6 +199,39 @@ class ProximityProfileCarryTest {
 
     private fun ProximityCalibrationRuntime.status() = JSONObject(json())
 
+    /** The on-panel setup driven as the panel's Activity and browser drive it (ProximityCalibrationRuntimeTest's fixture). */
+    private inner class Wizard(models: Models) {
+        var now = 1_000L
+        private var session = ""
+        val runtime = ProximityCalibrationRuntime(SOURCE, NEW, BASELINE, models, elapsed = { now }, wall = { 1_800_000_000_000L + now },
+            formerProfileIds = listOf(OLD, NEW))
+        fun status() = runtime.status()
+        private fun stage() = status().getString("stage")
+        private fun advance(delta: Long, raw: Float? = null) {
+            now += delta
+            if (session.isNotEmpty()) { runtime.heartbeat(session); runtime.visible() }
+            if (raw == null) runtime.tick(now, true) else runtime.observe(raw, now, true)
+        }
+        private fun capture(raw: Float) {
+            advance(ProximityCalibrationEngine.COUNTDOWN_MS, raw)
+            repeat((ProximityCalibrationEngine.CAPTURE_HOLD_MS / 250).toInt()) { advance(250, raw) }
+        }
+        fun toReview(clear: Float, near: Float) {
+            assertTrue(runtime.start())
+            session = status().getString("sessionId")
+            assertTrue(runtime.visible())
+            runtime.observe(clear, now, true, live = false, calibrationLive = true)
+            assertTrue(runtime.localAction("begin"))
+            capture(clear); assertEquals("near", stage())
+            capture(near); assertEquals("return_clear", stage())
+            capture(clear); assertEquals("wave_baseline", stage())
+            capture(near); assertEquals("wave_capture", stage())
+            advance(ProximityCalibrationEngine.WAVE_PHASE_TIMEOUT_MS)
+            assertEquals("review", stage())
+            advance(1)
+        }
+    }
+
     /** The calibration table for a JVM without SQLite: rows by key, insert-if-absent never replaces. */
     private class Models(vararg seeded: EntityCatalogStore.ProximityModelRow) : ProximityModelStore {
         val rows = linkedMapOf<String, EntityCatalogStore.ProximityModelRow>().apply { seeded.forEach { put(it.fingerprint, it) } }
@@ -214,6 +264,7 @@ class ProximityProfileCarryTest {
         val BASELINE = Calibration(mode = Mode.RANGED, clearRaw = 100f, nearRaw = 50f)
         val FIRST = Calibration(mode = Mode.RANGED, clearRaw = 120f, nearRaw = 60f)
         val SECOND = Calibration(mode = Mode.RANGED, clearRaw = 140f, nearRaw = 70f)
+        val OPPOSITE = Calibration(mode = Mode.RANGED, clearRaw = 60f, nearRaw = 120f)
 
         fun key(profile: String, source: String) = ProximityCalibrationRuntime.calibrationKey(profile, source)
         fun row(profile: String, source: String, value: Calibration, at: Long = 1L) = EntityCatalogStore.ProximityModelRow(

@@ -555,19 +555,20 @@ internal class ProximityCalibrationRuntime(
         return Decision(reportGate.project(near, level, now, sparseReporting), near, level, gesture, approach)
     }
 
-    /** This key's calibration; else the one under the revision-hashed key, carried to this key once so a later
-     *  revision cannot hide it again (failing that write costs nothing: the old row is read the same way next
-     *  start); else the newest under another profile id for this source, used in place. Sets [modelKey]. */
+    /** The newest calibration of this source under this profile id or another (this key on a tie), used in place:
+     *  setup saves back to that row, so a restore that brings an older row under another key cannot displace a
+     *  later save. With none, the one under this profile's revision-hashed key, carried to this key once so a later
+     *  revision cannot hide it again (failing that write costs nothing: it is read the same way next start).
+     *  Sets [modelKey]. */
     private fun storedOrCarried(): Pair<EntityCatalogStore.ProximityModelRow, ProximityCalibrationEngine.Calibration>? {
-        stored(fingerprint)?.let { modelKey = fingerprint; return it }
-        legacyFingerprint?.let(::stored)?.let { (row, value) ->
+        (listOf(fingerprint) + formerFingerprints).mapNotNull(::stored).maxByOrNull { it.first.updatedAt }?.let { found ->
+            if (found.first.fingerprint != fingerprint) Log.i(TAG, "proximity calibration saved for this sensor under another profile is used")
+            modelKey = found.first.fingerprint
+            return found
+        }
+        return legacyFingerprint?.let(::stored)?.also { (row, _) ->
             runCatching { store.insertProximityModelIfAbsent(row.copy(fingerprint = fingerprint)) }
             modelKey = fingerprint
-            return row to value
-        }
-        return formerFingerprints.mapNotNull(::stored).maxByOrNull { it.first.updatedAt }?.also { (row, _) ->
-            Log.i(TAG, "proximity calibration saved for this sensor under another profile is used")
-            modelKey = row.fingerprint
         }
     }
 
