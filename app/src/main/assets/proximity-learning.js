@@ -85,7 +85,11 @@
       timed_out: ["timed_out", "Setup timed out. Existing calibration is unchanged."], failed: ["failed", "Setup could not complete. Existing calibration is unchanged."]
     };
     var progress = stages[stage];
-    evidence.textContent = active && stage === "intro" && d.health === "source_unavailable"
+    // A session the panel ended says why (no reading, the setup screen closed, the sensor dropped out); the
+    // panel words it in English, so it is marked as such. A plain Cancel has no reason and keeps the line below.
+    var reason = !active && progress && typeof d.endReason === "string" ? d.endReason.trim() : "";
+    if (reason) evidence.setAttribute("lang", "en"); else evidence.removeAttribute("lang");
+    evidence.textContent = reason ? reason : active && stage === "intro" && d.health === "source_unavailable"
       ? label("waiting", "Waiting for sensor status…")
       : progress ? label("stage." + progress[0], progress[1], {
       seen: d.acceptedGestures == null ? 0 : d.acceptedGestures,

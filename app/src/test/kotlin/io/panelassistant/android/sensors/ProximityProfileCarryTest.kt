@@ -14,7 +14,7 @@ import org.junit.Test
 /**
  * A calibration and touch learning saved for one sensor under another profile id are carried to the profile
  * the panel runs now, once, and never over something saved under it; SensorReporterProfileChangeTest drives
- * the same through the reporter on a real profile switch.
+ * the same through the reporter on a real profile switch. Also: why a session the panel ended stopped.
  */
 class ProximityProfileCarryTest {
     @Test fun aCalibrationSavedUnderTheNewProfileIsNeverReplacedByTheOldOne() {
@@ -75,6 +75,38 @@ class ProximityProfileCarryTest {
         val other = Touches(mapOf(ProximityCalibrationRuntime.touchKey(OLD, "android-hal|another-sensor") to LEARNED))
         runtime(Models(), touches = other)
         assertNull(other.values[ProximityCalibrationRuntime.touchKey(NEW, SOURCE)])
+    }
+
+    @Test fun aSessionThePanelEndedSaysWhyAndAnOwnersCancelDoesNot() {
+        var now = 1_000L
+        val noReading = runtime(Models(), elapsed = { now })
+        assertTrue(noReading.start())
+        val id = noReading.status().getString("sessionId")
+        repeat((ProximityCalibrationRuntime.NO_READING_TIMEOUT_MS / 1_000).toInt()) {
+            now += 1_000
+            noReading.heartbeat(id); noReading.visible(); noReading.tick(now, true)
+        }
+        assertEquals("cancelled", noReading.status().getString("stage"))
+        assertEquals(ProximityCalibrationRuntime.NO_READING_MESSAGE, noReading.status().getString("endReason"))
+
+        val pressed = runtime(Models(), elapsed = { now })
+        assertTrue(pressed.start())
+        assertTrue(pressed.cancel(pressed.status().getString("sessionId")))
+        assertEquals("cancelled", pressed.status().getString("stage"))
+        assertEquals("", pressed.status().getString("endReason"))
+
+        val lost = runtime(Models(), elapsed = { now })
+        assertTrue(lost.start())
+        lost.visible()
+        lost.observe(100f, now, true, live = false, calibrationLive = true)
+        lost.observe(Float.NaN, now + 1, true)
+        val status = lost.status()
+        assertEquals("failed", status.getString("stage"))
+        assertTrue(status.toString(), status.getString("endReason").isNotBlank())
+        assertEquals(status.getString("message"), status.getString("endReason"))
+
+        val idle = runtime(Models(), elapsed = { now }).status()
+        assertEquals("", idle.getString("endReason"))
     }
 
     private fun runtime(
