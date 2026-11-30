@@ -1749,7 +1749,7 @@
       "state": "machine-cross-checked"
     },
     "configure.proximity.setup.required": {
-      "text": "Blízkost není nastavená. Je volitelná; dotyk panel vždy probudí.",
+      "text": "Detekce přiblížení není nastavená. Je volitelná a panel vždy probudíte dotykem.",
       "sourceHash": "971684a549196212c949dbd0bfff1671dcd4cac05c51f873413aae1ecc0450e6",
       "state": "machine-cross-checked"
     },
@@ -1764,7 +1764,7 @@
       "state": "machine-cross-checked"
     },
     "configure.proximity.setup.stage.clear": {
-      "text": "Měření volného výhledu",
+      "text": "Měření ve volném prostoru",
       "sourceHash": "77216a626932a7d56d5f9dfd5df8be4b00fc808be9d4a55e14e3b67b7d915a5d",
       "state": "machine-cross-checked"
     },
@@ -10614,7 +10614,7 @@
       "state": "machine-cross-checked"
     },
     "settings.dashboard_native_kiosk.help": {
-      "text": "Pouze vestavěný renderer. Jakmile se Home Assistant 2026.4.2+ připojí, požádá své nativní uživatelské rozhraní, aby skrylo svou navigaci.\n\nVe výchozím nastavení vypnuto; nepodporovaný nebo neúspěšný požadavek ponechá ovládací panel beze změny. Neuzamkne Android ani nevloží CSS do ovládacího panelu.",
+      "text": "Pouze vestavěný renderer. Jakmile se Home Assistant 2026.4.2+ připojí, renderer požádá jeho nativní uživatelské rozhraní, aby skrylo svou navigaci.\n\nVe výchozím nastavení vypnuto; nepodporovaný nebo neúspěšný požadavek ponechá ovládací panel beze změny. Neuzamkne Android ani nevloží CSS do ovládacího panelu.",
       "sourceHash": "c30fd02f9f696a1528f10845426c3d4aee33d4b517d3069912eb22f9dcafef55",
       "state": "machine-cross-checked"
     },
@@ -10944,7 +10944,7 @@
       "state": "machine-cross-checked"
     },
     "settings.launcher_package.help": {
-      "text": "Aplikace, kterou tlačítko Spouštěč přenese do popředí. Prázdné pole vybere aplikaci automaticky. Volba Spouštěč panelu (Panel Assistant) také nastaví a udržuje Panel Assistant jako domovskou aplikaci Android.",
+      "text": "Aplikace, kterou tlačítko Spouštěč přenese do popředí. Prázdné pole vybere aplikaci automaticky. Volba Panel launcher (Panel Assistant) také nastaví a udržuje Panel Assistant jako domovskou aplikaci Android.",
       "sourceHash": "761b2c73b5523b8f4509f393efa23e91405b76552e282cca2d20b9bafd7dc4c9",
       "state": "machine-cross-checked"
     },
@@ -11059,7 +11059,7 @@
       "state": "machine-cross-checked"
     },
     "settings.network_address_family.help": {
-      "text": "Platí pro připojení panelu přes Home Assistant WebSocket; běžné požadavky HTTPS vždy zkoušejí všechny zveřejněné adresy. Automaticky se naučí funkční trasu a přepíná mezi IPv6 a IPv4. Upřednostnit IPv4 ponechá IPv6 jako zálohu; Vynutit IPv4 odmítá koncové body bez adresy IPv4.",
+      "text": "Platí pro připojení panelu k Home Assistant přes WebSocket; běžná čtení přes HTTPS vždy zkoušejí všechny zveřejněné adresy. Automaticky se naučí funkční trasu a při výpadku přepíná mezi IPv6 a IPv4. Upřednostnit „IPv4“ ponechá IPv6 jako zálohu; Vynutit „IPv4“ odmítá koncové body bez adresy IPv4.",
       "sourceHash": "2f44d1ec32f8e5a629bde0c6fb769ab53c9c746816c71317b9218618840a6050",
       "state": "machine-cross-checked"
     },
@@ -11179,7 +11179,7 @@
       "state": "machine-cross-checked"
     },
     "settings.room_temp_offset.help": {
-      "text": "Oprava (°C) přidaná k naměřené teplotě v místnosti — obvykle záporná, protože vlastní zahřívání panelu způsobuje nadhodnocení hodnoty. Nastavení pro každý panel zvlášť (závisí na způsobu montáže), takže se při hromadné aktualizaci celé flotily neklonuje.",
+      "text": "Oprava (°C) přidaná k hlášené teplotě v místnosti — obvykle záporná, protože zahřívání panelu zvyšuje naměřenou hodnotu. Záleží na montáži konkrétního panelu, takže se při odesílání nastavení do celé flotily nekopíruje.",
       "sourceHash": "5fe73fe33fc51a45ebf874038937c91f4907eacbfb1f3ba4d0e05f04bce4ff62",
       "state": "machine-cross-checked"
     },
@@ -11249,7 +11249,7 @@
       "state": "machine-cross-checked"
     },
     "settings.ui_language.help": {
-      "text": "Jazyk vlastního rozhraní Panel Assistant.\n\n**Automaticky** nejprve použije výslovné nastavení jazyka stránky. Popisky nastavení a nápověda v části Konfigurace pak mohou následovat jazyk připojeného uživatele Home Assistant; dalšími možnostmi jsou jazyk prohlížeče, zařízení a angličtina.",
+      "text": "Jazyk vlastního rozhraní Panel Assistant.\n\n**Automaticky** nejprve použije výslovné nastavení jazyka stránky. Popisky a nápověda na stránce „Konfigurovat“ pak mohou převzít jazyk připojeného uživatele Home Assistant; následuje jazyk prohlížeče, zařízení a angličtina.",
       "sourceHash": "e0bdd025cead6749d2c8c925f5edf94a92459654d3b6432f25da08a1d6cd8722",
       "state": "machine-cross-checked"
     },
@@ -12664,7 +12664,7 @@
       "state": "machine-cross-checked"
     },
     "settings.voice_capture_downmix.help": {
-      "text": "Platí jen při nahrávání dvou kanálů.\n\n- **Dominance** použije samotný kanál, pokud je alespoň čtyřikrát hlasitější než druhý; jinak je zprůměruje, aby nefunkční kanál nesnížil signál na polovinu.\n- **Průměr** vždy smíchá oba stejně.\n- **Levý** nebo **Pravý** zachová jeden kanál.\n\n**Automaticky** použije volbu z profilu, jinak dominanci.",
+      "text": "Platí jen při nahrávání dvou kanálů.\n\n- **Převažující kanál** použije samotný kanál, pokud je alespoň čtyřikrát hlasitější než druhý; jinak je zprůměruje, aby nefunkční kanál nesnížil signál na polovinu.\n- **Průměr** vždy smíchá oba stejně.\n- **Levý** nebo **Pravý** zachová jeden kanál.\n\n**Automaticky** použije volbu z profilu, jinak možnost Převažující kanál.",
       "sourceHash": "a23d53ca4275f78b65d919c92e7fc99448d43348eaba227790611e73cf0aef15",
       "state": "machine-cross-checked"
     },

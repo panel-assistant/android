@@ -10854,7 +10854,7 @@
       "state": "machine-cross-checked"
     },
     "settings.home_dashboard.help": {
-      "text": "Plancia usata da ricarica e ritorno da inattività.\n\n- **Automatico** lascia scegliere a Home Assistant.\n- **Personalizzato** accetta una vista specifica, es. `/dashboard-name/tab-name`.",
+      "text": "Plancia usata da ricarica e ritorno da inattività.\n\n- **Auto** lascia scegliere a Home Assistant.\n- **Personalizzata** accetta una vista specifica, es. `/dashboard-name/tab-name`.",
       "sourceHash": "8f44a63324b05223da2292e2fd4a8b080d40c67ec0a1faca36b8b6c237a8febe",
       "state": "machine-cross-checked"
     },
@@ -10916,7 +10916,7 @@
     "settings.launcher_package.help": {
       "sourceHash": "761b2c73b5523b8f4509f393efa23e91405b76552e282cca2d20b9bafd7dc4c9",
       "state": "machine-cross-checked",
-      "text": "App portata in primo piano dal pulsante di avvio. Se vuoto, ne viene scelta una automaticamente. Selezionando Launcher del pannello (Panel Assistant), Panel Assistant diventa e resta anche l'app Home di Android."
+      "text": "App portata in primo piano dal pulsante «Avvio applicazioni». Se vuoto, ne viene scelta una automaticamente. Selezionando «Panel launcher (Panel Assistant)», Panel Assistant diventa e resta anche l'app Home di Android."
     },
     "settings.launcher_package.label": {
       "sourceHash": "f97faee7e687e14fb4356160757e11ca90cc6c89b0e2ce2d40e14a3a62ef1bbd",
@@ -10924,7 +10924,7 @@
       "text": "App di avvio"
     },
     "settings.launcher_package.summary": {
-      "text": "App aperta dal pulsante di avvio.",
+      "text": "App aperta con «Avvio applicazioni».",
       "sourceHash": "b2dadcf62b45755d46bca03a6522073177068495b10956c04c39699194956d04",
       "state": "machine-cross-checked"
     },
@@ -11239,7 +11239,7 @@
       "text": "Sorgente audio"
     },
     "settings.voice_audio_source.summary": {
-      "text": "Sorgente audio Android per il rilevatore della parola di attivazione.",
+      "text": "Sorgente audio Android usata per l’ascolto.",
       "sourceHash": "a04c96b3883f2a61916c36f5a3f1987b16a9ef4bb82eca78c897d85471f918f6",
       "state": "machine-cross-checked"
     },

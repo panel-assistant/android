@@ -9399,12 +9399,12 @@
    "state": "machine-cross-checked"
   },
   "settings.dashboard_idle_return_min.label": {
-   "text": "Terug naar startpunt bij inactiviteit (min)",
+   "text": "Naar startdashboard na inactiviteit (min)",
    "sourceHash": "0e630948da2c2c3cab7aa9c66088ab0e33197e11038e6cc2c96acbfcf7bd871d",
    "state": "machine-cross-checked"
   },
   "settings.dashboard_idle_return_min.summary": {
-   "text": "Minuten inactief vóór terugkeer naar het startpunt. 0 schakelt dit uit.",
+   "text": "Minuten inactiviteit vóór terugkeer naar het startdashboard. 0 schakelt dit uit.",
    "sourceHash": "c09a7ad02ecc153c31c694acf64312f9b69bc920fad09a62091730ac4f61d05c",
    "state": "machine-cross-checked"
   },
@@ -9854,7 +9854,7 @@
    "state": "machine-cross-checked"
   },
   "settings.network_address_family.help": {
-   "text": "Geldt voor de Home Assistant WebSocket-verbindingen van het paneel; gewone HTTPS-leesacties proberen altijd elk gepubliceerd adres. Automatisch leert een werkende route en valt terug tussen IPv6 en IPv4. Geef de voorkeur aan IPv4 behoudt IPv6 als terugval; Forceer IPv4 weigert eindpunten zonder IPv4-adres.",
+   "text": "Geldt voor de Home Assistant WebSocket-verbindingen van het paneel; gewone HTTPS-leesacties proberen altijd elk gepubliceerd adres. Automatisch leert een werkende route en valt terug tussen IPv6 en IPv4. Geef de voorkeur aan IPv4 behoudt IPv6 als terugval; IPv4 forceren weigert eindpunten zonder IPv4-adres.",
    "sourceHash": "2f44d1ec32f8e5a629bde0c6fb769ab53c9c746816c71317b9218618840a6050",
    "state": "machine-cross-checked"
   },
@@ -9989,7 +9989,7 @@
    "state": "machine-cross-checked"
   },
   "settings.screen.help": {
-   "text": "Huidige schermstatus en helderheid. Home Assistant toont de native helderheid 0–255 van het lampje als percentage.",
+   "text": "Huidige schermstatus en helderheid. Home Assistant toont de helderheid van de lichtentiteit (0–255) als percentage.",
    "sourceHash": "31433baf205387576ed50ea97527a7fb292903036d7bfc216f994965316dcb9d",
    "state": "machine-cross-checked"
   },
@@ -10064,7 +10064,7 @@
    "state": "machine-cross-checked"
   },
   "settings.voice_audio_source.summary": {
-   "text": "Android-audiobron voor de luisteraar.",
+   "text": "Android-audiobron voor het opvangen van spraak.",
    "sourceHash": "a04c96b3883f2a61916c36f5a3f1987b16a9ef4bb82eca78c897d85471f918f6",
    "state": "machine-cross-checked"
   },
@@ -12504,7 +12504,7 @@
    "state": "machine-cross-checked"
   },
   "settings.auto_sleep_touch_delay_seconds.help": {
-   "text": "Aanwezigheid Uit of geen bruikbaar Home Assistant-apparaat: het scherm gaat volledig uit na dit aantal seconden zonder aanraking.",
+   "text": "Scherm volledig uit na dit aantal seconden zonder aanraking bij Aanwezigheid ‘Uit’ of ‘Home Assistant-apparaat’ zonder bruikbaar apparaat.",
    "sourceHash": "754ff4d9a8ed0b627c9067527d343515102816904199b50efc97091db15a46d5",
    "state": "machine-cross-checked"
   },

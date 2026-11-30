@@ -2289,7 +2289,7 @@
       "state": "machine-cross-checked"
     },
     "configure.voice.tuning.review_low": {
-      "text": "O painel ativou no silêncio, então passa a exigir uma correspondência mais clara.",
+      "text": "O painel ativou no silêncio, por isso sugere exigir uma correspondência mais clara.",
       "sourceHash": "af858707ad31af788572faabb786c10be37c331362888a3fa430865ede7404b2",
       "state": "machine-cross-checked"
     },
@@ -10449,7 +10449,7 @@
       "state": "machine-cross-checked"
     },
     "settings.auto_sleep_touch_delay_seconds.help": {
-      "text": "Presença Desligado ou nenhum dispositivo do Home Assistant utilizável: apagar totalmente a tela após estes segundos sem toques.",
+      "text": "Presença “Desligado” ou “Dispositivo do Home Assistant” sem dispositivo utilizável: apaga a tela por completo após esse tempo em segundos sem toque.",
       "sourceHash": "754ff4d9a8ed0b627c9067527d343515102816904199b50efc97091db15a46d5",
       "state": "machine-cross-checked"
     },
@@ -10979,7 +10979,7 @@
       "state": "machine-cross-checked"
     },
     "settings.launcher_package.help": {
-      "text": "Aplicativo que o botão Iniciador traz para frente. Em branco, escolhe um aplicativo automaticamente. Selecionar Iniciador do painel (Panel Assistant) também define e mantém o Panel Assistant como aplicativo de início do Android.",
+      "text": "Aplicativo que o botão Iniciador traz para frente. Em branco, escolhe um aplicativo automaticamente. Selecionar “Panel launcher (Panel Assistant)” também define e mantém o Panel Assistant como aplicativo de início do Android.",
       "sourceHash": "761b2c73b5523b8f4509f393efa23e91405b76552e282cca2d20b9bafd7dc4c9",
       "state": "machine-cross-checked"
     },

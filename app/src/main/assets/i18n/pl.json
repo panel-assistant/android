@@ -9749,7 +9749,7 @@
    "state": "machine-cross-checked"
   },
   "settings.launcher_package.summary": {
-   "text": "Po naciśnięciu przycisku uruchamiającego otwiera się aplikacja.",
+   "text": "Aplikacja otwierana przyciskiem launchera.",
    "sourceHash": "b2dadcf62b45755d46bca03a6522073177068495b10956c04c39699194956d04",
    "state": "machine-cross-checked"
   },
@@ -9894,7 +9894,7 @@
    "state": "machine-cross-checked"
   },
   "settings.network_adb.summary": {
-   "text": "Ryzyko dla bezpieczeństwa. ADB nasłuchuje na porcie 5555 po restarcie.",
+   "text": "Ryzyko dla bezpieczeństwa. Utrzymuj nasłuch ADB na porcie 5555 po restartach.",
    "sourceHash": "08712f193dc3e77aff305d6dfe706466ed3bcaa53f85c48c5519a6d30a39a924",
    "state": "machine-cross-checked"
   },
@@ -9914,7 +9914,7 @@
    "state": "machine-cross-checked"
   },
   "settings.prevent_idle_dim.label": {
-   "text": "Blokada przyciemniania ekranu",
+   "text": "Nie przyciemniaj w bezczynności",
    "sourceHash": "ab4e8ab5e353c0f7a2772ea83b880bba96a671c022dfc853aee0833b5bd2a62f",
    "state": "machine-cross-checked"
   },
@@ -10094,7 +10094,7 @@
    "state": "machine-cross-checked"
   },
   "settings.voice_pipelines.help": {
-   "text": "Który potok Assist w Home Assistant uruchamia każde słowo budzące. Słowo pozostawione na preferowanym potoku używa potoku, który Home Assistant oznaczył jako preferowany.",
+   "text": "Który potok Assist w Home Assistant ma uruchamiać się po wykryciu każdego słowa budzącego. Jeśli pozostawisz wybór potoku preferowanego, słowo budzące będzie uruchamiać potok wskazany jako preferowany w Home Assistant.",
    "sourceHash": "048f133bd09da047dfdb6c25f49155b2caf589396677d147ed64e8d45cf132e0",
    "state": "machine-cross-checked"
   },
@@ -10104,7 +10104,7 @@
    "state": "machine-cross-checked"
   },
   "settings.voice_pipelines.summary": {
-   "text": "Który potok Assist uruchamia każde słowo aktywujące.",
+   "text": "Potok Assist uruchamiany po wykryciu każdego słowa budzącego.",
    "sourceHash": "e37ef99d1d4df2fb268353f7f179ee12d4802df0a4993748331b6d83a91dcde4",
    "state": "machine-cross-checked"
   },
@@ -10119,7 +10119,7 @@
    "state": "machine-cross-checked"
   },
   "settings.voice_sensitivity.summary": {
-   "text": "Jak łatwo uruchamia się słowo aktywujące.",
+   "text": "Jak łatwo wykrywane jest słowo budzące.",
    "sourceHash": "0fa08145c04a8e1391ac642c5536fa2f26f69556c521db192e7f9d7fafe11538",
    "state": "machine-cross-checked"
   },

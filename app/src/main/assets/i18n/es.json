@@ -2214,7 +2214,7 @@
       "state": "machine-cross-checked"
     },
     "configure.voice.tuning.level_stop": {
-      "text": "Detener el nivel",
+      "text": "Detener la medición",
       "sourceHash": "4ce3728ad020a5226eb78e5fbf4337c0608d3501cf731943156e71355c49cf3d",
       "state": "machine-cross-checked"
     },
@@ -10854,7 +10854,7 @@
       "state": "machine-cross-checked"
     },
     "settings.home_dashboard.help": {
-      "text": "Panel de control al recargar y al volver por inactividad.\n\n- **Automático**: elige Home Assistant.\n- **Personalizado**: acepta una vista concreta, p. ej. `/dashboard-name/tab-name`.",
+      "text": "Panel de control al recargar y al volver por inactividad.\n\n- **Automático**: Home Assistant elige el panel de control.\n- **Personalizado**: acepta una vista concreta, p. ej. `/dashboard-name/tab-name`.",
       "sourceHash": "8f44a63324b05223da2292e2fd4a8b080d40c67ec0a1faca36b8b6c237a8febe",
       "state": "machine-cross-checked"
     },
@@ -10916,7 +10916,7 @@
     "settings.launcher_package.help": {
       "sourceHash": "761b2c73b5523b8f4509f393efa23e91405b76552e282cca2d20b9bafd7dc4c9",
       "state": "machine-cross-checked",
-      "text": "Aplicación que el botón Iniciador pone en primer plano. En blanco, se elige una automáticamente. Elegir Iniciador del panel (Panel Assistant) también establece y mantiene Panel Assistant como aplicación de inicio de Android."
+      "text": "Aplicación que el botón Iniciador pone en primer plano. En blanco, se elige una automáticamente. Elegir Panel launcher (Panel Assistant) también establece y mantiene Panel Assistant como aplicación de inicio de Android."
     },
     "settings.launcher_package.label": {
       "sourceHash": "f97faee7e687e14fb4356160757e11ca90cc6c89b0e2ce2d40e14a3a62ef1bbd",
@@ -11271,7 +11271,7 @@
     "settings.voice_pipelines.help": {
       "sourceHash": "048f133bd09da047dfdb6c25f49155b2caf589396677d147ed64e8d45cf132e0",
       "state": "machine-cross-checked",
-      "text": "Qué flujo de Assist de Home Assistant ejecuta cada palabra de activación. Una palabra que se deja en el flujo preferido sigue al flujo que Home Assistant prefiera."
+      "text": "Qué canalización de Assist de Home Assistant ejecuta cada palabra de activación. Si eliges «Canalización preferida», esa palabra sigue la canalización que Home Assistant prefiera."
     },
     "settings.voice_pipelines.label": {
       "sourceHash": "16cc76ac6c00b2720d0a7d7be3994e8434186889194c88ae411076440e67b41d",

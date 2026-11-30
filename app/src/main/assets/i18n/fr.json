@@ -11239,7 +11239,7 @@
       "text": "Source audio"
     },
     "settings.voice_audio_source.summary": {
-      "text": "Source audio Android du détecteur de mot d’activation.",
+      "text": "Source audio Android utilisée pour l’écoute.",
       "sourceHash": "a04c96b3883f2a61916c36f5a3f1987b16a9ef4bb82eca78c897d85471f918f6",
       "state": "machine-cross-checked"
     },
@@ -12534,7 +12534,7 @@
       "state": "machine-cross-checked"
     },
     "settings.auto_sleep_touch_delay_seconds.help": {
-      "text": "Présence désactivée ou aucun appareil Home Assistant utilisable : éteindre complètement l’écran après ce délai en secondes sans toucher l’écran.",
+      "text": "Présence « Désactivé » ou « Appareil Home Assistant » sans appareil utilisable : éteint complètement l’écran après ce délai en secondes sans toucher.",
       "sourceHash": "754ff4d9a8ed0b627c9067527d343515102816904199b50efc97091db15a46d5",
       "state": "machine-cross-checked"
     },
@@ -12664,7 +12664,7 @@
       "state": "machine-cross-checked"
     },
     "settings.voice_capture_downmix.help": {
-      "text": "Uniquement pour l’enregistrement de deux canaux.\n\n- **Dominance** garde un canal seul s’il est au moins quatre fois plus fort que l’autre, sinon fait leur moyenne, pour qu’un canal muet ne divise pas le signal par deux.\n- **Moyenne** mélange toujours les deux à parts égales.\n- **Gauche** ou **Droite** garde un seul canal.\n\n**Automatique** utilise le choix du profil, sinon la dominance.",
+      "text": "Uniquement pour l’enregistrement de deux canaux.\n\n- **Canal dominant** garde un canal seul s’il est au moins quatre fois plus fort que l’autre, sinon fait leur moyenne, pour qu’un canal muet ne divise pas le signal par deux.\n- **Moyenne** mélange toujours les deux à parts égales.\n- **Gauche** ou **Droite** garde un seul canal.\n\n**Automatique** utilise le choix du profil, sinon l’option Canal dominant.",
       "sourceHash": "a23d53ca4275f78b65d919c92e7fc99448d43348eaba227790611e73cf0aef15",
       "state": "machine-cross-checked"
     },

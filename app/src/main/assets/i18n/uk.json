@@ -1929,7 +1929,7 @@
    "state": "machine-cross-checked"
   },
   "configure.voice.tuning.review_low": {
-   "text": "Панель прокинулася в тихій кімнаті, тому тепер вимагає чіткішого збігу.",
+   "text": "Панель прокинулася в тихій кімнаті, тому пропонується вимагати чіткішого збігу.",
    "sourceHash": "af858707ad31af788572faabb786c10be37c331362888a3fa430865ede7404b2",
    "state": "machine-cross-checked"
   },
@@ -9679,7 +9679,7 @@
    "state": "machine-cross-checked"
   },
   "settings.home_dashboard.help": {
-   "text": "Інформаційна панель, яку використовують перезавантаження та повернення після простою.\n\n- **Авто** дозволяє Home Assistant зробити вибір.\n- **Власна** приймає конкретне подання, наприклад `/dashboard-name/tab-name`.",
+   "text": "Інформаційна панель, яку використовують перезавантаження та повернення після простою.\n\n- **Авто** дозволяє Home Assistant зробити вибір.\n- **Власний** дає змогу вказати конкретне подання, наприклад `/dashboard-name/tab-name`.",
    "sourceHash": "8f44a63324b05223da2292e2fd4a8b080d40c67ec0a1faca36b8b6c237a8febe",
    "state": "machine-cross-checked"
   },
@@ -9729,7 +9729,7 @@
    "state": "machine-cross-checked"
   },
   "settings.kiosk_lock.label": {
-   "text": "Режим кіоску Android (експериментально)",
+   "text": "Заблокувати Android на інформаційній панелі (експериментально)",
    "sourceHash": "d8de0e2c0913e951dbe60ae09b03614c48b5b8a495c69ca0c45fa2798de27c63",
    "state": "machine-cross-checked"
   },
@@ -9854,7 +9854,7 @@
    "state": "machine-cross-checked"
   },
   "settings.network_address_family.help": {
-   "text": "Застосовується до з’єднань WebSocket панелі з Home Assistant; звичайні запити HTTPS завжди пробують кожну опубліковану адресу. «Автоматично» вивчає робочий маршрут і перемикається між IPv6 та IPv4. «Надавати перевагу IPv4» залишає IPv6 як резервний варіант; «Примусово IPv4» відхиляє кінцеві точки без адреси IPv4.",
+   "text": "Застосовується до з’єднань WebSocket панелі з Home Assistant. Для звичайного читання через HTTPS панель завжди пробує кожну опубліковану адресу. «Автоматично» визначає робочий маршрут і в разі потреби перемикається між IPv6 та IPv4. «Віддавати перевагу IPv4» залишає IPv6 як резервний варіант; «Примусово IPv4» відхиляє кінцеві точки без адреси IPv4.",
    "sourceHash": "2f44d1ec32f8e5a629bde0c6fb769ab53c9c746816c71317b9218618840a6050",
    "state": "machine-cross-checked"
   },
@@ -9914,7 +9914,7 @@
    "state": "machine-cross-checked"
   },
   "settings.prevent_idle_dim.label": {
-   "text": "Не затемнювати екран",
+   "text": "Не затемнювати в простої",
    "sourceHash": "ab4e8ab5e353c0f7a2772ea83b880bba96a671c022dfc853aee0833b5bd2a62f",
    "state": "machine-cross-checked"
   },
@@ -9974,7 +9974,7 @@
    "state": "machine-cross-checked"
   },
   "settings.room_temp_offset.help": {
-   "text": "Корекція (°C), що додається до показаної температури в приміщенні — зазвичай від’ємна, оскільки самонагрівання панелі призводить до завищених показань. Застосовується до кожної панелі окремо (залежить від способу кріплення), тому не копіюється під час масового оновлення.",
+   "text": "Корекція (°C), яку додають до показника температури в приміщенні. Зазвичай вона від’ємна, бо нагрівання самої панелі завищує показання. Залежить від монтажу конкретної панелі, тому не копіюється під час розсилання налаштувань на всі панелі.",
    "sourceHash": "5fe73fe33fc51a45ebf874038937c91f4907eacbfb1f3ba4d0e05f04bce4ff62",
    "state": "machine-cross-checked"
   },
@@ -9989,7 +9989,7 @@
    "state": "machine-cross-checked"
   },
   "settings.screen.help": {
-   "text": "Поточний стан і яскравість екрана. Home Assistant показує власну яскравість світла в діапазоні 0–255 у відсотках.",
+   "text": "Поточний стан і яскравість екрана. Home Assistant показує яскравість сутності світла у відсотках, перераховуючи її зі шкали 0–255.",
    "sourceHash": "31433baf205387576ed50ea97527a7fb292903036d7bfc216f994965316dcb9d",
    "state": "machine-cross-checked"
   },
@@ -10074,7 +10074,7 @@
    "state": "machine-cross-checked"
   },
   "settings.voice_enabled.summary": {
-   "text": "Слухайте слово активації і надсилайте мовлення на Assist.",
+   "text": "Слухати слово активації та надсилати мовлення в Assist.",
    "sourceHash": "d44107963fc54351bd582d47825aad5651566129424d90819e0b7c51a413e4e4",
    "state": "machine-cross-checked"
   },
@@ -10179,7 +10179,7 @@
    "state": "machine-cross-checked"
   },
   "settings.watchdog_enabled.label": {
-   "text": "Сторожовий таймер",
+   "text": "Сторожовий таймер застосунку",
    "sourceHash": "b26bc7ffa70ab7160d62be62a315160fdf6e8e5b2c000e081cc9fcfd1b17c00d",
    "state": "machine-cross-checked"
   },

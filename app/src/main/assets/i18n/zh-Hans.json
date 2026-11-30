@@ -2274,7 +2274,7 @@
       "state": "machine-cross-checked"
     },
     "configure.voice.tuning.review_low": {
-      "text": "房间安静时面板发生了唤醒，因此改为要求更明确的匹配。",
+      "text": "房间安静时面板发生了唤醒，因此建议要求更明确的匹配。",
       "sourceHash": "af858707ad31af788572faabb786c10be37c331362888a3fa430865ede7404b2",
       "state": "machine-cross-checked"
     },
@@ -2369,7 +2369,7 @@
       "state": "machine-cross-checked"
     },
     "configure.voice.tuning.step_wake_progress": {
-      "text": "已听到 {fired} 次，共需 3 次。最高分 {peak}，需要 {cutoff}。",
+      "text": "三次中已听到 {fired} 次。最高分 {peak}，需要 {cutoff}。",
       "sourceHash": "aebf0e8c982a357bd61a3442cad4da4c03a439f5d65af8b2e78198908753ed87",
       "state": "machine-cross-checked"
     },
@@ -10329,7 +10329,7 @@
       "state": "machine-cross-checked"
     },
     "settings.auto_sleep.help": {
-      "text": "在所选存在模式学习到的延迟或设定的触摸空闲延迟后关闭屏幕。手动屏幕控制保持独立。",
+      "text": "在所选在场感应模式学习到的延迟或设定的触摸空闲延迟后关闭屏幕。手动屏幕控制保持独立。",
       "sourceHash": "ad1f9f6fa465548e561c41c0f04bc7d424f197949aa9f8759142b27d452db295",
       "state": "machine-cross-checked"
     },
@@ -11239,7 +11239,7 @@
       "text": "音频源"
     },
     "settings.voice_audio_source.summary": {
-      "text": "唤醒词监听器所用的 Android 音频源。",
+      "text": "面板语音采集所用的 Android 音频源。",
       "sourceHash": "a04c96b3883f2a61916c36f5a3f1987b16a9ef4bb82eca78c897d85471f918f6",
       "state": "machine-cross-checked"
     },
