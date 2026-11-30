@@ -968,6 +968,9 @@ class NavbarController(
         }
     }
 
+    /** One Brightness+ or Brightness− press, for a gesture bound to it; the bar need not be showing. */
+    internal fun stepBrightness(up: Boolean) = stepBrightness(if (up) BRIGHT_STEP else -BRIGHT_STEP)
+
     /** Step screen brightness by [delta] (of 0–255), floored at 10 so the screen never goes black. */
     private fun stepBrightness(delta: Int) {
         val cur = brightness.getCommanded().let { if (it < 0) 128 else it }

@@ -6,6 +6,7 @@ import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.control.SCREEN_OFF_TIMEOUT_MAX_S
 import io.panelassistant.android.control.SCREEN_OFF_TIMEOUT_MIN_S
 import io.panelassistant.android.control.ZigbeeHealthState
+import io.panelassistant.android.gesture.PanelGestures
 import io.panelassistant.android.state.SoftwareComponent
 import io.panelassistant.android.storage.StorageHealthSeverity
 import org.json.JSONArray
@@ -263,6 +264,11 @@ internal object PanelAssistantChannelCatalog {
             entityCategory = "diagnostic", choices = sameAsCode(ZigbeeHealthState.entries.map { it.wireValue }),
         ),
         buttonDescriptor(),
+        // The configurable gestures whose action runs in Home Assistant (Central panel gesture configuration).
+        PanelAssistantChannelDescriptor(
+            channel = "gesture", platform = "event", translationKey = "gesture", uniqueSuffix = "gesture",
+            kind = PanelAssistantValueKind.EVENT, choices = sameAsCode(PanelGestures.TRIGGERS),
+        ),
         wireOnly("watchdog", "switch"),
         wireOnly("silence_boot_chime", "switch"),
         wireOnly("prevent_idle_dim", "switch"),

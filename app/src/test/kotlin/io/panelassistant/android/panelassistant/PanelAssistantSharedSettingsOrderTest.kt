@@ -19,7 +19,7 @@ class PanelAssistantSharedSettingsOrderTest {
     private class MemoryStore : PanelAssistantSharedSettingsStore {
         var stored: PanelAssistantSharedSettingsRevision? = null
         override fun applied() = stored
-        override fun record(applied: PanelAssistantSharedSettingsRevision): Boolean { stored = applied; return true }
+        override fun record(applied: PanelAssistantSharedSettingsRevision, gestures: Map<String, String>): Boolean { stored = applied; return true }
     }
 
     private fun apply(commandId: String, id: String, revision: Long) = PanelAssistantSessionEvent.Manage(

@@ -672,6 +672,38 @@
       "force_update": false
     },
     {
+      "entity_category": null,
+      "unique_suffix": "gesture",
+      "max": null,
+      "channel": "gesture",
+      "index": null,
+      "platform": "event",
+      "unit": null,
+      "min": null,
+      "options": [
+        "edge_top",
+        "edge_left",
+        "edge_right",
+        "two_left",
+        "two_right",
+        "two_up",
+        "two_down",
+        "two_double_tap",
+        "hold_top_left",
+        "hold_top_right",
+        "hold_bottom_left",
+        "hold_bottom_right",
+        "wave"
+      ],
+      "device_class": null,
+      "translation_key": "gesture",
+      "step": null,
+      "enabled_default": true,
+      "state_class": null,
+      "family": null,
+      "force_update": false
+    },
+    {
       "entity_category": "config",
       "unique_suffix": "home_dashboard",
       "max": null,
