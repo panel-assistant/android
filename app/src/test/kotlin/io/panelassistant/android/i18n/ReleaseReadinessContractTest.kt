@@ -13,9 +13,7 @@ import org.junit.Test
  */
 internal fun releaseReady(locale: String, key: String, translated: TargetString): Boolean = when (translated.state) {
     TranslationState.MACHINE_CROSS_CHECKED, TranslationState.COMMUNITY_CORRECTED -> true
-    TranslationState.MACHINE_DRAFT -> locale in AppLocale.EARLY_ACCESS_LOCALES ||
-        // The Bluetooth proxy switch's copy is drafted and awaits its cross-check pass; that pass removes this line.
-        key in PENDING_BLUETOOTH_PROXY_DRAFTS
+    TranslationState.MACHINE_DRAFT -> locale in AppLocale.EARLY_ACCESS_LOCALES
     TranslationState.ENGLISH_FALLBACK ->
         (locale to key) in APPROVED_PROFILES_ENGLISH_FALLBACKS ||
             // Keep ADB off has explicit English fallback records pending its translation pass.
@@ -25,8 +23,6 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
             EarlyAccessReviewHold.holds(locale, key, translated)
 }
 
-private val PENDING_BLUETOOTH_PROXY_DRAFTS = setOf("settings.bluetooth_proxy.label", "settings.bluetooth_proxy.summary")
-
 /** English records the Keep ADB off change added; the translation pass that reviews them removes this set. */
 internal val KEEP_ADB_OFF_PENDING_TRANSLATION = setOf(
     "configure.adb_keep_off.waiting", "settings.adb_keep_off.label",
@@ -35,7 +31,7 @@ internal val KEEP_ADB_OFF_PENDING_TRANSLATION = setOf(
 
 /** English records the REST API setting added; the translation pass that reviews them removes this set. */
 internal val REST_API_PENDING_TRANSLATION = setOf(
-    "settings.rest_api.help", "settings.rest_api.label",
+    "settings.rest_api.label",
     // The API Explorer's network note, reworded when REST became off by default.
     "api.intro.network",
 )

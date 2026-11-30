@@ -12246,12 +12246,12 @@
     "settings.bluetooth_proxy.label": {
       "text": "Proxy pro Bluetooth",
       "sourceHash": "240d6a778dd30be63df0dd27f0cf4e6a796d3789fa9d4e1bfb2d0f4ae6145a54",
-      "state": "machine-draft"
+      "state": "machine-cross-checked"
     },
     "settings.bluetooth_proxy.summary": {
-      "text": "Předávat blízká oznámení Bluetooth do Home Assistant.",
+      "text": "Předává vysílané pakety Bluetooth z okolí do Home Assistant.",
       "sourceHash": "c4b61d39684323920aaa2696c582c651797e96ceb7d666548cefba0bf8be1517",
-      "state": "machine-draft"
+      "state": "machine-cross-checked"
     },
     "configure.network_adb.external": {
       "text": "ADB je na tomto panelu otevřené, protože ho otevřel systém panelu. Kdokoli ve vaší síti ho může používat bez hesla. Zavřete ho zapnutím volby „Nechat ADB vypnuté“ níže.",
@@ -12284,9 +12284,9 @@
       "state": "english-fallback"
     },
     "settings.rest_api.help": {
-      "text": "**What it is:** the panel's HTTP API, which your own scripts and tools can call on port 8888. Panel Assistant does not need it: it manages the panel over its own connection to Home Assistant.\n\n**When it is off:** it stays available while Panel Assistant sets the panel up, and switches off once Panel Assistant 1.1 or later manages the panel.\n\n**Turning it on:** anyone on your network can then call it, with no password.",
+      "text": "**Co je to?** HTTP API panelu, které můžete volat z vlastních skriptů a nástrojů na portu 8888. Panel Assistant toto rozhraní nepotřebuje. Panel spravuje přes vlastní připojení k Home Assistant.\n\n**Co se děje, když je volba vypnutá?** Rozhraní zůstává dostupné po dobu, kdy Panel Assistant panel nastavuje. Vypne se, jakmile správu panelu převezme Panel Assistant ve verzi 1.1 nebo novější.\n\n**Co se stane po zapnutí?** Rozhraní pak může bez hesla volat kdokoli ve vaší síti.",
       "sourceHash": "60b612de0b7098198d8a6241f1e55172069eafa328d42ed5886079b0ec6ffb00",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.rest_api.label": {
       "text": "REST API",
