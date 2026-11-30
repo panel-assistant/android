@@ -515,7 +515,7 @@ internal class ProximityCalibrationEngine(
         observedNonBinary = observedSourceMode == Mode.RANGED; presenceStatus = CapabilityStatus.NOT_TESTED; waveStatus = CapabilityStatus.NOT_TESTED
     }
     private fun expire(now: Long) {
-        if (active() && now - sessionStarted >= SESSION_TIMEOUT_MS) finish(Stage.TIMED_OUT, now, "Setup timed out. Your previous calibration is unchanged.")
+        if (active() && now - sessionStarted >= SESSION_TIMEOUT_MS) finish(Stage.TIMED_OUT, now, TIMED_OUT_MESSAGE)
     }
     private fun loseSource(now: Long, text: String): Result {
         available = false; lastRaw = null; lastRawCapture = false
@@ -748,6 +748,7 @@ internal class ProximityCalibrationEngine(
     companion object {
         const val SESSION_TIMEOUT_MS = 300_000L
         // Leave enough time to read or hear each instruction before observation begins.
+        const val TIMED_OUT_MESSAGE = "Setup timed out. Your previous calibration is unchanged."
         const val COUNTDOWN_MS = 8_000L
         const val CAPTURE_HOLD_MS = 5_000L
         const val APPROACH_TIMEOUT_MS = 30_000L

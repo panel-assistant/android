@@ -47,10 +47,13 @@ internal class ProximityCalibrationRuntime(
     private val legacyFingerprint = profileRevision?.let { fingerprint("$profileId|$it|$sourceIdentity") }
     // A panel whose profile changed under it (an NSPanel Pro Gen2 moved from nspanel-pro to its own profile in
     // 1.0.5) keeps the same sensor, so a calibration and touch learning saved for this source under another
-    // profile id still describe its readings. They are read only when this profile's own key misses.
+    // profile id still describe its readings. They are read only when this profile's own key misses, and used
+    // where they are: never copied, so one sensor keeps one row and the table's two rows still hold two sensors.
     private val formerIds = formerProfileIds.filter { it != profileId }.distinct()
     private val formerFingerprints = formerIds.map { calibrationKey(it, sourceIdentity) }
     private val formerTouchKeys = formerIds.map { touchKey(it, sourceIdentity) }
+    /** The row the running calibration was read from, and the one setup saves to. */
+    private var modelKey = fingerprint
     private val reportGate = ProximityReportGate(densePresenceStabilityMs = 0)
     private var userOverride = false
     private var readFailed = false
@@ -67,11 +70,10 @@ internal class ProximityCalibrationRuntime(
     /** The calibration saved by the on-panel setup, after admission; null when there is none. */
     private var wizard: ProximityCalibrationEngine.Calibration? = null
     private val touchKey = touchKey(profileId, sourceIdentity)
+    /** The key the touch-learned state was read from, and the one learning saves to. */
+    private var touchStateKey = touchKey
     private var appliedMode = presenceMode()
-    private var learner = newLearner(readCalibration(), appliedMode).also { learner ->
-        runCatching { (touchStore.read(touchKey) ?: carriedTouchState())?.let { learner.restore(JSONObject(it), elapsed()) } }
-            .onFailure { Log.w(TAG, "touch-learned proximity state could not be read", it) }
-    }
+    private var learner = newLearner(readCalibration(), appliedMode).also(::restoreTouchState)
     private var adopted: ProximityCalibrationEngine.Calibration? = null
     private val engine = ProximityCalibrationEngine(effective(appliedMode).also { adopted = it }, commit = { candidate ->
         val now = wall()
@@ -80,7 +82,7 @@ internal class ProximityCalibrationRuntime(
         runCatching {
             store.writeProximityBatch(
                 EntityCatalogStore.ProximityModelRow(
-                    fingerprint, STORAGE_VERSION, "explicit-calibration-v2", encode(candidate), true, now,
+                    modelKey, STORAGE_VERSION, "explicit-calibration-v2", encode(candidate), true, now,
                 ), emptyList(), emptyList(), now,
             )
         }.isSuccess.also {
@@ -94,6 +96,18 @@ internal class ProximityCalibrationRuntime(
     }, requestedWavePattern = requestedWavePattern, observedSourceMode = observedSourceMode,
         driftMargin = driftMargin, driftDeclaredRange = driftDeclaredRange)
     @Volatile private var view = engine.current()
+        set(value) {
+            // Why a session ended is fixed when it ends: a later source loss rewrites the engine's message.
+            if (field.active && !value.active) endReason = when (value.stage) {
+                ProximityCalibrationEngine.Stage.CANCELLED -> failureMessage
+                ProximityCalibrationEngine.Stage.TIMED_OUT -> failureMessage.ifEmpty { ProximityCalibrationEngine.TIMED_OUT_MESSAGE }
+                ProximityCalibrationEngine.Stage.FAILED -> failureMessage.ifEmpty { value.message }
+                else -> ""
+            } else if (value.active) endReason = ""
+            field = value
+        }
+    /** Why the last session ended when the panel ended it; empty for a Cancel the owner pressed. */
+    @Volatile private var endReason = ""
     @Volatile private var sessionId = ""
     @Volatile private var browserAt = 0L
     @Volatile private var visibleAt = 0L
@@ -213,7 +227,7 @@ internal class ProximityCalibrationRuntime(
     fun touchLearning(): ProximityTouchLearner.Model? = learner.model()
 
     private fun learned(now: Long) {
-        runCatching { touchStore.write(touchKey, learner.toJson().toString()) }
+        runCatching { touchStore.write(touchStateKey, learner.toJson().toString()) }
             .onFailure { Log.w(TAG, "touch-learned proximity state could not be saved", it) }
         adopt(now)
     }
@@ -357,8 +371,8 @@ internal class ProximityCalibrationRuntime(
         if (closed || (id != null && id != sessionId)) return false
         val wasActive = view.active
         if (wasActive) {
-            view = engine.action("cancel", processingTime(elapsed()))
             failureMessage = message
+            view = engine.action("cancel", processingTime(elapsed()))
         }
         return wasActive
     }
@@ -366,12 +380,13 @@ internal class ProximityCalibrationRuntime(
     @Synchronized
     fun resetToProfile(): Boolean {
         if (closed || view.active || saving || baseline == null) return false
-        // The old keys too: a calibration carried from one would otherwise be carried back at the next start.
+        // The old keys too: a calibration under one would otherwise be read again at the next start. The row in
+        // use goes last, so a failure part way leaves it stored and a restart reads the same calibration.
         if (runCatching {
-                store.clearProximityLearning(fingerprint)
-                legacyFingerprint?.let(store::clearProximityLearning)
-                formerFingerprints.forEach(store::clearProximityLearning)
+                (listOfNotNull(fingerprint, legacyFingerprint) + formerFingerprints - modelKey).forEach(store::clearProximityLearning)
+                store.clearProximityLearning(modelKey)
             }.isFailure) return false
+        modelKey = fingerprint
         userOverride = false
         readFailed = false
         driftUnsafe = false
@@ -462,11 +477,7 @@ internal class ProximityCalibrationRuntime(
             put("message", message)
             // Why the last session ended, when the panel ended it: the Configure card shows it in place of
             // "Setup cancelled". Empty for a Cancel the owner pressed, which needs no reason.
-            put("endReason", when (state.stage) {
-                ProximityCalibrationEngine.Stage.CANCELLED, ProximityCalibrationEngine.Stage.TIMED_OUT -> failureMessage
-                ProximityCalibrationEngine.Stage.FAILED -> failureMessage.ifEmpty { state.message }
-                else -> ""
-            })
+            put("endReason", if (state.active || state.stage == null) "" else endReason)
             put("mode", mode)
             put("signalMode", mode)
             put("rangedEligible", (state.mode ?: observedSourceMode) == ProximityCalibrationEngine.Mode.RANGED)
@@ -520,7 +531,7 @@ internal class ProximityCalibrationRuntime(
     private fun expireOwner(now: Long) {
         if (!view.active) return
         val reason = when {
-            now < startedAt || now - startedAt >= SESSION_TIMEOUT_MS -> "Setup timed out. Your previous calibration is unchanged."
+            now < startedAt || now - startedAt >= SESSION_TIMEOUT_MS -> ProximityCalibrationEngine.TIMED_OUT_MESSAGE
             now < browserAt || now - browserAt > BROWSER_LEASE_MS -> "The setup browser disconnected. Your previous calibration is unchanged."
             visibleAt == 0L && now - startedAt > LAUNCH_TIMEOUT_MS -> "Could not show setup on the panel. Your previous calibration is unchanged."
             visibleAt > 0L && now - visibleAt > LOCAL_VISIBILITY_MS -> "The panel setup screen closed. Your previous calibration is unchanged."
@@ -529,8 +540,8 @@ internal class ProximityCalibrationRuntime(
             else -> null
         }
         if (reason != null) {
-            view = engine.action("cancel", now)
             failureMessage = reason
+            view = engine.action("cancel", now)
         }
     }
 
@@ -544,24 +555,36 @@ internal class ProximityCalibrationRuntime(
         return Decision(reportGate.project(near, level, now, sparseReporting), near, level, gesture, approach)
     }
 
-    /** This key's calibration; else the one under the revision-hashed key, or the newest under another profile
-     *  id for this source, carried to this key once so a later change cannot hide it again. Failing that write
-     *  costs nothing: the old row stays and is read the same way next start. */
-    private fun storedOrCarried(): Pair<EntityCatalogStore.ProximityModelRow, ProximityCalibrationEngine.Calibration>? =
-        stored(fingerprint) ?: (legacyFingerprint?.let(::stored) ?: formerFingerprints.mapNotNull(::stored).maxByOrNull { it.first.updatedAt })
-            ?.also { (row, _) ->
-                Log.i(TAG, "proximity calibration carried to this profile from an earlier key for the same sensor")
-                runCatching { store.insertProximityModelIfAbsent(row.copy(fingerprint = fingerprint)) }
-                    .onFailure { Log.w(TAG, "carried proximity calibration not saved; it is read the same way next start", it) }
-            }
-
-    /** Touch learning saved for this source under another profile id, copied to this key on first read. */
-    private fun carriedTouchState(): String? = formerTouchKeys.firstNotNullOfOrNull(touchStore::read)
-        ?.also {
-            Log.i(TAG, "touch-learned proximity state carried to this profile from another for the same sensor")
-            // A failed copy loses nothing: the old key is read the same way next start.
-            runCatching { touchStore.write(touchKey, it) }.onFailure { failure -> Log.w(TAG, "carried touch-learned state not saved", failure) }
+    /** This key's calibration; else the one under the revision-hashed key, carried to this key once so a later
+     *  revision cannot hide it again (failing that write costs nothing: the old row is read the same way next
+     *  start); else the newest under another profile id for this source, used in place. Sets [modelKey]. */
+    private fun storedOrCarried(): Pair<EntityCatalogStore.ProximityModelRow, ProximityCalibrationEngine.Calibration>? {
+        stored(fingerprint)?.let { modelKey = fingerprint; return it }
+        legacyFingerprint?.let(::stored)?.let { (row, value) ->
+            runCatching { store.insertProximityModelIfAbsent(row.copy(fingerprint = fingerprint)) }
+            modelKey = fingerprint
+            return row to value
         }
+        return formerFingerprints.mapNotNull(::stored).maxByOrNull { it.first.updatedAt }?.also { (row, _) ->
+            Log.i(TAG, "proximity calibration saved for this sensor under another profile is used")
+            modelKey = row.fingerprint
+        }
+    }
+
+    /** This key's touch-learned state; else, for this source under another profile id, the one the calibration
+     *  came from, then any other: the first that reads as a saved state. Used in place, like the calibration. */
+    private fun restoreTouchState(learner: ProximityTouchLearner) {
+        val calibrationSource = formerTouchKeys.getOrNull(formerFingerprints.indexOf(modelKey))
+        for (key in listOfNotNull(touchKey, calibrationSource).plus(formerTouchKeys).distinct()) {
+            val saved = runCatching { touchStore.read(key)?.let(::JSONObject) }
+                .onFailure { Log.w(TAG, "touch-learned proximity state could not be read", it) }.getOrNull()
+                ?.takeIf { it.optInt("version") == ProximityTouchLearner.STATE_VERSION } ?: continue
+            learner.restore(saved, elapsed())
+            touchStateKey = key
+            if (key != touchKey) Log.i(TAG, "touch-learned proximity state saved for this sensor under another profile is used")
+            return
+        }
+    }
 
     private fun readCalibration(): ProximityCalibrationEngine.Calibration? {
         val value = runCatching { storedOrCarried() }.getOrElse { failure ->

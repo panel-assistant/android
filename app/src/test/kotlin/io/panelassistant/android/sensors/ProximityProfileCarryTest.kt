@@ -12,30 +12,46 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * A calibration and touch learning saved for one sensor under another profile id are carried to the profile
- * the panel runs now, once, and never over something saved under it; SensorReporterProfileChangeTest drives
- * the same through the reporter on a real profile switch. Also: why a session the panel ended stopped.
+ * A calibration and touch learning saved for one sensor under another profile id are used by the profile the
+ * panel runs now, in place, and never over something saved under it; SensorReporterProfileChangeTest drives the
+ * same through the reporter on a real profile switch. Also: why a session the panel ended stopped.
  */
 class ProximityProfileCarryTest {
     @Test fun aCalibrationSavedUnderTheNewProfileIsNeverReplacedByTheOldOne() {
         val models = Models(row(OLD, SOURCE, FIRST, at = 2L), row(NEW, SOURCE, SECOND, at = 1L))
         val runtime = runtime(models)
         assertEquals("user", runtime.status().getString("calibrationSource"))
-        assertEquals(SECOND.clearRaw, ProximityCalibrationRuntime.decode(models.rows.getValue(key(NEW, SOURCE)).snapshotJson)!!.clearRaw)
+        assertTrue(runtime.resetToProfile())
+        assertEquals("the row in use is cleared last", key(NEW, SOURCE), models.cleared.last())
         assertEquals(0, models.inserts)
     }
 
-    @Test fun anotherSensorsCalibrationIsNeverCarried() {
+    @Test fun anotherSensorsCalibrationIsNeverUsed() {
         val models = Models(row(OLD, "android-hal|another-sensor", FIRST))
         val runtime = runtime(models)
         assertEquals("profile", runtime.status().getString("calibrationSource"))
         assertEquals(0, models.inserts)
     }
 
-    @Test fun theNewestOfSeveralOldProfilesIsCarried() {
+    @Test fun theNewestOfSeveralOldProfilesIsUsedWhereItIsAndNothingIsCopied() {
         val models = Models(row(OLD, SOURCE, FIRST, at = 1L), row("third", SOURCE, SECOND, at = 2L))
-        runtime(models, former = listOf(OLD, "third", NEW))
-        assertEquals(SECOND, ProximityCalibrationRuntime.decode(models.rows.getValue(key(NEW, SOURCE)).snapshotJson))
+        val runtime = runtime(models, former = listOf(OLD, "third", NEW))
+        assertEquals("user", runtime.status().getString("calibrationSource"))
+        assertEquals(setOf(key(OLD, SOURCE), key("third", SOURCE)), models.rows.keys)
+        assertEquals(0, models.inserts)
+        assertTrue(runtime.resetToProfile())
+        assertEquals("the row in use is the newest, cleared last", key("third", SOURCE), models.cleared.last())
+    }
+
+    @Test fun aResetThatFailsPartWayLeavesTheCalibrationInUseStored() {
+        // The calibration in use is under OLD; clearing another key fails before it is reached.
+        val models = Models(row(OLD, SOURCE, FIRST)).apply { failClearOf = key("unrelated", SOURCE) }
+        val runtime = runtime(models)
+        assertFalse(runtime.resetToProfile())
+        assertEquals("user", runtime.status().getString("calibrationSource"))
+        models.failClearOf = null
+        assertEquals("a restart reads the same calibration", "user", runtime(models).status().getString("calibrationSource"))
+        assertTrue(key(OLD, SOURCE) in models.rows)
     }
 
     @Test fun aBackupFromBeforeTheSwitchIsUsedOnReload() {
@@ -48,7 +64,7 @@ class ProximityProfileCarryTest {
         assertFalse("the same row again changes nothing", runtime.reloadStored())
     }
 
-    @Test fun restoringProfileDefaultsIsNotUndoneByCarryingTheOldCalibrationBack() {
+    @Test fun restoringProfileDefaultsIsNotUndoneByReadingTheOldCalibrationAgain() {
         val models = Models(row(OLD, SOURCE, FIRST))
         val runtime = runtime(models)
         assertEquals("user", runtime.status().getString("calibrationSource"))
@@ -58,23 +74,35 @@ class ProximityProfileCarryTest {
         assertEquals("profile", runtime(models).status().getString("calibrationSource"))
     }
 
-    @Test fun touchLearningIsCarriedOnceAndNeverOverAStateLearnedUnderTheNewProfile() {
-        val touches = Touches(mapOf(ProximityCalibrationRuntime.touchKey(OLD, SOURCE) to LEARNED))
-        runtime(Models(), touches = touches)
-        assertEquals(LEARNED, touches.values[ProximityCalibrationRuntime.touchKey(NEW, SOURCE)])
-        assertEquals(1, touches.writes)
-        runtime(Models(), touches = touches)
-        assertEquals("a second start finds it under its own key", 1, touches.writes)
+    @Test fun touchLearningUnderTheOldProfileIsUsedInPlaceAndKeepsLearningThere() {
+        val touches = learnedUnder(OLD)
+        val learned = touches.values.getValue(ProximityCalibrationRuntime.touchKey(OLD, SOURCE))
+        val writes = touches.writes
+        val switched = runtime(Models(), touches = touches, mode = PresenceMode.AUTOMATIC)
+        assertTrue(switched.isLearnedSignal())
+        assertEquals("nothing copied", writes, touches.writes)
+        assertNull(touches.values[ProximityCalibrationRuntime.touchKey(NEW, SOURCE)])
+        switched.replay(offset = 400_000)
+        assertTrue("learning went on saving", touches.writes > writes)
+        assertNull("to the key it was read from", touches.values[ProximityCalibrationRuntime.touchKey(NEW, SOURCE)])
+        assertFalse(learned == touches.values.getValue(ProximityCalibrationRuntime.touchKey(OLD, SOURCE)))
+    }
 
-        val own = Touches(mapOf(ProximityCalibrationRuntime.touchKey(OLD, SOURCE) to LEARNED,
-            ProximityCalibrationRuntime.touchKey(NEW, SOURCE) to OWN))
-        runtime(Models(), touches = own)
-        assertEquals(OWN, own.values[ProximityCalibrationRuntime.touchKey(NEW, SOURCE)])
-        assertEquals(0, own.writes)
+    @Test fun anUnreadableStateIsSkippedAndOneLearnedUnderTheNewProfileWins() {
+        val touches = learnedUnder(OLD)
+        touches.values[ProximityCalibrationRuntime.touchKey(NEW, SOURCE)] = "not a saved state"
+        assertTrue("an unreadable own state does not hide the old one",
+            runtime(Models(), touches = touches, mode = PresenceMode.AUTOMATIC).isLearnedSignal())
+        touches.values[ProximityCalibrationRuntime.touchKey(NEW, SOURCE)] = """{"version":99,"records":[]}"""
+        assertTrue("nor does one in a format this app does not read",
+            runtime(Models(), touches = touches, mode = PresenceMode.AUTOMATIC).isLearnedSignal())
 
-        val other = Touches(mapOf(ProximityCalibrationRuntime.touchKey(OLD, "android-hal|another-sensor") to LEARNED))
-        runtime(Models(), touches = other)
-        assertNull(other.values[ProximityCalibrationRuntime.touchKey(NEW, SOURCE)])
+        touches.values[ProximityCalibrationRuntime.touchKey(NEW, SOURCE)] = """{"version":${ProximityTouchLearner.STATE_VERSION},"records":[]}"""
+        assertFalse("a state saved under the new profile is the one used",
+            runtime(Models(), touches = touches, mode = PresenceMode.AUTOMATIC).isLearnedSignal())
+
+        val other = learnedUnder(OLD, source = "android-hal|another-sensor")
+        assertFalse(runtime(Models(), touches = other, mode = PresenceMode.AUTOMATIC).isLearnedSignal())
     }
 
     @Test fun aSessionThePanelEndedSaysWhyAndAnOwnersCancelDoesNot() {
@@ -102,11 +130,26 @@ class ProximityProfileCarryTest {
         lost.observe(Float.NaN, now + 1, true)
         val status = lost.status()
         assertEquals("failed", status.getString("stage"))
-        assertTrue(status.toString(), status.getString("endReason").isNotBlank())
-        assertEquals(status.getString("message"), status.getString("endReason"))
+        assertEquals("Invalid sensor reading. Your previous calibration is unchanged.", status.getString("endReason"))
+        // A source loss after the session ended changes the panel's own message, not why the session ended.
+        lost.sourceUnavailable(now + 2)
+        assertEquals(status.getString("endReason"), lost.status().getString("endReason"))
 
         val idle = runtime(Models(), elapsed = { now }).status()
         assertEquals("", idle.getString("endReason"))
+    }
+
+    @Test fun aSessionPastItsDeadlineEndsAsTimedOutWithItsReasonWhateverEndsIt() {
+        var now = 1_000L
+        val runtime = runtime(Models(), elapsed = { now })
+        assertTrue(runtime.start())
+        val id = runtime.status().getString("sessionId")
+        // Kept alive with no reading and no tick, so the deadline is first seen by a source-loss callback.
+        repeat((ProximityCalibrationRuntime.SESSION_TIMEOUT_MS / 1_000).toInt()) { now += 1_000; runtime.heartbeat(id); runtime.visible() }
+        runtime.sourceUnavailable(now)
+        val status = runtime.status()
+        assertEquals("timed_out", status.getString("stage"))
+        assertEquals(ProximityCalibrationEngine.TIMED_OUT_MESSAGE, status.getString("endReason"))
     }
 
     private fun runtime(
@@ -114,27 +157,51 @@ class ProximityProfileCarryTest {
         former: List<String> = listOf(OLD, NEW, "unrelated"),
         touches: ProximityTouchStore = ProximityTouchStore.NONE,
         elapsed: () -> Long = { 1_000L },
+        mode: PresenceMode = PresenceMode.MANUAL,
+        profile: String = NEW,
+        source: String = SOURCE,
     ) = ProximityCalibrationRuntime(
-        SOURCE, NEW, BASELINE, models, elapsed = elapsed, wall = { 1_800_000_000_000L },
-        presenceMode = { PresenceMode.MANUAL }, touchStore = touches, formerProfileIds = former,
+        // Touch learning is read with no profile calibration, so a learned signal can only come from touches.
+        source, profile, BASELINE.takeIf { mode == PresenceMode.MANUAL }, models, elapsed = elapsed, wall = { 1_800_000_000_000L },
+        presenceMode = { mode }, touchStore = touches, formerProfileIds = former,
     )
+
+    /** Real touches and readings, learned under [profile] the way the reporter feeds them. */
+    private fun learnedUnder(profile: String, source: String = SOURCE): Touches = Touches().also { touches ->
+        val runtime = runtime(Models(), touches = touches, mode = PresenceMode.AUTOMATIC, profile = profile, source = source)
+        runtime.replay(offset = 1_000)
+        assertTrue(runtime.isLearnedSignal())
+        assertTrue(ProximityCalibrationRuntime.touchKey(profile, source) in touches.values)
+    }
+
+    private fun ProximityCalibrationRuntime.replay(offset: Long) {
+        for ((at, raw) in ProximityTouchReplay.load("office-taps.csv").events()) {
+            if (raw == null) touch(offset + at) else observe(raw, offset + at, sparseReporting = false)
+        }
+    }
 
     private fun ProximityCalibrationRuntime.status() = JSONObject(json())
 
+    /** The calibration table for a JVM without SQLite: rows by key, insert-if-absent never replaces. */
     private class Models(vararg seeded: EntityCatalogStore.ProximityModelRow) : ProximityModelStore {
         val rows = linkedMapOf<String, EntityCatalogStore.ProximityModelRow>().apply { seeded.forEach { put(it.fingerprint, it) } }
+        val cleared = mutableListOf<String>()
         var inserts = 0
+        var failClearOf: String? = null
         override fun readProximityModel(fingerprint: String) = rows[fingerprint]
         override fun writeProximityBatch(model: EntityCatalogStore.ProximityModelRow, rollups: List<EntityCatalogStore.ProximityRollupRow>,
             episodes: List<EntityCatalogStore.ProximityEpisodeRow>, now: Long) { rows[model.fingerprint] = model }
-        override fun clearProximityLearning(fingerprint: String) { rows.remove(fingerprint) }
+        override fun clearProximityLearning(fingerprint: String) {
+            check(fingerprint != failClearOf) { "database locked" }
+            rows.remove(fingerprint); cleared += fingerprint
+        }
         override fun insertProximityModelIfAbsent(model: EntityCatalogStore.ProximityModelRow): Boolean =
             if (model.fingerprint in rows) false else { rows[model.fingerprint] = model; inserts++; true }
         override fun close() = Unit
     }
 
-    private class Touches(seeded: Map<String, String>) : ProximityTouchStore {
-        val values = seeded.toMutableMap()
+    private class Touches : ProximityTouchStore {
+        val values = mutableMapOf<String, String>()
         var writes = 0
         override fun read(key: String) = values[key]
         override fun write(key: String, json: String) { values[key] = json; writes++ }
@@ -147,9 +214,6 @@ class ProximityProfileCarryTest {
         val BASELINE = Calibration(mode = Mode.RANGED, clearRaw = 100f, nearRaw = 50f)
         val FIRST = Calibration(mode = Mode.RANGED, clearRaw = 120f, nearRaw = 60f)
         val SECOND = Calibration(mode = Mode.RANGED, clearRaw = 140f, nearRaw = 70f)
-        // A learner's saved state as ProximityTouchLearner.toJson writes it; its content is not read here.
-        const val LEARNED = "{\"learned\":1}"
-        const val OWN = "{\"learned\":2}"
 
         fun key(profile: String, source: String) = ProximityCalibrationRuntime.calibrationKey(profile, source)
         fun row(profile: String, source: String, value: Calibration, at: Long = 1L) = EntityCatalogStore.ProximityModelRow(

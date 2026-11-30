@@ -50,6 +50,8 @@ class SensorReporterProfileChangeTest {
 
     @Test fun aSetupSavedUnderTheFirstGenerationProfileIsStillTheCalibrationAfterTheSwitch() {
         val panel = Panel()
+        // The panel's other source, from before a firmware update: the table keeps two, and must keep this one.
+        panel.models.rows[EARLIER_SOURCE.fingerprint] = EARLIER_SOURCE
         val first = panel.reporter(before)
         first.deliver(CLEAR)
         assertEquals("none", first.json().getString("calibrationSource"))
@@ -68,13 +70,17 @@ class SensorReporterProfileChangeTest {
         assertFalse(second.reporter.proximityPresenceNear())
         second.hold(NEAR, 6_000)
         assertTrue("the saved near level is still near", second.reporter.proximityPresenceNear())
-        // It is carried, not moved: the first-generation row is still there, and one more start adds nothing.
-        assertEquals(2, panel.models.rows.size)
+        // Used where it is: one row for this sensor, nothing copied, and the earlier source still there.
+        val sensorRow = panel.models.rows.keys.single { it != EARLIER_SOURCE.fingerprint }
+        assertEquals(setOf(EARLIER_SOURCE.fingerprint, sensorRow), panel.models.rows.keys)
+        // Setting up again after the switch updates that row; the table's pruning keeps the earlier source.
+        second.setUp()
+        assertEquals(setOf(EARLIER_SOURCE.fingerprint, sensorRow), panel.models.rows.keys)
         second.stop()
         val third = panel.reporter(after)
         third.deliver(CLEAR)
         assertEquals("user", third.json().getString("calibrationSource"))
-        assertEquals(2, panel.models.rows.size)
+        assertEquals(setOf(EARLIER_SOURCE.fingerprint, sensorRow), panel.models.rows.keys)
     }
 
     @Test fun touchLearningMadeUnderTheFirstGenerationProfileCarriesOn() {
@@ -210,12 +216,17 @@ class SensorReporterProfileChangeTest {
         }
     }
 
-    /** The calibration table as SQLite keeps it, for a JVM without SQLite: rows by key, insert-if-absent never replaces. */
+    /** The calibration table as SQLite keeps it, for a JVM without SQLite: rows by key, insert-if-absent never
+     *  replaces, and a write keeps the two newest rows as `writeProximityBatch` does. */
     class MemoryModels : ProximityModelStore {
         val rows = linkedMapOf<String, EntityCatalogStore.ProximityModelRow>()
         override fun readProximityModel(fingerprint: String) = rows[fingerprint]
         override fun writeProximityBatch(model: EntityCatalogStore.ProximityModelRow, rollups: List<EntityCatalogStore.ProximityRollupRow>,
-            episodes: List<EntityCatalogStore.ProximityEpisodeRow>, now: Long) { rows[model.fingerprint] = model }
+            episodes: List<EntityCatalogStore.ProximityEpisodeRow>, now: Long) {
+            rows[model.fingerprint] = model
+            val kept = rows.values.sortedByDescending { it.updatedAt }.take(2).map { it.fingerprint }.toSet()
+            rows.keys.retainAll(kept)
+        }
         override fun clearProximityLearning(fingerprint: String) { rows.remove(fingerprint) }
         override fun insertProximityModelIfAbsent(model: EntityCatalogStore.ProximityModelRow): Boolean =
             if (model.fingerprint in rows) false else { rows[model.fingerprint] = model; true }
@@ -225,6 +236,12 @@ class SensorReporterProfileChangeTest {
     private companion object {
         const val CLEAR = 100f
         const val NEAR = 50f
+        val EARLIER_SOURCE = EntityCatalogStore.ProximityModelRow(
+            ProximityCalibrationRuntime.calibrationKey("nspanel-pro", "android-hal|before-a-firmware-update"),
+            ProximityCalibrationRuntime.STORAGE_VERSION, "explicit-calibration-v2",
+            ProximityCalibrationRuntime.encode(ProximityCalibrationEngine.Calibration(mode = ProximityCalibrationEngine.Mode.RANGED, clearRaw = 90f, nearRaw = 40f)),
+            true, 1L,
+        )
 
         // The Gen2's identity as its update packages require it. The old catalogue is 1.0.4's: no Gen2 profile.
         val GEN2 = DeviceFacts("unknown", "PX30_Android11", "")
