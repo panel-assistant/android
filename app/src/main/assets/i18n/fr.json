@@ -1414,7 +1414,7 @@
       "state": "machine-cross-checked"
     },
     "configure.panel_assistant_update.body": {
-      "text": "Mettez l’intégration à jour vers la version 1.1 ou ultérieure pour utiliser les annonces vocales, la zone du panneau, la mise en veille automatique selon la présence et l’historique du capteur de lumière.",
+      "text": "Mettez l’intégration à jour vers la version 1.1 ou ultérieure pour utiliser les annonces vocales, la pièce où se trouve votre panneau, la mise en veille automatique selon la présence et l’historique du capteur de lumière.",
       "sourceHash": "3b6ef8245ec49833a76d910240a4995751c62ab3079dc543d8d0eff1fcbe7b75",
       "state": "machine-cross-checked"
     },

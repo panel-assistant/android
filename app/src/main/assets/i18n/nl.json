@@ -1539,7 +1539,7 @@
    "state": "machine-cross-checked"
   },
     "configure.panel_assistant_update.body": {
-      "text": "Werk de integratie bij naar versie 1.1 of hoger om gesproken aankondigingen, de ruimte van het paneel, automatisch slapen op basis van aanwezigheid en de geschiedenis van de lichtsensor te gebruiken.",
+      "text": "Werk de integratie bij naar versie 1.1 of hoger om gesproken aankondigingen, de ruimte van het paneel, de automatische slaapstand op basis van aanwezigheid en de geschiedenis van de lichtsensor te gebruiken.",
       "sourceHash": "3b6ef8245ec49833a76d910240a4995751c62ab3079dc543d8d0eff1fcbe7b75",
       "state": "machine-cross-checked"
     },

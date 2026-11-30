@@ -1429,7 +1429,7 @@
       "state": "machine-cross-checked"
     },
     "configure.panel_assistant_update.body": {
-      "text": "Chcete-li používat hlasová oznámení, oblast panelu, automatický spánek podle přítomnosti a historii snímače osvětlení, aktualizujte integraci na verzi 1.1 nebo novější.",
+      "text": "Chcete-li používat hlasová oznámení, oblast panelu, automatické uspání podle přítomnosti a historii snímače osvětlení, aktualizujte integraci na verzi 1.1 nebo novější.",
       "sourceHash": "3b6ef8245ec49833a76d910240a4995751c62ab3079dc543d8d0eff1fcbe7b75",
       "state": "machine-cross-checked"
     },
