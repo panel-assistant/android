@@ -52,8 +52,8 @@ internal object PanelGestures {
     private val HOME_ASSISTANT_ACTIONS = setOf("area:lights_off", "area:lights_on", "event")
 
     // Home Assistant's own shapes: a Lovelace url_path, and an object id after the domain.
-    private val URL_PATH = Regex("^[a-z0-9_-]{1,64}$")
-    private val OBJECT_ID = Regex("^[a-z0-9_]{1,255}$")
+    private val URL_PATH = Regex("^[a-z0-9_-]+$")
+    private val OBJECT_ID = Regex("^[a-z0-9_]+$")
 
     fun default(trigger: String): String = DEFAULTS[trigger] ?: NONE
 
