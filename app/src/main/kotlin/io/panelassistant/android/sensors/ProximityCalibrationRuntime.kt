@@ -460,6 +460,13 @@ internal class ProximityCalibrationRuntime(
             put("sessionActive", state.active)
             put("session", JSONObject().put("active", state.active).put("kind", "calibration").put("message", message))
             put("message", message)
+            // Why the last session ended, when the panel ended it: the Configure card shows it in place of
+            // "Setup cancelled". Empty for a Cancel the owner pressed, which needs no reason.
+            put("endReason", when (state.stage) {
+                ProximityCalibrationEngine.Stage.CANCELLED, ProximityCalibrationEngine.Stage.TIMED_OUT -> failureMessage
+                ProximityCalibrationEngine.Stage.FAILED -> failureMessage.ifEmpty { state.message }
+                else -> ""
+            })
             put("mode", mode)
             put("signalMode", mode)
             put("rangedEligible", (state.mode ?: observedSourceMode) == ProximityCalibrationEngine.Mode.RANGED)
