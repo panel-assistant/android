@@ -6,7 +6,7 @@
     <string name="proximity_wizard_hands_down">Lass die Hände unten.</string>
     <string name="proximity_wizard_presence_refused_hint">Der Sensor erkennt nicht zuverlässig, dass du hier stehst, daher bleibt die Anwesenheitserkennung aus. Lass die Hände unten.</string>
     <string name="proximity_wizard_speech_wave_baseline_refused">Der Sensor konnte nicht zuverlässig erkennen, dass du dort stehst, wo du das Panel normalerweise bedienst, daher bleibt die Anwesenheitserkennung aus. Bleib, wo du bist, und lass die Hände unten. Als Nächstes teste ich stattdessen das Winken mit der Hand.</string>
-    <string name="proximity_wizard_review_wave_only">Anwesenheit nicht verfügbar.\nWinken geprüft.</string>
+    <string name="proximity_wizard_review_wave_only">Anwesenheit nicht verfügbar.\nWinken bestätigt.</string>
     <string name="proximity_wizard_review_neither">Weder Anwesenheit noch Winken wurden bestätigt. Deine bisherigen Einstellungen bleiben erhalten.</string>
     <string name="proximity_wizard_saved_wave_only">Winkeinstellungen gespeichert.\nAnwesenheitserkennung ist nicht verfügbar.</string>
     <string name="proximity_wizard_prepare">Bereit machen</string>
@@ -28,8 +28,8 @@
     <string name="proximity_wizard_wave_window">Hand näher</string>
     <string name="proximity_wizard_observing">Warten</string>
     <string name="proximity_wizard_waiting_symbol">…</string>
-    <string name="proximity_wizard_review_verified">Anwesenheit geprüft.\nWinken geprüft.</string>
-    <string name="proximity_wizard_review_presence_only">Anwesenheit geprüft.\nWinken nicht verfügbar.</string>
+    <string name="proximity_wizard_review_verified">Anwesenheit bestätigt.\nWinken bestätigt.</string>
+    <string name="proximity_wizard_review_presence_only">Anwesenheit bestätigt.\nWinken nicht verfügbar.</string>
     <string name="proximity_wizard_saved_presence_only">Anwesenheitseinstellungen gespeichert.\nAufwecken durch Winken ist nicht verfügbar.</string>
     <string name="proximity_wizard_waiting_reading">Hand annähern,\ndann entfernen</string>
     <string name="proximity_wizard_waiting_reading_hint">Warten auf die Reaktion des Sensors.</string>

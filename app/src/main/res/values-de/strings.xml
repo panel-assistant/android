@@ -71,7 +71,7 @@
     <string name="home_assistant_unresponsive_detail">Die Seite wurde geladen, aber das Panel kann sie nicht steuern. Daher würde nichts auf dem Dashboard funktionieren. Das Panel versucht es weiter. Falls der Fehler anhält, muss die Webansicht aktualisiert oder repariert werden. Sie heißt Android System WebView; die Neuinstallation desselben Builds repariert eine beschädigte Version.</string>
     <string name="sign_in_rejected_title">Home Assistant-Anmeldung abgelehnt</string>
     <string name="sign_in_rejected_terminal_detail">Die gespeicherte Home Assistant-Anmeldung funktioniert nicht mehr. Das Panel hat daher weitere Versuche beendet.</string>
-    <string name="sign_in_rejected_fix">Behebung: Öffne %1$s → Home Assistant-Verbindung und verwende dann die Browseranmeldung. Das Dashboard wird automatisch neu geladen, wenn sich die Anmeldung ändert.</string>
+    <string name="sign_in_rejected_fix">Behebung: Öffne %1$s → Home Assistant-Verbindung und verwende dann „Browser-Anmeldung“. Das Dashboard wird automatisch neu geladen, wenn sich die Anmeldung ändert.</string>
     <string name="dashboard_reconnecting">Verbindung zu Home Assistant wird wiederhergestellt…</string>
     <string name="dashboard_unreachable_retry">Neuer Versuch alle %1$d bis %2$d Sekunden.</string>
     <string name="web_viewer_too_old_title">Die Webansicht dieses Panels ist zu alt</string>
@@ -99,7 +99,7 @@
     <string name="ha_transport_protocol">Die Antwort enthielt keine gültigen Home Assistant-Konfigurationsdaten. Prüfe, ob ein Proxy oder Captive Portal vorgeschaltet ist.</string>
     <string name="ha_transport_unknown">Die Verbindung ist aus einem Grund fehlgeschlagen, den das Panel nicht klassifizieren konnte.</string>
     <string name="ha_sign_in_page_failed">Die Home Assistant-Anmeldeseite konnte nicht geladen werden</string>
-    <string name="ha_sign_in_page_failed_detail">„Konfigurieren“ öffnet die Einstellungen dieses Panels. Prüfe dort die Home Assistant-Adresse oder verwende auf derselben Seite die Browseranmeldung.</string>
+    <string name="ha_sign_in_page_failed_detail">„Konfigurieren“ öffnet die Einstellungen dieses Panels. Prüfe dort die Home Assistant-Adresse oder verwende auf derselben Seite „Browser-Anmeldung“.</string>
     <string name="no_dashboard_title">Dieses Konto hat kein Dashboard, das geöffnet werden kann</string>
     <string name="no_dashboard_detail">Home Assistant führt kein Dashboard auf, das das Konto des Panels öffnen darf. Erstelle eines in Home Assistant oder gewähre dem Konto Zugriff auf ein vorhandenes Dashboard. Das Panel prüft weiter.</string>
     <string name="no_dashboard_cache_clear_detail">Home Assistant führt kein Dashboard auf, das das Konto des Panels öffnen darf. Das Panel konnte außerdem das gespeicherte Dashboard nicht löschen. Erstelle eines in Home Assistant oder gewähre dem Konto Zugriff auf ein vorhandenes Dashboard. Das Panel versucht es weiter.</string>
