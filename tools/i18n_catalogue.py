@@ -135,7 +135,6 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ('cs', 'dashboard.value.auto_detail'): 'auto ({value})',
     ('cs', 'entities.row.option.auto'): 'Auto',
     ('cs', 'install.backup.dynamic.preview_panel'): 'Panel',
-    ('cs', 'profiles.action.export'): 'Export',
     ('cs', 'profiles.action.import'): 'Import',
     ('cs', 'profiles.editor.codemirror.regexp'): 'regexp',
     ('cs', 'profiles.report.hardware'): 'Hardware',
