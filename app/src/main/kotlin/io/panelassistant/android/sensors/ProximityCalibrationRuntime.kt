@@ -549,11 +549,19 @@ internal class ProximityCalibrationRuntime(
      *  costs nothing: the old row stays and is read the same way next start. */
     private fun storedOrCarried(): Pair<EntityCatalogStore.ProximityModelRow, ProximityCalibrationEngine.Calibration>? =
         stored(fingerprint) ?: (legacyFingerprint?.let(::stored) ?: formerFingerprints.mapNotNull(::stored).maxByOrNull { it.first.updatedAt })
-            ?.also { (row, _) -> runCatching { store.insertProximityModelIfAbsent(row.copy(fingerprint = fingerprint)) } }
+            ?.also { (row, _) ->
+                Log.i(TAG, "proximity calibration carried to this profile from an earlier key for the same sensor")
+                runCatching { store.insertProximityModelIfAbsent(row.copy(fingerprint = fingerprint)) }
+                    .onFailure { Log.w(TAG, "carried proximity calibration not saved; it is read the same way next start", it) }
+            }
 
     /** Touch learning saved for this source under another profile id, copied to this key on first read. */
     private fun carriedTouchState(): String? = formerTouchKeys.firstNotNullOfOrNull(touchStore::read)
-        ?.also { runCatching { touchStore.write(touchKey, it) } }
+        ?.also {
+            Log.i(TAG, "touch-learned proximity state carried to this profile from another for the same sensor")
+            // A failed copy loses nothing: the old key is read the same way next start.
+            runCatching { touchStore.write(touchKey, it) }.onFailure { failure -> Log.w(TAG, "carried touch-learned state not saved", failure) }
+        }
 
     private fun readCalibration(): ProximityCalibrationEngine.Calibration? {
         val value = runCatching { storedOrCarried() }.getOrElse { failure ->
