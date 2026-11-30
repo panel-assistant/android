@@ -80,7 +80,7 @@
     <string name="loading_dashboard">正在加载仪表盘…</string>
     <string name="nothing_to_do_here">这里无需操作。</string>
     <string name="panel_generic_description">此设备是由 Panel Assistant 驱动的 Home Assistant 墙面面板。它提供面板上的仪表盘、应用启动器和面板控制，同时通过本地网络向 Home Assistant 提供屏幕、LED、按钮、扬声器和传感器。扫描二维码即可设置此面板。</string>
-    <string name="retry_dashboard">重试仪表盘</string>
+    <string name="retry_dashboard">重试打开仪表盘</string>
     <string name="dashboard">仪表盘</string>
     <string name="sign_in_home_assistant">登录 Home Assistant</string>
 
@@ -90,19 +90,19 @@
     <string name="no_launchable_apps">未找到可启动的应用。</string>
 
     <string name="applying_dashboard_theme">正在应用您的仪表盘主题</string>
-    <string name="optimizing_entities_restart">正在优化所使用的实体（面板学习时可能会再次重新加载）</string>
+    <string name="optimizing_entities_restart">正在优化仪表盘使用的实体（面板学习期间，仪表盘可能还会重新加载）</string>
     <string name="service_running_caption">运行中</string>
     <string name="elapsed_usually">已用时 %1$d 秒 · 通常需 %2$d 秒</string>
     <string name="elapsed_learning">已用时 %1$d 秒 · 正在学习此面板的耗时</string>
     <string name="network_starting_android">正在启动 Android 网络服务</string>
     <string name="network_waiting_link">正在等待网络连接</string>
-    <string name="network_waiting_address">网络已连接\n正在等待网络地址</string>
+    <string name="network_waiting_address">网络链路已接通\n正在等待网络地址</string>
     <string name="network_preparing_connection">已获取网络地址\n正在准备连接</string>
     <string name="network_opening_ha">网络已就绪\n正在打开 Home Assistant</string>
     <string name="home_assistant_stopped_loading">Home Assistant 已停止加载</string>
-    <string name="home_assistant_stopped_loading_detail">面板的网页查看器在页面切换期间中断了 Home Assistant。面板会继续尝试。如果持续失败，则需要更新或修复网页查看器；它名为 Android System WebView，重新安装同一内部版本可修复损坏的版本。</string>
+    <string name="home_assistant_stopped_loading_detail">面板的网页查看器在页面切换期间中断了 Home Assistant。面板会继续尝试。如果持续失败，则需要更新或修复网页查看器；它名为 Android System WebView，重新安装相同版本可修复损坏的安装。</string>
     <string name="home_assistant_unresponsive">Home Assistant 已打开但无响应</string>
-    <string name="home_assistant_unresponsive_detail">页面已加载，但面板无法控制它，因此仪表盘上的任何内容都无法使用。面板会继续尝试。如果持续失败，则需要更新或修复网页查看器；它名为 Android System WebView，重新安装同一内部版本可修复损坏的版本。</string>
+    <string name="home_assistant_unresponsive_detail">页面已加载，但面板无法控制它，因此仪表盘上的任何内容都无法使用。面板会继续尝试。如果持续失败，则需要更新或修复网页查看器；它名为 Android System WebView，重新安装相同版本可修复损坏的安装。</string>
     <string name="sign_in_rejected_title">Home Assistant 登录被拒绝</string>
     <string name="sign_in_rejected_terminal_detail">已保存的 Home Assistant 登录信息不再有效，因此面板已停止重试。</string>
     <string name="sign_in_rejected_fix">修复：打开%1$s → Home Assistant 连接，然后使用浏览器登录。登录信息更改后，仪表盘会自动重新加载。</string>
@@ -142,7 +142,7 @@
     <string name="dashboard_list_unavailable">Home Assistant 仪表盘列表不可用</string>
     <string name="dashboard_list_unavailable_detail">面板询问其账户可以打开哪些仪表盘时，Home Assistant 未响应。请检查 Home Assistant 是否正在运行，以及面板是否仍处于登录状态。面板会继续尝试。</string>
     <string name="home_assistant_could_not_open">无法打开 Home Assistant</string>
-    <string name="home_assistant_could_not_open_detail">面板的网页查看器无法启动 Home Assistant。面板会继续尝试。如果持续失败，则需要更新或修复网页查看器；它名为 Android System WebView，重新安装同一内部版本可修复损坏的版本。</string>
+    <string name="home_assistant_could_not_open_detail">面板的网页查看器无法启动 Home Assistant。面板会继续尝试。如果持续失败，则需要更新或修复网页查看器；它名为 Android System WebView，重新安装相同版本可修复损坏的安装。</string>
     <string name="skip_load_dashboard">跳过并立即加载仪表盘</string>
     <string name="skip_entity_filter_detail">跳过后会加载 Home Assistant 中的所有实体，这在此面板上速度较慢。稍后可在“设置”→“仪表盘”下开启筛选。</string>
     <string name="optimized_subscription_unavailable">优化的仪表盘订阅不可用</string>
@@ -210,7 +210,7 @@
     <string name="database_recovery_notification">本次启动期间的恢复正在进行；正常面板服务已暂停</string>
     <string name="starting">正在启动…</string>
     <string name="listening_on_port">正在监听 :%1$d</string>
-    <string name="degraded_profile_startup">降级 · 硬件配置启动失败</string>
-    <string name="degraded_startup">降级 · 启动失败</string>
+    <string name="degraded_profile_startup">降级运行 · 启用硬件配置文件后启动失败</string>
+    <string name="degraded_startup">降级运行 · 启动失败</string>
     <string name="approval_op_local_adb">运行面板维护</string>
 </resources>

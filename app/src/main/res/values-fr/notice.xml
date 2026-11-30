@@ -9,7 +9,7 @@
     <string name="notice_pill_setup">Configuration</string>
     <string name="notice_pill_not_set_up">Non configuré</string>
     <string name="notice_hero_version_check">Vérif. version</string>
-    <string name="notice_hero_finding_dashboards">Recherche tableaux</string>
+    <string name="notice_hero_finding_dashboards">Recherche de tableaux de bord</string>
     <string name="notice_hero_upgrade_ha">Mettre à jour HA</string>
     <string name="notice_hero_ancient_webview">WebView très ancienne</string>
     <string name="notice_hero_filter_failed">Filtre en échec</string>
@@ -20,7 +20,7 @@
     <string name="notice_line_ha_dashboard">le tableau de bord Home Assistant</string>
     <string name="notice_line_reading_entities">Lecture de vos entités</string>
     <string name="notice_line_reading_entities_total">Lecture de vos entités — %1$s sur environ %2$s</string>
-    <string name="notice_line_building_filter">Création de l’ensemble filtré</string>
+    <string name="notice_line_building_filter">Création de la liste filtrée d’entités</string>
     <string name="notice_line_entities_need_decision">entités attendent une décision avant l’ouverture du tableau de bord</string>
     <string name="notice_line_sign_in_needed">Rien ne peut se charger tant que le panneau n’est pas authentifié auprès de Home Assistant.</string>
     <string name="notice_line_sign_in_stopped">Les identifiants enregistrés ne sont plus acceptés.</string>
@@ -39,7 +39,7 @@
     <string name="reload_applying_changes">Application de vos modifications</string>
     <string name="reload_optimising_entities">Optimisation des entités utilisées ; un nouveau rechargement est possible pendant l’apprentissage du panneau</string>
     <string name="network_chip_dropping">Le réseau perd des paquets</string>
-    <string name="network_chip_failing">Le réseau est en panne</string>
+    <string name="network_chip_failing">Graves problèmes de réseau</string>
     <string name="network_chip_high_latency">Latence élevée</string>
     <string name="network_chip_very_high_latency">Latence très élevée</string>
     <string name="network_chip_pings_lost">%1$d pings sur %2$d vers Home Assistant perdus en %3$d min</string>

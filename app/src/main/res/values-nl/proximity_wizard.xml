@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="proximity_wizard_wave_twice">Twee keer zwaaien</string>
-    <string name="proximity_wizard_wave_twice_hint">Twee snelle zwaaien, ga dan weg.</string>
+    <string name="proximity_wizard_wave_twice_hint">Breng je hand twee keer snel naar het scherm toe en beweeg hem daarna weg.</string>
     <string name="proximity_wizard_normal_position">Keer terug naar je normale positie</string>
     <string name="proximity_wizard_hands_down">Houd je handen omlaag.</string>
     <string name="proximity_wizard_presence_refused_hint">De sensor ziet niet betrouwbaar dat je hier staat, dus aanwezigheid blijft uit. Houd je handen omlaag.</string>
@@ -15,14 +15,14 @@
     <string name="proximity_wizard_approach_hint">Stop waar je normaal staat.</string>
     <string name="proximity_wizard_hold">Blijf stilstaan</string>
     <string name="proximity_wizard_hold_hint">De sensor wordt gecontroleerd.</string>
-    <string name="proximity_wizard_step_away">Stap weg</string>
+    <string name="proximity_wizard_step_away">Stap achteruit</string>
     <string name="proximity_wizard_step_away_hint">Laat de ruimte vrij.</string>
     <string name="proximity_wizard_stay_clear">Blijf uit de buurt</string>
     <string name="proximity_wizard_stay_clear_hint">De vrije ruimte wordt gecontroleerd.</string>
     <string name="proximity_wizard_hand_near">Breng je hand dichtbij</string>
     <string name="proximity_wizard_hand_near_hint">Houd je hand bij de sensor.</string>
     <string name="proximity_wizard_wave_now">Breng je hand dichterbij</string>
-    <string name="proximity_wizard_wave_now_hint">Nader snel, alsof je gaat tikken. Aanraken achteraf is prima.</string>
+    <string name="proximity_wizard_wave_now_hint">Breng je hand snel dichterbij, alsof je op het scherm gaat tikken. Je mag het scherm daarna aanraken.</string>
     <string name="proximity_wizard_preparing">Maak je klaar</string>
     <string name="proximity_wizard_capturing">Meten</string>
     <string name="proximity_wizard_wave_window">Hand dichterbij</string>
@@ -33,8 +33,8 @@
     <string name="proximity_wizard_saved_presence_only">Aanwezigheidsinstellingen opgeslagen.\nWekken door zwaaien is niet beschikbaar.</string>
     <string name="proximity_wizard_waiting_reading">Breng je hand dichtbij,\ndan weer weg</string>
     <string name="proximity_wizard_waiting_reading_hint">Wachten tot de sensor reageert.</string>
-    <string name="proximity_wizard_title">Nabijheid instellen</string>
-    <string name="proximity_wizard_intro">Aanwezigheid en zwaai instellen</string>
+    <string name="proximity_wizard_title">Nabijheidssensor instellen</string>
+    <string name="proximity_wizard_intro">Aanwezigheidsdetectie en wekken door zwaaien instellen</string>
     <string name="proximity_wizard_intro_hint">Volg de stappen op dit paneel.\nTik op Start als je klaar bent.</string>
     <string name="proximity_wizard_clear">Beweeg je hand weg</string>
     <string name="proximity_wizard_clear_hint">Laat je hand zakken. Blijf stilstaan voor de volgende controle.</string>
@@ -44,7 +44,7 @@
     <string name="proximity_wizard_return_clear_hint">Ga weg voor de volgende controle. Wacht tot je gevraagd wordt weer te naderen.</string>
     <string name="proximity_wizard_waves">Breng je hand dichterbij</string>
     <string name="proximity_wizard_waves_hint">Nader snel, alsof je gaat tikken. Ga weg wanneer daarom wordt gevraagd voor de volgende controle.</string>
-    <string name="proximity_wizard_review">Instelling controleren</string>
+    <string name="proximity_wizard_review">Instellingen controleren</string>
     <string name="proximity_wizard_review_hint">Sla op om deze instellingen te gebruiken. Annuleren behoudt je vorige instellingen.</string>
     <string name="proximity_wizard_saved">Nabijheidsinstellingen opgeslagen</string>
     <string name="proximity_wizard_saving">Kalibratie opslaan…</string>
@@ -67,15 +67,15 @@
     <string name="proximity_wizard_action_failed">Die stap kon niet worden voltooid. Je vorige instellingen zijn veilig.</string>
     <string name="proximity_wizard_speech_waiting">Beweeg een hand naar het paneel en weer weg. Ik controleer of de sensor reageert.</string>
     <string name="proximity_wizard_speech_intro">Ik leer waar je normaal staat en test daarna een snelle handnadering om te wekken. Bekijk de grote ruwe waarde om het bruikbare bereik van de sensor te vinden. Tik op Start als je klaar bent.</string>
-    <string name="proximity_wizard_speech_intro_binary">Deze sensor meldt alleen nabij of vrij, dus de detectieafstand kan niet worden aangepast. Ik controleer de richting en betrouwbaarheid voor aanwezigheid en wek-gebaren. Tik op Start als je klaar bent.</string>
-    <string name="proximity_wizard_speech_clear">Stap eerst terug en laat de ruimte voor het paneel vrij. Blijf stilstaan terwijl ik de vrije meting vastleg.</string>
-    <string name="proximity_wizard_speech_near">De vrije meting is vastgelegd. Loop nu naar het paneel en stop waar je normaal staat om het te gebruiken. Blijf dan stilstaan.</string>
-    <string name="proximity_wizard_speech_return_clear">Ik heb je normale positie gedetecteerd. Stap opnieuw weg en houd het gebied vrij terwijl ik bevestig dat de sensor terugkeert.</string>
-    <string name="proximity_wizard_speech_wave_baseline">Aanwezigheidstest is voltooid. Keer terug naar je normale positie, blijf stilstaan en houd je handen omlaag terwijl ik de startwaarde vastleg.</string>
+    <string name="proximity_wizard_speech_intro_binary">Deze sensor meldt alleen of er iets dichtbij is of dat de ruimte vrij is. De detectieafstand kan daarom niet worden aangepast. Ik controleer of de sensor deze twee standen goed onderscheidt en betrouwbaar werkt voor aanwezigheidsdetectie en wekken met een handgebaar. Tik op Start als je klaar bent.</string>
+    <string name="proximity_wizard_speech_clear">Stap eerst terug en laat de ruimte voor het paneel vrij. Blijf stilstaan terwijl ik meet met de ruimte vrij.</string>
+    <string name="proximity_wizard_speech_near">De meting met de ruimte vrij is vastgelegd. Loop nu naar het paneel en stop waar je normaal staat om het te gebruiken. Blijf dan stilstaan.</string>
+    <string name="proximity_wizard_speech_return_clear">Ik heb je normale positie gedetecteerd. Stap weer achteruit en houd de ruimte vrij terwijl ik controleer of de sensor weer aangeeft dat de ruimte vrij is.</string>
+    <string name="proximity_wizard_speech_wave_baseline">De aanwezigheidstest is voltooid. Keer terug naar je normale positie, blijf stilstaan en houd je handen omlaag terwijl ik de startwaarde vastleg.</string>
     <string name="proximity_wizard_speech_wave_single">Zodra het aftellen eindigt, breng je één hand snel naar het scherm alsof je het gaat aanraken, en beweeg je hem daarna weer weg.</string>
     <string name="proximity_wizard_speech_wave_double">Zodra het aftellen eindigt, breng je één hand twee keer snel naar het scherm en beweeg je hem daarna weg.</string>
-    <string name="proximity_wizard_speech_waves_start">Ik heb de handbeweging gevonden. Herhaal telkens één snelle nadering, en beweeg je hand tussen controles weg.</string>
-    <string name="proximity_wizard_speech_wave_count">Goed. Ik heb controle %1$d van %2$d gedetecteerd. Beweeg je hand weg en herhaal.</string>
+    <string name="proximity_wizard_speech_waves_start">Ik heb de handbeweging gedetecteerd. Breng je hand elke keer één keer snel dichterbij en beweeg je hand tussen controles weer weg.</string>
+    <string name="proximity_wizard_speech_wave_count">Goed. Ik heb gebaar %1$d van %2$d gedetecteerd. Beweeg je hand weg en herhaal de beweging.</string>
     <string name="proximity_wizard_speech_review_both">Aanwezigheid en wek-gebaar zijn beide geverifieerd. Kies Opslaan om deze metingen te gebruiken, of Annuleren om je vorige instellingen te behouden.</string>
     <string name="proximity_wizard_speech_review_presence">Aanwezigheid is geverifieerd, maar een apart wek-gebaar niet. Kies Opslaan om aanwezigheidsdetectie te gebruiken, of Annuleren om je vorige instellingen te behouden.</string>
     <string name="proximity_wizard_speech_review_wave">Het wek-gebaar is geverifieerd, maar normale aanwezigheid niet. Kies Opslaan om wekken door zwaaien te gebruiken, of Annuleren om je vorige instellingen te behouden.</string>

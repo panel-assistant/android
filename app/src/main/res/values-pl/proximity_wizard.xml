@@ -22,7 +22,7 @@
     <string name="proximity_wizard_hand_near">Przybliż rękę</string>
     <string name="proximity_wizard_hand_near_hint">Trzymaj rękę przy czujniku.</string>
     <string name="proximity_wizard_wave_now">Przybliż rękę</string>
-    <string name="proximity_wizard_wave_now_hint">Zbliż się szybko, jakbyś miał zaraz dotknąć. Dotknięcie później jest w porządku.</string>
+    <string name="proximity_wizard_wave_now_hint">Szybko zbliż rękę, jak przy dotykaniu ekranu. Możesz potem dotknąć ekranu.</string>
     <string name="proximity_wizard_preparing">Przygotuj się</string>
     <string name="proximity_wizard_capturing">Pomiar</string>
     <string name="proximity_wizard_wave_window">Ręka bliżej</string>
@@ -34,7 +34,7 @@
     <string name="proximity_wizard_waiting_reading">Zbliż rękę,\na potem odsuń</string>
     <string name="proximity_wizard_waiting_reading_hint">Oczekiwanie na reakcję czujnika.</string>
     <string name="proximity_wizard_title">Konfiguracja czujnika zbliżeniowego</string>
-    <string name="proximity_wizard_intro">Skonfiguruj obecność i machnięcie</string>
+    <string name="proximity_wizard_intro">Skonfiguruj wykrywanie obecności i machnięć</string>
     <string name="proximity_wizard_intro_hint">Postępuj zgodnie z krokami na tym panelu.\nDotknij Start, gdy będziesz gotowy.</string>
     <string name="proximity_wizard_clear">Odsuń rękę</string>
     <string name="proximity_wizard_clear_hint">Opuść rękę. Podczas kolejnej kontroli pozostań nieruchomo.</string>
@@ -65,12 +65,12 @@
     <string name="proximity_wizard_cancel">Anuluj</string>
     <string name="proximity_wizard_done">Gotowe</string>
     <string name="proximity_wizard_action_failed">Nie udało się wykonać tego kroku. Twoje poprzednie ustawienia są bezpieczne.</string>
-    <string name="proximity_wizard_speech_waiting">Poruszaj ręką w stronę panelu i z powrotem. Sprawdzam, czy czujnik reaguje.</string>
+    <string name="proximity_wizard_speech_waiting">Zbliż rękę do panelu, a potem ją odsuń. Sprawdzam, czy czujnik reaguje.</string>
     <string name="proximity_wizard_speech_intro">Nauczę się, gdzie zwykle stoisz, a następnie przetestuję szybkie zbliżenie ręką w celu wybudzenia. Obserwuj dużą surową wartość, aby znaleźć użyteczny zakres czujnika. Dotknij Start, gdy będziesz gotowy.</string>
-    <string name="proximity_wizard_speech_intro_binary">Ten czujnik zgłasza wyłącznie blisko lub wolne, więc odległości wykrywania nie można dostosować. Sprawdzę jego kierunek i niezawodność dla obecności i gestów wybudzania. Dotknij Start, gdy będziesz gotowy.</string>
+    <string name="proximity_wizard_speech_intro_binary">Ten czujnik sygnalizuje tylko zbliżenie albo jego brak, więc nie można zmienić odległości wykrywania. Sprawdzę, który stan oznacza zbliżenie i czy czujnik niezawodnie wykrywa obecność i gesty wybudzania. Dotknij Start, gdy będziesz gotowy.</string>
     <string name="proximity_wizard_speech_clear">Najpierw cofnij się i pozostaw wolną przestrzeń przed panelem. Zachowaj bezruch, gdy zapisuję odczyt wolnej przestrzeni.</string>
     <string name="proximity_wizard_speech_near">Odczyt wolnej przestrzeni został zapisany. Teraz podejdź do panelu i zatrzymaj się tam, gdzie zwykle stoisz, aby go używać. Następnie znieruchom.</string>
-    <string name="proximity_wizard_speech_return_clear">Wykryłem twoją zwykłą pozycję. Odsuń się ponownie i utrzymuj obszar wolny, gdy potwierdzam, że czujnik się resetuje.</string>
+    <string name="proximity_wizard_speech_return_clear">Wykryłem twoją zwykłą pozycję. Odsuń się ponownie i zostaw wolną przestrzeń, żebym mógł sprawdzić, czy czujnik znów wskazuje brak zbliżenia.</string>
     <string name="proximity_wizard_speech_wave_baseline">Test obecności zakończony. Wróć do swojej zwykłej pozycji, zachowaj bezruch i trzymaj ręce opuszczone, gdy zapisuję wartość początkową.</string>
     <string name="proximity_wizard_speech_wave_single">Gdy odliczanie się zakończy, szybko zbliż jedną rękę do ekranu, jakbyś miał go dotknąć, a następnie odsuń ją.</string>
     <string name="proximity_wizard_speech_wave_double">Gdy odliczanie się zakończy, szybko zbliż jedną rękę do ekranu dwa razy, a następnie odsuń ją.</string>

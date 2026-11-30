@@ -80,7 +80,7 @@
     <string name="loading_dashboard">Chargement de votre tableau de bord…</string>
     <string name="nothing_to_do_here">Aucune action n’est nécessaire ici.</string>
     <string name="panel_generic_description">Cet appareil est un panneau mural Home Assistant propulsé par Panel Assistant. Il fournit le tableau de bord sur le panneau, le lanceur d’applications et les commandes du panneau, tout en exposant l’écran, la LED, les boutons, le haut-parleur et les capteurs à Home Assistant sur votre réseau local. Scannez le code pour configurer le panneau.</string>
-    <string name="retry_dashboard">Réessayer le tableau de bord</string>
+    <string name="retry_dashboard">Rouvrir le tableau de bord</string>
     <string name="dashboard">Tableau de bord</string>
     <string name="sign_in_home_assistant">Connexion à Home Assistant</string>
 
@@ -90,9 +90,9 @@
     <string name="no_launchable_apps">Aucune application lançable trouvée.</string>
 
     <string name="applying_dashboard_theme">application du thème de votre tableau de bord</string>
-    <string name="optimizing_entities_restart">optimisation des entités utilisées (il peut se recharger à nouveau pendant que le panneau apprend)</string>
+    <string name="optimizing_entities_restart">optimisation des entités utilisées (le tableau de bord peut se recharger pendant que le panneau apprend)</string>
     <string name="service_running_caption">actif</string>
-    <string name="elapsed_usually">%1$d s écoulées · habituellement %2$d s</string>
+    <string name="elapsed_usually">%1$d s depuis le début · habituellement %2$d s</string>
     <string name="elapsed_learning">%1$d s écoulées · apprentissage de la durée sur ce panneau</string>
     <string name="network_starting_android">Démarrage des services réseau Android</string>
     <string name="network_waiting_link">En attente d’une liaison réseau</string>
@@ -100,7 +100,7 @@
     <string name="network_preparing_connection">Adresse réseau reçue\nPréparation de la connexion</string>
     <string name="network_opening_ha">Réseau prêt\nOuverture de Home Assistant</string>
     <string name="home_assistant_stopped_loading">Home Assistant a cessé de se charger</string>
-    <string name="home_assistant_stopped_loading_detail">Le navigateur du panneau a interrompu Home Assistant pendant un changement de page. Le panneau continue d’essayer. Si le problème persiste, le navigateur doit être mis à jour ou réparé ; il s’agit d’Android System WebView, et réinstaller la même version permet de réparer une installation endommagée.</string>
+    <string name="home_assistant_stopped_loading_detail">Le navigateur du panneau a interrompu le chargement de Home Assistant pendant un changement de page. Le panneau continue d’essayer. Si le problème persiste, le navigateur doit être mis à jour ou réparé. Il s’agit d’Android System WebView. Réinstaller la même version permet de réparer une installation endommagée.</string>
     <string name="home_assistant_unresponsive">Home Assistant s’est ouvert, mais ne répond pas</string>
     <string name="home_assistant_unresponsive_detail">La page s’est chargée, mais le panneau ne peut pas la contrôler ; rien sur le tableau de bord ne fonctionnerait donc. Le panneau continue d’essayer. Si le problème persiste, le navigateur doit être mis à jour ou réparé ; il s’agit d’Android System WebView, et réinstaller la même version permet de réparer une installation endommagée.</string>
     <string name="sign_in_rejected_title">Connexion à Home Assistant refusée</string>
@@ -140,9 +140,9 @@
     <string name="selecting_ha_dashboard">Sélection du tableau de bord Home Assistant</string>
     <string name="selecting_ha_dashboard_detail">Lecture des tableaux de bord que ce compte Home Assistant peut ouvrir et de celui qu’il ouvre au démarrage.</string>
     <string name="dashboard_list_unavailable">Liste des tableaux de bord Home Assistant indisponible</string>
-    <string name="dashboard_list_unavailable_detail">Home Assistant n’a pas répondu lorsque le panneau a demandé quels tableaux de bord son compte pouvait ouvrir. Vérifiez que Home Assistant fonctionne et que le panneau est toujours connecté. Le panneau continue d’essayer.</string>
+    <string name="dashboard_list_unavailable_detail">Home Assistant n’a pas répondu lorsque le panneau a demandé quels tableaux de bord son compte pouvait ouvrir. Vérifiez que Home Assistant fonctionne et que le panneau y est toujours authentifié. Le panneau continue d’essayer.</string>
     <string name="home_assistant_could_not_open">Impossible d’ouvrir Home Assistant</string>
-    <string name="home_assistant_could_not_open_detail">Le navigateur du panneau n’a pas pu démarrer Home Assistant. Le panneau continue d’essayer. Si le problème persiste, le navigateur doit être mis à jour ou réparé ; il s’agit d’Android System WebView, et réinstaller la même version permet de réparer une installation endommagée.</string>
+    <string name="home_assistant_could_not_open_detail">Le navigateur du panneau n’a pas pu ouvrir Home Assistant. Le panneau continue d’essayer. Si le problème persiste, le navigateur doit être mis à jour ou réparé. Il s’agit d’Android System WebView. Réinstaller la même version permet de réparer une installation endommagée.</string>
     <string name="skip_load_dashboard">Ignorer et charger le tableau de bord maintenant</string>
     <string name="skip_entity_filter_detail">En ignorant cette étape, toutes les entités de Home Assistant seront chargées, ce qui ralentit ce panneau. Vous pourrez activer le filtrage plus tard sous Configurer → Tableau de bord.</string>
     <string name="optimized_subscription_unavailable">Abonnement optimisé au tableau de bord indisponible</string>

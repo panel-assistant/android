@@ -80,7 +80,7 @@
     <string name="loading_dashboard">Dashboard wird geladen…</string>
     <string name="nothing_to_do_here">Hier ist nichts zu tun.</string>
     <string name="panel_generic_description">Dieses Gerät ist ein von Panel Assistant betriebenes Home Assistant-Wandpanel. Es stellt das Dashboard, den App-Launcher und die Panel-Steuerung auf dem Gerät bereit und bindet Bildschirm, LED, Tasten, Lautsprecher und Sensoren über das lokale Netzwerk in Home Assistant ein. Scanne den Code, um dieses Panel einzurichten.</string>
-    <string name="retry_dashboard">Dashboard erneut versuchen</string>
+    <string name="retry_dashboard">Dashboard erneut öffnen</string>
     <string name="dashboard">Dashboard</string>
     <string name="sign_in_home_assistant">Bei Home Assistant anmelden</string>
 
@@ -90,7 +90,7 @@
     <string name="no_launchable_apps">Keine startbaren Apps gefunden.</string>
 
     <string name="applying_dashboard_theme">dein Dashboard-Design wird angewendet</string>
-    <string name="optimizing_entities_restart">die verwendeten Entitäten werden optimiert (möglicherweise wird es erneut geladen, während das Panel dazulernt)</string>
+    <string name="optimizing_entities_restart">die verwendeten Entitäten werden optimiert (das Dashboard kann erneut laden, während das Panel dazulernt)</string>
     <string name="service_running_caption">wird ausgeführt</string>
     <string name="elapsed_usually">%1$d s vergangen · normalerweise %2$d s</string>
     <string name="elapsed_learning">%1$d s vergangen · Zeitverhalten dieses Panels wird ermittelt</string>
@@ -100,7 +100,7 @@
     <string name="network_preparing_connection">Netzwerkadresse erhalten\nVerbindung wird vorbereitet</string>
     <string name="network_opening_ha">Netzwerk bereit\nHome Assistant wird geöffnet</string>
     <string name="home_assistant_stopped_loading">Home Assistant wurde nicht weiter geladen</string>
-    <string name="home_assistant_stopped_loading_detail">Die Webansicht des Panels hat Home Assistant während eines Seitenwechsels verworfen. Das Panel versucht es weiter. Falls der Fehler anhält, muss die Webansicht aktualisiert oder repariert werden. Sie heißt Android System WebView; die Neuinstallation desselben Builds repariert eine beschädigte Version.</string>
+    <string name="home_assistant_stopped_loading_detail">Die Webansicht des Panels hat das Laden von Home Assistant während eines Seitenwechsels abgebrochen. Das Panel versucht es weiter. Falls der Fehler anhält, muss die Webansicht aktualisiert oder repariert werden. Sie heißt Android System WebView. Die Neuinstallation desselben Builds repariert eine beschädigte Version.</string>
     <string name="home_assistant_unresponsive">Home Assistant wurde geöffnet, reagiert aber nicht</string>
     <string name="home_assistant_unresponsive_detail">Die Seite wurde geladen, aber das Panel kann sie nicht steuern. Daher würde nichts auf dem Dashboard funktionieren. Das Panel versucht es weiter. Falls der Fehler anhält, muss die Webansicht aktualisiert oder repariert werden. Sie heißt Android System WebView; die Neuinstallation desselben Builds repariert eine beschädigte Version.</string>
     <string name="sign_in_rejected_title">Home Assistant-Anmeldung abgelehnt</string>

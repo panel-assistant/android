@@ -20,7 +20,7 @@
     <string name="notice_line_ha_dashboard">das Home Assistant-Dashboard</string>
     <string name="notice_line_reading_entities">Deine Entitäten werden gelesen</string>
     <string name="notice_line_reading_entities_total">Deine Entitäten werden gelesen — %1$s von etwa %2$s</string>
-    <string name="notice_line_building_filter">Gefilterte Menge wird erstellt</string>
+    <string name="notice_line_building_filter">Gefilterte Entitätsliste wird erstellt</string>
     <string name="notice_line_entities_need_decision">Entitäten brauchen eine Entscheidung, bevor sich das Dashboard öffnet</string>
     <string name="notice_line_sign_in_needed">Nichts kann laden, bis das Panel eine Home Assistant-Anmeldung hat.</string>
     <string name="notice_line_sign_in_stopped">Die gespeicherte Anmeldung funktioniert nicht mehr.</string>
@@ -37,9 +37,9 @@
     <string name="entity_step_open">Öffnen</string>
     <string name="reload_title">Lädt neu</string>
     <string name="reload_applying_changes">Deine Änderungen werden angewendet</string>
-    <string name="reload_optimising_entities">Die verwendeten Entitäten werden optimiert; es kann erneut laden, während das Panel lernt</string>
+    <string name="reload_optimising_entities">Die verwendeten Entitäten werden optimiert. Das Dashboard kann erneut laden, während das Panel lernt</string>
     <string name="network_chip_dropping">Netzwerk verliert Pakete</string>
-    <string name="network_chip_failing">Netzwerk fällt aus</string>
+    <string name="network_chip_failing">Schwere Netzwerkprobleme</string>
     <string name="network_chip_high_latency">Hohe Latenz</string>
     <string name="network_chip_very_high_latency">Sehr hohe Latenz</string>
     <string name="network_chip_pings_lost">%1$d von %2$d Pings an Home Assistant in %3$d Min. verloren</string>

@@ -3,7 +3,7 @@
     <string name="notice_pill_starting_up">Uruchamianie</string>
     <string name="notice_pill_retrying">Ponawianie</string>
     <string name="notice_pill_action_needed">Wymagane działanie</string>
-    <string name="notice_pill_sign_in">Zaloguj</string>
+    <string name="notice_pill_sign_in">Zaloguj się</string>
     <string name="notice_pill_reconnecting">Ponowne łączenie</string>
     <string name="notice_pill_learning">Uczenie</string>
     <string name="notice_pill_setup">Konfiguracja</string>
@@ -33,13 +33,13 @@
     <string name="network_step_connecting">Łączenie</string>
     <string name="network_step_opening">Otwieranie</string>
     <string name="entity_step_read">Odczyt</string>
-    <string name="entity_step_filter">Filtr</string>
+    <string name="entity_step_filter">Filtrowanie</string>
     <string name="entity_step_open">Otwarcie</string>
     <string name="reload_title">Ponowne ładowanie</string>
     <string name="reload_applying_changes">Stosowanie twoich zmian</string>
-    <string name="reload_optimising_entities">Optymalizacja używanych encji; może załadować się ponownie, gdy panel się uczy</string>
+    <string name="reload_optimising_entities">Optymalizacja używanych encji; pulpit może w tym czasie wczytać się ponownie, gdy panel się uczy</string>
     <string name="network_chip_dropping">Sieć gubi pakiety</string>
-    <string name="network_chip_failing">Sieć nie działa</string>
+    <string name="network_chip_failing">Poważne problemy z siecią</string>
     <string name="network_chip_high_latency">Wysokie opóźnienie</string>
     <string name="network_chip_very_high_latency">Bardzo wysokie opóźnienie</string>
     <string name="network_chip_pings_lost">Utracono %1$d z %2$d pingów do Home Assistant w ciągu %3$d min</string>

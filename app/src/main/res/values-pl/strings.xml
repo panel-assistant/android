@@ -16,7 +16,7 @@
     <string name="dashboard_activity_label">Pulpit Home Assistant</string>
     <string name="admin_launcher_activity_label">Launcher panelu</string>
     <string name="settings">Ustawienia</string>
-    <string name="back_to_dashboard">Powrót do pulpitu nawigacyjnego</string>
+    <string name="back_to_dashboard">Powrót do pulpitu</string>
     <string name="security_mode">Tryb bezpieczeństwa</string>
     <string name="security_mode_hardened_summary">Tryb Hardened jest włączony. Żądania z sieci o dużym wpływie wymagają zatwierdzenia na tym panelu. Oczekujące: %1$d.</string>
     <string name="security_mode_relaxed_summary">Tryb Relaxed jest włączony. Funkcje zaufanej sieci LAN działają bez zatwierdzania na panelu. Tryb Hardened jest opcjonalny.</string>
@@ -85,13 +85,13 @@
     <string name="apps">Aplikacje</string>
     <string name="no_launchable_apps">Nie znaleziono aplikacji, które można uruchomić.</string>
     <string name="applying_dashboard_theme">stosowanie motywu pulpitu</string>
-    <string name="optimizing_entities_restart">optymalizacja wykorzystywanych encji (może się ponownie przeładować, gdy panel się uczy)</string>
+    <string name="optimizing_entities_restart">optymalizacja wykorzystywanych encji (pulpit może wczytać się ponownie, gdy panel się uczy)</string>
     <string name="service_running_caption">działa</string>
     <string name="elapsed_usually">Upłynęło %1$d s · zwykle %2$d s</string>
     <string name="elapsed_learning">Upłynęło %1$d s · poznawanie czasów tego panelu</string>
     <string name="network_starting_android">Uruchamianie usług sieciowych Androida</string>
     <string name="network_waiting_link">Oczekiwanie na połączenie sieciowe</string>
-    <string name="network_waiting_address">Połączenie sieciowe nawiązane\nOczekiwanie na adres sieciowy</string>
+    <string name="network_waiting_address">Łącze sieciowe aktywne\nOczekiwanie na adres sieciowy</string>
     <string name="network_preparing_connection">Otrzymano adres sieciowy\nPrzygotowywanie połączenia</string>
     <string name="network_opening_ha">Sieć gotowa\nOtwieranie Home Assistant</string>
     <string name="home_assistant_stopped_loading">Ładowanie Home Assistant zostało przerwane</string>

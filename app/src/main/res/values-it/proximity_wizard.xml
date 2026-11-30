@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="proximity_wizard_wave_twice">Fai due gesti</string>
-    <string name="proximity_wizard_wave_twice_hint">Due gesti rapidi, poi allontana la mano.</string>
+    <string name="proximity_wizard_wave_twice">Avvicina la mano due volte</string>
+    <string name="proximity_wizard_wave_twice_hint">Avvicina rapidamente la mano due volte, poi allontanala.</string>
     <string name="proximity_wizard_normal_position">Torna alla posizione normale</string>
     <string name="proximity_wizard_hands_down">Tieni le mani abbassate.</string>
     <string name="proximity_wizard_presence_refused_hint">Il sensore non rileva in modo affidabile quando sei qui, quindi la presenza resta disattivata. Tieni le mani abbassate.</string>
@@ -68,14 +68,14 @@
     <string name="proximity_wizard_speech_waiting">Avvicina una mano al pannello e poi allontanala. Sto controllando che il sensore risponda.</string>
     <string name="proximity_wizard_speech_intro">Prima imparerò dove ti trovi normalmente, poi proverò un rapido avvicinamento della mano per il risveglio. Osserva il grande valore grezzo per individuare la portata utile del sensore. Tocca Avvia quando sei pronto.</string>
     <string name="proximity_wizard_speech_intro_binary">Questo sensore indica solo vicino o libero, quindi la distanza di rilevamento non può essere regolata. Controllerò direzione e affidabilità per presenza e gesti di risveglio. Tocca Avvia quando sei pronto.</string>
-    <string name="proximity_wizard_speech_clear">Per prima cosa, fai un passo indietro e lascia libero lo spazio davanti al pannello. Rimani fermo mentre registro la lettura libera.</string>
-    <string name="proximity_wizard_speech_near">La lettura libera è stata registrata. Ora avvicinati al pannello e fermati dove ti trovi normalmente per usarlo. Poi rimani immobile.</string>
+    <string name="proximity_wizard_speech_clear">Per prima cosa, fai un passo indietro e lascia libero lo spazio davanti al pannello. Rimani fermo mentre registro la lettura del sensore con lo spazio libero.</string>
+    <string name="proximity_wizard_speech_near">Ho registrato la lettura del sensore con lo spazio libero. Ora avvicinati al pannello e fermati dove ti trovi normalmente per usarlo. Poi rimani immobile.</string>
     <string name="proximity_wizard_speech_return_clear">Ho rilevato la tua posizione abituale. Allontanati di nuovo e lascia libero lo spazio mentre confermo che il sensore si ripristini.</string>
     <string name="proximity_wizard_speech_wave_baseline">La prova di presenza è terminata. Torna alla posizione abituale, tieni fermo il corpo e le mani abbassate mentre registro il valore iniziale.</string>
     <string name="proximity_wizard_speech_wave_single">Al termine del conto alla rovescia, avvicina rapidamente una mano allo schermo come per toccarlo, poi allontanala.</string>
     <string name="proximity_wizard_speech_wave_double">Al termine del conto alla rovescia, avvicina rapidamente una mano allo schermo due volte, poi allontanala.</string>
     <string name="proximity_wizard_speech_waves_start">Ho rilevato il movimento della mano. Ripeti un solo avvicinamento rapido alla volta e allontana bene la mano tra le prove.</string>
-    <string name="proximity_wizard_speech_wave_count">Bene. Ho rilevato la prova %1$d di %2$d. Allontana la mano e ripeti.</string>
+    <string name="proximity_wizard_speech_wave_count">Bene. Ho registrato la prova %1$d di %2$d. Allontana la mano e ripeti.</string>
     <string name="proximity_wizard_speech_review_both">Presenza e gesto di risveglio sono stati verificati. Seleziona Salva per usare queste misure oppure Annulla per mantenere le impostazioni precedenti.</string>
     <string name="proximity_wizard_speech_review_presence">La presenza è stata verificata, ma non un gesto di risveglio separato. Seleziona Salva per usare la presenza oppure Annulla per mantenere le impostazioni precedenti.</string>
     <string name="proximity_wizard_speech_review_wave">Il gesto di risveglio è stato verificato, ma la presenza normale no. Seleziona Salva per usare il risveglio con un gesto oppure Annulla per mantenere le impostazioni precedenti.</string>

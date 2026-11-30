@@ -80,7 +80,7 @@
     <string name="loading_dashboard">Caricamento della plancia…</string>
     <string name="nothing_to_do_here">Non devi fare nulla qui.</string>
     <string name="panel_generic_description">Questo dispositivo è un pannello da parete per Home Assistant basato su Panel Assistant. Fornisce la plancia sul pannello, l’avvio delle app e i controlli del pannello, rendendo disponibili a Home Assistant tramite la rete locale schermo, LED, pulsanti, altoparlante e sensori. Scansiona il codice per configurare questo pannello.</string>
-    <string name="retry_dashboard">Riprova dashboard</string>
+    <string name="retry_dashboard">Riprova ad aprire la plancia</string>
     <string name="dashboard">Dashboard</string>
     <string name="sign_in_home_assistant">Accedi a Home Assistant</string>
 
@@ -100,7 +100,7 @@
     <string name="network_preparing_connection">Indirizzo di rete ricevuto\nPreparazione della connessione</string>
     <string name="network_opening_ha">Rete pronta\nApertura di Home Assistant</string>
     <string name="home_assistant_stopped_loading">Home Assistant ha interrotto il caricamento</string>
-    <string name="home_assistant_stopped_loading_detail">Il visualizzatore web del pannello ha perso Home Assistant durante un cambio di pagina. Il pannello continua a riprovare. Se il problema persiste, il visualizzatore web deve essere aggiornato o riparato; si chiama Android System WebView e reinstallando la stessa build si ripara un’installazione danneggiata.</string>
+    <string name="home_assistant_stopped_loading_detail">Il visualizzatore web del pannello ha interrotto il caricamento di Home Assistant durante un cambio di pagina. Il pannello continua a riprovare. Se il problema persiste, il visualizzatore web deve essere aggiornato o riparato; si chiama Android System WebView e reinstallando la stessa build si ripara un’installazione danneggiata.</string>
     <string name="home_assistant_unresponsive">Home Assistant si è aperto ma non risponde</string>
     <string name="home_assistant_unresponsive_detail">La pagina è stata caricata, ma il pannello non riesce a controllarla, quindi la plancia non funzionerebbe. Il pannello continua a riprovare. Se il problema persiste, il visualizzatore web deve essere aggiornato o riparato; si chiama Android System WebView e reinstallando la stessa build si ripara un’installazione danneggiata.</string>
     <string name="sign_in_rejected_title">Accesso a Home Assistant rifiutato</string>

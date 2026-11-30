@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="notice_pill_starting_up">Запуск</string>
-    <string name="notice_pill_retrying">Повтор</string>
+    <string name="notice_pill_retrying">Повторна спроба</string>
     <string name="notice_pill_action_needed">Потрібна дія</string>
     <string name="notice_pill_sign_in">Увійти</string>
     <string name="notice_pill_reconnecting">Перепідключення</string>
@@ -12,7 +12,7 @@
     <string name="notice_hero_finding_dashboards">Пошук інформаційних панелей</string>
     <string name="notice_hero_upgrade_ha">Оновіть HA</string>
     <string name="notice_hero_ancient_webview">Дуже застарілий WebView</string>
-    <string name="notice_hero_filter_failed">Фільтр не вдався</string>
+    <string name="notice_hero_filter_failed">Збій фільтрування</string>
     <string name="notice_hero_filter_refused">Фільтр відхилено</string>
     <string name="notice_hero_reading">Читання</string>
     <string name="notice_hero_almost_there">Майже готово</string>
@@ -39,7 +39,7 @@
     <string name="reload_applying_changes">Застосування ваших змін</string>
     <string name="reload_optimising_entities">Оптимізація використовуваних сутностей; інформаційна панель може перезавантажитися ще раз, поки панель навчається</string>
     <string name="network_chip_dropping">Мережа втрачає пакети</string>
-    <string name="network_chip_failing">Мережа не працює</string>
+    <string name="network_chip_failing">Серйозні проблеми з мережею</string>
     <string name="network_chip_high_latency">Висока затримка</string>
     <string name="network_chip_very_high_latency">Дуже висока затримка</string>
     <string name="network_chip_pings_lost">Втрачено %1$d із %2$d пінгів до Home Assistant за %3$d хв</string>
@@ -54,6 +54,6 @@
     <string name="voice_step_understood">Зрозуміло</string>
     <string name="voice_step_answered">Відповідено</string>
     <string name="voice_heard">«%1$s»</string>
-    <string name="network_chip_echoes_lost">Втрачено %1$d із %2$d перевірок мережі до Home Assistant за %3$d серій</string>
+    <string name="network_chip_echoes_lost">Втрачено %1$d із %2$d перевірок мережі до Home Assistant (серій: %3$d)</string>
     <string name="network_chip_echo_time">Перевірки мережі до Home Assistant тривають %1$s на p95</string>
 </resources>

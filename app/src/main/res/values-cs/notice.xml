@@ -4,7 +4,7 @@
     <string name="notice_pill_retrying">Další pokus</string>
     <string name="notice_pill_action_needed">Nutný zásah</string>
     <string name="notice_pill_sign_in">Přihlásit</string>
-    <string name="notice_pill_reconnecting">Připojování</string>
+    <string name="notice_pill_reconnecting">Opětovné připojování</string>
     <string name="notice_pill_learning">Učení</string>
     <string name="notice_pill_setup">Nastavení</string>
     <string name="notice_pill_not_set_up">Nenastaveno</string>
@@ -33,13 +33,13 @@
     <string name="network_step_connecting">Připojování</string>
     <string name="network_step_opening">Otevírání</string>
     <string name="entity_step_read">Čtení</string>
-    <string name="entity_step_filter">Filtr</string>
+    <string name="entity_step_filter">Filtrování</string>
     <string name="entity_step_open">Otevření</string>
     <string name="reload_title">Opětovné načítání</string>
     <string name="reload_applying_changes">Použití vašich změn</string>
     <string name="reload_optimising_entities">Optimalizace použitých entit; při učení panelu se může načíst znovu</string>
     <string name="network_chip_dropping">Síť ztrácí pakety</string>
-    <string name="network_chip_failing">Síť nefunguje</string>
+    <string name="network_chip_failing">Vážné problémy se sítí</string>
     <string name="network_chip_high_latency">Vysoká latence</string>
     <string name="network_chip_very_high_latency">Velmi vysoká latence</string>
     <string name="network_chip_pings_lost">%1$d z %2$d pingů na Home Assistant se ztratilo za %3$d min</string>

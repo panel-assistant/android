@@ -77,7 +77,7 @@
     <string name="loading_dashboard">Je dashboard wordt geladen…</string>
     <string name="nothing_to_do_here">Hier hoef je niets te doen.</string>
     <string name="panel_generic_description">Dit apparaat is een Home Assistant-wandpaneel dat draait op Panel Assistant. Het biedt het dashboard op het paneel, de app-starter en de paneelbediening, en stelt het scherm, de LED, de knoppen, de luidspreker en de sensoren via je lokale netwerk beschikbaar aan Home Assistant. Scan de code om dit paneel in te stellen.</string>
-    <string name="retry_dashboard">Dashboard opnieuw proberen</string>
+    <string name="retry_dashboard">Dashboard opnieuw openen</string>
     <string name="dashboard">Dashboard</string>
     <string name="sign_in_home_assistant">Log in op Home Assistant</string>
     <string name="panel_admin">Paneellauncher</string>
@@ -85,7 +85,7 @@
     <string name="apps">Apps</string>
     <string name="no_launchable_apps">Er zijn geen apps gevonden die je kunt starten.</string>
     <string name="applying_dashboard_theme">je dashboardthema toepassen</string>
-    <string name="optimizing_entities_restart">optimaliseren welke entiteiten het gebruikt (het kan nog eens opnieuw laden terwijl het paneel leert)</string>
+    <string name="optimizing_entities_restart">de lijst met gebruikte entiteiten optimaliseren (het dashboard kan opnieuw laden terwijl het paneel leert)</string>
     <string name="service_running_caption">actief</string>
     <string name="elapsed_usually">%1$d s verstreken · meestal %2$d s</string>
     <string name="elapsed_learning">%1$d s verstreken · de timing van dit paneel leren kennen</string>
@@ -95,7 +95,7 @@
     <string name="network_preparing_connection">Netwerkadres ontvangen\nDe verbinding voorbereiden</string>
     <string name="network_opening_ha">Netwerk gereed\nHome Assistant wordt geopend</string>
     <string name="home_assistant_stopped_loading">Home Assistant is gestopt met laden</string>
-    <string name="home_assistant_stopped_loading_detail">De webviewer van het paneel heeft Home Assistant laten vallen tijdens een paginawissel. Het paneel blijft het proberen. Als het blijft mislukken, moet de webviewer worden bijgewerkt of gerepareerd; die heet Android System WebView, en door dezelfde build opnieuw te installeren wordt een beschadigde versie hersteld.</string>
+    <string name="home_assistant_stopped_loading_detail">De webviewer van het paneel heeft het laden van Home Assistant afgebroken tijdens een paginawissel. Het paneel blijft het proberen. Als het blijft mislukken, moet de webviewer worden bijgewerkt of gerepareerd. Deze heet Android System WebView. Door dezelfde build opnieuw te installeren kun je een beschadigde versie herstellen.</string>
     <string name="home_assistant_unresponsive">Home Assistant is geopend, maar reageert niet</string>
     <string name="home_assistant_unresponsive_detail">De pagina is geladen, maar het paneel heeft er geen controle over, dus niets op het dashboard werkt. Het paneel blijft het proberen. Als het blijft mislukken, moet de webviewer worden bijgewerkt of gerepareerd; dit heet Android System WebView, en door dezelfde build opnieuw te installeren, wordt een beschadigde versie hersteld.</string>
     <string name="sign_in_rejected_title">Aanmelding bij Home Assistant geweigerd</string>
@@ -137,7 +137,7 @@
     <string name="dashboard_list_unavailable">Dashboardlijst van Home Assistant niet beschikbaar</string>
     <string name="dashboard_list_unavailable_detail">Home Assistant gaf geen antwoord toen het paneel vroeg welke dashboards zijn account kan openen. Controleer of Home Assistant draait en of het paneel nog steeds is ingelogd. Het paneel blijft het proberen.</string>
     <string name="home_assistant_could_not_open">Home Assistant kon niet openen</string>
-    <string name="home_assistant_could_not_open_detail">De webviewer van het paneel wilde Home Assistant niet starten. Het paneel blijft het proberen. Als het blijft mislukken, moet de webviewer worden bijgewerkt of gerepareerd; die heet Android System WebView, en door dezelfde build opnieuw te installeren kun je een beschadigde versie herstellen.</string>
+    <string name="home_assistant_could_not_open_detail">De webviewer van het paneel kon Home Assistant niet openen. Het paneel blijft het proberen. Als het blijft mislukken, moet de webviewer worden bijgewerkt of gerepareerd. Deze heet Android System WebView. Door dezelfde build opnieuw te installeren kun je een beschadigde versie herstellen.</string>
     <string name="skip_load_dashboard">Overslaan en het dashboard nu laden</string>
     <string name="skip_entity_filter_detail">Overslaan laadt elke entiteit die Home Assistant heeft, wat op dit paneel trager is. Je kunt filteren later inschakelen onder Configureren → Dashboard.</string>
     <string name="optimized_subscription_unavailable">Geoptimaliseerd dashboardabonnement niet beschikbaar</string>
@@ -185,7 +185,7 @@
     <string name="camera_in_use">Camera in gebruik</string>
     <string name="storage_health_channel">Status van de opslag</string>
     <string name="storage_health_channel_description">Kritieke fouten in de opslag en SQLite van het paneel</string>
-    <string name="panel_agent_channel_description">Hardware-agent voor het paneel voor Home Assistant</string>
+    <string name="panel_agent_channel_description">Hardware-agent van het paneel voor Home Assistant</string>
     <string name="storage_pressure_title">Opslag-/databasedruk van het paneel is kritiek</string>
     <string name="storage_capacity_suffix">" (%1$d MiB vrij op het bestandssysteem)"</string>
     <string name="storage_pressure_body">De druk op de opslag of het databasebestand is kritiek%1$s. Open Panel Assistant en controleer de vrije ruimte en de WAL-groei voordat je de configuratie wijzigt.</string>

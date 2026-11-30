@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="proximity_wizard_wave_twice">Acene duas vezes</string>
-    <string name="proximity_wizard_wave_twice_hint">Dois acenos rápidos e depois afaste-se.</string>
+    <string name="proximity_wizard_wave_twice">Aproxime a mão duas vezes</string>
+    <string name="proximity_wizard_wave_twice_hint">Aproxime a mão rapidamente duas vezes e depois afaste-a.</string>
     <string name="proximity_wizard_normal_position">Volte à sua posição habitual</string>
     <string name="proximity_wizard_hands_down">Mantenha as mãos abaixadas.</string>
     <string name="proximity_wizard_presence_refused_hint">O sensor não detecta com confiabilidade quando você está aqui, então a presença fica desativada. Mantenha as mãos abaixadas.</string>
@@ -34,7 +34,7 @@
     <string name="proximity_wizard_waiting_reading">Aproxime sua mão\ne depois afaste-a</string>
     <string name="proximity_wizard_waiting_reading_hint">Aguardando a resposta do sensor.</string>
     <string name="proximity_wizard_title">Configuração de proximidade</string>
-    <string name="proximity_wizard_intro">Configurar presença e aceno</string>
+    <string name="proximity_wizard_intro">Configurar presença e gesto de ativação</string>
     <string name="proximity_wizard_intro_hint">Siga as etapas neste painel.\nToque em Iniciar quando estiver pronto.</string>
     <string name="proximity_wizard_clear">Afaste sua mão</string>
     <string name="proximity_wizard_clear_hint">Abaixe sua mão. Mantenha o corpo imóvel para a próxima verificação.</string>
@@ -75,7 +75,7 @@
     <string name="proximity_wizard_speech_wave_single">Quando a contagem regressiva terminar, aproxime uma mão rapidamente da tela como se fosse tocá-la e depois afaste-a.</string>
     <string name="proximity_wizard_speech_wave_double">Quando a contagem regressiva terminar, aproxime uma mão rapidamente da tela duas vezes e depois afaste-a.</string>
     <string name="proximity_wizard_speech_waves_start">Detectei o movimento da mão. Repita uma aproximação rápida por vez, afastando sua mão entre as verificações.</string>
-    <string name="proximity_wizard_speech_wave_count">Certo. Detectei a verificação %1$d de %2$d. Afaste sua mão e repita.</string>
+    <string name="proximity_wizard_speech_wave_count">Certo. Registrei a verificação %1$d de %2$d. Afaste sua mão e repita.</string>
     <string name="proximity_wizard_speech_review_both">A presença e os gestos de ativação foram verificados. Selecione Salvar para usar estas medições ou Cancelar para manter suas configurações anteriores.</string>
     <string name="proximity_wizard_speech_review_presence">A presença foi verificada, mas um gesto de ativação separado não foi. Selecione Salvar para usar a detecção de presença ou Cancelar para manter suas configurações anteriores.</string>
     <string name="proximity_wizard_speech_review_wave">O gesto de ativação foi verificado, mas a presença normal não foi. Selecione Salvar para usar a ativação por aceno ou Cancelar para manter suas configurações anteriores.</string>

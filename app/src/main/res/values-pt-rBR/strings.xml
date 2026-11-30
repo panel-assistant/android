@@ -95,14 +95,14 @@
     <string name="network_preparing_connection">Endereço de rede recebido\nPreparando a conexão</string>
     <string name="network_opening_ha">Rede pronta\nAbrindo o Home Assistant</string>
     <string name="home_assistant_stopped_loading">O Home Assistant parou de carregar</string>
-    <string name="home_assistant_stopped_loading_detail">O visualizador web do painel perdeu o Home Assistant durante uma mudança de página. O painel continua tentando. Se a falha persistir, é preciso atualizar ou reparar o visualizador web; ele se chama Android System WebView, e reinstalar a mesma versão repara uma instalação danificada.</string>
+    <string name="home_assistant_stopped_loading_detail">O visualizador web do painel interrompeu o carregamento do Home Assistant durante uma mudança de página. O painel continua tentando. Se a falha persistir, é preciso atualizar ou reparar o visualizador web; ele se chama Android System WebView, e reinstalar a mesma versão repara uma instalação danificada.</string>
     <string name="home_assistant_unresponsive">O Home Assistant abriu, mas não responde</string>
     <string name="home_assistant_unresponsive_detail">A página carregou, mas o painel não consegue controlá-la, então nada no dashboard funcionaria. O painel continua tentando. Se a falha persistir, é preciso atualizar ou reparar o visualizador web; ele se chama Android System WebView, e reinstalar a mesma versão repara uma instalação danificada.</string>
     <string name="sign_in_rejected_title">Entrada no Home Assistant rejeitada</string>
     <string name="sign_in_rejected_terminal_detail">As credenciais salvas do Home Assistant pararam de funcionar, então o painel deixou de tentar usá-las novamente.</string>
     <string name="sign_in_rejected_fix">Para corrigir: abra %1$s → Conexão com o Home Assistant e use Entrar pelo navegador. O dashboard recarrega automaticamente quando as credenciais mudam.</string>
     <string name="dashboard_reconnecting">Reconectando ao Home Assistant…</string>
-    <string name="dashboard_unreachable_retry">Nova tentativa a cada %1$d a %2$d segundos.</string>
+    <string name="dashboard_unreachable_retry">Novas tentativas em intervalos de %1$d a %2$d segundos.</string>
     <string name="web_viewer_too_old_title">O visualizador web deste painel é antigo demais</string>
     <string name="web_viewer_too_old_detail">O dashboard integrado precisa de um Android System WebView mais recente do que o deste painel. Outro aplicativo de dashboard no painel ainda pode funcionar.</string>
     <string name="checking_ha_compatibility">Verificando a compatibilidade do Home Assistant</string>

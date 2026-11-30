@@ -91,7 +91,7 @@
     <string name="elapsed_learning">Uplynulo %1$d s · učení časování tohoto panelu</string>
     <string name="network_starting_android">Spouštění síťových služeb Android</string>
     <string name="network_waiting_link">Čeká se na připojení k síti</string>
-    <string name="network_waiting_address">Síťové připojení navázáno\nČekání na síťovou adresu</string>
+    <string name="network_waiting_address">Síťová linka je aktivní\nČekání na síťovou adresu</string>
     <string name="network_preparing_connection">Přijatá síťová adresa\nPříprava připojení</string>
     <string name="network_opening_ha">Síť připravena\nOtevírá se Home Assistant</string>
     <string name="home_assistant_stopped_loading">Načítání Home Assistant se zastavilo</string>

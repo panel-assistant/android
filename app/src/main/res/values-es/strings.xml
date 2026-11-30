@@ -80,7 +80,7 @@
     <string name="loading_dashboard">Cargando tu panel de control…</string>
     <string name="nothing_to_do_here">No tienes que hacer nada aquí.</string>
     <string name="panel_generic_description">Este dispositivo es un panel mural de Home Assistant con Panel Assistant. Proporciona el panel de control, el iniciador de aplicaciones y los controles del panel, y expone la pantalla, el LED, los botones, el altavoz y los sensores a Home Assistant mediante tu red local. Escanea el código para configurar este panel.</string>
-    <string name="retry_dashboard">Reintentar el panel de control</string>
+    <string name="retry_dashboard">Volver a intentar abrir el panel de control</string>
     <string name="dashboard">Panel de control</string>
     <string name="sign_in_home_assistant">Iniciar sesión en Home Assistant</string>
 
@@ -107,7 +107,7 @@
     <string name="sign_in_rejected_terminal_detail">El inicio de sesión guardado de Home Assistant dejó de funcionar, por lo que el panel ha dejado de reintentarlo.</string>
     <string name="sign_in_rejected_fix">Solución: abre %1$s → Conexión con Home Assistant y usa Inicio de sesión en el navegador. El panel de control se recarga automáticamente cuando cambia el inicio de sesión.</string>
     <string name="dashboard_reconnecting">Volviendo a conectar con Home Assistant…</string>
-    <string name="dashboard_unreachable_retry">Nuevo intento cada %1$d a %2$d segundos.</string>
+    <string name="dashboard_unreachable_retry">Reintentos a intervalos de %1$d a %2$d segundos.</string>
     <string name="web_viewer_too_old_title">El visor web de este panel es demasiado antiguo</string>
     <string name="web_viewer_too_old_detail">El panel de control integrado necesita una versión de Android System WebView más reciente que la instalada en este panel. Es posible que otra aplicación de panel de control siga funcionando.</string>
     <string name="checking_ha_compatibility">Comprobando la compatibilidad con Home Assistant</string>
