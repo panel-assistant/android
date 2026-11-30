@@ -12,8 +12,8 @@
     <string name="notice_hero_finding_dashboards">Ricerca plance</string>
     <string name="notice_hero_upgrade_ha">Aggiorna HA</string>
     <string name="notice_hero_ancient_webview">WebView molto obsoleto</string>
-    <string name="notice_hero_filter_failed">Filtro fallito</string>
-    <string name="notice_hero_filter_refused">Filtro rifiutato</string>
+    <string name="notice_hero_filter_failed">Filtraggio non riuscito</string>
+    <string name="notice_hero_filter_refused">Filtraggio rifiutato</string>
     <string name="notice_hero_reading">Lettura</string>
     <string name="notice_hero_almost_there">Quasi pronto</string>
     <string name="notice_line_ha_compatibility">Compatibilità con Home Assistant</string>
@@ -33,13 +33,13 @@
     <string name="network_step_connecting">Connessione</string>
     <string name="network_step_opening">Apertura</string>
     <string name="entity_step_read">Lettura</string>
-    <string name="entity_step_filter">Filtro</string>
+    <string name="entity_step_filter">Filtraggio</string>
     <string name="entity_step_open">Apertura</string>
     <string name="reload_title">Ricaricamento</string>
     <string name="reload_applying_changes">Applicazione delle modifiche</string>
     <string name="reload_optimising_entities">Ottimizzazione delle entità usate; potrebbe ricaricarsi di nuovo mentre il pannello impara</string>
     <string name="network_chip_dropping">La rete perde pacchetti</string>
-    <string name="network_chip_failing">La rete non funziona</string>
+    <string name="network_chip_failing">La rete ha problemi gravi</string>
     <string name="network_chip_high_latency">Latenza alta</string>
     <string name="network_chip_very_high_latency">Latenza molto alta</string>
     <string name="network_chip_pings_lost">%1$d ping su %2$d verso Home Assistant persi in %3$d min</string>
@@ -47,13 +47,13 @@
     <string name="network_chip_ping_time">I ping verso Home Assistant richiedono %1$s</string>
     <string name="voice_pill_listening">In ascolto</string>
     <string name="voice_pill_thinking">Elaborazione</string>
-    <string name="voice_pill_replying">Risposta</string>
+    <string name="voice_pill_replying">Risposta in corso</string>
     <string name="voice_pill_missed">Non ho capito</string>
     <string name="voice_pill_failed">Qualcosa è andato storto</string>
     <string name="voice_step_heard">Sentito</string>
     <string name="voice_step_understood">Capito</string>
     <string name="voice_step_answered">Risposto</string>
     <string name="voice_heard">«%1$s»</string>
-    <string name="network_chip_echoes_lost">%1$d controlli di rete su %2$d verso Home Assistant persi in %3$d serie</string>
-    <string name="network_chip_echo_time">I controlli di rete verso Home Assistant richiedono %1$s al p95</string>
+    <string name="network_chip_echoes_lost">Controlli di rete verso Home Assistant persi: %1$d su %2$d in %3$d serie</string>
+    <string name="network_chip_echo_time">I controlli di rete verso Home Assistant richiedono %1$s al 95° percentile</string>
 </resources>

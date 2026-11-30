@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="proximity_wizard_wave_twice">Haz dos gestos</string>
-    <string name="proximity_wizard_wave_twice_hint">Dos gestos rápidos y luego aleja la mano.</string>
+    <string name="proximity_wizard_wave_twice">Acerca la mano dos veces</string>
+    <string name="proximity_wizard_wave_twice_hint">Acerca la mano rápidamente dos veces y luego aléjala.</string>
     <string name="proximity_wizard_normal_position">Vuelve a tu posición normal</string>
     <string name="proximity_wizard_hands_down">Mantén las manos abajo.</string>
     <string name="proximity_wizard_presence_refused_hint">El sensor no detecta con fiabilidad cuándo estás aquí, así que la presencia queda desactivada. Mantén las manos abajo.</string>
@@ -66,7 +66,7 @@
     <string name="proximity_wizard_done">Listo</string>
     <string name="proximity_wizard_action_failed">No se pudo completar este paso. Los ajustes anteriores están a salvo.</string>
     <string name="proximity_wizard_speech_waiting">Acerca una mano al panel y vuelve a alejarla. Estoy comprobando que el sensor responda.</string>
-    <string name="proximity_wizard_speech_intro">Primero aprenderé dónde sueles estar y después probaré un acercamiento rápido de la mano para activar la pantalla. Observa el valor bruto grande para conocer el alcance útil del sensor. Pulsa Iniciar cuando estés listo.</string>
+    <string name="proximity_wizard_speech_intro">Primero aprenderé dónde sueles estar y después probaré un acercamiento rápido de la mano para activar la pantalla. Observa el valor bruto que aparece en grande para conocer el alcance útil del sensor. Pulsa Iniciar cuando estés listo.</string>
     <string name="proximity_wizard_speech_intro_binary">Este sensor solo indica cerca o despejado, por lo que no se puede ajustar su distancia de detección. Comprobaré su dirección y fiabilidad para la presencia y los gestos de activación. Pulsa Iniciar cuando estés listo.</string>
     <string name="proximity_wizard_speech_clear">Primero, aléjate y deja libre el espacio delante del panel. Quédate quieto mientras registro la lectura despejada.</string>
     <string name="proximity_wizard_speech_near">La lectura despejada está registrada. Ahora acércate al panel y detente donde sueles estar para usarlo. Después, quédate quieto.</string>
@@ -75,7 +75,7 @@
     <string name="proximity_wizard_speech_wave_single">Cuando termine la cuenta atrás, acerca una mano rápidamente a la pantalla, como si fueras a tocarla, y después aléjala.</string>
     <string name="proximity_wizard_speech_wave_double">Cuando termine la cuenta atrás, acerca una mano rápidamente a la pantalla dos veces y después aléjala.</string>
     <string name="proximity_wizard_speech_waves_start">He detectado el movimiento de la mano. Repite un acercamiento rápido cada vez y aleja bien la mano entre las pruebas.</string>
-    <string name="proximity_wizard_speech_wave_count">Bien. He detectado la prueba %1$d de %2$d. Aleja la mano y repite.</string>
+    <string name="proximity_wizard_speech_wave_count">Bien. He registrado la prueba %1$d de %2$d. Aleja la mano y repite.</string>
     <string name="proximity_wizard_speech_review_both">Se han verificado la presencia y el gesto de activación. Selecciona Guardar para usar estas mediciones o Cancelar para conservar los ajustes anteriores.</string>
     <string name="proximity_wizard_speech_review_presence">Se verificó la presencia, pero no un gesto de activación independiente. Selecciona Guardar para usar la presencia o Cancelar para conservar los ajustes anteriores.</string>
     <string name="proximity_wizard_speech_review_wave">Se verificó el gesto de activación, pero no la presencia normal. Selecciona Guardar para usar la activación por gesto o Cancelar para conservar los ajustes anteriores.</string>

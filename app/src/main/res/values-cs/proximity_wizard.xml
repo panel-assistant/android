@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="proximity_wizard_wave_twice">Dvakrát mávněte</string>
-    <string name="proximity_wizard_wave_twice_hint">Dvakrát rychle mávněte, pak se vzdalte.</string>
+    <string name="proximity_wizard_wave_twice_hint">Dvakrát rychle mávněte a pak oddalte ruku.</string>
     <string name="proximity_wizard_normal_position">Vraťte se na své obvyklé místo</string>
     <string name="proximity_wizard_hands_down">Nechte ruce dole.</string>
     <string name="proximity_wizard_presence_refused_hint">Senzor nedokáže spolehlivě rozpoznat, že tu stojíte, proto zůstane detekce přítomnosti vypnutá. Nechte ruce dole.</string>
@@ -33,8 +33,8 @@
     <string name="proximity_wizard_saved_presence_only">Nastavení přítomnosti uloženo.\nProbuzení mávnutím není dostupné.</string>
     <string name="proximity_wizard_waiting_reading">Přibližte ruku,\npak ji oddalte</string>
     <string name="proximity_wizard_waiting_reading_hint">Čekání na odezvu senzoru.</string>
-    <string name="proximity_wizard_title">Nastavení přiblížení</string>
-    <string name="proximity_wizard_intro">Nastavte přítomnost a mávnutí</string>
+    <string name="proximity_wizard_title">Nastavení senzoru přiblížení</string>
+    <string name="proximity_wizard_intro">Nastavte detekci přítomnosti a mávnutí</string>
     <string name="proximity_wizard_intro_hint">Postupujte podle kroků na tomto panelu.\nAž budete připraveni, klepněte na Spustit.</string>
     <string name="proximity_wizard_clear">Oddalte ruku</string>
     <string name="proximity_wizard_clear_hint">Spusťte ruku dolů. Při další kontrole držte tělo v klidu.</string>
@@ -67,7 +67,7 @@
     <string name="proximity_wizard_action_failed">Tento krok se nepodařilo dokončit. Vaše předchozí nastavení je v bezpečí.</string>
     <string name="proximity_wizard_speech_waiting">Přibližte ruku k panelu a znovu ji oddalte. Kontroluji, zda senzor reaguje.</string>
     <string name="proximity_wizard_speech_intro">Zjistím, kde obvykle stojíte, a pak otestuji rychlé přiblížení ruky pro probuzení. Sledujte velkou nezpracovanou hodnotu, abyste našli použitelný rozsah senzoru. Až budete připraveni, klepněte na Spustit.</string>
-    <string name="proximity_wizard_speech_intro_binary">Tento senzor hlásí jen blízkost nebo volný prostor, takže jeho detekční vzdálenost nelze upravit. Zkontroluji jeho směr a spolehlivost pro přítomnost a gesta probuzení. Až budete připraveni, klepněte na Spustit.</string>
+    <string name="proximity_wizard_speech_intro_binary">Tento senzor hlásí jen blízkost nebo volný prostor, takže jeho detekční vzdálenost nelze upravit. Ověřím, který stav odpovídá přiblížení a zda senzor spolehlivě rozpoznává přítomnost a gesta probuzení. Až budete připraveni, klepněte na Spustit.</string>
     <string name="proximity_wizard_speech_clear">Nejprve odstupte a nechte prostor před panelem volný. Nehýbejte se, zatímco zaznamenávám hodnotu pro volný prostor.</string>
     <string name="proximity_wizard_speech_near">Hodnota pro volný prostor je zaznamenaná. Nyní přistupte k panelu a zastavte se tam, kde obvykle stojíte při jeho používání. Pak zůstaňte v klidu.</string>
     <string name="proximity_wizard_speech_return_clear">Zjistil jsem vaše obvyklé místo. Znovu odstupte a nechte prostor volný, zatímco ověřuji, že se senzor vrátí do výchozího stavu.</string>
@@ -75,7 +75,7 @@
     <string name="proximity_wizard_speech_wave_single">Až odpočet skončí, rychle přibližte jednu ruku k obrazovce, jako byste na ni chtěli klepnout, a pak ji oddalte.</string>
     <string name="proximity_wizard_speech_wave_double">Až odpočet skončí, dvakrát rychle přibližte jednu ruku k obrazovce a pak ji oddalte.</string>
     <string name="proximity_wizard_speech_waves_start">Rozpoznal jsem pohyb ruky. Opakujte jednotlivá rychlá přiblížení a mezi kontrolami ruku oddalte z dosahu senzoru.</string>
-    <string name="proximity_wizard_speech_wave_count">Dobře. Detekoval jsem kontrolu %1$d z %2$d. Oddalte ruku z dosahu senzoru a opakujte.</string>
+    <string name="proximity_wizard_speech_wave_count">Dobře. Rozpoznaná gesta: %1$d z %2$d. Oddalte ruku z dosahu senzoru a opakujte.</string>
     <string name="proximity_wizard_speech_review_both">Přítomnost i gesta probuzení byly ověřeny. Volbou Uložit použijete tato měření, volbou Zrušit zachováte své předchozí nastavení.</string>
     <string name="proximity_wizard_speech_review_presence">Přítomnost byla ověřena, ale samostatné gesto probuzení ne. Volbou Uložit použijete detekci přítomnosti, volbou Zrušit zachováte své předchozí nastavení.</string>
     <string name="proximity_wizard_speech_review_wave">Gesto probuzení bylo ověřeno, ale běžná přítomnost ne. Volbou Uložit použijete probuzení mávnutím, volbou Zrušit zachováte své předchozí nastavení.</string>

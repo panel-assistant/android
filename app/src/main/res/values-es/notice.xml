@@ -8,12 +8,12 @@
     <string name="notice_pill_learning">Aprendiendo</string>
     <string name="notice_pill_setup">Configuración</string>
     <string name="notice_pill_not_set_up">Sin configurar</string>
-    <string name="notice_hero_version_check">Control de versión</string>
+    <string name="notice_hero_version_check">Comprobando la versión</string>
     <string name="notice_hero_finding_dashboards">Buscando paneles de control</string>
     <string name="notice_hero_upgrade_ha">Actualizar HA</string>
     <string name="notice_hero_ancient_webview">WebView muy antiguo</string>
-    <string name="notice_hero_filter_failed">Filtro fallido</string>
-    <string name="notice_hero_filter_refused">Filtro rechazado</string>
+    <string name="notice_hero_filter_failed">Error al filtrar</string>
+    <string name="notice_hero_filter_refused">Filtrado rechazado</string>
     <string name="notice_hero_reading">Leyendo</string>
     <string name="notice_hero_almost_there">Casi listo</string>
     <string name="notice_line_ha_compatibility">Compatibilidad con Home Assistant</string>
@@ -33,7 +33,7 @@
     <string name="network_step_connecting">Conectando</string>
     <string name="network_step_opening">Abriendo</string>
     <string name="entity_step_read">Lectura</string>
-    <string name="entity_step_filter">Filtro</string>
+    <string name="entity_step_filter">Filtrado</string>
     <string name="entity_step_open">Apertura</string>
     <string name="reload_title">Recargando</string>
     <string name="reload_applying_changes">Aplicando tus cambios</string>
@@ -55,5 +55,5 @@
     <string name="voice_step_answered">Respondido</string>
     <string name="voice_heard">«%1$s»</string>
     <string name="network_chip_echoes_lost">%1$d de %2$d comprobaciones de red a Home Assistant perdidas en %3$d ráfagas</string>
-    <string name="network_chip_echo_time">Las comprobaciones de red a Home Assistant tardan %1$s en p95</string>
+    <string name="network_chip_echo_time">Las comprobaciones de red con Home Assistant tardan %1$s en el percentil 95</string>
 </resources>
