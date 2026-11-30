@@ -830,10 +830,10 @@ object SettingsRegistry {
         ),
         SettingSpec(
             key = "network_adb", type = SettingType.BOOL, group = "System",
-            tier = Tier.ADVANCED, summary = "Security risk. Keep ADB listening on port 5555 across boots.",
+            tier = Tier.ADVANCED, summary = "Security risk. Leaves ADB open on port 5555, across restarts.",
             label = "Network ADB", default = "false", scope = Scope.DEVICE,
             liveApply = true,
-            help = "**Security risk:** keeps classic ADB listening on TCP port 5555 across boots and reconnects.\n\nEnable only during active maintenance on a trusted network. If ADB was enabled outside Panel Assistant, it must also be disabled there.",
+            help = "**What it does:** leaves classic ADB listening on TCP port 5555, across restarts and reconnects, for your own tools.\n\n**Security risk:** anyone on your network may be able to control the panel fully, often with no password. Turn it on only while you need it, on a network you trust.\n\n**Turning it off:** closes the ADB that Panel Assistant opened. ADB that something else opened, such as the panel's own system, stays open; Keep ADB off closes that too.\n\n**With Keep ADB off:** turning this on also turns off the Keep ADB off option.",
             availableWhen = { it.networkAdb },
             ha = haEntity("switch", "network_adb") {
                 entityCategory("config")
@@ -841,13 +841,14 @@ object SettingsRegistry {
         ),
         SettingSpec(
             key = "adb_keep_off", type = SettingType.BOOL, group = "System",
-            tier = Tier.ADVANCED, summary = "More secure. Stops ADB, which Panel Assistant does not need on this panel.",
+            tier = Tier.ADVANCED, summary = "Optional lock-down. Closes ADB once the panel connects to Home Assistant.",
             label = "Keep ADB off", default = "false", scope = Scope.DEVICE,
             liveApply = true,
-            help = "**Why turn this on:** ADB on this panel lets anyone on your network control it fully, with no password or key. Panel Assistant does its own work over its connection to Home Assistant, so it does not need ADB here.\n\n" +
-                "**What it does:** Panel Assistant stops ADB, over the network and over USB, and keeps it stopped. After a restart ADB is open until the panel connects to Home Assistant again.\n\n" +
-                "**What stops working:** anything else that uses ADB on this panel, such as your own scripts or automations. Turning on Network ADB switches this off.\n\n" +
-                "**Turning it off:** ADB opens again and Network ADB reads on; turn Network ADB off to close it.",
+            help = "**Optional:** Panel Assistant works over its own connection to Home Assistant and does not need ADB on this panel. Leave this off if you use ADB yourself, for example with Network ADB.\n\n" +
+                "**What it does:** Panel Assistant closes ADB, over the network and over USB, whatever opened it, and keeps it closed. It can do so only while the panel is connected to Home Assistant, so ADB can stay open for a while, for example after a restart; Network ADB says when it is open.\n\n" +
+                "**Why turn it on:** ADB can let anyone on your network control the panel fully, often with no password.\n\n" +
+                "**With Network ADB:** turning on Network ADB turns this off; turning this on turns Network ADB off.\n\n" +
+                "**Turning it off:** if Keep ADB off was holding ADB closed, ADB opens again and Network ADB reads on; turn Network ADB off to close it.",
             availableWhen = { it.networkAdb },
         ),
         // ---- Voice -------------------------------------------------------------------------------

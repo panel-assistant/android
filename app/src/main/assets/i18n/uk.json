@@ -9884,9 +9884,9 @@
    "state": "machine-cross-checked"
   },
   "settings.network_adb.help": {
-   "text": "**Ризик безпеки:** ADB залишається в класичному режимі прослуховування на TCP-порту 5555 після перезавантажень і повторних під’єднань.\n\nВмикайте лише під час активного обслуговування в довіреній мережі. Якщо ADB було ввімкнено поза Panel Assistant, його також потрібно вимкнути там.",
-   "sourceHash": "2c85de428894551b75bb23c876b221c5a6f0b78a4c7c65ca9d60356d820010d6",
-   "state": "machine-cross-checked"
+   "text": "**What it does:** leaves classic ADB listening on TCP port 5555, across restarts and reconnects, for your own tools.\n\n**Security risk:** anyone on your network may be able to control the panel fully, often with no password. Turn it on only while you need it, on a network you trust.\n\n**Turning it off:** closes the ADB that Panel Assistant opened. ADB that something else opened, such as the panel's own system, stays open; Keep ADB off closes that too.\n\n**With Keep ADB off:** turning this on also turns off the Keep ADB off option.",
+   "sourceHash": "790040eac2f14da7b21b6c1a5c74f5eaf84c8d80eb4eeddff3a4870f460082e0",
+   "state": "english-fallback"
   },
   "settings.network_adb.label": {
    "text": "ADB через мережу",
@@ -9894,9 +9894,9 @@
    "state": "machine-cross-checked"
   },
   "settings.network_adb.summary": {
-   "text": "Ризик безпеки. ADB прослуховує порт 5555 після кожного перезавантаження.",
-   "sourceHash": "08712f193dc3e77aff305d6dfe706466ed3bcaa53f85c48c5519a6d30a39a924",
-   "state": "machine-cross-checked"
+   "text": "Security risk. Leaves ADB open on port 5555, across restarts.",
+   "sourceHash": "250b529bc20ca9c15907bc27d7c024d9e622fe48a4e9f595959542ddb237adb2",
+   "state": "english-fallback"
   },
   "settings.panel_id.help": {
    "text": "Стабільний ідентифікатор, що використовується в IDs сутностей (малі літери, цифри, підкреслення; не більше 63 символів).",
@@ -12703,10 +12703,20 @@
    "sourceHash": "3669c6c188b598c1cb00dd5c27c7061ba1dbf393555e1b6f507a49e579e0e7bf",
    "state": "machine-cross-checked"
   },
+  "configure.network_adb.external_closing": {
+   "text": "ADB is open on this panel: its own system opened it. Keep ADB off is on but has not closed it yet.",
+   "sourceHash": "88b54bb897ddd6b9080657860e996672dcf1b9ab2edc4247d6ec67f014b692ef",
+   "state": "english-fallback"
+  },
   "configure.network_adb.hardened": {
    "text": "Режим «Hardened» тримає ADB вимкненим. Щоб увімкнути «ADB через мережу», перейдіть у режим «Relaxed» безпосередньо на панелі.",
    "sourceHash": "d7f1c233561f6c39879253427c1d0830b804c38bba2f48d5e92a9d348d89c605",
    "state": "machine-cross-checked"
+  },
+  "configure.network_adb.hardened_open": {
+   "text": "ADB is open on this panel: Hardened mode has not closed it yet. Switch to Relaxed mode at the panel to turn on Network ADB.",
+   "sourceHash": "42167ab3fb8b71bdd5042f66fb8dd8e34bcdfc1314656e75f7fb141e1dd6bfed",
+   "state": "english-fallback"
   },
   "configure.network_adb.kept_off": {
    "text": "ADB вимкнено, бо ввімкнено «Залишати ADB вимкненим». Якщо ввімкнути цей перемикач, той параметр вимкнеться, а ADB відкриється.",
@@ -12714,9 +12724,9 @@
    "state": "machine-cross-checked"
   },
   "settings.adb_keep_off.help": {
-   "text": "**Навіщо це вмикати:** ADB на цій панелі дає будь-кому у вашій мережі змогу повністю керувати панеллю без пароля чи ключа. Panel Assistant працює через власне з’єднання з Home Assistant, тож ADB йому тут не потрібен.\n\n**Що робить цей параметр:** Panel Assistant вимикає ADB і через мережу, і через USB та тримає його вимкненим. Після перезапуску ADB відкритий, доки панель знову не під’єднається до Home Assistant.\n\n**Що перестане працювати:** Усе інше, що використовує ADB на цій панелі, наприклад ваші власні скрипти чи автоматизації. Якщо ввімкнути «ADB через мережу», цей параметр вимкнеться.\n\n**Що відбувається після вимкнення:** ADB знову відкриється, а перемикач «ADB через мережу» відображатиметься як увімкнений. Щоб закрити доступ, вимкніть «ADB через мережу».",
-   "sourceHash": "0763a6ab9e91bb993958f0f15977d702d479651ec223e163a780c39e073dd611",
-   "state": "machine-cross-checked"
+   "text": "**Optional:** Panel Assistant works over its own connection to Home Assistant and does not need ADB on this panel. Leave this off if you use ADB yourself, for example with Network ADB.\n\n**What it does:** Panel Assistant closes ADB, over the network and over USB, whatever opened it, and keeps it closed. It can do so only while the panel is connected to Home Assistant, so ADB can stay open for a while, for example after a restart; Network ADB says when it is open.\n\n**Why turn it on:** ADB can let anyone on your network control the panel fully, often with no password.\n\n**With Network ADB:** turning on Network ADB turns this off; turning this on turns Network ADB off.\n\n**Turning it off:** if Keep ADB off was holding ADB closed, ADB opens again and Network ADB reads on; turn Network ADB off to close it.",
+   "sourceHash": "a165d2093ed6b1be22ce4968031d6b5212568b31df25eb73f8193160e3214040",
+   "state": "english-fallback"
   },
   "settings.adb_keep_off.label": {
    "text": "Залишати ADB вимкненим",
@@ -12724,13 +12734,13 @@
    "state": "machine-cross-checked"
   },
   "settings.adb_keep_off.summary": {
-   "text": "Безпечніше. Вимикає ADB. Він не потрібен Panel Assistant на цій панелі.",
-   "sourceHash": "4e59d4bd6dc574a5cc9ac8eeb6028aaa613ce95785dd063e0a08e83ea575c986",
-   "state": "machine-cross-checked"
+   "text": "Optional lock-down. Closes ADB once the panel connects to Home Assistant.",
+   "sourceHash": "b688a3e4bca7a348fd9964da5ad8fcf89f3b0f5f14e2ba37441f3c0d82a8dda8",
+   "state": "english-fallback"
   },
   "configure.adb_keep_off.waiting": {
-   "text": "Keep ADB off is on. ADB closes when the panel connects to Home Assistant.",
-   "sourceHash": "76c5109c004ee295ef3e8e2cbb64680b385ca8b237c73ba1201045ea5f50ae1c",
+   "text": "Keep ADB off is on but is not holding ADB closed yet. It can only do so while the panel is connected to Home Assistant.",
+   "sourceHash": "da281ed78209d7b536a1abb9f153dc6184db7141b457e44690af6cd9ae4893b0",
    "state": "english-fallback"
   }
  }

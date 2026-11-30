@@ -18,8 +18,15 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
         (locale to key) in APPROVED_PROFILES_ENGLISH_FALLBACKS ||
             // The waiting copy needs a caller that distinguishes waiting from already managed.
             key == "configure.adb_keep_off.waiting" ||
+            key in ADB_COMBINATIONS_PENDING_TRANSLATION ||
             EarlyAccessReviewHold.holds(locale, key, translated)
 }
+
+/** English the Network ADB and Keep ADB off wording pass changed; the translation pass that reviews them removes this set. */
+private val ADB_COMBINATIONS_PENDING_TRANSLATION = setOf(
+    "settings.adb_keep_off.help", "settings.adb_keep_off.summary", "settings.network_adb.help", "settings.network_adb.summary",
+    "configure.network_adb.external_closing", "configure.network_adb.hardened_open",
+)
 
 class ReleaseReadinessContractTest {
     // Source-text reason: loads the shipped i18n catalogues as input data.

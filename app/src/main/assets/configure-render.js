@@ -45,20 +45,30 @@
     labelText.appendChild(cfg.el("span", { class: "flabel-tail" }, [lastWord, advancedMark, cfg.helpButton(f)]));
     // The two ADB rows explain the state of ADB, never block the owner. While Keep ADB off holds ADB, the
     // Network ADB switch still works and says what one press does; only Hardened mode, the owner's own
-    // choice, keeps it from opening. ADB that the firmware opened is named, with the option that closes it.
+    // choice, keeps it from opening, before its lease is armed as well as after. ADB that the firmware opened
+    // is named whatever else holds, with what closes it and when. Keep ADB off says it is waiting only until
+    // the lease holds ADB closed.
     var adbHeld = f.key === "network_adb" && cfg.networkAdbManaged === true;
-    var adbManaged = adbHeld && cfg.networkAdbOwnerSwitch !== "available";
+    var adbManaged = f.key === "network_adb" && (cfg.hardenedMode === true || (adbHeld && cfg.networkAdbOwnerSwitch !== "available"));
     var keepOffHardened = f.key === "adb_keep_off" && cfg.hardenedMode === true;
     var keepOffChosen = cfg.values.adb_keep_off === "true";
-    var adbNoteText = adbHeld ? (adbManaged ?
-          cfg.i18nText("configure.network_adb.hardened", "Hardened mode keeps ADB off. Switch to Relaxed mode at the panel to turn on Network ADB.")
-        : keepOffChosen ? cfg.i18nText("configure.network_adb.kept_off", "ADB is off because Keep ADB off is on. Turning this on switches that option off and opens ADB.")
+    // Observed before intended: the projection says ADB is open though this app keeps nothing open, whatever
+    // desired value is still queued (configure.js shows a queued value in place of the observed one).
+    var adbOpenElsewhere = f.key === "network_adb" && cfg.networkAdbExternal === true;
+    var adbNoteText = adbManaged ? (adbOpenElsewhere ?
+          cfg.i18nText("configure.network_adb.hardened_open", "ADB is open on this panel: Hardened mode has not closed it yet. Switch to Relaxed mode at the panel to turn on Network ADB.")
+        : cfg.i18nText("configure.network_adb.hardened", "Hardened mode keeps ADB off. Switch to Relaxed mode at the panel to turn on Network ADB."))
+      : adbHeld ? (keepOffChosen ?
+          cfg.i18nText("configure.network_adb.kept_off", "ADB is off because Keep ADB off is on. Turning this on switches that option off and opens ADB.")
         : null)
-      : f.key === "adb_keep_off" && keepOffChosen && cfg.hardenedMode !== true ?
-        cfg.i18nText("configure.adb_keep_off.waiting", "Keep ADB off is on. ADB closes when the panel connects to Home Assistant.")
-      : f.key === "network_adb" && cfg.networkAdbExternal === true && cfg.values.network_adb !== "true" ?
-        cfg.i18nText("configure.network_adb.external", "ADB is open on this panel: its own system opened it. Anyone on your network can use it without a password. Keep ADB off below closes it.")
-      : keepOffHardened ? cfg.i18nText("configure.adb_keep_off.hardened", "Hardened mode keeps ADB off. Switch to Relaxed mode at the panel to change this.")
+      : f.key === "adb_keep_off" && keepOffChosen && cfg.hardenedMode !== true && cfg.networkAdbManaged !== true ?
+        cfg.i18nText("configure.adb_keep_off.waiting", "Keep ADB off is on but is not holding ADB closed yet. It can only do so while the panel is connected to Home Assistant.")
+      : adbOpenElsewhere ? (keepOffChosen ?
+          cfg.i18nText("configure.network_adb.external_closing", "ADB is open on this panel: its own system opened it. Keep ADB off is on but has not closed it yet.")
+        : cfg.i18nText("configure.network_adb.external", "ADB is open on this panel: its own system opened it. Anyone on your network can use it without a password. Keep ADB off below closes it."))
+      // While ADB the firmware opened is still open, the Network ADB row above says so and that Hardened mode
+      // closes it on connection, so this row adds no "keeps ADB off" that the panel is not yet true to.
+      : keepOffHardened && cfg.networkAdbExternal !== true ? cfg.i18nText("configure.adb_keep_off.hardened", "Hardened mode keeps ADB off. Switch to Relaxed mode at the panel to change this.")
       : null;
     var managedNote = adbNoteText ? cfg.el("small", { id: "cfg-" + f.key + "-managed", class: "managed-status", text: adbNoteText }) : null;
     var label = cfg.el("div", { class: "flabel" }, [
@@ -66,7 +76,8 @@
       summary,
       secretNote,
       managedNote,
-      adbManaged ? null : Object.prototype.hasOwnProperty.call(cfg.applyPending, f.key) ?
+      // An ADB row's state note already accounts for a queued value, so it is the row's one state line.
+      adbManaged || (managedNote && (f.key === "network_adb" || f.key === "adb_keep_off")) ? null : Object.prototype.hasOwnProperty.call(cfg.applyPending, f.key) ?
         cfg.el("small", { class: "apply-pending-status", text: cfg.applyPendingStatusText(f.key) })
       : cfg.rendererPending[f.key] === true ?
         cfg.el("small", { class: "renderer-pending-status", text: cfg.i18nText("configure.renderer.pending", "Saved; not on the dashboard yet.") }) : null,

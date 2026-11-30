@@ -31,9 +31,9 @@ function page() {
 
 const SCHEMA = [
   { key: 'network_adb', label: 'Network ADB', group: 'System', type: 'BOOL', tier: 'BASIC', available: true,
-    summary: 'Security risk. Keep ADB listening on port 5555 across boots.' },
+    summary: 'Security risk. Leaves ADB open on port 5555, across restarts.' },
   { key: 'adb_keep_off', label: 'Keep ADB off', group: 'System', type: 'BOOL', tier: 'BASIC', available: true,
-    summary: 'More secure. Stops ADB, which Panel Assistant does not need on this panel.' },
+    summary: 'Optional lock-down. Closes ADB once the panel connects to Home Assistant.' },
 ];
 
 async function harness(projection) {
@@ -151,7 +151,7 @@ for (const engine of engines) {
     const keep = h.p.locator('#cfg-adb_keep_off');
     assert.equal(await keep.locator('[role=switch]').getAttribute('aria-checked'), 'true');
     assert.equal(await keep.locator('[role=switch]').getAttribute('aria-disabled'), 'false');
-    assert.match(await keep.innerText(), /Keep ADB off is on\. ADB closes when the panel connects to Home Assistant\./);
+    assert.match(await keep.innerText(), /Keep ADB off is on but is not holding ADB closed yet\. It can only do so while the panel is connected to Home Assistant\./);
     assert.doesNotMatch(await h.p.locator('#cfg-network_adb').innerText(), /Keep ADB off is on/);
   });
 

@@ -169,7 +169,7 @@ class StringsTest {
         val source = SourceCatalogue.parse(File("src/main/assets/i18n/en.json").readText())
         // Keys awaiting their translation pass are treated as reviewed here, so this proves the promotion
         // rule rather than the current translation backlog.
-        val promotedJson = Regex("(\"settings\\.adb_keep_off\\.[^\"]+\": \\{[^}]*\"state\": )\"english-fallback\"")
+        val promotedJson = Regex("(\"settings\\.(?:adb_keep_off|network_adb)\\.[^\"]+\": \\{[^}]*\"state\": )\"english-fallback\"")
             .replace(File("src/main/assets/i18n/de.json").readText()) { it.groupValues[1] + "\"machine-cross-checked\"" }
         val draftJson = promotedJson.replace("\"state\": \"machine-cross-checked\"", "\"state\": \"machine-draft\"")
         val partial = TargetCatalogue.parse(

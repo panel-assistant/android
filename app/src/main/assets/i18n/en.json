@@ -212,10 +212,10 @@
       "hardMaxChars": 133
     },
     "configure.adb_keep_off.waiting": {
-      "text": "Keep ADB off is on. ADB closes when the panel connects to Home Assistant.",
-      "sourceHash": "76c5109c004ee295ef3e8e2cbb64680b385ca8b237c73ba1201045ea5f50ae1c",
+      "text": "Keep ADB off is on but is not holding ADB closed yet. It can only do so while the panel is connected to Home Assistant.",
+      "sourceHash": "da281ed78209d7b536a1abb9f153dc6184db7141b457e44690af6cd9ae4893b0",
       "surface": "configure",
-      "context": "Configure > System > Keep ADB off: shown under the switch while the option is on but the panel has no Home Assistant connection yet, so ADB is not closed yet.",
+      "context": "Configure > System > Keep ADB off: shown under the switch while the option is on but Panel Assistant is not yet holding ADB closed (it can only while the panel is connected to Home Assistant).",
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
@@ -224,8 +224,8 @@
         "ADB",
         "Home Assistant"
       ],
-      "softMaxChars": 91,
-      "hardMaxChars": 121
+      "softMaxChars": 155,
+      "hardMaxChars": 207
     },
     "configure.advanced.hide": {
       "text": "Hide advanced settings",
@@ -3826,6 +3826,22 @@
       "softMaxChars": 170,
       "hardMaxChars": 227
     },
+    "configure.network_adb.external_closing": {
+      "text": "ADB is open on this panel: its own system opened it. Keep ADB off is on but has not closed it yet.",
+      "sourceHash": "88b54bb897ddd6b9080657860e996672dcf1b9ab2edc4247d6ec67f014b692ef",
+      "surface": "configure",
+      "context": "Configure > System > Network ADB: shown under the switch while ADB is open because the panel's own system opened it and Keep ADB off is on but has not closed it yet. Use the exact localized \"Keep ADB off\" setting label.",
+      "risk": "consequential",
+      "siblings": [
+        "settings.adb_keep_off.label"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "ADB"
+      ],
+      "softMaxChars": 128,
+      "hardMaxChars": 171
+    },
     "configure.network_adb.hardened": {
       "text": "Hardened mode keeps ADB off. Switch to Relaxed mode at the panel to turn on Network ADB.",
       "sourceHash": "d7f1c233561f6c39879253427c1d0830b804c38bba2f48d5e92a9d348d89c605",
@@ -3841,6 +3857,22 @@
       ],
       "softMaxChars": 110,
       "hardMaxChars": 146
+    },
+    "configure.network_adb.hardened_open": {
+      "text": "ADB is open on this panel: Hardened mode has not closed it yet. Switch to Relaxed mode at the panel to turn on Network ADB.",
+      "sourceHash": "42167ab3fb8b71bdd5042f66fb8dd8e34bcdfc1314656e75f7fb141e1dd6bfed",
+      "surface": "configure",
+      "context": "Configure > System > Network ADB: shown under the switch, which reads off and is disabled, while Hardened mode is on but ADB that the panel's own system opened is still open.",
+      "risk": "consequential",
+      "siblings": [
+        "settings.network_adb.label"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "ADB"
+      ],
+      "softMaxChars": 160,
+      "hardMaxChars": 214
     },
     "configure.network_adb.kept_off": {
       "text": "ADB is off because Keep ADB off is on. Turning this on switches that option off and opens ADB.",
@@ -31269,10 +31301,10 @@
       "hardMaxChars": 117
     },
     "settings.adb_keep_off.help": {
-      "text": "**Why turn this on:** ADB on this panel lets anyone on your network control it fully, with no password or key. Panel Assistant does its own work over its connection to Home Assistant, so it does not need ADB here.\n\n**What it does:** Panel Assistant stops ADB, over the network and over USB, and keeps it stopped. After a restart ADB is open until the panel connects to Home Assistant again.\n\n**What stops working:** anything else that uses ADB on this panel, such as your own scripts or automations. Turning on Network ADB switches this off.\n\n**Turning it off:** ADB opens again and Network ADB reads on; turn Network ADB off to close it.",
-      "sourceHash": "0763a6ab9e91bb993958f0f15977d702d479651ec223e163a780c39e073dd611",
+      "text": "**Optional:** Panel Assistant works over its own connection to Home Assistant and does not need ADB on this panel. Leave this off if you use ADB yourself, for example with Network ADB.\n\n**What it does:** Panel Assistant closes ADB, over the network and over USB, whatever opened it, and keeps it closed. It can do so only while the panel is connected to Home Assistant, so ADB can stay open for a while, for example after a restart; Network ADB says when it is open.\n\n**Why turn it on:** ADB can let anyone on your network control the panel fully, often with no password.\n\n**With Network ADB:** turning on Network ADB turns this off; turning this on turns Network ADB off.\n\n**Turning it off:** if Keep ADB off was holding ADB closed, ADB opens again and Network ADB reads on; turn Network ADB off to close it.",
+      "sourceHash": "a165d2093ed6b1be22ce4968031d6b5212568b31df25eb73f8193160e3214040",
       "surface": "settings",
-      "context": "Configure > System > Keep ADB off: supporting help for the adb_keep_off setting. Keep the four paragraphs and Markdown bold lead-ins. Use the exact localized \"Network ADB\" setting label.",
+      "context": "Configure > System > Keep ADB off: supporting help for the adb_keep_off setting, an optional lock-down. Keep the five paragraphs and Markdown bold lead-ins. Use the exact localized \"Network ADB\" setting label.",
       "risk": "consequential",
       "siblings": [
         "settings.adb_keep_off.label",
@@ -31285,8 +31317,8 @@
         "ADB",
         "USB"
       ],
-      "softMaxChars": 797,
-      "hardMaxChars": 1065
+      "softMaxChars": 1052,
+      "hardMaxChars": 1403
     },
     "settings.adb_keep_off.label": {
       "text": "Keep ADB off",
@@ -31305,10 +31337,10 @@
       "hardMaxChars": 32
     },
     "settings.adb_keep_off.summary": {
-      "text": "More secure. Stops ADB, which Panel Assistant does not need on this panel.",
-      "sourceHash": "4e59d4bd6dc574a5cc9ac8eeb6028aaa613ce95785dd063e0a08e83ea575c986",
+      "text": "Optional lock-down. Closes ADB once the panel connects to Home Assistant.",
+      "sourceHash": "b688a3e4bca7a348fd9964da5ad8fcf89f3b0f5f14e2ba37441f3c0d82a8dda8",
       "surface": "settings",
-      "context": "Configure > System: one-line summary shown under the adb_keep_off setting's label; the full help opens behind an info button. Plain text, one line.",
+      "context": "Configure > System: one-line summary shown under the adb_keep_off setting's label, presenting it as an optional lock-down that closes ADB after the panel connects to Home Assistant; the full help opens behind an info button. Plain text, one line.",
       "risk": "ordinary",
       "siblings": [
         "settings.adb_keep_off.label",
@@ -31316,11 +31348,11 @@
       ],
       "placeholders": [],
       "frozen": [
-        "ADB",
-        "Panel Assistant"
+        "Home Assistant",
+        "ADB"
       ],
-      "softMaxChars": 92,
-      "hardMaxChars": 123
+      "softMaxChars": 95,
+      "hardMaxChars": 127
     },
     "settings.auto_brightness.help": {
       "text": "On-panel engine maps a lux stream to the backlight (off = HA drives the screen).",
@@ -33687,13 +33719,14 @@
       "hardMaxChars": 90
     },
     "settings.network_adb.help": {
-      "text": "**Security risk:** keeps classic ADB listening on TCP port 5555 across boots and reconnects.\n\nEnable only during active maintenance on a trusted network. If ADB was enabled outside Panel Assistant, it must also be disabled there.",
-      "sourceHash": "2c85de428894551b75bb23c876b221c5a6f0b78a4c7c65ca9d60356d820010d6",
+      "text": "**What it does:** leaves classic ADB listening on TCP port 5555, across restarts and reconnects, for your own tools.\n\n**Security risk:** anyone on your network may be able to control the panel fully, often with no password. Turn it on only while you need it, on a network you trust.\n\n**Turning it off:** closes the ADB that Panel Assistant opened. ADB that something else opened, such as the panel's own system, stays open; Keep ADB off closes that too.\n\n**With Keep ADB off:** turning this on also turns off the Keep ADB off option.",
+      "sourceHash": "790040eac2f14da7b21b6c1a5c74f5eaf84c8d80eb4eeddff3a4870f460082e0",
       "surface": "settings",
-      "context": "Configure > System > Network ADB: supporting help for the network_adb setting.",
+      "context": "Configure > System > Network ADB: supporting help for the network_adb setting, the owner's switch that leaves ADB open on port 5555. Keep the four paragraphs and Markdown bold lead-ins. Use the exact localized \"Keep ADB off\" setting label.",
       "risk": "consequential",
       "siblings": [
-        "settings.network_adb.label"
+        "settings.network_adb.label",
+        "settings.adb_keep_off.label"
       ],
       "placeholders": [],
       "frozen": [
@@ -33702,8 +33735,8 @@
         "TCP",
         "5555"
       ],
-      "softMaxChars": 295,
-      "hardMaxChars": 393
+      "softMaxChars": 713,
+      "hardMaxChars": 951
     },
     "settings.network_adb.label": {
       "text": "Network ADB",
@@ -33722,8 +33755,8 @@
       "hardMaxChars": 32
     },
     "settings.network_adb.summary": {
-      "text": "Security risk. Keep ADB listening on port 5555 across boots.",
-      "sourceHash": "08712f193dc3e77aff305d6dfe706466ed3bcaa53f85c48c5519a6d30a39a924",
+      "text": "Security risk. Leaves ADB open on port 5555, across restarts.",
+      "sourceHash": "250b529bc20ca9c15907bc27d7c024d9e622fe48a4e9f595959542ddb237adb2",
       "surface": "settings",
       "context": "Configure > System: one-line summary shown under the network_adb setting's label; the full help opens behind an info button. Plain text, one line.",
       "risk": "ordinary",
@@ -33733,10 +33766,11 @@
       ],
       "placeholders": [],
       "frozen": [
-        "ADB"
+        "ADB",
+        "5555"
       ],
-      "softMaxChars": 70,
-      "hardMaxChars": 90
+      "softMaxChars": 80,
+      "hardMaxChars": 107
     },
     "settings.network_address_family.help": {
       "text": "Applies to the panel's Home Assistant WebSocket connections; plain HTTPS reads always try every published address. Automatic learns a working route and falls back between IPv6 and IPv4. Prefer IPv4 keeps IPv6 as a fallback; Force IPv4 rejects endpoints with no IPv4 address.",
