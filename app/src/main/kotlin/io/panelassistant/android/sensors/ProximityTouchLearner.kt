@@ -244,7 +244,7 @@ internal class ProximityTouchLearner(private val seed: Seed? = null) {
 
     /** Durable state: touch records and the clear anchor. Plateaus and the sample ring relearn in minutes. */
     fun toJson(): JSONObject = JSONObject().apply {
-        put("version", 1)
+        put("version", STATE_VERSION)
         clearAnchor?.let { put("clear", band(it)) }
         put("records", JSONArray().apply {
             records.forEach { r ->
@@ -259,7 +259,7 @@ internal class ProximityTouchLearner(private val seed: Seed? = null) {
 
     /** Restores records saved by [toJson]; times restart, so restored records are ordered but undated. */
     fun restore(json: JSONObject, now: Long) {
-        if (json.optInt("version") != 1) return
+        if (json.optInt("version") != STATE_VERSION) return
         json.optJSONObject("clear")?.let(::band)?.let { clearAnchor = it; clearAnchorAt = now }
         val saved = json.optJSONArray("records") ?: return
         records.clear()
@@ -279,6 +279,9 @@ internal class ProximityTouchLearner(private val seed: Seed? = null) {
     }.getOrNull()
 
     companion object {
+        /** The format [toJson] writes; [restore] ignores any other. */
+        const val STATE_VERSION = 1
+
         /** Before-touch window: the person standing there, ending as the hand starts to reach. */
         const val PRE_START_MS = -4_000L
         const val PRE_END_MS = -1_500L
