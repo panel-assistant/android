@@ -3029,7 +3029,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.capability.verified_operations": {
-   "text": "Перевірене оновлення / знімок екрана / дисплей",
+   "text": "Перевірені: оновлення застосунку / знімок екрана / керування екраном",
    "sourceHash": "915a6bc11072c301c0f6504d5e7139c4736c62e0798fb0e221d55321a3049414",
    "state": "machine-cross-checked"
   },
@@ -3474,7 +3474,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.fact.storage": {
-   "text": "Зберігання",
+   "text": "Сховище",
    "sourceHash": "a69c4dece144a46e40d430726395533d8f335a7d601d8ca292220b3a4a7faca4",
    "state": "machine-cross-checked"
   },
@@ -3979,7 +3979,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.runtime.camera.live_many_streaming": {
-   "text": "камера відкрита для клієнтів: {count} (транслюють: {streaming}); {stream}",
+   "text": "камера відкрита для клієнтів: {count} (відеопотік отримують: {streaming}); {stream}",
    "sourceHash": "14dab5a8d2cb9593b30a4f8333b3244357e2fb96b8c38d182c10857186cd022f",
    "state": "machine-cross-checked"
   },
@@ -3989,7 +3989,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.runtime.camera.live_one_streaming": {
-   "text": "камера відкрита для {count} клієнта (транслюють: {streaming}); {stream}",
+   "text": "камера відкрита для {count} клієнта ({streaming} отримує відеопотік); {stream}",
    "sourceHash": "35ea89d501f3ff4087ef7db859fa6fce0e6cc3a97b3e6f4f2877660b8402db7a",
    "state": "machine-cross-checked"
   },
@@ -3999,7 +3999,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.runtime.camera.opening": {
-   "text": "відкриття камери; {stream}",
+   "text": "камера відкривається; {stream}",
    "sourceHash": "9d2e38cfe58a6393e51ee6baceed4200b3cc3179b8dd949b6fc42a1e36a4ad28",
    "state": "machine-cross-checked"
   },
@@ -7609,7 +7609,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.issue.daemon-led-sandbox-only": {
-   "text": "Маршрути LED лише для демона зарезервовано для профілів із захистом «пісочниці».",
+   "text": "Маршрути керування LED лише через демон зарезервовано для профілів із захистом «пісочниці».",
    "sourceHash": "39c4bdc0afab7d3f0cd4c25aa1e581a0d92aaed66740404a32d6c6ca1ab5f023",
    "state": "machine-cross-checked"
   },
@@ -7709,7 +7709,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.issue.expected-mapping": {
-   "text": "Очікувалося зіставлення.",
+   "text": "Очікувався набір пар «ключ — значення».",
    "sourceHash": "fca9765060a662a5a9cf2016bb0184af9156a2199cae99c97b1f86a3307d550b",
    "state": "machine-cross-checked"
   },
@@ -7749,7 +7749,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.issue.imported-document-id-mismatch": {
-   "text": "Ідентифікатор документа '{document_id}' не відповідає ідентифікатору сховища '{storage_id}'.",
+   "text": "Ідентифікатор документа '{document_id}' не збігається з ідентифікатором '{storage_id}' у шляху до файлу.",
    "sourceHash": "1e601c4ec30da79526a540ba571d8711c1c7b713b1e31bb3a11af6a54c0a13d8",
    "state": "machine-cross-checked"
   },
@@ -8044,7 +8044,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.issue.unknown-screen-off-route": {
-   "text": "Невідомий маршрут при вимкненому екрані '{value}'.",
+   "text": "Невідомий спосіб вимкнення екрана: '{value}'.",
    "sourceHash": "cac1df56ea283f96ca17b90679d431dd41fb6e9a19efc2453a7a388356fd0c39",
    "state": "machine-cross-checked"
   },
@@ -8429,7 +8429,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.result.imported-catalog-revision-limit": {
-   "text": "Імпортований каталог обмежено до {max} версій.",
+   "text": "У каталозі може бути не більше {max} імпортованих версій профілів.",
    "sourceHash": "304a71ec1589837e4ad054bb49cb5ac0f3aae57be1f9f39c8d3d9de56c8a2c17",
    "state": "machine-cross-checked"
   },
@@ -8519,7 +8519,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.result.profile-ref-both-forms-supplied": {
-   "text": "У запиті надаються як пряме, так і вкладене посилання на профіль. Використовуйте лише одне.",
+   "text": "У запиті одночасно вказано поля посилання на профіль верхнього рівня та вкладене посилання. Використовуйте лише один із цих форматів.",
    "sourceHash": "0c32e9917057f109b9650810ff1ed7a1723ef944d39ec79b5aacaf4b03fcd848",
    "state": "machine-cross-checked"
   },
@@ -8644,7 +8644,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.schema.description.model_label_strategy": {
-   "text": "Стратегія локальних міток, що належать ядру.",
+   "text": "Стратегія формування локальної назви моделі, яку визначає ядро.",
    "sourceHash": "7136f1a6d0605edafec45bba2994d73e2d1a1627348c1fccf1b12be4a00acc63",
    "state": "machine-cross-checked"
   },
@@ -8664,7 +8664,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.schema.description.screen_off": {
-   "text": "Бажаний маршрут при вимкненому екрані.",
+   "text": "Бажаний спосіб вимкнення екрана.",
    "sourceHash": "752e7c9a135d7bda6a4bfc06731d3c40ac02d235ecc292c564571ef5a0641272",
    "state": "machine-cross-checked"
   },
@@ -11224,12 +11224,12 @@
    "state": "machine-cross-checked"
   },
   "shell.runtime.ha_network.banner_severe": {
-   "text": "Мережевий шлях до Home Assistant не працює: {evidence}. Пакети не проходять. Перевірте шлях Wi-Fi між цією панеллю та Home Assistant, перш ніж звинувачувати панель.",
+   "text": "На мережевому шляху до Home Assistant виникають збої: {evidence}. Пакети не проходять. Перевірте шлях Wi-Fi між цією панеллю та Home Assistant, перш ніж звинувачувати панель.",
    "sourceHash": "a0604e58e3dc82e450c3d696c5cae33f4449228cf6246c592677dd3743c9e1dc",
    "state": "machine-cross-checked"
   },
   "shell.runtime.ha_network.banner_warning": {
-   "text": "Запити до Home Assistant втрачаються: {evidence}. Пакети не проходять. Перевірте шлях Wi-Fi між цією панеллю та Home Assistant, перш ніж звинувачувати панель.",
+   "text": "Діагностичні запити до Home Assistant втрачаються: {evidence}. Пакети не проходять. Перевірте шлях Wi-Fi між цією панеллю та Home Assistant, перш ніж звинувачувати панель.",
    "sourceHash": "fb7cc6147f03ef52ad2f09f02f66dc4980cec9d33e72ed47df1251d72d8ebfed",
    "state": "machine-cross-checked"
   },
@@ -11244,22 +11244,22 @@
    "state": "machine-cross-checked"
   },
   "shell.runtime.ha_network_evidence_no_reply_missed": {
-   "text": "немає відповіді, {missCount} з {probeCount} запитів пропущено за останні 5 хв",
+   "text": "немає відповіді; за останні 5 хв {missCount} з {probeCount} запитів залишилися без відповіді",
    "sourceHash": "91632b179b17726f8beecc801ba088b2c4a7a243b4aa897260e0705df5e0a1d9",
    "state": "machine-cross-checked"
   },
   "shell.runtime.ha_network_evidence_no_reply_no_misses": {
-   "text": "відповіді немає, пропусків за останні 5 хвилин немає",
+   "text": "відповіді немає; за останні 5 хв втрачених запитів немає",
    "sourceHash": "fed3de412af67c81a2d9919ce2f95cbe85a66cf5f703cb83f8b57d65ce7d0528",
    "state": "machine-cross-checked"
   },
   "shell.runtime.ha_network_evidence_p95_missed": {
-   "text": "p95 {p95Ms} мс, {missCount} з {probeCount} запитів пропущено за останні 5 хв",
+   "text": "p95 {p95Ms} мс, за останні 5 хв {missCount} з {probeCount} запитів без відповіді",
    "sourceHash": "29a99757d7b4706415aea5c8666e6fdaaee9cc74e7a29e4c9e958572a78c1572",
    "state": "machine-cross-checked"
   },
   "shell.runtime.ha_network_evidence_p95_no_misses": {
-   "text": "p95 {p95Ms} мс, жодних пропусків за останні 5 хв",
+   "text": "p95 {p95Ms} мс, за останні 5 хв втрачених запитів немає",
    "sourceHash": "a08cd2009df8200e13ce7cdb0024bd922a85da3afde81dcc4c13bafa1749ae99",
    "state": "machine-cross-checked"
   },

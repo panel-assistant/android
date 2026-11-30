@@ -3214,17 +3214,17 @@
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.buttons_accessibility_not_verified": {
-      "text": "Tastenerfassung per Bedienungshilfe funktioniert; {count} profilierte physische Taste(n) nicht verifiziert ({detail})",
+      "text": "Tastenerfassung per Bedienungshilfe funktioniert; {count} physische Taste(n) aus dem Profil nicht verifiziert ({detail})",
       "sourceHash": "2366eae11f0e73209eaa8b91085c954f0589c330a03adb4f65f21c0e28834267",
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.buttons_accessibility_unverified_stream": {
-      "text": "Tastenerfassung per Bedienungshilfe plus {count} profilierte physische Taste(n) mit nicht verifiziertem Datenstrom ({detail})",
+      "text": "Tastenerfassung per Bedienungshilfe sowie {count} physische Taste(n) aus dem Profil mit nicht verifiziertem Datenstrom ({detail})",
       "sourceHash": "8f449ea1b2498436029c2ffd0a3f0b3ef1a1cf854ea8abce1dc3dd71ca6311dd",
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.buttons_accessibility_verified": {
-      "text": "Tastenerfassung per Bedienungshilfe sowie {count} profilierte physische Taste(n) mit verifiziertem Datenstrom des Hilfs-Daemons",
+      "text": "Tastenerfassung per Bedienungshilfe sowie {count} physische Taste(n) aus dem Profil mit verifiziertem Datenstrom des Hilfs-Daemons",
       "sourceHash": "8118541dec6bfaa414789c7f81da23fcdf1f47996565b62c7aaf5e349e0456b9",
       "state": "machine-cross-checked"
     },
@@ -3234,27 +3234,27 @@
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.buttons_not_verified": {
-      "text": "{count} profilierte physische Taste(n) nicht verifiziert ({detail})",
+      "text": "{count} physische Taste(n) aus dem Profil nicht verifiziert ({detail})",
       "sourceHash": "43215aff70fa1552c1f2d2c6d918f774b03e249d6a705129691ff14c5e398f23",
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.buttons_unverified_stream": {
-      "text": "{count} profilierte physische Taste(n) senden Daten, sind aber nicht verifiziert ({detail})",
+      "text": "Aktiver, unverifizierter Datenstrom für {count} physische Taste(n) aus dem Profil ({detail})",
       "sourceHash": "add3e029da3ad0f8711b007609a85cd7e021c34138e92ae08beae79caf523c4b",
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.buttons_verified": {
-      "text": "{count} profilierte physische Taste(n) mit verifiziertem Datenstrom des Hilfs-Daemons",
+      "text": "{count} physische Taste(n) aus dem Profil mit verifiziertem Datenstrom des Hilfs-Daemons",
       "sourceHash": "8addd3febfb811d8b7faf754ff7066df1e7636619c137d891440e97ef17c4d1e",
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.daemon_button_backlight": {
-      "text": "für die profilierte Tastenbeleuchtung erforderlich",
+      "text": "für die im Profil definierte Tastenbeleuchtung erforderlich",
       "sourceHash": "e03349a8e83008eccd77a5f30569dd960728b633b96dc891a77a8b4b08058c8a",
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.daemon_buttons": {
-      "text": "für {count} profilierte physische Taste(n) erforderlich, obwohl normale privilegierte Aktionen su verwenden können",
+      "text": "für {count} physische Taste(n) aus dem Profil erforderlich, obwohl normale privilegierte Aktionen su verwenden können",
       "sourceHash": "44768533635d18567cff1ab8a36a728ad147f2eeebb91209b2bad9057f3a4220",
       "state": "machine-cross-checked"
     },
@@ -8769,7 +8769,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.issue.daemon-led-sandbox-only": {
-      "text": "Nur für Daemons vorgesehene LED-Pfade sind für Profile mit Sandbox-Abschirmung reserviert.",
+      "text": "LED-Steuerungswege, die ausschließlich über den Daemon laufen, sind Profilen mit Sandbox-Abschirmung vorbehalten.",
       "sourceHash": "39c4bdc0afab7d3f0cd4c25aa1e581a0d92aaed66740404a32d6c6ca1ab5f023",
       "state": "machine-cross-checked"
     },
@@ -8804,12 +8804,12 @@
       "state": "machine-cross-checked"
     },
     "profiles.issue.duplicate-profile-link-label": {
-      "text": "Beschriftungen von Profilverweisen müssen eindeutig sein.",
+      "text": "Die Beschriftungen der im Profil angegebenen Links müssen eindeutig sein.",
       "sourceHash": "2fa81ad14e17d0e926078cf99bd8c5e0c7cb3ba0989909b80d7941210f8c07e2",
       "state": "machine-cross-checked"
     },
     "profiles.issue.duplicate-profile-link-url": {
-      "text": "Doppelte URL des Profilverweises.",
+      "text": "Eine im Profil angegebene Link-URL ist doppelt vorhanden.",
       "sourceHash": "a887c4540ffcf7cd9528eccb49c13636129c8a7671a3d83db62ed1e03831d5de",
       "state": "machine-cross-checked"
     },
@@ -8909,7 +8909,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.issue.imported-document-id-mismatch": {
-      "text": "Dokument-ID '{document_id}' stimmt nicht mit Speicher-ID '{storage_id}' überein.",
+      "text": "Die Dokument-ID „{document_id}“ stimmt nicht mit der ID „{storage_id}“ im Dateipfad überein.",
       "sourceHash": "1e601c4ec30da79526a540ba571d8711c1c7b713b1e31bb3a11af6a54c0a13d8",
       "state": "machine-cross-checked"
     },
@@ -9624,7 +9624,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.result.passive-device-draft-unavailable": {
-      "text": "Passiver Geräteentwurf nicht verfügbar.",
+      "text": "Profilentwurf aus passiv erfassten Gerätedaten nicht verfügbar.",
       "sourceHash": "b8bb6737f402799876f373a45b2c5ace7a87e7d1775ab7cc1c414269d5184086",
       "state": "machine-cross-checked"
     },

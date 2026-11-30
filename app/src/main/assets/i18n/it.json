@@ -3406,7 +3406,7 @@
     "dashboard.capability.verified_operations": {
       "sourceHash": "915a6bc11072c301c0f6504d5e7139c4736c62e0798fb0e221d55321a3049414",
       "state": "machine-cross-checked",
-      "text": "Aggiornamento app verificato / screenshot / schermo"
+      "text": "Aggiornamento app / screenshot / controllo schermo verificati"
     },
     "dashboard.card.behaviour": {
       "sourceHash": "12b98040fac50b169837bb79f5a07579e361a23f9cee4f31ce46080c58b1d07d",
@@ -7806,7 +7806,7 @@
     "install.tame.error.selection_commit": {
       "sourceHash": "6d59b2bd714654f51c7eaba2f074088b469cb849da87ba2cd9215737c34348c4",
       "state": "machine-cross-checked",
-      "text": "salvataggio della selezione del produttore non riuscito"
+      "text": "Impossibile salvare la selezione dei pacchetti del produttore"
     },
     "install.tame.find": {
       "sourceHash": "1420c824157d194bfb0f0d4ba2a38feb1696d652b95e1236b069ff902b2f56a4",
@@ -8686,7 +8686,7 @@
     "profiles.issue.activation-unhealthy-rollback-complete": {
       "sourceHash": "2cd0cbd11c9acb352e4e6105336fc93052f67e336e5b222d2455a8a0f7ac74ac",
       "state": "machine-cross-checked",
-      "text": "Dopo un riavvio in stato non integro, è stato ripristinato il profilo precedente."
+      "text": "L'attivazione precedente del profilo è stata annullata dopo un riavvio in stato non integro."
     },
     "profiles.issue.activation-unhealthy-rollback-persist-failed": {
       "sourceHash": "1c2aabbdfab8feac68aa16d4b4b9fbf5ba991dd914d224a6a1ebf2ebc1454c5f",
@@ -9626,7 +9626,7 @@
     "profiles.result.passive-device-draft-unavailable": {
       "sourceHash": "b8bb6737f402799876f373a45b2c5ace7a87e7d1775ab7cc1c414269d5184086",
       "state": "machine-cross-checked",
-      "text": "Bozza passiva del dispositivo non disponibile."
+      "text": "Bozza del profilo basata su dati del dispositivo raccolti passivamente non disponibile."
     },
     "profiles.result.passive-report-unavailable": {
       "sourceHash": "c1fcd400d2248e11a54b301c15679543ddc6b4a44c5de719b84c199accfaa670",

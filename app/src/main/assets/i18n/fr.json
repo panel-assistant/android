@@ -3214,17 +3214,17 @@
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.buttons_accessibility_not_verified": {
-      "text": "la capture des touches par l’accessibilité fonctionne ; {count} bouton(s) physique(s) profilé(s) ne sont pas vérifiés ({detail})",
+      "text": "la capture des touches via l’accessibilité fonctionne ; {count} bouton(s) physique(s) du profil ne sont pas vérifiés ({detail})",
       "sourceHash": "2366eae11f0e73209eaa8b91085c954f0589c330a03adb4f65f21c0e28834267",
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.buttons_accessibility_unverified_stream": {
-      "text": "capture des touches par l’accessibilité et {count} bouton(s) physique(s) profilé(s) sur un flux non vérifié ({detail})",
+      "text": "capture des touches via l’accessibilité et {count} bouton(s) physique(s) du profil sur un flux non vérifié ({detail})",
       "sourceHash": "8f449ea1b2498436029c2ffd0a3f0b3ef1a1cf854ea8abce1dc3dd71ca6311dd",
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.buttons_accessibility_verified": {
-      "text": "capture des touches par l’accessibilité et {count} bouton(s) physique(s) profilé(s) sur un flux auxiliaire vérifié",
+      "text": "capture des touches via l’accessibilité et {count} bouton(s) physique(s) du profil sur un flux vérifié du service auxiliaire",
       "sourceHash": "8118541dec6bfaa414789c7f81da23fcdf1f47996565b62c7aaf5e349e0456b9",
       "state": "machine-cross-checked"
     },
@@ -3234,27 +3234,27 @@
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.buttons_not_verified": {
-      "text": "{count} bouton(s) physique(s) profilé(s) ne sont pas vérifiés ({detail})",
+      "text": "{count} bouton(s) physique(s) du profil ne sont pas vérifiés ({detail})",
       "sourceHash": "43215aff70fa1552c1f2d2c6d918f774b03e249d6a705129691ff14c5e398f23",
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.buttons_unverified_stream": {
-      "text": "{count} bouton(s) physique(s) profilé(s) transmettent sur un flux non vérifié ({detail})",
+      "text": "{count} bouton(s) physique(s) du profil transmettent sur un flux non vérifié ({detail})",
       "sourceHash": "add3e029da3ad0f8711b007609a85cd7e021c34138e92ae08beae79caf523c4b",
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.buttons_verified": {
-      "text": "{count} bouton(s) physique(s) profilé(s) sur un flux auxiliaire vérifié",
+      "text": "{count} bouton(s) physique(s) du profil sur un flux vérifié du service auxiliaire",
       "sourceHash": "8addd3febfb811d8b7faf754ff7066df1e7636619c137d891440e97ef17c4d1e",
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.daemon_button_backlight": {
-      "text": "requis pour le rétroéclairage du bouton profilé",
+      "text": "requis pour le rétroéclairage du bouton défini dans le profil",
       "sourceHash": "e03349a8e83008eccd77a5f30569dd960728b633b96dc891a77a8b4b08058c8a",
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.daemon_buttons": {
-      "text": "requis pour {count} bouton(s) physique(s) profilé(s), même si les actions privilégiées ordinaires peuvent utiliser su",
+      "text": "requis pour {count} bouton(s) physique(s) du profil, même si les actions privilégiées ordinaires peuvent utiliser su",
       "sourceHash": "44768533635d18567cff1ab8a36a728ad147f2eeebb91209b2bad9057f3a4220",
       "state": "machine-cross-checked"
     },
@@ -5294,7 +5294,7 @@
       "state": "machine-cross-checked"
     },
     "entities.issue.bubble-card-runtime-coverage.summary": {
-      "text": "La découverte d’entités de Bubble Card dépend de la couverture du tableau de bord",
+      "text": "La découverte d’entités de Bubble Card dépend des parties du tableau de bord utilisées.",
       "sourceHash": "f52c911e7ffca64cb85a6468cf6781106654795e91c81bf4fe91338c8d94fc1f",
       "state": "machine-cross-checked"
     },
@@ -5559,7 +5559,7 @@
       "state": "machine-cross-checked"
     },
     "entities.issue.streamline-runtime-coverage.summary": {
-      "text": "La découverte d’entités de Streamline dépend de la couverture du tableau de bord",
+      "text": "La découverte d’entités de Streamline dépend des parties du tableau de bord utilisées.",
       "sourceHash": "37938fd6140133ef9a24e412e7c7d2ab94afaa014b8ba48e9b1a4df9dd66a4c2",
       "state": "machine-cross-checked"
     },
@@ -6044,7 +6044,7 @@
       "state": "machine-cross-checked"
     },
     "entities.table.current.title": {
-      "text": "Entités actuellement abonnées",
+      "text": "Entités de l’abonnement actuel",
       "sourceHash": "93755f5c4733b3a132568d16344df091cb08136634f73a302c6f02c0c898930d",
       "state": "machine-cross-checked"
     },
@@ -6449,7 +6449,7 @@
       "state": "machine-cross-checked"
     },
     "install.backup.description.with_companion": {
-      "text": "Un paquet contenant la configuration Panel Assistant de ce panneau et la connexion à Home Assistant Companion. Les sauvegardes contiennent des identifiants et sont chiffrées par défaut avec votre phrase secrète ; celle-ci ne peut pas être récupérée si vous la perdez.",
+      "text": "Un paquet contenant la configuration Panel Assistant de ce panneau et les données de connexion de Home Assistant Companion. Les sauvegardes contiennent des identifiants et sont chiffrées par défaut avec votre phrase secrète ; celle-ci ne peut pas être récupérée si vous la perdez.",
       "sourceHash": "1b4a7f02efea0e8183a49e1983518bc12c6333a46f47b4cf0cdbe582614d4daa",
       "state": "machine-cross-checked"
     },
@@ -7806,7 +7806,7 @@
     "install.tame.error.selection_commit": {
       "sourceHash": "6d59b2bd714654f51c7eaba2f074088b469cb849da87ba2cd9215737c34348c4",
       "state": "machine-cross-checked",
-      "text": "échec de l’enregistrement de la sélection fournisseur"
+      "text": "Échec de l’enregistrement de la sélection des paquets du fabricant."
     },
     "install.tame.find": {
       "sourceHash": "1420c824157d194bfb0f0d4ba2a38feb1696d652b95e1236b069ff902b2f56a4",
@@ -8884,7 +8884,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.issue.generic-fallback-only": {
-      "text": "Seul le profil Generic intégré peut servir de profil de repli.",
+      "text": "Seul le profil générique intégré peut servir de profil de repli.",
       "sourceHash": "a96ce38fd13cc1b58dfdf2c02c1f3c3c76f26e2d606b089db14aadfaa1f34b51",
       "state": "machine-cross-checked"
     },
@@ -9624,7 +9624,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.result.passive-device-draft-unavailable": {
-      "text": "Brouillon passif de l’appareil indisponible.",
+      "text": "Brouillon de profil issu des relevés passifs de l’appareil indisponible.",
       "sourceHash": "b8bb6737f402799876f373a45b2c5ace7a87e7d1775ab7cc1c414269d5184086",
       "state": "machine-cross-checked"
     },

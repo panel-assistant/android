@@ -2839,17 +2839,17 @@
    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.buttons_accessibility_not_verified": {
-   "text": "toetsregistratie via toegankelijkheid werkt; {count} geprofileerde fysieke knop(pen) niet geverifieerd ({detail})",
+   "text": "toetsregistratie via toegankelijkheid werkt; {count} fysieke knop(pen) uit het profiel niet geverifieerd ({detail})",
    "sourceHash": "2366eae11f0e73209eaa8b91085c954f0589c330a03adb4f65f21c0e28834267",
    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.buttons_accessibility_unverified_stream": {
-   "text": "toetsregistratie via toegankelijkheid plus {count} geprofileerde fysieke knop(pen) op een niet-geverifieerde stream ({detail})",
+   "text": "toetsregistratie via toegankelijkheid plus {count} fysieke knop(pen) uit het profiel op een niet-geverifieerde stream ({detail})",
    "sourceHash": "8f449ea1b2498436029c2ffd0a3f0b3ef1a1cf854ea8abce1dc3dd71ca6311dd",
    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.buttons_accessibility_verified": {
-   "text": "toetsregistratie via toegankelijkheid plus {count} geprofileerde fysieke knop(pen) op een geverifieerde helperstream",
+   "text": "toetsregistratie via toegankelijkheid plus {count} fysieke knop(pen) uit het profiel op een geverifieerde helperstream",
    "sourceHash": "8118541dec6bfaa414789c7f81da23fcdf1f47996565b62c7aaf5e349e0456b9",
    "state": "machine-cross-checked"
   },
@@ -2859,27 +2859,27 @@
    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.buttons_not_verified": {
-   "text": "{count} geprofileerde fysieke knop(pen) niet geverifieerd ({detail})",
+   "text": "{count} fysieke knop(pen) uit het profiel niet geverifieerd ({detail})",
    "sourceHash": "43215aff70fa1552c1f2d2c6d918f774b03e249d6a705129691ff14c5e398f23",
    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.buttons_unverified_stream": {
-   "text": "{count} geprofileerde fysieke knop(pen) streamen maar zijn niet geverifieerd ({detail})",
+   "text": "{count} fysieke knop(pen) uit het profiel streamen maar zijn niet geverifieerd ({detail})",
    "sourceHash": "add3e029da3ad0f8711b007609a85cd7e021c34138e92ae08beae79caf523c4b",
    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.buttons_verified": {
-   "text": "{count} geprofileerde fysieke knop(pen) op een geverifieerde helperstream",
+   "text": "{count} fysieke knop(pen) uit het profiel op een geverifieerde helperstream",
    "sourceHash": "8addd3febfb811d8b7faf754ff7066df1e7636619c137d891440e97ef17c4d1e",
    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.daemon_button_backlight": {
-   "text": "vereist voor de achtergrondverlichting van de geprofileerde knop",
+   "text": "vereist voor de knopverlichting uit het profiel",
    "sourceHash": "e03349a8e83008eccd77a5f30569dd960728b633b96dc891a77a8b4b08058c8a",
    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.daemon_buttons": {
-   "text": "vereist voor {count} geprofileerde fysieke knop(pen), ook al kunnen gewone bevoorrechte acties gebruikmaken van su",
+   "text": "vereist voor {count} fysieke knop(pen) uit het profiel, ook al kunnen gewone bevoorrechte acties gebruikmaken van su",
    "sourceHash": "44768533635d18567cff1ab8a36a728ad147f2eeebb91209b2bad9057f3a4220",
    "state": "machine-cross-checked"
   },
@@ -3344,7 +3344,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.fact.display": {
-   "text": "Weergave",
+   "text": "Scherm",
    "sourceHash": "34e108c0896d0158ca4f2797d4f12a143943803be2151aa5d2136ea1bcd9a468",
    "state": "machine-cross-checked"
   },
@@ -3979,7 +3979,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.runtime.camera.live_many_streaming": {
-   "text": "camera open voor {count} clients ({streaming} streaming); {stream}",
+   "text": "camera open voor {count} clients (livebeeld voor {streaming}); {stream}",
    "sourceHash": "14dab5a8d2cb9593b30a4f8333b3244357e2fb96b8c38d182c10857186cd022f",
    "state": "machine-cross-checked"
   },
@@ -3989,7 +3989,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.runtime.camera.live_one_streaming": {
-   "text": "camera open voor {count} client ({streaming} streaming); {stream}",
+   "text": "camera open voor {count} client ({streaming} ontvangt de stream); {stream}",
    "sourceHash": "35ea89d501f3ff4087ef7db859fa6fce0e6cc3a97b3e6f4f2877660b8402db7a",
    "state": "machine-cross-checked"
   },
@@ -4099,12 +4099,12 @@
    "state": "machine-cross-checked"
   },
   "dashboard.runtime.ha_network_losing_probes_slow": {
-   "text": "peilingen gaan verloren; Home Assistant reageert traag; {evidence}",
+   "text": "netwerkprobes mislukken; Home Assistant reageert traag; {evidence}",
    "sourceHash": "c7eb828d98e083fe6edeaf656eaabfa8f9d313f4d00714ad94658ab1fa00f3a7",
    "state": "machine-cross-checked"
   },
   "dashboard.runtime.ha_network_losing_probes_very_slow": {
-   "text": "peilingen gaan verloren; Home Assistant reageert heel traag; {evidence}",
+   "text": "netwerkprobes mislukken; Home Assistant reageert heel traag; {evidence}",
    "sourceHash": "3b9ae1fd448e2a1cd254e170b929e3166077f3a8b7c52537414e1197b0d6a579",
    "state": "machine-cross-checked"
   },
@@ -5589,12 +5589,12 @@
    "state": "machine-cross-checked"
   },
   "entities.status.unresolved.one": {
-   "text": "{count} dynamische uitdrukking die niet statisch kan worden omgezet",
+   "text": "{count} dynamische expressie die niet statisch kan worden opgelost",
    "sourceHash": "5869b0f7a09f12dc041dc0ef1ee91ef7752b27df3d1b7247963c6b20fb75df36",
    "state": "machine-cross-checked"
   },
   "entities.status.unresolved.other": {
-   "text": "{count} dynamische uitdrukkingen die niet statisch kunnen worden omgezet",
+   "text": "{count} dynamische expressies die niet statisch kunnen worden opgelost",
    "sourceHash": "fa1b0937dbba2a47e90b136e8fc590c885db91b38e54d326969ef92d51c32b79",
    "state": "machine-cross-checked"
   },
@@ -5624,7 +5624,7 @@
    "state": "machine-cross-checked"
   },
   "entities.table.current.title": {
-   "text": "Huidige geabonneerde entiteiten",
+   "text": "Entiteiten waarop dit paneel is geabonneerd",
    "sourceHash": "93755f5c4733b3a132568d16344df091cb08136634f73a302c6f02c0c898930d",
    "state": "machine-cross-checked"
   },
@@ -7709,7 +7709,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.issue.expected-mapping": {
-   "text": "Er werd een toewijzing verwacht.",
+   "text": "Er werd een verzameling sleutel-waardeparen verwacht.",
    "sourceHash": "fca9765060a662a5a9cf2016bb0184af9156a2199cae99c97b1f86a3307d550b",
    "state": "machine-cross-checked"
   },
@@ -7719,7 +7719,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.issue.font-scale-range": {
-   "text": "De lettergrootte moet tussen 0,5 en 1,5 liggen.",
+   "text": "De schaalfactor voor de lettergrootte moet tussen 0,5 en 1,5 liggen.",
    "sourceHash": "15900ed56a3cb5a4957e9afc7ecf369ab8897136ea3fe43459cf58383bec3351",
    "state": "machine-cross-checked"
   },
@@ -8044,7 +8044,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.issue.unknown-screen-off-route": {
-   "text": "Onbekende route bij uitgeschakeld scherm '{value}'.",
+   "text": "Onbekende route om het scherm uit te schakelen: '{value}'.",
    "sourceHash": "cac1df56ea283f96ca17b90679d431dd41fb6e9a19efc2453a7a388356fd0c39",
    "state": "machine-cross-checked"
   },
@@ -8464,7 +8464,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.result.passive-device-draft-unavailable": {
-   "text": "Passief apparaatconcept niet beschikbaar.",
+   "text": "Conceptprofiel op basis van passieve apparaatgegevens niet beschikbaar.",
    "sourceHash": "b8bb6737f402799876f373a45b2c5ace7a87e7d1775ab7cc1c414269d5184086",
    "state": "machine-cross-checked"
   },
@@ -8664,7 +8664,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.schema.description.screen_off": {
-   "text": "Voorkeursroute bij uitgeschakeld scherm.",
+   "text": "Voorkeursmethode om het scherm uit te schakelen.",
    "sourceHash": "752e7c9a135d7bda6a4bfc06731d3c40ac02d235ecc292c564571ef5a0641272",
    "state": "machine-cross-checked"
   },
@@ -11259,7 +11259,7 @@
    "state": "machine-cross-checked"
   },
   "shell.runtime.ha_network_evidence_p95_no_misses": {
-   "text": "p95 {p95Ms} ms, geen missers in de afgelopen 5 minuten",
+   "text": "p95 {p95Ms} ms, geen gemiste probes in de afgelopen 5 minuten",
    "sourceHash": "a08cd2009df8200e13ce7cdb0024bd922a85da3afde81dcc4c13bafa1749ae99",
    "state": "machine-cross-checked"
   },
@@ -11899,7 +11899,7 @@
    "state": "machine-cross-checked"
   },
   "install.tame.error.selection_commit": {
-   "text": "Het vastleggen van de leveranciersselectie is mislukt",
+   "text": "De selectie van leverancierspakketten kon niet worden opgeslagen.",
    "sourceHash": "6d59b2bd714654f51c7eaba2f074088b469cb849da87ba2cd9215737c34348c4",
    "state": "machine-cross-checked"
   },
@@ -11969,7 +11969,7 @@
    "state": "machine-cross-checked"
   },
   "install.tame.result.taming": {
-   "text": "{package} temmen.",
+   "text": "Bezig met het temmen van {package}.",
    "sourceHash": "db713bae3f079b8dca46e450c757bb590ce42f5b5b9a305bb031ef56876d20e6",
    "state": "machine-cross-checked"
   },

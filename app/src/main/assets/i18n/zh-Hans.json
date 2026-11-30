@@ -3186,7 +3186,7 @@
     "dashboard.capability.note.buttons_accessibility": {
       "sourceHash": "49c7b16fabb7731aa57f75b09c751e5c6604364aa5ca40f4021b1988ac7a6a01",
       "state": "machine-cross-checked",
-      "text": "已启用无障碍按键捕获"
+      "text": "已启用通过无障碍服务捕获按键"
     },
     "dashboard.capability.note.buttons_accessibility_not_verified": {
       "text": "无障碍按键捕获功能正常；设备配置文件中的 {count} 个实体按键尚未通过验证（{detail}）",
@@ -4479,17 +4479,17 @@
       "state": "machine-cross-checked"
     },
     "dashboard.runtime.ha_network_losing_probes": {
-      "text": "正在丢失探测；{evidence}",
+      "text": "部分网络探测失败；{evidence}",
       "sourceHash": "80879344403c1f1f32cefbcb1eb4604dfd85b99a366f1ac4a49b95d4fc4475ad",
       "state": "machine-cross-checked"
     },
     "dashboard.runtime.ha_network_losing_probes_slow": {
-      "text": "正在丢失探测；Home Assistant 响应缓慢；{evidence}",
+      "text": "部分网络探测失败；Home Assistant 响应缓慢；{evidence}",
       "sourceHash": "c7eb828d98e083fe6edeaf656eaabfa8f9d313f4d00714ad94658ab1fa00f3a7",
       "state": "machine-cross-checked"
     },
     "dashboard.runtime.ha_network_losing_probes_very_slow": {
-      "text": "正在丢失探测；Home Assistant 响应非常缓慢；{evidence}",
+      "text": "部分网络探测失败；Home Assistant 响应非常缓慢；{evidence}",
       "sourceHash": "3b9ae1fd448e2a1cd254e170b929e3166077f3a8b7c52537414e1197b0d6a579",
       "state": "machine-cross-checked"
     },
@@ -8746,7 +8746,7 @@
     "profiles.issue.daemon-led-sandbox-only": {
       "sourceHash": "39c4bdc0afab7d3f0cd4c25aa1e581a0d92aaed66740404a32d6c6ca1ab5f023",
       "state": "machine-cross-checked",
-      "text": "守护进程专用的 LED 路由仅供沙盒隔离的配置文件使用。"
+      "text": "仅通过守护进程执行的 LED 路由仅供沙盒隔离的配置文件使用。"
     },
     "profiles.issue.density-range": {
       "sourceHash": "1625bf8ef923d238548f956c43c57a920741ee682be625ff2fc9bfe6b0bfe990",
@@ -8879,7 +8879,7 @@
       "text": "已跳过导入的修订版：超出总字节配额。"
     },
     "profiles.issue.imported-catalog-count-quota": {
-      "text": "已跳过导入的修订版：超出目录数量配额。",
+      "text": "已跳过导入的修订版：超出目录中可收录的导入修订版数量上限。",
       "sourceHash": "536d670d0640dc96e81d50c05dd5bfb15f1e99af48d784d45ff09443bfb2bb2d",
       "state": "machine-cross-checked"
     },

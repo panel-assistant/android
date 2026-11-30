@@ -3394,7 +3394,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.capability.verified_operations": {
-      "text": "Atualização do app / captura / tela verificadas",
+      "text": "Atualização do app / captura de tela / controle da tela verificados",
       "sourceHash": "915a6bc11072c301c0f6504d5e7139c4736c62e0798fb0e221d55321a3049414",
       "state": "machine-cross-checked"
     },
@@ -4349,7 +4349,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.runtime.camera.live_many_streaming": {
-      "text": "câmera aberta para {count} clientes ({streaming} em transmissão); {stream}",
+      "text": "câmera aberta para {count} clientes (recebendo o vídeo: {streaming}); {stream}",
       "sourceHash": "14dab5a8d2cb9593b30a4f8333b3244357e2fb96b8c38d182c10857186cd022f",
       "state": "machine-cross-checked"
     },
@@ -4359,7 +4359,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.runtime.camera.live_one_streaming": {
-      "text": "câmera aberta para {count} cliente ({streaming} em transmissão); {stream}",
+      "text": "câmera aberta para {count} cliente (recebendo o vídeo: {streaming}); {stream}",
       "sourceHash": "35ea89d501f3ff4087ef7db859fa6fce0e6cc3a97b3e6f4f2877660b8402db7a",
       "state": "machine-cross-checked"
     },
@@ -5899,7 +5899,7 @@
       "state": "machine-cross-checked"
     },
     "entities.status.catalogued.one": {
-      "text": "{count} entidade catalogada",
+      "text": "Entidades catalogadas: {count}",
       "sourceHash": "f017981ee76a4067b833de4fc9743c4e2335a6f272e9fbb674dab295ad4906d2",
       "state": "machine-cross-checked"
     },
@@ -5979,7 +5979,7 @@
       "state": "machine-cross-checked"
     },
     "entities.status.suggested.one": {
-      "text": "{count} entidade sugerida",
+      "text": "Entidades sugeridas: {count}",
       "sourceHash": "c64e06e6f7f45df746eef51b105ed7e05406e3ca8a080781e2a37ed648462242",
       "state": "machine-cross-checked"
     },
@@ -7794,7 +7794,7 @@
       "state": "machine-cross-checked"
     },
     "install.tame.error.selection_commit": {
-      "text": "falha ao gravar a seleção do fabricante",
+      "text": "Falha ao gravar a seleção de pacotes do fabricante.",
       "sourceHash": "6d59b2bd714654f51c7eaba2f074088b469cb849da87ba2cd9215737c34348c4",
       "state": "machine-cross-checked"
     },
@@ -8929,7 +8929,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.issue.imported-catalog-count-quota": {
-      "text": "Revisão importada ignorada: a cota de quantidade do catálogo foi excedida.",
+      "text": "Revisão importada ignorada: a cota de revisões no catálogo foi excedida.",
       "sourceHash": "536d670d0640dc96e81d50c05dd5bfb15f1e99af48d784d45ff09443bfb2bb2d",
       "state": "machine-cross-checked"
     },

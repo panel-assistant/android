@@ -3189,7 +3189,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.buttons_accessibility": {
-      "text": "zachycování kláves pro přístupnost povoleno",
+      "text": "Zachycování kláves přes službu přístupnosti povoleno",
       "sourceHash": "49c7b16fabb7731aa57f75b09c751e5c6604364aa5ca40f4021b1988ac7a6a01",
       "state": "machine-cross-checked"
     },
@@ -3674,7 +3674,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.fact.camera": {
-      "text": "Fotoaparát",
+      "text": "Kamera",
       "sourceHash": "03494b0d1f803522a3497d751eaaf6f987883cd4fe0b0e66baf67a662ae231b2",
       "state": "machine-cross-checked"
     },
@@ -3799,7 +3799,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.fact.proximity": {
-      "text": "Přiblížení",
+      "text": "Blízkost",
       "sourceHash": "101194f3e33d01133851120bc7bab9967d2d8988266a7c07ae800f7127e7e3e2",
       "state": "machine-cross-checked"
     },
@@ -4339,7 +4339,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.runtime.camera.live_many_streaming": {
-      "text": "kamera otevřená pro {count} klientů ({streaming} streamuje); {stream}",
+      "text": "kamera otevřená (počet klientů: {count}, z toho s příjmem streamu: {streaming}); {stream}",
       "sourceHash": "14dab5a8d2cb9593b30a4f8333b3244357e2fb96b8c38d182c10857186cd022f",
       "state": "machine-cross-checked"
     },
@@ -4349,7 +4349,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.runtime.camera.live_one_streaming": {
-      "text": "kamera otevřená pro {count} klienta ({streaming} streamuje); {stream}",
+      "text": "kamera otevřená pro {count} klienta ({streaming} sleduje stream); {stream}",
       "sourceHash": "35ea89d501f3ff4087ef7db859fa6fce0e6cc3a97b3e6f4f2877660b8402db7a",
       "state": "machine-cross-checked"
     },
@@ -4359,7 +4359,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.runtime.camera.opening": {
-      "text": "otevření kamery; {stream}",
+      "text": "kamera se otevírá; {stream}",
       "sourceHash": "9d2e38cfe58a6393e51ee6baceed4200b3cc3179b8dd949b6fc42a1e36a4ad28",
       "state": "machine-cross-checked"
     },
@@ -8784,7 +8784,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.issue.daemon-led-sandbox-only": {
-      "text": "Trasy typu „LED“ určené pouze pro démony jsou vyhrazeny pro profily s izolovaným prostředím.",
+      "text": "Způsoby ovládání LED výhradně prostřednictvím démona jsou vyhrazeny pro profily v izolovaném prostředí.",
       "sourceHash": "39c4bdc0afab7d3f0cd4c25aa1e581a0d92aaed66740404a32d6c6ca1ab5f023",
       "state": "machine-cross-checked"
     },
@@ -8819,12 +8819,12 @@
       "state": "machine-cross-checked"
     },
     "profiles.issue.duplicate-profile-link-label": {
-      "text": "Popisky odkazů na profily musí být jedinečné.",
+      "text": "Popisky odkazů uvedených v profilu musí být jedinečné.",
       "sourceHash": "2fa81ad14e17d0e926078cf99bd8c5e0c7cb3ba0989909b80d7941210f8c07e2",
       "state": "machine-cross-checked"
     },
     "profiles.issue.duplicate-profile-link-url": {
-      "text": "Duplicitní URL odkazu na profil.",
+      "text": "Duplicitní URL odkazu uvedeného v profilu.",
       "sourceHash": "a887c4540ffcf7cd9528eccb49c13636129c8a7671a3d83db62ed1e03831d5de",
       "state": "machine-cross-checked"
     },
@@ -8924,7 +8924,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.issue.imported-document-id-mismatch": {
-      "text": "ID dokumentu „{document_id}“ neodpovídá ID úložiště „{storage_id}“.",
+      "text": "ID dokumentu „{document_id}“ neodpovídá ID „{storage_id}“ v cestě k souboru.",
       "sourceHash": "1e601c4ec30da79526a540ba571d8711c1c7b713b1e31bb3a11af6a54c0a13d8",
       "state": "machine-cross-checked"
     },
@@ -8939,7 +8939,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.issue.imported-path-noncanonical": {
-      "text": "Importovaná cesta revize není kanonická <id>/<sha256>.yaml.",
+      "text": "Cesta importované revize nemá kanonický formát <id>/<sha256>.yaml.",
       "sourceHash": "40e41fa4e64a3674549a7f4a6af764acd44cd5e5fbe396526eb13b73aee96f95",
       "state": "machine-cross-checked"
     },
@@ -9734,7 +9734,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.result.profile-yaml-too-large": {
-      "text": "Profil YAML je příliš velký.",
+      "text": "Obsah YAML profilu je příliš velký.",
       "sourceHash": "4a07b5c4de70faec73d65fd42d78dffa83237b9772435c28ef1b827122daddcd",
       "state": "machine-cross-checked"
     },
@@ -12404,7 +12404,7 @@
       "state": "machine-cross-checked"
     },
     "shell.runtime.ha_network_evidence_no_answer": {
-      "text": "žádná sonda neodpověděla za posledních 5 minut; poslední odpověď před {lastReplyAge}",
+      "text": "žádná sonda nedostala odpověď za posledních 5 minut; poslední odpověď před {lastReplyAge}",
       "sourceHash": "61d66bd6d22069ccd67549427d92a05db60734b8063501a0fed935a5887cbf81",
       "state": "machine-cross-checked"
     },
@@ -12414,7 +12414,7 @@
       "state": "machine-cross-checked"
     },
     "shell.runtime.ha_network_evidence_no_reply_missed": {
-      "text": "žádná odpověď, v posledních 5 minutách chybělo {missCount} z {probeCount} sond",
+      "text": "žádná odpověď; za posledních 5 minut {missCount} z {probeCount} sond bez odpovědi",
       "sourceHash": "91632b179b17726f8beecc801ba088b2c4a7a243b4aa897260e0705df5e0a1d9",
       "state": "machine-cross-checked"
     },
@@ -12424,7 +12424,7 @@
       "state": "machine-cross-checked"
     },
     "shell.runtime.ha_network_evidence_p95_missed": {
-      "text": "p95 {p95Ms} ms, {missCount} z {probeCount} sond zmeškáno za posledních 5 minut",
+      "text": "p95 {p95Ms} ms, za posledních 5 minut {missCount} z {probeCount} sond bez odpovědi",
       "sourceHash": "29a99757d7b4706415aea5c8666e6fdaaee9cc74e7a29e4c9e958572a78c1572",
       "state": "machine-cross-checked"
     },

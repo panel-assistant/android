@@ -2819,7 +2819,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.backlight_off_vendor": {
-   "text": "rzeczywiste wyłączenie podświetlenia przez lokalne RPC producenta; wygaszanie ekranu systemu Android, gdy producent nie odpowiada",
+   "text": "wyłączenie podświetlenia przez lokalne RPC producenta; limit czasu ekranu w Android, gdy producent nie odpowiada",
    "sourceHash": "434633258d878806e8247af65c5f621380c9ddbd29de7c4d265699aea3287aee",
    "state": "machine-cross-checked"
   },
@@ -2839,17 +2839,17 @@
    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.buttons_accessibility_not_verified": {
-   "text": "przechwytywanie klawiszy przez ułatwienia dostępu działa; niezweryfikowane profilowane przyciski fizyczne: {count} ({detail})",
+   "text": "przechwytywanie klawiszy przez ułatwienia dostępu działa; niezweryfikowane przyciski fizyczne z profilu: {count} ({detail})",
    "sourceHash": "2366eae11f0e73209eaa8b91085c954f0589c330a03adb4f65f21c0e28834267",
    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.buttons_accessibility_unverified_stream": {
-   "text": "przechwytywanie klawiszy przez ułatwienia dostępu oraz profilowane przyciski fizyczne ({count}) w niezweryfikowanym strumieniu ({detail})",
+   "text": "przechwytywanie klawiszy przez ułatwienia dostępu oraz przyciski fizyczne z profilu ({count}) w niezweryfikowanym strumieniu ({detail})",
    "sourceHash": "8f449ea1b2498436029c2ffd0a3f0b3ef1a1cf854ea8abce1dc3dd71ca6311dd",
    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.buttons_accessibility_verified": {
-   "text": "przechwytywanie klawiszy przez ułatwienia dostępu oraz profilowane przyciski fizyczne ({count}) w zweryfikowanym strumieniu demona pomocniczego",
+   "text": "przechwytywanie klawiszy przez ułatwienia dostępu oraz przyciski fizyczne z profilu ({count}) w zweryfikowanym strumieniu demona pomocniczego",
    "sourceHash": "8118541dec6bfaa414789c7f81da23fcdf1f47996565b62c7aaf5e349e0456b9",
    "state": "machine-cross-checked"
   },
@@ -2859,27 +2859,27 @@
    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.buttons_not_verified": {
-   "text": "niezweryfikowane profilowane przyciski fizyczne: {count} ({detail})",
+   "text": "niezweryfikowane przyciski fizyczne z profilu: {count} ({detail})",
    "sourceHash": "43215aff70fa1552c1f2d2c6d918f774b03e249d6a705129691ff14c5e398f23",
    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.buttons_unverified_stream": {
-   "text": "profilowane przyciski fizyczne ({count}) przesyłają strumień, ale nie są zweryfikowane ({detail})",
+   "text": "przyciski fizyczne z profilu ({count}) przesyłają dane, ale nie są zweryfikowane ({detail})",
    "sourceHash": "add3e029da3ad0f8711b007609a85cd7e021c34138e92ae08beae79caf523c4b",
    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.buttons_verified": {
-   "text": "profilowane przyciski fizyczne ({count}) w zweryfikowanym strumieniu demona pomocniczego",
+   "text": "przyciski fizyczne z profilu ({count}) w zweryfikowanym strumieniu demona pomocniczego",
    "sourceHash": "8addd3febfb811d8b7faf754ff7066df1e7636619c137d891440e97ef17c4d1e",
    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.daemon_button_backlight": {
-   "text": "wymagane do podświetlenia profilowanego przycisku",
+   "text": "wymagane do obsługi podświetlenia przycisku zdefiniowanego w profilu",
    "sourceHash": "e03349a8e83008eccd77a5f30569dd960728b633b96dc891a77a8b4b08058c8a",
    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.daemon_buttons": {
-   "text": "wymagane dla profilowanych przycisków fizycznych ({count}), mimo że zwykłe działania uprzywilejowane mogą korzystać z su",
+   "text": "wymagane dla przycisków fizycznych z profilu ({count}), mimo że zwykłe działania uprzywilejowane mogą korzystać z su",
    "sourceHash": "44768533635d18567cff1ab8a36a728ad147f2eeebb91209b2bad9057f3a4220",
    "state": "machine-cross-checked"
   },
@@ -3979,7 +3979,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.runtime.camera.live_many_streaming": {
-   "text": "kamera otwarta dla klientów: {count} (strumieniujących: {streaming}); {stream}",
+   "text": "kamera otwarta dla klientów: {count} (odbierają strumień: {streaming}); {stream}",
    "sourceHash": "14dab5a8d2cb9593b30a4f8333b3244357e2fb96b8c38d182c10857186cd022f",
    "state": "machine-cross-checked"
   },
@@ -3989,7 +3989,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.runtime.camera.live_one_streaming": {
-   "text": "kamera otwarta dla {count} klienta (strumieniujących: {streaming}); {stream}",
+   "text": "kamera otwarta dla {count} klienta (odbiera strumień: {streaming}); {stream}",
    "sourceHash": "35ea89d501f3ff4087ef7db859fa6fce0e6cc3a97b3e6f4f2877660b8402db7a",
    "state": "machine-cross-checked"
   },
@@ -4874,7 +4874,7 @@
    "state": "machine-cross-checked"
   },
   "entities.issue.bubble-card-runtime-coverage.summary": {
-   "text": "Wykrywanie encji w Bubble Card zależy od pokrycia pulpitu",
+   "text": "Wykrywanie encji w Bubble Card zależy od tego, które części pulpitu zostały użyte.",
    "sourceHash": "f52c911e7ffca64cb85a6468cf6781106654795e91c81bf4fe91338c8d94fc1f",
    "state": "machine-cross-checked"
   },
@@ -5139,7 +5139,7 @@
    "state": "machine-cross-checked"
   },
   "entities.issue.streamline-runtime-coverage.summary": {
-   "text": "Wykrywanie encji w Streamline zależy od pokrycia pulpitu",
+   "text": "Wykrywanie encji w Streamline zależy od tego, które części pulpitu zostały użyte.",
    "sourceHash": "37938fd6140133ef9a24e412e7c7d2ab94afaa014b8ba48e9b1a4df9dd66a4c2",
    "state": "machine-cross-checked"
   },
@@ -5494,7 +5494,7 @@
    "state": "machine-cross-checked"
   },
   "entities.status.catalogued.other": {
-   "text": "{count} skatalogowane encje",
+   "text": "Skatalogowane encje: {count}",
    "sourceHash": "beb4ecc4010756bf5df4da04a2dedafeec7bea7be812c94d9919f568b74b6856",
    "state": "machine-cross-checked"
   },
@@ -5574,7 +5574,7 @@
    "state": "machine-cross-checked"
   },
   "entities.status.suggested.other": {
-   "text": "{count} sugerowane encje",
+   "text": "Sugerowane encje: {count}",
    "sourceHash": "6cc58f9eab9d7af7c25bf336f59c7e59f43ad133b312e93047f81718c989d718",
    "state": "machine-cross-checked"
   },
@@ -5594,7 +5594,7 @@
    "state": "machine-cross-checked"
   },
   "entities.status.unresolved.other": {
-   "text": "{count} wyrażenia dynamiczne, których nie da się rozstrzygnąć statycznie",
+   "text": "Wyrażenia dynamiczne nierozstrzygalne statycznie: {count}",
    "sourceHash": "fa1b0937dbba2a47e90b136e8fc590c885db91b38e54d326969ef92d51c32b79",
    "state": "machine-cross-checked"
   },
@@ -7569,7 +7569,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.issue.bundled-generic-fallback-missing": {
-   "text": "Brakuje dołączonego w pakiecie ogólnego profilu awaryjnego.",
+   "text": "Brakuje dołączonego ogólnego profilu zapasowego.",
    "sourceHash": "8e4ca2fb74394d9b13ffb3592f27c17c2e68fca3ee0eea1ea9df0f04f675d1c8",
    "state": "machine-cross-checked"
   },
@@ -7579,7 +7579,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.issue.catalog-fallback-invalid-emergency-used": {
-   "text": "Brakuje dołączonego ogólnego profilu awaryjnego lub jest on nieprawidłowy; zostanie użyty awaryjny profil bez funkcji.",
+   "text": "Brakuje dołączonego ogólnego profilu zapasowego lub jest on nieprawidłowy; zostanie użyty awaryjny profil bez funkcji.",
    "sourceHash": "7956b121f11112bebb98fee152debc5f1ad804cb336313b30034782411bd1a37",
    "state": "machine-cross-checked"
   },
@@ -7644,12 +7644,12 @@
    "state": "machine-cross-checked"
   },
   "profiles.issue.duplicate-profile-link-label": {
-   "text": "Etykiety linków do profilu muszą być unikalne.",
+   "text": "Etykiety linków podanych w profilu muszą być unikalne.",
    "sourceHash": "2fa81ad14e17d0e926078cf99bd8c5e0c7cb3ba0989909b80d7941210f8c07e2",
    "state": "machine-cross-checked"
   },
   "profiles.issue.duplicate-profile-link-url": {
-   "text": "Zduplikowany URL linku do profilu.",
+   "text": "Zduplikowany URL linku podanego w profilu.",
    "sourceHash": "a887c4540ffcf7cd9528eccb49c13636129c8a7671a3d83db62ed1e03831d5de",
    "state": "machine-cross-checked"
   },
@@ -7664,7 +7664,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.issue.emergency-profile-in-use": {
-   "text": "Używany jest awaryjny profil bez funkcji, ponieważ dołączony w pakiecie profil awaryjny jest niedostępny.",
+   "text": "Używany jest awaryjny profil bez funkcji, ponieważ dołączony ogólny profil zapasowy jest niedostępny.",
    "sourceHash": "500a169e514dacb40d8c8aadf58c1b678790fa4df713d3ef2b3e4f2ecdfeb2a9",
    "state": "machine-cross-checked"
   },
@@ -7749,7 +7749,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.issue.imported-document-id-mismatch": {
-   "text": "Identyfikator dokumentu '{document_id}' nie pasuje do identyfikatora magazynu '{storage_id}'.",
+   "text": "Identyfikator dokumentu '{document_id}' nie zgadza się z identyfikatorem '{storage_id}' w ścieżce pliku.",
    "sourceHash": "1e601c4ec30da79526a540ba571d8711c1c7b713b1e31bb3a11af6a54c0a13d8",
    "state": "machine-cross-checked"
   },
@@ -8464,7 +8464,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.result.passive-device-draft-unavailable": {
-   "text": "Pasywna wersja robocza urządzenia jest niedostępna.",
+   "text": "Projekt profilu na podstawie pasywnych danych urządzenia jest niedostępny.",
    "sourceHash": "b8bb6737f402799876f373a45b2c5ace7a87e7d1775ab7cc1c414269d5184086",
    "state": "machine-cross-checked"
   },
@@ -8499,7 +8499,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.result.profile-body-timeout": {
-   "text": "Wystąpił limit czasu dla treści żądania profilu.",
+   "text": "Upłynął limit czasu na odebranie treści żądania dotyczącego profilu.",
    "sourceHash": "b1dbd03281eab338b25d8023622adfaf9ca329792692eb95c27af4747d22d95e",
    "state": "machine-cross-checked"
   },
@@ -11899,7 +11899,7 @@
    "state": "machine-cross-checked"
   },
   "install.tame.error.selection_commit": {
-   "text": "nie udało się zatwierdzić wyboru pakietów dostawców",
+   "text": "Nie udało się zapisać wyboru aplikacji producenta",
    "sourceHash": "6d59b2bd714654f51c7eaba2f074088b469cb849da87ba2cd9215737c34348c4",
    "state": "machine-cross-checked"
   },

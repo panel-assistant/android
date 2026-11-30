@@ -3406,7 +3406,7 @@
     "dashboard.capability.verified_operations": {
       "sourceHash": "915a6bc11072c301c0f6504d5e7139c4736c62e0798fb0e221d55321a3049414",
       "state": "machine-cross-checked",
-      "text": "Actualización verificada de la aplicación / captura / pantalla"
+      "text": "Actualización de app / captura de pantalla / control de pantalla verificados"
     },
     "dashboard.card.behaviour": {
       "sourceHash": "12b98040fac50b169837bb79f5a07579e361a23f9cee4f31ce46080c58b1d07d",
@@ -4361,7 +4361,7 @@
     "dashboard.runtime.camera.live_many_streaming": {
       "sourceHash": "14dab5a8d2cb9593b30a4f8333b3244357e2fb96b8c38d182c10857186cd022f",
       "state": "machine-cross-checked",
-      "text": "cámara abierta para {count} clientes ({streaming} transmitiendo); {stream}"
+      "text": "cámara abierta para {count} clientes ({streaming} con vídeo en directo); {stream}"
     },
     "dashboard.runtime.camera.live_one": {
       "sourceHash": "4a79067050eb9945d3eb75a372dd6866f78196d9218d51b4b57fa0ff1813ff76",
@@ -4371,7 +4371,7 @@
     "dashboard.runtime.camera.live_one_streaming": {
       "sourceHash": "35ea89d501f3ff4087ef7db859fa6fce0e6cc3a97b3e6f4f2877660b8402db7a",
       "state": "machine-cross-checked",
-      "text": "cámara abierta para {count} cliente ({streaming} transmitiendo); {stream}"
+      "text": "cámara abierta para {count} cliente ({streaming} recibe la transmisión); {stream}"
     },
     "dashboard.runtime.camera.off": {
       "sourceHash": "4675ebe469762dc534555484b1592e59367d8e11e2a5c20e53651a36838b4786",
@@ -4941,7 +4941,7 @@
     "dashboard.value.local_override": {
       "sourceHash": "efedba76fc9cf52975e7cbb18b95db20e8ff40deb2e3d61b12eace3d3edb8e79",
       "state": "machine-cross-checked",
-      "text": "{value} (anulación local)"
+      "text": "{value} (ajuste manual local)"
     },
     "dashboard.value.none": {
       "sourceHash": "140bedbf9c3f6d56a9846d2ba7088798683f4da0c248231336e6a05679e4fdfe",
@@ -6044,7 +6044,7 @@
       "state": "machine-cross-checked"
     },
     "entities.table.current.title": {
-      "text": "Entidades suscritas actualmente",
+      "text": "Entidades a las que se suscribe el panel",
       "sourceHash": "93755f5c4733b3a132568d16344df091cb08136634f73a302c6f02c0c898930d",
       "state": "machine-cross-checked"
     },
@@ -7806,7 +7806,7 @@
     "install.tame.error.selection_commit": {
       "sourceHash": "6d59b2bd714654f51c7eaba2f074088b469cb849da87ba2cd9215737c34348c4",
       "state": "machine-cross-checked",
-      "text": "no se pudo guardar la selección del fabricante"
+      "text": "No se pudo guardar la selección de paquetes del fabricante"
     },
     "install.tame.find": {
       "sourceHash": "1420c824157d194bfb0f0d4ba2a38feb1696d652b95e1236b069ff902b2f56a4",
@@ -8706,7 +8706,7 @@
     "profiles.issue.ambiguous-automatic-match": {
       "sourceHash": "f1e3a97f333651dae2dfa9c9ef8b651aae074a7cdf7ed19b29daad9fb313047b",
       "state": "machine-cross-checked",
-      "text": "Coincidencia automática ambigua en la rama con prioridad {priority}: {ids}."
+      "text": "Coincidencia automática ambigua con prioridad de rama {priority}: {ids}."
     },
     "profiles.issue.android-package-name-invalid": {
       "sourceHash": "5b48ea23aaec88247ba0e9b05d9019534b14c14923d3f06aebc23f1e824d8d8d",
@@ -9626,12 +9626,12 @@
     "profiles.result.passive-device-draft-unavailable": {
       "sourceHash": "b8bb6737f402799876f373a45b2c5ace7a87e7d1775ab7cc1c414269d5184086",
       "state": "machine-cross-checked",
-      "text": "El borrador pasivo del dispositivo no está disponible."
+      "text": "El borrador de perfil basado en datos recopilados de forma pasiva no está disponible."
     },
     "profiles.result.passive-report-unavailable": {
       "sourceHash": "c1fcd400d2248e11a54b301c15679543ddc6b4a44c5de719b84c199accfaa670",
       "state": "machine-cross-checked",
-      "text": "El informe pasivo no está disponible."
+      "text": "El informe de recopilación pasiva no está disponible."
     },
     "profiles.result.preview-token-invalid": {
       "sourceHash": "fc3ce429238298f346439d1595ea2aa91440387fcaa0d068b1ce9e5792fcb5d5",
@@ -9804,7 +9804,7 @@
       "text": "Nivel de madurez que declara el autor para la evidencia; no es un indicador de procedencia ni de confianza."
     },
     "profiles.schema.description.model_label_strategy": {
-      "text": "Estrategia local de etiquetado gestionada internamente.",
+      "text": "Estrategia gestionada por el núcleo para determinar el nombre local del modelo.",
       "sourceHash": "7136f1a6d0605edafec45bba2994d73e2d1a1627348c1fccf1b12be4a00acc63",
       "state": "machine-cross-checked"
     },
