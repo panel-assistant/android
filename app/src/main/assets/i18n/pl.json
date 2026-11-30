@@ -2244,7 +2244,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.banner.no_renderer.configure_prefix": {
-   "text": "Wybierz wbudowany renderer Panel Assistant w",
+   "text": "Wybierz wbudowany renderer Panel Assistant na stronie",
    "sourceHash": "347dcddfe6ed4b781e2df904a5b062bd74247f2dae27fd9f19f9fb4ffad57070",
    "state": "machine-cross-checked"
   },

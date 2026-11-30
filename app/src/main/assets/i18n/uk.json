@@ -2244,7 +2244,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.banner.no_renderer.configure_prefix": {
-   "text": "Виберіть вбудований рендерер Panel Assistant на",
+   "text": "Виберіть вбудований рендерер Panel Assistant на сторінці",
    "sourceHash": "347dcddfe6ed4b781e2df904a5b062bd74247f2dae27fd9f19f9fb4ffad57070",
    "state": "machine-cross-checked"
   },
