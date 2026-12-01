@@ -1,0 +1,75 @@
+package io.panelassistant.android.util
+
+import io.panelassistant.android.control.AdbController
+
+/**
+ * The guarded authority's admission, run once the pending observation is settled: null submits,
+ * anything else is the settlement. [released] says which request a null admitted. A released
+ * v1.0.x incumbent ([GuardDbMaintenanceProtocol.AppRetireCapability.RELEASED]) knows only its original
+ * request, whose drain reopens network ADB unless adbd already listens on 5555; it is admitted only
+ * when [releasedLeavesAdbAsIs] proves that listener, and otherwise keeps serving.
+ */
+internal class GuardedRetireAdmission(
+    private val capability: () -> GuardDbMaintenanceProtocol.AppRetireCapability,
+    private val releasedLeavesAdbAsIs: () -> Boolean,
+    private val stage: () -> Boolean,
+) : () -> BundledHelperReplacementSettlement? {
+    var released = false
+        private set
+
+    override fun invoke(): BundledHelperReplacementSettlement? = when (capability()) {
+        GuardDbMaintenanceProtocol.AppRetireCapability.SAFE ->
+            if (stage()) null else BundledHelperReplacementSettlement.NOT_SUBMITTED
+        GuardDbMaintenanceProtocol.AppRetireCapability.RELEASED -> when {
+            !releasedLeavesAdbAsIs() -> BundledHelperReplacementSettlement.DEFERRED_LEGACY
+            !stage() -> BundledHelperReplacementSettlement.NOT_SUBMITTED
+            else -> { released = true; null }
+        }
+        GuardDbMaintenanceProtocol.AppRetireCapability.LEGACY -> BundledHelperReplacementSettlement.DEFERRED_LEGACY
+        GuardDbMaintenanceProtocol.AppRetireCapability.UNKNOWN ->
+            BundledHelperReplacementSettlement.REPLACEMENT_CAPABILITY_UNKNOWN
+    }
+}
+
+
+/**
+ * ensureCurrent's guarded authority: the incumbent's own retirement request, the ticketed preserving one
+ * or, for a released incumbent [GuardedRetireAdmission] admitted, the original one.
+ */
+internal fun retireBundledHelperIncumbent(
+    admission: GuardedRetireAdmission,
+    client: GuardDbMaintenanceClient,
+    expectedSha256: String,
+    stagedBuildId: String,
+    incumbentBuildId: String,
+    probe: (AdbController.ReplacementBuilds) -> HelperReplacementProbe,
+    pause: () -> Unit,
+    polls: Int,
+    adb: AdbController?,
+    nonce: () -> String = ::freshBundledHelperReplacementNonce,
+): BundledHelperReplacementSettlement = executeBundledHelperReplacement(
+    issueTicket = { client.issueAppRetireTicket(nonce(), incumbentBuildId) },
+    retire = { ticket ->
+        if (admission.released) client.retireAppReleased(nonce(), expectedSha256, stagedBuildId)
+        else client.retireAppPreservingAdb(requireNotNull(ticket), expectedSha256, stagedBuildId)
+    },
+    probe = probe,
+    pause = pause,
+    polls = polls,
+    prepare = admission,
+    adb = adb,
+    adbBuilds = AdbController.ReplacementBuilds(stagedBuildId, incumbentBuildId),
+    released = { admission.released },
+)
+
+/**
+ * A released incumbent's drain is in-process from protocol minor 16 (v1.0.1); v1.0.0 kept recovery in a
+ * separate process whose handoff has not been qualified, so it keeps serving.
+ */
+internal fun releasedRetirementLeavesAdbAsIs(
+    identity: HelperIdentityStatus,
+    listenerServesNetworkAdb: () -> Boolean,
+): Boolean = (identity as? HelperIdentityStatus.Compatible)?.identity?.protocolMinor
+    ?.let { it >= RELEASED_IN_PROCESS_RECOVERY_MINOR } == true && listenerServesNetworkAdb()
+
+private const val RELEASED_IN_PROCESS_RECOVERY_MINOR = 16
