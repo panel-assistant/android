@@ -54,7 +54,12 @@ internal fun retireBundledHelperIncumbent(
             // Admission was checked before staging; recheck and send under the ADB transition lock.
             adb?.holdingReleasedRetirement(
                 send = { client.retireAppReleased(nonce(), expectedSha256, stagedBuildId) },
-                settled = { awaitReleasedDrain(probe, pause, polls, AdbController.ReplacementBuilds(stagedBuildId, incumbentBuildId)) },
+                settled = { reply ->
+                    awaitReleasedDrain(
+                        probe, pause, polls, AdbController.ReplacementBuilds(stagedBuildId, incumbentBuildId),
+                        acknowledged = reply == GuardDbMaintenanceProtocol.AppRetireResult.Requested,
+                    )
+                },
             ) ?: GuardDbMaintenanceProtocol.AppRetireResult.NotSubmitted
         } else client.retireAppPreservingAdb(requireNotNull(ticket), expectedSha256, stagedBuildId)
     },
@@ -67,15 +72,26 @@ internal fun retireBundledHelperIncumbent(
     released = { admission.released },
 )
 
-/** The drain runs in the incumbent's supervisor before either exact build serves again. */
+/**
+ * The released supervisor drains when its worker exits after acknowledging the request, before either exact
+ * build serves again, so the successor serving, or the incumbent serving after an acknowledgment, proves
+ * the drain done. Without an acknowledgment the incumbent serving proves nothing: the request may still
+ * await dispatch on its own socket (v1.0.5 main.c dispatches each socket independently), so only the
+ * successor ends the wait early.
+ */
 private fun awaitReleasedDrain(
     probe: (AdbController.ReplacementBuilds) -> HelperReplacementProbe,
     pause: () -> Unit,
     polls: Int,
     builds: AdbController.ReplacementBuilds,
+    acknowledged: Boolean,
 ) {
     repeat(polls) { attempt ->
-        if (probe(builds) is HelperReplacementProbe.Settled) return
+        when ((probe(builds) as? HelperReplacementProbe.Settled)?.build) {
+            HelperReplacementBuild.NEW -> return
+            HelperReplacementBuild.OLD -> if (acknowledged) return
+            null -> Unit
+        }
         if (attempt + 1 < polls) pause()
     }
 }

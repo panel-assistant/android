@@ -33,7 +33,9 @@ class BundledHelperReleasedIncumbentTest {
     private val sha = "5".repeat(64)
     private val nonce = "6".repeat(64)
 
-    private enum class Outcome { INSTALLED, ROLLED_BACK, NOT_ACKNOWLEDGED }
+    /** LOST_REPLY_LATE_DISPATCH: the reply is lost and the request waits on its own socket while the incumbent
+     *  keeps answering probes, then is dispatched and installs. */
+    private enum class Outcome { INSTALLED, ROLLED_BACK, NOT_ACKNOWLEDGED, LOST_REPLY_LATE_DISPATCH }
 
     private inner class Panel(
         listening: Boolean,
@@ -93,8 +95,9 @@ class BundledHelperReleasedIncumbentTest {
                 duringSend()
                 // The worker replies and exits; its supervisor drains before either build serves again.
                 drainPending = true
-                return if (outcome == Outcome.NOT_ACKNOWLEDGED) DaemonLongResult.Indeterminate
-                else DaemonLongResult.Reply("OK GUARDRETIRE 1 REQUESTED")
+                return if (outcome == Outcome.NOT_ACKNOWLEDGED || outcome == Outcome.LOST_REPLY_LATE_DISPATCH) {
+                    DaemonLongResult.Indeterminate
+                } else DaemonLongResult.Reply("OK GUARDRETIRE 1 REQUESTED")
             }
 
             override fun sendFile(command: String, file: java.io.File, timeoutMs: Long): DaemonStreamResult =
@@ -128,6 +131,7 @@ class BundledHelperReleasedIncumbentTest {
         }
 
         private var drainPending = false
+        private var probesBeforeDispatch = if (outcome == Outcome.LOST_REPLY_LATE_DISPATCH) 2 else 0
 
         /** Whether the ADB transition lock was free while the released drain ran, probed from another thread. */
         var drainOutsideLock = false
@@ -140,11 +144,15 @@ class BundledHelperReleasedIncumbentTest {
         }
 
         private fun probe(): HelperReplacementProbe.Settled {
+            if (drainPending && probesBeforeDispatch > 0) {
+                probesBeforeDispatch--
+                return settled()
+            }
             if (drainPending) {
                 drainPending = false
                 drainOutsideLock = transitionLockFree()
                 releasedDrain()
-                if (outcome == Outcome.INSTALLED) serving = stagedBuild
+                if (outcome == Outcome.INSTALLED || outcome == Outcome.LOST_REPLY_LATE_DISPATCH) serving = stagedBuild
             }
             return settled()
         }
@@ -288,6 +296,28 @@ class BundledHelperReleasedIncumbentTest {
         assertEquals("the drain ran over the open listener", 0, panel.adbdRestarts)
         assertFalse("the owner OFF then closed ADB", panel.listening)
         assertFalse(panel.controller().isPersisted())
+    }
+
+    @Test fun `a lost reply dispatched late keeps an owner OFF waiting until the drain has run`() {
+        var off: Thread? = null
+        val panel = Panel(listening = true, ownerOn = true, outcome = Outcome.LOST_REPLY_LATE_DISPATCH, duringSend = {
+            off = Thread { pressOff() }.also { it.start() }
+            off!!.join(200)
+            assertTrue("the OFF waits on the ADB transition lock", off!!.isAlive)
+        })
+        assertEquals(BundledHelperInstaller.Result.INSTALLED, panel.install())
+        off!!.join(10_000)
+        assertFalse(off!!.isAlive)
+        assertEquals("the late drain ran over the open listener", 0, panel.adbdRestarts)
+        assertFalse("the owner OFF then closed ADB", panel.listening)
+    }
+
+    @Test fun `a lost reply dispatched late drains while ADB transitions wait`() {
+        val panel = Panel(listening = true, ownerOn = true, outcome = Outcome.LOST_REPLY_LATE_DISPATCH)
+        assertEquals(BundledHelperInstaller.Result.INSTALLED, panel.install())
+        assertFalse("an unacknowledged request holds the lock past the incumbent's answers", panel.drainOutsideLock)
+        assertEquals(0, panel.adbdRestarts)
+        assertTrue(panel.listening)
     }
 
     @Test fun `a released rollback leaves ADB open and a later start tries again`() {

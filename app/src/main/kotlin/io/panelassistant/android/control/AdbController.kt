@@ -194,10 +194,10 @@ class AdbController internal constructor(
      * ADB transition of this app (the owner's switch, a lease) waiting until [settled] reports the drain
      * done, so none can close the listener between this check and the drain.
      */
-    internal fun <T> holdingReleasedRetirement(send: () -> T, settled: () -> Unit): T? =
+    internal fun <T> holdingReleasedRetirement(send: () -> T, settled: (T) -> Unit): T? =
         RemoteDebugSecurityTransitionGate.withLock {
             if (!releasedRetirementLeavesAdbAsIs()) return@withLock null
-            send().also { settled() }
+            send().also(settled)
         }
 
     internal fun beforeReplacement(
