@@ -235,7 +235,7 @@ internal object PanelPermissionRepair {
         val reply = if (missing()) {
             runCatching { helper.sendLong("GRANT $packageName ${Grant.ACCESSIBILITY.name}", TIMEOUT_MS) }.getOrNull()
         } else null
-        if (missing() && root != null && root.available()) grantAccessibilityAsRoot(root, packageName)
+        if (missing() && root != null && root.available()) grantAccessibilityAsRoot(root, packageName, admitted)
         return when (listedNow()) {
             true -> Outcome.CLAIMED
             null -> Outcome.UNREADABLE
@@ -256,15 +256,20 @@ internal object PanelPermissionRepair {
      * this app's component, then enables accessibility. A list it cannot account for is not written
      * back, which also keeps every value free of shell metacharacters.
      */
-    internal fun grantAccessibilityAsRoot(root: RootShell, packageName: String): Boolean {
+    internal fun grantAccessibilityAsRoot(
+        root: RootShell,
+        packageName: String,
+        admitted: () -> Boolean = { true },
+    ): Boolean {
         val component = "$packageName/${AppIdentity.CODE_PACKAGE}.input.PanelAccessibilityService"
+        // Every su call can block, so admission is read again right before each write.
         val current = root.runOutput("settings get secure enabled_accessibility_services")?.trim() ?: return false
         val entries = if (current.isEmpty() || current == "null") emptyList() else current.split(':')
         if (!(entries + component).all(ACCESSIBILITY_ENTRY::matches)) return false
-        if (component !in entries &&
-            !root.run("settings put secure enabled_accessibility_services ${(entries + component).joinToString(":")}")
+        if (component !in entries && (!admitted() ||
+            !root.run("settings put secure enabled_accessibility_services ${(entries + component).joinToString(":")}"))
         ) return false
-        return root.run("settings put secure accessibility_enabled 1")
+        return admitted() && root.run("settings put secure accessibility_enabled 1")
     }
 
     private val ACCESSIBILITY_ENTRY = Regex("[A-Za-z0-9._/-]+")
