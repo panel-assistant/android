@@ -257,11 +257,14 @@ internal class ProximityTouchLearner(private val seed: Seed? = null) {
         })
     }
 
-    /** Restores records saved by [toJson]; times restart, so restored records are ordered but undated. */
-    fun restore(json: JSONObject, now: Long) {
-        if (json.optInt("version") != STATE_VERSION) return
+    /**
+     * Restores records saved by [toJson]; times restart, so restored records are ordered but undated.
+     * Returns false, changing nothing, for a state in another format or without a records list.
+     */
+    fun restore(json: JSONObject, now: Long): Boolean {
+        if (json.optInt("version") != STATE_VERSION) return false
+        val saved = json.optJSONArray("records") ?: return false
         json.optJSONObject("clear")?.let(::band)?.let { clearAnchor = it; clearAnchorAt = now }
-        val saved = json.optJSONArray("records") ?: return
         records.clear()
         for (i in 0 until minOf(saved.length(), MAX_RECORDS)) {
             val o = saved.optJSONObject(i) ?: continue
@@ -271,6 +274,7 @@ internal class ProximityTouchLearner(private val seed: Seed? = null) {
             records.addLast(Record(now, o.optJSONObject("pre")?.let(::band), o.optJSONObject("post")?.let(::band), min, max))
         }
         recompute(now)
+        return true
     }
 
     private fun band(b: QuietBand) = JSONObject().put("mean", b.mean).put("variance", b.variance).put("count", b.count)

@@ -579,8 +579,9 @@ internal class ProximityCalibrationRuntime(
         for (key in listOfNotNull(touchKey, calibrationSource).plus(formerTouchKeys).distinct()) {
             val saved = runCatching { touchStore.read(key)?.let(::JSONObject) }
                 .onFailure { Log.w(TAG, "touch-learned proximity state could not be read", it) }.getOrNull()
-                ?.takeIf { it.optInt("version") == ProximityTouchLearner.STATE_VERSION } ?: continue
-            learner.restore(saved, elapsed())
+                ?: continue
+            // A state the learner does not take (another format, no records list) does not hide the next one.
+            if (!learner.restore(saved, elapsed())) continue
             touchStateKey = key
             if (key != touchKey) Log.i(TAG, "touch-learned proximity state saved for this sensor under another profile is used")
             return
