@@ -104,7 +104,7 @@ internal class ManagementObservations(
             fontScale = d.fontScale,
             wifiChronic = management.wifiChronic,
             confirmedSelfUpdate = ConfirmedSelfInstaller.available(appContext),
-            networkAdbExternal = management.networkAdbExternal,
+            networkAdb = management.networkAdb,
         )
     }
     val diagCache = Cached(DIAG_TTL_MS) {
@@ -147,6 +147,17 @@ internal class ManagementObservations(
             job.invokeOnCompletion { releaseAdmission() }
             !job.isCancelled
         }
+    }
+
+    /** Whether ADB is open without this app, from the last snapshot, under the ownership that holds now. When the
+     *  ownership changed since that snapshot the opener is unknown: false, and a refresh starts now rather than
+     *  after the snapshot's age runs out. */
+    fun networkAdbExternal(persisted: Boolean, managed: Boolean): Boolean {
+        val epoch = io.panelassistant.android.Config.networkAdbOwnershipEpoch.get()
+        snapStaleOk().networkAdb.externalUnder(persisted, managed, epoch)?.let { return it }
+        snapCache.invalidate()
+        snapStaleOk()
+        return false
     }
 
     fun companionServersStaleOk(): CompanionDb.ServerObservation =

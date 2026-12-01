@@ -12699,13 +12699,13 @@
    "state": "machine-cross-checked"
   },
   "configure.network_adb.external": {
-   "text": "Het systeem van dit paneel heeft ADB geopend. Iedereen op je netwerk kan het zonder wachtwoord gebruiken. De optie ‘ADB uitgeschakeld houden’ hieronder sluit het.",
-   "sourceHash": "3669c6c188b598c1cb00dd5c27c7061ba1dbf393555e1b6f507a49e579e0e7bf",
-   "state": "machine-cross-checked"
+   "text": "The panel reports ADB as on for the network, but not through Network ADB. Anyone on your network may be able to use it. Keep ADB off below can close it.",
+   "sourceHash": "92ca0163e7bf66d29d594b827314f2b3ab45cfeb4a21b93f3965cb079da8445d",
+   "state": "english-fallback"
   },
   "configure.network_adb.external_closing": {
-   "text": "ADB is open on this panel: its own system opened it. Keep ADB off is on but has not closed it yet.",
-   "sourceHash": "88b54bb897ddd6b9080657860e996672dcf1b9ab2edc4247d6ec67f014b692ef",
+   "text": "The panel reports ADB as on for the network, but not through Network ADB. Keep ADB off is on but has not closed it yet.",
+   "sourceHash": "3278a8209e07e1bbe5985f1732c8e56552a71d1ddb150d9d00a18a9118f7ae43",
    "state": "english-fallback"
   },
   "configure.network_adb.hardened": {
@@ -12714,8 +12714,8 @@
    "state": "machine-cross-checked"
   },
   "configure.network_adb.hardened_open": {
-   "text": "ADB is open on this panel: Hardened mode has not closed it yet. Switch to Relaxed mode at the panel to turn on Network ADB.",
-   "sourceHash": "42167ab3fb8b71bdd5042f66fb8dd8e34bcdfc1314656e75f7fb141e1dd6bfed",
+   "text": "The panel reports ADB as on for the network: Hardened mode has not closed it yet. Switch to Relaxed mode at the panel to turn on Network ADB.",
+   "sourceHash": "66e688ffee8f2ec76f2d2ddd4cc696f88447280314f6611440d9f48d74e92b18",
    "state": "english-fallback"
   },
   "configure.network_adb.kept_off": {

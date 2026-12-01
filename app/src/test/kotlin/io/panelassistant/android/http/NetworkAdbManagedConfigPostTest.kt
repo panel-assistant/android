@@ -225,7 +225,7 @@ class NetworkAdbManagedConfigPostTest {
             val queued = mapOf("network_adb" to "true", "touch_sound" to "false")
             fun values(managed: Boolean, works: Boolean = true, external: Boolean = false) = JSONObject(ConfigValueProjection(
                 config, { live }, { live }, { queued }, { emptySet() }, { "{}" }, { "{}" }, { null },
-                networkAdbManaged = { managed }, networkAdbOwnerSwitchWorks = { works }, networkAdbExternal = { external },
+                networkAdbManaged = { managed }, networkAdbOwnerSwitchWorks = { _ -> works }, networkAdbExternal = { _, _ -> external },
             ).valuesJson(null))
 
             val keptOff = values(true)

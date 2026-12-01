@@ -1,0 +1,41 @@
+{
+  "_comment": "The ADB part of a Configure read at each moment of an ownership change. NetworkAdbProjectionTransitionTest asserts the panel's two reads (GET /config and /config/values) produce exactly these, before and after the management snapshot refreshes; configure-adb-combinations.test.mjs renders each with the real Configure scripts.",
+  "states": {
+    "held-at-arm": {
+      "says": "the lease has just armed over an ON a restore saved: ADB is held closed",
+      "settings": { "network_adb": false, "adb_keep_off": true },
+      "apply_pending": {}, "network_adb_managed": true, "network_adb_external": false,
+      "network_adb_owner_switch": "available", "hardened_mode": false
+    },
+    "owner-on-over-open": {
+      "says": "the owner has just turned Network ADB on over a listener something else opened: Panel Assistant now keeps it open",
+      "settings": { "network_adb": true, "adb_keep_off": false },
+      "apply_pending": {}, "network_adb_managed": false, "network_adb_external": false,
+      "network_adb_owner_switch": null, "hardened_mode": false
+    },
+    "queued-on-over-open": {
+      "says": "a Network ADB ON still queued while something else keeps ADB open",
+      "settings": { "network_adb": false, "adb_keep_off": false },
+      "apply_pending": { "network_adb": "true" }, "network_adb_managed": false, "network_adb_external": true,
+      "network_adb_owner_switch": null, "hardened_mode": false
+    },
+    "off-over-open-unattributed": {
+      "says": "right after Network ADB OFF, before the snapshot that says who keeps the listener open",
+      "settings": { "network_adb": false, "adb_keep_off": false },
+      "apply_pending": {}, "network_adb_managed": false, "network_adb_external": false,
+      "network_adb_owner_switch": null, "hardened_mode": false
+    },
+    "port-requested-only": {
+      "says": "the panel's properties ask for ADB on port 5555 but nothing is listening yet: reported as on, not through Network ADB",
+      "settings": { "network_adb": false, "adb_keep_off": false },
+      "apply_pending": {}, "network_adb_managed": false, "network_adb_external": true,
+      "network_adb_owner_switch": null, "hardened_mode": false
+    },
+    "off-over-open": {
+      "says": "after Network ADB OFF, something else still keeps ADB open",
+      "settings": { "network_adb": false, "adb_keep_off": false },
+      "apply_pending": {}, "network_adb_managed": false, "network_adb_external": true,
+      "network_adb_owner_switch": null, "hardened_mode": false
+    }
+  }
+}

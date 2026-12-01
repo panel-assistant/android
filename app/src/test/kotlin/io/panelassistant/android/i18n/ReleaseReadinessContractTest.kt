@@ -26,6 +26,8 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
 private val ADB_COMBINATIONS_PENDING_TRANSLATION = setOf(
     "settings.adb_keep_off.help", "settings.adb_keep_off.summary", "settings.network_adb.help", "settings.network_adb.summary",
     "configure.network_adb.external_closing", "configure.network_adb.hardened_open",
+    // Names no opener (the panel cannot tell what opened ADB) and promises no closure.
+    "configure.network_adb.external",
 )
 
 class ReleaseReadinessContractTest {

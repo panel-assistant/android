@@ -6,8 +6,13 @@ package io.panelassistant.android.control
  * over its own connection. Saved manual intent (the Network ADB switch) remains separate.
  */
 internal object ManagedNetworkAdb {
-    /** The helper reports the lease holding ADB off. */
+    /** The helper reports the lease holding ADB off. A change counts as an ownership change
+     *  ([io.panelassistant.android.Config.networkAdbOwnershipEpoch]). */
     @Volatile var managed = false
+        set(value) {
+            if (field != value) io.panelassistant.android.Config.networkAdbOwnershipEpoch.incrementAndGet()
+            field = value
+        }
     /** The helper reopened ADB for a recovery or a removal and refuses to close it again in that session. */
     @Volatile var recoveryHold = false
     /** That hold is one Panel Assistant asked for in its current session (a removal or a repair), not one an
@@ -19,8 +24,9 @@ internal object ManagedNetworkAdb {
     fun ownsRuntime(): Boolean = managed || (recoveryHold && panelAssistantHold)
 
     /** The owner's Network ADB switch opens ADB now: nothing holds it off, or only Keep ADB off does.
-     *  Hardened mode keeps it off until the owner switches to Relaxed mode. */
-    fun ownerSwitchWorks(): Boolean = !managed || owner?.hardened() != true
+     *  Hardened mode keeps it off until the owner switches to Relaxed mode. [managed] is a lease sample the caller
+     *  reports beside the answer. */
+    fun ownerSwitchWorks(managed: Boolean = this.managed): Boolean = !managed || owner?.hardened() != true
 
     /** Gives the lease back so ADB reopens, straight away; false leaves everything as it was. Only inside an
      *  owner's [turn]; blocks briefly on the helper, so a caller must not hold the transition gate. */

@@ -59,10 +59,9 @@ class AdbController internal constructor(
 
     /** ha-paneld's persist intent = the switch state. ha-paneld re-asserts adb-tcp at boot/reconnect
      *  while this is true, so it survives firmwares that drop `persist.adb.tcp.port`. */
-    fun isPersisted(): Boolean = owned() && !ManagedNetworkAdb.managed
+    fun isPersisted(managed: Boolean = ManagedNetworkAdb.managed): Boolean = networkAdbPersisted(config, managed)
 
-    /** ADB this app keeps open: the owner's Network ADB intent, or a port this app's helper reopened. */
-    private fun owned(): Boolean = config.networkAdbEnabled || config.adbOpenedByHelper
+    private fun owned(): Boolean = networkAdbOwned(config)
 
     private fun clearOwnership(): Boolean = config.setNetworkAdbEnabled(false) && config.setAdbOpenedByHelper(false)
 
@@ -459,6 +458,13 @@ internal fun openForNetworkAdbOn(config: Config): Boolean {
 /** Set just before this app asks its root helper to reopen ADB, under the same gate, so an owner's OFF that runs
  *  after the reopen finds the port this app's own and closes it; cleared when that reopen failed or a lease has
  *  closed ADB again. Hardened mode never reopens ADB. */
+/** ADB this app keeps open: the owner's Network ADB intent, or a port this app's helper reopened. */
+internal fun networkAdbOwned(config: Config): Boolean = config.networkAdbEnabled || config.adbOpenedByHelper
+
+/** The Network ADB switch's state under one sample of the lease ([managed]): ADB this app keeps open, unless the
+ *  lease holds it closed. [AdbController.isPersisted]; the Configure reads pass the lease sample they report. */
+internal fun networkAdbPersisted(config: Config, managed: Boolean): Boolean = networkAdbOwned(config) && !managed
+
 internal fun adbOpenedByHelper(config: Config, open: Boolean) {
     if (!open || !config.hardenedSecurityEnabled) config.setAdbOpenedByHelper(open)
 }

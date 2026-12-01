@@ -30,10 +30,15 @@ internal class ConfigValueProjection(
     private val haAreaCatalogJson: () -> String?,
     // The owner's Keep ADB off lease holds ADB off on this panel (ManagedNetworkAdb).
     private val networkAdbManaged: () -> Boolean = { io.panelassistant.android.control.ManagedNetworkAdb.managed },
-    // The owner's Network ADB switch opens it now; false only while Hardened mode holds it.
-    private val networkAdbOwnerSwitchWorks: () -> Boolean = { io.panelassistant.android.control.ManagedNetworkAdb.ownerSwitchWorks() },
-    // ADB listens although this app keeps nothing open: the firmware or the owner opened it.
-    private val networkAdbExternal: () -> Boolean = { false },
+    // The owner's Network ADB switch opens it now under the lease sample given; false only while Hardened mode holds it.
+    private val networkAdbOwnerSwitchWorks: (managed: Boolean) -> Boolean =
+        { managed -> io.panelassistant.android.control.ManagedNetworkAdb.ownerSwitchWorks(managed) },
+    // ADB listens although this app keeps nothing open, as last observed under the ownership given (persisted
+    // Network ADB intent, held lease); false while that ownership is newer than the observation.
+    private val networkAdbExternal: (persisted: Boolean, managed: Boolean) -> Boolean = { _, _ -> false },
+    // The Network ADB switch's state under the lease sample given: su-free, ADB only (no CPU or other probe).
+    private val networkAdbPersisted: (managed: Boolean) -> Boolean =
+        { managed -> io.panelassistant.android.control.networkAdbPersisted(config, managed) },
 ) {
     fun liveValues(): Map<String, String> = configLiveValues()
 
@@ -72,22 +77,40 @@ internal class ConfigValueProjection(
     private fun haAuthJson(): String =
         "{\"configured\":${config.haToken.isNotEmpty() || config.haRefreshToken.isNotEmpty()},\"oauth\":${config.haRefreshToken.isNotEmpty()}}"
 
+    /** The ADB state one Configure read reports, from one read of the lease: the Network ADB value
+     *  (`settings.network_adb`), whether the lease holds ADB, and whether ADB is open without this app. Reading
+     *  each at its own moment, or from the management snapshot, put an ON switch under a held lease at arm, and named
+     *  another opener for a listener the owner had just taken over. */
+    private class AdbState(val persisted: Boolean, val managed: Boolean, val external: Boolean)
+
+    private fun adbState(): AdbState {
+        // One sample of the lease decides all of them, so a lease armed or released during the read cannot split them.
+        val managed = networkAdbManaged()
+        val persisted = networkAdbPersisted(managed)
+        // The observation itself excludes a listener this app keeps (it holds only under the ownership it saw).
+        return AdbState(persisted, managed, !managed && networkAdbExternal(persisted, managed))
+    }
+
+    /** [live] with its Network ADB value taken from [adb], so `settings` and the ADB state agree. */
+    private fun withAdb(live: Map<String, String>, adb: AdbState): Map<String, String> =
+        live + ("network_adb" to adb.persisted.toString())
+
     /** `"apply_pending":{…},"apply_stalled":[…],"network_adb_managed":…`: the live settings saved but not yet
      *  applied, those stuck, and the state of ADB the Network ADB and Keep ADB off rows explain. While the lease
      *  holds, a desired network_adb value cannot apply, so the row shows why instead of a value waiting forever.
      *  `network_adb_owner_switch` is `available` while only Keep ADB off holds it (one press opens ADB), null
      *  otherwise; `network_adb_external` says ADB is open though this app keeps nothing open; `hardened_mode` says
      *  Hardened mode keeps ADB off. */
-    private fun applyStateJson(): String {
-        val managed = networkAdbManaged()
+    private fun applyStateJson(adb: AdbState): String {
+        val managed = adb.managed
         val pending = pendingLiveSettings().let { all -> if (managed) all - "network_adb" else all }
         val pendingDesired = pending.entries.joinToString(",") { (key, value) -> "${Json.str(key)}:${Json.str(value)}" }
         return "\"apply_pending\":{$pendingDesired}," +
             "\"apply_stalled\":${jarr(stalledApplyKeys(pending.keys, stalledLiveSettings()))}," +
             "\"network_adb_managed\":$managed," +
             // A state, not a countdown: an open page re-renders the row only when it changes.
-            "\"network_adb_owner_switch\":${if (managed && networkAdbOwnerSwitchWorks()) "\"available\"" else "null"}," +
-            "\"network_adb_external\":${!managed && networkAdbExternal()}," +
+            "\"network_adb_owner_switch\":${if (managed && networkAdbOwnerSwitchWorks(managed)) "\"available\"" else "null"}," +
+            "\"network_adb_external\":${adb.external}," +
             "\"hardened_mode\":${config.hardenedSecurityEnabled}"
     }
 
@@ -97,14 +120,17 @@ internal class ConfigValueProjection(
      * su-free live values (the ones the health `cfg=` token and POST equality use), never the management snapshot,
      * plus [rendererPending] (sorted; null when no built-in renderer runs).
      */
-    fun valuesJson(rendererPending: Set<String>?): String =
-        "{\"settings\":${settingsValuesJson(configLiveValues())}," +
+    fun valuesJson(rendererPending: Set<String>?): String {
+        val adb = adbState()
+        val live = configLiveValues()
+        return "{\"settings\":${settingsValuesJson(withAdb(live, adb))}," +
             "\"ha_expose\":${haExposeJson()}," +
             "\"ha_auth\":${haAuthJson()}," +
             "\"ha_area_user_override\":${config.haAreaUserOverride}," +
-            applyStateJson() + "," +
+            applyStateJson(adb) + "," +
             "\"renderer_pending\":${rendererPending?.let { jarr(it.sorted()) } ?: "null"}" +
             "}"
+    }
 
     /** Current registry values as a flat map (skips transient inputs; controller-sourced settings
      *  read their live state). The basis for export, the pre-change snapshot, and the dry-run diff. */
@@ -162,6 +188,8 @@ internal class ConfigValueProjection(
         message: String? = null,
     ): String {
         fun s(v: String) = Json.str(v)
+        // The Network ADB value is read now, as the values read does, never from the management snapshot.
+        val adb = adbState()
         val powerAdvisory = powerSafetyJson()
         val mutation = mutationStatus?.let {
             "\"ok\":${rejected.isEmpty()}," +
@@ -195,10 +223,10 @@ internal class ConfigValueProjection(
             "\"proximity\":${proximityJson()}," +
             "\"power_safety\":${powerAdvisory}," +
             // Registry-driven current values + per-key HA-exposure flags for the Configure form.
-            "\"settings\":${settingsValuesJson()}," +
+            "\"settings\":${settingsValuesJson(withAdb(renderedLiveValues(), adb))}," +
             "\"ha_expose\":${haExposeJson()}," +
             haAreaCatalogJson()?.let { "\"ha_area_catalog\":$it," }.orEmpty() +
-            applyStateJson() +
+            applyStateJson(adb) +
             "}"
     }
 

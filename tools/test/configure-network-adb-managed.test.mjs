@@ -137,7 +137,7 @@ for (const engine of engines) {
     const toggle = row.locator('[role=switch]');
     assert.equal(await toggle.getAttribute('aria-disabled'), 'false');
     assert.equal(await toggle.getAttribute('aria-checked'), 'false', 'the app keeps nothing open');
-    assert.match(await row.innerText(), /ADB is open on this panel: its own system opened it\. Anyone on your network can use it without a password\. Keep ADB off below closes it\./);
+    assert.match(await row.innerText(), /The panel reports ADB as on for the network, but not through Network ADB\. Anyone on your network may be able to use it\. Keep ADB off below can close it\./);
     const keepToggle = h.p.locator('#cfg-adb_keep_off [role=switch]');
     assert.equal(await keepToggle.getAttribute('aria-disabled'), 'false');
     await keepToggle.click();
@@ -169,7 +169,7 @@ for (const engine of engines) {
     // The pending line renders after the switch; wait for it rather than read the row mid-render.
     await row.locator(`text=${PENDING_TEXT}`).waitFor({ timeout: 5000 });
     assert.equal(await toggle.getAttribute('aria-disabled'), 'false');
-    assert.doesNotMatch(await row.innerText(), /Keep ADB off is on|Hardened mode|its own system opened it/);
+    assert.doesNotMatch(await row.innerText(), /Keep ADB off is on|Hardened mode|The panel reports ADB as on/);
     assert.match(await row.innerText(), /hardware application is pending/);
     assert.doesNotMatch(await h.p.locator('#cfg-adb_keep_off').innerText(), /Hardened mode/);
   });
