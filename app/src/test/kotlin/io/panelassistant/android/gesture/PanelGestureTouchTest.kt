@@ -235,7 +235,7 @@ class PanelGestureTouchTest {
 
     @Test fun aWaveRunsTheFleetBindingUnlessThisPanelSetItsOwn() {
         val bound = mapOf(PanelGestures.WAVE to "script:script.hello")
-        assertEquals("script:script.hello", PanelGestureRuntime.waveAction(config(wakeOnWave = false).applyFleet(bound), proximityReady = true))
+        assertEquals("script:script.hello", PanelGestureRuntime.waveAction(config(wakeOnWave = false).override("{}").applyFleet(bound), proximityReady = true))
         val kept = config(wakeOnWave = true).also { it.migrateWaveSwitch() }.applyFleet(bound)
         assertEquals(PanelGestures.WAKE, PanelGestureRuntime.waveAction(kept, proximityReady = true))
     }
@@ -323,8 +323,14 @@ class PanelGestureTouchTest {
         on.override("{}")
         on.migrateWaveSwitch()
         assertEquals("once only", "{}", on.own())
-        val off = config(wakeOnWave = false).override("{}").also { it.migrateWaveSwitch() }
-        assertEquals("{}", off.own())
+        // Off stays off even where All panels says Wake (as a store saved with every default does).
+        val off = config(wakeOnWave = false).applyFleet(mapOf(PanelGestures.WAVE to PanelGestures.WAKE))
+        assertEquals("{\"wave\":\"none\"}", off.own())
+        assertEquals(PanelGestures.NONE, PanelGestureRuntime.waveAction(off, proximityReady = true))
+        off.migrateWaveSwitch()
+        assertEquals("{\"wave\":\"none\"}", off.own())
+        off.override("{}")
+        assertEquals("reset follows All panels", PanelGestures.WAKE, PanelGestureRuntime.waveAction(off, proximityReady = true))
         val chosen = config(wakeOnWave = true).override("{\"wave\":\"event\"}").also { it.migrateWaveSwitch() }
         assertEquals("{\"wave\":\"event\"}", chosen.own())
     }

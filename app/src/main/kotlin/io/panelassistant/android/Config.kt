@@ -547,15 +547,17 @@ class Config private constructor(
     // Wake locally after the learner confirms a deliberate far-to-near-to-far gesture.
     // Opt-in where a proximity sensor exists; touch-to-wake remains available until explicitly enabled.
     /**
-     * This panel's own gesture choices. Until [migrateWaveSwitch] has run, a Wake on wave left on reads as
-     * this panel's own Wake, so the wave never depends on when the migration ran.
+     * This panel's own gesture choices. Until [migrateWaveSwitch] has run, the old Wake on wave switch reads as
+     * this panel's own wave choice (on: Wake, off: Nothing), so the wave never depends on when it ran or on
+     * what All panels says.
      */
     val gestureOverrides: String get() {
         val stored = stringPref(io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY)
-        if (prefs.getBoolean(WAVE_SWITCH_MIGRATED_PREF, false) || !prefs.getBoolean("wake_on_wave", false)) return stored
+        if (prefs.getBoolean(WAVE_SWITCH_MIGRATED_PREF, false)) return stored
         val own = io.panelassistant.android.gesture.PanelGestures.fromJson(stored)
         if (io.panelassistant.android.gesture.PanelGestures.WAVE in own) return stored
-        return io.panelassistant.android.gesture.PanelGestures.toJson(own + (io.panelassistant.android.gesture.PanelGestures.WAVE to io.panelassistant.android.gesture.PanelGestures.WAKE))
+        val kept = if (prefs.getBoolean("wake_on_wave", false)) io.panelassistant.android.gesture.PanelGestures.WAKE else io.panelassistant.android.gesture.PanelGestures.NONE
+        return io.panelassistant.android.gesture.PanelGestures.toJson(own + (io.panelassistant.android.gesture.PanelGestures.WAVE to kept))
     }
     /**
      * Wake on wave is the wave gesture seen as a switch: on while this panel's wave does something. The
@@ -570,8 +572,8 @@ class Config private constructor(
     }
 
     /**
-     * One-way, once: a panel whose Wake on wave was on keeps its wave waking, as its own choice, now that the
-     * wave follows the gesture map (Nothing for All panels by default).
+     * One-way, once: the old Wake on wave switch becomes this panel's own wave choice (on: Wake, off: Nothing),
+     * so an update never changes what a wave does, whatever All panels says. Reset then follows All panels.
      */
     fun migrateWaveSwitch() = synchronized(CONFIG_LOCK) {
         if (prefs.getBoolean(WAVE_SWITCH_MIGRATED_PREF, false)) return@synchronized

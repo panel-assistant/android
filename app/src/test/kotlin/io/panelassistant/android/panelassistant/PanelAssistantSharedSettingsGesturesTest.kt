@@ -21,7 +21,7 @@ class PanelAssistantSharedSettingsGesturesTest {
         override fun dispatch(context: CoroutineContext, block: Runnable) = block.run()
     }
 
-    private val config = Config(fakePreferences(mapOf("ha_url" to "https://ha.example")).instance)
+    private val config = Config(fakePreferences(mapOf("ha_url" to "https://ha.example", Config.WAVE_SWITCH_MIGRATED_PREF to true)).instance)
     private val store = PanelAssistantSharedSettingsStore.of(config)
     private val requests = PanelAssistantManagementRequests(
         CoroutineScope(Immediate), PanelAssistantManagement.of({ error("snapshot") }, { _, _ -> null }),
