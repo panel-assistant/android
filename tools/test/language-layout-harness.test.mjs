@@ -7,6 +7,7 @@ import { BROWSERS, THEMES, VIEWS, launch, viewContext, loadCatalogues, measureCe
 import { PAGES } from './language-layout/pages/index.mjs';
 import { journey } from './language-layout/pages/setup.mjs';
 import { measureLayout } from './language-layout/measure.mjs';
+import { unnecessarySplits } from './language-layout/unnecessary-splits.mjs';
 
 const { catalogues, locales, scales } = await loadCatalogues();
 const configure = PAGES.find((page) => page.name === 'configure');
@@ -131,6 +132,33 @@ for (const browserName of BROWSERS) {
       const clipped = verdict(await measureCell(page, origin, entities, view, 'dark', 'de', clipLabel), english, view, 'de', scales.de);
       assert.ok(clipped.errors.some((line) => line.includes('(a cut off)') && line.includes('#mutant-field-label')), 'a clipped field label must still fail');
       await context.close();
+    } finally {
+      await browser.close();
+    }
+  });
+  test(`a setting row stacked although it fits fails, and the check leaves the row as it was · ${browserName}`, { timeout: 120_000 }, async () => {
+    const browser = await launch(browserName);
+    try {
+      for (const view of ['phone-large', 'direct-laptop'].map((name) => VIEWS.find((item) => item.name === name))) {
+        const context = await viewContext(browser, view);
+        const page = await context.newPage();
+        const clean = await measureCell(page, origin, configure, view, 'light', 'en');
+        assert.ok(clean.settingRows.rows > 40, `${view.name}: the check must see the Configure rows, saw ${clean.settingRows.rows}`);
+        assert.deepEqual(verdict(clean, clean, view, 'en').errors, [], `${view.name}: the unbroken page has no unnecessary split`);
+        // The Camera resolution row's label and menu fit side by side at both widths; stack it as the old phone rule did.
+        const stack = () => { document.getElementById('cfg-camera_resolution').style.flexDirection = 'column'; };
+        const broken = await measureCell(page, origin, configure, view, 'light', 'en', stack);
+        assert.ok(verdict(broken, clean, view, 'en').errors.some((line) => line.startsWith('(b unnecessary split) #cfg-camera_resolution')),
+          `${view.name}: a stacked row that fits must fail\n${verdict(broken, clean, view, 'en').errors.join('\n')}`);
+        // The check widens the split row's title and control for a moment; their style attributes must come back exactly.
+        const restored = await page.evaluate(`(() => { const row = document.getElementById('cfg-camera_resolution');
+          const parts = [row.querySelector(':scope>.flabel>span:first-child'), row.querySelector(':scope>.fctl')];
+          const before = parts.map((node) => node.getAttribute('style'));
+          (${unnecessarySplits.toString()})();
+          return before.every((value, index) => parts[index].getAttribute('style') === value); })()`);
+        assert.ok(restored, `${view.name}: the check must restore the row's style attributes`);
+        await context.close();
+      }
     } finally {
       await browser.close();
     }

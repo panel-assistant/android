@@ -127,6 +127,8 @@ function api(url) {
 export default {
   name: 'configure',
   path: '/configure',
+  // Every Configure group's rows are checked for unnecessary splits; finding none at all fails the cell.
+  settingRows: true,
   html(context) {
     const { s } = context;
     const body = `

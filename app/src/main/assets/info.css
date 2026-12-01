@@ -482,9 +482,14 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
    menu is left to shrink: its widest choice can be far wider than the row. */
 .frow .fctl:has(>input[type=text],>input[type=password],>input[type=number],>input[type=search],>.ha-entity-picker){min-width:min-content}
 /* An action row keeps its button on one line: when a translation no longer fits beside the label, the
-   button moves below it intact instead of wrapping inside itself. */
+   button moves below it intact instead of wrapping inside itself. The label starts at its title's width,
+   so a title and its button share the line whenever they fit and the button wraps only when they do not;
+   the lines under the title take the width the title leaves and do not size the label. (A fixed 10em start
+   wrapped a short title's button in four languages at 1280 px; no start at all let a Chinese label shrink to
+   one character beside a file picker.) */
 .frow.frow-action{flex-wrap:wrap}
-.frow.frow-action .flabel{flex:1 1 10em}
+.frow.frow-action .flabel{flex:1 1 auto}
+.frow.frow-action .flabel>:not(:first-child){contain:inline-size}
 .frow.frow-action .fctl{max-width:100%;margin-left:auto;flex-wrap:wrap}
 /* A button in any row keeps its text on one line; the control beside it yields the width instead. */
 .frow .fctl>.pbtn{white-space:nowrap;flex-shrink:0}
@@ -629,16 +634,18 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 .toggle:focus-visible,input:focus-visible+.toggle,.pip:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .muted{color:var(--dim)}
 
+/* On a phone a row keeps its control beside the label whenever the two fit, as on a wide page: the rules above
+   wrap the control under the label only when they do not. A menu, number or button keeps its natural width,
+   up to the whole row; a number field is as wide as a few digits, not a text field's 170px. A free-text field
+   (a name, an address, a token) takes the whole row under its label, since its content has no natural width
+   and a label squeezed beside it reads worse than the two stacked. A switch row never wraps. */
 @media(max-width:600px){
-  .frow{flex-direction:column;align-items:stretch;gap:8px}
-  .frow .fctl{width:100%;max-width:none;justify-content:flex-end}
-  .frow.frow-compact{flex-direction:row;align-items:baseline}
+  .frow{gap:8px}
+  .frow .fctl{max-width:100%}
+  .frow .fctl:has(>input[type=text],>input[type=password],>input[type=search],>.ha-entity-picker){flex:1 1 100%}
+  .frow .fctl>input:is([type=text],[type=password],[type=search]){flex:1 1 auto;min-width:0}
+  .frow .fctl>input[type=number]{min-width:0;width:6em}
   .frow.frow-compact .flabel{flex:1 1 0;min-width:0}
-  .frow.frow-compact .fctl{width:auto}
-  .frow.frow-action .flabel{flex:0 0 auto}
-  .frow .fctl input[type=text],.frow .fctl input[type=password],.frow .fctl input[type=number],.frow .fctl input[type=search],.frow .fctl select{
-    flex:1 1 auto;width:100%;min-width:0;box-sizing:border-box
-  }
 }
 /* component:end */
 @media(max-width:600px){
@@ -647,8 +654,6 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
   .frow .fctl .ha-area-picker,.frow .fctl .hd-picker{width:100%}
   /* Seven axis times collide on a phone-width track; keep every other one. */
   .auto-sleep-axis-track span:nth-child(even){display:none}
-  .ha-oauth-actions,.ha-oauth-links{width:100%}
-  .ha-oauth-actions .pbtn{flex:1 1 auto;text-align:center}
   .autobright-head{flex-direction:column}
   .autobright-actions{width:100%;justify-content:flex-start}
   .autobright-actions .pbtn{flex:1 1 auto;text-align:center}

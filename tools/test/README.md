@@ -32,6 +32,12 @@ the check that a translation has not broken a page.
   On the panel sizes only (a) and (c) block; (b) and (d) are reported. In the two geometry views (the
   1280 laptop and the enlarged-text phone) (a) to (c) block and (d) is reported: a label that wraps or a
   card that grows is the narrower card or the larger text working.
+- **Unnecessary splits** (`language-layout/unnecessary-splits.mjs`) block in every view, theme and locale: a
+  setting row (`.frow`) whose control sits under its label although the label's first line, the row's gap
+  and the control at its natural width fit side by side; a free-text field, which takes the whole row on a
+  phone by design, is not examined. The other checks all pass such a stacked row. A
+  page that draws setting rows (`settingRows: true`, Configure) fails when the check finds none. Panel
+  Assistant's All panels test uses the same file, copied by its `sync-tokens.mjs`.
 - **English is the baseline** at the same page, view, theme and browser: truncation or wrapping English shows
   too is reported, not blocking (English cosmetics stay report-only). Overflow, overlap and unreachable
   controls are absolute.
@@ -49,7 +55,8 @@ the check that a translation has not broken a page.
   translation can fix (English must stay as it is, and no layout keeps the label whole at that width). Each
   is reported on every run; an entry that no longer occurs fails as stale, so fixed ones must be removed.
 - `language-layout-harness.test.mjs` proves every check can fail (injected cut-off text, nowrap overflow,
-  page overflow, overlap, an off-screen control, a wrapping title, unexplained card growth) in both
+  page overflow, overlap, an off-screen control, a wrapping title, unexplained card growth, a stacked
+  setting row that fits) in both
   browsers, that panel sizes only report (b) and (d), and that a stale known issue fails.
 
 The language gate checks functional geometry. The CLS matrix below measures layout stability separately

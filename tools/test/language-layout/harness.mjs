@@ -11,6 +11,7 @@ import { extname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, webkit } from 'playwright-core';
 import { measureLayout } from './measure.mjs';
+import { unnecessarySplits } from './unnecessary-splits.mjs';
 import { attachUiSocket, loopbackAnswer } from '../fixtures/ui-socket.mjs';
 
 export const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
@@ -377,9 +378,9 @@ export async function measureCell(page, origin, pageDef, view, theme, locale, mu
     await settle(frame);
     // Measure injected defects in the same browser turn: a later hydration render can replace the
     // mutated card while we await settlement and erase the negative control before it is observed.
-    const result = await frame.evaluate(mutate
-      ? `(() => { (${mutate.toString()})(); return (${measureLayout.toString()})(); })()`
-      : measureLayout);
+    // The split check runs after the measurement, since it widens split rows for a moment and restores them.
+    const result = await frame.evaluate(`(() => { ${mutate ? `(${mutate.toString()})();` : ''} const result = (${measureLayout.toString()})();
+      return { ...result, settingRows: (${unnecessarySplits.toString()})() }; })()`);
     return { ...result, errors };
   } finally {
     page.off('pageerror', onError);
@@ -406,6 +407,8 @@ export function verdict(result, english, view, locale, scale = 1) {
   for (const item of result.offscreen) add('c unreachable', item, true);
   for (const item of result.overflow) add('b overflow', item, !panel);
   for (const item of result.overlaps) add('b overlap', item, !panel);
+  // A setting row stacked although its label and control fit side by side, in any view, theme or locale.
+  for (const item of result.settingRows?.splits || []) add('b unnecessary split', item, true);
   const wrapsInEnglish = englishKeys('wraps');
   // Row headers of key/value tables wrap in a fixed 46% column; making them single-line needs either
   // shorter translations or a table layout that changes English, so they are reported, not blocking,
@@ -456,6 +459,8 @@ export async function runPage({ pageDef, browserName, origin, sel, scales = {}, 
             }
             if (locale === 'en') english = result;
             const outcome = verdict(result, english, view, locale, scales[locale] ?? 1);
+            // A page that draws setting rows must show the split check some, or the check has lost them.
+            if (pageDef.settingRows && !result.settingRows?.rows) outcome.errors.push('(b unnecessary split) no setting rows found to check');
             outcome.errors.forEach((message) => {
               const excused = known.find((entry) => entry.page === pageDef.name && entry.view === view.name && entry.locale === locale
                 && (!entry.browsers || entry.browsers.includes(browserName)) && message.startsWith(`(${entry.family}) ${entry.key}`));
