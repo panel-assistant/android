@@ -46,6 +46,9 @@ static char run_fail_needle[128];
 static int run_fail_status;
 static char run_timeout_needle[128];
 static int run_timeout_skip; // matches that still run normally before the timeout applies
+static int run_timeout_partial; // a timed-out capture keeps the rule's output, as a killed child leaves
+static char run_delay_needle[128];
+static unsigned run_delay_ms;
 static char run_block_needle[128];
 static int run_blocked;
 static int run_released;
@@ -73,6 +76,9 @@ void sysexec_stub_reset(void) {
     run_fail_status = 0;
     memset(run_timeout_needle, 0, sizeof run_timeout_needle);
     run_timeout_skip = 0;
+    run_timeout_partial = 0;
+    run_delay_needle[0] = '\0';
+    run_delay_ms = 0;
     pthread_mutex_lock(&run_block_lock);
     memset(run_block_needle, 0, sizeof run_block_needle);
     run_blocked = 0;
@@ -137,6 +143,16 @@ void sysexec_stub_timeout_run(const char *needle) {
 void sysexec_stub_timeout_run_after(const char *needle, int skip) {
     sysexec_stub_timeout_run(needle);
     run_timeout_skip = skip;
+}
+
+void sysexec_stub_timeout_run_partial(const char *needle) {
+    sysexec_stub_timeout_run(needle);
+    run_timeout_partial = 1;
+}
+
+void sysexec_stub_delay_run(const char *needle, unsigned delay_ms) {
+    snprintf(run_delay_needle, sizeof run_delay_needle, "%s", needle);
+    run_delay_ms = delay_ms;
 }
 
 int sysexec_stub_count_run(const char *needle) {
@@ -355,9 +371,12 @@ int sysexec_capture_argv_timeout(const char *path, const char *const argv[], cha
         if (used + 1 >= sizeof display) break;
         snprintf(display + used, sizeof display - used, "%s%s", i ? " " : "", argv[i]);
     }
+    if (run_delay_needle[0] && strstr(display, run_delay_needle)) usleep(run_delay_ms * 1000U);
     if (run_timeout_needle[0] && strstr(display, run_timeout_needle) && run_timeout_skip-- <= 0) {
         (void)sysexec_run_argv(path, argv, 0);
         if (output && capacity) output[0] = '\0';
+        const popen_rule *rule = run_timeout_partial ? find_argv_rule(argv) : NULL;
+        if (rule && output && capacity) snprintf(output, capacity, "%.*s", (int)(strlen(rule->output) / 2), rule->output);
         if (timed_out) *timed_out = 1;
         return -2;
     }

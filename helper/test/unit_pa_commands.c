@@ -905,7 +905,24 @@ static void test_pa_handback_admin_observe(void) {
           pa_field_is(out, "dpm_output", "Error: Unknown admin") && pa_field_is(out, "readback_status", "timeout"),
           "PA_ADMIN delivers dpm's answer when the readback after it times out (got '%s')\n", out);
 
+    // A lookup the deadline stopped is not a HOME: its partial component is dropped.
+    sysexec_stub_reset();
+    sysexec_stub_add_popen("dumpsys device_policy", no_admin, 0);
+    sysexec_stub_add_popen("dpm set-active-admin", "Error: Unknown admin\n", 0);
+    sysexec_stub_add_popen(PA_HOME_QUERY, "com.example.home/.Home\n", 0);
+    sysexec_stub_timeout_run_partial("resolve-activity");
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_ADMIN", out, sizeof out);
+    CHECK(pa_field_is(out, "home", "") && pa_field_is(out, "dpm_output", "Error: Unknown admin"),
+          "PA_ADMIN drops a HOME lookup the deadline cut short (got '%s')\n", out);
+
     // Any other expiry keeps the refusal: before dpm, with the admin already listed, or once confirmed.
+    // The deadline passing between the readback and dpm (the unit build's PA_ADMIN budget is 1 s).
+    sysexec_stub_reset();
+    sysexec_stub_add_popen("dumpsys device_policy", no_admin, 0);
+    sysexec_stub_delay_run("dumpsys device_policy", 1100);
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_ADMIN", out, sizeof out);
+    CHECK(strcmp(out, "ERR deadline\n") == 0 && captured_argv("/system/bin/dpm", admin) == 0,
+          "PA_ADMIN refuses a deadline that passed before dpm started (got '%s')\n", out);
     sysexec_stub_reset();
     sysexec_stub_timeout_run("dumpsys device_policy");
     dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_ADMIN", out, sizeof out);

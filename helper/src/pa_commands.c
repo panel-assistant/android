@@ -1182,18 +1182,27 @@ void cmd_pa_admin(conn_ctx *ctx, const char *args) {
     pa_identity(r);
     char dpm_status[32] = "listed", dpm_output[PA_VALUE_MAX + 1] = "", readback[32];
     int attempted = 0;
-    if (!pa_admin_listed(r, readback, sizeof readback) && !r->expired) {
-        attempted = 1;
+    if (!pa_admin_listed(r, readback, sizeof readback)) {
         char component[192];
         snprintf(component, sizeof component, "%s/%s", r->package, PA_DEVICE_ADMIN_RECEIVER);
         const char *const set[] = { "dpm", "set-active-admin", component, NULL };
-        // The whole answer with stderr, where dpm reports a refusal: a full buffer would kill dpm.
-        pa_status_text(pa_exec_capture(r, set, r->dump, PA_DUMP_MAX, 1), dpm_status, sizeof dpm_status);
-        pa_dpm_answer(r->dump, dpm_output);
+        // Attempted only once dpm starts: a deadline reached first is the run's, not dpm's answer.
+        unsigned left = pa_left(r);
+        if (left) {
+            attempted = 1;
+            int timed_out = 0;
+            // The whole answer with stderr, where dpm reports a refusal: a full buffer would kill dpm.
+            int status = sysexec_capture_argv_io("/system/bin/dpm", set, r->dump, PA_DUMP_MAX, left,
+                                                 &timed_out, r->lock_fd, 1);
+            if (timed_out) r->expired = 1;
+            pa_status_text(status, dpm_status, sizeof dpm_status);
+            pa_dpm_answer(r->dump, dpm_output);
+        }
     }
     int active = pa_admin_listed(r, readback, sizeof readback);
     char home[PA_LINE];
     pa_home_query(r, home, sizeof home);
+    if (r->expired) home[0] = '\0'; // a lookup the deadline stopped may hold part of a component
     // Once dpm has run and the admin is not confirmed, its answer is the diagnosis: reply it even when
     // the deadline stopped a later read. An unread HOME is empty, and an unconfirmed admin decides
     // nothing on it. Any other expiry, a confirmed admin's included, is still refused.
