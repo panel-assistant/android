@@ -171,10 +171,12 @@ class AdbController internal constructor(
      * A released helper's retirement drain (v1.0.5 adb_recovery.c set_network(1)) changes nothing only when
      * init reports adbd running and an every-address 5555 listener appears in /proc/net/tcp, or in tcp6 after
      * a readable tcp with none; anything else restarts adbd with TCP on. This reads the same way, and also
-     * refuses while this app holds a lease or an OFF transition is pending.
+     * refuses while this app holds a lease or an OFF transition is pending: an armed OFF marker, or an owner
+     * OFF saved while this app still owns the port (a teardown interrupted before its marker armed).
      */
     internal fun releasedRetirementLeavesAdbAsIs(): Boolean = RemoteDebugSecurityTransitionGate.withLock {
         if (ManagedNetworkAdb.ownsRuntime() || disableMarker.isPending()) return@withLock false
+        if (config.networkAdbExplicitOff && owned()) return@withLock false
         val adbd = root.runOutputIsolatedBounded("getprop init.svc.adbd", 64L, 1_000L)?.trim()
         if (adbd != "running") return@withLock false
         for (path in NETWORK_ADB_TCP_INVENTORIES) {

@@ -320,6 +320,14 @@ class BundledHelperReleasedIncumbentTest {
         assertTrue(panel.listening)
     }
 
+    @Test fun `a saved owner OFF whose teardown never finished keeps the released helper serving`() {
+        val panel = Panel(listening = true, ownerOn = true, ownerOff = true)
+        assertEquals(BundledHelperInstaller.Result.DEFERRED_LEGACY, panel.install())
+        assertEquals(listOf(GuardDbMaintenanceProtocol.APP_RETIRE_CAPABILITY_REQUEST), panel.sent)
+        assertEquals(0, panel.staged)
+        assertTrue(panel.listening)
+    }
+
     @Test fun `a released rollback leaves ADB open and a later start tries again`() {
         val panel = Panel(listening = true, ownerOn = true, outcome = Outcome.ROLLED_BACK)
         assertEquals(BundledHelperInstaller.Result.FAILED, panel.install())
