@@ -204,11 +204,11 @@ internal object PanelPermissionRepair {
         return restoreAccessibility(
             context.packageName,
             listed = { accessibilityHeld(context.packageName, read(), true) },
-            appendOwn = if (context.checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) ==
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                { appendAccessibility(context.packageName, read) { Settings.Secure.putString(resolver, key, it) } }
-            } else null,
+            ownRead = read.takeIf {
+                context.checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) ==
+                    PackageManager.PERMISSION_GRANTED
+            },
+            ownPut = { Settings.Secure.putString(resolver, key, it) },
             helper = HelperClient,
             root = Su,
             admitted = admitted,
@@ -218,7 +218,8 @@ internal object PanelPermissionRepair {
     fun restoreAccessibility(
         packageName: String,
         listed: () -> Boolean,
-        appendOwn: (() -> Boolean)?,
+        ownRead: (() -> String?)?,
+        ownPut: (String) -> Boolean,
         helper: Daemon,
         root: RootShell?,
         admitted: () -> Boolean,
@@ -229,9 +230,10 @@ internal object PanelPermissionRepair {
             null -> return Outcome.UNREADABLE
             false -> Unit
         }
-        // Each route is admitted on its own: teardown or Guard DB maintenance may start while one blocks.
-        fun missing() = admitted() && listedNow() == false
-        if (appendOwn != null && admitted()) runCatching(appendOwn)
+        // Reads can block, and teardown or Guard DB maintenance may start meanwhile, so admission is
+        // read after each read and immediately before each write is dispatched, on every route.
+        fun missing() = listedNow() == false && admitted()
+        if (ownRead != null) runCatching { appendAccessibility(packageName, ownRead) { admitted() && ownPut(it) } }
         val reply = if (missing()) {
             runCatching { helper.sendLong("GRANT $packageName ${Grant.ACCESSIBILITY.name}", TIMEOUT_MS) }.getOrNull()
         } else null
