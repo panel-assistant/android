@@ -82,6 +82,7 @@ internal fun Route.configReadRoutes(
     requestStrings: (OpCall) -> Strings,
     schemaJson: (Strings) -> String,
     homeDashboards: suspend () -> HomeDashboardCatalog,
+    gestures: suspend () -> String,
     discover: () -> ConfigDiscoverySuggestions,
     rememberDiscovery: (DiscoveryResult) -> Unit,
 ) {
@@ -116,6 +117,11 @@ internal fun Route.configReadRoutes(
                 "{\"queried\":${catalog.queried},\"items\":[$items],\"default\":$default}",
                 ContentType.Application.Json,
             )
+        }
+        // The Configure Gestures card: the contract, the shared map this panel applied, and Home Assistant's targets.
+        get("/config/gestures") {
+            call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+            call.respondText(gestures(), ContentType.Application.Json)
         }
         get("/config/discovery") {
             val needsHa = config.haUrl.isBlank()

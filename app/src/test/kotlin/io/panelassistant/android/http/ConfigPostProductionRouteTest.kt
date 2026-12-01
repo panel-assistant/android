@@ -1382,6 +1382,7 @@ class ConfigPostProductionRouteTest {
                 "dashboard_network_warning" to "false",
                 "voice_wake_words" to "[\"hey_jarvis\"]",
                 "voice_pipelines" to "{\"hey_jarvis\":\"contract-pipeline\"}",
+                "gesture_overrides" to "{\"two_down\":\"script:script.goodnight\"}",
                 "voice_audio_source" to "mic",
                 "voice_sensitivity" to "high",
                 "voice_mic_gain_db" to "6",

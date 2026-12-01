@@ -91,11 +91,22 @@ internal object PanelGestureRuntime {
         return PanelGestures.fromJson(raw).also { parsed = raw to it }
     }
 
-    fun action(config: Config, trigger: String): String = PanelGestures.effective(trigger, fleet(config))
+    @Volatile private var ownParsed: Pair<String?, Map<String, String>> = null to emptyMap()
+
+    /** This panel's own choices, empty when it has none. Parsed once per stored value. */
+    fun overrides(config: Config): Map<String, String> {
+        val raw = config.gestureOverrides
+        val last = ownParsed
+        if (last.first == raw) return last.second
+        return PanelGestures.fromJson(raw).also { ownParsed = raw to it }
+    }
+
+    fun action(config: Config, trigger: String): String =
+        PanelGestures.effective(trigger, fleet(config), overrides(config))
 
     /**
-     * What a proximity wave does. Until the per-panel override replaces it, `wake_on_wave` still gates the wave:
-     * off, it does nothing, as before; on, it runs the shared `wave` binding, Wake by default. The service acts
+     * What a proximity wave does. `wake_on_wave` gates the wave: off, it does nothing, as before; on, it runs
+     * the panel's `wave` action (its own choice, else the shared binding), Wake by default. The service acts
      * on it only while the screen is off.
      */
     fun waveAction(config: Config, proximityReady: Boolean): String =

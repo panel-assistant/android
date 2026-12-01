@@ -5,12 +5,15 @@ import org.json.JSONObject
 /**
  * The panel side of the gesture contract Panel Assistant shares with every panel: the closed set of trigger
  * ids, the action strings, the built-in defaults, and the shared map delivered in `shared_settings.apply` as
- * `settings.gestures = {"bindings": {<trigger>: <action>}}`. The effective action of a trigger is the shared
- * map's entry, else the default. An unknown trigger or an action this build does not know is ignored, so that
+ * `settings.gestures = {"bindings": {<trigger>: <action>}}`. The effective action of a trigger is the panel's
+ * own choice ([OVERRIDES_KEY]), else the shared map's entry, else the default. An unknown trigger or an action this build does not know is ignored, so that
  * trigger keeps its default.
  */
 internal object PanelGestures {
     const val NONE = "none"
+
+    /** The panel's own choices: a registry key holding a JSON object of trigger to action. */
+    const val OVERRIDES_KEY = "gesture_overrides"
 
     const val EDGE_TOP = "edge_top"
     const val EDGE_LEFT = "edge_left"
@@ -77,8 +80,12 @@ internal object PanelGestures {
         return value.takeIf { it.startsWith(domain) && OBJECT_ID.matches(it.substring(domain.length)) }
     }
 
-    /** The action [trigger] performs under [fleet] (the applied map; empty when none was applied). */
-    fun effective(trigger: String, fleet: Map<String, String>): String = fleet[trigger] ?: default(trigger)
+    /**
+     * The action [trigger] performs: this panel's own choice ([overrides]), else [fleet] (the applied map;
+     * empty when none was applied), else the default.
+     */
+    fun effective(trigger: String, fleet: Map<String, String>, overrides: Map<String, String> = emptyMap()): String =
+        overrides[trigger] ?: fleet[trigger] ?: default(trigger)
 
     /**
      * The validated bindings of a `settings.gestures` value, or null when its shape is not the contract's (a

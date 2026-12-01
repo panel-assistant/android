@@ -276,6 +276,10 @@
       });
       return s;
     }
+    // Gestures (configure-cards.js): the setting's own row is the "Set for this panel" menu, and each of this
+    // panel's overrides is a row of its own whose one menu is that gesture's action.
+    if (f.picker === "gesture_overrides") return cfg.gestureSetControl(f);
+    if (f.picker === "gesture_action") return cfg.gestureActionControl(f);
     // Dashboard-app picker: Auto and ha-paneld's built-in renderer remain first. The server adds only
     // installed supported Companion variants; arbitrary launchable apps never become renderer choices.
     if (f.picker === "renderer") {

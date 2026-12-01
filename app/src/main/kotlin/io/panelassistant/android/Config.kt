@@ -546,6 +546,7 @@ class Config private constructor(
 
     // Wake locally after the learner confirms a deliberate far-to-near-to-far gesture.
     // Opt-in where a proximity sensor exists; touch-to-wake remains available until explicitly enabled.
+    val gestureOverrides: String get() = stringPref(io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY)
     val wakeOnWave: Boolean get() = boolPref("wake_on_wave")
     val wakeOnWaveGeneration: Long get() = wakeOnWaveEpoch.get()
     fun setWakeOnWave(on: Boolean) {

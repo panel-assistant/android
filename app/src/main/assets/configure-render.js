@@ -100,7 +100,8 @@
       "Voice": cfg.i18nText("configure.group.voice", "Voice"),
       "Home Assistant connection": cfg.i18nText("configure.group.ha_connection", "Home Assistant connection"),
       "Dashboard": cfg.i18nText("configure.group.dashboard", "Dashboard"),
-      "Built-in renderer": cfg.i18nText("configure.group.builtin_renderer", "Built-in renderer")
+      "Built-in renderer": cfg.i18nText("configure.group.builtin_renderer", "Built-in renderer"),
+      "Gestures": cfg.i18nText("configure.group.gestures", "Gestures")
     };
     return Object.prototype.hasOwnProperty.call(titles, group) ? titles[group] : group;
   }
@@ -334,6 +335,12 @@
       card.setAttribute("data-layout-key", configLayoutKey(g) + (revealed ? ".adv" : ""));
       if (g === "Auto-sleep") card.setAttribute("data-render-signature", nextAutoSleepSignature);
       visibleFields.forEach(function (f) {
+        // The Gestures card is one setting shown as one Configure row per gesture this panel overrides,
+        // then the setting's own row and the gestures that follow All panels (configure-cards.js).
+        if (f.picker === "gesture_overrides") {
+          cfg.gestureRows(f).forEach(function (node) { card.appendChild(node); });
+          return;
+        }
         card.appendChild(row(f));
         if (g === "Auto-sleep" && f.key === "auto_sleep") card.appendChild(cfg.autoSleepPrerequisiteNode());
         if (g === "Auto-sleep" && f.key === "auto_sleep" && cfg.values.auto_sleep === "true") {
@@ -455,4 +462,5 @@
   cfg.presentationGroup = presentationGroup;
   cfg.syncAutoSleepCardSignature = syncAutoSleepCardSignature;
   cfg.render = render;
+  cfg.settingRow = row;
 })(window.ConfigurePage);
