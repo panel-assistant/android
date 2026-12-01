@@ -31,7 +31,8 @@ class ProximityProfileCarryTest {
 
     /** A same-panel restore during setup brings an older row under the new profile's key; the save still wins. */
     @Test fun aSetupSavedAfterARestoreDuringItIsTheCalibrationAfterARestart() {
-        val models = Models(row(OLD, SOURCE, OPPOSITE, at = 500L))
+        val other = row(OLD, "android-hal|another-sensor", FIRST, at = 800L)
+        val models = Models(row(OLD, SOURCE, OPPOSITE, at = 500L), other).apply { keep = 2 }
         val panel = Wizard(models)
         assertEquals("near_is_higher", panel.status().getString("polarity"))
         panel.toReview(clear = 100f, near = 50f)
@@ -39,6 +40,7 @@ class ProximityProfileCarryTest {
         assertFalse("no reload while setup runs", panel.runtime.reloadStored())
         assertTrue(panel.runtime.localAction("save"))
         assertEquals("near_is_lower", panel.status().getString("polarity"))
+        assertEquals("the restored duplicate does not push the other sensor out", setOf(key(OLD, SOURCE), other.fingerprint), models.rows.keys)
         panel.runtime.close()
         assertEquals("near_is_lower", Wizard(models).status().getString("polarity"))
     }
@@ -241,9 +243,14 @@ class ProximityProfileCarryTest {
         val cleared = mutableListOf<String>()
         var inserts = 0
         var failClearOf: String? = null
+        /** When set, a write keeps only this many newest rows, as the SQLite table does. */
+        var keep: Int? = null
         override fun readProximityModel(fingerprint: String) = rows[fingerprint]
         override fun writeProximityBatch(model: EntityCatalogStore.ProximityModelRow, rollups: List<EntityCatalogStore.ProximityRollupRow>,
-            episodes: List<EntityCatalogStore.ProximityEpisodeRow>, now: Long) { rows[model.fingerprint] = model }
+            episodes: List<EntityCatalogStore.ProximityEpisodeRow>, now: Long) {
+            rows[model.fingerprint] = model
+            keep?.let { n -> rows.values.sortedByDescending { it.updatedAt }.drop(n).forEach { rows.remove(it.fingerprint) } }
+        }
         override fun clearProximityLearning(fingerprint: String) {
             check(fingerprint != failClearOf) { "database locked" }
             rows.remove(fingerprint); cleared += fingerprint
