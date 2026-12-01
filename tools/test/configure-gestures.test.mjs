@@ -64,7 +64,7 @@ async function open(t, { launcher = chromium, overrides, catalogue = CATALOGUE, 
       return json({ settings: { gesture_overrides: JSON.stringify(overrides) }, ha_expose: {}, ha_auth: {} });
     }
     if (path === '/api/v1/config/gestures') {
-      const now = typeof catalogue === 'function' ? catalogue() : catalogue;
+      const now = typeof catalogue === 'function' ? await catalogue() : catalogue;
       return now ? json(now) : json({ error: 'unavailable' }, 503);
     }
     if (path === '/api/v1/apps') return json({ apps: [] });
@@ -218,5 +218,71 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
         ...[...node.querySelectorAll('select,button,.pill')].map((child) => Math.max(0, child.getBoundingClientRect().right - box.right))];
     });
     assert.ok(overflow.every((excess) => excess <= 1), `overflow ${overflow}`);
+  });
+}
+
+async function savedOverride(page) {
+  return page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/config'
+    && response.request().method() === 'POST');
+}
+
+for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
+  for (const fails of [false, true]) {
+    browserTest(`Fleet changes before a ${fails ? '503' : '200'} in ${engine}`, async (t) => {
+      let loaded = CATALOGUE;
+      let unavailable = false;
+      const { page, posts } = await open(t, { launcher, overrides: {}, catalogue: () => unavailable ? null : loaded });
+      await card(page).locator('.cfg-more').waitFor();
+      loaded = { ...CATALOGUE, fleet: { ...CATALOGUE.fleet, two_down: 'script:script.goodnight' } };
+      unavailable = fails;
+      const refresh = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/config/gestures');
+      const save = savedOverride(page);
+      await card(page).locator('#cfg-gesture_overrides select').selectOption('two_down');
+      assert.equal((await refresh).status(), fails ? 503 : 200);
+      await save;
+      assert.deepEqual(lastWritten(posts), { two_down: fails ? 'reload' : 'script:script.goodnight' });
+      if (fails) await card(page).locator('.gesture-unavailable').waitFor();
+    });
+  }
+
+  browserTest(`Earlier failed refresh cannot save an old fleet action while a newer selection reads in ${engine}`, async (t) => {
+    const updated = { ...CATALOGUE, fleet: { ...CATALOGUE.fleet, two_down: 'script:script.goodnight' } };
+    let reads = 0;
+    let armed = false;
+    const firstArrived = Promise.withResolvers();
+    const secondArrived = Promise.withResolvers();
+    const firstResponse = Promise.withResolvers();
+    const secondResponse = Promise.withResolvers();
+    const { page, posts } = await open(t, { launcher, overrides: {}, catalogue: () => {
+      if (!armed) return CATALOGUE;
+      switch (++reads) {
+        case 1: firstArrived.resolve(); return firstResponse.promise;
+        case 2: secondArrived.resolve(); return secondResponse.promise;
+        default: return updated;
+      }
+    }});
+    try {
+      const more = card(page).locator('.cfg-more');
+      const choose = card(page).locator('#cfg-gesture_overrides select');
+      await more.waitFor();
+      armed = true;
+      await choose.selectOption('two_down');
+      await firstArrived.promise;
+      assert.equal(await choose.isDisabled(), true);
+      await more.click();
+      await card(page).locator('.gesture-followed').waitFor();
+      await choose.selectOption('two_up');
+      await secondArrived.promise;
+      const failed = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/config/gestures');
+      const save = savedOverride(page).catch(() => null);
+      firstResponse.resolve(null);
+      assert.equal((await failed).status(), 503);
+      await save;
+      assert.ok(posts.every((post) => JSON.parse(post.gesture_overrides).two_down !== 'script:script.bedtime'),
+        `A 503 saved the cached Bedtime script before the newer read completed: ${JSON.stringify(posts)}`);
+    } finally {
+      firstResponse.resolve(null);
+      secondResponse.resolve(updated);
+    }
   });
 }

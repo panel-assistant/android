@@ -725,18 +725,21 @@
       select.disabled = true;
       // All panels may have changed since the page opened: start the new choice from what it says now.
       var request = ++cfg.gesturesRequest;
-      var add = function () {
+      // The new choice starts from THIS read's answer only, never the shared cache: another read may
+      // be pending or have failed meanwhile. Unread, it starts from Reload.
+      var add = function (fleet) {
         var next = gestureOverrides(f);
-        var fleet = gestureFleetValue(trigger);
-        next[trigger] = fleet && fleet !== "none" ? fleet : "reload";
+        next[trigger] = typeof fleet === "string" && fleet && fleet !== "none" ? fleet : "reload";
         writeGestureOverrides(f, next);
       };
       window.PaneldTransport.request("config.gestures").then(function (r) {
-        if (r.outcome !== "applied") throw new Error(r.code || r.outcome);
-        if (request === cfg.gesturesRequest && r.result && typeof r.result === "object") cfg.gesturesCatalog = r.result;
+        if (r.outcome !== "applied" || !r.result || typeof r.result !== "object") throw new Error(r.code || r.outcome);
+        if (request === cfg.gesturesRequest) cfg.gesturesCatalog = r.result;
+        var fleet = r.result.fleet && typeof r.result.fleet === "object" ? r.result.fleet[trigger] : null;
+        return fleet;
       }).catch(function () {
-        // Unread, the cached All panels action may be stale: start from Reload and say the map is unread.
         if (request === cfg.gesturesRequest) cfg.gesturesCatalog = false;
+        return null;
       }).then(add);
     });
     return select;
