@@ -33,6 +33,7 @@ typedef struct {
 // A file the stub writes when a matching argv runs, standing in for a child that writes a file.
 static char file_rule_needle[128], file_rule_path[256], file_rule_content[16384];
 static int stdin_fd_calls;
+static int merge_stderr_calls;
 
 typedef struct {
     char path[MAX_ARGV_BYTES];
@@ -86,6 +87,7 @@ void sysexec_stub_reset(void) {
     last_pclose_offset = -1;
     file_rule_needle[0] = file_rule_path[0] = file_rule_content[0] = '\0';
     stdin_fd_calls = 0;
+    merge_stderr_calls = 0;
     sleep_call_count = 0;
     sleep_total_ms = 0;
     memset(deadline_history, 0, sizeof deadline_history);
@@ -213,6 +215,7 @@ void sysexec_stub_write_file_on_run(const char *needle, const char *path, const 
 }
 
 int sysexec_stub_count_stdin_fd_calls(void) { return stdin_fd_calls; }
+int sysexec_stub_count_merge_stderr_calls(void) { return merge_stderr_calls; }
 
 void sysexec_stub_clear_popen_rules(void) {
     memset(popen_rules, 0, sizeof popen_rules);
@@ -357,7 +360,7 @@ int sysexec_capture_argv_timeout(const char *path, const char *const argv[], cha
 int sysexec_capture_argv_io(const char *path, const char *const argv[], char *output,
                             size_t capacity, unsigned timeout_ms, int *timed_out,
                             int stdin_fd, int merge_stderr) {
-    (void)merge_stderr;
+    if (merge_stderr) merge_stderr_calls++;
     if (stdin_fd >= 0) stdin_fd_calls++;
     return sysexec_capture_argv_timeout(path, argv, output, capacity, timeout_ms, timed_out);
 }
