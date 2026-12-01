@@ -109,12 +109,19 @@ internal object PanelGestureRuntime {
         PanelGestures.effective(trigger, fleet(config), overrides(config))
 
     /**
-     * What a proximity wave does. `wake_on_wave` gates the wave: off, it does nothing, as before; on, it runs
-     * the panel's `wave` action (its own choice, else the shared binding), Wake by default. The service acts
-     * on it only while the screen is off.
+     * What a proximity wave does: this panel's own `wave` choice when it set one; otherwise, while
+     * `wake_on_wave` is on, the shared binding (Wake by default), and nothing while it is off, as before.
+     * The service acts on it only while the screen is off.
      */
-    fun waveAction(config: Config, proximityReady: Boolean): String =
-        if (!config.wakeOnWave || !proximityReady) PanelGestures.NONE else action(config, PanelGestures.WAVE)
+    fun waveAction(config: Config, proximityReady: Boolean): String = when {
+        !proximityReady -> PanelGestures.NONE
+        PanelGestures.WAVE in overrides(config) -> action(config, PanelGestures.WAVE)
+        config.wakeOnWave -> action(config, PanelGestures.WAVE)
+        else -> PanelGestures.NONE
+    }
+
+    /** Whether the wave acts at all: the panel set its own wave, or `wake_on_wave` is on. */
+    fun waveEnabled(config: Config): Boolean = PanelGestures.WAVE in overrides(config) || config.wakeOnWave
 
     private fun page(): PanelGestureDispatcher.Page? = page?.second ?: null.also { Log.i(TAG, "no dashboard for the gesture") }
     private fun service(): PanelGestureDispatcher.Service? = service ?: null.also { Log.i(TAG, "no service for the gesture") }

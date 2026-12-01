@@ -505,6 +505,7 @@ class PaneldServer internal constructor(
                                 io.panelassistant.android.gesture.PanelGestureRuntime.fleet(config),
                                 sensors.hasProximity(),
                                 entityLearning.gestureTargets(),
+                                waveSwitch = config.wakeOnWave,
                             )
                         },
                         discover = { configDiscoverySuggestions() },

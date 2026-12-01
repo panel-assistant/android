@@ -275,10 +275,19 @@ class PanelGestureTouchTest {
         assertEquals(PanelGestures.RELOAD, PanelGestureRuntime.action(config, PanelGestures.EDGE_TOP))
     }
 
-    @Test fun thePanelsOwnWaveRunsOnlyWhileWakeOnWaveIsOn() {
-        val own = "{\"wave\":\"screen_off\"}"
-        assertEquals("screen_off", PanelGestureRuntime.waveAction(config(wakeOnWave = true).override(own), proximityReady = true))
-        assertEquals(PanelGestures.NONE, PanelGestureRuntime.waveAction(config(wakeOnWave = false).override(own), proximityReady = true))
+    @Test fun thePanelsOwnWaveRunsWhateverWakeOnWaveSaysAndWithoutItTheSwitchStillGates() {
+        val own = "{\"wave\":\"event\"}"
+        for (on in listOf(true, false)) {
+            val config = config(wakeOnWave = on).override(own)
+            assertEquals("event", PanelGestureRuntime.waveAction(config, proximityReady = true))
+            assertTrue(PanelGestureRuntime.waveEnabled(config))
+            assertEquals(PanelGestures.NONE, PanelGestureRuntime.waveAction(config, proximityReady = false))
+        }
+        // Reset: no choice of its own, so Wake on wave decides again, as before.
+        val reset = config(wakeOnWave = false).override("{}")
+        assertEquals(PanelGestures.NONE, PanelGestureRuntime.waveAction(reset, proximityReady = true))
+        assertFalse(PanelGestureRuntime.waveEnabled(reset))
+        assertEquals(PanelGestures.WAKE, PanelGestureRuntime.waveAction(config(wakeOnWave = true).override("{}"), proximityReady = true))
     }
 
     @Test fun aPanelsOwnChoicesAreValidatedAndStoredInTheContractsOrder() {

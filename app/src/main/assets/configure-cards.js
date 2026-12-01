@@ -800,6 +800,8 @@
     if (!gestureCatalog()) return nodes;
     var followed = triggers.filter(function (t) {
       var fleet = gestureFleetValue(t);
+      // With Wake on wave off, a wave this panel does not set itself does nothing.
+      if (t === "wave" && gestureCatalog().wave_switch === false) return false;
       return !Object.prototype.hasOwnProperty.call(map, t) && fleet && fleet !== "none";
     });
     if (!followed.length) return nodes;

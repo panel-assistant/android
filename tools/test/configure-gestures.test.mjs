@@ -153,6 +153,15 @@ browserTest('the cfg-more button lists the gestures that follow All panels and d
   assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), 'cfg-gesture_overrides-more');
 });
 
+browserTest('with Wake on wave off, a wave this panel does not set is not listed as following All panels', async (t) => {
+  for (const [waveSwitch, expected] of [[true, 'Show the 4 gestures that follow All panels'], [false, 'Show the 3 gestures that follow All panels']]) {
+    const { page } = await open(t, { overrides: {}, catalogue: { ...CATALOGUE, proximity: true, wave_switch: waveSwitch } });
+    const more = card(page).locator('#cfg-gesture_overrides-more');
+    await assert.doesNotReject(more.waitFor());
+    assert.equal(await more.textContent(), expected, `wave_switch ${waveSwitch}`);
+  }
+});
+
 browserTest('a catalogue that cannot be read still renders the overrides with the fixed actions', async (t) => {
   const { page, posts } = await open(t, { overrides: { two_down: 'script:script.goodnight', edge_left: 'back' }, catalogue: null });
   const row = card(page).locator('#cfg-gesture_overrides-two_down');

@@ -43,6 +43,7 @@ class PanelGestureConfigTest {
         assertEquals(PanelGestures.WAKE, fleet.getString(PanelGestures.WAVE))
         assertEquals(PanelGestures.TRIGGERS.size, fleet.length())
         assertFalse(json.getBoolean("proximity"))
+        assertEquals(true, json.getBoolean("wave_switch"))
         val targets = json.getJSONObject("targets")
         assertEquals("Goodnight", targets.getJSONArray("scripts").getJSONObject(0).getString("name"))
         assertEquals(0, targets.getJSONArray("dashboards").length())
