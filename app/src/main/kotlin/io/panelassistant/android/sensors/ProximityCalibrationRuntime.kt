@@ -77,18 +77,15 @@ internal class ProximityCalibrationRuntime(
     private var adopted: ProximityCalibrationEngine.Calibration? = null
     private val engine = ProximityCalibrationEngine(effective(appliedMode).also { adopted = it }, commit = { candidate ->
         val now = wall()
-        // Other rows of this sensor (one a restore brought back while setup ran) go first: the table keeps
-        // its two newest rows, and a duplicate of this sensor must not push another sensor's row out.
-        (listOfNotNull(fingerprint, legacyFingerprint) + formerFingerprints - modelKey).distinct().forEach { key ->
-            runCatching { store.clearProximityLearning(key) }.onFailure { Log.w(TAG, "an older proximity row could not be cleared", it) }
-        }
-        // This is the only calibration write. The store commits the whole row in one transaction;
-        // observation, cancellation, close, and restart have no persistence queue to race it.
+        // This is the only calibration write. Other rows of this sensor (one a restore brought back while
+        // setup ran) are removed in the same transaction as the write and the table's two-newest pruning,
+        // so a duplicate of this sensor cannot push another sensor's row out; if that fails, nothing is saved.
         runCatching {
-            store.writeProximityBatch(
+            store.replaceProximityModel(
                 EntityCatalogStore.ProximityModelRow(
                     modelKey, STORAGE_VERSION, "explicit-calibration-v2", encode(candidate), true, now,
-                ), emptyList(), emptyList(), now,
+                ),
+                (listOfNotNull(fingerprint, legacyFingerprint) + formerFingerprints - modelKey).distinct(), now,
             )
         }.isSuccess.also {
             if (it) {

@@ -35,8 +35,10 @@ fun EntityCatalogStore.writeProximityBatch(
     rollups: List<ProximityRollupRow>,
     episodes: List<ProximityEpisodeRow>,
     now: Long,
+    replacing: List<String> = emptyList(),
 ) {
     require(PROXIMITY_FINGERPRINT.matches(model.fingerprint))
+    require(replacing.all(PROXIMITY_FINGERPRINT::matches))
     require(model.algorithmVersion in 1..10_000)
     require(model.behaviorSignature.length <= 500)
     require(model.snapshotJson.toByteArray(Charsets.UTF_8).size <= MAX_PROXIMITY_SNAPSHOT_BYTES)
@@ -44,6 +46,13 @@ fun EntityCatalogStore.writeProximityBatch(
         val db = writableDatabase
         db.beginTransaction()
         try {
+        // Rows this one replaces (the same sensor under another key) go in the same transaction as the
+        // write and its pruning, so a duplicate can never push another sensor's row out.
+        for (key in replacing) if (key != model.fingerprint) {
+            db.delete("proximity_episode", "fingerprint=?", arrayOf(key))
+            db.delete("proximity_sample", "fingerprint=?", arrayOf(key))
+            db.delete("proximity_model", "fingerprint=?", arrayOf(key))
+        }
         // SQLite REPLACE deletes the parent before inserting it. With foreign keys enabled that
         // would cascade-delete all rollups and episodes at every model checkpoint, so use a
         // portable update-then-insert upsert instead of REPLACE/modern ON CONFLICT syntax.

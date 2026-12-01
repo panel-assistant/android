@@ -15,6 +15,14 @@ internal interface ProximityModelStore : AutoCloseable {
         now: Long,
     )
     fun clearProximityLearning(fingerprint: String)
+    /**
+     * Writes [model] and removes the [replacing] rows as one change: all of it is stored, or none. Both
+     * SQLite stores override this with one transaction; the default serves single-row test stores.
+     */
+    fun replaceProximityModel(model: EntityCatalogStore.ProximityModelRow, replacing: List<String>, now: Long) {
+        replacing.forEach(::clearProximityLearning)
+        writeProximityBatch(model, emptyList(), emptyList(), now)
+    }
     fun insertProximityModelIfAbsent(model: EntityCatalogStore.ProximityModelRow): Boolean
 }
 
@@ -33,6 +41,9 @@ internal class SqliteProximityModelStore(
     ) = store.writeProximityBatch(model, rollups, episodes, now)
 
     override fun clearProximityLearning(fingerprint: String) = store.clearProximityLearning(fingerprint)
+
+    override fun replaceProximityModel(model: EntityCatalogStore.ProximityModelRow, replacing: List<String>, now: Long) =
+        store.replaceProximityModel(model, replacing, now)
 
     override fun insertProximityModelIfAbsent(model: EntityCatalogStore.ProximityModelRow) =
         store.insertProximityModelIfAbsent(model)
@@ -53,6 +64,9 @@ private class EntityCatalogProximityModelStore(
     ) = store.writeProximityBatch(model, rollups, episodes, now)
 
     override fun clearProximityLearning(fingerprint: String) = store.clearProximityLearning(fingerprint)
+
+    override fun replaceProximityModel(model: EntityCatalogStore.ProximityModelRow, replacing: List<String>, now: Long) =
+        store.writeProximityBatch(model, emptyList(), emptyList(), now, replacing)
 
     override fun insertProximityModelIfAbsent(model: EntityCatalogStore.ProximityModelRow) =
         store.insertProximityModelIfAbsent(model)
