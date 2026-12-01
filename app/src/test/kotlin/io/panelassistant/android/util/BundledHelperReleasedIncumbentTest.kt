@@ -183,6 +183,7 @@ class BundledHelperReleasedIncumbentTest {
         for (panel in listOf(
             Panel(listening = true, ownerOn = true, boundTo = "0000000000000000FFFF00000A0C1FAC"),
             Panel(listening = true, ownerOn = true, minor = 15),
+            Panel(listening = true, ownerOn = true, minor = 16),
             Panel(listening = true, ownerOn = true, capability = "OK GUARDRETIRE 1 APP_SAFE"),
             Panel(listening = true, ownerOn = true, capability = "OK GUARDRETIRE 2 APP_PRESERVE"),
         )) {

@@ -63,13 +63,14 @@ internal fun retireBundledHelperIncumbent(
 )
 
 /**
- * A released incumbent's drain is in-process from protocol minor 16 (v1.0.1); v1.0.0 kept recovery in a
- * separate process whose handoff has not been qualified, so it keeps serving.
+ * The released helpers whose handoff was qualified are protocol minor 17 (v1.0.1 to v1.0.6, and the dev
+ * builds between): recovery in-process with the open-listener drain. v1.0.0 (15) kept recovery in a
+ * separate process, 16 lived one commit, and 18 onwards answer the capability query, so all keep serving.
  */
 internal fun releasedRetirementLeavesAdbAsIs(
     identity: HelperIdentityStatus,
     listenerServesNetworkAdb: () -> Boolean,
 ): Boolean = (identity as? HelperIdentityStatus.Compatible)?.identity?.protocolMinor
-    ?.let { it >= RELEASED_IN_PROCESS_RECOVERY_MINOR } == true && listenerServesNetworkAdb()
+    ?.let { it == RELEASED_PROTOCOL_MINOR } == true && listenerServesNetworkAdb()
 
-private const val RELEASED_IN_PROCESS_RECOVERY_MINOR = 16
+private const val RELEASED_PROTOCOL_MINOR = 17
