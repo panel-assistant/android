@@ -8,6 +8,11 @@
 void sysexec_stub_reset(void);
 void sysexec_stub_fail_run(const char *needle, int status);
 void sysexec_stub_timeout_run(const char *needle);
+void sysexec_stub_timeout_run_after(const char *needle, int skip);
+// A timeout that leaves the first half of the matching rule's output, as a child killed mid-write.
+void sysexec_stub_timeout_run_partial(const char *needle);
+// Matching captures take this long, so a caller's deadline can pass while one runs.
+void sysexec_stub_delay_run(const char *needle, unsigned delay_ms);
 int  sysexec_stub_count_run(const char *needle);
 int  sysexec_stub_last_run(char *out, size_t size);
 int  sysexec_stub_count_argv(const char *path, const char *const argv[], int quiet);
@@ -25,6 +30,7 @@ void sysexec_stub_add_popen_times(const char *needle, const char *output, int cl
 void sysexec_stub_write_file_on_run(const char *needle, const char *path, const char *content);
 // How many captures were given an explicit stdin descriptor.
 int  sysexec_stub_count_stdin_fd_calls(void);
+int  sysexec_stub_count_merge_stderr_calls(void);
 long sysexec_stub_last_pclose_offset(void);
 void sysexec_stub_set_spawn_result(int status);
 void sysexec_stub_set_spawn_real(int enabled);

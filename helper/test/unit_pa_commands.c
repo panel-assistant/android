@@ -891,6 +891,114 @@ static void test_pa_handback_admin_observe(void) {
     sysexec_stub_add_popen("dumpsys device_policy", "  " SUCCESSOR_ID "/.platform.PanelDeviceAdminReceiver:\n", 0);
     dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_ADMIN", out, sizeof out);
     CHECK(captured_argv("/system/bin/dpm", admin) == 0, "PA_ADMIN leaves an admin Android already lists\n");
+    CHECK(pa_field_is(out, "dpm_status", "listed") && pa_field_is(out, "dpm_output", "") &&
+          pa_field_is(out, "readback_status", "0"),
+          "PA_ADMIN reports dpm not run when the admin is already listed (got '%s')\n", out);
+
+    // dpm's answer travels with the readback: Android 8's refusal is usage text then the error, on
+    // stderr, with exit 0, longer than one reply value and holding an '='.
+    char usage[1024] = "";
+    for (int i = 0; i < 8; i++)
+        strcat(usage, "usage: dpm set-active-admin [ --user <USER_ID> | current ] <COMPONENT>\n");
+    char refusal[1200];
+    snprintf(refusal, sizeof refusal, "%sError: Unknown admin: ComponentInfo{a=b}\n", usage);
+    sysexec_stub_reset();
+    sysexec_stub_add_popen("dumpsys device_policy", "Enabled Device Admins (User 0, provisioningState: 0):\n", 0);
+    sysexec_stub_add_popen("dpm set-active-admin", refusal, 0);
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_ADMIN", out, sizeof out);
+    CHECK(pa_field_is(out, "admin", "unknown") && pa_field_is(out, "dpm_status", "0") &&
+          pa_field_is(out, "dpm_output", "Error: Unknown admin: ComponentInfo{a b}") &&
+          pa_field_is(out, "readback_status", "0"),
+          "PA_ADMIN replies a refusing dpm's error line, exit and the readback (got '%s')\n", out);
+    CHECK(sysexec_stub_count_merge_stderr_calls() == 1, "PA_ADMIN reads dpm's stderr, where it refuses\n");
+
+    // A dpm that never ran prints nothing: the exit is the whole answer.
+    sysexec_stub_reset();
+    sysexec_stub_add_popen("dumpsys device_policy", "", 0);
+    sysexec_stub_add_popen("dpm set-active-admin", "", 127 << 8);
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_ADMIN", out, sizeof out);
+    CHECK(pa_field_is(out, "admin", "unknown") && pa_field_is(out, "dpm_status", "127") &&
+          pa_field_is(out, "dpm_output", "") && pa_field_is(out, "readback_status", "0"),
+          "PA_ADMIN replies a silent dpm's exit with no output (got '%s')\n", out);
+
+    // Output with no error line is cut to one value, its line breaks made spaces.
+    sysexec_stub_reset();
+    sysexec_stub_add_popen("dumpsys device_policy", "", 1 << 8);
+    sysexec_stub_add_popen("dpm set-active-admin", usage, 0);
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_ADMIN", out, sizeof out);
+    char answer[512];
+    CHECK(pa_field(out, "dpm_output", answer, sizeof answer) && strlen(answer) == 255 &&
+          strncmp(answer, "usage: dpm set-active-admin", 27) == 0 && strchr(answer, '\n') == NULL &&
+          answer[strlen("usage: dpm set-active-admin [ --user <USER_ID> | current ] <COMPONENT>")] == ' ' &&
+          pa_field_is(out, "readback_status", "1"),
+          "PA_ADMIN cuts dpm's output to one reply value and reports a failed dumpsys (got '%s')\n", out);
+
+    // Once dpm has run and the admin is not confirmed, a deadline that stops dpm or a later read still
+    // delivers the answer; what it stopped reads as timed out and an unread HOME as empty.
+    const char *const no_admin = "Enabled Device Admins (User 0, provisioningState: 0):\n";
+    sysexec_stub_reset();
+    sysexec_stub_add_popen("dumpsys device_policy", no_admin, 0);
+    sysexec_stub_timeout_run("dpm set-active-admin");
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_ADMIN", out, sizeof out);
+    CHECK(pa_field_is(out, "admin", "unknown") && pa_field_is(out, "dpm_status", "timeout") &&
+          pa_field_is(out, "dpm_output", "") && pa_field_is(out, "readback_status", "timeout") &&
+          pa_field_is(out, "home", ""),
+          "PA_ADMIN delivers a dpm timeout instead of refusing the deadline (got '%s')\n", out);
+    sysexec_stub_reset();
+    sysexec_stub_add_popen("dumpsys device_policy", no_admin, 0);
+    sysexec_stub_add_popen("dpm set-active-admin", "Error: Unknown admin\n", 0);
+    sysexec_stub_timeout_run("resolve-activity");
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_ADMIN", out, sizeof out);
+    CHECK(pa_field_is(out, "admin", "unknown") && pa_field_is(out, "dpm_status", "0") &&
+          pa_field_is(out, "dpm_output", "Error: Unknown admin") && pa_field_is(out, "readback_status", "0") &&
+          pa_field_is(out, "home", ""),
+          "PA_ADMIN delivers dpm's answer when the HOME query times out (got '%s')\n", out);
+    sysexec_stub_reset();
+    sysexec_stub_add_popen("dumpsys device_policy", no_admin, 0);
+    sysexec_stub_add_popen("dpm set-active-admin", "Error: Unknown admin\n", 0);
+    sysexec_stub_timeout_run_after("dumpsys device_policy", 1);
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_ADMIN", out, sizeof out);
+    CHECK(pa_field_is(out, "admin", "unknown") && pa_field_is(out, "dpm_status", "0") &&
+          pa_field_is(out, "dpm_output", "Error: Unknown admin") && pa_field_is(out, "readback_status", "timeout"),
+          "PA_ADMIN delivers dpm's answer when the readback after it times out (got '%s')\n", out);
+
+    // A lookup the deadline stopped is not a HOME: its partial component is dropped.
+    sysexec_stub_reset();
+    sysexec_stub_add_popen("dumpsys device_policy", no_admin, 0);
+    sysexec_stub_add_popen("dpm set-active-admin", "Error: Unknown admin\n", 0);
+    sysexec_stub_add_popen(PA_HOME_QUERY, "com.example.home/.Home\n", 0);
+    sysexec_stub_timeout_run_partial("resolve-activity");
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_ADMIN", out, sizeof out);
+    CHECK(pa_field_is(out, "home", "") && pa_field_is(out, "dpm_output", "Error: Unknown admin"),
+          "PA_ADMIN drops a HOME lookup the deadline cut short (got '%s')\n", out);
+
+    // Any other expiry keeps the refusal: before dpm, with the admin already listed, or once confirmed.
+    // The deadline passing between the readback and dpm (the unit build's PA_ADMIN budget is 1 s).
+    sysexec_stub_reset();
+    sysexec_stub_add_popen("dumpsys device_policy", no_admin, 0);
+    sysexec_stub_delay_run("dumpsys device_policy", 1100);
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_ADMIN", out, sizeof out);
+    CHECK(strcmp(out, "ERR deadline\n") == 0 && captured_argv("/system/bin/dpm", admin) == 0,
+          "PA_ADMIN refuses a deadline that passed before dpm started (got '%s')\n", out);
+    sysexec_stub_reset();
+    sysexec_stub_timeout_run("dumpsys device_policy");
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_ADMIN", out, sizeof out);
+    CHECK(strcmp(out, "ERR deadline\n") == 0 && captured_argv("/system/bin/dpm", admin) == 0,
+          "PA_ADMIN refuses a deadline reached before dpm and does not run it (got '%s')\n", out);
+    sysexec_stub_reset();
+    sysexec_stub_add_popen("dumpsys device_policy", "  " SUCCESSOR_ID "/.platform.PanelDeviceAdminReceiver:\n", 0);
+    sysexec_stub_timeout_run("resolve-activity");
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_ADMIN", out, sizeof out);
+    CHECK(strcmp(out, "ERR deadline\n") == 0,
+          "PA_ADMIN refuses a HOME timeout when the admin was already listed (got '%s')\n", out);
+    sysexec_stub_reset();
+    sysexec_stub_add_popen_times("dumpsys device_policy", no_admin, 0, 1);
+    sysexec_stub_add_popen("dumpsys device_policy", "  " SUCCESSOR_ID "/.platform.PanelDeviceAdminReceiver:\n", 0);
+    sysexec_stub_add_popen("dpm set-active-admin", "Success\n", 0);
+    sysexec_stub_timeout_run("resolve-activity");
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_ADMIN", out, sizeof out);
+    CHECK(strcmp(out, "ERR deadline\n") == 0,
+          "PA_ADMIN refuses a HOME timeout once the claim is confirmed (got '%s')\n", out);
 
     sysexec_stub_reset();
     sysexec_stub_add_popen("pidof cloud.shelly.stargate", "812\n", 0);

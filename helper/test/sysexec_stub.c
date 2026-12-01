@@ -33,6 +33,7 @@ typedef struct {
 // A file the stub writes when a matching argv runs, standing in for a child that writes a file.
 static char file_rule_needle[128], file_rule_path[256], file_rule_content[16384];
 static int stdin_fd_calls;
+static int merge_stderr_calls;
 
 typedef struct {
     char path[MAX_ARGV_BYTES];
@@ -44,6 +45,10 @@ typedef struct {
 static char run_fail_needle[128];
 static int run_fail_status;
 static char run_timeout_needle[128];
+static int run_timeout_skip; // matches that still run normally before the timeout applies
+static int run_timeout_partial; // a timed-out capture keeps the rule's output, as a killed child leaves
+static char run_delay_needle[128];
+static unsigned run_delay_ms;
 static char run_block_needle[128];
 static int run_blocked;
 static int run_released;
@@ -70,6 +75,10 @@ void sysexec_stub_reset(void) {
     memset(run_fail_needle, 0, sizeof run_fail_needle);
     run_fail_status = 0;
     memset(run_timeout_needle, 0, sizeof run_timeout_needle);
+    run_timeout_skip = 0;
+    run_timeout_partial = 0;
+    run_delay_needle[0] = '\0';
+    run_delay_ms = 0;
     pthread_mutex_lock(&run_block_lock);
     memset(run_block_needle, 0, sizeof run_block_needle);
     run_blocked = 0;
@@ -86,6 +95,7 @@ void sysexec_stub_reset(void) {
     last_pclose_offset = -1;
     file_rule_needle[0] = file_rule_path[0] = file_rule_content[0] = '\0';
     stdin_fd_calls = 0;
+    merge_stderr_calls = 0;
     sleep_call_count = 0;
     sleep_total_ms = 0;
     memset(deadline_history, 0, sizeof deadline_history);
@@ -128,6 +138,21 @@ void sysexec_stub_timeout_run(const char *needle) {
     pthread_mutex_lock(&run_block_lock);
     snprintf(run_timeout_needle, sizeof run_timeout_needle, "%s", needle);
     pthread_mutex_unlock(&run_block_lock);
+}
+
+void sysexec_stub_timeout_run_after(const char *needle, int skip) {
+    sysexec_stub_timeout_run(needle);
+    run_timeout_skip = skip;
+}
+
+void sysexec_stub_timeout_run_partial(const char *needle) {
+    sysexec_stub_timeout_run(needle);
+    run_timeout_partial = 1;
+}
+
+void sysexec_stub_delay_run(const char *needle, unsigned delay_ms) {
+    snprintf(run_delay_needle, sizeof run_delay_needle, "%s", needle);
+    run_delay_ms = delay_ms;
 }
 
 int sysexec_stub_count_run(const char *needle) {
@@ -213,6 +238,7 @@ void sysexec_stub_write_file_on_run(const char *needle, const char *path, const 
 }
 
 int sysexec_stub_count_stdin_fd_calls(void) { return stdin_fd_calls; }
+int sysexec_stub_count_merge_stderr_calls(void) { return merge_stderr_calls; }
 
 void sysexec_stub_clear_popen_rules(void) {
     memset(popen_rules, 0, sizeof popen_rules);
@@ -286,7 +312,7 @@ int sysexec_run_argv_timeout(const char *path, const char *const argv[], int qui
         if (used + 1 >= sizeof display) break;
         snprintf(display + used, sizeof display - used, "%s%s", i ? " " : "", argv[i]);
     }
-    if (run_timeout_needle[0] && strstr(display, run_timeout_needle)) {
+    if (run_timeout_needle[0] && strstr(display, run_timeout_needle) && run_timeout_skip-- <= 0) {
         (void)sysexec_run_argv(path, argv, quiet);
         if (timed_out) *timed_out = 1;
         return -2;
@@ -345,9 +371,12 @@ int sysexec_capture_argv_timeout(const char *path, const char *const argv[], cha
         if (used + 1 >= sizeof display) break;
         snprintf(display + used, sizeof display - used, "%s%s", i ? " " : "", argv[i]);
     }
-    if (run_timeout_needle[0] && strstr(display, run_timeout_needle)) {
+    if (run_delay_needle[0] && strstr(display, run_delay_needle)) usleep(run_delay_ms * 1000U);
+    if (run_timeout_needle[0] && strstr(display, run_timeout_needle) && run_timeout_skip-- <= 0) {
         (void)sysexec_run_argv(path, argv, 0);
         if (output && capacity) output[0] = '\0';
+        const popen_rule *rule = run_timeout_partial ? find_argv_rule(argv) : NULL;
+        if (rule && output && capacity) snprintf(output, capacity, "%.*s", (int)(strlen(rule->output) / 2), rule->output);
         if (timed_out) *timed_out = 1;
         return -2;
     }
@@ -357,7 +386,7 @@ int sysexec_capture_argv_timeout(const char *path, const char *const argv[], cha
 int sysexec_capture_argv_io(const char *path, const char *const argv[], char *output,
                             size_t capacity, unsigned timeout_ms, int *timed_out,
                             int stdin_fd, int merge_stderr) {
-    (void)merge_stderr;
+    if (merge_stderr) merge_stderr_calls++;
     if (stdin_fd >= 0) stdin_fd_calls++;
     return sysexec_capture_argv_timeout(path, argv, output, capacity, timeout_ms, timed_out);
 }
