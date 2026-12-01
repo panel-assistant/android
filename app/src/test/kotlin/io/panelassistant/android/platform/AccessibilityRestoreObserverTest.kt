@@ -29,6 +29,8 @@ class AccessibilityRestoreObserverTest {
         var stopping = false
         var duringHelper: () -> Unit = {}
         var duringSuProbe: () -> Unit = {}
+        var duringOwnRead: () -> Unit = {}
+        var duringListedRead: () -> Unit = {}
         /** A dispatched check cannot be withdrawn: cancel then only marks it, as a running coroutine. */
         var cancelRemovesTask = true
         val root = FakeRootShell(
@@ -56,10 +58,9 @@ class AccessibilityRestoreObserverTest {
             restore = { admitted ->
                 PanelPermissionRepair.restoreAccessibility(
                     AppIdentity.OWN,
-                    listed = { PanelPermissionRepair.accessibilityHeld(AppIdentity.OWN, services, true) },
-                    appendOwn = if (ownGrant) {
-                        { PanelPermissionRepair.appendAccessibility(AppIdentity.OWN, { services }, ::write) }
-                    } else null,
+                    listed = { duringListedRead(); PanelPermissionRepair.accessibilityHeld(AppIdentity.OWN, services, true) },
+                    ownRead = if (ownGrant) { { duringOwnRead(); services } } else null,
+                    ownPut = ::write,
                     helper = helper,
                     root = object : RootShell by root {
                         override fun available(): Boolean { duringSuProbe(); return root.available() }
@@ -156,7 +157,7 @@ class AccessibilityRestoreObserverTest {
         val panel = Panel(other, ownGrant = false)
         assertEquals(Outcome.NO_HELPER, PanelPermissionRepair.restoreAccessibility(
             AppIdentity.OWN, { PanelPermissionRepair.accessibilityHeld(AppIdentity.OWN, panel.services, true) },
-            null, panel.helper, panel.root, admitted = { true },
+            null, { true }, panel.helper, panel.root, admitted = { true },
         ))
         assertEquals(other, panel.services)
         assertTrue(panel.writes.isEmpty())
@@ -235,5 +236,25 @@ class AccessibilityRestoreObserverTest {
         panel.changeBy(other)
         panel.runDue()
         assertEquals(listOf("settings put secure enabled_accessibility_services $other:$ours"), panel.root.ran)
+    }
+
+    @Test fun stoppingDuringTheOwnListReadIssuesNoPut() {
+        val panel = Panel(other)
+        panel.duringOwnRead = { panel.stopping = true }
+        panel.changeBy(other)
+        panel.runDue()
+        assertTrue(panel.writes.isEmpty())
+        assertEquals(other, panel.services)
+    }
+
+    @Test fun stoppingDuringTheReadBeforeTheHelperSubmitsNothing() {
+        val panel = Panel(other, ownGrant = false, helperReply = DaemonLongResult.Reply("OK"))
+        var reads = 0
+        // The first read is the restore's own "is it missing?" check; stop during the one before the helper.
+        panel.duringListedRead = { if (++reads == 2) panel.stopping = true }
+        panel.changeBy(other)
+        panel.runDue()
+        assertTrue(panel.helperSent.isEmpty())
+        assertEquals(other, panel.services)
     }
 }
