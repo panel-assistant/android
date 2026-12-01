@@ -45,6 +45,7 @@ typedef struct {
 static char run_fail_needle[128];
 static int run_fail_status;
 static char run_timeout_needle[128];
+static int run_timeout_skip; // matches that still run normally before the timeout applies
 static char run_block_needle[128];
 static int run_blocked;
 static int run_released;
@@ -71,6 +72,7 @@ void sysexec_stub_reset(void) {
     memset(run_fail_needle, 0, sizeof run_fail_needle);
     run_fail_status = 0;
     memset(run_timeout_needle, 0, sizeof run_timeout_needle);
+    run_timeout_skip = 0;
     pthread_mutex_lock(&run_block_lock);
     memset(run_block_needle, 0, sizeof run_block_needle);
     run_blocked = 0;
@@ -130,6 +132,11 @@ void sysexec_stub_timeout_run(const char *needle) {
     pthread_mutex_lock(&run_block_lock);
     snprintf(run_timeout_needle, sizeof run_timeout_needle, "%s", needle);
     pthread_mutex_unlock(&run_block_lock);
+}
+
+void sysexec_stub_timeout_run_after(const char *needle, int skip) {
+    sysexec_stub_timeout_run(needle);
+    run_timeout_skip = skip;
 }
 
 int sysexec_stub_count_run(const char *needle) {
@@ -289,7 +296,7 @@ int sysexec_run_argv_timeout(const char *path, const char *const argv[], int qui
         if (used + 1 >= sizeof display) break;
         snprintf(display + used, sizeof display - used, "%s%s", i ? " " : "", argv[i]);
     }
-    if (run_timeout_needle[0] && strstr(display, run_timeout_needle)) {
+    if (run_timeout_needle[0] && strstr(display, run_timeout_needle) && run_timeout_skip-- <= 0) {
         (void)sysexec_run_argv(path, argv, quiet);
         if (timed_out) *timed_out = 1;
         return -2;
@@ -348,7 +355,7 @@ int sysexec_capture_argv_timeout(const char *path, const char *const argv[], cha
         if (used + 1 >= sizeof display) break;
         snprintf(display + used, sizeof display - used, "%s%s", i ? " " : "", argv[i]);
     }
-    if (run_timeout_needle[0] && strstr(display, run_timeout_needle)) {
+    if (run_timeout_needle[0] && strstr(display, run_timeout_needle) && run_timeout_skip-- <= 0) {
         (void)sysexec_run_argv(path, argv, 0);
         if (output && capacity) output[0] = '\0';
         if (timed_out) *timed_out = 1;

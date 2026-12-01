@@ -890,4 +890,13 @@ class LocalAdbRuntimeTest {
             assertThrows(bad, IllegalStateException::class.java) { endpoint.command("PA_ADMIN", emptyList()) { it(); true } }
         }
     }
+
+    /** The helper answers PA_ADMIN within the budget the app waits on, so its diagnosis is read. */
+    @Test fun theHelperAnswersPaAdminWithinTheAppsBudget() {
+        val source = listOf(java.io.File("../helper/src/pa_commands.c"), java.io.File("helper/src/pa_commands.c"))
+            .first { it.isFile }.readText()
+        val helper = Regex("""#define PA_ADMIN_TIMEOUT_MS (\d+)U""").find(source)?.groupValues?.get(1)?.toInt()
+        assertEquals(LocalAdbRuntime.TYPED_COMMAND_TIMEOUT_MS["PA_ADMIN"], helper)
+        assertTrue(Regex("""pa_begin\(ctx, PA_ADMIN_TIMEOUT_MS\)""").containsMatchIn(source.substringAfter("void cmd_pa_admin(")))
+    }
 }

@@ -48,6 +48,11 @@ const char *pa_test_boot_id_path = "/proc/sys/kernel/random/boot_id";
 #ifndef PA_FRAMEWORK_TIMEOUT_MS
 #define PA_FRAMEWORK_TIMEOUT_MS 25000U
 #endif
+// The app's budget for PA_ADMIN (LocalAdbRuntime.TYPED_COMMAND_TIMEOUT_MS), which waits 5 s more for
+// the reply: a run that took the 25 s framework budget could answer after the app stopped reading.
+#ifndef PA_ADMIN_TIMEOUT_MS
+#define PA_ADMIN_TIMEOUT_MS 20000U
+#endif
 #ifndef PA_HOME_TIMEOUT_MS
 #define PA_HOME_TIMEOUT_MS 60000U
 #endif
@@ -1163,7 +1168,8 @@ static int pa_admin_listed(pa_run *r, char *status, size_t cap) {
     snprintf(listed, sizeof listed, "%s/%s:", r->package, receiver);
     const char *const argv[] = { "dumpsys", "device_policy", NULL };
     int result = pa_capture(r, argv, r->dump, PA_DUMP_MAX);
-    pa_status_text(result, status, cap);
+    // A read the deadline stopped, or never started, timed out.
+    pa_status_text(r->expired ? -2 : result, status, cap);
     return result == 0 && strstr(r->dump, listed) != NULL;
 }
 
@@ -1171,11 +1177,13 @@ void cmd_pa_admin(conn_ctx *ctx, const char *args) {
     if (!pa_admit(ctx)) return;
     char a[160], b[160];
     if (pa_parse(args, a, b) != 0) { reply(ctx->fd, "ERR args\n"); return; }
-    pa_run *r = pa_begin(ctx, PA_FRAMEWORK_TIMEOUT_MS);
+    pa_run *r = pa_begin(ctx, PA_ADMIN_TIMEOUT_MS);
     if (!r) return;
     pa_identity(r);
     char dpm_status[32] = "listed", dpm_output[PA_VALUE_MAX + 1] = "", readback[32];
-    if (!pa_admin_listed(r, readback, sizeof readback)) {
+    int attempted = 0;
+    if (!pa_admin_listed(r, readback, sizeof readback) && !r->expired) {
+        attempted = 1;
         char component[192];
         snprintf(component, sizeof component, "%s/%s", r->package, PA_DEVICE_ADMIN_RECEIVER);
         const char *const set[] = { "dpm", "set-active-admin", component, NULL };
@@ -1183,9 +1191,14 @@ void cmd_pa_admin(conn_ctx *ctx, const char *args) {
         pa_status_text(pa_exec_capture(r, set, r->dump, PA_DUMP_MAX, 1), dpm_status, sizeof dpm_status);
         pa_dpm_answer(r->dump, dpm_output);
     }
-    pa_kv(r, "admin", pa_admin_listed(r, readback, sizeof readback) ? "active" : "unknown");
+    int active = pa_admin_listed(r, readback, sizeof readback);
     char home[PA_LINE];
     pa_home_query(r, home, sizeof home);
+    // Once dpm has run and the admin is not confirmed, its answer is the diagnosis: reply it even when
+    // the deadline stopped a later read. An unread HOME is empty, and an unconfirmed admin decides
+    // nothing on it. Any other expiry, a confirmed admin's included, is still refused.
+    if (attempted && !active) r->expired = 0;
+    pa_kv(r, "admin", active ? "active" : "unknown");
     pa_kv(r, "home", home);
     pa_kv(r, "dpm_status", dpm_status);
     pa_kv(r, "dpm_output", dpm_output);

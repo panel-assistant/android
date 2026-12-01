@@ -8,6 +8,7 @@
 void sysexec_stub_reset(void);
 void sysexec_stub_fail_run(const char *needle, int status);
 void sysexec_stub_timeout_run(const char *needle);
+void sysexec_stub_timeout_run_after(const char *needle, int skip);
 int  sysexec_stub_count_run(const char *needle);
 int  sysexec_stub_last_run(char *out, size_t size);
 int  sysexec_stub_count_argv(const char *path, const char *const argv[], int quiet);
