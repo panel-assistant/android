@@ -510,6 +510,353 @@
     });
   }
 
+  // ----- Gestures: this panel's own action for a gesture (gesture_overrides) -----
+  // Panel Assistant sends every panel the All panels gesture map; this card holds only this panel's
+  // exceptions. Each exception is its own Configure row (label, description, one native menu), the
+  // "Set for this panel" row is the setting's own row, and the gestures that follow All panels sit behind
+  // the card's cfg-more button.
+  var GESTURE_TRIGGERS = ["edge_top", "edge_left", "edge_right", "two_left", "two_right", "two_up", "two_down",
+    "two_double_tap", "hold_top_left", "hold_top_right", "hold_bottom_left", "hold_bottom_right", "wave"];
+
+  function loadGestures() {
+    if (cfg.gesturesCatalog !== null) return;
+    var request = ++cfg.gesturesRequest;
+    window.PaneldTransport.request("config.gestures").then(function (r) {
+      if (r.outcome !== "applied") throw new Error(r.code || r.outcome);
+      return r.result;
+    }).then(function (body) {
+      if (request !== cfg.gesturesRequest) return;
+      cfg.gesturesCatalog = body && typeof body === "object" ? body : false;
+      cfg.render();
+    }).catch(function () {
+      if (request !== cfg.gesturesRequest) return;
+      cfg.gesturesCatalog = false;
+      cfg.render();
+    });
+  }
+
+  function gestureCatalog() {
+    return cfg.gesturesCatalog && typeof cfg.gesturesCatalog === "object" ? cfg.gesturesCatalog : null;
+  }
+
+  function gestureTriggerName(id) {
+    var names = {
+      edge_top: cfg.i18nText("configure.gestures.trigger.edge_top", "Top edge, pull down"),
+      edge_left: cfg.i18nText("configure.gestures.trigger.edge_left", "Left edge, swipe in"),
+      edge_right: cfg.i18nText("configure.gestures.trigger.edge_right", "Right edge, swipe in"),
+      two_left: cfg.i18nText("configure.gestures.trigger.two_left", "Two fingers, swipe left"),
+      two_right: cfg.i18nText("configure.gestures.trigger.two_right", "Two fingers, swipe right"),
+      two_up: cfg.i18nText("configure.gestures.trigger.two_up", "Two fingers, swipe up"),
+      two_down: cfg.i18nText("configure.gestures.trigger.two_down", "Two fingers, swipe down"),
+      two_double_tap: cfg.i18nText("configure.gestures.trigger.two_double_tap", "Two fingers, double tap"),
+      hold_top_left: cfg.i18nText("configure.gestures.trigger.hold_top_left", "Hold top-left corner"),
+      hold_top_right: cfg.i18nText("configure.gestures.trigger.hold_top_right", "Hold top-right corner"),
+      hold_bottom_left: cfg.i18nText("configure.gestures.trigger.hold_bottom_left", "Hold bottom-left corner"),
+      hold_bottom_right: cfg.i18nText("configure.gestures.trigger.hold_bottom_right", "Hold bottom-right corner"),
+      wave: cfg.i18nText("configure.gestures.trigger.wave", "Wave while dark")
+    };
+    return Object.prototype.hasOwnProperty.call(names, id) ? names[id] : id;
+  }
+
+  function gestureTriggerSummary(id) {
+    var summaries = {
+      edge_top: cfg.i18nText("configure.gestures.trigger_summary.edge_top", "Start within 24 dp of the top edge and pull down."),
+      edge_left: cfg.i18nText("configure.gestures.trigger_summary.edge_left", "One finger from the left edge."),
+      edge_right: cfg.i18nText("configure.gestures.trigger_summary.edge_right", "One finger from the right edge."),
+      two_left: cfg.i18nText("configure.gestures.trigger_summary.two_left", "Anywhere on the dashboard."),
+      two_right: cfg.i18nText("configure.gestures.trigger_summary.two_right", "Anywhere on the dashboard."),
+      two_up: cfg.i18nText("configure.gestures.trigger_summary.two_up", "Anywhere on the dashboard."),
+      two_down: cfg.i18nText("configure.gestures.trigger_summary.two_down", "Anywhere on the dashboard."),
+      two_double_tap: cfg.i18nText("configure.gestures.trigger_summary.two_double_tap", "Anywhere on the dashboard."),
+      hold_top_left: cfg.i18nText("configure.gestures.trigger_summary.hold_top_left", "About one second. Seven quick taps here still unlock the dashboard lock."),
+      hold_top_right: cfg.i18nText("configure.gestures.trigger_summary.hold_top_right", "About one second."),
+      hold_bottom_left: cfg.i18nText("configure.gestures.trigger_summary.hold_bottom_left", "About one second."),
+      hold_bottom_right: cfg.i18nText("configure.gestures.trigger_summary.hold_bottom_right", "About one second."),
+      wave: cfg.i18nText("configure.gestures.trigger_summary.wave", "A hand passed over the panel while the screen is off. Panels with a proximity sensor only.")
+    };
+    return Object.prototype.hasOwnProperty.call(summaries, id) ? summaries[id] : "";
+  }
+
+  // The action menu's groups, in the All panels card's order: [group id, label, [[value, text]]]. Targets
+  // come from Home Assistant through the catalogue; without it only the fixed actions are offered.
+  function gestureMenuGroups() {
+    var targets = (gestureCatalog() || {}).targets || {};
+    function listed(kind, prefix, template) {
+      var list = Array.isArray(targets[kind]) ? targets[kind] : [];
+      return list.filter(function (t) { return t && t.target; }).map(function (t) {
+        return [prefix + ":" + String(t.target), template(String(t.name || t.target))];
+      });
+    }
+    return [
+      ["navigation", cfg.i18nText("configure.gestures.group.navigation", "Navigation"), [
+        ["back", cfg.i18nText("configure.gestures.action.back", "Back")],
+        ["next_view", cfg.i18nText("configure.gestures.action.next_view", "Next view")],
+        ["previous_view", cfg.i18nText("configure.gestures.action.previous_view", "Previous view")],
+        ["default_dashboard", cfg.i18nText("configure.gestures.action.default_dashboard", "Default dashboard")],
+        ["reload", cfg.i18nText("configure.gestures.action.reload", "Reload the page")],
+        ["search", cfg.i18nText("configure.gestures.action.search", "Quick search")]]],
+      ["dashboards", cfg.i18nText("configure.gestures.group.dashboards", "Dashboards"), listed("dashboards", "dashboard", function (name) {
+        return cfg.i18nText("configure.gestures.target.dashboard", "Open {name}", { name: name });
+      })],
+      ["screen", cfg.i18nText("configure.gestures.group.screen", "Screen"), [
+        ["wake", cfg.i18nText("configure.gestures.action.wake", "Wake the screen")],
+        ["screen_off", cfg.i18nText("configure.gestures.action.screen_off", "Turn the screen off")],
+        ["screensaver", cfg.i18nText("configure.gestures.action.screensaver", "Start or stop the screensaver")],
+        ["brightness_up", cfg.i18nText("configure.gestures.action.brightness_up", "Brightness up")],
+        ["brightness_down", cfg.i18nText("configure.gestures.action.brightness_down", "Brightness down")]]],
+      ["panel", cfg.i18nText("configure.gestures.group.panel", "Panel"), [
+        ["navbar", cfg.i18nText("configure.gestures.action.navbar", "Show navigation bar")],
+        ["settings", cfg.i18nText("configure.gestures.action.settings", "Open panel settings")],
+        ["launcher", cfg.i18nText("configure.gestures.action.launcher", "App launcher")],
+        ["lock", cfg.i18nText("configure.gestures.action.lock", "Lock or unlock the dashboard")],
+        ["guide", cfg.i18nText("configure.gestures.action.guide", "Show the gesture guide")]]],
+      ["cameras", cfg.i18nText("configure.gestures.group.cameras", "Cameras"), listed("cameras", "camera", function (name) {
+        return cfg.i18nText("configure.gestures.target.camera", "Show {name}", { name: name });
+      })],
+      ["assist", cfg.i18nText("configure.gestures.group.assist", "Assist"), [
+        ["assist", cfg.i18nText("configure.gestures.action.assist", "Start Assist")],
+        ["assist_stop", cfg.i18nText("configure.gestures.action.assist_stop", "Stop Assist")]]],
+      ["scripts", cfg.i18nText("configure.gestures.group.scripts", "Scripts"), listed("scripts", "script", function (name) {
+        return cfg.i18nText("configure.gestures.target.script", "Run {name}", { name: name });
+      })],
+      ["automations", cfg.i18nText("configure.gestures.group.automations", "Automations"), listed("automations", "automation", function (name) {
+        return cfg.i18nText("configure.gestures.target.automation", "Trigger {name}", { name: name });
+      })],
+      ["area", cfg.i18nText("configure.gestures.group.area", "This panel's area"), [
+        ["area:lights_off", cfg.i18nText("configure.gestures.action.area_lights_off", "Lights off in this area")],
+        ["area:lights_on", cfg.i18nText("configure.gestures.action.area_lights_on", "Lights on in this area")]]],
+      ["home_assistant", cfg.i18nText("configure.gestures.group.home_assistant", "Home Assistant"), [
+        ["event", cfg.i18nText("configure.gestures.action.event", "Send a gesture event")]]],
+      ["media", cfg.i18nText("configure.gestures.group.media", "Media"), [
+        ["play_pause", cfg.i18nText("configure.gestures.action.play_pause", "Play or pause this panel's media")]]]
+    ];
+  }
+
+  var GESTURE_TARGET_GROUP = { dashboard: "dashboards", camera: "cameras", script: "scripts", automation: "automations" };
+
+  // The groups with a bound value Home Assistant does not list kept under its own id, as the voice
+  // pipeline picker keeps a pipeline Home Assistant no longer offers.
+  function gestureMenuWith(value) {
+    var groups = gestureMenuGroups();
+    var known = value === "none" || groups.some(function (g) { return g[2].some(function (o) { return o[0] === value; }); });
+    if (value && !known) {
+      var kind = value.indexOf(":") > 0 ? value.slice(0, value.indexOf(":")) : "";
+      var target = kind ? value.slice(kind.length + 1) : value;
+      var catalogue = gestureCatalog();
+      var queried = !!(catalogue && catalogue.targets && catalogue.targets.queried);
+      var text = GESTURE_TARGET_GROUP[kind] && queried
+        ? cfg.i18nText("configure.gestures.target_not_listed", "{target} · not in Home Assistant's list", { target: target })
+        : value;
+      var home = groups.filter(function (g) { return g[0] === GESTURE_TARGET_GROUP[kind]; })[0];
+      if (home) home[2].push([value, text]);
+      else groups.push(["", "", [[value, text]]]);
+    }
+    return groups;
+  }
+
+  function gestureActionName(value) {
+    if (value === "none") return cfg.i18nText("configure.gestures.action.none", "Nothing");
+    var found = null;
+    gestureMenuWith(value).forEach(function (g) { g[2].forEach(function (o) { if (o[0] === value) found = o[1]; }); });
+    return found || value;
+  }
+
+  function gestureActionSelect(value) {
+    var select = cfg.el("select", { class: "pkgsel" });
+    select.appendChild(cfg.el("option", { value: "none", text: cfg.i18nText("configure.gestures.action.none", "Nothing") }));
+    gestureMenuWith(value).forEach(function (g) {
+      if (!g[2].length) return;
+      var parent = g[1] ? cfg.el("optgroup", { label: g[1] }) : select;
+      g[2].forEach(function (o) { parent.appendChild(cfg.el("option", { value: o[0], text: o[1] })); });
+      if (parent !== select) select.appendChild(parent);
+    });
+    select.value = value;
+    return select;
+  }
+
+  function gestureOverrides(f) {
+    try {
+      var parsed = JSON.parse(cfg.values[f.key] || "{}");
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+    } catch (_) {}
+    return {};
+  }
+
+  // Triggers in the card's order. The wave is offered only on a panel with a proximity sensor; a trigger
+  // this panel already overrides always keeps its row, so it can be reset.
+  function gestureTriggers(map) {
+    var catalogue = gestureCatalog();
+    var list = catalogue && Array.isArray(catalogue.triggers) && catalogue.triggers.length ? catalogue.triggers.map(String) : GESTURE_TRIGGERS.slice();
+    var proximity = !!(catalogue && catalogue.proximity === true);
+    list = list.filter(function (t) { return t !== "wave" || proximity || Object.prototype.hasOwnProperty.call(map, t); });
+    Object.keys(map).forEach(function (t) { if (list.indexOf(t) < 0 && GESTURE_TRIGGERS.indexOf(t) >= 0) list.push(t); });
+    return list;
+  }
+
+  function gestureFleetValue(trigger) {
+    var catalogue = gestureCatalog();
+    var fleet = catalogue && catalogue.fleet && typeof catalogue.fleet === "object" ? catalogue.fleet[trigger] : null;
+    return typeof fleet === "string" && fleet ? fleet : null;
+  }
+
+  // Writes the map in trigger order, keeping any key this card does not show.
+  // Per trigger, how many times its choice changed on this page: a pending add owns its trigger only while
+  // this has not moved since it was asked for (a later choice, add or Reset takes ownership away).
+  var gestureEpochs = {};
+
+  function gestureEpoch(trigger) { return gestureEpochs[trigger] || 0; }
+
+  function writeGestureOverrides(f, map) {
+    var before = gestureOverrides(f);
+    GESTURE_TRIGGERS.concat(Object.keys(map), Object.keys(before)).forEach(function (t) {
+      if (before[t] !== map[t]) gestureEpochs[t] = gestureEpoch(t) + 1;
+    });
+    var ordered = {};
+    GESTURE_TRIGGERS.forEach(function (t) { if (Object.prototype.hasOwnProperty.call(map, t)) ordered[t] = map[t]; });
+    Object.keys(map).forEach(function (t) { if (!Object.prototype.hasOwnProperty.call(ordered, t)) ordered[t] = map[t]; });
+    cfg.values[f.key] = JSON.stringify(ordered);
+    cfg.localChange(f.key);
+    cfg.render();
+  }
+
+  // The setting's own control is the "Set for this panel" menu: the gestures with no override of their own.
+  function gestureSetControl(f) {
+    if (cfg.gesturesCatalog === null) loadGestures();
+    var map = gestureOverrides(f);
+    var select = cfg.el("select", { class: "pkgsel" });
+    select.appendChild(cfg.el("option", { value: "", text: cfg.i18nText("configure.gestures.choose", "Choose…") }));
+    gestureTriggers(map).forEach(function (t) {
+      if (!Object.prototype.hasOwnProperty.call(map, t)) select.appendChild(cfg.el("option", { value: t, text: gestureTriggerName(t) }));
+    });
+    select.value = "";
+    select.addEventListener("change", function () {
+      var trigger = select.value;
+      if (!trigger) return;
+      select.disabled = true;
+      // All panels may have changed since the page opened: start the new choice from what it says now.
+      var request = ++cfg.gesturesRequest;
+      // Reserve the trigger: a later Add, choice or Reset moves this on, and this Add then never writes.
+      var epoch = gestureEpochs[trigger] = gestureEpoch(trigger) + 1;
+      // The new choice starts from THIS read's answer only, never the shared cache: another read may
+      // be pending or have failed meanwhile. Unread, it starts from Reload.
+      var add = function (fleet) {
+        var next = gestureOverrides(f);
+        // Only an add still waiting for its trigger writes: once the trigger has a choice (an earlier add
+        // landed, or the owner picked an action), a late answer must not overwrite it.
+        if (gestureEpoch(trigger) !== epoch || Object.prototype.hasOwnProperty.call(next, trigger)) return;
+        next[trigger] = typeof fleet === "string" && fleet && fleet !== "none" ? fleet : "reload";
+        writeGestureOverrides(f, next);
+      };
+      window.PaneldTransport.request("config.gestures").then(function (r) {
+        if (r.outcome !== "applied" || !r.result || typeof r.result !== "object") throw new Error(r.code || r.outcome);
+        if (request === cfg.gesturesRequest) cfg.gesturesCatalog = r.result;
+        var fleet = r.result.fleet && typeof r.result.fleet === "object" ? r.result.fleet[trigger] : null;
+        return fleet;
+      }).catch(function () {
+        if (request === cfg.gesturesRequest) cfg.gesturesCatalog = false;
+        return null;
+      }).then(add);
+    });
+    return select;
+  }
+
+  // A long action name is cut short by its menu, so the row shows it in full under the label.
+  function gestureFullName(value) {
+    var name = gestureActionName(value);
+    return name.length > 20 ? cfg.el("small", { class: "gesture-full-name", text: name }) : null;
+  }
+
+  function gestureOverrideRow(f, trigger, map) {
+    var value = String(map[trigger]);
+    var name = gestureTriggerName(trigger);
+    var pseudo = {
+      key: f.key + "-" + trigger, label: name, summary: gestureTriggerSummary(trigger),
+      help: cfg.i18nText("configure.gestures.help_ha", "Scripts, automations, area actions and the gesture event run in Home Assistant with this panel's name, area and the gesture, so one choice works in every room."),
+      shortDescriptionUsefulInPopover: true, type: "STRING", picker: "gesture_action", tier: f.tier, available: true,
+      labelLanguage: f.labelLanguage, summaryLanguage: f.labelLanguage,
+      gestureField: f, gestureTrigger: trigger, gestureValue: value
+    };
+    var node = cfg.settingRow(pseudo);
+    var status = cfg.el("small", { class: "cfg-row-message gesture-status" }, [
+      cfg.el("span", { class: "pill dot", text: cfg.i18nText("configure.gestures.this_panel", "This panel") })
+    ]);
+    var fleet = gestureFleetValue(trigger);
+    if (fleet) status.appendChild(document.createTextNode(cfg.i18nText("configure.gestures.all_panels_value", "All panels: {action}.", { action: gestureActionName(fleet) }) + " "));
+    var reset = cfg.el("button", {
+      class: "linkbtn", type: "button", id: "cfg-" + f.key + "-" + trigger + "-reset",
+      "aria-label": cfg.i18nText("configure.gestures.reset_label", "Reset {gesture} to the All panels value", { gesture: name }),
+      text: cfg.i18nText("configure.gestures.reset", "Reset")
+    });
+    reset.addEventListener("click", function () {
+      var next = gestureOverrides(f);
+      delete next[trigger];
+      writeGestureOverrides(f, next);
+    });
+    status.appendChild(reset);
+    var label = node.querySelector(".flabel");
+    var full = gestureFullName(value);
+    if (full) label.appendChild(full);
+    label.appendChild(status);
+    return node;
+  }
+
+  function gestureActionControl(f) {
+    var select = gestureActionSelect(f.gestureValue);
+    select.addEventListener("change", function () {
+      var next = gestureOverrides(f.gestureField);
+      next[f.gestureTrigger] = select.value;
+      writeGestureOverrides(f.gestureField, next);
+    });
+    return select;
+  }
+
+  // Every node of the Gestures card for the gesture_overrides setting, in order.
+  function gestureRows(f) {
+    var map = gestureOverrides(f);
+    var triggers = gestureTriggers(map);
+    var nodes = triggers.filter(function (t) { return Object.prototype.hasOwnProperty.call(map, t); })
+      .map(function (t) { return gestureOverrideRow(f, t, map); });
+    var setRow = cfg.settingRow(Object.assign({}, f, {
+      label: cfg.i18nText("configure.gestures.set", "Set for this panel"),
+      summary: cfg.i18nText("configure.gestures.set_summary", "Choose a gesture to do something different here. Everything else follows All panels."),
+      summaryLanguage: f.labelLanguage
+    }));
+    if (cfg.gesturesCatalog === false) {
+      var unavailable = cfg.el("small", { class: "gesture-unavailable", text: cfg.i18nText("configure.gestures.unavailable", "The All panels gestures could not be read from this panel.") });
+      var setLabel = setRow.querySelector(".flabel");
+      setLabel.insertBefore(unavailable, setLabel.querySelector(".cfg-row-message"));
+    }
+    nodes.push(setRow);
+    if (!gestureCatalog()) return nodes;
+    var followed = triggers.filter(function (t) {
+      var fleet = gestureFleetValue(t);
+      return !Object.prototype.hasOwnProperty.call(map, t) && fleet && fleet !== "none";
+    });
+    if (!followed.length) return nodes;
+    var shown = cfg.gesturesShowFollowed === true;
+    var listId = "cfg-" + f.key + "-followed";
+    var more = cfg.el("button", {
+      class: "cfg-more", type: "button", id: "cfg-" + f.key + "-more", "aria-expanded": shown ? "true" : "false", "aria-controls": listId,
+      text: shown ? cfg.i18nText("configure.gestures.hide_followed", "Hide the gestures that follow All panels")
+        : followed.length === 1 ? cfg.i18nText("configure.gestures.show_followed_one", "Show the 1 gesture that follows All panels")
+        : cfg.i18nText("configure.gestures.show_followed", "Show the {count} gestures that follow All panels", { count: followed.length })
+    });
+    more.addEventListener("click", function () {
+      cfg.gesturesShowFollowed = !cfg.gesturesShowFollowed;
+      cfg.render();
+      cfg.configCardGeometryChanged();
+      var again = document.getElementById(more.id);
+      if (again) { try { again.focus({ preventScroll: true }); } catch (_) { again.focus(); } }
+    });
+    nodes.push(more);
+    if (shown) {
+      nodes.push(cfg.el("ul", { class: "gesture-followed", id: listId }, followed.map(function (t) {
+        return cfg.el("li", {}, [cfg.el("span", { text: gestureTriggerName(t) }), cfg.el("span", { text: gestureActionName(gestureFleetValue(t)) })]);
+      })));
+    }
+    return nodes;
+  }
+
   function showRadio(body) {
     cfg.radio = body && body.present ? body : null;
     cfg.render();
@@ -592,4 +939,8 @@
   cfg.voiceWakeWordImportRow = voiceWakeWordImportRow;
   cfg.voiceWakeWordDownloadRow = voiceWakeWordDownloadRow;
   cfg.loadRadio = loadRadio;
+  cfg.loadGestures = loadGestures;
+  cfg.gestureRows = gestureRows;
+  cfg.gestureSetControl = gestureSetControl;
+  cfg.gestureActionControl = gestureActionControl;
 })(window.ConfigurePage);

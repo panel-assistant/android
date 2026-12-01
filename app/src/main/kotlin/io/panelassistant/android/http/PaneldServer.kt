@@ -500,6 +500,13 @@ class PaneldServer internal constructor(
                             )
                         },
                         homeDashboards = { entityLearning.homeDashboardCatalog() },
+                        gestures = {
+                            io.panelassistant.android.gesture.gestureConfigJson(
+                                io.panelassistant.android.gesture.PanelGestureRuntime.fleet(config),
+                                sensors.hasProximity(),
+                                entityLearning.gestureTargets(),
+                            )
+                        },
                         discover = { configDiscoverySuggestions() },
                         rememberDiscovery = { lastHaDiscovery = it },
                     )

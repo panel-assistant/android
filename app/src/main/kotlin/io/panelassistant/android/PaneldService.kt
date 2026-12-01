@@ -1910,12 +1910,12 @@ class PaneldService internal constructor(
                         var accepted = false
                         try {
                             if (
-                                teardownBoundary.isStopping || !config.wakeOnWave || !sensors.proximityReady() ||
+                                teardownBoundary.isStopping || !PanelGestureRuntime.waveEnabled(config) || !sensors.proximityReady() ||
                                 sensors.proximityGeneration() != proximityGeneration ||
                                 config.wakeOnWaveGeneration != settingGeneration
                             ) return@execute
                             accepted = displayPower.screen.wakeIfStillDark(generation) {
-                                !teardownBoundary.isStopping && config.wakeOnWave && sensors.proximityReady() &&
+                                !teardownBoundary.isStopping && PanelGestureRuntime.waveEnabled(config) && sensors.proximityReady() &&
                                     sensors.proximityGeneration() == proximityGeneration &&
                                     config.wakeOnWaveGeneration == settingGeneration
                             } == WakeOutcome.WOKEN

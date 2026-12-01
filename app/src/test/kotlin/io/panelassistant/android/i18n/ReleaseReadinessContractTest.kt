@@ -23,6 +23,8 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
             key in ADB_COMBINATIONS_PENDING_TRANSLATION ||
             // The REST API setting has explicit English fallback records pending its translation pass.
             key in REST_API_PENDING_TRANSLATION ||
+            // The Configure Gestures card has explicit English fallback records pending its translation pass.
+            gesturesPendingTranslation(key) ||
             EarlyAccessReviewHold.holds(locale, key, translated)
 }
 
@@ -39,6 +41,10 @@ internal val ADB_COMBINATIONS_PENDING_TRANSLATION = setOf(
     // Names no opener (the panel cannot tell what opened ADB) and promises no closure.
     "configure.network_adb.external",
 )
+
+/** English records the Configure Gestures card added; the translation pass that reviews them removes this. */
+internal fun gesturesPendingTranslation(key: String): Boolean =
+    key.startsWith("configure.gestures.") || key == "configure.group.gestures" || key.startsWith("settings.gesture_overrides.")
 
 /** English records the REST API setting added; the translation pass that reviews them removes this set. */
 internal val REST_API_PENDING_TRANSLATION = setOf(

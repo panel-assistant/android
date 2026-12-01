@@ -1639,6 +1639,25 @@ class EntityLearningManager(
         }.getOrDefault(HomeDashboardCatalog())
     }
 
+    /** The Configure gesture menu's Home Assistant targets, read with the panel's account; not queried on failure. */
+    internal suspend fun gestureTargets(): io.panelassistant.android.gesture.GestureTargets = withContext(Dispatchers.IO) {
+        val none = io.panelassistant.android.gesture.GestureTargets()
+        if (config.haUrl.isBlank()) return@withContext none
+        val auth = HaCredentialManager.resolve(config)
+        val token = auth.session?.accessToken ?: return@withContext none
+        val route = auth.route ?: return@withContext none
+        runCatching {
+            var targets = none
+            withHaSocket(config, route.url, token, route) { request ->
+                val dashboards = readHomeDashboardCatalog(request).items
+                val states = request(JSONObject().put("type", "get_states")).optJSONArray("result")
+                    ?: error("Home Assistant state list missing result")
+                targets = io.panelassistant.android.gesture.GestureTargets.from(dashboards, states)
+            }
+            targets
+        }.getOrDefault(none)
+    }
+
     internal suspend fun bindLegacyAutoIdentity(
         route: io.panelassistant.android.HaConnectionRoute,
         accepted: io.panelassistant.android.panelassistant.PanelAssistantSession,

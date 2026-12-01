@@ -43,6 +43,12 @@ window.ConfigurePage = {};
   cfg.voiceWakeWordsCatalog = null;
   cfg.voiceWakeWordsRequest = 0;
   cfg.voiceWakeWordImportStatus = "";
+  // The gesture catalogue for the gesture_overrides card (GET config/gestures): the triggers, the All panels
+  // actions and Home Assistant's targets. Same null / false / object convention as the pipeline catalogue.
+  cfg.gesturesCatalog = null;
+  cfg.gesturesRequest = 0;
+  // Whether the card lists the gestures that follow All panels. Viewer-local, never sent.
+  cfg.gesturesShowFollowed = false;
   // The community models the panel offers for download, from the same response, and the one picked.
   cfg.voiceWakeWordDownloads = [];
   cfg.voiceWakeWordDownloadPick = "";

@@ -2,6 +2,8 @@ package io.panelassistant.android.gesture
 
 import android.view.MotionEvent
 import io.panelassistant.android.Config
+import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.config.Validation
 import io.panelassistant.android.fakePreferences
 import io.panelassistant.android.panelassistant.PanelAssistantSharedSettings
 import io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore
@@ -31,6 +33,7 @@ class PanelGestureTouchTest {
         override fun reload() { calls += "reload" }
         override fun dashboard(urlPath: String) { calls += "dashboard:$urlPath" }
         override fun settings() { calls += "settings" }
+        override fun view(step: Int) { calls += "view($step)" }
     }
     private val service = object : PanelGestureDispatcher.Service {
         override fun wake() { calls += "wake" }
@@ -53,7 +56,9 @@ class PanelGestureTouchTest {
         PanelGestureRuntime.clearService(service)
     }
 
-    private fun config(wakeOnWave: Boolean = true) = Config(fakePreferences(mapOf("wake_on_wave" to wakeOnWave)).instance)
+    /** An installed panel's store: an earlier build wrote its schema and its Wake on wave switch. */
+    private fun config(wakeOnWave: Boolean = true) =
+        Config(fakePreferences(mapOf("wake_on_wave" to wakeOnWave, "config_schema" to 18)).instance)
 
     /** The shared map arrives as Panel Assistant sends it, through the real apply and store. */
     private fun Config.applyFleet(bindings: Map<String, String>, revision: Long = 1): Config = apply {
@@ -106,10 +111,11 @@ class PanelGestureTouchTest {
         assertEquals(emptyList<String>(), calls)
     }
 
-    @Test fun withNoFleetMapAWaveWakesOnlyWhileWakeOnWaveIsOn() {
-        assertEquals(PanelGestures.WAKE, PanelGestureRuntime.waveAction(config(wakeOnWave = true), proximityReady = true))
+    @Test fun withNoFleetMapAWaveDoesNothingUnlessWakeOnWaveWasOnBeforeTheUpdate() {
         assertEquals(PanelGestures.NONE, PanelGestureRuntime.waveAction(config(wakeOnWave = false), proximityReady = true))
-        assertEquals(PanelGestures.NONE, PanelGestureRuntime.waveAction(config(wakeOnWave = true), proximityReady = false))
+        val on = config(wakeOnWave = true).also { it.migrateWaveSwitch() }
+        assertEquals(PanelGestures.WAKE, PanelGestureRuntime.waveAction(on, proximityReady = true))
+        assertEquals(PanelGestures.NONE, PanelGestureRuntime.waveAction(on, proximityReady = false))
     }
 
     @Test fun aOneFingerCardTouchReachesThePageUnconsumedWhateverIsBound() {
@@ -229,18 +235,144 @@ class PanelGestureTouchTest {
         assertEquals(emptyList<String>(), calls)
     }
 
-    @Test fun aWaveRunsTheFleetBindingOnlyWhileWakeOnWaveIsOn() {
+    @Test fun aWaveRunsTheFleetBindingUnlessThisPanelSetItsOwn() {
         val bound = mapOf(PanelGestures.WAVE to "script:script.hello")
-        assertEquals("script:script.hello", PanelGestureRuntime.waveAction(config(wakeOnWave = true).applyFleet(bound), proximityReady = true))
-        assertEquals(PanelGestures.NONE, PanelGestureRuntime.waveAction(config(wakeOnWave = false).applyFleet(bound), proximityReady = true))
+        assertEquals("script:script.hello", PanelGestureRuntime.waveAction(config(wakeOnWave = false).override("{}").applyFleet(bound), proximityReady = true))
+        val kept = config(wakeOnWave = true).also { it.migrateWaveSwitch() }.applyFleet(bound)
+        assertEquals(PanelGestures.WAKE, PanelGestureRuntime.waveAction(kept, proximityReady = true))
     }
 
     @Test fun anUnknownActionKeepsTheDefaultAndALaterActionIsAcceptedAndLogged() {
-        val config = config().applyFleet(mapOf(PanelGestures.EDGE_TOP to "launch_rockets", PanelGestures.EDGE_LEFT to "next_view"))
+        val config = config().applyFleet(mapOf(PanelGestures.EDGE_TOP to "launch_rockets", PanelGestures.EDGE_LEFT to "search"))
         assertEquals(PanelGestures.RELOAD, PanelGestureRuntime.action(config, PanelGestures.EDGE_TOP))
         val frame = Frame(config)
         assertEquals("a bound row-2 action is still recognised", listOf(false, true), frame.feedAll(down(5f, 300f, 0), move(60f, 300f, 40)))
         assertEquals("and performs nothing yet", emptyList<String>(), calls)
+    }
+
+    @Test fun twoFingerSwipesStepTheDashboardsViews() {
+        val frame = Frame(config().applyFleet(mapOf(PanelGestures.TWO_LEFT to "next_view", PanelGestures.TWO_RIGHT to "previous_view")))
+        val left = twoFingerSwipe(dx = -60f)
+        assertEquals(List(left.size - 1) { false } + true, frame.feedAll(*left.toTypedArray()))
+        val right = twoFingerSwipe(dx = 60f, start = 1_000)
+        assertEquals(List(right.size - 1) { false } + true, frame.feedAll(*right.toTypedArray()))
+        assertEquals(listOf("view(1)", "view(-1)"), calls)
+    }
+
+    // ---- this panel's own choices ----
+
+    private fun Config.override(value: String): Config = apply {
+        setRaw(requireNotNull(SettingsRegistry.spec(PanelGestures.OVERRIDES_KEY)), value)
+    }
+
+    @Test fun thePanelsOwnChoiceBeatsTheFleetMapAndNothingSwitchesABindingOff() {
+        val config = config()
+            .applyFleet(mapOf(PanelGestures.TWO_DOWN to "back", PanelGestures.TWO_LEFT to "back"))
+            .override("{\"two_down\":\"launcher\",\"two_left\":\"none\"}")
+        val frame = Frame(config)
+        val down = twoFingerSwipe(dy = 60f)
+        assertEquals(List(down.size - 1) { false } + true, frame.feedAll(*down.toTypedArray()))
+        val left = twoFingerSwipe(dx = -60f, start = 1_000)
+        assertEquals("an override of Nothing takes no touch", List(left.size) { false }, frame.feedAll(*left.toTypedArray()))
+        assertEquals(listOf("launcher"), calls)
+        // A trigger the panel does not override still follows the shared map, then the default.
+        assertEquals(PanelGestures.RELOAD, PanelGestureRuntime.action(config, PanelGestures.EDGE_TOP))
+    }
+
+    private fun Config.switchWave(on: Boolean): Config = apply {
+        setRaw(requireNotNull(SettingsRegistry.spec("wake_on_wave")), on.toString())
+    }
+
+    private fun Config.own(): String = gestureOverrides
+
+    @Test fun wakeOnWaveIsTheWaveSeenAsASwitch() {
+        // All panels: Nothing (the default). On is this panel's own Wake; off removes it.
+        val config = config(wakeOnWave = false).override("{}")
+        assertFalse(config.wakeOnWave)
+        config.switchWave(true)
+        assertEquals("{\"wave\":\"wake\"}", config.own())
+        assertTrue(config.wakeOnWave)
+        assertEquals(PanelGestures.WAKE, PanelGestureRuntime.waveAction(config, proximityReady = true))
+        config.switchWave(false)
+        assertEquals("{}", config.own())
+        assertEquals(PanelGestures.NONE, PanelGestureRuntime.waveAction(config, proximityReady = true))
+
+        // All panels: Wake. Off is this panel's own Nothing; on again removes it.
+        val waking = config(wakeOnWave = false).override("{}").applyFleet(mapOf(PanelGestures.WAVE to PanelGestures.WAKE))
+        assertTrue(waking.wakeOnWave)
+        waking.switchWave(false)
+        assertEquals("{\"wave\":\"none\"}", waking.own())
+        waking.switchWave(true)
+        assertEquals("{}", waking.own())
+    }
+
+    @Test fun thePanelsOwnWaveRunsAndResetFollowsAllPanels() {
+        val config = config(wakeOnWave = false).override("{\"wave\":\"event\"}")
+            .applyFleet(mapOf(PanelGestures.WAVE to PanelGestures.WAKE))
+        assertEquals("event", PanelGestureRuntime.waveAction(config, proximityReady = true))
+        assertTrue(config.wakeOnWave)
+        // Reset: no choice of its own, so the wave does what All panels says, whatever the old switch held.
+        config.override("{}")
+        assertEquals(PanelGestures.WAKE, PanelGestureRuntime.waveAction(config, proximityReady = true))
+        assertTrue(PanelGestureRuntime.waveEnabled(config))
+    }
+
+    @Test fun aNewPanelHasNoWaveOfItsOwnAndFollowsAllPanels() {
+        val fresh = Config(fakePreferences(emptyMap()).instance).applyFleet(mapOf(PanelGestures.WAVE to PanelGestures.WAKE))
+        assertEquals("{}", fresh.own())
+        fresh.migrateWaveSwitch()
+        assertEquals("{}", fresh.own())
+        assertEquals(PanelGestures.WAKE, PanelGestureRuntime.waveAction(fresh, proximityReady = true))
+    }
+
+    @Test fun theStartupMigrationReadsInstallEvidenceBeforeItWritesTheSchema() {
+        val fresh = Config(fakePreferences(emptyMap()).instance)
+        fresh.migrateLiveStore()
+        fresh.applyFleet(mapOf(PanelGestures.WAVE to PanelGestures.WAKE))
+        assertEquals("a new panel follows All panels", "{}", fresh.own())
+        assertEquals(PanelGestures.WAKE, PanelGestureRuntime.waveAction(fresh, proximityReady = true))
+
+        val installedOff = Config(fakePreferences(mapOf("config_schema" to 18)).instance)
+        installedOff.migrateLiveStore()
+        assertEquals("{\"wave\":\"none\"}", installedOff.own())
+        val installedOn = Config(fakePreferences(mapOf("config_schema" to 18, "wake_on_wave" to true)).instance)
+        installedOn.migrateLiveStore()
+        assertEquals("{\"wave\":\"wake\"}", installedOn.own())
+        installedOn.migrateLiveStore()
+        assertEquals("{\"wave\":\"wake\"}", installedOn.own())
+    }
+
+    @Test fun anUpdateKeepsAWaveThatWasOnAsThisPanelsOwnWakeOnce() {
+        val on = config(wakeOnWave = true)
+        assertEquals("before the migration it already reads as its own Wake", "{\"wave\":\"wake\"}", on.own())
+        on.migrateWaveSwitch()
+        assertEquals("{\"wave\":\"wake\"}", on.own())
+        on.override("{}")
+        on.migrateWaveSwitch()
+        assertEquals("once only", "{}", on.own())
+        // Off stays off even where All panels says Wake (as a store saved with every default does).
+        val off = config(wakeOnWave = false).applyFleet(mapOf(PanelGestures.WAVE to PanelGestures.WAKE))
+        assertEquals("{\"wave\":\"none\"}", off.own())
+        assertEquals(PanelGestures.NONE, PanelGestureRuntime.waveAction(off, proximityReady = true))
+        off.migrateWaveSwitch()
+        assertEquals("{\"wave\":\"none\"}", off.own())
+        off.override("{}")
+        assertEquals("reset follows All panels", PanelGestures.WAKE, PanelGestureRuntime.waveAction(off, proximityReady = true))
+        val chosen = config(wakeOnWave = true).override("{\"wave\":\"event\"}").also { it.migrateWaveSwitch() }
+        assertEquals("{\"wave\":\"event\"}", chosen.own())
+    }
+
+    @Test fun aPanelsOwnChoicesAreValidatedAndStoredInTheContractsOrder() {
+        val spec = requireNotNull(SettingsRegistry.spec(PanelGestures.OVERRIDES_KEY))
+        assertEquals("{}", spec.default)
+        assertEquals(
+            Validation.Ok("{\"edge_top\":\"back\",\"wave\":\"none\"}"),
+            spec.validate("{\"wave\":\"none\",\"edge_top\":\"back\"}"),
+        )
+        listOf(
+            "[]", "not json", "{\"three_up\":\"back\"}", "{\"two_up\":\"launch_rockets\"}",
+            "{\"two_up\":7}", "{\"two_up\":\"script:light.porch\"}",
+        ).forEach { raw -> assertTrue(raw, spec.validate(raw) is Validation.Bad) }
     }
 
     private companion object {

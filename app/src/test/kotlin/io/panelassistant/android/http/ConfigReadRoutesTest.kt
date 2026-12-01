@@ -66,6 +66,7 @@ class ConfigReadRoutesTest {
                         },
                         schemaJson = ::renderSyntheticSchema,
                         homeDashboards = { error("the schema read must not query home dashboards") },
+                        gestures = { error("the schema read must not read gestures") },
                         discover = { error("the schema read must not run discovery") },
                         rememberDiscovery = { error("the schema read must not record discovery") },
                     )

@@ -22,6 +22,8 @@ internal class PanelGestureDispatcher(
         fun reload()
         fun dashboard(urlPath: String)
         fun settings()
+        /** The open dashboard's next view ([step] 1) or previous view (-1), wrapping round. */
+        fun view(step: Int)
     }
 
     interface Service {
@@ -43,6 +45,8 @@ internal class PanelGestureDispatcher(
             action == "back" -> host.back()
             action == "default_dashboard" -> host.defaultDashboard()
             action == PanelGestures.RELOAD -> host.reload()
+            action == "next_view" -> host.view(1)
+            action == "previous_view" -> host.view(-1)
             action == PanelGestures.WAKE -> host.wake()
             action == "screen_off" -> host.screenOff()
             action == "brightness_up" -> host.brightness(up = true)
@@ -91,15 +95,28 @@ internal object PanelGestureRuntime {
         return PanelGestures.fromJson(raw).also { parsed = raw to it }
     }
 
-    fun action(config: Config, trigger: String): String = PanelGestures.effective(trigger, fleet(config))
+    @Volatile private var ownParsed: Pair<String?, Map<String, String>> = null to emptyMap()
+
+    /** This panel's own choices, empty when it has none. Parsed once per stored value. */
+    fun overrides(config: Config): Map<String, String> {
+        val raw = config.gestureOverrides
+        val last = ownParsed
+        if (last.first == raw) return last.second
+        return PanelGestures.fromJson(raw).also { ownParsed = raw to it }
+    }
+
+    fun action(config: Config, trigger: String): String =
+        PanelGestures.effective(trigger, fleet(config), overrides(config))
 
     /**
-     * What a proximity wave does. Until the per-panel override replaces it, `wake_on_wave` still gates the wave:
-     * off, it does nothing, as before; on, it runs the shared `wave` binding, Wake by default. The service acts
-     * on it only while the screen is off.
+     * What a proximity wave does: this panel's `wave` action (its own choice, else the shared binding, Wake by
+     * default). Wake on wave is that action seen as a switch. The service acts on it only while the screen is off.
      */
     fun waveAction(config: Config, proximityReady: Boolean): String =
-        if (!config.wakeOnWave || !proximityReady) PanelGestures.NONE else action(config, PanelGestures.WAVE)
+        if (!proximityReady) PanelGestures.NONE else action(config, PanelGestures.WAVE)
+
+    /** Whether the wave acts at all. */
+    fun waveEnabled(config: Config): Boolean = action(config, PanelGestures.WAVE) != PanelGestures.NONE
 
     private fun page(): PanelGestureDispatcher.Page? = page?.second ?: null.also { Log.i(TAG, "no dashboard for the gesture") }
     private fun service(): PanelGestureDispatcher.Service? = service ?: null.also { Log.i(TAG, "no service for the gesture") }
@@ -110,6 +127,7 @@ internal object PanelGestureRuntime {
         override fun reload() { page()?.reload() }
         override fun dashboard(urlPath: String) { page()?.dashboard(urlPath) }
         override fun settings() { page()?.settings() }
+        override fun view(step: Int) { page()?.view(step) }
         override fun wake() { service()?.wake() }
         override fun screenOff() { service()?.screenOff() }
         override fun brightness(up: Boolean) { service()?.brightness(up) }

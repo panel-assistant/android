@@ -6,6 +6,7 @@ import io.panelassistant.android.i18n.AppLocale
 import io.panelassistant.android.util.AndroidInput
 import io.panelassistant.android.util.DashboardPath
 import io.panelassistant.android.util.DashboardTheme
+import io.panelassistant.android.gesture.PanelGestures
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -254,6 +255,24 @@ object SettingsRegistry {
         return Validation.Ok(normalized.toString())
     }
 
+    /** `gesture_overrides`: a JSON object of trigger to action, both from the shared gesture contract.
+     *  Re-serialized in the contract's trigger order, so the stored value is stable. */
+    private fun validateGestureOverrides(raw: String): Validation {
+        val obj = try {
+            JSONObject(raw)
+        } catch (e: JSONException) {
+            return Validation.Bad("gesture_overrides: expected a JSON object of gesture to action")
+        }
+        for (key in obj.keys()) {
+            if (key !in PanelGestures.TRIGGERS) return Validation.Bad("gesture_overrides: \"$key\" is not a gesture")
+            val value = obj.opt(key) as? String
+            if (value == null || !PanelGestures.supported(value)) {
+                return Validation.Bad("gesture_overrides: $key: not an action this panel knows")
+            }
+        }
+        return Validation.Ok(PanelGestures.toJson(PanelGestures.fromJson(raw)))
+    }
+
     // Closed value sets: the stable wire code beside the label the stored setting has always used. Declared ahead of SPECS, which reads them during initialisation.
     const val PRESENCE_MODE_KEY = io.panelassistant.android.PresenceMode.KEY
     const val LEGACY_AUTO_SLEEP_SOURCE_KEY = "auto_sleep_source"
@@ -422,6 +441,17 @@ object SettingsRegistry {
             ha = haEntity("switch", "wake_on_wave") {
                 entityCategory("config")
             },
+        ),
+        // This panel's own gesture choices, over the map Panel Assistant gives every panel. Each entry is a
+        // trigger and action of the shared gesture contract; a trigger left out follows All panels.
+        SettingSpec(
+            key = PanelGestures.OVERRIDES_KEY, type = SettingType.STRING, group = "Gestures",
+            picker = PanelGestures.OVERRIDES_KEY,
+            tier = Tier.BASIC, summary = "Gestures that do something different on this panel.",
+            label = "Gestures on this panel", default = "{}", scope = Scope.DEVICE,
+            maxChars = 4_096,
+            help = "A gesture set here does this panel's own action. Every other gesture does what All panels says in Panel Assistant.",
+            validate = ::validateGestureOverrides,
         ),
         SettingSpec(
             key = "kiosk_lock", type = SettingType.BOOL, group = "Behaviour",

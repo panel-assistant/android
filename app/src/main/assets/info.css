@@ -592,6 +592,11 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 /* Package pickers can have very long option text (label · pkg); cap them to their column so the label
    isn't crushed into many wrapped lines — the select truncates the shown value, the dropdown shows it all. */
 .frow select.pkgsel{min-width:0;max-width:100%;text-overflow:ellipsis}
+/* Gestures card: the shared pill and a Reset link in a row's status line, and the gestures that follow All panels. */
+.cfg-row-message .pill{margin-right:6px}
+.linkbtn{font:inherit;color:var(--accent2);background:none;border:0;padding:0;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.gesture-followed{list-style:none;margin:4px 0 0;padding:0;font-size:.8rem;color:var(--dim)}
+.gesture-followed li{display:flex;justify-content:space-between;gap:10px;padding:3px 0;overflow-wrap:anywhere}
 /* The Area picker wraps its native select for its HA-owned explanatory note. Constrain that wrapper,
    not only the select, otherwise a long area name can make the browser-owned popup escape its card. */
 .frow .fctl .ha-area-picker{width:min(260px,100%);min-width:0;max-width:100%}

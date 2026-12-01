@@ -57,6 +57,7 @@
     "settings": ["POST config", { H: JSON_ANSWER }],
     "config.schema": "GET config/schema", "config.discovery": "GET config/discovery", "config.ha_area": "GET config/ha-area",
     "config.home_dashboards": "GET config/home-dashboards",
+    "config.gestures": "GET config/gestures",
     "config.export": "GET config/export",
     "config.import": ["POST config/import", { b: "raw" }],
     "config.revisions": "GET config/revisions", "config.revisions.restore": "POST config/revisions/{id}/restore",

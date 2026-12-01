@@ -110,6 +110,9 @@
       cfg.loadHomeDashboards();
       cfg.voicePipelinesCatalog = null;
       cfg.loadVoicePipelines();
+      // Home Assistant's dashboards, cameras, scripts and automations name the gesture targets.
+      cfg.gesturesCatalog = null;
+      cfg.loadGestures();
     }
     if (keys.indexOf("zigbee_router") >= 0) cfg.loadRadio();
   }

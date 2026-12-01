@@ -12302,6 +12302,411 @@
       "text": "L’API HTTP du panneau pour vos scripts. Panel Assistant n’en a pas besoin.",
       "sourceHash": "ba06a9e1c26c2b602898682603ee714db1a9d0bc87e7a84e3bbf2aac290cb451",
       "state": "machine-cross-checked"
+    },
+    "configure.group.gestures": {
+      "text": "Gestures",
+      "sourceHash": "19f425135f78d2b1d6874131c4f7e2a73fd064057c651e08d388449ebf18c606",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger.edge_top": {
+      "text": "Top edge, pull down",
+      "sourceHash": "b31f5d091349eba338db6533c303325691b79c5c9f67734865090894d42dcf7d",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger_summary.edge_top": {
+      "text": "Start within 24 dp of the top edge and pull down.",
+      "sourceHash": "7751f71ed7198a669ff1dc78b7191ac5402a9ae38f6e3cd0ba99fa6514a2cd83",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger.edge_left": {
+      "text": "Left edge, swipe in",
+      "sourceHash": "170e4da1499cff8ccc4504ed94f7142ff06b9acaf6b99d7256b02d1c5705285a",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger_summary.edge_left": {
+      "text": "One finger from the left edge.",
+      "sourceHash": "68e768a8eaa88444c3b34da9c5f4615cd80a8b95ee50890f799ad6f55714802a",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger.edge_right": {
+      "text": "Right edge, swipe in",
+      "sourceHash": "1cd322a3e7b9c0fa74d52c91fad776bbed8b5e651a8b0ebb3912e6d787e0cece",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger_summary.edge_right": {
+      "text": "One finger from the right edge.",
+      "sourceHash": "ecbab07969e76349dbb2f64afea08f6523160fcd50542e99729587ee34517426",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger.two_left": {
+      "text": "Two fingers, swipe left",
+      "sourceHash": "04f66e702e45e7b27e1d8f78bc94f0bd7affd714903c48af0a7ae16a603a8c2e",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger_summary.two_left": {
+      "text": "Anywhere on the dashboard.",
+      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger.two_right": {
+      "text": "Two fingers, swipe right",
+      "sourceHash": "ba201c9fd92404dd0a59f7542ef2389dc6a41740fc177a2d1ff57e53cd6cae7c",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger_summary.two_right": {
+      "text": "Anywhere on the dashboard.",
+      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger.two_up": {
+      "text": "Two fingers, swipe up",
+      "sourceHash": "a5f781f463e4a231c803348a2f426cecefb29b7d696dc61949175072b6db70a7",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger_summary.two_up": {
+      "text": "Anywhere on the dashboard.",
+      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger.two_down": {
+      "text": "Two fingers, swipe down",
+      "sourceHash": "0dff38366501a72cd1bd948d4bd43b18db6ef152d51cf85d8c121411d39a06e8",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger_summary.two_down": {
+      "text": "Anywhere on the dashboard.",
+      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger.two_double_tap": {
+      "text": "Two fingers, double tap",
+      "sourceHash": "93014f7d6ab5d4c762022661cf1127f5b31cf5f61105c1af47eaf3137985c980",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger_summary.two_double_tap": {
+      "text": "Anywhere on the dashboard.",
+      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger.hold_top_left": {
+      "text": "Hold top-left corner",
+      "sourceHash": "91239aa248c21843a0a14b877c2854c1975546620f04822f961ebff3c5572844",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger_summary.hold_top_left": {
+      "text": "About one second. Seven quick taps here still unlock the dashboard lock.",
+      "sourceHash": "5c48279cfcbced84f42f5481e926b158e37cafcf430a6730a38044cd68e8f78e",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger.hold_top_right": {
+      "text": "Hold top-right corner",
+      "sourceHash": "a44c1de6813519c75dcaa489e9e8151ff41c6f05276c93fd3b338594f35ea39a",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger_summary.hold_top_right": {
+      "text": "About one second.",
+      "sourceHash": "03657c6634bdd5395b1dd4e31c1e47d678cefa24487557689f8808af372d6e63",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger.hold_bottom_left": {
+      "text": "Hold bottom-left corner",
+      "sourceHash": "c3055f8d7dea711ea91cd8c3c7c54014d658050c8632f48fb491f2d12e1ef09a",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger_summary.hold_bottom_left": {
+      "text": "About one second.",
+      "sourceHash": "03657c6634bdd5395b1dd4e31c1e47d678cefa24487557689f8808af372d6e63",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger.hold_bottom_right": {
+      "text": "Hold bottom-right corner",
+      "sourceHash": "ae6c6a163c5e4cafa1f13a82f9feebfa2131fa4766c384ae088df8be6c6514e0",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger_summary.hold_bottom_right": {
+      "text": "About one second.",
+      "sourceHash": "03657c6634bdd5395b1dd4e31c1e47d678cefa24487557689f8808af372d6e63",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger.wave": {
+      "text": "Wave while dark",
+      "sourceHash": "87936eb7089e3d19a88ec527534a26ac24332a200f76932b700b37348d870d8f",
+      "state": "english-fallback"
+    },
+    "configure.gestures.trigger_summary.wave": {
+      "text": "A hand passed over the panel while the screen is off. Panels with a proximity sensor only.",
+      "sourceHash": "5f7a515c854359e85a5556ddecae9a09b3ee4f484ab52b6697798b3afba7aa7d",
+      "state": "english-fallback"
+    },
+    "configure.gestures.action.none": {
+      "text": "Nothing",
+      "sourceHash": "67e1bca0889ba21ce995cb2e05f0a0f19aad003a39ddcd8a336eaadb9c8a1b4f",
+      "state": "english-fallback"
+    },
+    "configure.gestures.action.back": {
+      "text": "Back",
+      "sourceHash": "76900f1bfd16c8d4dd3d25e6f46638d7165aee23883ccea6bfe071c514421769",
+      "state": "english-fallback"
+    },
+    "configure.gestures.action.next_view": {
+      "text": "Next view",
+      "sourceHash": "37d655edd1fec225bdea4e95eb2281bc9e1cd87e958316fc5653ef5b052ef590",
+      "state": "english-fallback"
+    },
+    "configure.gestures.action.previous_view": {
+      "text": "Previous view",
+      "sourceHash": "7c57bf9dbb757fd6f2795a648e59695b1df208822aa320a374546fc901a9bc87",
+      "state": "english-fallback"
+    },
+    "configure.gestures.action.default_dashboard": {
+      "text": "Default dashboard",
+      "sourceHash": "4913c67008f3ac58e570bd6ad4335646c4aa83985939b355bf7b7e5b06735817",
+      "state": "english-fallback"
+    },
+    "configure.gestures.action.reload": {
+      "text": "Reload the page",
+      "sourceHash": "fdb615579fd060a0426aa7deaeb1e67dcd274d3d22340ab71ba3b5f224bdb88b",
+      "state": "english-fallback"
+    },
+    "configure.gestures.action.search": {
+      "text": "Quick search",
+      "sourceHash": "7d186b29779eee7f661d3d81ce1e8cc0cdeb9fd6914d391236eac867147f8a1e",
+      "state": "english-fallback"
+    },
+    "configure.gestures.action.wake": {
+      "text": "Wake the screen",
+      "sourceHash": "56f02b29b1ab23bf39c5d1937cbf27bc5e36b5527e04d21b5cfa79d7cc967ef3",
+      "state": "english-fallback"
+    },
+    "configure.gestures.action.screen_off": {
+      "text": "Turn the screen off",
+      "sourceHash": "60b978d865ae80e7c940b2fd6f15f6be66519be121bd614978f2edc29658cf2d",
+      "state": "english-fallback"
+    },
+    "configure.gestures.action.screensaver": {
+      "text": "Start or stop the screensaver",
+      "sourceHash": "9dcb13d7840ac3b40693f738f56cb34c9c79da7a0ef8c6e606236d13cfccb4ce",
+      "state": "english-fallback"
+    },
+    "configure.gestures.action.brightness_up": {
+      "text": "Brightness up",
+      "sourceHash": "8ec60b0889be8db021ae3da6d11e46f11dbedfaee2d05277d67142758031b282",
+      "state": "english-fallback"
+    },
+    "configure.gestures.action.brightness_down": {
+      "text": "Brightness down",
+      "sourceHash": "02012c97e8ae41f383022a04b9f45db6b19af452b1acf4c2fd59c031a9b5b5ee",
+      "state": "english-fallback"
+    },
+    "configure.gestures.action.navbar": {
+      "text": "Show navigation bar",
+      "sourceHash": "e790ac719ea6d376c8d8488dc85d4c593592d62706661ebdf440c5bc53a223f1",
+      "state": "english-fallback"
+    },
+    "configure.gestures.action.settings": {
+      "text": "Open panel settings",
+      "sourceHash": "c6330de5351ce17edd287eaabd5723dd21ae9fb619898fd5163d5375eef7c5d1",
+      "state": "english-fallback"
+    },
+    "configure.gestures.action.launcher": {
+      "text": "App launcher",
+      "sourceHash": "b559ca8dd4023dd67928859f91c1b68ac277c7223badb1c654db8e2fc6d0aca3",
+      "state": "english-fallback"
+    },
+    "configure.gestures.action.lock": {
+      "text": "Lock or unlock the dashboard",
+      "sourceHash": "76fbc012674b740a64eed615bab99aa1813766593d3323f0a9dd9e173a8945b2",
+      "state": "english-fallback"
+    },
+    "configure.gestures.action.guide": {
+      "text": "Show the gesture guide",
+      "sourceHash": "452255e87a05667e69ec48af3bb5df44262db1600a8c9d73479856b4e39f41f7",
+      "state": "english-fallback"
+    },
+    "configure.gestures.action.assist": {
+      "text": "Start Assist",
+      "sourceHash": "13f546b9555e88fabd9d338f3b9a42a497213a02cd1a8577f589ff5dcfde4084",
+      "state": "english-fallback"
+    },
+    "configure.gestures.action.assist_stop": {
+      "text": "Stop Assist",
+      "sourceHash": "b403c50c7178e758c702b8ccd676dad5f0eedc127bedf14e7f0d2e7d037ae0f6",
+      "state": "english-fallback"
+    },
+    "configure.gestures.action.area_lights_off": {
+      "text": "Lights off in this area",
+      "sourceHash": "7945cab4cb5cf98b1f5cbc130464969d1e122bcc4a15d6a3416839b0f8e80c6a",
+      "state": "english-fallback"
+    },
+    "configure.gestures.action.area_lights_on": {
+      "text": "Lights on in this area",
+      "sourceHash": "aba800fb8961e5cea8be69b5cfa33c6bd26a38330d3ce88e22011bfe7e15a5bd",
+      "state": "english-fallback"
+    },
+    "configure.gestures.action.event": {
+      "text": "Send a gesture event",
+      "sourceHash": "0b521c20a580d5f19db051ec89c649473e8d75563aa642e72c8d05f1e2324b12",
+      "state": "english-fallback"
+    },
+    "configure.gestures.action.play_pause": {
+      "text": "Play or pause this panel's media",
+      "sourceHash": "b6332525347618b2b3ac626f0d1b5e7247856687b9632f50978c0db327d83c4a",
+      "state": "english-fallback"
+    },
+    "configure.gestures.group.navigation": {
+      "text": "Navigation",
+      "sourceHash": "3db65f8c2a7d1861b4bca37da3adec5aa7905931eb6faddbc595a35f75e6ca40",
+      "state": "english-fallback"
+    },
+    "configure.gestures.group.dashboards": {
+      "text": "Dashboards",
+      "sourceHash": "a53bcafb67d960dfa5c39237f0ec8ed84f32b49ed717e09913441d86ebaa327a",
+      "state": "english-fallback"
+    },
+    "configure.gestures.group.screen": {
+      "text": "Screen",
+      "sourceHash": "6e56137e21d3222a2e3135fc3458286fc3fb6b2e2c679e9ae28db268fe982af7",
+      "state": "english-fallback"
+    },
+    "configure.gestures.group.panel": {
+      "text": "Panel",
+      "sourceHash": "d0d91173008b6f839a8380e77582a9072bef1d0971459683f35ca072792818f5",
+      "state": "english-fallback"
+    },
+    "configure.gestures.group.cameras": {
+      "text": "Cameras",
+      "sourceHash": "a9b675db7c20dfbdc4a742e2b59345ed29b2530f02d4cef11519c2154c08da61",
+      "state": "english-fallback"
+    },
+    "configure.gestures.group.assist": {
+      "text": "Assist",
+      "sourceHash": "ac9e2cacfba09524c9ce8f3c7ed4a567ddf99881b99e412423ed7d38a2dfc181",
+      "state": "english-fallback"
+    },
+    "configure.gestures.group.scripts": {
+      "text": "Scripts",
+      "sourceHash": "8d0e6b4ab60543cfb39c28fc2f8bc370ec1291fd6fc9ee2ab089c460b50710b5",
+      "state": "english-fallback"
+    },
+    "configure.gestures.group.automations": {
+      "text": "Automations",
+      "sourceHash": "ad1fb9ec0cb3c7a4747e4c161c83af164f3f49b2b88ed79f26c2af640a7af57e",
+      "state": "english-fallback"
+    },
+    "configure.gestures.group.area": {
+      "text": "This panel's area",
+      "sourceHash": "dae3a6c0bb5cb468e0a52ba78fdb4d8fc692b931ec2d7131851e8ae608ee981d",
+      "state": "english-fallback"
+    },
+    "configure.gestures.group.home_assistant": {
+      "text": "Home Assistant",
+      "sourceHash": "2a366abb0cd47f51f3725bf0fb7ebcb4fefa6e20f4971e25fe2bb8da8145ce2b",
+      "state": "english-fallback"
+    },
+    "configure.gestures.group.media": {
+      "text": "Media",
+      "sourceHash": "d357175cfe8978d39b0f86552dcd9404973493e2816101d9ff6c05ee248ef6bd",
+      "state": "english-fallback"
+    },
+    "configure.gestures.target.dashboard": {
+      "text": "Open {name}",
+      "sourceHash": "f687d18152a5b541e172a5468106160deb5dd30fdee78ecb4596cdc835a4c013",
+      "state": "english-fallback"
+    },
+    "configure.gestures.target.camera": {
+      "text": "Show {name}",
+      "sourceHash": "94cf7a9396b0b6468e9d130ca2ea73ca85eb19f59e7b23d998c31b2c49939a5c",
+      "state": "english-fallback"
+    },
+    "configure.gestures.target.script": {
+      "text": "Run {name}",
+      "sourceHash": "7e8d49b80b7db8ae0f9f855dcea020d9a124fca1f7bf1ecb15a63ed0a88afb11",
+      "state": "english-fallback"
+    },
+    "configure.gestures.target.automation": {
+      "text": "Trigger {name}",
+      "sourceHash": "8e3e9cfd84cd5910747f3b0722f6c5fbd348d2dbd8feddd6438f71ffcceea702",
+      "state": "english-fallback"
+    },
+    "configure.gestures.target_not_listed": {
+      "text": "{target} · not in Home Assistant's list",
+      "sourceHash": "8fd56b6ad3b934b260140100363ea189ac3709a4fd7c8d17d4d694da69bede09",
+      "state": "english-fallback"
+    },
+    "configure.gestures.this_panel": {
+      "text": "This panel",
+      "sourceHash": "07b0bb2d72884e16eacd20c0500f0118952f2b0c04adfd3827b66e4286178bf4",
+      "state": "english-fallback"
+    },
+    "configure.gestures.all_panels_value": {
+      "text": "All panels: {action}.",
+      "sourceHash": "130911b123f42b6980b0a63cebbb180eac30dd05745824e45f508b894d002e34",
+      "state": "english-fallback"
+    },
+    "configure.gestures.reset": {
+      "text": "Reset",
+      "sourceHash": "daee7606b339f3c339076fe2c9f372a3ff40c8ee896005d829c7481b64ca5303",
+      "state": "english-fallback"
+    },
+    "configure.gestures.reset_label": {
+      "text": "Reset {gesture} to the All panels value",
+      "sourceHash": "33113638c5eba10d7d23d30fb432957adfb7561aaf9b7ed0666f30143e082525",
+      "state": "english-fallback"
+    },
+    "configure.gestures.set": {
+      "text": "Set for this panel",
+      "sourceHash": "707466cec0c67bc399c0a2aa00b2e1ff6a279dcd84bc7bad9d033929762f32a9",
+      "state": "english-fallback"
+    },
+    "configure.gestures.set_summary": {
+      "text": "Choose a gesture to do something different here. Everything else follows All panels.",
+      "sourceHash": "62ba5e0ab14f8d150b2d514e3fabddf760e9cfd878892a364528394cc1f606eb",
+      "state": "english-fallback"
+    },
+    "configure.gestures.choose": {
+      "text": "Choose…",
+      "sourceHash": "7ca41615c19be38d63b5defd85e2db57712e18014c8d9e985f449245c0fdabc4",
+      "state": "english-fallback"
+    },
+    "configure.gestures.show_followed": {
+      "text": "Show the {count} gestures that follow All panels",
+      "sourceHash": "1c18c44d31286db230d45ebce831b51515228f76414dd80e3f1f64c9523d8495",
+      "state": "english-fallback"
+    },
+    "configure.gestures.show_followed_one": {
+      "text": "Show the 1 gesture that follows All panels",
+      "sourceHash": "6bd3ba4311b8eb892c8b8aa2462a9e0f10012c04acb54c32a716770cc1c3a1a8",
+      "state": "english-fallback"
+    },
+    "configure.gestures.hide_followed": {
+      "text": "Hide the gestures that follow All panels",
+      "sourceHash": "8df6a3b40a62ec8dbcedabf14170b3bd3aee8f9360ce884a60577cebb063b146",
+      "state": "english-fallback"
+    },
+    "configure.gestures.help_ha": {
+      "text": "Scripts, automations, area actions and the gesture event run in Home Assistant with this panel's name, area and the gesture, so one choice works in every room.",
+      "sourceHash": "f2d6d67a844ffa63ac96e34dea898a0ee66f5809628839869858d0e36e4f77ef",
+      "state": "english-fallback"
+    },
+    "configure.gestures.unavailable": {
+      "text": "The All panels gestures could not be read from this panel.",
+      "sourceHash": "a7b4ecb82dd3e7869e8de78142b2af6382956edcc7622c78e868844752685ddd",
+      "state": "english-fallback"
+    },
+    "settings.gesture_overrides.label": {
+      "text": "Gestures on this panel",
+      "sourceHash": "c71843d2e0a6b829faf0d83d7597c5a159abba90942204ad8e8f43b8fa90e419",
+      "state": "english-fallback"
+    },
+    "settings.gesture_overrides.summary": {
+      "text": "Gestures that do something different on this panel.",
+      "sourceHash": "2e58a818460807a32a58dd9f0b76fc481074b066d559a884a8a1b2fc3bc0f7a3",
+      "state": "english-fallback"
+    },
+    "settings.gesture_overrides.help": {
+      "text": "A gesture set here does this panel's own action. Every other gesture does what All panels says in Panel Assistant.",
+      "sourceHash": "f216759543ff9660c81af67c634650627c9eb09dd4904e1c1020a0da127a7d8d",
+      "state": "english-fallback"
     }
   }
 }
