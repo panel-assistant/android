@@ -546,12 +546,40 @@ class Config private constructor(
 
     // Wake locally after the learner confirms a deliberate far-to-near-to-far gesture.
     // Opt-in where a proximity sensor exists; touch-to-wake remains available until explicitly enabled.
-    val gestureOverrides: String get() = stringPref(io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY)
-    val wakeOnWave: Boolean get() = boolPref("wake_on_wave")
+    /**
+     * This panel's own gesture choices. Until [migrateWaveSwitch] has run, a Wake on wave left on reads as
+     * this panel's own Wake, so the wave never depends on when the migration ran.
+     */
+    val gestureOverrides: String get() {
+        val stored = stringPref(io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY)
+        if (prefs.getBoolean(WAVE_SWITCH_MIGRATED_PREF, false) || !prefs.getBoolean("wake_on_wave", false)) return stored
+        val own = io.panelassistant.android.gesture.PanelGestures.fromJson(stored)
+        if (io.panelassistant.android.gesture.PanelGestures.WAVE in own) return stored
+        return io.panelassistant.android.gesture.PanelGestures.toJson(own + (io.panelassistant.android.gesture.PanelGestures.WAVE to io.panelassistant.android.gesture.PanelGestures.WAKE))
+    }
+    /**
+     * Wake on wave is the wave gesture seen as a switch: on while this panel's wave does something. The
+     * gesture map holds it; writing the switch writes this panel's own wave choice (see [stage]).
+     */
+    val wakeOnWave: Boolean get() =
+        io.panelassistant.android.gesture.PanelGestureRuntime.action(this, io.panelassistant.android.gesture.PanelGestures.WAVE) != io.panelassistant.android.gesture.PanelGestures.NONE
     val wakeOnWaveGeneration: Long get() = wakeOnWaveEpoch.get()
     fun setWakeOnWave(on: Boolean) {
-        edit { putBoolean("wake_on_wave", on) }
+        edit { stage(this, requireNotNull(SettingsRegistry.spec("wake_on_wave")), on.toString()) }
         wakeOnWaveEpoch.incrementAndGet()
+    }
+
+    /**
+     * One-way, once: a panel whose Wake on wave was on keeps its wave waking, as its own choice, now that the
+     * wave follows the gesture map (Nothing for All panels by default).
+     */
+    fun migrateWaveSwitch() = synchronized(CONFIG_LOCK) {
+        if (prefs.getBoolean(WAVE_SWITCH_MIGRATED_PREF, false)) return@synchronized
+        val own = gestureOverrides
+        edit {
+            putString(io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY, own)
+            putBoolean(WAVE_SWITCH_MIGRATED_PREF, true)
+        }
     }
 
     // Prevent the vendor firmware idle-dimming the backlight at the screen-off timeout (it drops the
@@ -1544,7 +1572,7 @@ class Config private constructor(
 
     /** Current raw string value for a registry key (the active profile's default if unset). */
     fun getRaw(spec: SettingSpec): String = when (spec.type) {
-        SettingType.BOOL -> boolPref(spec.key).toString()
+        SettingType.BOOL -> (if (spec.key == "wake_on_wave") wakeOnWave else boolPref(spec.key)).toString()
         SettingType.INT -> intPref(spec.key).toString()
         SettingType.LONG -> longPref(spec.key).toString()
         SettingType.FLOAT -> {
@@ -1561,6 +1589,7 @@ class Config private constructor(
             // different option set must present as one of THIS build's declared options.
             "dashboard_theme" -> dashboardTheme
             "camera_resolution" -> cameraResolution.wire
+            io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY -> gestureOverrides
             else -> stringPref(spec.key)
         }
     }
@@ -1572,6 +1601,25 @@ class Config private constructor(
         }
         if (spec.key == PresenceMode.KEY && normalized != presenceMode.wire)
             editor.putLong(AUTO_SLEEP_GENERATION_PREF, nextAutoSleepGenerationLocked())
+        // A written choice is the panel's whole own map, so the Wake on wave carry-over is done.
+        if (spec.key == io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY) editor.putBoolean(WAVE_SWITCH_MIGRATED_PREF, true)
+        if (spec.key == "wake_on_wave") {
+            // The switch is this panel's own wave choice: on wakes, unless All panels already does
+            // something; off does nothing, unless All panels already does nothing.
+            val own = io.panelassistant.android.gesture.PanelGestures.fromJson(gestureOverrides) - io.panelassistant.android.gesture.PanelGestures.WAVE
+            val shared = io.panelassistant.android.gesture.PanelGestures.effective(io.panelassistant.android.gesture.PanelGestures.WAVE, io.panelassistant.android.gesture.PanelGestureRuntime.fleet(this))
+            val on = normalized.toBoolean()
+            val choice = when {
+                on == (shared != io.panelassistant.android.gesture.PanelGestures.NONE) -> null
+                on -> io.panelassistant.android.gesture.PanelGestures.WAKE
+                else -> io.panelassistant.android.gesture.PanelGestures.NONE
+            }
+            editor.putString(
+                io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY,
+                io.panelassistant.android.gesture.PanelGestures.toJson(if (choice == null) own else own + (io.panelassistant.android.gesture.PanelGestures.WAVE to choice)),
+            )
+            editor.putBoolean(WAVE_SWITCH_MIGRATED_PREF, true)
+        }
         when (spec.type) {
             SettingType.BOOL -> editor.putBoolean(spec.key, normalized.toBoolean())
             SettingType.INT -> editor.putInt(spec.key, normalized.toIntOrNull() ?: 0)
@@ -1919,6 +1967,8 @@ class Config private constructor(
     companion object {
         internal const val TAG = "ha-paneld/config"
         internal const val PANEL_ASSISTANT_CONNECTION_SEEN_PREF = "migration_notice_connection_seen"
+        /** Set once Wake on wave has become this panel's own wave choice ([migrateWaveSwitch]). */
+        internal const val WAVE_SWITCH_MIGRATED_PREF = "device_local_wave_switch_migrated"
         internal const val REST_API_OPTIONAL_GRANTED_PREF = "rest_api_optional_granted"
         private const val REST_API_MANAGED_PREF = "device_local_rest_api_managed"
         private const val MANAGED_READD_PROOF_PREF = "device_local_managed_readd_proof"

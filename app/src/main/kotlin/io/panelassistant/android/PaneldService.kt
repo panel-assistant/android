@@ -1711,6 +1711,7 @@ class PaneldService internal constructor(
             controls.startUsbDebuggingFeedback()
             controls.startAccessibilityRestore()
             displayPower.startAdaptive()
+            config.migrateWaveSwitch()
             gestures.start()
             EntityLearningRuntime.attach(entityLearning)
             componentOperations.attachSoftwareUpdateObservers()

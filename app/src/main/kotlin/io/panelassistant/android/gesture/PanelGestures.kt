@@ -38,8 +38,11 @@ internal object PanelGestures {
     const val RELOAD = "reload"
     const val WAKE = "wake"
 
-    /** Today's behaviour: the top pull reloads and a wave wakes; nothing else does anything. */
-    private val DEFAULTS = mapOf(EDGE_TOP to RELOAD, WAVE to WAKE)
+    /**
+     * Today's behaviour: the top pull reloads; nothing else does anything. A wave does nothing until it is
+     * set (Wake on wave has always been opt-in); a panel that had it on keeps Wake as its own choice.
+     */
+    private val DEFAULTS = mapOf(EDGE_TOP to RELOAD)
 
     /** Panel-side actions with no target. */
     val PANEL_ACTIONS: Set<String> = setOf(
