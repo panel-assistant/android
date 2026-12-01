@@ -558,7 +558,8 @@ class Config private constructor(
         if (prefs.getBoolean(WAVE_SWITCH_MIGRATED_PREF, false) || !earlier) return stored
         val own = io.panelassistant.android.gesture.PanelGestures.fromJson(stored)
         if (io.panelassistant.android.gesture.PanelGestures.WAVE in own) return stored
-        val kept = if (prefs.getBoolean("wake_on_wave", false)) io.panelassistant.android.gesture.PanelGestures.WAKE else io.panelassistant.android.gesture.PanelGestures.NONE
+        // A schema-3 store relied on the old true fallback without storing it (see [migrateLiveStore]).
+        val kept = if (prefs.getBoolean("wake_on_wave", storedSchema == 3)) io.panelassistant.android.gesture.PanelGestures.WAKE else io.panelassistant.android.gesture.PanelGestures.NONE
         return io.panelassistant.android.gesture.PanelGestures.toJson(own + (io.panelassistant.android.gesture.PanelGestures.WAVE to kept))
     }
     /**
@@ -1850,6 +1851,8 @@ class Config private constructor(
     }
 
     fun migrateLiveStore(): Boolean = synchronized(CONFIG_LOCK) {
+        // Also reads config_schema as install evidence, so ahead of every write of it below.
+        migrateWaveSwitch()
         // Reads config_schema as upgrade evidence, so ahead of every write of it below.
         migrateStartupSettleMarkers()
         rerootDashboardEntityOwners()

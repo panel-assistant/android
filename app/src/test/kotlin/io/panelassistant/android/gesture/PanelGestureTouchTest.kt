@@ -325,6 +325,23 @@ class PanelGestureTouchTest {
         assertEquals(PanelGestures.WAKE, PanelGestureRuntime.waveAction(fresh, proximityReady = true))
     }
 
+    @Test fun theStartupMigrationReadsInstallEvidenceBeforeItWritesTheSchema() {
+        val fresh = Config(fakePreferences(emptyMap()).instance)
+        fresh.migrateLiveStore()
+        fresh.applyFleet(mapOf(PanelGestures.WAVE to PanelGestures.WAKE))
+        assertEquals("a new panel follows All panels", "{}", fresh.own())
+        assertEquals(PanelGestures.WAKE, PanelGestureRuntime.waveAction(fresh, proximityReady = true))
+
+        val installedOff = Config(fakePreferences(mapOf("config_schema" to 18)).instance)
+        installedOff.migrateLiveStore()
+        assertEquals("{\"wave\":\"none\"}", installedOff.own())
+        val installedOn = Config(fakePreferences(mapOf("config_schema" to 18, "wake_on_wave" to true)).instance)
+        installedOn.migrateLiveStore()
+        assertEquals("{\"wave\":\"wake\"}", installedOn.own())
+        installedOn.migrateLiveStore()
+        assertEquals("{\"wave\":\"wake\"}", installedOn.own())
+    }
+
     @Test fun anUpdateKeepsAWaveThatWasOnAsThisPanelsOwnWakeOnce() {
         val on = config(wakeOnWave = true)
         assertEquals("before the migration it already reads as its own Wake", "{\"wave\":\"wake\"}", on.own())
