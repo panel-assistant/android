@@ -128,6 +128,18 @@ browserTest('Set for this panel starts from what All panels says now, not when t
   assert.deepEqual(lastWritten(posts), { two_left: 'previous_view' });
 });
 
+browserTest('Set for this panel never starts from a stale All panels action when the re-read fails', async (t) => {
+  let now = CATALOGUE;
+  const { page, posts } = await open(t, { overrides: {}, catalogue: () => now });
+  const set = card(page).locator('#cfg-gesture_overrides');
+  await assert.doesNotReject(card(page).locator('.cfg-more').waitFor());
+  now = null;
+  await set.locator('select').selectOption('two_left');
+  await assert.doesNotReject(card(page).locator('#cfg-gesture_overrides-two_left').waitFor());
+  assert.deepEqual(lastWritten(posts), { two_left: 'reload' });
+  await assert.doesNotReject(card(page).locator('.gesture-unavailable').waitFor());
+});
+
 browserTest('Set for this panel adds an override at the All panels value, or Reload where that is Nothing', async (t) => {
   const { page, posts } = await open(t, { overrides: {} });
   const set = card(page).locator('#cfg-gesture_overrides');

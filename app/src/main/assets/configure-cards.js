@@ -734,7 +734,10 @@
       window.PaneldTransport.request("config.gestures").then(function (r) {
         if (r.outcome !== "applied") throw new Error(r.code || r.outcome);
         if (request === cfg.gesturesRequest && r.result && typeof r.result === "object") cfg.gesturesCatalog = r.result;
-      }).catch(function () {}).then(add);
+      }).catch(function () {
+        // Unread, the cached All panels action may be stale: start from Reload and say the map is unread.
+        if (request === cfg.gesturesRequest) cfg.gesturesCatalog = false;
+      }).then(add);
     });
     return select;
   }
