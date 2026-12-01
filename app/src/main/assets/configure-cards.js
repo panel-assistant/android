@@ -729,6 +729,9 @@
       // be pending or have failed meanwhile. Unread, it starts from Reload.
       var add = function (fleet) {
         var next = gestureOverrides(f);
+        // Only an add still waiting for its trigger writes: once the trigger has a choice (an earlier add
+        // landed, or the owner picked an action), a late answer must not overwrite it.
+        if (Object.prototype.hasOwnProperty.call(next, trigger)) return;
         next[trigger] = typeof fleet === "string" && fleet && fleet !== "none" ? fleet : "reload";
         writeGestureOverrides(f, next);
       };
