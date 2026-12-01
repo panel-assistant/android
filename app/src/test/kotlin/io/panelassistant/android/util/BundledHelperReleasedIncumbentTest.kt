@@ -4,6 +4,7 @@ import io.panelassistant.android.Config
 import io.panelassistant.android.control.AdbController
 import io.panelassistant.android.control.FakeDaemon
 import io.panelassistant.android.control.FakeRootShell
+import io.panelassistant.android.control.ManagedNetworkAdb
 import io.panelassistant.android.control.NetworkAdbDisableTransitionMarker
 import io.panelassistant.android.fakePreferences
 import io.panelassistant.android.platform.Daemon
@@ -55,7 +56,7 @@ class BundledHelperReleasedIncumbentTest {
             if (ownerOn) assertTrue(it.setNetworkAdbEnabled(true))
             if (ownerOff) assertTrue(it.setNetworkAdbExplicitOff(true))
         }
-        private val marker = NetworkAdbDisableTransitionMarker(
+        val marker = NetworkAdbDisableTransitionMarker(
             scratchDirectory("released-incumbent-adb").resolve("adb-off").toFile(),
         )
         val root = FakeRootShell()
@@ -140,7 +141,7 @@ class BundledHelperReleasedIncumbentTest {
 
     private val releasedRequest = "GUARDRETIRE APP $nonce $sha $stagedBuild"
 
-    @Test fun `an owner's open Network ADB lets the released helper be replaced and stays exactly as it was`() {
+    @Test fun `an owner Network ADB that is open lets the released helper be replaced and stays exactly as it was`() {
         val panel = Panel(listening = true, ownerOn = true)
         assertEquals(BundledHelperInstaller.Result.INSTALLED, panel.install())
         assertEquals(listOf(GuardDbMaintenanceProtocol.APP_RETIRE_CAPABILITY_REQUEST, releasedRequest), panel.sent)
@@ -153,7 +154,7 @@ class BundledHelperReleasedIncumbentTest {
         assertTrue("no root ADB command", panel.root.ran.isEmpty())
     }
 
-    @Test fun `an open listener the owner never chose stays open and stays not the app's`() {
+    @Test fun `an open listener the owner never chose stays open and is never marked as the app listener`() {
         for (ownerOff in listOf(false, true)) {
             val panel = Panel(listening = true, ownerOff = ownerOff)
             assertEquals(BundledHelperInstaller.Result.INSTALLED, panel.install())
@@ -178,7 +179,7 @@ class BundledHelperReleasedIncumbentTest {
         }
     }
 
-    @Test fun `v1_0_0, the intermediate replies and an address-bound listener keep serving`() {
+    @Test fun `v1_0_0 and the intermediate replies and an address bound listener keep serving`() {
         for (panel in listOf(
             Panel(listening = true, ownerOn = true, boundTo = "0000000000000000FFFF00000A0C1FAC"),
             Panel(listening = true, ownerOn = true, minor = 15),
@@ -188,6 +189,24 @@ class BundledHelperReleasedIncumbentTest {
             assertEquals(BundledHelperInstaller.Result.DEFERRED_LEGACY, panel.install())
             assertEquals(listOf(GuardDbMaintenanceProtocol.APP_RETIRE_CAPABILITY_REQUEST), panel.sent)
             assertEquals(0, panel.staged)
+        }
+    }
+
+    @Test fun `a held lease or a pending OFF keeps the released helper serving over an open listener`() {
+        val pendingOff = Panel(listening = true)
+        assertTrue(pendingOff.marker.arm())
+        val held = Panel(listening = true, ownerOn = true)
+        val previous = ManagedNetworkAdb.managed
+        for ((panel, lease) in listOf(pendingOff to false, held to true)) {
+            ManagedNetworkAdb.managed = lease
+            try {
+                assertEquals(BundledHelperInstaller.Result.DEFERRED_LEGACY, panel.install())
+            } finally {
+                ManagedNetworkAdb.managed = previous
+            }
+            assertEquals(listOf(GuardDbMaintenanceProtocol.APP_RETIRE_CAPABILITY_REQUEST), panel.sent)
+            assertEquals(0, panel.staged)
+            assertTrue(panel.listening)
         }
     }
 
@@ -202,7 +221,7 @@ class BundledHelperReleasedIncumbentTest {
         assertEquals(2, panel.sent.count { it == releasedRequest })
     }
 
-    @Test fun `a lost reply never moves ADB or the owner's switch`() {
+    @Test fun `a lost reply never moves ADB or the owner switch`() {
         val panel = Panel(listening = true, ownerOn = true, outcome = Outcome.NOT_ACKNOWLEDGED)
         assertEquals(BundledHelperInstaller.Result.FAILED, panel.install())
         assertTrue(panel.listening)
