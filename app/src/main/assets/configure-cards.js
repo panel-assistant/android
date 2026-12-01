@@ -722,10 +722,19 @@
     select.addEventListener("change", function () {
       var trigger = select.value;
       if (!trigger) return;
-      var next = gestureOverrides(f);
-      var fleet = gestureFleetValue(trigger);
-      next[trigger] = fleet && fleet !== "none" ? fleet : "reload";
-      writeGestureOverrides(f, next);
+      select.disabled = true;
+      // All panels may have changed since the page opened: start the new choice from what it says now.
+      var request = ++cfg.gesturesRequest;
+      var add = function () {
+        var next = gestureOverrides(f);
+        var fleet = gestureFleetValue(trigger);
+        next[trigger] = fleet && fleet !== "none" ? fleet : "reload";
+        writeGestureOverrides(f, next);
+      };
+      window.PaneldTransport.request("config.gestures").then(function (r) {
+        if (r.outcome !== "applied") throw new Error(r.code || r.outcome);
+        if (request === cfg.gesturesRequest && r.result && typeof r.result === "object") cfg.gesturesCatalog = r.result;
+      }).catch(function () {}).then(add);
     });
     return select;
   }

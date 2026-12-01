@@ -63,7 +63,10 @@ async function open(t, { launcher = chromium, overrides, catalogue = CATALOGUE, 
       }
       return json({ settings: { gesture_overrides: JSON.stringify(overrides) }, ha_expose: {}, ha_auth: {} });
     }
-    if (path === '/api/v1/config/gestures') return catalogue ? json(catalogue) : json({ error: 'unavailable' }, 503);
+    if (path === '/api/v1/config/gestures') {
+      const now = typeof catalogue === 'function' ? catalogue() : catalogue;
+      return now ? json(now) : json({ error: 'unavailable' }, 503);
+    }
     if (path === '/api/v1/apps') return json({ apps: [] });
     if (path === '/api/v1/radio') return json({ present: false });
     if (path === '/api/v1/proximity') return json({ present: false });
@@ -112,6 +115,17 @@ browserTest('an override is its own Configure row with the This panel pill, the 
   await card(page).locator('#cfg-gesture_overrides-two_down-reset').click();
   await assert.doesNotReject(card(page).locator('#cfg-gesture_overrides-two_down').waitFor({ state: 'detached' }));
   assert.deepEqual(lastWritten(posts), {});
+});
+
+browserTest('Set for this panel starts from what All panels says now, not when the page opened', async (t) => {
+  let fleet = { ...CATALOGUE.fleet };
+  const { page, posts } = await open(t, { overrides: {}, catalogue: () => ({ ...CATALOGUE, fleet }) });
+  const set = card(page).locator('#cfg-gesture_overrides');
+  await assert.doesNotReject(card(page).locator('.cfg-more').waitFor());
+  fleet = { ...fleet, two_left: 'previous_view' };
+  await set.locator('select').selectOption('two_left');
+  await assert.doesNotReject(card(page).locator('#cfg-gesture_overrides-two_left').waitFor());
+  assert.deepEqual(lastWritten(posts), { two_left: 'previous_view' });
 });
 
 browserTest('Set for this panel adds an override at the All panels value, or Reload where that is Nothing', async (t) => {
