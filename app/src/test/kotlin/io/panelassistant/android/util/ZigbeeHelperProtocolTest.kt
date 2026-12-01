@@ -32,8 +32,8 @@ class ZigbeeHelperProtocolTest {
         }
     }
 
-    @Test fun capabilityMinorsAreIndependentAndRejectUnverifiedIdentities() {
-        for ((command, minimum) in listOf("ZIGBEESTATE" to 6, "ZIGBEEHEALTH" to 7, "ZIGBEEROLE" to 8)) {
+    @Test fun zigbeeVerbsNeedTheProtocolThatCarriedThemAndRejectUnverifiedIdentities() {
+        for ((command, minimum) in listOf("ZIGBEESTATE" to 8, "ZIGBEEHEALTH" to 8, "ZIGBEEROLE" to 8)) {
             for (version in listOf("ERR", "HELPER version=1.0.0 proto=1.${minimum - 1}", "HELPER version=2.0.0 proto=2.8", "HELPER version=1.8.0 proto=1.8 proto=1.8")) {
                 val wire = ZigbeeReadFixture().apply { this.version = version }
                 assertNull(read(wire, command))

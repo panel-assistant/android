@@ -16,7 +16,7 @@ interface Daemon {
     fun cpuAvailableGovernors(): List<String>? = null
 
     /** Fixed gateway observations; null means the helper could not prove a complete observation. */
-    fun zigbeeState(): HelperZigbeeState? = null
+    fun zigbeeStateRead(): HelperZigbeeStateRead = HelperZigbeeStateRead.Unavailable()
     fun zigbeeHealth(): HelperZigbeeHealth? = null
     fun zigbeeRole(): String? = null
 

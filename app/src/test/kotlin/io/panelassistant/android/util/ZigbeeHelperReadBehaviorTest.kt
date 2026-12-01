@@ -56,11 +56,14 @@ class ZigbeeHelperReadBehaviorTest {
     }
 
     @Test fun missingOldRefusedAndMalformedHelpersRemainUnknownWithoutSuOrReconcileActions() {
-        for (mode in listOf("missing", "old", "refused", "malformed")) {
+        for (mode in listOf("missing", "old", "pre-zigbee", "refused", "malformed")) {
             val wire = ZigbeeReadFixture()
             when (mode) {
                 "missing" -> wire.missing = true
-                "old" -> wire.version = "HELPER version=1.5.0 proto=1.5"
+                // An older helper identity, as left in /system/bin on some Sonoff panels.
+                "old" -> wire.version = "HELPER version=1.3.0 proto=1.3"
+                // Protocol 1.7 never shipped; the verbs arrived together in 1.8.
+                "pre-zigbee" -> wire.version = "HELPER version=1.7.0 proto=1.7"
                 "refused" -> wire.replies["ZIGBEESTATE"] = "ERR\n".toByteArray()
                 "malformed" -> wire.replies["ZIGBEESTATE"] = "ZIGBEESTATE 1\nrunning=0\nEND\n".toByteArray()
             }
@@ -69,7 +72,16 @@ class ZigbeeHelperReadBehaviorTest {
             repeat(3) {
                 val observed = controller.observe(includeRole = true)
                 assertFalse(observed.probeSucceeded, mode)
-                assertEquals("gateway · status unavailable", observed.status)
+                assertEquals(
+                    when (mode) {
+                        "missing" -> "gateway · status unavailable"
+                        "old" -> "gateway · status unavailable · helper 1.3.0 predates Zigbee reads"
+                        "pre-zigbee" -> "gateway · status unavailable · helper 1.7.0 predates Zigbee reads"
+                        else -> "gateway · status unavailable · helper 1.8.0 refused the read"
+                    },
+                    observed.status,
+                    mode,
+                )
                 assertFalse(controller.present(), mode)
                 assertNull(controller.running(), mode)
                 assertFalse(controller.reconcile(false), mode)

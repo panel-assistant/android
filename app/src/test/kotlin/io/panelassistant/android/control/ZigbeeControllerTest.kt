@@ -2,6 +2,7 @@ package io.panelassistant.android.control
 
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.HelperZigbeeState
+import io.panelassistant.android.platform.HelperZigbeeStateRead
 import io.panelassistant.android.util.assertNoZigbeeRootReads
 import io.panelassistant.android.util.managedZigbeeFiles
 import kotlin.test.assertEquals
@@ -22,7 +23,8 @@ class ZigbeeControllerTest {
         val effects: FakeDaemon = FakeDaemon(mapOf("ZIGBEECONTAIN" to "OK")),
     ) : Daemon by effects {
         var roleReads = 0
-        override fun zigbeeState() = state
+        override fun zigbeeStateRead() =
+            state?.let(HelperZigbeeStateRead::Read) ?: HelperZigbeeStateRead.Unavailable()
         override fun zigbeeRole(): String? { roleReads++; return role }
     }
 
