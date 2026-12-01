@@ -125,11 +125,14 @@ if sys.argv[1] == '--request':
     print(reply)
     sys.exit(0)
 
-GRANT_FAILURES = ('grant-armed', 'grant-released')
+GRANT_FAILURES = ('grant-armed', 'grant-released', 'legacy-open-grant')
 EXPIRING = ('expiring', 'safe-expiring')
+# A released incumbent answers only the APP request. While the listener already serves 5555 its drain and
+# worker-loss recovery find nothing to open, so every outcome must leave ADB listening and adbd unrestarted.
+LEGACY_OPEN = ('legacy-open', 'legacy-open-released', 'legacy-open-abort', 'legacy-open-grant')
 ADB_CHOICES = ('closed', 'open', 'armed', 'released', 'abort-armed', 'abort-released',
                *GRANT_FAILURES, 'grant-unreadable', 'bare-exit', 'safe-armed', 'safe-late-arm', 'safe-delayed-reap',
-               *EXPIRING)
+               *EXPIRING, 'legacy-open', 'legacy-open-released', 'legacy-open-abort')
 if sys.argv[1:] == ['--adb-choices']:
     runs = [subprocess.Popen([sys.executable, __file__, '--adb-choice', choice])
             for choice in ADB_CHOICES if choice not in EXPIRING]
@@ -229,7 +232,9 @@ for role, source, build in [('old', incumbent, 'b'*64), ('new', candidate, 'a'*6
                                     '    _exit(run_daemon(argc, argv, replacement_nonce, listener));')
         path.write_text(text)
     sources = sorted((helper/'src').glob('*.c'))
-    if adb_choice:
+    # Released helpers before props.c read properties through a getprop child.
+    getprop_child = adb_choice and not (helper/'src/props.c').exists()
+    if adb_choice and not getprop_child:
         sources.remove(helper/'src/props.c')
         sources.append(candidate/'helper/test/props_fixture.c')
     grant_fault = role == 'old' and adb_choice in GRANT_FAILURES
@@ -344,6 +349,11 @@ pid_t __wrap_waitpid(pid_t pid, int *status, int options) {
             'PROPS_FIXTURE_DIR': root,
         }.items():
             command.insert(1, f'-D{name}="{path}"')
+        if getprop_child:
+            getprop = root/'getprop'
+            getprop.write_text('#!/bin/sh\ncd "${0%/*}" || exit 1\ncat "$1" 2>/dev/null\necho\n')
+            getprop.chmod(0o700)
+            command.insert(1, f'-DADB_RECOVERY_GETPROP="{getprop}"')
     subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
 shutil.copyfile(root/'old/helper', local/'hapaneld-helper')
 (local/'hapaneld-helper').chmod(0o700)
@@ -362,21 +372,23 @@ if adb_choice:
         status = request(root, 'STATUS')
         if status != 'READY 1 ' + 'b'*64 + ' 0 0 0':
             raise RuntimeError(f'incumbent did not acquire recovery custody: {status}')
-        abort = adb_choice in ('abort-armed', 'abort-released')
+        abort = adb_choice in ('abort-armed', 'abort-released', 'legacy-open-abort')
         missing_journal = adb_choice == 'grant-unreadable'
         grant_failure = adb_choice in GRANT_FAILURES
         bare_exit = adb_choice == 'bare-exit'
         nonce = 'c'*64
-        if adb_choice not in ('closed', 'open', 'safe-late-arm'):
+        if adb_choice not in ('closed', 'open', 'safe-late-arm', 'legacy-open'):
             reply = request(root, 'ARM ' + nonce)
             if reply != 'OK' or (root/'tcp').read_text():
                 raise RuntimeError(f'live ARM did not close the listener: {reply}')
             if adb_choice in ('released', 'abort-released', 'grant-released', 'grant-unreadable',
-                              'bare-exit', 'safe-delayed-reap'):
+                              'bare-exit', 'safe-delayed-reap', *LEGACY_OPEN):
                 if request(root, 'RECOVER ' + nonce) != 'OK' or not (root/'tcp').read_text():
                     raise RuntimeError('live RECOVER did not reopen the listener')
-                # The app's Network ADB OFF uses init to clear the port after give-back.
-                subprocess.run([str(setprop), 'ctl.stop', 'adbd'], check=True)
+                # The app's Network ADB OFF uses init to clear the port after give-back. The owner whose
+                # Network ADB stays ON keeps the given-back listener, with the lease ever armed.
+                if adb_choice not in LEGACY_OPEN:
+                    subprocess.run([str(setprop), 'ctl.stop', 'adbd'], check=True)
             if adb_choice in EXPIRING:
                 (root/'pause-restart').touch()
                 # Only the independent guardian can now observe expiry and begin reopening.
@@ -568,15 +580,17 @@ if adb_choice:
         rejected = abort or grant_failure or missing_journal
         wait_build(root, ('b' if rejected else 'a')*64)
         opened = '15B3' in (root/'tcp').read_text()
-        expected_open = adb_choice in ('armed', 'open', *EXPIRING, 'abort-armed', 'grant-armed', 'safe-armed')
+        expected_open = adb_choice in ('armed', 'open', *EXPIRING, 'abort-armed', 'grant-armed', 'safe-armed',
+                                       *LEGACY_OPEN)
         if opened != expected_open:
             print(f'FAIL: replacement must preserve ADB choice for {adb_choice}')
             sys.exit(1)
         if adb_choice == 'open' and (root/'network-adb-recovery.fence').exists():
             print('FAIL: replacement must leave firmware-open ADB without a recovery fence')
             sys.exit(1)
-        if intent == 'APP_PRESERVE' and (restarts.read_bytes() if restarts.exists() else b'') != before_retire:
-            raise RuntimeError('ADB restarted during APP_PRESERVE handoff')
+        if ((intent == 'APP_PRESERVE' or adb_choice in LEGACY_OPEN) and
+                (restarts.read_bytes() if restarts.exists() else b'') != before_retire):
+            raise RuntimeError(f'ADB restarted during {intent} handoff for {adb_choice}')
         if rejected and request(root, 'ARM ' + 'e'*64) != 'OK':
             raise RuntimeError('incumbent did not resume lease service after the abort')
         if grant_failure:

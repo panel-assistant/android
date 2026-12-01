@@ -354,7 +354,7 @@ class GuardDbMaintenanceProtocolTest {
             "OK GUARDRETIRE 3 APP_PRESERVE" to GuardDbMaintenanceProtocol.AppRetireCapability.SAFE,
             "OK GUARDRETIRE 2 APP_PRESERVE" to GuardDbMaintenanceProtocol.AppRetireCapability.LEGACY,
             "OK GUARDRETIRE 1 APP_SAFE" to GuardDbMaintenanceProtocol.AppRetireCapability.LEGACY,
-            "ERR ARGS retire" to GuardDbMaintenanceProtocol.AppRetireCapability.LEGACY,
+            "ERR ARGS retire" to GuardDbMaintenanceProtocol.AppRetireCapability.RELEASED,
             "ERR HOLD replacement" to GuardDbMaintenanceProtocol.AppRetireCapability.UNKNOWN,
             "OK GUARDRETIRE 3 APP_PRESERVE " to GuardDbMaintenanceProtocol.AppRetireCapability.UNKNOWN,
             null to GuardDbMaintenanceProtocol.AppRetireCapability.UNKNOWN,

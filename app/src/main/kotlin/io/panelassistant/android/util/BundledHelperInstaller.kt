@@ -190,21 +190,18 @@ internal object BundledHelperInstaller {
                     ))
                 },
                 guardedCapability = GuardDbMaintenance.client::appRetireCapability,
-                guarded = { prepare ->
-                    val incumbent = requireNotNull(incumbentBuildId)
-                    executeBundledHelperReplacement(
-                        issueTicket = {
-                            GuardDbMaintenance.client.issueAppRetireTicket(freshBundledHelperReplacementNonce(), incumbent)
-                        },
-                        retire = { ticket ->
-                            GuardDbMaintenance.client.retireAppPreservingAdb(requireNotNull(ticket), expectedSha256, stagedBuildId)
-                        },
+                releasedLeavesAdbAsIs = {
+                    releasedRetirementLeavesAdbAsIs(HelperClient.identityStatus(), adb::releasedRetirementLeavesAdbAsIs)
+                        .also { if (!it) lastReason = "released_incumbent_needs_open_network_adb" }
+                },
+                guarded = { admission ->
+                    retireBundledHelperIncumbent(
+                        admission, GuardDbMaintenance.client, expectedSha256, stagedBuildId,
+                        requireNotNull(incumbentBuildId),
                         probe = { HelperClient.replacementProbe(it.successor, it.incumbent) },
                         pause = { Thread.sleep(HELPER_REPLACEMENT_SETTLEMENT_POLL_MS) },
                         polls = SETTLEMENT_POLLS,
-                        prepare = prepare,
                         adb = adb,
-                        adbBuilds = AdbController.ReplacementBuilds(stagedBuildId, incumbent),
                     )
                 },
                 legacy = {
@@ -672,7 +669,7 @@ internal fun installBundledHelperReplacement(
     incumbentIdentity: GuardDbMaintenanceProtocol.SelfIdentity?,
     priorRecord: BundledLegacyTakeoverRecord?,
     stage: () -> Boolean,
-    guarded: (() -> BundledHelperReplacementSettlement?) -> BundledHelperReplacementSettlement,
+    guarded: (GuardedRetireAdmission) -> BundledHelperReplacementSettlement,
     legacy: () -> Boolean,
     fresh: () -> Boolean,
     cleanup: () -> Boolean,
@@ -680,6 +677,7 @@ internal fun installBundledHelperReplacement(
     guardedCapability: () -> GuardDbMaintenanceProtocol.AppRetireCapability = {
         GuardDbMaintenanceProtocol.AppRetireCapability.UNKNOWN
     },
+    releasedLeavesAdbAsIs: () -> Boolean = { false },
 ): BundledHelperInstaller.Result {
     if (mode == BundledHelperReplacementMode.GUARDED_RETIRE &&
         (incumbentIdentity == null || incumbentIdentity.buildId != incumbentBuildId)
@@ -690,15 +688,8 @@ internal fun installBundledHelperReplacement(
     ) return BundledHelperInstaller.Result.REPROVISION_REQUIRED
     if (mode != BundledHelperReplacementMode.GUARDED_RETIRE && !stage()) return BundledHelperInstaller.Result.FAILED
     val settlement = when (mode) {
-        BundledHelperReplacementMode.GUARDED_RETIRE -> guarded {
-            when (guardedCapability()) {
-                GuardDbMaintenanceProtocol.AppRetireCapability.SAFE ->
-                    if (stage()) null else BundledHelperReplacementSettlement.NOT_SUBMITTED
-                GuardDbMaintenanceProtocol.AppRetireCapability.LEGACY -> BundledHelperReplacementSettlement.DEFERRED_LEGACY
-                GuardDbMaintenanceProtocol.AppRetireCapability.UNKNOWN ->
-                    BundledHelperReplacementSettlement.REPLACEMENT_CAPABILITY_UNKNOWN
-            }
-        }
+        BundledHelperReplacementMode.GUARDED_RETIRE ->
+            guarded(GuardedRetireAdmission(guardedCapability, releasedLeavesAdbAsIs, stage))
         BundledHelperReplacementMode.RELEASED_LEGACY_TAKEOVER -> if (legacy()) {
             BundledHelperReplacementSettlement.INSTALLED
         } else BundledHelperReplacementSettlement.HOLD
@@ -1527,6 +1518,7 @@ internal fun executeBundledHelperReplacement(
     prepare: () -> BundledHelperReplacementSettlement? = { null },
     preservesAdb: Boolean = false,
     issueTicket: (() -> GuardDbMaintenanceProtocol.AppRetireTicket?)? = null,
+    released: () -> Boolean = { false },
 ): BundledHelperReplacementSettlement {
     require(polls > 0)
     val pending = adb?.pendingReplacement()
@@ -1546,8 +1538,11 @@ internal fun executeBundledHelperReplacement(
         }
     }
     prepare()?.let { return it }
-    val ticket = issueTicket?.let { it() ?: return BundledHelperReplacementSettlement.NOT_SUBMITTED }
-    val attempt = adb?.beforeReplacement(adbBuilds, preservesAdb = preservesAdb, ticket = ticket)
+    // A released incumbent has no ticket and no preserving drain: its request records the listener it found.
+    val releasedRequest = released()
+    val ticket = if (releasedRequest) null
+    else issueTicket?.let { it() ?: return BundledHelperReplacementSettlement.NOT_SUBMITTED }
+    val attempt = adb?.beforeReplacement(adbBuilds, preservesAdb = preservesAdb && !releasedRequest, ticket = ticket)
     if (adb != null && attempt == null) {
         return BundledHelperReplacementSettlement.NOT_SUBMITTED
     }

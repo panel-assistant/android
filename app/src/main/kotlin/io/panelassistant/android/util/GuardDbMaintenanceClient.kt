@@ -143,14 +143,22 @@ internal class GuardDbMaintenanceClient(
         ticket: GuardDbMaintenanceProtocol.AppRetireTicket,
         stagedSha256: String,
         stagedBuildId: String,
-    ): GuardDbMaintenanceProtocol.AppRetireResult = when (val result = transport.sendLong(
-        GuardDbMaintenanceProtocol.retireAppPreservingAdb(ticket, stagedSha256, stagedBuildId),
-        GuardDbMaintenanceProtocol.MUTATION_TIMEOUT_MS,
-    )) {
-        is DaemonLongResult.Reply -> GuardDbMaintenanceProtocol.parseAppRetireReply(result.value)
-        DaemonLongResult.NotSubmitted -> GuardDbMaintenanceProtocol.AppRetireResult.NotSubmitted
-        DaemonLongResult.Indeterminate -> GuardDbMaintenanceProtocol.AppRetireResult.Indeterminate
-    }
+    ): GuardDbMaintenanceProtocol.AppRetireResult =
+        sendAppRetire(GuardDbMaintenanceProtocol.retireAppPreservingAdb(ticket, stagedSha256, stagedBuildId))
+
+    fun retireAppReleased(
+        nonce: String,
+        stagedSha256: String,
+        stagedBuildId: String,
+    ): GuardDbMaintenanceProtocol.AppRetireResult =
+        sendAppRetire(GuardDbMaintenanceProtocol.retireAppReleased(nonce, stagedSha256, stagedBuildId))
+
+    private fun sendAppRetire(command: String): GuardDbMaintenanceProtocol.AppRetireResult =
+        when (val result = transport.sendLong(command, GuardDbMaintenanceProtocol.MUTATION_TIMEOUT_MS)) {
+            is DaemonLongResult.Reply -> GuardDbMaintenanceProtocol.parseAppRetireReply(result.value)
+            DaemonLongResult.NotSubmitted -> GuardDbMaintenanceProtocol.AppRetireResult.NotSubmitted
+            DaemonLongResult.Indeterminate -> GuardDbMaintenanceProtocol.AppRetireResult.Indeterminate
+        }
 
     fun retireTerminal(
         session: String,

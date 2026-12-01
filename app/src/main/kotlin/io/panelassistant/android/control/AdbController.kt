@@ -166,6 +166,41 @@ class AdbController internal constructor(
             replacementBootIdentity() == observation.boot
     }
 
+    /**
+     * A released helper's retirement drain (v1.0.5 adb_recovery.c set_network(1)) changes nothing only when
+     * init reports adbd running and an every-address 5555 listener appears in /proc/net/tcp, or in tcp6 after
+     * a readable tcp with none; anything else restarts adbd with TCP on. This reads the same way, and also
+     * refuses while this app holds a lease or an OFF transition is pending: an armed OFF marker, or an owner
+     * OFF saved while this app still owns the port (a teardown interrupted before its marker armed).
+     */
+    internal fun releasedRetirementLeavesAdbAsIs(): Boolean = RemoteDebugSecurityTransitionGate.withLock {
+        if (ManagedNetworkAdb.ownsRuntime() || disableMarker.isPending()) return@withLock false
+        if (config.networkAdbExplicitOff && owned()) return@withLock false
+        val adbd = root.runOutputIsolatedBounded("getprop init.svc.adbd", 64L, 1_000L)?.trim()
+        if (adbd != "running") return@withLock false
+        for (path in NETWORK_ADB_TCP_INVENTORIES) {
+            val inventory = directListenerRead(path)
+                ?: root.runOutputIsolatedBounded("cat $path", MAX_TCP_INVENTORY_BYTES.toLong(), 1_000L)
+            when (parseTcpListenerInventory(inventory, wildcardOnly = true)) {
+                true -> return@withLock true
+                false -> continue
+                null -> return@withLock false
+            }
+        }
+        false
+    }
+
+    /**
+     * Sends a released retirement only if [releasedRetirementLeavesAdbAsIs] still holds, and keeps every
+     * ADB transition of this app (the owner's switch, a lease) waiting until [settled] reports the drain
+     * done, so none can close the listener between this check and the drain.
+     */
+    internal fun <T> holdingReleasedRetirement(send: () -> T, settled: (T) -> Unit): T? =
+        RemoteDebugSecurityTransitionGate.withLock {
+            if (!releasedRetirementLeavesAdbAsIs()) return@withLock null
+            send().also(settled)
+        }
+
     internal fun beforeReplacement(
         builds: ReplacementBuilds,
         preservesAdb: Boolean = false,
@@ -796,7 +831,8 @@ internal fun networkAdbListenerActiveState(
 }
 
 /** `/proc/net/tcp*` rows are stable kernel ABI: local address is column 2 and state is column 4. */
-internal fun parseTcpListenerInventory(raw: String?): Boolean? {
+/** [wildcardOnly]: only a listener bound to every address, the one a released helper's drain accepts as open. */
+internal fun parseTcpListenerInventory(raw: String?, wildcardOnly: Boolean = false): Boolean? {
     if (raw == null || raw.length > MAX_TCP_INVENTORY_BYTES) return null
     val lines = raw.lineSequence().filter(String::isNotBlank).toList()
     if (lines.isEmpty() || !lines.first().contains("local_address") || !lines.first().contains("st")) return null
@@ -809,7 +845,9 @@ internal fun parseTcpListenerInventory(raw: String?): Boolean? {
         val port = local.substring(separator + 1).toIntOrNull(16) ?: return null
         val state = columns[3].uppercase()
         if (state.length != 2 || state.any { it !in "0123456789ABCDEF" }) return null
-        if (state == TCP_LISTEN_STATE && port == AdbController.PORT.toInt()) return true
+        if (state == TCP_LISTEN_STATE && port == AdbController.PORT.toInt() &&
+            (!wildcardOnly || local.substring(0, separator).all { it == '0' })
+        ) return true
     }
     return false
 }
