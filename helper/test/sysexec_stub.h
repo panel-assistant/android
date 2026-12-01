@@ -25,6 +25,7 @@ void sysexec_stub_add_popen_times(const char *needle, const char *output, int cl
 void sysexec_stub_write_file_on_run(const char *needle, const char *path, const char *content);
 // How many captures were given an explicit stdin descriptor.
 int  sysexec_stub_count_stdin_fd_calls(void);
+int  sysexec_stub_count_merge_stderr_calls(void);
 long sysexec_stub_last_pclose_offset(void);
 void sysexec_stub_set_spawn_result(int status);
 void sysexec_stub_set_spawn_real(int enabled);

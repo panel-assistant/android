@@ -834,6 +834,47 @@ static void test_pa_handback_admin_observe(void) {
     sysexec_stub_add_popen("dumpsys device_policy", "  " SUCCESSOR_ID "/.platform.PanelDeviceAdminReceiver:\n", 0);
     dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_ADMIN", out, sizeof out);
     CHECK(captured_argv("/system/bin/dpm", admin) == 0, "PA_ADMIN leaves an admin Android already lists\n");
+    CHECK(pa_field_is(out, "dpm_status", "listed") && pa_field_is(out, "dpm_output", "") &&
+          pa_field_is(out, "readback_status", "0"),
+          "PA_ADMIN reports dpm not run when the admin is already listed (got '%s')\n", out);
+
+    // dpm's answer travels with the readback: Android 8's refusal is usage text then the error, on
+    // stderr, with exit 0, longer than one reply value and holding an '='.
+    char usage[1024] = "";
+    for (int i = 0; i < 8; i++)
+        strcat(usage, "usage: dpm set-active-admin [ --user <USER_ID> | current ] <COMPONENT>\n");
+    char refusal[1200];
+    snprintf(refusal, sizeof refusal, "%sError: Unknown admin: ComponentInfo{a=b}\n", usage);
+    sysexec_stub_reset();
+    sysexec_stub_add_popen("dumpsys device_policy", "Enabled Device Admins (User 0, provisioningState: 0):\n", 0);
+    sysexec_stub_add_popen("dpm set-active-admin", refusal, 0);
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_ADMIN", out, sizeof out);
+    CHECK(pa_field_is(out, "admin", "unknown") && pa_field_is(out, "dpm_status", "0") &&
+          pa_field_is(out, "dpm_output", "Error: Unknown admin: ComponentInfo{a b}") &&
+          pa_field_is(out, "readback_status", "0"),
+          "PA_ADMIN replies a refusing dpm's error line, exit and the readback (got '%s')\n", out);
+    CHECK(sysexec_stub_count_merge_stderr_calls() == 1, "PA_ADMIN reads dpm's stderr, where it refuses\n");
+
+    // A dpm that never ran prints nothing: the exit is the whole answer.
+    sysexec_stub_reset();
+    sysexec_stub_add_popen("dumpsys device_policy", "", 0);
+    sysexec_stub_add_popen("dpm set-active-admin", "", 127 << 8);
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_ADMIN", out, sizeof out);
+    CHECK(pa_field_is(out, "admin", "unknown") && pa_field_is(out, "dpm_status", "127") &&
+          pa_field_is(out, "dpm_output", "") && pa_field_is(out, "readback_status", "0"),
+          "PA_ADMIN replies a silent dpm's exit with no output (got '%s')\n", out);
+
+    // Output with no error line is cut to one value, its line breaks made spaces.
+    sysexec_stub_reset();
+    sysexec_stub_add_popen("dumpsys device_policy", "", 1 << 8);
+    sysexec_stub_add_popen("dpm set-active-admin", usage, 0);
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_ADMIN", out, sizeof out);
+    char answer[512];
+    CHECK(pa_field(out, "dpm_output", answer, sizeof answer) && strlen(answer) == 255 &&
+          strncmp(answer, "usage: dpm set-active-admin", 27) == 0 && strchr(answer, '\n') == NULL &&
+          answer[strlen("usage: dpm set-active-admin [ --user <USER_ID> | current ] <COMPONENT>")] == ' ' &&
+          pa_field_is(out, "readback_status", "1"),
+          "PA_ADMIN cuts dpm's output to one reply value and reports a failed dumpsys (got '%s')\n", out);
 
     sysexec_stub_reset();
     sysexec_stub_add_popen("pidof cloud.shelly.stargate", "812\n", 0);

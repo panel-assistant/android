@@ -18,9 +18,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -1119,14 +1121,50 @@ void cmd_pa_home(conn_ctx *ctx, const char *args) {
 
 // --- PA_ADMIN ------------------------------------------------------------------------------------
 
-static int pa_admin_listed(pa_run *r) {
+// A command's result as the shell route reports it: the exit code, or why there is none.
+static void pa_status_text(int status, char *out, size_t cap) {
+    if (status == -2) snprintf(out, cap, "timeout");
+    else if (status < 0) snprintf(out, cap, "failed");
+    else if (WIFEXITED(status)) snprintf(out, cap, "%d", WEXITSTATUS(status));
+    else if (WIFSIGNALED(status)) snprintf(out, cap, "signal %d", WTERMSIG(status));
+    else snprintf(out, cap, "failed");
+}
+
+// dpm's answer as one value the reply accepts, like the shell route's: its error lines first,
+// because Android 8 prints the usage text before the error, all on stderr, and exits 0; otherwise
+// its first bytes. Every byte outside printable ASCII, and '=', becomes a space.
+static void pa_dpm_answer(const char *raw, char *out) {
+    size_t used = 0;
+    for (const char *line = raw; *line && used < PA_VALUE_MAX; ) {
+        const char *end = strchr(line, '\n');
+        size_t len = end ? (size_t)(end - line) : strlen(line);
+        int wanted = 0;
+        for (size_t i = 0; i < len && !wanted; i++)
+            wanted = strncasecmp(line + i, "error", 5) == 0 || strncasecmp(line + i, "exception", 9) == 0;
+        if (wanted) {
+            if (used && used < PA_VALUE_MAX) out[used++] = ' ';
+            for (size_t i = 0; i < len && used < PA_VALUE_MAX; i++) out[used++] = line[i];
+        }
+        line = end ? end + 1 : line + len;
+    }
+    if (!used)
+        for (; raw[used] && used < PA_VALUE_MAX; used++) out[used] = raw[used];
+    out[used] = '\0';
+    for (char *p = out; *p; p++)
+        if (*p < 0x20 || *p > 0x7e || *p == '=') *p = ' ';
+}
+
+// Whether Android lists the admin; [status] gets the dumpsys result.
+static int pa_admin_listed(pa_run *r, char *status, size_t cap) {
     char listed[192];
     size_t n = strlen(r->package);
     const char *receiver = PA_DEVICE_ADMIN_RECEIVER;
     if (strncmp(receiver, r->package, n) == 0) receiver += n;
     snprintf(listed, sizeof listed, "%s/%s:", r->package, receiver);
     const char *const argv[] = { "dumpsys", "device_policy", NULL };
-    return pa_capture(r, argv, r->dump, PA_DUMP_MAX) == 0 && strstr(r->dump, listed) != NULL;
+    int result = pa_capture(r, argv, r->dump, PA_DUMP_MAX);
+    pa_status_text(result, status, cap);
+    return result == 0 && strstr(r->dump, listed) != NULL;
 }
 
 void cmd_pa_admin(conn_ctx *ctx, const char *args) {
@@ -1136,16 +1174,22 @@ void cmd_pa_admin(conn_ctx *ctx, const char *args) {
     pa_run *r = pa_begin(ctx, PA_FRAMEWORK_TIMEOUT_MS);
     if (!r) return;
     pa_identity(r);
-    if (!pa_admin_listed(r)) {
-        char component[192], ignored[256];
+    char dpm_status[32] = "listed", dpm_output[PA_VALUE_MAX + 1] = "", readback[32];
+    if (!pa_admin_listed(r, readback, sizeof readback)) {
+        char component[192];
         snprintf(component, sizeof component, "%s/%s", r->package, PA_DEVICE_ADMIN_RECEIVER);
         const char *const set[] = { "dpm", "set-active-admin", component, NULL };
-        (void)pa_capture(r, set, ignored, sizeof ignored);
+        // The whole answer with stderr, where dpm reports a refusal: a full buffer would kill dpm.
+        pa_status_text(pa_exec_capture(r, set, r->dump, PA_DUMP_MAX, 1), dpm_status, sizeof dpm_status);
+        pa_dpm_answer(r->dump, dpm_output);
     }
-    pa_kv(r, "admin", pa_admin_listed(r) ? "active" : "unknown");
+    pa_kv(r, "admin", pa_admin_listed(r, readback, sizeof readback) ? "active" : "unknown");
     char home[PA_LINE];
     pa_home_query(r, home, sizeof home);
     pa_kv(r, "home", home);
+    pa_kv(r, "dpm_status", dpm_status);
+    pa_kv(r, "dpm_output", dpm_output);
+    pa_kv(r, "readback_status", readback);
     pa_finish(r);
 }
 
