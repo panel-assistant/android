@@ -28,6 +28,7 @@ class AccessibilityRestoreObserverTest {
         val tasks = mutableListOf<Pair<Long, () -> Unit>>()
         var stopping = false
         var duringHelper: () -> Unit = {}
+        var duringSuProbe: () -> Unit = {}
         /** A dispatched check cannot be withdrawn: cancel then only marks it, as a running coroutine. */
         var cancelRemovesTask = true
         val root = FakeRootShell(
@@ -60,7 +61,9 @@ class AccessibilityRestoreObserverTest {
                         { PanelPermissionRepair.appendAccessibility(AppIdentity.OWN, { services }, ::write) }
                     } else null,
                     helper = helper,
-                    root = root,
+                    root = object : RootShell by root {
+                        override fun available(): Boolean { duringSuProbe(); return root.available() }
+                    },
                     admitted = admitted,
                 )
             },
@@ -73,7 +76,10 @@ class AccessibilityRestoreObserverTest {
             isStopping = { stopping },
         )
 
+        var duringWrite: () -> Unit = {}
+
         fun write(value: String): Boolean {
+            duringWrite()
             writes += value
             services = value
             return true
@@ -212,5 +218,22 @@ class AccessibilityRestoreObserverTest {
         assertEquals("the late registration is closed", 1, released)
         racing.close()
         assertEquals(1, released)
+    }
+
+    @Test fun stoppingDuringTheSuProbeStartsNoSecureSettingsWrite() {
+        val panel = Panel(other, ownGrant = false, rootAvailable = true)
+        panel.duringSuProbe = { panel.stopping = true }
+        panel.changeBy(other)
+        panel.runDue()
+        assertTrue("no su write after teardown began", panel.root.ran.isEmpty())
+        assertEquals(other, panel.services)
+    }
+
+    @Test fun stoppingDuringTheSuListWriteSkipsTheEnableWrite() {
+        val panel = Panel(other, ownGrant = false, rootAvailable = true)
+        panel.duringWrite = { panel.stopping = true }
+        panel.changeBy(other)
+        panel.runDue()
+        assertEquals(listOf("settings put secure enabled_accessibility_services $other:$ours"), panel.root.ran)
     }
 }
