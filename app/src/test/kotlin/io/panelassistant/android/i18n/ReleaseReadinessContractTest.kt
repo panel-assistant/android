@@ -36,6 +36,8 @@ internal val KEEP_ADB_OFF_PENDING_TRANSLATION = setOf(
 internal val ADB_COMBINATIONS_PENDING_TRANSLATION = setOf(
     "settings.adb_keep_off.help", "settings.adb_keep_off.summary", "settings.network_adb.help", "settings.network_adb.summary",
     "configure.network_adb.external_closing",
+    // Names no opener (the panel cannot tell what opened ADB) and promises no closure.
+    "configure.network_adb.external",
 )
 
 /** English records the REST API setting added; the translation pass that reviews them removes this set. */
