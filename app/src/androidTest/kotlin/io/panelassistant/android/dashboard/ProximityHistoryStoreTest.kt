@@ -74,6 +74,22 @@ class ProximityHistoryStoreTest {
         }
     }
 
+    /** A save that replaces this sensor's other rows removes them before the two-newest pruning, in one transaction. */
+    @Test fun aReplacingSaveKeepsTheOtherSensorsRow() {
+        val (saved, alias, other) = listOf("a", "b", "c").map { it.repeat(64) }
+        val now = System.currentTimeMillis()
+        EntityCatalogStore(context).use { store ->
+            store.writeProximityBatch(model(saved, "saved", now), emptyList(), emptyList(), now)
+            store.writeProximityBatch(model(other, "other", now + 1), emptyList(), emptyList(), now + 1)
+            store.insertProximityModelIfAbsent(model(alias, "restored", now + 2))
+            store.writeProximityBatch(model(saved, "setup", now + 3), emptyList(), emptyList(), now + 3, replacing = listOf(alias))
+            store.readableDatabase.rawQuery("SELECT fingerprint FROM proximity_model ORDER BY fingerprint", null).use { cursor ->
+                val keys = buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+                assertEquals(listOf(saved, other), keys)
+            }
+        }
+    }
+
     private fun model(fingerprint: String, signature: String, now: Long) =
         EntityCatalogStore.ProximityModelRow(
             fingerprint = fingerprint,

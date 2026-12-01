@@ -45,6 +45,20 @@ class ProximityProfileCarryTest {
         assertEquals("near_is_lower", Wizard(models).status().getString("polarity"))
     }
 
+    /** If the restored duplicate cannot be removed, the save fails whole: no other sensor's row is pushed out. */
+    @Test fun aSaveThatCannotRemoveTheRestoredDuplicateStoresNothing() {
+        val other = row(OLD, "android-hal|another-sensor", FIRST, at = 800L)
+        val models = Models(row(OLD, SOURCE, OPPOSITE, at = 500L), other).apply { keep = 2 }
+        val panel = Wizard(models)
+        panel.toReview(clear = 100f, near = 50f)
+        models.rows[key(NEW, SOURCE)] = row(NEW, SOURCE, OPPOSITE, at = 1_000L)
+        models.failClearOf = key(NEW, SOURCE)
+        panel.runtime.localAction("save")
+        assertFalse("not reported saved", panel.status().optString("stage") == "saved")
+        assertEquals(setOf(key(OLD, SOURCE), key(NEW, SOURCE), other.fingerprint), models.rows.keys)
+        assertEquals("nothing written", row(OLD, SOURCE, OPPOSITE, at = 500L), models.rows[key(OLD, SOURCE)])
+    }
+
     @Test fun anotherSensorsCalibrationIsNeverUsed() {
         val models = Models(row(OLD, "android-hal|another-sensor", FIRST))
         val runtime = runtime(models)
@@ -257,6 +271,12 @@ class ProximityProfileCarryTest {
         }
         override fun insertProximityModelIfAbsent(model: EntityCatalogStore.ProximityModelRow): Boolean =
             if (model.fingerprint in rows) false else { rows[model.fingerprint] = model; inserts++; true }
+        /** One transaction, as SQLite runs it: a failed removal stores nothing. */
+        override fun replaceProximityModel(model: EntityCatalogStore.ProximityModelRow, replacing: List<String>, now: Long) {
+            check(failClearOf !in replacing) { "database locked" }
+            replacing.forEach { rows.remove(it) }
+            writeProximityBatch(model, emptyList(), emptyList(), now)
+        }
         override fun close() = Unit
     }
 
