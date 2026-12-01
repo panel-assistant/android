@@ -735,7 +735,8 @@
       select.disabled = true;
       // All panels may have changed since the page opened: start the new choice from what it says now.
       var request = ++cfg.gesturesRequest;
-      var epoch = gestureEpoch(trigger);
+      // Reserve the trigger: a later Add, choice or Reset moves this on, and this Add then never writes.
+      var epoch = gestureEpochs[trigger] = gestureEpoch(trigger) + 1;
       // The new choice starts from THIS read's answer only, never the shared cache: another read may
       // be pending or have failed meanwhile. Unread, it starts from Reload.
       var add = function (fleet) {

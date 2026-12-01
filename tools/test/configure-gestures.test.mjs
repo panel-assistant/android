@@ -373,3 +373,53 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
     }
   });
 }
+for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
+  browserTest(`The latest pending Add owns the trigger in ${engine}`, async (t) => {
+    let armed = false;
+    let requests = 0;
+    const firstArrived = Promise.withResolvers();
+    const firstResponse = Promise.withResolvers();
+    const secondArrived = Promise.withResolvers();
+    const secondResponse = Promise.withResolvers();
+    const updated = { ...CATALOGUE, fleet: { ...CATALOGUE.fleet, two_down: 'script:script.goodnight' } };
+    const { page, posts } = await open(t, { launcher, overrides: {}, catalogue: () => {
+      if (!armed) return CATALOGUE;
+      if (++requests === 1) {
+        firstArrived.resolve();
+        return firstResponse.promise;
+      }
+      secondArrived.resolve();
+      return secondResponse.promise;
+    }});
+    const more = card(page).locator('.cfg-more');
+    const choose = card(page).locator('#cfg-gesture_overrides select');
+    const gestureResponse = () => page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/config/gestures');
+    try {
+      await more.waitFor();
+      armed = true;
+      await choose.selectOption('two_down');
+      await firstArrived.promise;
+      await more.click();
+      await card(page).locator('.gesture-followed').waitFor();
+      await choose.selectOption('two_down');
+      await secondArrived.promise;
+
+      const olderRead = gestureResponse();
+      const earlySave = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/config'
+        && response.request().method() === 'POST', { timeout: 500 }).catch(() => null);
+      firstResponse.resolve(CATALOGUE);
+      assert.equal((await olderRead).status(), 200);
+      await earlySave;
+
+      const newerRead = gestureResponse();
+      const newerSave = savedOverride(page).catch(() => null);
+      secondResponse.resolve(updated);
+      assert.equal((await newerRead).status(), 200);
+      await newerSave;
+      assert.deepEqual(posts.map((post) => JSON.parse(post.gesture_overrides)), [{ two_down: 'script:script.goodnight' }]);
+    } finally {
+      firstResponse.resolve(CATALOGUE);
+      secondResponse.resolve(updated);
+    }
+  });
+}
