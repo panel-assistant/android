@@ -4,7 +4,7 @@ import android.os.SystemClock
 import java.security.MessageDigest
 import java.security.SecureRandom
 
-/** What an approval is for; its on-screen label is `R.string.approval_op_*` (`Context.localizedLabel`). */
+/** What an approval is for; its on-screen label is the matching `approval_op_` string resource (`Context.localizedLabel`). */
 internal enum class SensitiveOperation {
     GUARD_DB_MAINTENANCE,
     CAMERA_ENABLE,
