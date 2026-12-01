@@ -108,7 +108,8 @@ static void exec_platform_argv(const char *path, const char *const argv[]) {
     execve(path, (char *const *)argv, clean_env);
     if (errno != ENOEXEC ||
         (strcmp(path, "/system/bin/pm") != 0 && strcmp(path, "/system/bin/am") != 0 &&
-         strcmp(path, "/system/bin/appops") != 0 && strcmp(path, "/system/bin/settings") != 0)) return;
+         strcmp(path, "/system/bin/appops") != 0 && strcmp(path, "/system/bin/settings") != 0 &&
+         strcmp(path, "/system/bin/dpm") != 0)) return;
 
     // All callers have small fixed vectors. Bound the fallback without allocating after fork.
     const char *shell_argv[66] = { "sh", path };
