@@ -14,7 +14,7 @@ data class HelperZigbeeState(
 
 /**
  * One ZIGBEESTATE read, with why it failed when the helper could say: [Reason.HelperTooOld] when its protocol
- * predates the verb, [Reason.Refused] when it answered without a valid frame. A null reason is no helper reply.
+ * predates the verb, [Reason.Refused] when it answered ERR. A null reason is no helper reply.
  */
 sealed interface HelperZigbeeStateRead {
     data class Read(val state: HelperZigbeeState) : HelperZigbeeStateRead

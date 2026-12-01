@@ -95,6 +95,7 @@ private fun classifyHelperIdentity(reply: String): HelperIdentityStatus {
 private const val GOVREAD_PROTOCOL_MINOR = 5
 // ZIGBEESTATE, ZIGBEEHEALTH and ZIGBEEROLE arrived together in protocol 1.8; no helper reported 1.6 or 1.7.
 private const val ZIGBEE_PROTOCOL_MINOR = 8
+private val HELPER_ERR_REPLY = "ERR\n".toByteArray(StandardCharsets.US_ASCII)
 private const val MAX_GOVERNOR_PAYLOAD_BYTES = 4095
 private const val MAX_GOVREAD_REPLY_BYTES = MAX_GOVERNOR_PAYLOAD_BYTES + 9L // prefix plus LF
 private val GOVERNOR_TOKEN = Regex("[A-Za-z0-9_.-]{1,63}")
@@ -419,7 +420,12 @@ internal class IdentityAdmittingHelperClient(
         is VersionedRead.Replied ->
             zigbeeFrame(read.bytes, "ZIGBEESTATE", ZIGBEE_STATE_FIELDS, 512)?.let(::parseZigbeeState)
                 ?.let(HelperZigbeeStateRead::Read)
-                ?: HelperZigbeeStateRead.Unavailable(HelperZigbeeStateRead.Reason.Refused(read.identity.version))
+                ?: HelperZigbeeStateRead.Unavailable(
+                    // Only an explicit ERR is a refusal; a cut or malformed reply proves nothing about the helper.
+                    if (read.bytes.contentEquals(HELPER_ERR_REPLY)) {
+                        HelperZigbeeStateRead.Reason.Refused(read.identity.version)
+                    } else null,
+                )
     }
 
     override fun zigbeeHealth(): HelperZigbeeHealth? = parseZigbeeHealth(readVersioned("ZIGBEEHEALTH", ZIGBEE_PROTOCOL_MINOR, 9216))
@@ -579,9 +585,8 @@ internal class IdentityAdmittingHelperClient(
             if (bootstrapDeadline.remainingMs() == 0L) return VersionedRead.NoHelper
             val version = it.bootstrap("VERSION", bootstrapDeadline) as? HelperBootstrapReply.Line ?: return VersionedRead.NoHelper
             val identity = parseHelperIdentity(version.value) ?: return VersionedRead.NoHelper
-            if (identity.protocolMajor != SUPPORTED_HELPER_PROTOCOL_MAJOR || identity.protocolMinor < minimumMinor) {
-                return VersionedRead.TooOld(identity)
-            }
+            if (identity.protocolMajor != SUPPORTED_HELPER_PROTOCOL_MAJOR) return VersionedRead.NoHelper
+            if (identity.protocolMinor < minimumMinor) return VersionedRead.TooOld(identity)
             VersionedRead.Replied(
                 identity,
                 if (deadline == null) it.sendBytes(command, maxBytes) else {
