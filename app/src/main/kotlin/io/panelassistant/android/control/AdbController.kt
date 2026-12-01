@@ -168,16 +168,37 @@ class AdbController internal constructor(
     }
 
     /**
-     * A released helper's retirement drain opens network ADB unless adbd already serves 5555, so its request
-     * is sent only over a proven listener and while no lease or OFF transition of this app's can close it.
+     * A released helper's retirement drain (v1.0.5 adb_recovery.c set_network(1)) changes nothing only when
+     * init reports adbd running and an every-address 5555 listener appears in /proc/net/tcp, or in tcp6 after
+     * a readable tcp with none; anything else restarts adbd with TCP on. This reads the same way, and also
+     * refuses while this app holds a lease or an OFF transition is pending.
      */
     internal fun releasedRetirementLeavesAdbAsIs(): Boolean = RemoteDebugSecurityTransitionGate.withLock {
-        !ManagedNetworkAdb.ownsRuntime() && !disableMarker.isPending() && NETWORK_ADB_TCP_INVENTORIES.any { path ->
+        if (ManagedNetworkAdb.ownsRuntime() || disableMarker.isPending()) return@withLock false
+        val adbd = root.runOutputIsolatedBounded("getprop init.svc.adbd", 64L, 1_000L)?.trim()
+        if (adbd != "running") return@withLock false
+        for (path in NETWORK_ADB_TCP_INVENTORIES) {
             val inventory = directListenerRead(path)
                 ?: root.runOutputIsolatedBounded("cat $path", MAX_TCP_INVENTORY_BYTES.toLong(), 1_000L)
-            parseTcpListenerInventory(inventory, wildcardOnly = true) == true
+            when (parseTcpListenerInventory(inventory, wildcardOnly = true)) {
+                true -> return@withLock true
+                false -> continue
+                null -> return@withLock false
+            }
         }
+        false
     }
+
+    /**
+     * Sends a released retirement only if [releasedRetirementLeavesAdbAsIs] still holds, and keeps every
+     * ADB transition of this app (the owner's switch, a lease) waiting until [settled] reports the drain
+     * done, so none can close the listener between this check and the drain.
+     */
+    internal fun <T> holdingReleasedRetirement(send: () -> T, settled: () -> Unit): T? =
+        RemoteDebugSecurityTransitionGate.withLock {
+            if (!releasedRetirementLeavesAdbAsIs()) return@withLock null
+            send().also { settled() }
+        }
 
     internal fun beforeReplacement(
         builds: ReplacementBuilds,

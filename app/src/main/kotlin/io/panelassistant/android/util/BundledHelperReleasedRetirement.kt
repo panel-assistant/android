@@ -50,8 +50,13 @@ internal fun retireBundledHelperIncumbent(
 ): BundledHelperReplacementSettlement = executeBundledHelperReplacement(
     issueTicket = { client.issueAppRetireTicket(nonce(), incumbentBuildId) },
     retire = { ticket ->
-        if (admission.released) client.retireAppReleased(nonce(), expectedSha256, stagedBuildId)
-        else client.retireAppPreservingAdb(requireNotNull(ticket), expectedSha256, stagedBuildId)
+        if (admission.released) {
+            // Admission was checked before staging; recheck and send under the ADB transition lock.
+            adb?.holdingReleasedRetirement(
+                send = { client.retireAppReleased(nonce(), expectedSha256, stagedBuildId) },
+                settled = { awaitReleasedDrain(probe, pause, polls, AdbController.ReplacementBuilds(stagedBuildId, incumbentBuildId)) },
+            ) ?: GuardDbMaintenanceProtocol.AppRetireResult.NotSubmitted
+        } else client.retireAppPreservingAdb(requireNotNull(ticket), expectedSha256, stagedBuildId)
     },
     probe = probe,
     pause = pause,
@@ -61,6 +66,19 @@ internal fun retireBundledHelperIncumbent(
     adbBuilds = AdbController.ReplacementBuilds(stagedBuildId, incumbentBuildId),
     released = { admission.released },
 )
+
+/** The drain runs in the incumbent's supervisor before either exact build serves again. */
+private fun awaitReleasedDrain(
+    probe: (AdbController.ReplacementBuilds) -> HelperReplacementProbe,
+    pause: () -> Unit,
+    polls: Int,
+    builds: AdbController.ReplacementBuilds,
+) {
+    repeat(polls) { attempt ->
+        if (probe(builds) is HelperReplacementProbe.Settled) return
+        if (attempt + 1 < polls) pause()
+    }
+}
 
 /**
  * The released helpers whose handoff was qualified are protocol minor 17 (v1.0.1 to v1.0.6, and the dev

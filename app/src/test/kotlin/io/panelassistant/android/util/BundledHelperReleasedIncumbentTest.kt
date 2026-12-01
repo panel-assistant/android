@@ -6,6 +6,8 @@ import io.panelassistant.android.control.FakeDaemon
 import io.panelassistant.android.control.FakeRootShell
 import io.panelassistant.android.control.ManagedNetworkAdb
 import io.panelassistant.android.control.NetworkAdbDisableTransitionMarker
+import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
+import io.panelassistant.android.control.networkAdbDisableCommand
 import io.panelassistant.android.fakePreferences
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.DaemonLongResult
@@ -42,6 +44,12 @@ class BundledHelperReleasedIncumbentTest {
         private val outcome: Outcome = Outcome.INSTALLED,
         /** Where adbd binds 5555; the released drain counts only the every-address row as open. */
         private val boundTo: String = "00000000000000000000000000000000",
+        /** init.svc.adbd, which the released drain also requires to be running. */
+        adbd: String = "running",
+        /** The released drain stops at an unreadable /proc/net/tcp before it looks at tcp6. */
+        private val tcpReadable: Boolean = true,
+        private val onStage: Panel.() -> Unit = {},
+        private val duringSend: Panel.() -> Unit = {},
     ) {
         var listening = listening
             private set
@@ -59,7 +67,14 @@ class BundledHelperReleasedIncumbentTest {
         val marker = NetworkAdbDisableTransitionMarker(
             scratchDirectory("released-incumbent-adb").resolve("adb-off").toFile(),
         )
-        val root = FakeRootShell()
+        val root = FakeRootShell(
+            outputs = mapOf("getprop init.svc.adbd" to "$adbd\n"),
+            onRun = { if (it == networkAdbDisableCommand()) this@Panel.listening = false },
+        )
+        private var clock = 0L
+
+        /** The owner's Network ADB OFF, through the controller's own switch path. */
+        fun pressOff() = controller().set(false, recordOwnerOff = true)
 
         /** The released drain (v1.0.5 adb_recovery.c set_network(1)): a no-op over a live 5555 listener. */
         private fun releasedDrain() {
@@ -75,8 +90,9 @@ class BundledHelperReleasedIncumbentTest {
             override fun sendLong(command: String, timeoutMs: Long): DaemonLongResult {
                 sent += command
                 if (!command.startsWith("GUARDRETIRE APP ")) return DaemonLongResult.Reply("ERR ARGS retire")
-                releasedDrain()
-                if (outcome == Outcome.INSTALLED) serving = stagedBuild
+                duringSend()
+                // The worker replies and exits; its supervisor drains before either build serves again.
+                drainPending = true
                 return if (outcome == Outcome.NOT_ACKNOWLEDGED) DaemonLongResult.Indeterminate
                 else DaemonLongResult.Reply("OK GUARDRETIRE 1 REQUESTED")
             }
@@ -97,17 +113,43 @@ class BundledHelperReleasedIncumbentTest {
             directPropertyRead = { null },
             directListenerRead = { path -> inventory(path) },
             replacementProbe = { probe() },
-            waitMs = { true },
+            monotonicMs = { clock },
+            waitMs = { clock += it; true },
         )
 
-        private fun inventory(path: String): String {
+        private fun inventory(path: String): String? {
             val header = "  sl  local_address                         rem_address                           st\n"
-            return if (path == "/proc/net/tcp6" && listening) {
-                header + "   1: $boundTo:15B3 00000000000000000000000000000000:0000 0A\n"
-            } else header
+            return when {
+                path == "/proc/net/tcp" && !tcpReadable -> null
+                path == "/proc/net/tcp6" && listening ->
+                    header + "   1: $boundTo:15B3 00000000000000000000000000000000:0000 0A\n"
+                else -> header
+            }
         }
 
-        private fun probe() = HelperReplacementProbe.Settled(
+        private var drainPending = false
+
+        /** Whether the ADB transition lock was free while the released drain ran, probed from another thread. */
+        var drainOutsideLock = false
+            private set
+
+        private fun transitionLockFree(): Boolean {
+            val probe = Thread { RemoteDebugSecurityTransitionGate.withLock { } }.also { it.start() }
+            probe.join(200)
+            return !probe.isAlive
+        }
+
+        private fun probe(): HelperReplacementProbe.Settled {
+            if (drainPending) {
+                drainPending = false
+                drainOutsideLock = transitionLockFree()
+                releasedDrain()
+                if (outcome == Outcome.INSTALLED) serving = stagedBuild
+            }
+            return settled()
+        }
+
+        private fun settled() = HelperReplacementProbe.Settled(
             if (serving == stagedBuild) HelperReplacementBuild.NEW else HelperReplacementBuild.OLD,
         )
 
@@ -118,7 +160,7 @@ class BundledHelperReleasedIncumbentTest {
                 stagedBuild, incumbentBuild,
                 GuardDbMaintenanceProtocol.SelfIdentity(1, incumbentBuild, incumbentBuild),
                 priorRecord = null,
-                stage = { staged++; true },
+                stage = { staged++; onStage(); true },
                 guarded = { admission ->
                     retireBundledHelperIncumbent(
                         admission, GuardDbMaintenanceClient(transport), sha, stagedBuild, incumbentBuild,
@@ -152,6 +194,7 @@ class BundledHelperReleasedIncumbentTest {
         assertFalse(panel.config.adbOpenedByHelper)
         assertNull(panel.config.networkAdbReplacement)
         assertTrue("no root ADB command", panel.root.ran.isEmpty())
+        assertFalse("ADB transitions wait until the drain has run", panel.drainOutsideLock)
     }
 
     @Test fun `an open listener the owner never chose stays open and is never marked as the app listener`() {
@@ -209,6 +252,42 @@ class BundledHelperReleasedIncumbentTest {
             assertEquals(0, panel.staged)
             assertTrue(panel.listening)
         }
+    }
+
+    @Test fun `adbd not running or an unreadable IPv4 table keeps the released helper serving`() {
+        for (panel in listOf(
+            Panel(listening = true, ownerOn = true, adbd = "stopped"),
+            Panel(listening = true, ownerOn = true, tcpReadable = false),
+        )) {
+            assertEquals(BundledHelperInstaller.Result.DEFERRED_LEGACY, panel.install())
+            assertEquals(listOf(GuardDbMaintenanceProtocol.APP_RETIRE_CAPABILITY_REQUEST), panel.sent)
+            assertEquals(0, panel.staged)
+        }
+    }
+
+    @Test fun `an owner OFF while the helper is staged sends no released request`() {
+        val panel = Panel(listening = true, ownerOn = true, onStage = { pressOff() })
+        assertEquals(BundledHelperInstaller.Result.FAILED, panel.install())
+        assertEquals(1, panel.staged)
+        assertFalse(releasedRequest in panel.sent)
+        assertFalse("the owner closed ADB and nothing reopened it", panel.listening)
+        assertEquals(0, panel.adbdRestarts)
+        assertNull(panel.config.networkAdbReplacement)
+    }
+
+    @Test fun `an owner OFF pressed while the released request is in flight waits for the drain then closes ADB`() {
+        var off: Thread? = null
+        val panel = Panel(listening = true, ownerOn = true, duringSend = {
+            off = Thread { pressOff() }.also { it.start() }
+            off!!.join(200)
+            assertTrue("the OFF waits on the ADB transition lock", off!!.isAlive)
+        })
+        assertEquals(BundledHelperInstaller.Result.INSTALLED, panel.install())
+        off!!.join(10_000)
+        assertFalse(off!!.isAlive)
+        assertEquals("the drain ran over the open listener", 0, panel.adbdRestarts)
+        assertFalse("the owner OFF then closed ADB", panel.listening)
+        assertFalse(panel.controller().isPersisted())
     }
 
     @Test fun `a released rollback leaves ADB open and a later start tries again`() {
