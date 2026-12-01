@@ -1338,6 +1338,21 @@ class DashboardActivity private constructor(
                 if (!destroyed) startActivity(Intent(this@DashboardActivity, ConfigActivity::class.java).putExtra("path", "/configure"))
             }
         }
+        override fun view(step: Int) {
+            main.post {
+                val w = web?.takeIf { !destroyed && frontendConnected && rendererCurrent(rendererGeneration, it) }
+                if (w == null) {
+                    Log.i(TAG, "gesture view skipped — the frontend is not connected")
+                    return@post
+                }
+                w.evaluateJavascript(io.panelassistant.android.gesture.DashboardViews.READ_JS) { raw ->
+                    val read = raw?.takeIf { it != "null" }?.let { runCatching { org.json.JSONArray("[$it]").getString(0) }.getOrNull() }
+                    val target = io.panelassistant.android.gesture.DashboardViews.step(read, step)
+                    if (target == null) Log.i(TAG, "gesture view skipped — no other view on this dashboard")
+                    else gestureNavigate(target)
+                }
+            }
+        }
     }
 
     /** A gesture's dashboard: a frontend navigate that adds history, as a Home Assistant navigate does. */

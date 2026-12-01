@@ -33,6 +33,7 @@ class PanelGestureTouchTest {
         override fun reload() { calls += "reload" }
         override fun dashboard(urlPath: String) { calls += "dashboard:$urlPath" }
         override fun settings() { calls += "settings" }
+        override fun view(step: Int) { calls += "view($step)" }
     }
     private val service = object : PanelGestureDispatcher.Service {
         override fun wake() { calls += "wake" }
@@ -238,11 +239,20 @@ class PanelGestureTouchTest {
     }
 
     @Test fun anUnknownActionKeepsTheDefaultAndALaterActionIsAcceptedAndLogged() {
-        val config = config().applyFleet(mapOf(PanelGestures.EDGE_TOP to "launch_rockets", PanelGestures.EDGE_LEFT to "next_view"))
+        val config = config().applyFleet(mapOf(PanelGestures.EDGE_TOP to "launch_rockets", PanelGestures.EDGE_LEFT to "search"))
         assertEquals(PanelGestures.RELOAD, PanelGestureRuntime.action(config, PanelGestures.EDGE_TOP))
         val frame = Frame(config)
         assertEquals("a bound row-2 action is still recognised", listOf(false, true), frame.feedAll(down(5f, 300f, 0), move(60f, 300f, 40)))
         assertEquals("and performs nothing yet", emptyList<String>(), calls)
+    }
+
+    @Test fun twoFingerSwipesStepTheDashboardsViews() {
+        val frame = Frame(config().applyFleet(mapOf(PanelGestures.TWO_LEFT to "next_view", PanelGestures.TWO_RIGHT to "previous_view")))
+        val left = twoFingerSwipe(dx = -60f)
+        assertEquals(List(left.size - 1) { false } + true, frame.feedAll(*left.toTypedArray()))
+        val right = twoFingerSwipe(dx = 60f, start = 1_000)
+        assertEquals(List(right.size - 1) { false } + true, frame.feedAll(*right.toTypedArray()))
+        assertEquals(listOf("view(1)", "view(-1)"), calls)
     }
 
     // ---- this panel's own choices ----

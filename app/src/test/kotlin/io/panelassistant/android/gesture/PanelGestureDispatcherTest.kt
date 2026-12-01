@@ -14,6 +14,7 @@ class PanelGestureDispatcherTest {
             override fun reload() { calls += "reload" }
             override fun dashboard(urlPath: String) { calls += "dashboard($urlPath)" }
             override fun settings() { calls += "settings" }
+            override fun view(step: Int) { calls += "view($step)" }
             override fun wake() { calls += "wake" }
             override fun screenOff() { calls += "screenOff" }
             override fun brightness(up: Boolean) { calls += "brightness($up)" }
@@ -49,7 +50,7 @@ class PanelGestureDispatcherTest {
     }
 
     @Test fun actionsOfALaterBuildAndNothingRunNothing() {
-        val later = listOf("next_view", "previous_view", "search", "screensaver", "guide", "assist_stop", "play_pause", "camera:camera.door")
+        val later = listOf("search", "screensaver", "guide", "assist_stop", "play_pause", "camera:camera.door")
         later.forEach { assertEquals(it, emptyList<String>(), run(it)) }
         assertEquals(emptyList<String>(), run(PanelGestures.NONE))
         assertEquals("each later action is logged as not performed", later.size, logged.count { "not performed" in it })

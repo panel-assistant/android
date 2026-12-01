@@ -22,6 +22,8 @@ internal class PanelGestureDispatcher(
         fun reload()
         fun dashboard(urlPath: String)
         fun settings()
+        /** The open dashboard's next view ([step] 1) or previous view (-1), wrapping round. */
+        fun view(step: Int)
     }
 
     interface Service {
@@ -43,6 +45,8 @@ internal class PanelGestureDispatcher(
             action == "back" -> host.back()
             action == "default_dashboard" -> host.defaultDashboard()
             action == PanelGestures.RELOAD -> host.reload()
+            action == "next_view" -> host.view(1)
+            action == "previous_view" -> host.view(-1)
             action == PanelGestures.WAKE -> host.wake()
             action == "screen_off" -> host.screenOff()
             action == "brightness_up" -> host.brightness(up = true)
@@ -121,6 +125,7 @@ internal object PanelGestureRuntime {
         override fun reload() { page()?.reload() }
         override fun dashboard(urlPath: String) { page()?.dashboard(urlPath) }
         override fun settings() { page()?.settings() }
+        override fun view(step: Int) { page()?.view(step) }
         override fun wake() { service()?.wake() }
         override fun screenOff() { service()?.screenOff() }
         override fun brightness(up: Boolean) { service()?.brightness(up) }
