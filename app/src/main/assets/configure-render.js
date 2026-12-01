@@ -28,8 +28,9 @@
       "aria-label": cfg.i18nText("configure.advanced.marker", "Advanced setting")
     }) : null;
     labelText.appendChild(cfg.el("span", { class: "flabel-tail" }, [lastWord, advancedMark, cfg.helpButton(f)]));
-    // Explain the owner's choices when Keep ADB off holds ADB or when the firmware opened it. Keep ADB off says
-    // it is waiting only until it holds ADB closed; the firmware note says when Keep ADB off will close that ADB.
+    // Explain the owner's choices when Keep ADB off holds ADB or when ADB is on although this app keeps nothing open
+    // (the projection cannot tell what turned it on, so the note names no opener). Keep ADB off says it is waiting only until it holds
+    // ADB closed; the open-ADB note says whether Keep ADB off is set to close that ADB.
     var adbHeld = f.key === "network_adb" && cfg.networkAdbManaged === true;
     var keepOffChosen = cfg.values.adb_keep_off === "true";
     var adbNoteText = adbHeld ? (keepOffChosen ?
@@ -40,8 +41,8 @@
       // Observed before intended: open ADB is named whatever desired value is still queued (configure.js shows
       // a queued value in place of the observed one).
       : f.key === "network_adb" && cfg.networkAdbExternal === true ? (keepOffChosen ?
-          cfg.i18nText("configure.network_adb.external_closing", "ADB is open on this panel: its own system opened it. Keep ADB off is on but has not closed it yet.")
-        : cfg.i18nText("configure.network_adb.external", "ADB is open on this panel: its own system opened it. Anyone on your network can use it without a password. Keep ADB off below closes it."))
+          cfg.i18nText("configure.network_adb.external_closing", "The panel reports ADB as on for the network, but not through Network ADB. Keep ADB off is on but has not closed it yet.")
+        : cfg.i18nText("configure.network_adb.external", "The panel reports ADB as on for the network, but not through Network ADB. Anyone on your network may be able to use it. Keep ADB off below can close it."))
       : null;
     var managedNote = adbNoteText ? cfg.el("small", { id: "cfg-" + f.key + "-managed", class: "managed-status", text: adbNoteText }) : null;
     var label = cfg.el("div", { class: "flabel" }, [

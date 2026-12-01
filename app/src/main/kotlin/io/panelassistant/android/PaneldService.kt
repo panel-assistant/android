@@ -68,6 +68,7 @@ import io.panelassistant.android.dashboard.EntityLearningRuntime
 import io.panelassistant.android.http.PaneldServer
 import io.panelassistant.android.http.PanelInfo
 import io.panelassistant.android.http.ManagementProjection
+import io.panelassistant.android.http.NetworkAdbObservation
 import io.panelassistant.android.http.ConfigDiscoverySuggestions
 import io.panelassistant.android.http.DiagReader
 import io.panelassistant.android.http.retainCompanionLeaseUntilHelperIdle
@@ -1373,6 +1374,8 @@ class PaneldService internal constructor(
         val cpuTier: String?,
         val cpuGovernorsAvailable: Boolean,
         val networkAdbPersisted: Boolean,
+        val networkAdbManaged: Boolean,
+        val networkAdbEpoch: Long,
         val networkAdbActive: Boolean?,
         val networkAdbReplacementOwnershipPending: Boolean,
         val zigbee: ZigbeeObservation,
@@ -1381,16 +1384,22 @@ class PaneldService internal constructor(
     )
 
     private fun observeManagementControllers(privilege: PrivilegedRouteObservation): ManagementControllerObservation {
-        val persistedAdb = controls.adb.isPersisted()
+        // The ownership period first, then one read of the lease, so the persisted value, the listener and their
+        // basis agree; a change during the observation leaves it older than the period it is checked against.
+        val adbEpoch = Config.networkAdbOwnershipEpoch.get()
+        val managedAdb = io.panelassistant.android.control.ManagedNetworkAdb.managed
+        val persistedAdb = controls.adb.isPersisted(managedAdb)
         // A persisted intent is reported by whether adbd really listens: its own property writes
         // would otherwise read as active while vendor init or an adbd restart has dropped TCP.
-        val activeAdb = if (io.panelassistant.android.control.ManagedNetworkAdb.managed) false
+        val activeAdb = if (managedAdb) false
             else if (persistedAdb) controls.adb.listenerState()
             else controls.adb.activeState()
         return ManagementControllerObservation(
             cpuTier = controls.cpu.currentTier(),
             cpuGovernorsAvailable = controls.cpu.available(),
             networkAdbPersisted = persistedAdb,
+            networkAdbManaged = managedAdb,
+            networkAdbEpoch = adbEpoch,
             networkAdbActive = activeAdb,
             networkAdbReplacementOwnershipPending = activeAdb == true && !persistedAdb && controls.adb.replacementOwnershipPending(),
             zigbee = controls.zigbee.observe(includeRole = true),
@@ -1440,8 +1449,13 @@ class PaneldService internal constructor(
             capabilities = capabilitiesSnapshot(privilege, controllers),
             capabilityRows = DiagReader.capabilities(this, profile, privilege, ledBackend),
             wifiChronic = wifiOutageChronic(wifi),
-            networkAdbExternal = !controllers.networkAdbPersisted && controllers.networkAdbActive == true &&
-                !controllers.networkAdbReplacementOwnershipPending,
+            networkAdb = NetworkAdbObservation(
+                persisted = controllers.networkAdbPersisted,
+                managed = controllers.networkAdbManaged,
+                external = !controllers.networkAdbPersisted && controllers.networkAdbActive == true &&
+                    !controllers.networkAdbReplacementOwnershipPending,
+                epoch = controllers.networkAdbEpoch,
+            ),
         )
     }
 

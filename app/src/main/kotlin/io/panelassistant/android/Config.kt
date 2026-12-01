@@ -686,6 +686,7 @@ class Config private constructor(
     val networkAdbEnabled: Boolean
         get() = boolPref("network_adb")
     fun setNetworkAdbEnabled(on: Boolean, replacementAfterTakeover: String? = null): Boolean = synchronized(CONFIG_LOCK) {
+        networkAdbOwnershipEpoch.incrementAndGet()
         durableCommit {
             putBoolean("network_adb", on)
             if (on) {
@@ -721,7 +722,10 @@ class Config private constructor(
      *  Device-local and unregistered. */
     val adbOpenedByHelper: Boolean get() = prefs.getBoolean(ADB_OPENED_BY_HELPER_PREF, false)
     fun setAdbOpenedByHelper(open: Boolean): Boolean = synchronized(CONFIG_LOCK) {
-        if (adbOpenedByHelper == open) true else durableCommit { putBoolean(ADB_OPENED_BY_HELPER_PREF, open) }
+        if (adbOpenedByHelper == open) true else {
+            networkAdbOwnershipEpoch.incrementAndGet()
+            durableCommit { putBoolean(ADB_OPENED_BY_HELPER_PREF, open) }
+        }
     }
 
     /** The owner's Keep ADB off choice: the helper's lease holds ADB off while it is on. Panel Assistant
@@ -1937,6 +1941,10 @@ class Config private constructor(
         /** Counts every Network ADB or Keep ADB off request this process has handled (PanelCommandDispatcher): the one
          *  migration never runs after one. */
         internal val adbOwnerChoiceEpoch = java.util.concurrent.atomic.AtomicLong()
+        /** Counts every change of who keeps ADB open, process-wide: a Network ADB intent written, this app's helper
+         *  reopening or giving up a port, the lease arming or ending. An open-ADB observation holds only while it is
+         *  unchanged (ManagementObservations.networkAdbExternal), so OFF, ON, OFF cannot revive an older one. */
+        internal val networkAdbOwnershipEpoch = java.util.concurrent.atomic.AtomicLong()
         internal const val ADB_OPENED_BY_HELPER_PREF = "device_local_adb_opened_by_helper"
         private const val NETWORK_ADB_REPLACEMENT_PREF = "device_local_network_adb_replacement"
         private const val NETWORK_ADB_EXPLICIT_OFF_PREF = "device_local_network_adb_explicit_off"

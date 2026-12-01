@@ -33,6 +33,13 @@ const NOTE = {
 };
 const ALL_NOTES = Object.values(NOTE);
 
+const WIRE = JSON.parse(readFileSync(join(process.cwd(), 'fixtures', 'adb-transition-wire.json'), 'utf8')).states;
+function wireCase(id, network, keep) {
+  const w = WIRE[id];
+  return { id: `wire-${id}`, says: w.says, network, keep, projection: {
+    settings: w.settings, applyPending: w.apply_pending, managed: w.network_adb_managed, external: w.network_adb_external } };
+}
+
 // on: the switch reads on; locked: it cannot be pressed here; note: the one state note under it (null: none).
 const CASES = [
   { id: 'both-off', says: 'nothing open, nothing chosen',
@@ -46,7 +53,7 @@ const CASES = [
   { id: 'keep-off-holding', says: 'Keep ADB off chosen and holding ADB closed',
     projection: { settings: { adb_keep_off: true }, managed: true },
     network: { on: false, locked: false, note: NOTE.keptOff }, keep: { on: true, locked: false, note: null } },
-  { id: 'firmware-open', says: 'the panel\'s own system opened ADB, nothing chosen',
+  { id: 'firmware-open', says: 'something other than Panel Assistant opened ADB, nothing chosen',
     projection: { external: true },
     network: { on: false, locked: false, note: NOTE.external }, keep: { on: false, locked: false, note: null } },
   { id: 'firmware-open-keep-off-waiting', says: 'the panel\'s system opened ADB, Keep ADB off will close it on connect',
@@ -67,6 +74,15 @@ const CASES = [
   { id: 'both-on-restore', says: 'a restore or import carried both on; Keep ADB off wins when the panel connects',
     projection: { settings: { network_adb: true, adb_keep_off: true } },
     network: { on: true, locked: false, note: null }, keep: { on: true, locked: false, note: NOTE.waiting } },
+  // The moments of an ownership change, as the panel's reads report them (NetworkAdbProjectionTransitionTest
+  // asserts the server produces exactly these wire states, before and after its snapshot refreshes).
+  wireCase('held-at-arm', { on: false, locked: false, note: NOTE.keptOff }, { on: true, locked: false, note: null }),
+  wireCase('owner-on-over-open', { on: true, locked: false, note: null }, { on: false, locked: false, note: null }),
+  // Reads on like the case above but says ADB is open without Panel Assistant: a queued ON is not a held listener.
+  wireCase('queued-on-over-open', { on: true, locked: false, note: NOTE.external }, { on: false, locked: false, note: null }),
+  wireCase('off-over-open-unattributed', { on: false, locked: false, note: null }, { on: false, locked: false, note: null }),
+  wireCase('off-over-open', { on: false, locked: false, note: NOTE.external }, { on: false, locked: false, note: null }),
+  wireCase('port-requested-only', { on: false, locked: false, note: NOTE.external }, { on: false, locked: false, note: null }),
   { id: 'no-capability', says: 'no way to manage ADB on this panel: both rows hidden',
     projection: {}, available: false, hidden: true },
   { id: 'basic-view', says: 'the Basic view: both rows are advanced and hidden',

@@ -980,7 +980,7 @@ class PaneldServer internal constructor(
         proximityJson = { sensors.proximityJson() },
         powerSafetyJson = { PowerSafetyPresentation.json(pageHealth.powerSafetyAdvisory(managementObservations.snapStaleOk().privilege, { profile.appCanSu }, powerSafety)) },
         haAreaCatalogJson = { haArea.haAreaCatalogJson() },
-        networkAdbExternal = { managementObservations.snapStaleOk().networkAdbExternal },
+        networkAdbExternal = managementObservations::networkAdbExternal,
     )
 
 
