@@ -700,7 +700,17 @@
   }
 
   // Writes the map in trigger order, keeping any key this card does not show.
+  // Per trigger, how many times its choice changed on this page: a pending add owns its trigger only while
+  // this has not moved since it was asked for (a later choice, add or Reset takes ownership away).
+  var gestureEpochs = {};
+
+  function gestureEpoch(trigger) { return gestureEpochs[trigger] || 0; }
+
   function writeGestureOverrides(f, map) {
+    var before = gestureOverrides(f);
+    GESTURE_TRIGGERS.concat(Object.keys(map), Object.keys(before)).forEach(function (t) {
+      if (before[t] !== map[t]) gestureEpochs[t] = gestureEpoch(t) + 1;
+    });
     var ordered = {};
     GESTURE_TRIGGERS.forEach(function (t) { if (Object.prototype.hasOwnProperty.call(map, t)) ordered[t] = map[t]; });
     Object.keys(map).forEach(function (t) { if (!Object.prototype.hasOwnProperty.call(ordered, t)) ordered[t] = map[t]; });
@@ -725,13 +735,14 @@
       select.disabled = true;
       // All panels may have changed since the page opened: start the new choice from what it says now.
       var request = ++cfg.gesturesRequest;
+      var epoch = gestureEpoch(trigger);
       // The new choice starts from THIS read's answer only, never the shared cache: another read may
       // be pending or have failed meanwhile. Unread, it starts from Reload.
       var add = function (fleet) {
         var next = gestureOverrides(f);
         // Only an add still waiting for its trigger writes: once the trigger has a choice (an earlier add
         // landed, or the owner picked an action), a late answer must not overwrite it.
-        if (Object.prototype.hasOwnProperty.call(next, trigger)) return;
+        if (gestureEpoch(trigger) !== epoch || Object.prototype.hasOwnProperty.call(next, trigger)) return;
         next[trigger] = typeof fleet === "string" && fleet && fleet !== "none" ? fleet : "reload";
         writeGestureOverrides(f, next);
       };

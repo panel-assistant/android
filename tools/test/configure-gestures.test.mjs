@@ -329,3 +329,47 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
     }
   });
 }
+
+for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
+  browserTest(`An older successful catalogue response cannot undo a Reset in ${engine}`, async (t) => {
+    let armed = false;
+    let requests = 0;
+    const firstArrived = Promise.withResolvers();
+    const firstResponse = Promise.withResolvers();
+    const updated = { ...CATALOGUE, fleet: { ...CATALOGUE.fleet, two_down: 'script:script.goodnight' } };
+    const { page, posts } = await open(t, { launcher, overrides: {}, catalogue: () => {
+      if (!armed) return CATALOGUE;
+      if (++requests !== 1) return updated;
+      firstArrived.resolve();
+      return firstResponse.promise;
+    }});
+    const more = card(page).locator('.cfg-more');
+    const choose = card(page).locator('#cfg-gesture_overrides select');
+    try {
+      await more.waitFor();
+      armed = true;
+      await choose.selectOption('two_down');
+      await firstArrived.promise;
+      await more.click();
+      await card(page).locator('.gesture-followed').waitFor();
+      const add = savedOverride(page);
+      await choose.selectOption('two_down');
+      await add;
+      assert.deepEqual(lastWritten(posts), { two_down: 'script:script.goodnight' });
+      const reset = savedOverride(page);
+      await card(page).locator('#cfg-gesture_overrides-two_down-reset').click();
+      await reset;
+      assert.deepEqual(lastWritten(posts), {});
+      const staleRead = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/config/gestures');
+      const unexpectedSave = savedOverride(page).catch(() => null);
+      firstResponse.resolve(CATALOGUE);
+      assert.equal((await staleRead).status(), 200);
+      await unexpectedSave;
+      assert.deepEqual(posts.map((post) => JSON.parse(post.gesture_overrides)), [
+        { two_down: 'script:script.goodnight' }, {},
+      ]);
+    } finally {
+      firstResponse.resolve(CATALOGUE);
+    }
+  });
+}
