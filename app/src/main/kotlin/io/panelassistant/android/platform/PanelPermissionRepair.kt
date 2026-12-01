@@ -195,7 +195,9 @@ internal object PanelPermissionRepair {
      * Puts this app's service back after something removed it from Android's list while the app runs.
      * Append only: every other entry stays as Android lists it, and the startup remove-and-add toggle
      * is not run, so the restore's own write cannot remove anything. Android enables accessibility
-     * itself once the list names a bound service. The helper and su are the fallbacks [repair] uses.
+     * itself once the list names a bound service. Without the app's own grant the helper is the
+     * fallback. su is not used here: a su write cannot be withdrawn once queued behind the shell's
+     * lock, so it could still land after teardown; the startup repair keeps su for the next start.
      */
     fun restoreAccessibility(context: Context, admitted: () -> Boolean): Outcome {
         val resolver = context.contentResolver
@@ -210,7 +212,6 @@ internal object PanelPermissionRepair {
             },
             ownPut = { Settings.Secure.putString(resolver, key, it) },
             helper = HelperClient,
-            root = Su,
             admitted = admitted,
         )
     }
@@ -221,7 +222,6 @@ internal object PanelPermissionRepair {
         ownRead: (() -> String?)?,
         ownPut: (String) -> Boolean,
         helper: Daemon,
-        root: RootShell?,
         admitted: () -> Boolean,
     ): Outcome {
         fun listedNow() = runCatching(listed).getOrNull()
@@ -231,14 +231,13 @@ internal object PanelPermissionRepair {
             false -> Unit
         }
         // Reads can block, and teardown or Guard DB maintenance may start meanwhile, so admission is
-        // read after each read and immediately before each write is dispatched, on every route.
+        // read after each read and immediately before each write is dispatched, on both routes.
         fun missing() = listedNow() == false && admitted()
         if (ownRead != null) runCatching { appendAccessibility(packageName, ownRead) { admitted() && ownPut(it) } }
         val reply = if (missing()) {
             // The helper's identity handshake blocks too; admission is read again just before GRANT goes out.
             runCatching { helper.sendLong("GRANT $packageName ${Grant.ACCESSIBILITY.name}", TIMEOUT_MS, admitted) }.getOrNull()
         } else null
-        if (missing() && root != null && root.available()) grantAccessibilityAsRoot(root, packageName, admitted)
         return when (listedNow()) {
             true -> Outcome.CLAIMED
             null -> Outcome.UNREADABLE
@@ -259,20 +258,15 @@ internal object PanelPermissionRepair {
      * this app's component, then enables accessibility. A list it cannot account for is not written
      * back, which also keeps every value free of shell metacharacters.
      */
-    internal fun grantAccessibilityAsRoot(
-        root: RootShell,
-        packageName: String,
-        admitted: () -> Boolean = { true },
-    ): Boolean {
+    internal fun grantAccessibilityAsRoot(root: RootShell, packageName: String): Boolean {
         val component = "$packageName/${AppIdentity.CODE_PACKAGE}.input.PanelAccessibilityService"
-        // Every su call can block, so admission is read again right before each write.
         val current = root.runOutput("settings get secure enabled_accessibility_services")?.trim() ?: return false
         val entries = if (current.isEmpty() || current == "null") emptyList() else current.split(':')
         if (!(entries + component).all(ACCESSIBILITY_ENTRY::matches)) return false
-        if (component !in entries && (!admitted() ||
-            !root.run("settings put secure enabled_accessibility_services ${(entries + component).joinToString(":")}"))
+        if (component !in entries &&
+            !root.run("settings put secure enabled_accessibility_services ${(entries + component).joinToString(":")}")
         ) return false
-        return admitted() && root.run("settings put secure accessibility_enabled 1")
+        return root.run("settings put secure accessibility_enabled 1")
     }
 
     private val ACCESSIBILITY_ENTRY = Regex("[A-Za-z0-9._/-]+")

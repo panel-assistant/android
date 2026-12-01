@@ -28,7 +28,6 @@ class AccessibilityRestoreObserverTest {
         val tasks = mutableListOf<Pair<Long, () -> Unit>>()
         var stopping = false
         var duringHelper: () -> Unit = {}
-        var duringSuProbe: () -> Unit = {}
         var duringOwnRead: () -> Unit = {}
         var duringHandshake: () -> Unit = {}
         var duringListedRead: () -> Unit = {}
@@ -68,9 +67,6 @@ class AccessibilityRestoreObserverTest {
                     ownRead = if (ownGrant) { { duringOwnRead(); services } } else null,
                     ownPut = ::write,
                     helper = helper,
-                    root = object : RootShell by root {
-                        override fun available(): Boolean { duringSuProbe(); return root.available() }
-                    },
                     admitted = admitted,
                 )
             },
@@ -145,25 +141,29 @@ class AccessibilityRestoreObserverTest {
         assertEquals(ours, panel.services)
     }
 
-    @Test fun withoutTheOwnGrantTheHelperThenSuRestoreIt() {
+    @Test fun withoutTheOwnGrantTheHelperRestoresIt() {
         val viaHelper = Panel(other, ownGrant = false, helperReply = DaemonLongResult.Reply("OK"))
         viaHelper.changeBy(other)
         viaHelper.runDue()
         assertEquals(listOf("GRANT ${AppIdentity.OWN} ACCESSIBILITY"), viaHelper.helperSent)
         assertEquals("$other:$ours", viaHelper.services)
 
-        val viaSu = Panel(other, ownGrant = false, rootAvailable = true)
-        viaSu.changeBy(other)
-        viaSu.runDue()
-        assertEquals("$other:$ours", viaSu.services)
-        assertTrue(viaSu.root.ran.contains("settings put secure accessibility_enabled 1"))
+    }
+
+    @Test fun suIsNeverUsedWhileTheAppRuns() {
+        // A queued su write cannot be withdrawn at teardown; the startup repair keeps su for the next start.
+        val panel = Panel(other, ownGrant = false, rootAvailable = true)
+        panel.changeBy(other)
+        panel.runDue()
+        assertTrue(panel.root.ran.isEmpty())
+        assertEquals(other, panel.services)
     }
 
     @Test fun noRouteLeavesTheListAsItWasAndReportsNoHelper() {
         val panel = Panel(other, ownGrant = false)
         assertEquals(Outcome.NO_HELPER, PanelPermissionRepair.restoreAccessibility(
             AppIdentity.OWN, { PanelPermissionRepair.accessibilityHeld(AppIdentity.OWN, panel.services, true) },
-            null, { true }, panel.helper, panel.root, admitted = { true },
+            null, { true }, panel.helper, admitted = { true },
         ))
         assertEquals(other, panel.services)
         assertTrue(panel.writes.isEmpty())
@@ -227,22 +227,7 @@ class AccessibilityRestoreObserverTest {
         assertEquals(1, released)
     }
 
-    @Test fun stoppingDuringTheSuProbeStartsNoSecureSettingsWrite() {
-        val panel = Panel(other, ownGrant = false, rootAvailable = true)
-        panel.duringSuProbe = { panel.stopping = true }
-        panel.changeBy(other)
-        panel.runDue()
-        assertTrue("no su write after teardown began", panel.root.ran.isEmpty())
-        assertEquals(other, panel.services)
-    }
 
-    @Test fun stoppingDuringTheSuListWriteSkipsTheEnableWrite() {
-        val panel = Panel(other, ownGrant = false, rootAvailable = true)
-        panel.duringWrite = { panel.stopping = true }
-        panel.changeBy(other)
-        panel.runDue()
-        assertEquals(listOf("settings put secure enabled_accessibility_services $other:$ours"), panel.root.ran)
-    }
 
     @Test fun stoppingDuringTheOwnListReadIssuesNoPut() {
         val panel = Panel(other)
