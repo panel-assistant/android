@@ -167,6 +167,18 @@ class AdbController internal constructor(
             replacementBootIdentity() == observation.boot
     }
 
+    /**
+     * A released helper's retirement drain opens network ADB unless adbd already serves 5555, so its request
+     * is sent only over a proven listener and while no lease or OFF transition of this app's can close it.
+     */
+    internal fun releasedRetirementLeavesAdbAsIs(): Boolean = RemoteDebugSecurityTransitionGate.withLock {
+        !ManagedNetworkAdb.ownsRuntime() && !disableMarker.isPending() && NETWORK_ADB_TCP_INVENTORIES.any { path ->
+            val inventory = directListenerRead(path)
+                ?: root.runOutputIsolatedBounded("cat $path", MAX_TCP_INVENTORY_BYTES.toLong(), 1_000L)
+            parseTcpListenerInventory(inventory, wildcardOnly = true) == true
+        }
+    }
+
     internal fun beforeReplacement(
         builds: ReplacementBuilds,
         preservesAdb: Boolean = false,
@@ -790,7 +802,8 @@ internal fun networkAdbListenerActiveState(
 }
 
 /** `/proc/net/tcp*` rows are stable kernel ABI: local address is column 2 and state is column 4. */
-internal fun parseTcpListenerInventory(raw: String?): Boolean? {
+/** [wildcardOnly]: only a listener bound to every address, the one a released helper's drain accepts as open. */
+internal fun parseTcpListenerInventory(raw: String?, wildcardOnly: Boolean = false): Boolean? {
     if (raw == null || raw.length > MAX_TCP_INVENTORY_BYTES) return null
     val lines = raw.lineSequence().filter(String::isNotBlank).toList()
     if (lines.isEmpty() || !lines.first().contains("local_address") || !lines.first().contains("st")) return null
@@ -803,7 +816,9 @@ internal fun parseTcpListenerInventory(raw: String?): Boolean? {
         val port = local.substring(separator + 1).toIntOrNull(16) ?: return null
         val state = columns[3].uppercase()
         if (state.length != 2 || state.any { it !in "0123456789ABCDEF" }) return null
-        if (state == TCP_LISTEN_STATE && port == AdbController.PORT.toInt()) return true
+        if (state == TCP_LISTEN_STATE && port == AdbController.PORT.toInt() &&
+            (!wildcardOnly || local.substring(0, separator).all { it == '0' })
+        ) return true
     }
     return false
 }

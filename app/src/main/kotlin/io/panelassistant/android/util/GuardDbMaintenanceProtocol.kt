@@ -153,11 +153,13 @@ internal object GuardDbMaintenanceProtocol {
         data object Indeterminate : AppRetireResult
     }
 
-    enum class AppRetireCapability { SAFE, LEGACY, UNKNOWN }
+    /** [RELEASED]: the v1.0.x helpers, which know only the original APP request and refuse the query. */
+    enum class AppRetireCapability { SAFE, RELEASED, LEGACY, UNKNOWN }
 
     fun parseAppRetireCapability(raw: String?): AppRetireCapability = when (raw) {
         "OK GUARDRETIRE 3 APP_PRESERVE" -> AppRetireCapability.SAFE
-        "ERR ARGS retire", "OK GUARDRETIRE 1 APP_SAFE", "OK GUARDRETIRE 2 APP_PRESERVE" -> AppRetireCapability.LEGACY
+        "ERR ARGS retire" -> AppRetireCapability.RELEASED
+        "OK GUARDRETIRE 1 APP_SAFE", "OK GUARDRETIRE 2 APP_PRESERVE" -> AppRetireCapability.LEGACY
         else -> AppRetireCapability.UNKNOWN
     }
 
@@ -317,6 +319,12 @@ internal object GuardDbMaintenanceProtocol {
     fun retireAppPreservingAdb(ticket: AppRetireTicket, stagedSha256: String, stagedBuildId: String): String {
         require(validSha256(stagedSha256) && validSha256(stagedBuildId))
         return "GUARDRETIRE APP_PRESERVE ${ticket.nonce} $stagedSha256 $stagedBuildId ${ticket.permit}"
+    }
+
+    /** The released helpers' only retirement request; see [AppRetireCapability.RELEASED]. */
+    fun retireAppReleased(nonce: String, stagedSha256: String, stagedBuildId: String): String {
+        require(validSha256(nonce) && validSha256(stagedSha256) && validSha256(stagedBuildId))
+        return "GUARDRETIRE APP $nonce $stagedSha256 $stagedBuildId"
     }
 
     fun retireTerminal(session: String, expectedGeneration: Long, evidenceSha256: String): String {
