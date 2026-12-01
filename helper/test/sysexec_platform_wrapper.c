@@ -114,7 +114,7 @@ int main(void) {
     if (setenv("HAPANELD_TEST_LEAK", "must not survive", 1) != 0) return 2;
 
     static const char *const allowed[] = {
-        "/system/bin/pm", "/system/bin/am", "/system/bin/appops", "/system/bin/settings"
+        "/system/bin/pm", "/system/bin/am", "/system/bin/appops", "/system/bin/settings", "/system/bin/dpm"
     };
     for (size_t i = 0; i < sizeof allowed / sizeof allowed[0]; i++) {
         platform_path = allowed[i];
@@ -212,6 +212,16 @@ int main(void) {
     CHECK(sysexec_capture_argv_timeout(platform_path, plain, output, sizeof output, 300, &timed_out) == -2 && timed_out == 1,
           "fallback capture timeout retains explicit expiry semantics");
     check_reaped();
+
+    // Android 8's dpm has no shebang and reports a refusal on stderr with exit 0: PA_ADMIN's merged
+    // capture through the fallback sees the error.
+    platform_path = "/system/bin/dpm";
+    write_fixture("# Script to start \"dpm\" on the device\necho 'usage: dpm' >&2\necho 'Error: Unknown admin' >&2\nexit 0\n", 0700);
+    const char *const dpm[] = { "dpm", "set-active-admin", "a/.B", NULL };
+    timed_out = 0;
+    CHECK(exited(sysexec_capture_argv_io(platform_path, dpm, output, sizeof output, 1000, &timed_out, -1, 1), 0) &&
+          strcmp(output, "usage: dpm\nError: Unknown admin\n") == 0,
+          "dpm without a shebang runs and its stderr refusal is captured");
 
     close(9);
     unlink(fixture);
