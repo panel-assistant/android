@@ -6,6 +6,7 @@ import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.util.HelperClient
 import io.panelassistant.android.platform.HELPER_ZIGBEE_DIRECTORY
 import io.panelassistant.android.platform.HelperZigbeeState
+import io.panelassistant.android.platform.HelperZigbeeStateRead
 
 /** One self-consistent, request-scoped view of the Zigbee gateway. */
 internal data class ZigbeeObservation(
@@ -15,10 +16,17 @@ internal data class ZigbeeObservation(
     val running: Boolean,
     val driver: String?,
     val role: String?,
+    val unavailableReason: HelperZigbeeStateRead.Reason? = null,
 ) {
     val status: String
         get() {
-            if (!probeSucceeded) return "gateway · status unavailable"
+            if (!probeSucceeded) return "gateway · status unavailable" + when (unavailableReason) {
+                null -> ""
+                is HelperZigbeeStateRead.Reason.HelperTooOld ->
+                    " · helper ${unavailableReason.helperVersion} predates Zigbee reads"
+                is HelperZigbeeStateRead.Reason.Refused ->
+                    " · helper ${unavailableReason.helperVersion} refused the read"
+            }
             if (!present) return "none"
             if (layout == ZigbeeGatewayLayout.UNKNOWN) return "gateway · unknown layout: ${driver.orEmpty()}"
             val roleSuffix = role?.let { " · $it" }.orEmpty()
@@ -56,15 +64,18 @@ class ZigbeeController(
     private val dir: String? = profile.zigbeeGatewayDir
 
     /** One bounded, complete helper observation. Direct su readiness does not gate the helper. */
-    internal fun observe(includeRole: Boolean): ZigbeeObservation {
-        val state = state() ?: return UNKNOWN_OBSERVATION
-        return observation(state, if (includeRole && state.running) role() else null)
+    internal fun observe(includeRole: Boolean): ZigbeeObservation = when (val read = stateRead()) {
+        is HelperZigbeeStateRead.Unavailable -> UNKNOWN_OBSERVATION.copy(unavailableReason = read.reason)
+        is HelperZigbeeStateRead.Read ->
+            observation(read.state, if (includeRole && read.state.running) role() else null)
     }
 
-    internal fun state(): HelperZigbeeState? = when (dir) {
-        null -> HelperZigbeeState(emptySet(), false, false, null)
-        HELPER_ZIGBEE_DIRECTORY -> daemon.zigbeeState()
-        else -> null
+    internal fun state(): HelperZigbeeState? = (stateRead() as? HelperZigbeeStateRead.Read)?.state
+
+    private fun stateRead(): HelperZigbeeStateRead = when (dir) {
+        null -> HelperZigbeeStateRead.Read(HelperZigbeeState(emptySet(), false, false, null))
+        HELPER_ZIGBEE_DIRECTORY -> daemon.zigbeeStateRead()
+        else -> HelperZigbeeStateRead.Unavailable()
     }
 
     /** Unreachable metadata cannot establish capability; a declared profile remains separately known. */

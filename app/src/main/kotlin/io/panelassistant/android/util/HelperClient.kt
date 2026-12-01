@@ -18,6 +18,7 @@ import io.panelassistant.android.platform.HelperWifiStatus
 import io.panelassistant.android.platform.HelperZigbeeHealth
 import io.panelassistant.android.platform.HelperZigbeeProcess
 import io.panelassistant.android.platform.HelperZigbeeState
+import io.panelassistant.android.platform.HelperZigbeeStateRead
 import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -92,6 +93,9 @@ private fun classifyHelperIdentity(reply: String): HelperIdentityStatus {
 }
 
 private const val GOVREAD_PROTOCOL_MINOR = 5
+// ZIGBEESTATE, ZIGBEEHEALTH and ZIGBEEROLE arrived together in protocol 1.8; no helper reported 1.6 or 1.7.
+private const val ZIGBEE_PROTOCOL_MINOR = 8
+private val HELPER_ERR_REPLY = "ERR\n".toByteArray(StandardCharsets.US_ASCII)
 private const val MAX_GOVERNOR_PAYLOAD_BYTES = 4095
 private const val MAX_GOVREAD_REPLY_BYTES = MAX_GOVERNOR_PAYLOAD_BYTES + 9L // prefix plus LF
 private val GOVERNOR_TOKEN = Regex("[A-Za-z0-9_.-]{1,63}")
@@ -406,13 +410,28 @@ internal class IdentityAdmittingHelperClient(
         }
     }
 
-    override fun zigbeeState(): HelperZigbeeState? =
-        zigbeeFrame(readVersioned("ZIGBEESTATE", 6, 512), "ZIGBEESTATE", ZIGBEE_STATE_FIELDS, 512)?.let(::parseZigbeeState)
+    fun zigbeeState(): HelperZigbeeState? = (zigbeeStateRead() as? HelperZigbeeStateRead.Read)?.state
 
-    override fun zigbeeHealth(): HelperZigbeeHealth? = parseZigbeeHealth(readVersioned("ZIGBEEHEALTH", 7, 9216))
+    override fun zigbeeStateRead(): HelperZigbeeStateRead = when (val read = readVersionedOutcome("ZIGBEESTATE", ZIGBEE_PROTOCOL_MINOR, 512)) {
+        VersionedRead.NoHelper -> HelperZigbeeStateRead.Unavailable()
+        is VersionedRead.TooOld -> HelperZigbeeStateRead.Unavailable(
+            HelperZigbeeStateRead.Reason.HelperTooOld(read.identity.version),
+        )
+        is VersionedRead.Replied ->
+            zigbeeFrame(read.bytes, "ZIGBEESTATE", ZIGBEE_STATE_FIELDS, 512)?.let(::parseZigbeeState)
+                ?.let(HelperZigbeeStateRead::Read)
+                ?: HelperZigbeeStateRead.Unavailable(
+                    // Only an explicit ERR is a refusal; a cut or malformed reply proves nothing about the helper.
+                    if (read.bytes.contentEquals(HELPER_ERR_REPLY)) {
+                        HelperZigbeeStateRead.Reason.Refused(read.identity.version)
+                    } else null,
+                )
+    }
+
+    override fun zigbeeHealth(): HelperZigbeeHealth? = parseZigbeeHealth(readVersioned("ZIGBEEHEALTH", ZIGBEE_PROTOCOL_MINOR, 9216))
 
     override fun zigbeeRole(): String? {
-        val bytes = readVersioned("ZIGBEEROLE", 8, 8204) ?: return null
+        val bytes = readVersioned("ZIGBEEROLE", ZIGBEE_PROTOCOL_MINOR, 8204) ?: return null
         if (bytes.isEmpty() || bytes.size > 8204 || bytes.last() != 10.toByte() ||
             bytes.dropLast(1).any { (it.toInt() and 255) !in 32..126 }
         ) return null
@@ -549,18 +568,31 @@ internal class IdentityAdmittingHelperClient(
 
     private fun relayFlag(value: String): Boolean? = when (value) { "1" -> true; "0" -> false; else -> null }
 
-    private fun readVersioned(command: String, minimumMinor: Int, maxBytes: Long, timeoutMs: Long? = null): ByteArray? {
+    private fun readVersioned(command: String, minimumMinor: Int, maxBytes: Long, timeoutMs: Long? = null): ByteArray? =
+        (readVersionedOutcome(command, minimumMinor, maxBytes, timeoutMs) as? VersionedRead.Replied)?.bytes
+
+    private sealed interface VersionedRead {
+        data object NoHelper : VersionedRead
+        class TooOld(val identity: HelperIdentity) : VersionedRead
+        class Replied(val identity: HelperIdentity, val bytes: ByteArray?) : VersionedRead
+    }
+
+    private fun readVersionedOutcome(command: String, minimumMinor: Int, maxBytes: Long, timeoutMs: Long? = null): VersionedRead {
         val deadline = timeoutMs?.let { MonotonicDeadline(it, nowNs) }
-        val session = (if (deadline == null) transport.open() else transport.open(deadline)) ?: return null
+        val session = (if (deadline == null) transport.open() else transport.open(deadline)) ?: return VersionedRead.NoHelper
         return session.use {
             val bootstrapDeadline = deadline?.cappedTo(bootstrapTimeoutMs) ?: newDeadline()
-            if (bootstrapDeadline.remainingMs() == 0L) return null
-            val version = it.bootstrap("VERSION", bootstrapDeadline) as? HelperBootstrapReply.Line ?: return null
-            val identity = parseHelperIdentity(version.value) ?: return null
-            if (identity.protocolMajor != SUPPORTED_HELPER_PROTOCOL_MAJOR || identity.protocolMinor < minimumMinor) return null
-            if (deadline == null) it.sendBytes(command, maxBytes) else {
-                it.sendBytes(command, maxBytes, deadline)?.takeIf { deadline.remainingMs() > 0L }
-            }
+            if (bootstrapDeadline.remainingMs() == 0L) return VersionedRead.NoHelper
+            val version = it.bootstrap("VERSION", bootstrapDeadline) as? HelperBootstrapReply.Line ?: return VersionedRead.NoHelper
+            val identity = parseHelperIdentity(version.value) ?: return VersionedRead.NoHelper
+            if (identity.protocolMajor != SUPPORTED_HELPER_PROTOCOL_MAJOR) return VersionedRead.NoHelper
+            if (identity.protocolMinor < minimumMinor) return VersionedRead.TooOld(identity)
+            VersionedRead.Replied(
+                identity,
+                if (deadline == null) it.sendBytes(command, maxBytes) else {
+                    it.sendBytes(command, maxBytes, deadline)?.takeIf { deadline.remainingMs() > 0L }
+                },
+            )
         }
     }
 
