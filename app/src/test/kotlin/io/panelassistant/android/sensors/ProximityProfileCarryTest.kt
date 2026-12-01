@@ -113,6 +113,9 @@ class ProximityProfileCarryTest {
         touches.values[ProximityCalibrationRuntime.touchKey(NEW, SOURCE)] = """{"version":99,"records":[]}"""
         assertTrue("nor does one in a format this app does not read",
             runtime(Models(), touches = touches, mode = PresenceMode.AUTOMATIC).isLearnedSignal())
+        touches.values[ProximityCalibrationRuntime.touchKey(NEW, SOURCE)] = """{"version":${ProximityTouchLearner.STATE_VERSION},"records":{}}"""
+        assertTrue("nor does one in this format whose records the learner cannot take",
+            runtime(Models(), touches = touches, mode = PresenceMode.AUTOMATIC).isLearnedSignal())
 
         touches.values[ProximityCalibrationRuntime.touchKey(NEW, SOURCE)] = """{"version":${ProximityTouchLearner.STATE_VERSION},"records":[]}"""
         assertFalse("a state saved under the new profile is the one used",
