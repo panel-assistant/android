@@ -235,7 +235,8 @@ internal object PanelPermissionRepair {
         fun missing() = listedNow() == false && admitted()
         if (ownRead != null) runCatching { appendAccessibility(packageName, ownRead) { admitted() && ownPut(it) } }
         val reply = if (missing()) {
-            runCatching { helper.sendLong("GRANT $packageName ${Grant.ACCESSIBILITY.name}", TIMEOUT_MS) }.getOrNull()
+            // The helper's identity handshake blocks too; admission is read again just before GRANT goes out.
+            runCatching { helper.sendLong("GRANT $packageName ${Grant.ACCESSIBILITY.name}", TIMEOUT_MS, admitted) }.getOrNull()
         } else null
         if (missing() && root != null && root.available()) grantAccessibilityAsRoot(root, packageName, admitted)
         return when (listedNow()) {

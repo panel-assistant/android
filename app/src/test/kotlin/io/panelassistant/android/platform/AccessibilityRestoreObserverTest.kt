@@ -30,6 +30,7 @@ class AccessibilityRestoreObserverTest {
         var duringHelper: () -> Unit = {}
         var duringSuProbe: () -> Unit = {}
         var duringOwnRead: () -> Unit = {}
+        var duringHandshake: () -> Unit = {}
         var duringListedRead: () -> Unit = {}
         /** A dispatched check cannot be withdrawn: cancel then only marks it, as a running coroutine. */
         var cancelRemovesTask = true
@@ -51,6 +52,11 @@ class AccessibilityRestoreObserverTest {
                 duringHelper()
                 if (helperReply != DaemonLongResult.NotSubmitted) write(listOfNotNull(services, ours).joinToString(":"))
                 return helperReply
+            }
+            /** As HelperClient: the identity handshake runs first, then admission, then the command. */
+            override fun sendLong(cmd: String, timeoutMs: Long, beforeSubmit: () -> Boolean): DaemonLongResult {
+                duringHandshake()
+                return if (beforeSubmit()) sendLong(cmd, timeoutMs) else DaemonLongResult.NotSubmitted
             }
         }
         val observer = AccessibilityRestoreObserver(
@@ -252,6 +258,15 @@ class AccessibilityRestoreObserverTest {
         var reads = 0
         // The first read is the restore's own "is it missing?" check; stop during the one before the helper.
         panel.duringListedRead = { if (++reads == 2) panel.stopping = true }
+        panel.changeBy(other)
+        panel.runDue()
+        assertTrue(panel.helperSent.isEmpty())
+        assertEquals(other, panel.services)
+    }
+
+    @Test fun stoppingDuringTheHelperHandshakeSendsNoGrant() {
+        val panel = Panel(other, ownGrant = false, helperReply = DaemonLongResult.Reply("OK"))
+        panel.duringHandshake = { panel.stopping = true }
         panel.changeBy(other)
         panel.runDue()
         assertTrue(panel.helperSent.isEmpty())
