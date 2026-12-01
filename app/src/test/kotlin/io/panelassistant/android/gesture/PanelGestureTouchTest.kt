@@ -56,7 +56,9 @@ class PanelGestureTouchTest {
         PanelGestureRuntime.clearService(service)
     }
 
-    private fun config(wakeOnWave: Boolean = true) = Config(fakePreferences(mapOf("wake_on_wave" to wakeOnWave)).instance)
+    /** An installed panel's store: an earlier build wrote its schema and its Wake on wave switch. */
+    private fun config(wakeOnWave: Boolean = true) =
+        Config(fakePreferences(mapOf("wake_on_wave" to wakeOnWave, "config_schema" to 18)).instance)
 
     /** The shared map arrives as Panel Assistant sends it, through the real apply and store. */
     private fun Config.applyFleet(bindings: Map<String, String>, revision: Long = 1): Config = apply {
@@ -313,6 +315,14 @@ class PanelGestureTouchTest {
         config.override("{}")
         assertEquals(PanelGestures.WAKE, PanelGestureRuntime.waveAction(config, proximityReady = true))
         assertTrue(PanelGestureRuntime.waveEnabled(config))
+    }
+
+    @Test fun aNewPanelHasNoWaveOfItsOwnAndFollowsAllPanels() {
+        val fresh = Config(fakePreferences(emptyMap()).instance).applyFleet(mapOf(PanelGestures.WAVE to PanelGestures.WAKE))
+        assertEquals("{}", fresh.own())
+        fresh.migrateWaveSwitch()
+        assertEquals("{}", fresh.own())
+        assertEquals(PanelGestures.WAKE, PanelGestureRuntime.waveAction(fresh, proximityReady = true))
     }
 
     @Test fun anUpdateKeepsAWaveThatWasOnAsThisPanelsOwnWakeOnce() {

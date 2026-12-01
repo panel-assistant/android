@@ -553,7 +553,9 @@ class Config private constructor(
      */
     val gestureOverrides: String get() {
         val stored = stringPref(io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY)
-        if (prefs.getBoolean(WAVE_SWITCH_MIGRATED_PREF, false)) return stored
+        // A store no earlier build wrote (no `config_schema`, no stored switch) has no old switch to carry.
+        val earlier = prefs.contains("config_schema") || prefs.contains("wake_on_wave")
+        if (prefs.getBoolean(WAVE_SWITCH_MIGRATED_PREF, false) || !earlier) return stored
         val own = io.panelassistant.android.gesture.PanelGestures.fromJson(stored)
         if (io.panelassistant.android.gesture.PanelGestures.WAVE in own) return stored
         val kept = if (prefs.getBoolean("wake_on_wave", false)) io.panelassistant.android.gesture.PanelGestures.WAKE else io.panelassistant.android.gesture.PanelGestures.NONE
