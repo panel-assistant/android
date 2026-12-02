@@ -86,6 +86,24 @@ class LogCaptureHelperLatchTest {
         } finally { sub.close(); cap.close() }
     }
 
+    /** A service restarted in the same process builds a new producer; the refusal is the process's, so it is not asked again. */
+    @Test fun aSameProcessServiceRestartDoesNotAskAgain() {
+        val opens = AtomicInteger()
+        val identities = MutableStateFlow<String?>("A")
+        val refusal = HelperRefusal()
+        val open = { opens.incrementAndGet(); HelperLogcatOpenResult.Unsupported("A") }
+        val first = capture(LogCapture.helperLines(open, identities, refusal), CopyOnWriteArrayList())
+        val firstSub = first.subscribe { }
+        await { opens.get() == 1 }
+        firstSub.close(); first.close()
+        val second = capture(LogCapture.helperLines(open, identities, refusal), CopyOnWriteArrayList())
+        val secondSub = second.subscribe { }
+        try {
+            Thread.sleep(300)
+            assertEquals(1, opens.get())
+        } finally { secondSub.close(); second.close() }
+    }
+
     /** A stop and start while the earlier pass is still inside its blocking open asks the helper once. */
     @Test fun anOverlappingRestartDoesNotAskTwice() {
         val opens = AtomicInteger()

@@ -648,10 +648,10 @@ class LogCapture(
         internal fun helperLines(
             open: () -> HelperLogcatOpenResult,
             identities: StateFlow<String?>,
+            refusal: HelperRefusal = HelperRefusal(),
         ): suspend (emit: (String) -> Unit) -> Unit {
-            val refusedBy = AtomicReference<String?>(null)
-            // A capture stopped and started at once can overlap the earlier pass's blocking open.
-            val asking = Mutex()
+            val refusedBy = refusal.refusedBy
+            val asking = refusal.asking
             return producer@{ emit ->
                 refusedBy.get()?.let { refused -> identities.first { it != null && it != refused } }
                 val opened = asking.withLock {
@@ -702,6 +702,20 @@ class LogCapture(
             for ((re, repl) in REDACTIONS) s = re.replace(s, repl)
             return s
         }
+    }
+}
+
+/**
+ * Which helper refused a capability, kept for the process: a service restarted in the same process builds a new
+ * producer, and must not ask the same helper again. [asking] lets one pass ask at a time, since a capture stopped
+ * and started at once can overlap the earlier pass's blocking open.
+ */
+internal class HelperRefusal {
+    val refusedBy = AtomicReference<String?>(null)
+    val asking = Mutex()
+
+    companion object {
+        val logcat = HelperRefusal()
     }
 }
 
