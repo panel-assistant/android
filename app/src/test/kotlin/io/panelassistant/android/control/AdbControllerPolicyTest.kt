@@ -581,9 +581,9 @@ class AdbControllerPolicyTest {
         val inner = FakeRootShell()
 
         /** Runs reassert and returns how far the transition epoch moved. */
-        fun reassert(root: RootShell): Long {
+        fun reassert(root: RootShell, helperOwnsAdb: () -> Boolean = ManagedNetworkAdb::ownsRuntime): Long {
             val before = RemoteDebugSecurityTransitionGate.authorityEpoch()
-            gateObservingController(root, config, marker).reassert()
+            gateObservingController(root, config, marker, helperOwnsAdb).reassert()
             return RemoteDebugSecurityTransitionGate.authorityEpoch() - before
         }
     }
@@ -664,6 +664,18 @@ class AdbControllerPolicyTest {
         }
     }
 
+    @Test fun `helper giving network adb back between two ownership reads never checks root under the gate`() {
+        val rig = ReassertRig("adb-reassert-race-release")
+        assertTrue(rig.config.setNetworkAdbEnabled(true))
+        val ownership = ArrayDeque(listOf(true))
+        val root = GateObservingRoot(rig.inner)
+
+        assertEquals(1L, rig.reassert(root) { ownership.removeFirstOrNull() ?: false })
+
+        assertFalse("a root check ran with the gate held", false in root.checksWithGateFree)
+        assertEquals(emptyList<String>(), rig.inner.ran)
+    }
+
     @Test fun `reassert does not check root while the helper owns network adb`() {
         val saved = ManagedNetworkAdb.managed
         try {
@@ -681,7 +693,12 @@ class AdbControllerPolicyTest {
     }
 }
 
-private fun gateObservingController(root: RootShell, config: Config, marker: NetworkAdbDisableTransitionMarker): AdbController {
+private fun gateObservingController(
+    root: RootShell,
+    config: Config,
+    marker: NetworkAdbDisableTransitionMarker,
+    helperOwnsAdb: () -> Boolean = ManagedNetworkAdb::ownsRuntime,
+): AdbController {
     var elapsed = 0L
     return AdbController(
         config, marker, root,
@@ -692,5 +709,6 @@ private fun gateObservingController(root: RootShell, config: Config, marker: Net
         directListenerRead = { null },
         monotonicMs = { elapsed },
         waitMs = { elapsed += it; true },
+        helperOwnsAdb = helperOwnsAdb,
     )
 }
