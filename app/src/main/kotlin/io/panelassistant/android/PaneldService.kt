@@ -721,7 +721,7 @@ class PaneldService internal constructor(
         logCaptureApp = LogCapture.app(scope) { profile.knownLogNoise }
         logCaptureSystem = LogCapture.system(
             scope,
-            helperLines = LogCapture.helperLines(HelperClient::openLogcat, HelperIdentities.process.latest, HelperRefusal.logcat),
+            helperLines = LogCapture.helperLines(HelperClient::openLogcat, HelperIdentities.process, HelperRefusal.logcat),
             helperDump = HelperClient::logcatDump,
             knownNoise = { profile.knownLogNoise },
         )

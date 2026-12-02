@@ -661,12 +661,17 @@ class PanelAssistantLogsTest {
         val stalled = CountDownLatch(1)
         val release = CountDownLatch(1)
         val writerSyncs = java.util.concurrent.atomic.AtomicInteger()
+        /** A sync on a thread with this name stalls once, as the writer's does when [armed]. */
+        val controlArmed = java.util.concurrent.atomic.AtomicBoolean(false)
         val connection = Connection(sources, reliable = true)
         val fixture = Fixture(scope, connection, spoolDirectory = directory, spoolWriter = null, spoolSync = { out ->
             if (Thread.currentThread().name == "panel-log-spool") {
                 writerSyncs.incrementAndGet()
                 if (armed.compareAndSet(true, false)) { stalled.countDown(); release.await(10, TimeUnit.SECONDS) }
                 if (slowMs > 0) Thread.sleep(slowMs)
+            }
+            if (Thread.currentThread().name == "control" && controlArmed.compareAndSet(true, false)) {
+                stalled.countDown(); release.await(10, TimeUnit.SECONDS)
             }
             out.fd.sync()
         })
@@ -754,6 +759,30 @@ class PanelAssistantLogsTest {
             rig.release.countDown()
             assertTrue(regrant.get(5, TimeUnit.SECONDS))
         } finally { pool.shutdownNow(); rig.close() }
+    }
+
+    /** A regrant's own spool commit holds no lock the sender needs (shared settings regrant, 20261202T200832Z). */
+    @Test fun aRegrantsOwnSpoolWriteDoesNotHoldTheSender() = runTest {
+        val rig = Stall(this, JSONObject().put("app", 5))
+        val control = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "control") }
+        val sender = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            rig.fixture.start()
+            val lease = rig.fixture.sender.lease()
+            rig.controlArmed.set(true)
+            val regrant = control.submit<Boolean> { rig.fixture.sender.regrant(lease, mapOf("app" to 6)) }
+            assertTrue("the regrant must reach its own stalled sync", rig.stalled.await(5, TimeUnit.SECONDS))
+            val probe = sender.submit<Boolean> {
+                rig.fixture.sender.expire(0)
+                rig.fixture.sender.deadline()
+                rig.fixture.sender.lease()
+                rig.fixture.sender.next(91, 0, "probe") == null
+            }
+            val answer = runCatching { probe.get(2, TimeUnit.SECONDS) }
+            assertTrue("the sender waited behind the regrant's write", answer.isSuccess && answer.getOrThrow())
+            rig.release.countDown()
+            assertTrue(regrant.get(5, TimeUnit.SECONDS))
+        } finally { control.shutdownNow(); sender.shutdownNow(); rig.close() }
     }
 
     /** A control call waits for the writer's current group only, not for a capture that keeps it busy. */

@@ -27,8 +27,9 @@ import org.json.JSONObject
  * disk I/O. A capture thread on the durable path takes neither: it stages its record and returns, and the one
  * [writer] writes everything staged in groups, one sync a group. The transport loop never waits for that write
  * either: [next], [result] and [deadline] try [spoolLock] and leave the work to the writer, which wakes them.
- * Control calls take [spoolLock] and then this monitor; the sender and the legacy capture path take this monitor and
- * only try [spoolLock]; the writer takes [spoolLock] alone. No thread waits for [spoolLock] while holding this monitor.
+ * Control calls take [spoolLock] for their whole run and this monitor only around session state, never across disk
+ * work; the sender and the legacy capture path take this monitor and only try [spoolLock]; the writer takes
+ * [spoolLock] alone. No thread waits for [spoolLock], or writes the spool for another thread, while holding this monitor.
  */
 internal class PanelAssistantLogs(
     private val captures: Map<String, LogCapture>,
@@ -77,12 +78,15 @@ internal class PanelAssistantLogs(
 
     init { require(capacity > 0) }
 
-    // Control calls take the spool lock before this monitor, so while one waits for the writer's group the sender,
-    // which takes this monitor and only tries the spool lock, keeps running.
-    fun hello(): JSONObject = spoolLock.withLock { synchronized(this) { JSONObject().apply {
-        savedSink()?.let { put("saved_sink", it) }
-        if (spool.healthy) { put("reliable", 1); put("stream", spool.stream) }
-    } } }
+    // Control calls hold the spool lock for their whole run, so they never interleave with each other or the writer,
+    // and take this monitor only around session state: their disk work never holds the monitor the sender takes.
+
+    fun hello(): JSONObject = spoolLock.withLock {
+        JSONObject().apply {
+            savedSink()?.let { put("saved_sink", it) }
+            if (spool.healthy) { put("reliable", 1); put("stream", spool.stream) }
+        }
+    }
 
     fun authority(owner: HaAuthOwner?) {
         val key = owner?.let {
@@ -90,50 +94,56 @@ internal class PanelAssistantLogs(
             MessageDigest.getInstance("SHA-256").digest(JSONArray(values).toString().toByteArray(Charsets.UTF_8))
                 .joinToString("") { byte -> "%02x".format(byte) }
         }.orEmpty()
-        spoolLock.withLock { synchronized(this) {
+        spoolLock.withLock {
             flushStaged()
-            stopCaptures()
-            connected = false
-            pending = null
-            acknowledgement = null
-            queue.clear()
-            bytes = 0
-            dropped = 0
-            if (spool.authority(key)) subscribe(spool.grant)
+            synchronized(this) {
+                stopCaptures()
+                connected = false
+                pending = null
+                acknowledgement = null
+                queue.clear()
+                bytes = 0
+                dropped = 0
+            }
+            if (spool.authority(key)) synchronized(this) { subscribe(spool.grant) }
             refreshDurable()
-        } }
+        }
     }
 
-    fun open(grant: Map<String, Int>, stream: String? = null): Unit = spoolLock.withLock { synchronized(this) {
+    fun open(grant: Map<String, Int>, stream: String? = null): Unit = spoolLock.withLock {
         disconnect()
-        stopCaptures()
-        connected = true
-        lease = Any()
-        this.grant = grant
-        reliable = stream != null && stream == spool.stream && spool.healthy
+        synchronized(this) {
+            stopCaptures()
+            connected = true
+            lease = Any()
+            this.grant = grant
+            reliable = stream != null && stream == spool.stream && spool.healthy
+        }
         if (reliable) {
-            if (spool.policy(grant)) subscribe(grant)
+            if (spool.policy(grant)) synchronized(this) { subscribe(grant) }
             refreshDurable()
             wake.trySend(Unit)
             return@withLock
         }
         spool.policy(emptyMap())
         refreshDurable()
-        if (grant.isEmpty()) {
+        synchronized(this) {
+            if (grant.isEmpty()) {
+                queue.clear()
+                bytes = 0
+                dropped = 0
+                return@withLock
+            }
+            // A replacement policy cannot send records admitted by a broader previous grant.
+            val retained = queue.filter { it.priority >= (grant[it.source] ?: Int.MAX_VALUE) }
             queue.clear()
-            bytes = 0
-            dropped = 0
-            return@withLock
+            queue.addAll(retained)
+            bytes = retained.sumOf { it.bytes }
+            subscribe(grant)
         }
-        // A replacement policy cannot send records admitted by a broader previous grant.
-        val retained = queue.filter { it.priority >= (grant[it.source] ?: Int.MAX_VALUE) }
-        queue.clear()
-        queue.addAll(retained)
-        bytes = retained.sumOf { it.bytes }
-        subscribe(grant)
         wake.trySend(Unit)
         Unit
-    } }
+    }
 
     /** The live session's identity for [regrant]; null while none is open. */
     @Synchronized fun lease(): Any? = lease
@@ -144,35 +154,39 @@ internal class PanelAssistantLogs(
      * reliable spool keeps that batch as sent and prunes only queued records. False when that session has ended
      * or the spool could not record the new floors; the grant is then unchanged, so a repeat tries again.
      */
-    fun regrant(leased: Any?, grant: Map<String, Int>): Boolean = spoolLock.withLock { synchronized(this) {
-        if (leased == null || leased !== lease) return false
-        if (grant == this.grant) return true
+    fun regrant(leased: Any?, grant: Map<String, Int>): Boolean = spoolLock.withLock {
+        synchronized(this) {
+            if (leased == null || leased !== lease) return false
+            if (grant == this.grant) return true
+        }
         flushStaged()
         if (reliable) {
             if (!spool.narrow(grant)) {
-                stopCaptures()
+                synchronized(this) { stopCaptures() }
                 refreshDurable()
                 return false
             }
-            resubscribe(grant)
-        } else if (grant.isEmpty()) {
-            stopCaptures()
-            queue.clear()
-            bytes = 0
-            dropped = 0
-        } else {
-            // A replacement policy cannot send records admitted by a broader previous grant.
-            val retained = queue.filter { it.priority >= (grant[it.source] ?: Int.MAX_VALUE) }
-            queue.clear()
-            queue.addAll(retained)
-            bytes = retained.sumOf { it.bytes }
-            resubscribe(grant)
+            synchronized(this) { resubscribe(grant) }
+        } else synchronized(this) {
+            if (grant.isEmpty()) {
+                stopCaptures()
+                queue.clear()
+                bytes = 0
+                dropped = 0
+            } else {
+                // A replacement policy cannot send records admitted by a broader previous grant.
+                val retained = queue.filter { it.priority >= (grant[it.source] ?: Int.MAX_VALUE) }
+                queue.clear()
+                queue.addAll(retained)
+                bytes = retained.sumOf { it.bytes }
+                resubscribe(grant)
+            }
         }
-        this.grant = grant
+        synchronized(this) { this.grant = grant }
         refreshDurable()
         wake.trySend(Unit)
         return true
-    } }
+    }
 
     /** Subscribe the new floors before closing the old, so a capture both grants keep never idles out and restarts. */
     private fun resubscribe(grant: Map<String, Int>) {
@@ -185,18 +199,22 @@ internal class PanelAssistantLogs(
         previous.forEach { it.close() }
     }
 
-    fun disconnect(): Unit = spoolLock.withLock { synchronized(this) {
+    fun disconnect(): Unit = spoolLock.withLock {
         flushStaged()
-        lease = null
-        grant = emptyMap()
-        connected = false
-        if (!durableCapture) stopCaptures()
-        if (!reliable) pending?.let { drop(it.records) }
-        pending = null
-        acknowledgement?.let { acknowledge(it) }
+        val ack = synchronized(this) {
+            lease = null
+            grant = emptyMap()
+            connected = false
+            if (!durableCapture) stopCaptures()
+            if (!reliable) pending?.let { drop(it.records) }
+            pending = null
+            acknowledgement.also { acknowledgement = null }
+        }
+        // An acknowledgement the busy spool deferred is still applied, so the next session does not resend it.
+        ack?.let { spool.acknowledge(it.stream, it.sequence) }
         spool.disconnected()
-        retryAt = 0L
-    } }
+        synchronized(this) { retryAt = 0L }
+    }
 
     private fun stopCaptures() {
         generation = null
@@ -213,7 +231,7 @@ internal class PanelAssistantLogs(
         }
     }
 
-    fun close() = spoolLock.withLock { synchronized(this) { disconnect(); stopCaptures() } }
+    fun close() = spoolLock.withLock { disconnect(); synchronized(this) { stopCaptures() } }
 
     /** Runs on capture threads. The durable path takes neither lock while another thread writes the spool. */
     private fun enqueue(current: Any, source: String, minimum: Int, record: LogCaptureRecord) {
