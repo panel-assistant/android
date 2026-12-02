@@ -60,6 +60,7 @@ class AdbController internal constructor(
     },
     private val reconcileRetirement: (GuardDbMaintenanceProtocol.AppRetireTicket, String) -> Boolean =
         GuardDbMaintenance.client::fenceAppRetireTicket,
+    private val closeWebViewDebugging: () -> Unit = ::closeWebViewDebuggingOnUiThread,
 ) {
     constructor(context: Context, config: Config) : this(
         config = config,
@@ -403,15 +404,19 @@ class AdbController internal constructor(
      */
     fun reassert() {
         retryPendingReplacement()
-        // Read before taking the gate: the first su check after a cold start can take seconds, and every
-        // other remote-debug transition would wait behind it. The gate guards the app's own debug state,
-        // not whether su answers, so a read taken a moment earlier decides the same thing.
-        val rootAvailable = available()
+        // Read root before taking the gate: the first su check after a cold start can take seconds, and
+        // every other remote-debug transition would wait behind it. The gate guards the app's own debug
+        // state, not whether su answers, so a read taken a moment earlier decides the same thing. A
+        // pending OFF closes WebView debugging before that wait, and a helper-owned ADB needs no read.
+        val offPending = disableMarker.isPending()
+        if (offPending) closeWebViewDebugging()
+        val rootAvailable = (offPending || !ManagedNetworkAdb.ownsRuntime()) && available()
         RemoteDebugSecurityTransitionGate.mutate {
             if (disableMarker.isPending()) {
                 // Startup/reconnect recovery always gives an interrupted OFF transition priority over the
                 // stale pre-transition ownership bit. The marker remains armed if root or verification is
-                // unavailable, so a later reconnect retries instead of enabling TCP.
+                // unavailable, so a later reconnect retries instead of enabling TCP. A root read skipped
+                // above counts as unavailable here.
                 closeWebViewDebugging()
                 if (rootAvailable) completeDisableTransition(rootAvailable = { true })
                 return@mutate
@@ -426,25 +431,6 @@ class AdbController internal constructor(
                 )
             ) apply()
         }
-    }
-
-    /**
-     * WebView refuses the debugging toggle off its UI thread ("Toggling of Web Contents Debugging must
-     * be done on the UI thread"), and OFF arrives on the command-dispatch thread, so the call threw and
-     * the transition never ran. Run it on the main thread and wait briefly; the transition goes on
-     * either way, and the renderer reads the setting again on its next rebuild.
-     */
-    private fun closeWebViewDebugging() {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            WebView.setWebContentsDebuggingEnabled(false)
-            return
-        }
-        val done = CountDownLatch(1)
-        Handler(Looper.getMainLooper()).post {
-            runCatching { WebView.setWebContentsDebuggingEnabled(false) }
-            done.countDown()
-        }
-        done.await(WEBVIEW_DEBUG_TOGGLE_WAIT_MS, TimeUnit.MILLISECONDS)
     }
 
     private fun completeDisableTransition(rootAvailable: () -> Boolean = ::available): Boolean = completeNetworkAdbDisableTransition(
@@ -482,7 +468,7 @@ class AdbController internal constructor(
 
     companion object {
         internal const val PORT = "5555"
-        private const val WEBVIEW_DEBUG_TOGGLE_WAIT_MS = 1_000L
+        internal const val WEBVIEW_DEBUG_TOGGLE_WAIT_MS = 1_000L
 
         /** DB-free successor proof: the durable OFF transition is absent and all fixed Android
          * property plus IPv4/IPv6 listener observations remain inactive across restart settling. */
@@ -510,6 +496,25 @@ class AdbController internal constructor(
             )
         }
     }
+}
+
+/**
+ * WebView refuses the debugging toggle off its UI thread ("Toggling of Web Contents Debugging must
+ * be done on the UI thread"), and OFF arrives on the command-dispatch thread, so the call threw and
+ * the transition never ran. Run it on the main thread and wait briefly; the transition goes on
+ * either way, and the renderer reads the setting again on its next rebuild.
+ */
+internal fun closeWebViewDebuggingOnUiThread() {
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+        WebView.setWebContentsDebuggingEnabled(false)
+        return
+    }
+    val done = CountDownLatch(1)
+    Handler(Looper.getMainLooper()).post {
+        runCatching { WebView.setWebContentsDebuggingEnabled(false) }
+        done.countDown()
+    }
+    done.await(AdbController.WEBVIEW_DEBUG_TOGGLE_WAIT_MS, TimeUnit.MILLISECONDS)
 }
 
 /** One process-wide lock serializes remote-debug proof and authority changes. Callers that
