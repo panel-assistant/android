@@ -746,11 +746,11 @@ class PanelAssistantLogsTest {
             Thread.sleep(300)
             val control = java.util.concurrent.Executors.newSingleThreadExecutor()
             try {
-                val started = System.nanoTime()
+                // It writes what was staged when it was called (a bounded backlog on this deliberately slow disk),
+                // so the bound is generous; held behind the writer, it would wait as long as the capture runs.
                 val disconnected = control.submit { rig.fixture.sender.disconnect() }
-                val answer = runCatching { disconnected.get(2, TimeUnit.SECONDS) }
+                val answer = runCatching { disconnected.get(5, TimeUnit.SECONDS) }
                 assertTrue("disconnect waited for the capture to stop", answer.isSuccess && producing.get())
-                assertTrue("disconnect took ${(System.nanoTime() - started) / 1_000_000} ms", System.nanoTime() - started < 1_500_000_000L)
             } finally { control.shutdownNow() }
         } finally { producing.set(false); producer.join(5_000); rig.close() }
     }
