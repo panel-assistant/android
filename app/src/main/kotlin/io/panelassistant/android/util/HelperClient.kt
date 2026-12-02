@@ -618,11 +618,16 @@ internal class IdentityAdmittingHelperClient(
         session: HelperCommandSession,
         deadline: MonotonicDeadline,
     ): HelperIdentityProbe = when (val version = session.bootstrap("VERSION", deadline)) {
-        HelperBootstrapReply.Missing -> HelperIdentityProbe(HelperIdentityStatus.Missing, rawFallbackAllowed = true)
+        HelperBootstrapReply.Missing -> {
+            // A helper that predates VERSION is an identity too, so its replacement is seen.
+            replacements.observed("")
+            HelperIdentityProbe(HelperIdentityStatus.Missing, rawFallbackAllowed = true)
+        }
         HelperBootstrapReply.Malformed -> HelperIdentityProbe(
             HelperIdentityStatus.Incompatible(null, HelperIdentityIssue.MALFORMED_IDENTITY),
         )
         is HelperBootstrapReply.Line -> {
+            replacements.observed(version.value)
             val status = if (version.value == "ERR") {
                 if (session.bootstrap("PING", deadline) == HelperBootstrapReply.Line("OK")) {
                     HelperIdentityStatus.ReachableUnverified
@@ -630,7 +635,6 @@ internal class IdentityAdmittingHelperClient(
                     HelperIdentityStatus.Missing
                 }
             } else {
-                replacements.observed(version.value)
                 classifyHelperIdentity(version.value)
             }
             HelperIdentityProbe(status)
