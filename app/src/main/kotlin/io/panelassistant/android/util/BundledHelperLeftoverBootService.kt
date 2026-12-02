@@ -15,12 +15,13 @@ private const val TAG = "ha-paneld/helper-migrate"
 private const val STOP_TIMEOUT_MS = 30_000L
 
 /**
- * Stops init's `hapaneld_helper` service only when, in init's own mount view, every rc file that defines
- * it is exactly the deleted provisioner's 131-byte `/data/local` registration (identical siblings such as
- * `.rc.new` allowed) and init reports it `restarting`, so no process of it runs. init reads the rc files at
- * its root and in the system, vendor, odm and product `etc/init` directories, plus whatever they import;
- * an import that resolves anywhere else could define the service out of sight, so it leaves the service
- * alone, as does any other definition, which may be the working helper's own boot service.
+ * Stops init's `hapaneld_helper` service only when this can account, in init's own mount view, for every
+ * file init 8.1 reads (root `*.rc`, the system, vendor, odm and product `etc/init` directories, and every
+ * import from them), none of them but the deleted provisioner's exact 131-byte `/data/local` registration
+ * (and identical siblings such as `.rc.new`) names the service, and init reports it `restarting`, so no
+ * process of it runs. Anything it cannot account for leaves the service alone: an `ro.boot.init_rc`, a
+ * linked directory, a quoted or escaped import, an import whose property it cannot resolve as init would,
+ * or one that resolves to an existing file outside that list. Another definition may be a working helper.
  *
  * Exits 0 when there is nothing (more) to do: stopped, already stopped, running, or not ours to stop.
  * Exits non-zero when it could not tell (init's view or state unreadable) or the stop was not confirmed,
@@ -41,39 +42,56 @@ internal fun leftoverBootServiceStopCommand(filesystemRoot: String = ""): String
         getprop() { "${dollar}root/system/bin/getprop" "${dollar}1" 2>/dev/null; }
         [ -d "${dollar}init_root/system/etc/init" ] || exit 1
         absent "${dollar}registration" && exit 0
+        # From here, a configuration this cannot account for in full leaves the service alone (exit 0).
+        # Android 8.1 init reads only ro.boot.init_rc when that is set.
+        [ -z "${dollar}(getprop ro.boot.init_rc)" ] || exit 0
+        # A linked directory would resolve outside init's view from this shell.
+        for dir in system system/etc system/etc/init vendor vendor/etc vendor/etc/init odm odm/etc odm/etc/init product product/etc product/etc/init; do
+          [ ! -L "${dollar}init_root/${dollar}dir" ] || exit 0
+        done
         rc_files() {
-          for rc in "${dollar}init_root"/*.rc; do [ -f "${dollar}rc" ] && printf '%s\n' "${dollar}rc"; done
+          for rc in "${dollar}init_root"/*.rc; do [ -f "${dollar}rc" ] && [ ! -L "${dollar}rc" ] && printf '%s\n' "${dollar}rc"; done
           for dir in system vendor odm product; do
             [ ! -d "${dollar}init_root/${dollar}dir/etc/init" ] || find "${dollar}init_root/${dollar}dir/etc/init" -type f || return 1
           done
         }
         files=${dollar}(rc_files) || exit 1
         [ -n "${dollar}files" ] || exit 1
-        # grep exits 1 for no match and 2 for an unreadable file: only the second is a reason to retry.
-        imports=${dollar}(grep -h -E '^[[:space:]]*import[[:space:]]' ${dollar}files; [ ${dollar}? -le 1 ]) || exit 1
-        expand() {
-          path=${dollar}1
-          while :; do
-            case "${dollar}path" in *'${dollar}{'*'}'*) ;; *) break ;; esac
-            name=${dollar}{path#*'${dollar}{'}; name=${dollar}{name%%'}'*}
-            path="${dollar}{path%%'${dollar}{'*}${dollar}(getprop "${dollar}name")${dollar}{path#*'}'}"
-          done
-          case "${dollar}path" in /*) printf '%s\n' "${dollar}path" ;; *) printf '/%s\n' "${dollar}path" ;; esac
-        }
-        printf '%s\n' "${dollar}imports" | while read -r _ target _; do
-          [ -n "${dollar}target" ] || continue
-          target=${dollar}(expand "${dollar}target")
-          case "${dollar}target" in
-            */..|*/../*) exit 3 ;;
-            /system/etc/init|/system/etc/init/*|/vendor/etc/init|/vendor/etc/init/*) ;;
-            /odm/etc/init|/odm/etc/init/*|/product/etc/init|/product/etc/init/*) ;;
-            /*/*) exit 3 ;;
-          esac
-        done || exit 0
-        defining=${dollar}(grep -l -E '^[[:space:]]*service[[:space:]]+hapaneld_helper([[:space:]]|${dollar})' ${dollar}files; [ ${dollar}? -le 1 ]) || exit 1
-        for rc in ${dollar}defining; do
-          case "${dollar}rc" in "${dollar}registration"|"${dollar}registration"?*) ;; *) exit 0 ;; esac
+        # Any other file naming the service, quoted, escaped or split across lines, may define it first.
+        for rc in ${dollar}files; do
+          case "${dollar}rc" in "${dollar}registration"|"${dollar}registration"?*) continue ;; esac
+          text=${dollar}(tr -d ' \t\r\n\\"'"'" < "${dollar}rc") || exit 1
+          case "${dollar}text" in *hapaneld_helper*) exit 0 ;; esac
         done
+        # Every import must be one plain path, and resolve to a file listed above, a scanned directory or nothing.
+        all=${dollar}(for rc in ${dollar}files; do cat "${dollar}rc" || exit 1; echo; done) || exit 1
+        joined=${dollar}(printf '%s\n' "${dollar}all" | sed -e ':a' -e '/\\${dollar}/{N;s/\\\n[[:space:]]*//;ba' -e '}') || exit 1
+        loose=${dollar}(printf '%s\n' "${dollar}joined" | tr -d '\\"'"'" | grep -c -E '^[[:space:]]*import([[:space:]]|${dollar})')
+        imports=${dollar}(printf '%s\n' "${dollar}joined" | grep -E '^[[:space:]]*import[[:space:]]+[^[:space:]\\"'"'"']+[[:space:]]*${dollar}')
+        [ "${dollar}loose" = "${dollar}(printf '%s\n' "${dollar}imports" | grep -c import)" ] || exit 0
+        expand() {
+          rest=${dollar}1; out=
+          while :; do
+            case "${dollar}rest" in *'${dollar}'*) ;; *) break ;; esac
+            out=${dollar}out${dollar}{rest%%'${dollar}'*}; rest=${dollar}{rest#*'${dollar}'}
+            case "${dollar}rest" in '{'*'}'*) ;; *) return 1 ;; esac
+            name=${dollar}{rest#'{'}; name=${dollar}{name%%'}'*}; rest=${dollar}{rest#*'}'}
+            case "${dollar}name" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
+            out=${dollar}out${dollar}(getprop "${dollar}name")
+          done
+          out=${dollar}out${dollar}rest
+          case "${dollar}out" in /*) printf '%s\n' "${dollar}out" ;; *) printf '/%s\n' "${dollar}out" ;; esac
+        }
+        nl='
+        '
+        printf '%s\n' "${dollar}imports" | while read -r _ target; do
+          [ -n "${dollar}target" ] || continue
+          target=${dollar}(expand "${dollar}target") || exit 3
+          case "${dollar}target" in *//*|*/./*|*/.|*/../*|*/..) exit 3 ;; esac
+          absent "${dollar}init_root${dollar}target" && continue
+          case "${dollar}target" in /system/etc/init|/vendor/etc/init|/odm/etc/init|/product/etc/init) continue ;; esac
+          case "${dollar}nl${dollar}files${dollar}nl" in *"${dollar}nl${dollar}init_root${dollar}target${dollar}nl"*) ;; *) exit 3 ;; esac
+        done || exit 0
         for rc in "${dollar}registration" "${dollar}registration"?*; do
           absent "${dollar}rc" && continue
           # stat does not follow a link, so a link to the right bytes reads 777 and is left alone.
