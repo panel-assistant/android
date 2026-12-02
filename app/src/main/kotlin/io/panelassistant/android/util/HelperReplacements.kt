@@ -16,6 +16,11 @@ internal class HelperReplacements {
 
     fun replaced() = count.update { it + 1 }
 
+    /** A helper that did not answer `VERSION`: its identity only while none is known, since a timeout is not one. */
+    @Synchronized fun unanswered() {
+        if (identity == null) identity = ""
+    }
+
     @Synchronized fun observed(identity: String) {
         val previous = this.identity
         this.identity = identity

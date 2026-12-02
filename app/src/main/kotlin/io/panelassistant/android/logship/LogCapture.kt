@@ -650,7 +650,6 @@ class LogCapture(
             val refusedAt = AtomicReference<Long?>(null)
             return { emit ->
                 refusedAt.get()?.let { refused -> replacements.first { it != refused } }
-                val generation = replacements.value
                 when (val opened = open()) {
                     is HelperLogcatOpenResult.Open -> opened.stream.use { stream ->
                         while (currentCoroutineContext().isActive) {
@@ -663,7 +662,8 @@ class LogCapture(
                         }
                     }
                     HelperLogcatOpenResult.Unsupported -> {
-                        refusedAt.set(generation)
+                        // Read after the open: the session that refused may itself have seen a new helper.
+                        refusedAt.set(replacements.value)
                         error("helper LOGCAT unsupported; system capture waits for a helper replacement")
                     }
                     HelperLogcatOpenResult.Failed -> error("helper LOGCAT unavailable")

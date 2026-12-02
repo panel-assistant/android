@@ -620,7 +620,7 @@ internal class IdentityAdmittingHelperClient(
     ): HelperIdentityProbe = when (val version = session.bootstrap("VERSION", deadline)) {
         HelperBootstrapReply.Missing -> {
             // A helper that predates VERSION is an identity too, so its replacement is seen.
-            replacements.observed("")
+            replacements.unanswered()
             HelperIdentityProbe(HelperIdentityStatus.Missing, rawFallbackAllowed = true)
         }
         HelperBootstrapReply.Malformed -> HelperIdentityProbe(

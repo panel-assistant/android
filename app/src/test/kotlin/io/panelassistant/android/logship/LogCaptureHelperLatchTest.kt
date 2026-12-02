@@ -84,6 +84,49 @@ class LogCaptureHelperLatchTest {
     /** The same for a helper old enough to answer `VERSION` with `ERR`, as an older helper does. */
     @Test fun aHelperThatPredatesVersionIsAskedAgainOnceReplaced() = seenAgain("ERR")
 
+    /** Replaced by another refusing helper, seen both by the installer and by its new identity: asked once more. */
+    @Test fun aReplacementThatAlsoRefusesIsAskedOnce() {
+        val helper = FakeHelper()
+        val replacements = HelperReplacements()
+        val client = IdentityAdmittingHelperClient(helper, replacements = replacements)
+        val cap = LogCapture(
+            CoroutineScope(Dispatchers.IO), emptyList(), { emptyList() },
+            lineStream = LogCapture.helperLines(client::openLogcat, replacements.generation), longLogcatRecords = true,
+            restartBaseMs = 5, restartMaxMs = 5, noiseSummaryIntervalMs = 2, warningLogger = { },
+        )
+        val sub = cap.subscribe { }
+        try {
+            await { helper.capabilityAsks.get() == 1 }
+            helper.version = "HELPER version=1.3.0 proto=1.3"
+            replacements.replaced()
+            await { helper.capabilityAsks.get() == 2 }
+            Thread.sleep(300)
+            assertEquals("the refusing replacement is asked once", 2, helper.capabilityAsks.get())
+        } finally { sub.close(); cap.close() }
+    }
+
+    /** A VERSION timeout against the same helper is not a replacement. */
+    @Test fun aTimeoutIsNotAReplacement() {
+        val helper = FakeHelper()
+        val replacements = HelperReplacements()
+        val client = IdentityAdmittingHelperClient(helper, replacements = replacements)
+        val cap = LogCapture(
+            CoroutineScope(Dispatchers.IO), emptyList(), { emptyList() },
+            lineStream = LogCapture.helperLines(client::openLogcat, replacements.generation), longLogcatRecords = true,
+            restartBaseMs = 5, restartMaxMs = 5, noiseSummaryIntervalMs = 2, warningLogger = { },
+        )
+        val sub = cap.subscribe { }
+        try {
+            await { helper.capabilityAsks.get() == 1 }
+            helper.silentOnce = true
+            client.available()
+            assertTrue(client.available())
+            Thread.sleep(300)
+            assertEquals(1, helper.capabilityAsks.get())
+            assertEquals(0L, replacements.generation.value)
+        } finally { sub.close(); cap.close() }
+    }
+
     private fun seenAgain(initial: String) {
         val helper = FakeHelper().apply { version = initial }
         val replacements = HelperReplacements()
@@ -121,13 +164,19 @@ class LogCaptureHelperLatchTest {
 
     private class FakeHelper : HelperCommandTransport {
         @Volatile var version = "HELPER version=1.2.0 proto=1.2"
+        /** The next session does not answer VERSION, as a timeout would. */
+        @Volatile var silentOnce = false
         val capabilityAsks = AtomicInteger()
         override fun open(): HelperCommandSession {
             val identity = version
+            val silent = silentOnce.also { silentOnce = false }
             val logcat = LinkedBlockingQueue(listOf("[ 1794011128.123 123: 123 W/Example ]", "from the new helper", ""))
             return object : HelperCommandSession {
-                override fun bootstrap(command: String, deadline: MonotonicDeadline) =
-                    HelperBootstrapReply.Line(if (command == "VERSION") identity else "OK")
+                override fun bootstrap(command: String, deadline: MonotonicDeadline): HelperBootstrapReply = when {
+                    command == "VERSION" && silent -> HelperBootstrapReply.Missing
+                    command == "VERSION" -> HelperBootstrapReply.Line(identity)
+                    else -> HelperBootstrapReply.Line("OK")
+                }
                 override fun send(cmd: String): String? = when (cmd) {
                     "PING" -> "OK"
                     "LOGCATCAPS" -> { capabilityAsks.incrementAndGet(); if (identity.endsWith("1.9")) "LOGCATCAPS 1" else "ERR" }
