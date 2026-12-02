@@ -208,18 +208,19 @@ jobs:
       # NDK and command-line tools downloads took 6 to 53 s per job. Hosted runners skip it: this repository's
       # GitHub cache is at its 10 GB limit and an NDK entry would evict the Gradle caches. A miss or a stale
       # entry only costs the download, because the install step still checks every package.
+      # Only the packages the runner image lacks are cached: an entry restored over the image's own package
+      # directories failed in tar on every job (.github/scripts/android-sdk-cache-plan.sh).
+      - name: List the SDK packages this runner lacks
+        id: android-sdk-plan
+        if: startsWith(runner.name, 'blacksmith-')
+        run: .github/scripts/android-sdk-cache-plan.sh "cmdline-tools;22.0" "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1" >> "$GITHUB_OUTPUT"
       - name: Restore the Android SDK packages
         id: android-sdk
-        if: startsWith(runner.name, 'blacksmith-')
+        if: startsWith(runner.name, 'blacksmith-') && steps.android-sdk-plan.outputs.paths != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            /usr/local/lib/android/sdk/cmdline-tools/22.0
-            /usr/local/lib/android/sdk/platforms/android-37.0
-            /usr/local/lib/android/sdk/build-tools/36.0.0
-            /usr/local/lib/android/sdk/ndk/27.0.12077973
-            /usr/local/lib/android/sdk/cmake/3.22.1
-          key: android-sdk-v1-${{ runner.os }}-cmdline-tools-22.0-platforms-37.0-build-tools-36.0.0-ndk-27.0.12077973-cmake-3.22.1
+          path: ${{ steps.android-sdk-plan.outputs.paths }}
+          key: android-sdk-v2-${{ runner.os }}-${{ steps.android-sdk-plan.outputs.key }}
 
       - name: Set up Android SDK
         if: (runner.environment == 'github-hosted' || startsWith(runner.name, 'blacksmith-'))
@@ -235,16 +236,11 @@ jobs:
       # Saved here, once the packages are complete, and only on a miss: as a post step of the restore it
       # re-archived the entry (866 MB for the build SDK) after every job, 3 to 9 s, even after a hit.
       - name: Save the Android SDK packages
-        if: startsWith(runner.name, 'blacksmith-') && steps.android-sdk.outputs.cache-hit != 'true'
+        if: startsWith(runner.name, 'blacksmith-') && steps.android-sdk-plan.outputs.paths != '' && steps.android-sdk.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            /usr/local/lib/android/sdk/cmdline-tools/22.0
-            /usr/local/lib/android/sdk/platforms/android-37.0
-            /usr/local/lib/android/sdk/build-tools/36.0.0
-            /usr/local/lib/android/sdk/ndk/27.0.12077973
-            /usr/local/lib/android/sdk/cmake/3.22.1
-          key: android-sdk-v1-${{ runner.os }}-cmdline-tools-22.0-platforms-37.0-build-tools-36.0.0-ndk-27.0.12077973-cmake-3.22.1
+          path: ${{ steps.android-sdk-plan.outputs.paths }}
+          key: android-sdk-v2-${{ runner.os }}-${{ steps.android-sdk-plan.outputs.key }}
 
       # The project runner carries the pinned SDK packages (installed by its provisioning script
       # in the runner setup) and keeps its Gradle home between jobs, so it needs no download or cache.
@@ -630,18 +626,19 @@ jobs:
       # NDK and command-line tools downloads took 6 to 53 s per job. Hosted runners skip it: this repository's
       # GitHub cache is at its 10 GB limit and an NDK entry would evict the Gradle caches. A miss or a stale
       # entry only costs the download, because the install step still checks every package.
+      # Only the packages the runner image lacks are cached: an entry restored over the image's own package
+      # directories failed in tar on every job (.github/scripts/android-sdk-cache-plan.sh).
+      - name: List the SDK packages this runner lacks
+        id: android-sdk-plan
+        if: startsWith(runner.name, 'blacksmith-')
+        run: .github/scripts/android-sdk-cache-plan.sh "cmdline-tools;22.0" "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1" >> "$GITHUB_OUTPUT"
       - name: Restore the Android SDK packages
         id: android-sdk
-        if: startsWith(runner.name, 'blacksmith-')
+        if: startsWith(runner.name, 'blacksmith-') && steps.android-sdk-plan.outputs.paths != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            /usr/local/lib/android/sdk/cmdline-tools/22.0
-            /usr/local/lib/android/sdk/platforms/android-37.0
-            /usr/local/lib/android/sdk/build-tools/36.0.0
-            /usr/local/lib/android/sdk/ndk/27.0.12077973
-            /usr/local/lib/android/sdk/cmake/3.22.1
-          key: android-sdk-v1-${{ runner.os }}-cmdline-tools-22.0-platforms-37.0-build-tools-36.0.0-ndk-27.0.12077973-cmake-3.22.1
+          path: ${{ steps.android-sdk-plan.outputs.paths }}
+          key: android-sdk-v2-${{ runner.os }}-${{ steps.android-sdk-plan.outputs.key }}
 
       - name: Set up Android SDK
         if: (runner.environment == 'github-hosted' || startsWith(runner.name, 'blacksmith-'))
@@ -659,16 +656,11 @@ jobs:
       # Saved here, once the packages are complete, and only on a miss: as a post step of the restore it
       # re-archived the entry (866 MB for the build SDK) after every job, 3 to 9 s, even after a hit.
       - name: Save the Android SDK packages
-        if: startsWith(runner.name, 'blacksmith-') && steps.android-sdk.outputs.cache-hit != 'true'
+        if: startsWith(runner.name, 'blacksmith-') && steps.android-sdk-plan.outputs.paths != '' && steps.android-sdk.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            /usr/local/lib/android/sdk/cmdline-tools/22.0
-            /usr/local/lib/android/sdk/platforms/android-37.0
-            /usr/local/lib/android/sdk/build-tools/36.0.0
-            /usr/local/lib/android/sdk/ndk/27.0.12077973
-            /usr/local/lib/android/sdk/cmake/3.22.1
-          key: android-sdk-v1-${{ runner.os }}-cmdline-tools-22.0-platforms-37.0-build-tools-36.0.0-ndk-27.0.12077973-cmake-3.22.1
+          path: ${{ steps.android-sdk-plan.outputs.paths }}
+          key: android-sdk-v2-${{ runner.os }}-${{ steps.android-sdk-plan.outputs.key }}
 
       - name: Set up Gradle
         if: (runner.environment == 'github-hosted' || startsWith(runner.name, 'blacksmith-'))
