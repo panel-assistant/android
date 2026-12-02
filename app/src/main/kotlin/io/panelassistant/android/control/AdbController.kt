@@ -60,6 +60,7 @@ class AdbController internal constructor(
     },
     private val reconcileRetirement: (GuardDbMaintenanceProtocol.AppRetireTicket, String) -> Boolean =
         GuardDbMaintenance.client::fenceAppRetireTicket,
+    private val helperOwnsAdb: () -> Boolean = ManagedNetworkAdb::ownsRuntime,
 ) {
     constructor(context: Context, config: Config) : this(
         config = config,
@@ -410,9 +411,11 @@ class AdbController internal constructor(
         var rootRead: Boolean? = null
         while (true) {
             val decided = RemoteDebugSecurityTransitionGate.withLock {
-                val plainPath = !disableMarker.isPending() && !ManagedNetworkAdb.ownsRuntime()
-                if (plainPath && rootRead == null) return@withLock false
-                reassertLocked(rootRead)
+                // Ownership is read once per decision: a second read could see the helper give ADB back and
+                // send the plain path to a root check while the gate is held.
+                val helperOwns = helperOwnsAdb()
+                if (!disableMarker.isPending() && !helperOwns && rootRead == null) return@withLock false
+                reassertLocked(helperOwns, rootRead)
                 true
             }
             if (decided) return
@@ -420,7 +423,7 @@ class AdbController internal constructor(
         }
     }
 
-    private fun reassertLocked(rootRead: Boolean?) {
+    private fun reassertLocked(helperOwns: Boolean, rootRead: Boolean?) {
         RemoteDebugSecurityTransitionGate.mutate {
             if (disableMarker.isPending()) {
                 // Startup/reconnect recovery always gives an interrupted OFF transition priority over the
@@ -430,9 +433,9 @@ class AdbController internal constructor(
                 if (available()) completeDisableTransition()
                 return@mutate
             }
-            if (ManagedNetworkAdb.ownsRuntime()) return@mutate
+            if (helperOwns) return@mutate
             val persisted = config.networkAdbEnabled
-            val rootAvailable = rootRead ?: available()
+            val rootAvailable = rootRead == true
             if (shouldReassertNetworkAdb(
                     persisted = persisted,
                     disablePending = false,
