@@ -18,7 +18,7 @@ private val BUNDLED_HELPER_BOOT_AUTHORITIES = listOf(
 
 // The only rc the deleted provisioner installed that names this app's own path: exactly
 // `service hapaneld_helper /data/local/hapaneld-helper --supervise`, root, su domain, 131 bytes.
-private const val PROVISIONED_DATA_LOCAL_REGISTRATION_SHA256 =
+internal const val PROVISIONED_DATA_LOCAL_REGISTRATION_SHA256 =
     "33055e49ba0d229c382c7b143a5f8cbcb6c507ef2ce170aa9c7bff8c28e6b232"
 
 // Written by a running helper's own Guard replacement: always a live authority.
