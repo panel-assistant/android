@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -62,6 +63,27 @@ class HaServerVersionCacheWriteTest {
 
         assertNull(config.cachedHaServerVersion("https://ha.example"))
         assertNull(config.cachedHaServerVersion("https://other.example"))
+    }
+
+    @Test fun theFallbackReadWaitsForAnEarlierQueuedObservation() {
+        val prefs = fakePreferences(initial = mapOf("ha_url" to "https://ha.example"))
+        val config = Config(prefs.instance)
+        assertTrue(config.setHaServerVersionIfOwned("https://ha.example", "2026.4.2"))
+        holdConfigLock()
+
+        val write = recordFromRendererThread(config, "https://ha.example", "2025.1.0")
+        val read = AtomicReference<String?>()
+        val answered = CountDownLatch(1)
+        thread(isDaemon = true, name = "renderer-retry") {
+            read.set(runBlocking { config.cachedHaServerVersionAfterWrites("https://ha.example") })
+            answered.countDown()
+        }
+
+        assertFalse("the fallback answered before the queued observation", answered.await(500, TimeUnit.MILLISECONDS))
+        release.countDown()
+        assertTrue(answered.await(5, TimeUnit.SECONDS))
+        assertTrue(write.isCompleted)
+        assertEquals("2025.1.0", read.get())
     }
 
     private fun holdConfigLock() {
