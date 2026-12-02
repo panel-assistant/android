@@ -79,8 +79,13 @@ class LogCaptureHelperLatchTest {
     }
 
     /** A helper that refuses `LOGCAT` and that this process sees answering as a newer helper is asked again. */
-    @Test fun aHelperSeenWithAnotherIdentityIsAskedAgain() {
-        val helper = FakeHelper()
+    @Test fun aHelperSeenWithAnotherIdentityIsAskedAgain() = seenAgain("HELPER version=1.2.0 proto=1.2")
+
+    /** The same for a helper old enough to answer `VERSION` with `ERR`, as an older helper does. */
+    @Test fun aHelperThatPredatesVersionIsAskedAgainOnceReplaced() = seenAgain("ERR")
+
+    private fun seenAgain(initial: String) {
+        val helper = FakeHelper().apply { version = initial }
         val replacements = HelperReplacements()
         val client = IdentityAdmittingHelperClient(helper, replacements = replacements)
         val warnings = CopyOnWriteArrayList<String>()
@@ -121,7 +126,8 @@ class LogCaptureHelperLatchTest {
             val identity = version
             val logcat = LinkedBlockingQueue(listOf("[ 1794011128.123 123: 123 W/Example ]", "from the new helper", ""))
             return object : HelperCommandSession {
-                override fun bootstrap(command: String, deadline: MonotonicDeadline) = HelperBootstrapReply.Line(identity)
+                override fun bootstrap(command: String, deadline: MonotonicDeadline) =
+                    HelperBootstrapReply.Line(if (command == "VERSION") identity else "OK")
                 override fun send(cmd: String): String? = when (cmd) {
                     "PING" -> "OK"
                     "LOGCATCAPS" -> { capabilityAsks.incrementAndGet(); if (identity.endsWith("1.9")) "LOGCATCAPS 1" else "ERR" }
