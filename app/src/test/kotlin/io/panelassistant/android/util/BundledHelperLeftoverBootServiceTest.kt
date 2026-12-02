@@ -21,17 +21,27 @@ class BundledHelperLeftoverBootServiceTest {
             seclabel u:r:su:s0
     """.trimIndent() + "\n"
 
-    // The imports a Sonoff panel's /init.rc carries (Android 8.1, read from init's view on the panels).
-    private val stockInitRc = """
-        import /init.environ.rc
-        import /init.usb.rc
-        import /init.${'$'}{ro.hardware}.rc
-        import /vendor/etc/init/hw/init.${'$'}{ro.hardware}.rc
-        import /init.usb.configfs.rc
-        import /init.${'$'}{ro.zygote}.rc
+    // The 17 imports of a Sonoff panel's root rc files (Android 8.1, read from init's view on two
+    // panels), relative and two-property ones included; several name files that do not exist.
+    private val stockImports = listOf(
+        "/init.DOL{ro.hardware}.rc", "/init.DOL{ro.zygote}.rc", "/init.debug.rc", "/init.environ.rc",
+        "/init.usb.configfs.rc", "/init.usb.rc", "/vendor/etc/init/hw/init.DOL{ro.hardware}.rc",
+        "init.DOL{ro.board.platform}.rc", "init.DOL{ro.hardware}.bootmode.DOL{ro.boot.storagemedia}.rc",
+        "init.DOL{ro.hardware}.environment.rc", "init.DOL{ro.hardware}.usb.rc", "init.DOL{ro.target.product}.rc",
+        "init.box.samba.rc", "init.car.rc", "init.connectivity.rc", "init.optee.rc", "init.rockchip.rc",
+    ).map { it.replace("DOL", "$") }
+    private val stockRootFiles = listOf(
+        "init.rk30board.rc", "init.zygote64_32.rc", "init.environ.rc", "init.usb.configfs.rc", "init.usb.rc",
+        "init.rk3326.rc", "init.rk30board.bootmode.emmc.rc", "init.rk30board.environment.rc",
+        "init.rk30board.usb.rc", "init.connectivity.rc", "init.optee.rc", "init.rockchip.rc",
+    )
+    private val stockInitRc = stockImports.joinToString("\n", postfix = "\n") { "import $it" } + """
 
         service ueventd /sbin/ueventd
             class core
+            critical
+            seclabel u:r:ueventd:s0 \
+                     # a continuation line, as nine stock lines are
     """.trimIndent() + "\n"
 
     /** The su shell's view is [root]; init's is [init], a separate tree, as on a panel with its own namespace. */
@@ -56,7 +66,10 @@ class BundledHelperLeftoverBootServiceTest {
         try {
             val panel = Panel(root)
             panel.state.writeText(states.joinToString("\n", postfix = "\n"))
-            panel.props.writeText("ro.hardware=rk30board\nro.zygote=zygote64_32\n")
+            panel.props.writeText(
+                "ro.hardware=rk30board\nro.zygote=zygote64_32\nro.board.platform=rk3326\n" +
+                    "ro.boot.storagemedia=emmc\nro.target.product=tablet\n",
+            )
             val bin = File(root, "system/bin").apply { mkdirs() }
             writeExecutable(File(bin, "getprop"), """
                 #!/bin/sh
@@ -73,8 +86,8 @@ class BundledHelperLeftoverBootServiceTest {
                 ${if (stopTakes) "echo stopped > '${panel.state.absolutePath}'" else ":"}
             """.trimIndent() + "\n", 755)
             panel.initFile("init.rc").writeText(stockInitRc)
-            panel.initFile("init.rk30board.rc").writeText("on boot\n    write /proc/sys/x 1\n")
-            panel.initFile("vendor/etc/init/hw/init.rk30board.rc").writeText("service vendor_thing /vendor/bin/x\n")
+            stockRootFiles.forEach { panel.initFile(it).writeText("on boot\n    write /proc/sys/x 1\n") }
+            panel.initFile("vendor/etc/init/vendor-thing.rc").writeText("service vendor_thing /vendor/bin/x\n")
             panel.initFile("system/etc/init/bootstat.rc").writeText("service bootstat /system/bin/bootstat\n")
             block(panel)
         } finally {
@@ -159,6 +172,10 @@ class BundledHelperLeftoverBootServiceTest {
             "vendor/etc/init/hw/init.rk30board.rc" to "  service  hapaneld_helper /vendor/bin/helper\n",
             "odm/etc/init/helper.rc" to preCanonicalSystemRegistration,
             "product/etc/init/helper.rc" to preCanonicalSystemRegistration,
+            // init's tokenizer drops quotes, resolves backslash escapes and joins continuation lines.
+            "init.optee.rc" to "service \"hapaneld_helper\" /system/bin/helper\n",
+            "init.rockchip.rc" to "service hapaneld\\_helper /system/bin/helper\n",
+            "init.connectivity.rc" to "service hapaneld_\\\n        helper /system/bin/helper\n",
         )
         elsewhere.forEach { (path, text) ->
             withPanel("restarting") { panel ->
@@ -170,28 +187,59 @@ class BundledHelperLeftoverBootServiceTest {
         }
     }
 
-    @Test fun `an import from outside the places this reads leaves the service alone`() {
-        val imports = listOf(
-            "import /data/local/extra.rc",
-            "import /system/etc/other/extra.rc",
-            "import /system/etc/init/../../../data/extra.rc",
-            // A property can carry a path anywhere: resolved as init would, not as a wildcard.
-            "import /init.${'$'}{ro.board.platform}.rc",
-        )
-        imports.forEach { line ->
+    @Test fun `an import this cannot account for leaves the service alone`() {
+        val cases = listOf<Pair<String, (Panel) -> Unit>>(
+            "import /data/local/extra.rc" to { p -> p.initFile("data/local/extra.rc").writeText("on boot\n") },
+            "import /system/etc/other/extra.rc" to { p -> p.initFile("system/etc/other/extra.rc").writeText("on boot\n") },
+            "import /init.extra.conf" to { p -> p.initFile("init.extra.conf").writeText("on boot\n") },
+            "import /system/etc/init/../../../data/extra.rc" to { _ -> },
+            // A property can carry a path anywhere: resolved as init would, never as a wildcard.
+            "import /init.DOL{ro.board.platform}.rc" to { p ->
+                p.props.appendText("ro.board.platform=x/../../data/extra\n")
+            },
+            "import /init.DOL{ro.unset:-rk3326}.rc" to { _ -> },
+            "import /init.DOLro.hardware.rc" to { _ -> },
+            "import \"/data/local/extra.rc\"" to { _ -> },
+            "imp\\ort /data/local/extra.rc" to { _ -> },
+            "import /vendor/etc/init/hw/helper.rc" to { p ->
+                // A linked directory: the file is regular, but the path resolves outside what this listed.
+                val elsewhere = p.initFile("data/hw/helper.rc").apply { writeText("on boot\n") }.parentFile!!
+                Files.createSymbolicLink(p.initFile("vendor/etc/init/hw").toPath(), elsewhere.toPath())
+            },
+        ).map { (line, setUp) -> line.replace("DOL", "$") to setUp }
+        cases.forEach { (line, setUp) ->
             withPanel("restarting") { panel ->
                 panel.leftover()
-                panel.props.appendText("ro.board.platform=x/../../data/extra\n")
+                setUp(panel)
                 panel.initFile("init.rc").appendText("$line\n")
                 assertEquals(line, 0, panel.run())
                 assertEquals(line, emptyList<String>(), panel.stopCalls())
             }
         }
-        // The stock imports, root-level and vendor hw, resolve inside and do not hold the stop back.
+    }
+
+    @Test fun `a boot configuration this does not read leaves the service alone`() {
         withPanel("restarting") { panel ->
             panel.leftover()
-            panel.props.appendText("ro.board.platform=rk3326\n")
-            panel.initFile("init.rc").appendText("import init.${'$'}{ro.board.platform}.rc\n")
+            panel.props.appendText("ro.boot.init_rc=/init.alt.rc\n")
+            assertEquals(0, panel.run())
+            assertEquals(emptyList<String>(), panel.stopCalls())
+        }
+        withPanel("restarting") { panel ->
+            panel.leftover()
+            val real = panel.initFile("data/vendor-init").apply { mkdirs() }
+            val vendorInit = panel.initFile("vendor/etc/init")
+            vendorInit.deleteRecursively()
+            Files.createSymbolicLink(vendorInit.toPath(), real.toPath())
+            assertEquals(0, panel.run())
+            assertEquals(emptyList<String>(), panel.stopCalls())
+        }
+    }
+
+    @Test fun `the stock imports resolve inside and the stop goes ahead`() {
+        // Every stock import is a listed file, or names one that does not exist and so defines nothing.
+        withPanel("restarting") { panel ->
+            panel.leftover()
             assertEquals(0, panel.run())
             assertEquals(listOf("hapaneld_helper"), panel.stopCalls())
         }
