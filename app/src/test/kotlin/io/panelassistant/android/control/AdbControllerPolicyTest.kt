@@ -570,10 +570,16 @@ class AdbControllerPolicyTest {
         }
     }
 
-    private fun gateObservingController(root: RootShell, config: Config, marker: NetworkAdbDisableTransitionMarker): AdbController {
+    private fun gateObservingController(
+        root: RootShell,
+        config: Config,
+        marker: NetworkAdbDisableTransitionMarker,
+        closeWebViewDebugging: () -> Unit = {},
+    ): AdbController {
         var elapsed = 0L
         return AdbController(
             config, marker, root,
+            closeWebViewDebugging = closeWebViewDebugging,
             daemon = object : Daemon by FakeDaemon() {
                 override fun adbState() = HelperAdbState(false, false)
             },
@@ -611,5 +617,39 @@ class AdbControllerPolicyTest {
 
         assertEquals(listOf(true), root.checksWithGateFree)
         assertEquals(listOf(networkAdbEnableCommand()), inner.ran)
+    }
+
+    @Test fun `an interrupted OFF closes WebView debugging before reassert waits on the root check`() {
+        val config = Config(fakePreferences().instance)
+        val marker = NetworkAdbDisableTransitionMarker(scratchDirectory("adb-reassert-off-order").resolve("disable").toFile())
+        assertTrue(config.setNetworkAdbEnabled(true))
+        assertTrue(marker.arm())
+        val events = mutableListOf<String>()
+        val root = object : RootShell by FakeRootShell() {
+            override fun available(): Boolean { events += "root check"; return true }
+        }
+
+        gateObservingController(root, config, marker, closeWebViewDebugging = { events += "debugging closed" }).reassert()
+
+        assertEquals("debugging closed", events.first())
+        assertEquals(1, events.count { it == "root check" })
+    }
+
+    @Test fun `reassert does not check root while the helper owns network adb`() {
+        val saved = ManagedNetworkAdb.managed
+        try {
+            ManagedNetworkAdb.managed = true
+            val config = Config(fakePreferences().instance)
+            val marker = NetworkAdbDisableTransitionMarker(scratchDirectory("adb-reassert-managed").resolve("disable").toFile())
+            assertTrue(config.setNetworkAdbEnabled(true))
+            val inner = FakeRootShell()
+
+            gateObservingController(inner, config, marker).reassert()
+
+            assertEquals(0, inner.availabilityChecks)
+            assertEquals(emptyList<String>(), inner.ran)
+        } finally {
+            ManagedNetworkAdb.managed = saved
+        }
     }
 }
