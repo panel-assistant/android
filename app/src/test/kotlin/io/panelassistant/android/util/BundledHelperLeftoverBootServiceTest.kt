@@ -201,6 +201,9 @@ class BundledHelperLeftoverBootServiceTest {
             "import /init.DOLro.hardware.rc" to { _ -> },
             "import \"/data/local/extra.rc\"" to { _ -> },
             "imp\\ort /data/local/extra.rc" to { _ -> },
+            // A carriage return, bare or after a backslash, joins or splits tokens for init.
+            "imp\\\rort /data/local/extra.rc" to { p -> p.initFile("data/local/extra.rc").writeText("on boot\n") },
+            "imp\rort /data/local/extra.rc" to { p -> p.initFile("data/local/extra.rc").writeText("on boot\n") },
             // A comment ends at its line's end: a trailing backslash does not carry it onto the next line.
             "# a note ending in a backslash \\\nimport /data/local/extra.rc" to { p ->
                 p.initFile("data/local/extra.rc").writeText("on boot\n")
