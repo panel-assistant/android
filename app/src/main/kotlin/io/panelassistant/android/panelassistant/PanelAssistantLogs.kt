@@ -5,19 +5,40 @@ import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.stableOwner
 import java.io.File
+import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.concurrent.Executor
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import io.panelassistant.android.logship.LogCapture
 import io.panelassistant.android.logship.LogCaptureRecord
 import kotlinx.coroutines.channels.Channel
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Capture policy outlives a reliable session; the transport loop alone selects and acknowledges batches. */
+/**
+ * Capture policy outlives a reliable session; the transport loop alone selects and acknowledges batches.
+ *
+ * Locks: this monitor guards session state and the legacy queue; [spoolLock] guards the durable spool and its
+ * disk I/O. A capture thread on the durable path takes neither: it stages its record and returns, and the one
+ * [writer] writes everything staged in groups, one sync a group. The transport loop never waits for that write
+ * either: [next], [result] and [deadline] try [spoolLock] and leave the work to the writer, which wakes them.
+ * Control calls take [spoolLock] for their whole run and this monitor only around session state, never across disk
+ * work or capture subscriptions; the sender and the legacy capture path take this monitor and only try [spoolLock]; the writer takes
+ * [spoolLock] alone. No thread waits for [spoolLock], or writes the spool for another thread, while holding this monitor.
+ */
 internal class PanelAssistantLogs(
     private val captures: Map<String, LogCapture>,
     private val savedSink: () -> JSONObject?,
     private val capacity: Int = 1_000,
     spoolDirectory: File? = null,
+    spoolSync: (FileOutputStream) -> Unit = { it.fd.sync() },
+    /** Runs the spool writer; one task at a time. Tests that need no concurrency pass a direct executor. */
+    private val writer: Executor = spoolWriter(),
 ) {
     constructor(config: Config, app: LogCapture, system: LogCapture, spoolDirectory: File? = null) :
         this(mapOf("app" to app, "system" to system), config::legacyLogSink, spoolDirectory = spoolDirectory) {
@@ -26,17 +47,29 @@ internal class PanelAssistantLogs(
 
     private data class Entry(val source: String, val priority: Int, val json: JSONObject, val bytes: Int)
     private data class Pending(val id: Long, val records: Int, val deadline: Long)
-    private val spool = PanelLogSpool(spoolDirectory)
-    private var reliable = false
-    private var connected = false
-    private val durableCapture: Boolean get() = reliable || (spool.healthy && spool.grant.isNotEmpty())
+    /** A captured record waiting for the spool; null [record] is a malformed one, counted as dropped. */
+    private class Staged(val generation: Any, val record: JSONObject?, val live: Boolean, val bytes: Int)
+    private class Acknowledgement(val stream: Any?, val sequence: Any?)
+    /** Fair, so a control call waiting on it gets it after the writer's current group. */
+    private val spoolLock = ReentrantLock(true)
+    private val spool = PanelLogSpool(spoolDirectory, spoolSync)
+    @Volatile private var reliable = false
+    @Volatile private var connected = false
+    /** Whether captures write to the spool; recomputed under [spoolLock] whenever the spool or [reliable] changes. */
+    @Volatile private var durableCapture = spool.healthy && spool.grant.isNotEmpty()
+    private val staged = ArrayDeque<Staged>()
+    private val writing = AtomicBoolean(false)
+    private var stagedBytes = 0
+    private var stagedLost = 0L
+    /** An acknowledgement received while [spoolLock] was busy; applied before the next selection. */
+    private var acknowledgement: Acknowledgement? = null
     private var retryAt = 0L
     private var lastNow = 0L
     private val queue = ArrayDeque<Entry>()
     private var bytes = 0
     private var dropped = 0
     private var pending: Pending? = null
-    private var generation: Any? = null
+    @Volatile private var generation: Any? = null
     private var subscriptions = emptyList<AutoCloseable>()
     /** The live session's grant and its identity; [regrant] changes only the session it was leased for. */
     private var grant = emptyMap<String, Int>()
@@ -45,52 +78,75 @@ internal class PanelAssistantLogs(
 
     init { require(capacity > 0) }
 
-    @Synchronized fun hello(): JSONObject = JSONObject().apply {
-        savedSink()?.let { put("saved_sink", it) }
-        if (spool.healthy) { put("reliable", 1); put("stream", spool.stream) }
+    // Control calls hold the spool lock for their whole run, so they never interleave with each other or the writer,
+    // and take this monitor only around session state: their disk work and their capture subscriptions, which wait
+    // for a capture's own lock, never hold the monitor the sender takes. Subscriptions change under the spool lock.
+
+    fun hello(): JSONObject = spoolLock.withLock {
+        JSONObject().apply {
+            savedSink()?.let { put("saved_sink", it) }
+            if (spool.healthy) { put("reliable", 1); put("stream", spool.stream) }
+        }
     }
 
-    @Synchronized fun authority(owner: HaAuthOwner?) {
+    fun authority(owner: HaAuthOwner?) {
         val key = owner?.let {
             val values = listOf(it.url.trim().trimEnd('/'), it.refreshToken, it.clientId, it.staticAccessToken)
             MessageDigest.getInstance("SHA-256").digest(JSONArray(values).toString().toByteArray(Charsets.UTF_8))
                 .joinToString("") { byte -> "%02x".format(byte) }
         }.orEmpty()
-        stopCaptures()
-        connected = false
-        pending = null
-        queue.clear()
-        bytes = 0
-        dropped = 0
-        if (spool.authority(key)) subscribe(spool.grant)
+        spoolLock.withLock {
+            flushStaged()
+            stopCaptures()
+            synchronized(this) {
+                connected = false
+                pending = null
+                acknowledgement = null
+                queue.clear()
+                bytes = 0
+                dropped = 0
+            }
+            val authorized = spool.authority(key)
+            refreshDurable()
+            if (authorized) subscribe(spool.grant)
+        }
     }
 
-    @Synchronized fun open(grant: Map<String, Int>, stream: String? = null) {
+    fun open(grant: Map<String, Int>, stream: String? = null): Unit = spoolLock.withLock {
         disconnect()
         stopCaptures()
-        connected = true
-        lease = Any()
-        this.grant = grant
-        reliable = stream != null && stream == spool.stream && spool.healthy
+        synchronized(this) {
+            connected = true
+            lease = Any()
+            this.grant = grant
+            reliable = stream != null && stream == spool.stream && spool.healthy
+        }
         if (reliable) {
-            if (spool.policy(grant)) subscribe(grant)
+            // Durable before the first record can arrive, so none goes to the legacy queue.
+            val applied = spool.policy(grant)
+            refreshDurable()
+            if (applied) subscribe(grant)
             wake.trySend(Unit)
-            return
+            return@withLock
         }
         spool.policy(emptyMap())
-        if (grant.isEmpty()) {
+        refreshDurable()
+        synchronized(this) {
+            if (grant.isEmpty()) {
+                queue.clear()
+                bytes = 0
+                dropped = 0
+                return@withLock
+            }
+            // A replacement policy cannot send records admitted by a broader previous grant.
+            val retained = queue.filter { it.priority >= (grant[it.source] ?: Int.MAX_VALUE) }
             queue.clear()
-            bytes = 0
-            dropped = 0
-            return
+            queue.addAll(retained)
+            bytes = retained.sumOf { it.bytes }
         }
-        // A replacement policy cannot send records admitted by a broader previous grant.
-        val retained = queue.filter { it.priority >= (grant[it.source] ?: Int.MAX_VALUE) }
-        queue.clear()
-        queue.addAll(retained)
-        bytes = retained.sumOf { it.bytes }
         subscribe(grant)
         wake.trySend(Unit)
+        Unit
     }
 
     /** The live session's identity for [regrant]; null while none is open. */
@@ -102,29 +158,38 @@ internal class PanelAssistantLogs(
      * reliable spool keeps that batch as sent and prunes only queued records. False when that session has ended
      * or the spool could not record the new floors; the grant is then unchanged, so a repeat tries again.
      */
-    @Synchronized fun regrant(leased: Any?, grant: Map<String, Int>): Boolean {
-        if (leased == null || leased !== lease) return false
-        if (grant == this.grant) return true
+    fun regrant(leased: Any?, grant: Map<String, Int>): Boolean = spoolLock.withLock {
+        synchronized(this) {
+            if (leased == null || leased !== lease) return false
+            if (grant == this.grant) return true
+        }
+        flushStaged()
         if (reliable) {
             if (!spool.narrow(grant)) {
                 stopCaptures()
+                refreshDurable()
                 return false
             }
             resubscribe(grant)
         } else if (grant.isEmpty()) {
             stopCaptures()
-            queue.clear()
-            bytes = 0
-            dropped = 0
+            synchronized(this) {
+                queue.clear()
+                bytes = 0
+                dropped = 0
+            }
         } else {
-            // A replacement policy cannot send records admitted by a broader previous grant.
-            val retained = queue.filter { it.priority >= (grant[it.source] ?: Int.MAX_VALUE) }
-            queue.clear()
-            queue.addAll(retained)
-            bytes = retained.sumOf { it.bytes }
+            synchronized(this) {
+                // A replacement policy cannot send records admitted by a broader previous grant.
+                val retained = queue.filter { it.priority >= (grant[it.source] ?: Int.MAX_VALUE) }
+                queue.clear()
+                queue.addAll(retained)
+                bytes = retained.sumOf { it.bytes }
+            }
             resubscribe(grant)
         }
-        this.grant = grant
+        synchronized(this) { this.grant = grant }
+        refreshDurable()
         wake.trySend(Unit)
         return true
     }
@@ -140,15 +205,21 @@ internal class PanelAssistantLogs(
         previous.forEach { it.close() }
     }
 
-    @Synchronized fun disconnect() {
-        lease = null
-        grant = emptyMap()
-        connected = false
+    fun disconnect(): Unit = spoolLock.withLock {
+        flushStaged()
         if (!durableCapture) stopCaptures()
-        if (!reliable) pending?.let { drop(it.records) }
-        pending = null
+        val ack = synchronized(this) {
+            lease = null
+            grant = emptyMap()
+            connected = false
+            if (!reliable) pending?.let { drop(it.records) }
+            pending = null
+            acknowledgement.also { acknowledgement = null }
+        }
+        // An acknowledgement the busy spool deferred is still applied, so the next session does not resend it.
+        ack?.let { spool.acknowledge(it.stream, it.sequence) }
         spool.disconnected()
-        retryAt = 0L
+        synchronized(this) { retryAt = 0L }
     }
 
     private fun stopCaptures() {
@@ -166,23 +237,28 @@ internal class PanelAssistantLogs(
         }
     }
 
-    @Synchronized fun close() { disconnect(); stopCaptures() }
+    fun close() = spoolLock.withLock { disconnect(); stopCaptures() }
 
-    @Synchronized private fun enqueue(current: Any, source: String, minimum: Int, record: LogCaptureRecord) {
+    /** Runs on capture threads. The durable path takes neither lock while another thread writes the spool. */
+    private fun enqueue(current: Any, source: String, minimum: Int, record: LogCaptureRecord) {
         if (generation !== current || record.priority < minimum) return
-        if (record.pid < 0 || record.priority !in 2..7 || record.tag.length > 128 ||
-            record.message.toByteArray(Charsets.UTF_8).size > 8_192) {
-            if (durableCapture) spool.invalid() else drop(1)
-        } else {
-            val json = JSONObject().put("timestamp", record.timestamp).put("source", source)
-                .put("priority", record.priority).put("tag", record.tag).put("pid", record.pid)
-                .put("message", record.message)
-            if (durableCapture) {
-                spool.append(json, connected)
-                wake.trySend(Unit)
-                return
-            }
-            val entry = Entry(source, record.priority, json, json.toString().toByteArray(Charsets.UTF_8).size)
+        val json = if (record.pid < 0 || record.priority !in 2..7 || record.tag.length > 128 ||
+            record.message.toByteArray(Charsets.UTF_8).size > 8_192) null
+        else JSONObject().put("timestamp", record.timestamp).put("source", source)
+            .put("priority", record.priority).put("tag", record.tag).put("pid", record.pid)
+            .put("message", record.message)
+        val size = json?.toString()?.toByteArray(Charsets.UTF_8)?.size ?: 0
+        if (!durableCapture && enqueueLegacy(current, source, record.priority, json, size)) return
+        stage(Staged(current, json, connected, size))
+        if (writing.compareAndSet(false, true)) writer.execute(::write)
+    }
+
+    /** The in-memory queue for a Panel Assistant without the reliable stream; false when capture became durable. */
+    @Synchronized private fun enqueueLegacy(current: Any, source: String, priority: Int, json: JSONObject?, size: Int): Boolean {
+        if (durableCapture) return false
+        if (generation !== current) return true
+        if (json == null) drop(1) else {
+            val entry = Entry(source, priority, json, size)
             while (queue.isNotEmpty() && (queue.size >= capacity || bytes + entry.bytes > QUEUE_BYTES)) {
                 bytes -= queue.removeFirst().bytes
                 drop(1)
@@ -191,6 +267,69 @@ internal class PanelAssistantLogs(
             bytes += entry.bytes
         }
         wake.trySend(Unit)
+        return true
+    }
+
+    /** Bounded like the spool; a record pushed out here is counted as spool overflow at the next write. */
+    private fun stage(item: Staged) = synchronized(staged) {
+        staged.addLast(item)
+        stagedBytes += item.bytes
+        while (staged.size > PanelLogSpool.COUNT_LIMIT || stagedBytes > PanelLogSpool.PAYLOAD_BYTES) {
+            stagedBytes -= staged.removeFirst().bytes
+            stagedLost++
+        }
+    }
+
+    /**
+     * Group commit on the writer: everything staged, in order, a bounded group per sync. Records staged while
+     * a group is synced form the next group. A record staged after [writing] is cleared starts another task.
+     */
+    private fun write() {
+        writing.set(false)
+        // One group a turn of the lock: a control call never waits behind a capture burst.
+        while (spoolLock.withLock { flushStaged(groups = 1) }) wake.trySend(Unit)
+        wake.trySend(Unit)
+    }
+
+    /**
+     * Under [spoolLock]: at most [groups] groups of the records staged when it was called, so a capture that keeps
+     * staging cannot hold its caller. True when records remain staged. A record staged for a capture generation that
+     * has since ended is not written.
+     */
+    private fun flushStaged(groups: Int = Int.MAX_VALUE): Boolean {
+        check(spoolLock.isHeldByCurrentThread)
+        var remaining = synchronized(staged) { staged.size }
+        var written = 0
+        while (written < groups) {
+            val group = ArrayList<Staged>()
+            val lost = synchronized(staged) {
+                var groupBytes = 0
+                while (remaining > 0 && staged.isNotEmpty() && group.size < GROUP_RECORDS &&
+                    (group.isEmpty() || groupBytes + staged.first().bytes <= GROUP_BYTES)) {
+                    val item = staged.removeFirst()
+                    stagedBytes -= item.bytes
+                    groupBytes += item.bytes
+                    group += item
+                    remaining--
+                }
+                stagedLost.also { stagedLost = 0L }
+            }
+            if (group.isEmpty() && lost == 0L) break
+            written++
+            val current = generation
+            val admitted = group.filter { it.generation === current }
+            spool.append(
+                admitted.mapNotNull { item -> item.record?.let { PanelLogSpool.Admission(it, item.live) } },
+                invalid = admitted.count { it.record == null },
+                lost = lost,
+            )
+        }
+        refreshDurable()
+        return synchronized(staged) { staged.isNotEmpty() || stagedLost > 0L }
+    }
+
+    private fun refreshDurable() {
+        durableCapture = reliable || (spool.healthy && spool.grant.isNotEmpty())
     }
 
     /** Reliable selection is durable until an exact acknowledgement; legacy selection transfers ownership. */
@@ -198,10 +337,18 @@ internal class PanelAssistantLogs(
         lastNow = now
         if (!connected || generation == null || pending != null) return null
         if (reliable) {
-            if (now < retryAt) return null
-            val offeredStream = spool.stream
-            val selected = spool.select(now)
-            if (spool.stream != offeredStream) throw PanelAssistantProtocolException("log stream exhausted")
+            // The spool writer wakes this loop when it is done.
+            if (!spoolLock.tryLock()) return null
+            val selected = try {
+                acknowledgement?.let { acknowledge(it) }
+                if (now < retryAt) return null
+                val offeredStream = spool.stream
+                spool.select(now).also {
+                    if (spool.stream != offeredStream) throw PanelAssistantProtocolException("log stream exhausted")
+                }
+            } finally {
+                spoolLock.unlock()
+            }
             val frame = selected ?: return null
             frame.put("id", id).put("type", PanelAssistantTransportProtocol.COMMAND_REPORT_LOG).put("session", session)
             pending = Pending(id, frame.getJSONArray("records").length(), now + ACK_TIMEOUT_MS)
@@ -228,8 +375,11 @@ internal class PanelAssistantLogs(
     @Synchronized fun result(id: Long, delivered: Boolean = true, result: JSONObject? = null): Boolean {
         val request = pending?.takeIf { it.id == id } ?: return false
         if (reliable) {
-            val acknowledged = delivered && spool.acknowledge(result?.opt("stream"), result?.opt("sequence"))
-            retryAt = if (acknowledged) 0L else lastNow + 1_000
+            if (!delivered) retryAt = lastNow + 1_000 else {
+                acknowledgement = Acknowledgement(result?.opt("stream"), result?.opt("sequence"))
+                // Busy: the next selection applies it first, so the acknowledged batch is never sent again.
+                if (spoolLock.tryLock()) try { acknowledgement?.let { acknowledge(it) } } finally { spoolLock.unlock() }
+            }
         } else if (!delivered) drop(request.records)
         pending = null
         wake.trySend(Unit)
@@ -237,15 +387,30 @@ internal class PanelAssistantLogs(
     }
 
     @Synchronized fun deadline(): Long? = pending?.deadline ?: if (connected && reliable) {
-        if (retryAt > lastNow) retryAt else spool.nextDeadline(lastNow)
+        // A busy spool wakes this loop when its writer is done.
+        if (retryAt > lastNow) retryAt else if (spoolLock.tryLock()) {
+            try { spool.nextDeadline(lastNow) } finally { spoolLock.unlock() }
+        } else null
     } else null
     @Synchronized fun expire(now: Long): Boolean = pending?.let { now >= it.deadline } ?: false
+
+    private fun acknowledge(ack: Acknowledgement) {
+        acknowledgement = null
+        retryAt = if (spool.acknowledge(ack.stream, ack.sequence)) 0L else lastNow + 1_000
+    }
 
     private fun drop(count: Int) { dropped = (dropped.toLong() + count).coerceAtMost(Int.MAX_VALUE.toLong()).toInt() }
 
     private companion object {
+        /** One daemon thread, started on demand and ended after 30 s idle. */
+        fun spoolWriter(): Executor = ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS, LinkedBlockingQueue()) { task ->
+            Thread(task, "panel-log-spool").apply { isDaemon = true }
+        }
         const val QUEUE_BYTES = 1_048_576
         const val BATCH_BYTES = 262_144
         const val ACK_TIMEOUT_MS = 15_000L
+        /** One spool write: about a select's batch, so a group's journal line stays far below the file budget. */
+        const val GROUP_RECORDS = 200
+        const val GROUP_BYTES = 262_144
     }
 }
