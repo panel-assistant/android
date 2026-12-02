@@ -138,9 +138,13 @@ object CdpRelay {
     }
 
     /** Status codes the HTTP layer maps to UI text. */
-    fun start(ctx: Context): String = RemoteDebugSecurityTransitionGate.mutate {
-        synchronized(this) {
-            if (!Su.available()) return@mutate "needs-root"
+    fun start(ctx: Context): String = start(ctx, Su::available)
+
+    internal fun start(ctx: Context, rootAvailable: () -> Boolean): String {
+        // Outside the gate and this monitor: a slow first su check must not hold up other transitions.
+        val rooted = rootAvailable()
+        return RemoteDebugSecurityTransitionGate.mutate { synchronized(this) {
+            if (!rooted) return@mutate "needs-root"
             val name = socketName(ctx) ?: return@mutate "no-socket" // WebView debugging not enabled
             val bin = extractBinary(ctx) ?: return@mutate "no-binary"
             if (!stopLocked()) return@mutate "failed" // clear and prove away any stale instance first
@@ -151,7 +155,7 @@ object CdpRelay {
             }
             Log.i(TAG, "start relay ($name) -> $ok")
             if (ok) "started" else "failed"
-        }
+        } }
     }
 
     fun stop(): Boolean = RemoteDebugSecurityTransitionGate.mutate { synchronized(this) { stopLocked() } }

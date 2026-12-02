@@ -403,18 +403,21 @@ class AdbController internal constructor(
      */
     fun reassert() {
         retryPendingReplacement()
+        // Read before taking the gate: the first su check after a cold start can take seconds, and every
+        // other remote-debug transition would wait behind it. The gate guards the app's own debug state,
+        // not whether su answers, so a read taken a moment earlier decides the same thing.
+        val rootAvailable = available()
         RemoteDebugSecurityTransitionGate.mutate {
             if (disableMarker.isPending()) {
                 // Startup/reconnect recovery always gives an interrupted OFF transition priority over the
                 // stale pre-transition ownership bit. The marker remains armed if root or verification is
                 // unavailable, so a later reconnect retries instead of enabling TCP.
                 closeWebViewDebugging()
-                if (available()) completeDisableTransition()
+                if (rootAvailable) completeDisableTransition(rootAvailable = { true })
                 return@mutate
             }
             if (ManagedNetworkAdb.ownsRuntime()) return@mutate
             val persisted = config.networkAdbEnabled
-            val rootAvailable = available()
             if (shouldReassertNetworkAdb(
                     persisted = persisted,
                     disablePending = false,
@@ -444,9 +447,9 @@ class AdbController internal constructor(
         done.await(WEBVIEW_DEBUG_TOGGLE_WAIT_MS, TimeUnit.MILLISECONDS)
     }
 
-    private fun completeDisableTransition(): Boolean = completeNetworkAdbDisableTransition(
+    private fun completeDisableTransition(rootAvailable: () -> Boolean = ::available): Boolean = completeNetworkAdbDisableTransition(
         owned = ::owned,
-        rootAvailable = ::available,
+        rootAvailable = rootAvailable,
         disablePending = disableMarker::isPending,
         armDisable = disableMarker::arm,
         teardown = { root.run(networkAdbDisableCommand()) },

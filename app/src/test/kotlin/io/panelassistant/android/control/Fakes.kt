@@ -364,3 +364,16 @@ class FakeDreamAccessibility(
     override fun recents() = false
     override fun tap(x: Int, y: Int) = false
 }
+
+/**
+ * Whether another thread can take [RemoteDebugSecurityTransitionGate] right now. Called from inside a fake
+ * root-availability check, it tells whether the caller was holding the gate while that check ran: a held
+ * gate keeps the helper thread waiting past [waitMs], and it finishes on its own once the gate is released.
+ */
+internal fun transitionGateFreeForAnotherThread(waitMs: Long = 2_000L): Boolean {
+    val entered = java.util.concurrent.CountDownLatch(1)
+    Thread({ RemoteDebugSecurityTransitionGate.withLock { entered.countDown() } }, "gate-probe")
+        .apply { isDaemon = true }
+        .start()
+    return entered.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+}
