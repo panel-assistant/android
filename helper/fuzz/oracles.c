@@ -68,7 +68,7 @@ static int line_reply(void) {
         "SCREENCAP", "LOGCAT", "LOGCATDUMP", "PERFDUMP", "COMPANIONBACKUP",
         "COMPANIONRESTORE", "INSTALLSTREAM", "INSTALLSTREAMUPGRADE", "GUARDSTREAM",
         "INSTALLSTREAM2", "INSTALLSTREAMUPGRADE2",
-        "ARM", "BEAT", "RECOVER", "STATUS", "SHELL",
+        "ARM", "BEAT", "RECOVER", "STATUS", "SHELL", "RENEW",
         // Typed Panel Assistant commands frame a key=value body behind "OK <bytes>".
         "PA_IDENTITY", "PA_REPAIR", "PA_HOME", "PA_ADMIN", "PA_VENDOR", "PA_RESTORE", "PA_OBSERVE",
         "PA_HANDBACK"
