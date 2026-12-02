@@ -42,7 +42,7 @@ args = {
     'FONTSCALE': '1.15', 'BOOTCHIME': 'RESTORE 1 1 1 7 7', 'GOV': 'schedutil',
     'GOVREAD': 'CURRENT', 'RELAYREAD': 'RELAY COUNT',
     'GPIOREAD': '0', 'GFXINFO': 'SELF',
-    'ARM': h, 'BEAT': h, 'RECOVER': h, 'SHELL': '100 3',
+    'ARM': h, 'BEAT': h, 'RECOVER': h, 'RENEW': h, 'SHELL': '100 3',
     'PA_REPAIR': '1 0', 'PA_HOME': '1 repair', 'PA_VENDOR': 'setup', 'PA_RESTORE': 'vendor',
     'PA_OBSERVE': 'move', 'PA_HANDBACK': 'component com.example.home/.Home',
 }

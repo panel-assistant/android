@@ -52,7 +52,9 @@ class BackupFullArchiveCapacityTest {
                 captureCompanion = { CapturedCompanion("io.homeassistant.companion.android.minimal", companionFiles, Closeable {}) },
                 effectiveValue = { spec, live -> effectiveSettingValue(config, spec, live) },
             )
-            builder.build(CompanionBackupRequest.REQUIRED, "").use { artifact ->
+            val built = runCatching { builder.build(CompanionBackupRequest.REQUIRED, "") }
+            assertNull("a complete backup must fit the archive entry ceiling: ${built.exceptionOrNull()}", built.exceptionOrNull())
+            built.getOrThrow().use { artifact ->
                 val text = PanelBackup.readManifest(artifact.file, MAX_BACKUP_MANIFEST_BYTES)
                 assertNotNull("the complete archive manifest must remain readable", text)
                 val manifest = JSONObject(text!!)

@@ -114,6 +114,22 @@ class OrphanedTemporarySweepTest {
         assertEquals(5, results.sumOf { it.filesRetained })
     }
 
+    @Test fun aCaptureLeftByAProcessThatDiedMomentsAgoIsKeptUntilItAgesOut() {
+        // Written before this process started, but less than the minimum age ago: the process that
+        // wrote it may have only just died, so the margin keeps it.
+        val recent = companionCapture(modified = processStart - 1_000L)
+
+        val results = sweepDirectories()
+
+        assertTrue("a capture younger than the minimum age is kept", File(recent, "databases/HomeAssistantDB").exists())
+        assertEquals(0, results.sumOf { it.filesDeleted })
+        assertEquals(5, results.sumOf { it.filesRetained })
+
+        sweepDirectories(sweeper(at = processStart - 1_000L + hour))
+
+        assertFalse("the same capture is disposable once it reaches the minimum age", recent.exists())
+    }
+
     @Test fun aDirectoryCreatedByThisProcessIsKeptEvenWhenEmpty() {
         val fresh = File(cacheDir, "database-compatibility-1").apply { mkdirs(); setLastModified(processStart + 1L) }
 
