@@ -6,6 +6,7 @@ import io.panelassistant.android.metrics.FeatureCostOutcome
 import io.panelassistant.android.metrics.FeatureCostRegistry
 import io.panelassistant.android.metrics.FeatureCosts
 import io.panelassistant.android.util.BoundedLaunchGate
+import io.panelassistant.android.util.HelperIdentities
 import io.panelassistant.android.util.HelperLogcatOpenResult
 import io.panelassistant.android.util.MonotonicDeadline
 import io.panelassistant.android.util.runBoundedLaunch
@@ -15,7 +16,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -642,41 +642,53 @@ class LogCapture(
         /**
          * The system source's producer over the helper's `LOGCAT` stream. A connection failure is retried
          * with the capture's backoff. A helper that refuses `LOGCAT` keeps refusing, so after the one warning
-         * this producer opens nothing until a session sees another helper answer `VERSION`; the app source
-         * keeps shipping meanwhile. A refusal from a helper that gave no `VERSION` reply is retried as before.
+         * this producer opens nothing until a session of this process reads another `VERSION` reply; the app
+         * source keeps shipping meanwhile. A refusal is kept only when it names its helper and no other helper
+         * answered any session while it was asked; otherwise it is retried with the backoff.
          */
         internal fun helperLines(
             open: () -> HelperLogcatOpenResult,
-            identities: StateFlow<String?>,
+            identities: HelperIdentities,
             refusal: HelperRefusal = HelperRefusal(),
-        ): suspend (emit: (String) -> Unit) -> Unit {
-            val refusedBy = refusal.refusedBy
-            val asking = refusal.asking
-            return producer@{ emit ->
-                refusedBy.get()?.let { refused -> identities.first { it != null && it != refused } }
-                val opened = asking.withLock {
-                    val refused = refusedBy.get()
-                    if (refused != null && identities.value == refused) null
-                    else open().also { result ->
-                        if (result is HelperLogcatOpenResult.Unsupported) refusedBy.set(result.identity)
-                        else if (result is HelperLogcatOpenResult.Open) refusedBy.set(null)
-                    }
-                } ?: return@producer
-                when (opened) {
-                    is HelperLogcatOpenResult.Open -> opened.stream.use { stream ->
-                        while (currentCoroutineContext().isActive) {
-                            val line = try {
-                                stream.readLine()
-                            } catch (_: SocketTimeoutException) {
-                                continue // bounded idle read lets cancellation close the helper socket
-                            } ?: break
-                            emit(line)
+        ): suspend (emit: (String) -> Unit) -> Unit = producer@{ emit ->
+            refusal.refused.get()?.let { (helper, mark) ->
+                identities.seen.first { identities.since(mark)?.any { it != helper } ?: true }
+            }
+            val opened = refusal.asking.withLock {
+                val held = refusal.refused.get()
+                if (held != null && identities.since(held.mark)?.all { it == held.helper } == true) null
+                else {
+                    val asked = identities.seen.value
+                    open().also { result ->
+                        when (result) {
+                            is HelperLogcatOpenResult.Unsupported -> {
+                                val during = identities.since(asked)
+                                refusal.refused.set(
+                                    if (result.identity != null && during != null && during.all { it == result.identity }) {
+                                        HelperRefusal.Refused(result.identity, identities.seen.value)
+                                    } else null,
+                                )
+                            }
+                            is HelperLogcatOpenResult.Open -> refusal.refused.set(null)
+                            HelperLogcatOpenResult.Failed -> Unit
                         }
                     }
-                    is HelperLogcatOpenResult.Unsupported ->
-                        error("helper LOGCAT unsupported; system capture waits for another helper")
-                    HelperLogcatOpenResult.Failed -> error("helper LOGCAT unavailable")
                 }
+            } ?: return@producer
+            when (opened) {
+                is HelperLogcatOpenResult.Open -> opened.stream.use { stream ->
+                    while (currentCoroutineContext().isActive) {
+                        val line = try {
+                            stream.readLine()
+                        } catch (_: SocketTimeoutException) {
+                            continue // bounded idle read lets cancellation close the helper socket
+                        } ?: break
+                        emit(line)
+                    }
+                }
+                is HelperLogcatOpenResult.Unsupported ->
+                    error("helper LOGCAT unsupported; system capture waits for another helper")
+                HelperLogcatOpenResult.Failed -> error("helper LOGCAT unavailable")
             }
         }
 
@@ -711,7 +723,9 @@ class LogCapture(
  * and started at once can overlap the earlier pass's blocking open.
  */
 internal class HelperRefusal {
-    val refusedBy = AtomicReference<String?>(null)
+    /** The refusing helper's `VERSION` reply and the [HelperIdentities.seen] mark when its refusal was kept. */
+    data class Refused(val helper: String, val mark: Long)
+    val refused = AtomicReference<Refused?>(null)
     val asking = Mutex()
 
     companion object {

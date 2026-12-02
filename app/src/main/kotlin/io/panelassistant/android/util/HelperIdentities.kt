@@ -5,14 +5,32 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * The root helper's latest `VERSION` reply seen by any session of this process, so a capability one helper
- * refused is asked again only once another helper answers. A session the helper did not answer changes nothing.
+ * Changes of the root helper's `VERSION` reply as sessions of this process read them, so a capability one helper
+ * refused is asked again once another helper answers. Changes are counted rather than a latest value kept: a socket
+ * opened to the old helper before a replacement can answer after the new one, and a latest value would then hide
+ * the replacement. The same reply again is not a change; a session the helper did not answer records nothing.
  */
 internal class HelperIdentities {
-    private val reply = MutableStateFlow<String?>(null)
-    val latest: StateFlow<String?> = reply.asStateFlow()
+    private var last: String? = null
+    private val count = MutableStateFlow(0L)
+    /** How many changes of reply have been read; a mark for [since]. */
+    val seen: StateFlow<Long> = count.asStateFlow()
 
-    fun observed(version: String) { reply.value = version }
+    @Synchronized fun observed(version: String) {
+        if (last == version) return
+        last = version
+        count.value += 1
+    }
+
+    /**
+     * The reply after [mark] when exactly one change was read since, an empty list for none, and null for more
+     * than one, when another helper answered in between whatever the latest reply is.
+     */
+    @Synchronized fun since(mark: Long): List<String>? = when (count.value - mark) {
+        0L -> emptyList()
+        1L -> listOfNotNull(last)
+        else -> null
+    }
 
     companion object {
         val process = HelperIdentities()

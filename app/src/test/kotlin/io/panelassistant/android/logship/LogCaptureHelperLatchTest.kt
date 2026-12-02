@@ -13,7 +13,6 @@ import io.panelassistant.android.util.IdentityAdmittingHelperClient
 import io.panelassistant.android.util.MonotonicDeadline
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -43,7 +42,7 @@ class LogCaptureHelperLatchTest {
 
     @Test fun aHelperThatRefusesLogcatIsAskedOnceUntilAnotherAnswers() {
         val opens = AtomicInteger()
-        val identities = MutableStateFlow<String?>("A")
+        val identities = HelperIdentities().apply { observed("A") }
         val answer = java.util.concurrent.atomic.AtomicReference<() -> HelperLogcatOpenResult> { HelperLogcatOpenResult.Unsupported("A") }
         val warnings = CopyOnWriteArrayList<String>()
         val cap = capture(LogCapture.helperLines({ opens.incrementAndGet(); answer.get()() }, identities), warnings)
@@ -61,7 +60,7 @@ class LogCaptureHelperLatchTest {
             Thread.sleep(200)
             assertEquals(1, opens.get())
             answer.set { HelperLogcatOpenResult.Open(Stream(newLine)) }
-            identities.value = "B"
+            identities.observed("B")
             await { lines.any { it.endsWith("from the new helper") } }
             assertEquals("the new helper is asked once", 2, opens.get())
         } finally { sub.close(); cap.close() }
@@ -70,10 +69,10 @@ class LogCaptureHelperLatchTest {
     /** Another session may meet the replacement while the old helper's refusal is on its way back. */
     @Test fun aReplacementSeenDuringTheRefusingOpenIsAsked() {
         val opens = AtomicInteger()
-        val identities = MutableStateFlow<String?>("A")
+        val identities = HelperIdentities().apply { observed("A") }
         val open = {
             if (opens.incrementAndGet() == 1) {
-                identities.value = "B"
+                identities.observed("B")
                 HelperLogcatOpenResult.Unsupported("A")
             } else HelperLogcatOpenResult.Unsupported("B")
         }
@@ -89,7 +88,7 @@ class LogCaptureHelperLatchTest {
     /** A service restarted in the same process builds a new producer; the refusal is the process's, so it is not asked again. */
     @Test fun aSameProcessServiceRestartDoesNotAskAgain() {
         val opens = AtomicInteger()
-        val identities = MutableStateFlow<String?>("A")
+        val identities = HelperIdentities().apply { observed("A") }
         val refusal = HelperRefusal()
         val open = { opens.incrementAndGet(); HelperLogcatOpenResult.Unsupported("A") }
         val first = capture(LogCapture.helperLines(open, identities, refusal), CopyOnWriteArrayList())
@@ -104,6 +103,55 @@ class LogCaptureHelperLatchTest {
         } finally { secondSub.close(); second.close() }
     }
 
+    /** A socket to the old helper answering after the replacement did, then refusing, does not hide the replacement. */
+    @Test fun aStaleReplyFromTheOldHelperDoesNotHideItsReplacement() {
+        val opens = AtomicInteger()
+        val identities = HelperIdentities().apply { observed("A") }
+        val open = {
+            if (opens.incrementAndGet() == 1) {
+                identities.observed("B")
+                identities.observed("A")
+                HelperLogcatOpenResult.Unsupported("A")
+            } else HelperLogcatOpenResult.Unsupported("B")
+        }
+        val cap = capture(LogCapture.helperLines(open, identities), CopyOnWriteArrayList())
+        val sub = cap.subscribe { }
+        try {
+            await { opens.get() == 2 }
+            Thread.sleep(300)
+            assertEquals("the replacement is asked, once", 2, opens.get())
+        } finally { sub.close(); cap.close() }
+    }
+
+    /** A replacement read just before a stale reply from the old helper still wakes a latched capture. */
+    @Test fun aReplacementFollowedByAStaleReplyStillWakesCapture() {
+        val opens = AtomicInteger()
+        val identities = HelperIdentities().apply { observed("A") }
+        val cap = capture(LogCapture.helperLines({ opens.incrementAndGet(); HelperLogcatOpenResult.Unsupported("A") }, identities), CopyOnWriteArrayList())
+        val sub = cap.subscribe { }
+        try {
+            await { opens.get() == 1 }
+            Thread.sleep(100)
+            identities.observed("B")
+            identities.observed("A")
+            await { opens.get() == 2 }
+        } finally { sub.close(); cap.close() }
+    }
+
+    /** Other features reading the same helper's VERSION over and over leave the refusal in place. */
+    @Test fun repeatedReadsOfTheSameHelperKeepTheRefusal() {
+        val opens = AtomicInteger()
+        val identities = HelperIdentities().apply { observed("A") }
+        val cap = capture(LogCapture.helperLines({ opens.incrementAndGet(); HelperLogcatOpenResult.Unsupported("A") }, identities), CopyOnWriteArrayList())
+        val sub = cap.subscribe { }
+        try {
+            await { opens.get() == 1 }
+            repeat(100) { identities.observed("A") }
+            Thread.sleep(300)
+            assertEquals(1, opens.get())
+        } finally { sub.close(); cap.close() }
+    }
+
     /** A stop and start while the earlier pass is still inside its blocking open asks the helper once. */
     @Test fun anOverlappingRestartDoesNotAskTwice() {
         val opens = AtomicInteger()
@@ -115,7 +163,7 @@ class LogCaptureHelperLatchTest {
             release.await(5, TimeUnit.SECONDS)
             HelperLogcatOpenResult.Unsupported("A")
         }
-        val cap = capture(LogCapture.helperLines(open, MutableStateFlow("A")), CopyOnWriteArrayList())
+        val cap = capture(LogCapture.helperLines(open, HelperIdentities().apply { observed("A") }), CopyOnWriteArrayList())
         var sub = cap.subscribe { }
         try {
             assertTrue(entered.await(5, TimeUnit.SECONDS))
@@ -131,7 +179,7 @@ class LogCaptureHelperLatchTest {
     @Test fun anUnreachableHelperKeepsBeingRetried() {
         val opens = AtomicInteger()
         val warnings = CopyOnWriteArrayList<String>()
-        val cap = capture(LogCapture.helperLines({ opens.incrementAndGet(); HelperLogcatOpenResult.Failed }, MutableStateFlow("A")), warnings)
+        val cap = capture(LogCapture.helperLines({ opens.incrementAndGet(); HelperLogcatOpenResult.Failed }, HelperIdentities().apply { observed("A") }), warnings)
         val sub = cap.subscribe { }
         try {
             await { opens.get() >= 10 }
@@ -195,7 +243,7 @@ class LogCaptureHelperLatchTest {
         val helper = FakeHelper().apply { version = initial; this.silent = silent }
         val identities = HelperIdentities()
         val client = IdentityAdmittingHelperClient(helper, identities = identities)
-        val cap = capture(LogCapture.helperLines(client::openLogcat, identities.latest), CopyOnWriteArrayList())
+        val cap = capture(LogCapture.helperLines(client::openLogcat, identities), CopyOnWriteArrayList())
         val lines = CopyOnWriteArrayList<String>()
         val sub = cap.subscribe(lines::add)
         try { body(helper, client, lines) } finally { sub.close(); cap.close() }
