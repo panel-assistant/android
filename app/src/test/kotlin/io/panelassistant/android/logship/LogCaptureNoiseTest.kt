@@ -102,6 +102,28 @@ class LogCaptureNoiseTest {
         } finally { sub.close(); cap.close() }
     }
 
+    /** Codec2's buffer-pool counters (captured from a panel, 2026-12-02) reach consumers as one summary a minute. */
+    @Test fun codecBufferPoolCountersAreCollapsedWithoutAProfileRule() {
+        val counters = (1..20).map {
+            "12-02 18:40:00.${100 + it} 6371 6400 D BufferPoolAccessor2.0: bufferpool2 0xb400007ccf1f70c8 : " +
+                "5(10485760 size) total buffers - 4(8388608 size) used buffers - ${11372 + it}/${11377 + it} (recycle/alloc) - 108/22747 (fetch/transfer)"
+        }
+        val other = "12-02 18:40:01.000 6371 6400 D BufferPoolAccessor2.0: evictor expired: 1, evicted: 0"
+        val cap = LogCapture(CoroutineScope(Dispatchers.IO), emptyList(), { emptyList() },
+            lineStream = { emit -> counters.forEach(emit); emit(other); awaitCancellation() },
+            noiseSummaryIntervalMs = 50)
+        val got = CopyOnWriteArrayList<String>()
+        val raw = CopyOnWriteArrayList<String>()
+        val sub = cap.subscribe(got::add)
+        val rawSub = cap.subscribe(true, raw::add)
+        try {
+            await { got.any { it.contains("codec2-bufferpool: collapsed 20 records") } }
+            assertEquals("other buffer-pool lines pass", 1, got.count { it.endsWith("evictor expired: 1, evicted: 0") })
+            assertEquals("no counter line reaches an ordinary consumer", 0, got.count { it.contains("total buffers") })
+            assertEquals("raw viewers keep every line", 20, raw.count { it.contains("total buffers") })
+        } finally { sub.close(); rawSub.close(); cap.close() }
+    }
+
     /** A source that can never start (no LOGCAT helper on a rootless panel) is reported as its count doubles, not every interval. */
     @Test fun aSourceThatNeverStartsReportsItsRetriesAsTheyDouble() {
         val warnings = CopyOnWriteArrayList<String>()
