@@ -564,6 +564,7 @@ val unitTestRuntimeReadFiles = listOf(
     "../helper/test/sysexec_stub.c",
     "../helper/test/sysexec_stub.h",
     "../tools/tests/fixtures/database-compatibility-vectors.tsv",
+    "../tools/test/fixtures/adb-transition-wire.json", // NetworkAdbProjectionTransitionTest; shared with the Configure browser tests
     "../tools/test/fixtures/dashboard-path-parity.json",
     "../tools/test/fixtures/info-fixture.html",
     "../tools/profile-editor/package.json", // ProfileUiSourceTest reads these three, never builds the bundle
