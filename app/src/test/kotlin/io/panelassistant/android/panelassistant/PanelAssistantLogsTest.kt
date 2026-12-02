@@ -683,18 +683,24 @@ class PanelAssistantLogsTest {
             fixture.start()
             fixture.emit(line("W", "before the stall"))
             awaitDelivered(1)
+            // Acknowledged, so nothing is pending and the probe below reaches the spool.
+            if (connection.acked < connection.reports.size) connection.ack(connection.reports.last())
+            runCurrent()
             stall.set(true)
-            fixture.emit(line("W", "written during the stall"))
+            // Unsettled: the transport loop stays idle, so the stall is the writer's own.
+            fixture.emit(line("W", "written during the stall"), settle = false)
             assertTrue("the writer must reach the stalled sync", stalled.await(5, TimeUnit.SECONDS))
             val before = writerSyncs.get()
             // Each emit returns only once its capture thread has handed every line on.
-            fixture.emit(*(1..50).map { line("W", "app $it") }.toTypedArray(), timeoutSeconds = 2)
+            fixture.emit(*(1..50).map { line("W", "app $it") }.toTypedArray(), timeoutSeconds = 2, settle = false)
             val system = (1..50).map { "[ 1794011128.${100 + it} 456: 456 E/SystemTag ]\nsystem $it\n" }
-            fixture.emitSystem(*system.flatMap { it.split("\n") }.toTypedArray(), timeoutSeconds = 2)
+            fixture.emitSystem(*system.flatMap { it.split("\n") }.toTypedArray(), timeoutSeconds = 2, settle = false)
             val sender = java.util.concurrent.Executors.newSingleThreadExecutor()
             try {
                 val next = sender.submit<JSONObject?> { fixture.sender.next(90, 0, "probe") }
-                assertEquals("the sender must not wait for the stalled write", null, next.get(2, TimeUnit.SECONDS))
+                val answer = runCatching { next.get(2, TimeUnit.SECONDS) }
+                assertTrue("the sender must not wait for the stalled write", answer.isSuccess)
+                assertEquals("nothing is selectable while the writer holds the spool", null, answer.getOrNull())
             } finally { sender.shutdownNow() }
             assertEquals("staged records wait for the group commit", before, writerSyncs.get())
             release.countDown()
@@ -860,17 +866,18 @@ class PanelAssistantLogsTest {
             assertEquals("real owner must resolve the authenticated hello before log assertions", expectAccepted, accepted)
         }
 
-        fun emit(vararg lines: String, timeoutSeconds: Long = 3) = emit(input, lines, timeoutSeconds)
-        fun emitSystem(vararg lines: String, timeoutSeconds: Long = 3) = emit(systemInput, lines, timeoutSeconds)
+        fun emit(vararg lines: String, timeoutSeconds: Long = 3, settle: Boolean = true) = emit(input, lines, timeoutSeconds, settle)
+        fun emitSystem(vararg lines: String, timeoutSeconds: Long = 3, settle: Boolean = true) = emit(systemInput, lines, timeoutSeconds, settle)
 
-        private fun emit(input: Channel<Pair<List<String>, CompletableDeferred<Unit>>>, lines: Array<out String>, timeoutSeconds: Long = 3) {
+        /** [settle] runs the transport loop afterwards; without it only the capture and spool threads act. */
+        private fun emit(input: Channel<Pair<List<String>, CompletableDeferred<Unit>>>, lines: Array<out String>, timeoutSeconds: Long = 3, settle: Boolean = true) {
             val done = CompletableDeferred<Unit>()
             val captured = CountDownLatch(1)
             done.invokeOnCompletion { captured.countDown() }
             check(input.trySend(lines.toList() to done).isSuccess)
             // Keep virtual acknowledgement deadlines still while the real capture IO thread emits.
             assertTrue("capture IO did not emit input", captured.await(timeoutSeconds, TimeUnit.SECONDS))
-            scope.runCurrent()
+            if (settle) scope.runCurrent()
         }
 
         override fun close() {
