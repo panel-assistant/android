@@ -664,16 +664,19 @@ class AdbControllerPolicyTest {
         }
     }
 
-    @Test fun `helper giving network adb back between two ownership reads never checks root under the gate`() {
+    @Test fun `helper giving network adb back while reassert takes the gate re-asserts after a gate-free root read`() {
         val rig = ReassertRig("adb-reassert-race-release")
         assertTrue(rig.config.setNetworkAdbEnabled(true))
+        // Owned when first sampled, given back by the time the transition is published and every read after.
         val ownership = ArrayDeque(listOf(true))
         val root = GateObservingRoot(rig.inner)
 
-        assertEquals(1L, rig.reassert(root) { ownership.removeFirstOrNull() ?: false })
+        val epochSteps = rig.reassert(root) { ownership.removeFirstOrNull() ?: false }
 
-        assertFalse("a root check ran with the gate held", false in root.checksWithGateFree)
-        assertEquals(emptyList<String>(), rig.inner.ran)
+        assertEquals(listOf(true), root.checksWithGateFree)
+        assertEquals(listOf(networkAdbEnableCommand()), rig.inner.ran)
+        // The re-decision after the gate-free read is a second transition, only in this race.
+        assertEquals(2L, epochSteps)
     }
 
     @Test fun `reassert does not check root while the helper owns network adb`() {
