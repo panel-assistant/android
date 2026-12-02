@@ -1,0 +1,87 @@
+package io.panelassistant.android
+
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The renderer records the Home Assistant version its compatibility check verified through
+ * [recordHaServerVersion]. That write is a durable commit under [Config.CONFIG_LOCK]; while a background
+ * transaction holds the lock, the renderer's caller must return at once and leave the owned check and
+ * the commit to a worker.
+ */
+class HaServerVersionCacheWriteTest {
+    private val scope = CoroutineScope(SupervisorJob())
+    private val release = CountDownLatch(1)
+
+    @After fun tearDown() {
+        release.countDown()
+        scope.cancel()
+    }
+
+    @Test fun callerReturnsWhileAnotherThreadHoldsTheConfigLockAndTheWriteLandsAfter() {
+        val prefs = fakePreferences(initial = mapOf("ha_url" to "https://ha.example"))
+        val config = Config(prefs.instance)
+        holdConfigLock()
+
+        val job = recordFromRendererThread(config, "https://ha.example", "2026.4.2")
+
+        assertNull(config.cachedHaServerVersion("https://ha.example"))
+        release.countDown()
+        runBlocking { withTimeout(5_000) { job.join() } }
+        assertEquals("2026.4.2", config.cachedHaServerVersion("https://ha.example"))
+    }
+
+    @Test fun anAddressChangeBeforeTheWorkerRunsFailsTheOwnedCheck() {
+        val prefs = fakePreferences(initial = mapOf("ha_url" to "https://ha.example"))
+        val config = Config(prefs.instance)
+        holdConfigLock()
+
+        val job = recordFromRendererThread(config, "https://ha.example", "2026.4.2")
+        prefs.values["ha_url"] = "https://other.example"
+        release.countDown()
+        runBlocking { withTimeout(5_000) { job.join() } }
+
+        assertNull(config.cachedHaServerVersion("https://ha.example"))
+        assertNull(config.cachedHaServerVersion("https://other.example"))
+    }
+
+    private fun holdConfigLock() {
+        val held = CountDownLatch(1)
+        thread(isDaemon = true, name = "config-transaction") {
+            synchronized(Config.CONFIG_LOCK) {
+                held.countDown()
+                release.await()
+            }
+        }
+        assertTrue(held.await(5, TimeUnit.SECONDS))
+    }
+
+    /** Calls the entry from a stand-in renderer thread and requires it to return within a bound, so a
+     *  caller that takes the lock itself fails by assertion instead of hanging the suite. */
+    private fun recordFromRendererThread(config: Config, url: String, version: String): Job {
+        val job = AtomicReference<Job>()
+        val returned = CountDownLatch(1)
+        thread(isDaemon = true, name = "renderer-main") {
+            job.set(config.recordHaServerVersion(scope, url, version))
+            returned.countDown()
+        }
+        assertTrue(
+            "the renderer thread waited on CONFIG_LOCK to record the version",
+            returned.await(2, TimeUnit.SECONDS),
+        )
+        return job.get()
+    }
+}

@@ -6,6 +6,11 @@ import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.Validation
 import io.panelassistant.android.dashboard.HomeDashboardLaunchCache
 import io.panelassistant.android.util.HaLink
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 // The Home Assistant connection: address, handover, credentials and their ownership snapshots, connection
 // routes, and the cached links and launch path owned by that connection.
@@ -101,6 +106,19 @@ internal fun Config.setHaServerVersionIfOwned(url: String, version: String): Boo
         putString("dashboard_ha_version", version.take(64))
     }
 }
+
+/** Record a version the renderer's compatibility check verified without the caller taking
+ *  [CONFIG_LOCK]. The owned check and the durable commit run together on [dispatcher], so a slow
+ *  fsync holds the lock on a worker rather than on the renderer's main thread, where every
+ *  background config transaction would queue behind it. [url] is the caller's value, so an address
+ *  change in between fails the owned check instead of stamping the new endpoint with the old answer.
+ *  A write [scope] cancels before it starts is one missed refresh; the next live check rewrites it. */
+internal fun Config.recordHaServerVersion(
+    scope: CoroutineScope,
+    url: String,
+    version: String,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
+): Job = scope.launch(dispatcher) { setHaServerVersionIfOwned(url, version) }
 
 /** The persisted launch cache's live owner: endpoint + stable credential + configured
  *  home_dashboard, one-way hashed (see [HomeDashboardLaunchCache.ownerFingerprint]). */

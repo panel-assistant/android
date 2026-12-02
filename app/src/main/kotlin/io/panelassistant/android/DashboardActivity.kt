@@ -1594,25 +1594,25 @@ class DashboardActivity : AppCompatActivity() {
                         evidence = (result as? DashboardV2ProbeResult.Unavailable)?.evidence
                             ?: HaTransportEvidence.NONE,
                     )
-                    if (admission.live) {
-                        config.setHaServerVersionIfOwned(config.haUrl, admission.version)
-                    } else {
+                    if (!admission.live) {
                         val detail = (result as DashboardV2ProbeResult.Unavailable).detail
                         Log.w(TAG, "HA version check unavailable; using previously verified ${admission.version} ($detail)")
                     }
                     compatibilityReadyUrl = url
                     bridge.resetHandshake()
                     buildAndLoad(currentConfig)
+                    // After the load's own config reads, so main does not then wait on this write.
+                    if (admission.live) config.recordHaServerVersion(activityScope, config.haUrl, admission.version)
                 }
                 is DashboardV2Admission.Blocked -> when (val blocked = admission.result) {
                     is DashboardV2ProbeResult.UnsupportedHa -> {
-                        config.setHaServerVersionIfOwned(config.haUrl, blocked.version)
                         statusScreens.showBlockedAdmissionScreen(
                             getString(R.string.ha_upgrade_required),
                             getString(R.string.ha_upgrade_required_detail, blocked.version),
                             AdmissionOutcome.UNSUPPORTED_HA,
                             heroWord = getString(R.string.notice_hero_upgrade_ha),
                         )
+                        config.recordHaServerVersion(activityScope, config.haUrl, blocked.version)
                     }
                     // A degraded proxy or captive-portal response lands here too, so probe again at
                     // the ceiling cadence rather than never.
