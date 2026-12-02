@@ -75,6 +75,7 @@ internal object BundledHelperInstaller {
         lastReason = reason
         diagnostics.finished(result, reason)
         Log.i(TAG, "bundled helper check -> $result ($reason) in ${android.os.SystemClock.elapsedRealtime() - startedAt}ms")
+        leftoverBootService.afterCheck(result)
         return result
     }
 
