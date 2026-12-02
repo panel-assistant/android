@@ -65,7 +65,8 @@ internal fun leftoverBootServiceStopCommand(filesystemRoot: String = ""): String
         done
         # Every import must be one plain path, and resolve to a file listed above, a scanned directory or nothing.
         all=${dollar}(for rc in ${dollar}files; do cat "${dollar}rc" || exit 1; echo; done) || exit 1
-        joined=${dollar}(printf '%s\n' "${dollar}all" | sed -e ':a' -e '/\\${dollar}/{N;s/\\\n[[:space:]]*//;ba' -e '}') || exit 1
+        # Comments end at the line's end, continuation or not, so they go before lines are joined.
+        joined=${dollar}(printf '%s\n' "${dollar}all" | sed -E 's/(^|[[:space:]])#.*${dollar}//' | sed -e ':a' -e '/\\${dollar}/{N;s/\\\n[[:space:]]*//;ba' -e '}') || exit 1
         loose=${dollar}(printf '%s\n' "${dollar}joined" | tr -d '\\"'"'" | grep -c -E '^[[:space:]]*import([[:space:]]|${dollar})')
         imports=${dollar}(printf '%s\n' "${dollar}joined" | grep -E '^[[:space:]]*import[[:space:]]+[^[:space:]\\"'"'"']+[[:space:]]*${dollar}')
         [ "${dollar}loose" = "${dollar}(printf '%s\n' "${dollar}imports" | grep -c import)" ] || exit 0
