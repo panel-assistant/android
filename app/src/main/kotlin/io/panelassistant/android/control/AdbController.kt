@@ -411,19 +411,17 @@ class AdbController internal constructor(
         var rootRead: Boolean? = null
         while (true) {
             val decided = RemoteDebugSecurityTransitionGate.withLock {
-                // Ownership is read once per decision: a second read could see the helper give ADB back and
-                // send the plain path to a root check while the gate is held.
-                val helperOwns = helperOwnsAdb()
-                if (!disableMarker.isPending() && !helperOwns && rootRead == null) return@withLock false
-                reassertLocked(helperOwns, rootRead)
-                true
+                if (!disableMarker.isPending() && !helperOwnsAdb() && rootRead == null) return@withLock false
+                reassertLocked(rootRead)
             }
             if (decided) return
             rootRead = available()
         }
     }
 
-    private fun reassertLocked(helperOwns: Boolean, rootRead: Boolean?) {
+    /** False when the plain path needs a root read it does not have: the helper gave ADB back after the
+     *  first look. The caller reads root with the gate released and decides again. */
+    private fun reassertLocked(rootRead: Boolean?): Boolean =
         RemoteDebugSecurityTransitionGate.mutate {
             if (disableMarker.isPending()) {
                 // Startup/reconnect recovery always gives an interrupted OFF transition priority over the
@@ -431,11 +429,11 @@ class AdbController internal constructor(
                 // unavailable, so a later reconnect retries instead of enabling TCP.
                 closeWebViewDebugging()
                 if (available()) completeDisableTransition()
-                return@mutate
+                return@mutate true
             }
-            if (helperOwns) return@mutate
+            if (helperOwnsAdb()) return@mutate true
             val persisted = config.networkAdbEnabled
-            val rootAvailable = rootRead == true
+            val rootAvailable = rootRead ?: return@mutate false
             if (shouldReassertNetworkAdb(
                     persisted = persisted,
                     disablePending = false,
@@ -443,8 +441,8 @@ class AdbController internal constructor(
                     listening = if (persisted && rootAvailable) listenerState() else null,
                 )
             ) apply()
+            true
         }
-    }
 
     /**
      * WebView refuses the debugging toggle off its UI thread ("Toggling of Web Contents Debugging must
