@@ -28,7 +28,7 @@ import org.json.JSONObject
  * [writer] writes everything staged in groups, one sync a group. The transport loop never waits for that write
  * either: [next], [result] and [deadline] try [spoolLock] and leave the work to the writer, which wakes them.
  * Control calls take [spoolLock] for their whole run and this monitor only around session state, never across disk
- * work; the sender and the legacy capture path take this monitor and only try [spoolLock]; the writer takes
+ * work or capture subscriptions; the sender and the legacy capture path take this monitor and only try [spoolLock]; the writer takes
  * [spoolLock] alone. No thread waits for [spoolLock], or writes the spool for another thread, while holding this monitor.
  */
 internal class PanelAssistantLogs(
@@ -79,7 +79,8 @@ internal class PanelAssistantLogs(
     init { require(capacity > 0) }
 
     // Control calls hold the spool lock for their whole run, so they never interleave with each other or the writer,
-    // and take this monitor only around session state: their disk work never holds the monitor the sender takes.
+    // and take this monitor only around session state: their disk work and their capture subscriptions, which wait
+    // for a capture's own lock, never hold the monitor the sender takes. Subscriptions change under the spool lock.
 
     fun hello(): JSONObject = spoolLock.withLock {
         JSONObject().apply {
@@ -96,8 +97,8 @@ internal class PanelAssistantLogs(
         }.orEmpty()
         spoolLock.withLock {
             flushStaged()
+            stopCaptures()
             synchronized(this) {
-                stopCaptures()
                 connected = false
                 pending = null
                 acknowledgement = null
@@ -105,23 +106,26 @@ internal class PanelAssistantLogs(
                 bytes = 0
                 dropped = 0
             }
-            if (spool.authority(key)) synchronized(this) { subscribe(spool.grant) }
+            val authorized = spool.authority(key)
             refreshDurable()
+            if (authorized) subscribe(spool.grant)
         }
     }
 
     fun open(grant: Map<String, Int>, stream: String? = null): Unit = spoolLock.withLock {
         disconnect()
+        stopCaptures()
         synchronized(this) {
-            stopCaptures()
             connected = true
             lease = Any()
             this.grant = grant
             reliable = stream != null && stream == spool.stream && spool.healthy
         }
         if (reliable) {
-            if (spool.policy(grant)) synchronized(this) { subscribe(grant) }
+            // Durable before the first record can arrive, so none goes to the legacy queue.
+            val applied = spool.policy(grant)
             refreshDurable()
+            if (applied) subscribe(grant)
             wake.trySend(Unit)
             return@withLock
         }
@@ -139,8 +143,8 @@ internal class PanelAssistantLogs(
             queue.clear()
             queue.addAll(retained)
             bytes = retained.sumOf { it.bytes }
-            subscribe(grant)
         }
+        subscribe(grant)
         wake.trySend(Unit)
         Unit
     }
@@ -162,25 +166,27 @@ internal class PanelAssistantLogs(
         flushStaged()
         if (reliable) {
             if (!spool.narrow(grant)) {
-                synchronized(this) { stopCaptures() }
+                stopCaptures()
                 refreshDurable()
                 return false
             }
-            synchronized(this) { resubscribe(grant) }
-        } else synchronized(this) {
-            if (grant.isEmpty()) {
-                stopCaptures()
+            resubscribe(grant)
+        } else if (grant.isEmpty()) {
+            stopCaptures()
+            synchronized(this) {
                 queue.clear()
                 bytes = 0
                 dropped = 0
-            } else {
+            }
+        } else {
+            synchronized(this) {
                 // A replacement policy cannot send records admitted by a broader previous grant.
                 val retained = queue.filter { it.priority >= (grant[it.source] ?: Int.MAX_VALUE) }
                 queue.clear()
                 queue.addAll(retained)
                 bytes = retained.sumOf { it.bytes }
-                resubscribe(grant)
             }
+            resubscribe(grant)
         }
         synchronized(this) { this.grant = grant }
         refreshDurable()
@@ -201,11 +207,11 @@ internal class PanelAssistantLogs(
 
     fun disconnect(): Unit = spoolLock.withLock {
         flushStaged()
+        if (!durableCapture) stopCaptures()
         val ack = synchronized(this) {
             lease = null
             grant = emptyMap()
             connected = false
-            if (!durableCapture) stopCaptures()
             if (!reliable) pending?.let { drop(it.records) }
             pending = null
             acknowledgement.also { acknowledgement = null }
@@ -231,7 +237,7 @@ internal class PanelAssistantLogs(
         }
     }
 
-    fun close() = spoolLock.withLock { disconnect(); synchronized(this) { stopCaptures() } }
+    fun close() = spoolLock.withLock { disconnect(); stopCaptures() }
 
     /** Runs on capture threads. The durable path takes neither lock while another thread writes the spool. */
     private fun enqueue(current: Any, source: String, minimum: Int, record: LogCaptureRecord) {

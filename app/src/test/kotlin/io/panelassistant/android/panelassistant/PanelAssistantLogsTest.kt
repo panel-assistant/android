@@ -761,6 +761,35 @@ class PanelAssistantLogsTest {
         } finally { pool.shutdownNow(); rig.close() }
     }
 
+    /** A regrant waiting for a busy capture's lock to resubscribe holds no lock the sender needs (20261202T202850Z). */
+    @Test fun aRegrantWaitingOnACaptureDoesNotHoldTheSender() = runTest {
+        val rig = Stall(this, JSONObject().put("app", 5))
+        val held = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val capture = Thread { synchronized(rig.fixture.appCapture) { held.countDown(); release.await(10, TimeUnit.SECONDS) } }
+        val control = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val sender = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            rig.fixture.start()
+            val lease = rig.fixture.sender.lease()
+            capture.start()
+            assertTrue(held.await(5, TimeUnit.SECONDS))
+            val regrant = control.submit<Boolean> { rig.fixture.sender.regrant(lease, mapOf("app" to 6)) }
+            Thread.sleep(200)
+            assertFalse("the regrant is waiting on the capture", regrant.isDone)
+            val probe = sender.submit<Boolean> {
+                rig.fixture.sender.expire(0)
+                rig.fixture.sender.deadline()
+                rig.fixture.sender.lease()
+                rig.fixture.sender.next(91, 0, "probe") == null
+            }
+            val answer = runCatching { probe.get(2, TimeUnit.SECONDS) }
+            assertTrue("the sender waited behind the regrant's subscription", answer.isSuccess && answer.getOrThrow())
+            release.countDown()
+            assertTrue(regrant.get(5, TimeUnit.SECONDS))
+        } finally { release.countDown(); capture.join(5_000); control.shutdownNow(); sender.shutdownNow(); rig.close() }
+    }
+
     /** A regrant's own spool commit holds no lock the sender needs (shared settings regrant, 20261202T200832Z). */
     @Test fun aRegrantsOwnSpoolWriteDoesNotHoldTheSender() = runTest {
         val rig = Stall(this, JSONObject().put("app", 5))
@@ -949,6 +978,8 @@ class PanelAssistantLogsTest {
             }
         })
         private val capture = capture(input)
+        /** The app capture, whose own lock a capture thread holds while it hands a line on. */
+        val appCapture: LogCapture get() = capture
         private val systemCapture = capture(systemInput, longRecords = true)
         private val viewer = capture.subscribe(raw::add)
         val sender = if (config != null) PanelAssistantLogs(config, capture, systemCapture)
