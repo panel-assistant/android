@@ -113,8 +113,6 @@ import io.panelassistant.android.util.awaitTrue
 import io.panelassistant.android.util.ProfileRestartCoordinator
 import io.panelassistant.android.util.ServiceRestartBarrier
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.runBlocking
@@ -126,7 +124,7 @@ import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.InstallOutcome
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.HelperClient
-import io.panelassistant.android.util.HelperLogcatOpenResult
+import io.panelassistant.android.util.HelperReplacements
 import io.panelassistant.android.util.GuardDbProcessAdmission
 import io.panelassistant.android.util.GuardDbSentinelLoad
 import io.panelassistant.android.util.HelperInstallReconciler
@@ -138,7 +136,6 @@ import io.panelassistant.android.util.periodic
 import io.panelassistant.android.util.SystemProps
 import io.panelassistant.android.dashboard.shouldReloadBuiltinAfterEntityFilterChange
 import java.io.File
-import java.net.SocketTimeoutException
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.concurrent.Callable
@@ -717,22 +714,7 @@ class PaneldService : Service() {
         logCaptureApp = LogCapture.app(scope) { profile.knownLogNoise }
         logCaptureSystem = LogCapture.system(
             scope,
-            helperLines = { emit ->
-                when (val opened = HelperClient.openLogcat()) {
-                    is HelperLogcatOpenResult.Open -> opened.stream.use { stream ->
-                        while (currentCoroutineContext().isActive) {
-                            val line = try {
-                                stream.readLine()
-                            } catch (_: SocketTimeoutException) {
-                                continue // bounded idle read lets cancellation close the helper socket
-                            } ?: break
-                            emit(line)
-                        }
-                    }
-                    HelperLogcatOpenResult.Unsupported -> error("helper LOGCAT unsupported")
-                    HelperLogcatOpenResult.Failed -> error("helper LOGCAT unavailable")
-                }
-            },
+            helperLines = LogCapture.helperLines(HelperClient::openLogcat, HelperReplacements.process.generation),
             helperDump = HelperClient::logcatDump,
             knownNoise = { profile.knownLogNoise },
         )

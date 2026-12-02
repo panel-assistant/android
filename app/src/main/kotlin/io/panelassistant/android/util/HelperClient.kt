@@ -328,6 +328,7 @@ internal class IdentityAdmittingHelperClient(
     private val nowNs: () -> Long = System::nanoTime,
     private val bootstrapTimeoutMs: Long = HELPER_BOOTSTRAP_TIMEOUT_MS,
     private val expectedBuildId: String = BuildConfig.HELPER_BUILD_ID,
+    private val replacements: HelperReplacements = HelperReplacements.process,
 ) : Daemon {
     init {
         require(bootstrapTimeoutMs in 1..Int.MAX_VALUE.toLong())
@@ -629,6 +630,7 @@ internal class IdentityAdmittingHelperClient(
                     HelperIdentityStatus.Missing
                 }
             } else {
+                replacements.observed(version.value)
                 classifyHelperIdentity(version.value)
             }
             HelperIdentityProbe(status)

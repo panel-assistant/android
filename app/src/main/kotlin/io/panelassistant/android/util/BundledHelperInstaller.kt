@@ -42,7 +42,8 @@ internal object BundledHelperInstaller {
 
     /** Resume only an exact current-build ephemeral candidate; never stages or starts a replacement. */
     @Synchronized
-    fun resumeRetainedCurrent(context: Context): Boolean = resumeRetainedCurrentOutcome(context) == true
+    fun resumeRetainedCurrent(context: Context): Boolean =
+        (resumeRetainedCurrentOutcome(context) == true).also { if (it) HelperReplacements.process.replaced() }
 
     /** Why the last [ensureCurrent] refused or failed, for the caller's log line; null when it had no reason. */
     @Volatile
@@ -66,6 +67,7 @@ internal object BundledHelperInstaller {
             Log.w(TAG, "bundled helper check threw", failure)
             throw failure
         }
+        if (result == Result.INSTALLED) HelperReplacements.process.replaced()
         val reason = lastReason ?: result.name.lowercase()
         lastReason = reason
         diagnostics.finished(result, reason)

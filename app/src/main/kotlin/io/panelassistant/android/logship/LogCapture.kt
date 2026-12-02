@@ -6,17 +6,22 @@ import io.panelassistant.android.metrics.FeatureCostOutcome
 import io.panelassistant.android.metrics.FeatureCostRegistry
 import io.panelassistant.android.metrics.FeatureCosts
 import io.panelassistant.android.util.BoundedLaunchGate
+import io.panelassistant.android.util.HelperLogcatOpenResult
 import io.panelassistant.android.util.MonotonicDeadline
 import io.panelassistant.android.util.runBoundedLaunch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.time.Instant
 import java.time.LocalDateTime
 import java.util.TimeZone
@@ -24,6 +29,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.min
@@ -630,6 +636,40 @@ class LogCapture(
             dumpCmd = { emptyList() },
             lineStream = WebViewConsoleStream(enabled)::run,
         )
+
+        /**
+         * The system source's producer over the helper's `LOGCAT` stream. A connection failure is retried
+         * with the capture's backoff. A helper that refuses `LOGCAT` keeps refusing, so after the one warning
+         * this producer waits, opening nothing, until this process replaces the helper; the app source keeps
+         * shipping meanwhile.
+         */
+        internal fun helperLines(
+            open: () -> HelperLogcatOpenResult,
+            replacements: StateFlow<Long>,
+        ): suspend (emit: (String) -> Unit) -> Unit {
+            val refusedAt = AtomicReference<Long?>(null)
+            return { emit ->
+                refusedAt.get()?.let { refused -> replacements.first { it != refused } }
+                val generation = replacements.value
+                when (val opened = open()) {
+                    is HelperLogcatOpenResult.Open -> opened.stream.use { stream ->
+                        while (currentCoroutineContext().isActive) {
+                            val line = try {
+                                stream.readLine()
+                            } catch (_: SocketTimeoutException) {
+                                continue // bounded idle read lets cancellation close the helper socket
+                            } ?: break
+                            emit(line)
+                        }
+                    }
+                    HelperLogcatOpenResult.Unsupported -> {
+                        refusedAt.set(generation)
+                        error("helper LOGCAT unsupported; system capture waits for a helper replacement")
+                    }
+                    HelperLogcatOpenResult.Failed -> error("helper LOGCAT unavailable")
+                }
+            }
+        }
 
         // Conservative redaction — strip the obvious secret shapes before a line reaches ANY consumer
         // (remote sink or browser view).
