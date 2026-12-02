@@ -123,6 +123,24 @@ class LogCaptureHelperLatchTest {
         } finally { sub.close(); cap.close() }
     }
 
+    /** A replacement read just after the refusal's own check is outside the kept refusal, so it is asked. */
+    @Test fun aReplacementReadRightAfterTheRefusalIsAsked() {
+        val opens = AtomicInteger()
+        val armed = java.util.concurrent.atomic.AtomicBoolean(false)
+        lateinit var identities: HelperIdentities
+        identities = HelperIdentities(afterRead = { if (armed.compareAndSet(true, false)) identities.observed("B") })
+        identities.observed("A")
+        val open = {
+            if (opens.incrementAndGet() == 1) armed.set(true)
+            HelperLogcatOpenResult.Unsupported(if (opens.get() == 1) "A" else "B")
+        }
+        val cap = capture(LogCapture.helperLines(open, identities), CopyOnWriteArrayList())
+        val sub = cap.subscribe { }
+        try {
+            await { opens.get() == 2 }
+        } finally { sub.close(); cap.close() }
+    }
+
     /** A replacement read just before a stale reply from the old helper still wakes a latched capture. */
     @Test fun aReplacementFollowedByAStaleReplyStillWakesCapture() {
         val opens = AtomicInteger()

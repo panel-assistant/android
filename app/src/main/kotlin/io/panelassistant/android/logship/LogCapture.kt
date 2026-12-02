@@ -652,20 +652,21 @@ class LogCapture(
             refusal: HelperRefusal = HelperRefusal(),
         ): suspend (emit: (String) -> Unit) -> Unit = producer@{ emit ->
             refusal.refused.get()?.let { (helper, mark) ->
-                identities.seen.first { identities.since(mark)?.any { it != helper } ?: true }
+                identities.seen.first { identities.since(mark).replies?.any { it != helper } ?: true }
             }
             val opened = refusal.asking.withLock {
                 val held = refusal.refused.get()
-                if (held != null && identities.since(held.mark)?.all { it == held.helper } == true) null
+                if (held != null && identities.since(held.mark).replies?.all { it == held.helper } == true) null
                 else {
                     val asked = identities.seen.value
                     open().also { result ->
                         when (result) {
                             is HelperLogcatOpenResult.Unsupported -> {
+                                // The mark comes from the same read, so a reply landing after it ends the refusal.
                                 val during = identities.since(asked)
                                 refusal.refused.set(
-                                    if (result.identity != null && during != null && during.all { it == result.identity }) {
-                                        HelperRefusal.Refused(result.identity, identities.seen.value)
+                                    if (result.identity != null && during.replies?.all { it == result.identity } == true) {
+                                        HelperRefusal.Refused(result.identity, during.mark)
                                     } else null,
                                 )
                             }
