@@ -201,6 +201,13 @@ class BundledHelperLeftoverBootServiceTest {
             "import /init.DOLro.hardware.rc" to { _ -> },
             "import \"/data/local/extra.rc\"" to { _ -> },
             "imp\\ort /data/local/extra.rc" to { _ -> },
+            // A comment ends at its line's end: a trailing backslash does not carry it onto the next line.
+            "# a note ending in a backslash \\\nimport /data/local/extra.rc" to { p ->
+                p.initFile("data/local/extra.rc").writeText("on boot\n")
+            },
+            "on boot # a note \\\nimport /data/local/extra.rc" to { p ->
+                p.initFile("data/local/extra.rc").writeText("on boot\n")
+            },
             "import /vendor/etc/init/hw/helper.rc" to { p ->
                 // A linked directory: the file is regular, but the path resolves outside what this listed.
                 val elsewhere = p.initFile("data/hw/helper.rc").apply { writeText("on boot\n") }.parentFile!!
