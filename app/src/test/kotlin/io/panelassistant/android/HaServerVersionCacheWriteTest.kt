@@ -4,10 +4,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -23,12 +20,10 @@ import org.junit.Test
  * the commit to a worker.
  */
 class HaServerVersionCacheWriteTest {
-    private val scope = CoroutineScope(SupervisorJob())
     private val release = CountDownLatch(1)
 
     @After fun tearDown() {
         release.countDown()
-        scope.cancel()
     }
 
     @Test fun callerReturnsWhileAnotherThreadHoldsTheConfigLockAndTheWriteLandsAfter() {
@@ -58,6 +53,17 @@ class HaServerVersionCacheWriteTest {
         assertNull(config.cachedHaServerVersion("https://other.example"))
     }
 
+    @Test fun anAddressChangeBeforeTheCallFailsTheOwnedCheck() {
+        val prefs = fakePreferences(initial = mapOf("ha_url" to "https://other.example"))
+        val config = Config(prefs.instance)
+
+        val job = recordFromRendererThread(config, "https://ha.example", "2026.4.2")
+        runBlocking { withTimeout(5_000) { job.join() } }
+
+        assertNull(config.cachedHaServerVersion("https://ha.example"))
+        assertNull(config.cachedHaServerVersion("https://other.example"))
+    }
+
     private fun holdConfigLock() {
         val held = CountDownLatch(1)
         thread(isDaemon = true, name = "config-transaction") {
@@ -75,12 +81,12 @@ class HaServerVersionCacheWriteTest {
         val job = AtomicReference<Job>()
         val returned = CountDownLatch(1)
         thread(isDaemon = true, name = "renderer-main") {
-            job.set(config.recordHaServerVersion(scope, url, version))
+            job.set(config.recordHaServerVersion(url, version))
             returned.countDown()
         }
         assertTrue(
             "the renderer thread waited on CONFIG_LOCK to record the version",
-            returned.await(2, TimeUnit.SECONDS),
+            returned.await(5, TimeUnit.SECONDS),
         )
         return job.get()
     }

@@ -1559,6 +1559,7 @@ class DashboardActivity : AppCompatActivity() {
         if (compatibilityCheckingOwner == owner && compatibilityJob?.isActive == true) return
         compatibilityJob?.cancel()
         val compatibilityTicket = compatibilityAttempts.start(owner)
+        val versionUrl = config.haUrl
         compatibilityCheckingOwner = owner
         statusScreens.showAdmissionProgressScreen(
             R.string.checking_ha_compatibility,
@@ -1580,7 +1581,7 @@ class DashboardActivity : AppCompatActivity() {
                 !compatibilityAttempts.owns(compatibilityTicket, currentOwner)
             ) return@launch
             compatibilityCheckingOwner = null
-            when (val admission = DashboardV2Admission.resolve(result, config.cachedHaServerVersion(config.haUrl))) {
+            when (val admission = DashboardV2Admission.resolve(result, config.cachedHaServerVersion(versionUrl))) {
                 is DashboardV2Admission.Compatible -> {
                     // Admitted on a cached version is recorded DISTINCTLY from a live pass. The panel
                     // starts, but nothing about the server was confirmed this time — and when the
@@ -1601,8 +1602,7 @@ class DashboardActivity : AppCompatActivity() {
                     compatibilityReadyUrl = url
                     bridge.resetHandshake()
                     buildAndLoad(currentConfig)
-                    // After the load's own config reads, so main does not then wait on this write.
-                    if (admission.live) config.recordHaServerVersion(activityScope, config.haUrl, admission.version)
+                    if (admission.live) config.recordHaServerVersion(versionUrl, admission.version)
                 }
                 is DashboardV2Admission.Blocked -> when (val blocked = admission.result) {
                     is DashboardV2ProbeResult.UnsupportedHa -> {
@@ -1612,7 +1612,7 @@ class DashboardActivity : AppCompatActivity() {
                             AdmissionOutcome.UNSUPPORTED_HA,
                             heroWord = getString(R.string.notice_hero_upgrade_ha),
                         )
-                        config.recordHaServerVersion(activityScope, config.haUrl, blocked.version)
+                        config.recordHaServerVersion(versionUrl, blocked.version)
                     }
                     // A degraded proxy or captive-portal response lands here too, so probe again at
                     // the ceiling cadence rather than never.

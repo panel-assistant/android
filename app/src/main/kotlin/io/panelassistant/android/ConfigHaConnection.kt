@@ -6,10 +6,10 @@ import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.Validation
 import io.panelassistant.android.dashboard.HomeDashboardLaunchCache
 import io.panelassistant.android.util.HaLink
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 // The Home Assistant connection: address, handover, credentials and their ownership snapshots, connection
@@ -107,18 +107,19 @@ internal fun Config.setHaServerVersionIfOwned(url: String, version: String): Boo
     }
 }
 
+/** One serial writer for the process. It outlives the renderer Activity, so a write queued as the
+ *  Activity is destroyed still lands for its successor, and it runs writes in the order they were
+ *  recorded, so a delayed older observation cannot overwrite a newer one for the same endpoint. */
+private val haServerVersionWriter = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+
 /** Record a version the renderer's compatibility check verified without the caller taking
- *  [CONFIG_LOCK]. The owned check and the durable commit run together on [dispatcher], so a slow
- *  fsync holds the lock on a worker rather than on the renderer's main thread, where every
- *  background config transaction would queue behind it. [url] is the caller's value, so an address
- *  change in between fails the owned check instead of stamping the new endpoint with the old answer.
- *  A write [scope] cancels before it starts is one missed refresh; the next live check rewrites it. */
-internal fun Config.recordHaServerVersion(
-    scope: CoroutineScope,
-    url: String,
-    version: String,
-    dispatcher: CoroutineDispatcher = Dispatchers.IO,
-): Job = scope.launch(dispatcher) { setHaServerVersionIfOwned(url, version) }
+ *  [CONFIG_LOCK]. The owned check and the durable commit run together on [haServerVersionWriter], so a
+ *  slow fsync holds the lock on a worker rather than on the renderer's main thread, where every
+ *  background config transaction would queue behind it. [url] is the configured endpoint the caller
+ *  read when its check started, so an address change since then fails the owned check instead of
+ *  filing that endpoint's answer under the new one. Callers dispatch after their own config reads. */
+internal fun Config.recordHaServerVersion(url: String, version: String): Job =
+    haServerVersionWriter.launch { setHaServerVersionIfOwned(url, version) }
 
 /** The persisted launch cache's live owner: endpoint + stable credential + configured
  *  home_dashboard, one-way hashed (see [HomeDashboardLaunchCache.ownerFingerprint]). */
