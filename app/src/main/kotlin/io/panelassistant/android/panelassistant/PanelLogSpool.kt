@@ -10,8 +10,17 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.UUID
 
-/** Append and sync before publishing a mutation. The last incomplete journal line is recoverable. */
-internal class PanelLogSpool(private val directory: File? = null) {
+/**
+ * Append and sync before publishing a mutation. The last incomplete journal line is recoverable.
+ * Not thread-safe: [PanelAssistantLogs] calls it only under its spool lock.
+ */
+internal class PanelLogSpool(
+    private val directory: File? = null,
+    /** Makes a journal write durable; tests pass a slow one to prove that capture does not wait on it. */
+    private val sync: (FileOutputStream) -> Unit = { it.fd.sync() },
+) {
+    /** One captured record waiting for its group commit, and whether a session was open when it was captured. */
+    class Admission(val record: JSONObject, val live: Boolean)
     private data class Entry(val id: Long, val record: JSONObject, val bytes: Int, var live: Boolean)
     private val entries = ArrayDeque<Entry>()
     private var metadata = fresh("")
@@ -69,24 +78,53 @@ internal class PanelLogSpool(private val directory: File? = null) {
 
     fun disconnected() { entries.forEach { it.live = false }; backfillAt = 0L }
 
-    fun append(record: JSONObject, live: Boolean): Boolean {
-        val size = record.toString().toByteArray(Charsets.UTF_8).size
+    fun append(record: JSONObject, live: Boolean): Boolean = append(listOf(Admission(record, live)))
+
+    /**
+     * Admit [admissions] in order with one journal write and one sync. Each is admitted exactly as a single
+     * append would be: the oldest unselected records make room, and a record that cannot fit is refused.
+     * [invalid] malformed records and [lost] records refused before reaching the spool are counted too.
+     */
+    fun append(admissions: List<Admission>, invalid: Int = 0, lost: Long = 0): Boolean {
+        if (admissions.isEmpty() && invalid == 0 && lost == 0L) return true
         val protected = pendingIds().toSet()
-        var bytes = entries.sumOf { it.bytes }
-        var count = entries.size
+        val resident = ArrayDeque(entries.map { it.id to it.bytes })
+        var bytes = resident.sumOf { it.second }
         val remove = mutableListOf<Long>()
-        for (entry in entries) {
-            if (bytes + size <= PAYLOAD_BYTES && count < COUNT_LIMIT) break
-            if (entry.id in protected) continue
-            remove += entry.id; bytes -= entry.bytes; count--
+        val add = JSONArray()
+        val live = mutableListOf<Boolean>()
+        var overflow = lost
+        var id = nextId
+        for (admission in admissions) {
+            val size = admission.record.toString().toByteArray(Charsets.UTF_8).size
+            val kept = ArrayDeque<Pair<Long, Int>>()
+            while (resident.isNotEmpty() && (bytes + size > PAYLOAD_BYTES || resident.size + kept.size >= COUNT_LIMIT)) {
+                val entry = resident.removeFirst()
+                if (entry.first in protected) { kept.addLast(entry); continue }
+                remove += entry.first; bytes -= entry.second; overflow++
+            }
+            while (kept.isNotEmpty()) resident.addFirst(kept.removeLast())
+            if (bytes + size > PAYLOAD_BYTES || resident.size >= COUNT_LIMIT) { overflow++; continue }
+            add.put(JSONObject().put("id", id).put("record", admission.record))
+            live += admission.live
+            resident.addLast(id++ to size)
+            bytes += size
         }
-        val rejected = bytes + size > PAYLOAD_BYTES || count >= COUNT_LIMIT
-        val lost = remove.size + if (rejected) 1 else 0
-        val meta = copyMeta().put("overflow", metadata.getLong("overflow") + lost)
-        return commit(meta, remove, if (rejected) null else JSONObject().put("id", nextId).put("record", record), live)
+        // A record admitted and evicted within this group never reaches the journal.
+        val evictedNew = remove.filter { it >= nextId }.toSet()
+        val additions = JSONArray()
+        val liveAdded = mutableListOf<Boolean>()
+        for (index in 0 until add.length()) {
+            val item = add.getJSONObject(index)
+            if (item.getLong("id") in evictedNew) continue
+            additions.put(item); liveAdded += live[index]
+        }
+        val meta = copyMeta().put("overflow", metadata.getLong("overflow") + overflow)
+            .put("dropped", metadata.getLong("dropped") + invalid)
+        return commit(meta, remove.filter { it !in evictedNew }, additions.takeIf { it.length() > 0 }, liveAdded)
     }
 
-    fun invalid(): Boolean = commit(copyMeta().put("dropped", metadata.getLong("dropped") + 1))
+    fun invalid(): Boolean = append(emptyList(), invalid = 1)
 
     fun select(now: Long): JSONObject? {
         if (!healthy) return null
@@ -127,19 +165,19 @@ internal class PanelLogSpool(private val directory: File? = null) {
     private fun pendingIds(): List<Long> = metadata.optJSONObject("pending")?.getJSONArray("ids")?.let { ids -> (0 until ids.length()).map { ids.getLong(it) } }.orEmpty()
     private fun copyMeta() = JSONObject(metadata.toString())
     private fun batch(pending: JSONObject) = JSONObject().put("stream", stream).put("sequence", pending.getLong("sequence"))
-        .put("records", JSONArray(entries.filter { it.id in pendingIds() }.map { it.record }))
+        .put("records", pendingIds().toSet().let { ids -> JSONArray(entries.filter { it.id in ids }.map { it.record }) })
         .put("dropped", pending.getLong("dropped") + pending.getLong("overflow"))
         .put("drops", JSONObject().put("spool_overflow", pending.getLong("overflow")))
 
-    private fun commit(meta: JSONObject, remove: List<Long> = emptyList(), add: JSONObject? = null, live: Boolean = false): Boolean {
+    private fun commit(meta: JSONObject, remove: List<Long> = emptyList(), add: JSONArray? = null, live: List<Boolean> = emptyList()): Boolean {
         if (!healthy) return false
-        val operation = JSONObject().put("meta", meta).put("remove", JSONArray(remove)).apply { if (add != null) put("add", JSONArray().put(add)) }
+        val operation = JSONObject().put("meta", meta).put("remove", JSONArray(remove)).apply { if (add != null) put("add", add) }
         try {
             if (directory != null) {
                 val encoded = (operation.toString() + "\n").toByteArray(Charsets.UTF_8)
                 if (journal.length() + encoded.size > FILE_LIMIT) compact()
                 if (journal.length() + encoded.size > FILE_LIMIT) throw IOException("spool journal budget exceeded")
-                FileOutputStream(journal, true).use { it.write(encoded); it.fd.sync() }
+                FileOutputStream(journal, true).use { it.write(encoded); sync(it) }
             }
             apply(operation, live)
             return true
@@ -156,11 +194,11 @@ internal class PanelLogSpool(private val directory: File? = null) {
         val encoded = (snapshot.toString() + "\n").toByteArray(Charsets.UTF_8)
         if (encoded.size > FILE_LIMIT) throw IOException("spool snapshot budget exceeded")
         val temporary = File(requireNotNull(directory), "compact")
-        FileOutputStream(temporary).use { it.write(encoded); it.fd.sync() }
+        FileOutputStream(temporary).use { it.write(encoded); sync(it) }
         Files.move(temporary.toPath(), journal.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
 
-    private fun apply(operation: JSONObject, live: Boolean = false) {
+    private fun apply(operation: JSONObject, live: List<Boolean> = emptyList()) {
         metadata = operation.getJSONObject("meta")
         val removed = operation.getJSONArray("remove").let { ids -> (0 until ids.length()).map { ids.getLong(it) }.toSet() }
         entries.removeAll { it.id in removed }
@@ -168,7 +206,7 @@ internal class PanelLogSpool(private val directory: File? = null) {
             val item = additions.getJSONObject(index)
             val record = item.getJSONObject("record")
             val id = item.getLong("id")
-            entries.addLast(Entry(id, record, record.toString().toByteArray(Charsets.UTF_8).size, live))
+            entries.addLast(Entry(id, record, record.toString().toByteArray(Charsets.UTF_8).size, live.getOrElse(index) { false }))
             nextId = maxOf(nextId, id + 1)
         } }
     }
@@ -181,13 +219,20 @@ internal class PanelLogSpool(private val directory: File? = null) {
         return last == 10
     }
 
-    private companion object {
-        const val PAYLOAD_BYTES = 1_048_576
-        const val COUNT_LIMIT = 4_096
-        const val FILE_LIMIT = 1_572_864L
-        const val MAX_SEQUENCE = 9_007_199_254_740_991L
-        fun newStream(): String = UUID.randomUUID().toString().replace("-", "")
-        fun fresh(authority: String) = JSONObject().put("authority", authority).put("stream", newStream())
+    companion object {
+        // Sized to hold the backlog of a long Home Assistant outage. On one Android 14 panel every overflow burst from
+        // 2026-11-25 to 12-02 followed one; the longest on the current build (12-01, about two hours with no
+        // route answering) captured about 5,800 records, of which 3,233 fitted the old 1 MiB (about 325 bytes a
+        // record, so bytes bound first) and 2,563 were lost. 2 MiB holds about 6,450 such records, about 140
+        // minutes at the 46 a minute measured then, before the Codec2 counters were collapsed; 8,192 keeps the
+        // count above the byte bound. The journal holds one snapshot (payload plus about 30 bytes of framing a
+        // record, so at most about 2.25 MiB) and leaves about 1.75 MiB of appends between compactions.
+        const val PAYLOAD_BYTES = 2_097_152
+        const val COUNT_LIMIT = 8_192
+        private const val FILE_LIMIT = 4_194_304L
+        private const val MAX_SEQUENCE = 9_007_199_254_740_991L
+        private fun newStream(): String = UUID.randomUUID().toString().replace("-", "")
+        private fun fresh(authority: String) = JSONObject().put("authority", authority).put("stream", newStream())
             .put("grant", JSONObject()).put("sequence", 1L).put("dropped", 0L).put("overflow", 0L)
     }
 }

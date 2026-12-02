@@ -652,6 +652,61 @@ class PanelAssistantLogsTest {
         } finally { narrowed.close(); directory.deleteRecursively() }
     }
 
+    /**
+     * A spool write that stalls on disk holds up neither capture thread, its own or the other, nor the
+     * transport loop; what they captured meanwhile is written in order, as one group, once the stall ends.
+     */
+    @Test fun aStalledSpoolWriteBlocksNeitherCaptureNorTheSender() = runTest {
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-stall").toFile()
+        val stall = java.util.concurrent.atomic.AtomicBoolean(false)
+        val stalled = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val writerSyncs = java.util.concurrent.atomic.AtomicInteger()
+        val testThread = Thread.currentThread()
+        val writer = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val connection = Connection(JSONObject().put("app", 5).put("system", 5), reliable = true)
+        val fixture = Fixture(this, connection, spoolDirectory = directory, spoolWriter = writer, spoolSync = { out ->
+            if (Thread.currentThread() !== testThread) writerSyncs.incrementAndGet()
+            if (stall.compareAndSet(true, false)) { stalled.countDown(); release.await(10, TimeUnit.SECONDS) }
+            out.fd.sync()
+        })
+        fun delivered() = connection.reports.flatMap { it.messages() }
+        fun awaitDelivered(count: Int) {
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (delivered().size < count && System.nanoTime() < deadline) {
+                runCurrent()
+                if (connection.reports.isNotEmpty() && connection.reports.size == connection.acked + 1) connection.ack(connection.reports.last())
+                Thread.sleep(5)
+            }
+        }
+        try {
+            fixture.start()
+            fixture.emit(line("W", "before the stall"))
+            awaitDelivered(1)
+            stall.set(true)
+            fixture.emit(line("W", "written during the stall"))
+            assertTrue("the writer must reach the stalled sync", stalled.await(5, TimeUnit.SECONDS))
+            val before = writerSyncs.get()
+            // Each emit returns only once its capture thread has handed every line on.
+            fixture.emit(*(1..50).map { line("W", "app $it") }.toTypedArray(), timeoutSeconds = 2)
+            val system = (1..50).map { "[ 1794011128.${100 + it} 456: 456 E/SystemTag ]\nsystem $it\n" }
+            fixture.emitSystem(*system.flatMap { it.split("\n") }.toTypedArray(), timeoutSeconds = 2)
+            val sender = java.util.concurrent.Executors.newSingleThreadExecutor()
+            try {
+                val next = sender.submit<JSONObject?> { fixture.sender.next(90, 0, "probe") }
+                assertEquals("the sender must not wait for the stalled write", null, next.get(2, TimeUnit.SECONDS))
+            } finally { sender.shutdownNow() }
+            assertEquals("staged records wait for the group commit", before, writerSyncs.get())
+            release.countDown()
+            awaitDelivered(102)
+            assertEquals(
+                listOf("before the stall", "written during the stall") + (1..50).map { "app $it" } + (1..50).map { "system $it" },
+                delivered(),
+            )
+            assertTrue("one group, not one sync per record: ${writerSyncs.get() - before}", writerSyncs.get() - before <= 1)
+        } finally { release.countDown(); fixture.close(); writer.shutdownNow(); directory.deleteRecursively() }
+    }
+
     @Test fun boundedSpoolPreservesPendingAndPersistsOverflowThroughCompactionAndTornTail() = runTest {
         val directory = java.nio.file.Files.createTempDirectory("panel-logs-overflow").toFile()
         val first = Connection(JSONObject().put("app", 5), reliable = true)
@@ -660,8 +715,9 @@ class PanelAssistantLogsTest {
         try {
             fixture.start(); fixture.emit(line("W", "protected pending"))
             original = first.reports.single()
-            fixture.emit(*(1..240).map { line("W", "$it:" + "x".repeat(8_000)) }.toTypedArray(), timeoutSeconds = 30)
-            assertTrue("disk including compaction copy is bounded", directory.walkTopDown().filter { it.isFile }.sumOf { it.length() } <= 3_145_728)
+            // 300 records of about 8 KB exceed the 2 MiB payload; journal plus compaction copy stay within twice its 4 MiB budget.
+            fixture.emit(*(1..300).map { line("W", "$it:" + "x".repeat(8_000)) }.toTypedArray(), timeoutSeconds = 30)
+            assertTrue("disk including compaction copy is bounded", directory.walkTopDown().filter { it.isFile }.sumOf { it.length() } <= 8_388_608)
         } finally { fixture.close() }
         java.io.File(directory, "journal").appendText("{\"meta\":")
         val second = Connection(JSONObject().put("app", 5), reliable = true)
@@ -757,6 +813,9 @@ class PanelAssistantLogsTest {
         /** Serve `shared_settings.apply` from this Config, as production does, and offer management for it. */
         sharedSettings: io.panelassistant.android.Config? = null,
         spoolDirectory: java.io.File? = null,
+        spoolSync: (java.io.FileOutputStream) -> Unit = { it.fd.sync() },
+        /** Direct by default: the capture thread writes, so a test sees a record in the spool once emit returns. */
+        spoolWriter: java.util.concurrent.Executor = java.util.concurrent.Executor { it.run() },
     ) : AutoCloseable {
         private val captureScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val input = Channel<Pair<List<String>, CompletableDeferred<Unit>>>(Channel.UNLIMITED)
@@ -773,7 +832,7 @@ class PanelAssistantLogsTest {
         private val systemCapture = capture(systemInput, longRecords = true)
         private val viewer = capture.subscribe(raw::add)
         val sender = if (config != null) PanelAssistantLogs(config, capture, systemCapture)
-            else PanelAssistantLogs(mapOf("app" to capture, "system" to systemCapture), { null }, capacity, spoolDirectory)
+            else PanelAssistantLogs(mapOf("app" to capture, "system" to systemCapture), { null }, capacity, spoolDirectory, spoolSync, spoolWriter)
         private val pending = ArrayDeque(connections.toList())
         private var accepted = false
         private val owner = PanelAssistantTransportOwner(
@@ -802,7 +861,7 @@ class PanelAssistantLogsTest {
         }
 
         fun emit(vararg lines: String, timeoutSeconds: Long = 3) = emit(input, lines, timeoutSeconds)
-        fun emitSystem(vararg lines: String) = emit(systemInput, lines)
+        fun emitSystem(vararg lines: String, timeoutSeconds: Long = 3) = emit(systemInput, lines, timeoutSeconds)
 
         private fun emit(input: Channel<Pair<List<String>, CompletableDeferred<Unit>>>, lines: Array<out String>, timeoutSeconds: Long = 3) {
             val done = CompletableDeferred<Unit>()
@@ -872,7 +931,9 @@ class PanelAssistantLogsTest {
                 .put("op", "shared_settings.apply").put("args", args).put("deadline_ms", 10_000)).toString())
         }
 
+        var acked = 0
         fun ack(frame: JSONObject) {
+            acked++
             inbound.trySend(JSONObject().put("id", frame.getLong("id")).put("type", "result")
                 .put("success", true).put("result", JSONObject().put("accepted", frame.getJSONArray("records").length())
                     .put("dropped", 0).apply {
