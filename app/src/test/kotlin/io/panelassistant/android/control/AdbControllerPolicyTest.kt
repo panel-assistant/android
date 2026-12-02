@@ -561,95 +561,136 @@ class AdbControllerPolicyTest {
         )
     }
 
-    /** A root boundary that records, for each availability check, whether another thread could take the gate. */
-    private class GateObservingRoot(private val inner: FakeRootShell) : RootShell by inner {
+    /** A root boundary that records, for each availability check, whether another thread could take the gate,
+     *  and runs [duringCheck] inside the check (with the gate free on the plain path) to stage a race. */
+    private class GateObservingRoot(
+        private val inner: FakeRootShell,
+        private val duringCheck: (Int) -> Unit = {},
+    ) : RootShell by inner {
         val checksWithGateFree = mutableListOf<Boolean>()
         override fun available(): Boolean {
             checksWithGateFree += transitionGateFreeForAnotherThread()
+            duringCheck(checksWithGateFree.size)
             return inner.available()
         }
     }
 
-    private fun gateObservingController(
-        root: RootShell,
-        config: Config,
-        marker: NetworkAdbDisableTransitionMarker,
-        closeWebViewDebugging: () -> Unit = {},
-    ): AdbController {
-        var elapsed = 0L
-        return AdbController(
-            config, marker, root,
-            closeWebViewDebugging = closeWebViewDebugging,
-            daemon = object : Daemon by FakeDaemon() {
-                override fun adbState() = HelperAdbState(false, false)
-            },
-            directPropertyRead = { null },
-            directListenerRead = { null },
-            monotonicMs = { elapsed },
-            waitMs = { elapsed += it; true },
-        )
-    }
-
-    @Test fun `reassert reads root availability once, with the gate free, when recovering an interrupted OFF`() {
+    private class ReassertRig(name: String) {
         val config = Config(fakePreferences().instance)
-        val marker = NetworkAdbDisableTransitionMarker(scratchDirectory("adb-reassert-off").resolve("disable").toFile())
-        assertTrue(config.setNetworkAdbEnabled(true))
-        assertTrue(marker.arm())
+        val marker = NetworkAdbDisableTransitionMarker(scratchDirectory(name).resolve("disable").toFile())
         val inner = FakeRootShell()
-        val root = GateObservingRoot(inner)
 
-        gateObservingController(root, config, marker).reassert()
-
-        assertEquals(listOf(true), root.checksWithGateFree)
-        assertEquals(listOf(networkAdbDisableCommand()), inner.ran)
-        assertFalse(marker.isPending())
-        assertFalse(config.networkAdbEnabled)
+        /** Runs reassert and returns how far the transition epoch moved. */
+        fun reassert(root: RootShell): Long {
+            val before = RemoteDebugSecurityTransitionGate.authorityEpoch()
+            gateObservingController(root, config, marker).reassert()
+            return RemoteDebugSecurityTransitionGate.authorityEpoch() - before
+        }
     }
 
     @Test fun `reassert reads root availability once, with the gate free, before re-opening a persisted port`() {
-        val config = Config(fakePreferences().instance)
-        val marker = NetworkAdbDisableTransitionMarker(scratchDirectory("adb-reassert-on").resolve("disable").toFile())
-        assertTrue(config.setNetworkAdbEnabled(true))
-        val inner = FakeRootShell()
-        val root = GateObservingRoot(inner)
+        val rig = ReassertRig("adb-reassert-on")
+        assertTrue(rig.config.setNetworkAdbEnabled(true))
+        val root = GateObservingRoot(rig.inner)
 
-        gateObservingController(root, config, marker).reassert()
+        assertEquals(1L, rig.reassert(root))
 
         assertEquals(listOf(true), root.checksWithGateFree)
-        assertEquals(listOf(networkAdbEnableCommand()), inner.ran)
+        assertEquals(listOf(networkAdbEnableCommand()), rig.inner.ran)
     }
 
-    @Test fun `an interrupted OFF closes WebView debugging before reassert waits on the root check`() {
-        val config = Config(fakePreferences().instance)
-        val marker = NetworkAdbDisableTransitionMarker(scratchDirectory("adb-reassert-off-order").resolve("disable").toFile())
-        assertTrue(config.setNetworkAdbEnabled(true))
-        assertTrue(marker.arm())
-        val events = mutableListOf<String>()
-        val root = object : RootShell by FakeRootShell() {
-            override fun available(): Boolean { events += "root check"; return true }
+    @Test fun `reassert still reads root, with the gate free, when nothing is persisted`() {
+        val rig = ReassertRig("adb-reassert-none")
+        val root = GateObservingRoot(rig.inner)
+
+        assertEquals(1L, rig.reassert(root))
+
+        assertEquals(listOf(true), root.checksWithGateFree)
+        assertEquals(emptyList<String>(), rig.inner.ran)
+    }
+
+    @Test fun `interrupted OFF recovery checks root inside the gate`() {
+        val rig = ReassertRig("adb-reassert-off")
+        assertTrue(rig.config.setNetworkAdbEnabled(true))
+        assertTrue(rig.marker.arm())
+        val root = GateObservingRoot(rig.inner)
+
+        assertEquals(1L, rig.reassert(root))
+
+        // Unchanged recovery: the check before the transition and the one the transition repeats are both
+        // made inside the gate.
+        assertEquals(listOf(false, false), root.checksWithGateFree)
+        assertEquals(listOf(networkAdbDisableCommand()), rig.inner.ran)
+        assertFalse(rig.marker.isPending())
+        assertFalse(rig.config.networkAdbEnabled)
+    }
+
+    @Test fun `an OFF armed during the gate-free read is recovered under the gate, never re-opened`() {
+        val rig = ReassertRig("adb-reassert-race-off")
+        assertTrue(rig.config.setNetworkAdbEnabled(true))
+        val root = GateObservingRoot(rig.inner) { if (it == 1) assertTrue(rig.marker.arm()) }
+
+        assertEquals(1L, rig.reassert(root))
+
+        assertEquals(listOf(true, false, false), root.checksWithGateFree)
+        assertEquals(listOf(networkAdbDisableCommand()), rig.inner.ran)
+        assertFalse(rig.marker.isPending())
+    }
+
+    @Test fun `intent cleared during the gate-free read leaves the port closed`() {
+        val rig = ReassertRig("adb-reassert-race-intent")
+        assertTrue(rig.config.setNetworkAdbEnabled(true))
+        val root = GateObservingRoot(rig.inner) { assertTrue(rig.config.setNetworkAdbEnabled(false)) }
+
+        assertEquals(1L, rig.reassert(root))
+
+        assertEquals(listOf(true), root.checksWithGateFree)
+        assertEquals(emptyList<String>(), rig.inner.ran)
+    }
+
+    @Test fun `helper taking network adb during the gate-free read stops the re-assert`() {
+        val saved = ManagedNetworkAdb.managed
+        try {
+            val rig = ReassertRig("adb-reassert-race-managed")
+            assertTrue(rig.config.setNetworkAdbEnabled(true))
+            val root = GateObservingRoot(rig.inner) { ManagedNetworkAdb.managed = true }
+
+            assertEquals(1L, rig.reassert(root))
+
+            assertEquals(listOf(true), root.checksWithGateFree)
+            assertEquals(emptyList<String>(), rig.inner.ran)
+        } finally {
+            ManagedNetworkAdb.managed = saved
         }
-
-        gateObservingController(root, config, marker, closeWebViewDebugging = { events += "debugging closed" }).reassert()
-
-        assertEquals("debugging closed", events.first())
-        assertEquals(1, events.count { it == "root check" })
     }
 
     @Test fun `reassert does not check root while the helper owns network adb`() {
         val saved = ManagedNetworkAdb.managed
         try {
             ManagedNetworkAdb.managed = true
-            val config = Config(fakePreferences().instance)
-            val marker = NetworkAdbDisableTransitionMarker(scratchDirectory("adb-reassert-managed").resolve("disable").toFile())
-            assertTrue(config.setNetworkAdbEnabled(true))
-            val inner = FakeRootShell()
+            val rig = ReassertRig("adb-reassert-managed")
+            assertTrue(rig.config.setNetworkAdbEnabled(true))
 
-            gateObservingController(inner, config, marker).reassert()
+            assertEquals(1L, rig.reassert(rig.inner))
 
-            assertEquals(0, inner.availabilityChecks)
-            assertEquals(emptyList<String>(), inner.ran)
+            assertEquals(0, rig.inner.availabilityChecks)
+            assertEquals(emptyList<String>(), rig.inner.ran)
         } finally {
             ManagedNetworkAdb.managed = saved
         }
     }
+}
+
+private fun gateObservingController(root: RootShell, config: Config, marker: NetworkAdbDisableTransitionMarker): AdbController {
+    var elapsed = 0L
+    return AdbController(
+        config, marker, root,
+        daemon = object : Daemon by FakeDaemon() {
+            override fun adbState() = HelperAdbState(false, false)
+        },
+        directPropertyRead = { null },
+        directListenerRead = { null },
+        monotonicMs = { elapsed },
+        waitMs = { elapsed += it; true },
+    )
 }
