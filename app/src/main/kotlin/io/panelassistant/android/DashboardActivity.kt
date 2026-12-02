@@ -1575,13 +1575,14 @@ class DashboardActivity : AppCompatActivity() {
                         compatibilityAttempts.owns(compatibilityTicket, compatibilityOwner(config))
                 },
             ).check()
+            val cachedVersion = config.cachedHaServerVersionAfterWrites(versionUrl)
             val currentConfig = activityConfig
             val currentOwner = compatibilityOwner(currentConfig)
             if (destroyed || !BuiltinDashboard.ownsActivity(activityOwner) ||
                 !compatibilityAttempts.owns(compatibilityTicket, currentOwner)
             ) return@launch
             compatibilityCheckingOwner = null
-            when (val admission = DashboardV2Admission.resolve(result, config.cachedHaServerVersion(versionUrl))) {
+            when (val admission = DashboardV2Admission.resolve(result, cachedVersion)) {
                 is DashboardV2Admission.Compatible -> {
                     // Admitted on a cached version is recorded DISTINCTLY from a live pass. The panel
                     // starts, but nothing about the server was confirmed this time — and when the

@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // The Home Assistant connection: address, handover, credentials and their ownership snapshots, connection
 // routes, and the cached links and launch path owned by that connection.
@@ -107,19 +108,25 @@ internal fun Config.setHaServerVersionIfOwned(url: String, version: String): Boo
     }
 }
 
-/** One serial writer for the process. It outlives the renderer Activity, so a write queued as the
- *  Activity is destroyed still lands for its successor, and it runs writes in the order they were
- *  recorded, so a delayed older observation cannot overwrite a newer one for the same endpoint. */
-private val haServerVersionWriter = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+/** The one thread that reads and writes the version cache, in the order requested. Writes queue
+ *  here outside the renderer Activity's lifetime, and a read queued behind them sees the newest
+ *  observation as one owner/value pair, never a pair half-replaced by a write. */
+private val haServerVersionDispatcher = Dispatchers.IO.limitedParallelism(1)
+private val haServerVersionWriter = CoroutineScope(SupervisorJob() + haServerVersionDispatcher)
 
 /** Record a version the renderer's compatibility check verified without the caller taking
- *  [CONFIG_LOCK]. The owned check and the durable commit run together on [haServerVersionWriter], so a
- *  slow fsync holds the lock on a worker rather than on the renderer's main thread, where every
+ *  [CONFIG_LOCK]. The owned check and the durable commit run together on [haServerVersionDispatcher],
+ *  so a slow fsync holds the lock on a worker rather than on the renderer's main thread, where every
  *  background config transaction would queue behind it. [url] is the configured endpoint the caller
  *  read when its check started, so an address change since then fails the owned check instead of
  *  filing that endpoint's answer under the new one. Callers dispatch after their own config reads. */
 internal fun Config.recordHaServerVersion(url: String, version: String): Job =
     haServerVersionWriter.launch { setHaServerVersionIfOwned(url, version) }
+
+/** [cachedHaServerVersion] read behind every [recordHaServerVersion] already requested, so the
+ *  fallback never answers with a version a newer observation has replaced. */
+internal suspend fun Config.cachedHaServerVersionAfterWrites(url: String): String? =
+    withContext(haServerVersionDispatcher) { cachedHaServerVersion(url) }
 
 /** The persisted launch cache's live owner: endpoint + stable credential + configured
  *  home_dashboard, one-way hashed (see [HomeDashboardLaunchCache.ownerFingerprint]). */
