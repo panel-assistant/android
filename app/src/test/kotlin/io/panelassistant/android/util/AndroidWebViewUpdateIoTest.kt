@@ -120,7 +120,8 @@ class AndroidWebViewUpdateIoTest {
         assertTrue(receipt.exists())
         assertFalse(backup.exists())
         original.put("state", "installed")
-        fixture.io.writeReceipt(original)
+        val overwritten = runCatching { fixture.io.writeReceipt(original) }
+        assertNull("A completed overwrite must publish: ${overwritten.exceptionOrNull()}", overwritten.exceptionOrNull())
         assertEquals("A successful overwrite must commit before readback", original.toString(), receipt.readText())
         assertFalse("A completed overwrite must retire its atomic backup", backup.exists())
         val broken = object : JSONObject() {
