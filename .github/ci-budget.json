@@ -1,9 +1,9 @@
 {
-  "_comment": "Median wall-clock ceiling in seconds for recent successful push runs on main, per workflow (release.yml runs only on tags and has none). check_ci_budget.py fails when a workflow's median exceeds its ceiling. Set on 2026-11-10 at the ten-push medians, which predate the set-up step cuts; lower them once ten pushes carry those cuts. Raise a number only with a reason in the commit body; the point of the file is that slowdown is a decision, not drift.",
+  "_comment": "Median wall-clock ceiling in seconds for recent successful push runs on main, per workflow (release.yml runs only on tags and has none). check_ci_budget.py fails when a workflow's median exceeds its ceiling. Set on 2026-11-10 at the ten-push medians, which predate the set-up step cuts; lower them once ten pushes carry those cuts. Raise a number only with a reason in the commit body; the point of the file is that slowdown is a decision, not drift. Lint was re-set on 2026-12-02: a push that changes no linted source is served from the build cache (45 to 130 s) and any other runs lint in full (180 to 290 s), so its ceiling is the upper quartile of the full runs, which a week of code pushes stays under.",
   "sample_size": 10,
   "budgets": {
     "CI": 640,
-    "Lint": 130,
+    "Lint": 260,
     "UI layout": 270,
     "Security analysis": 380,
     "Android instrumentation": 420,
