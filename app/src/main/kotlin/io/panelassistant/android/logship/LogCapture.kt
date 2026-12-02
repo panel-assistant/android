@@ -17,6 +17,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
@@ -640,17 +642,27 @@ class LogCapture(
         /**
          * The system source's producer over the helper's `LOGCAT` stream. A connection failure is retried
          * with the capture's backoff. A helper that refuses `LOGCAT` keeps refusing, so after the one warning
-         * this producer waits, opening nothing, until this process replaces the helper; the app source keeps
-         * shipping meanwhile.
+         * this producer opens nothing until a session sees another helper answer `VERSION`; the app source
+         * keeps shipping meanwhile. A refusal from a helper that gave no `VERSION` reply is retried as before.
          */
         internal fun helperLines(
             open: () -> HelperLogcatOpenResult,
-            replacements: StateFlow<Long>,
+            identities: StateFlow<String?>,
         ): suspend (emit: (String) -> Unit) -> Unit {
-            val refusedAt = AtomicReference<Long?>(null)
-            return { emit ->
-                refusedAt.get()?.let { refused -> replacements.first { it != refused } }
-                when (val opened = open()) {
+            val refusedBy = AtomicReference<String?>(null)
+            // A capture stopped and started at once can overlap the earlier pass's blocking open.
+            val asking = Mutex()
+            return producer@{ emit ->
+                refusedBy.get()?.let { refused -> identities.first { it != null && it != refused } }
+                val opened = asking.withLock {
+                    val refused = refusedBy.get()
+                    if (refused != null && identities.value == refused) null
+                    else open().also { result ->
+                        if (result is HelperLogcatOpenResult.Unsupported) refusedBy.set(result.identity)
+                        else if (result is HelperLogcatOpenResult.Open) refusedBy.set(null)
+                    }
+                } ?: return@producer
+                when (opened) {
                     is HelperLogcatOpenResult.Open -> opened.stream.use { stream ->
                         while (currentCoroutineContext().isActive) {
                             val line = try {
@@ -661,11 +673,8 @@ class LogCapture(
                             emit(line)
                         }
                     }
-                    HelperLogcatOpenResult.Unsupported -> {
-                        // Read after the open: the session that refused may itself have seen a new helper.
-                        refusedAt.set(replacements.value)
-                        error("helper LOGCAT unsupported; system capture waits for a helper replacement")
-                    }
+                    is HelperLogcatOpenResult.Unsupported ->
+                        error("helper LOGCAT unsupported; system capture waits for another helper")
                     HelperLogcatOpenResult.Failed -> error("helper LOGCAT unavailable")
                 }
             }

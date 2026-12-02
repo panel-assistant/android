@@ -307,7 +307,8 @@ internal interface HelperLogcatStream : AutoCloseable {
 
 internal sealed interface HelperLogcatOpenResult {
     data class Open(val stream: HelperLogcatStream) : HelperLogcatOpenResult
-    data object Unsupported : HelperLogcatOpenResult
+    /** [identity] is the refusing helper's `VERSION` reply on the same session, or null when it gave none. */
+    data class Unsupported(val identity: String?) : HelperLogcatOpenResult
     data object Failed : HelperLogcatOpenResult
 }
 
@@ -320,6 +321,7 @@ internal interface HelperCommandTransport {
 private data class HelperIdentityProbe(
     val status: HelperIdentityStatus,
     val rawFallbackAllowed: Boolean = false,
+    val reply: String? = null,
 )
 
 /** Applies a bootstrap decision on the same connection that will receive the privileged operation. */
@@ -328,7 +330,7 @@ internal class IdentityAdmittingHelperClient(
     private val nowNs: () -> Long = System::nanoTime,
     private val bootstrapTimeoutMs: Long = HELPER_BOOTSTRAP_TIMEOUT_MS,
     private val expectedBuildId: String = BuildConfig.HELPER_BUILD_ID,
-    private val replacements: HelperReplacements = HelperReplacements.process,
+    private val identities: HelperIdentities = HelperIdentities.process,
 ) : Daemon {
     init {
         require(bootstrapTimeoutMs in 1..Int.MAX_VALUE.toLong())
@@ -353,11 +355,11 @@ internal class IdentityAdmittingHelperClient(
 
     /** A failed connection is distinct from an authenticated helper that rejects this capability. */
     fun openLogcat(): HelperLogcatOpenResult {
-        val session = openAdmittedSession(false) ?: return HelperLogcatOpenResult.Failed
+        val (session, identity) = admit(false) ?: return HelperLogcatOpenResult.Failed
         val caps = session.send("LOGCATCAPS")
         if (caps != "LOGCATCAPS 1") {
             session.close()
-            return if (caps == "ERR") HelperLogcatOpenResult.Unsupported else HelperLogcatOpenResult.Failed
+            return if (caps == "ERR") HelperLogcatOpenResult.Unsupported(identity) else HelperLogcatOpenResult.Failed
         }
         if (session.send("LOGCAT") != "OK") {
             session.close()
@@ -400,7 +402,7 @@ internal class IdentityAdmittingHelperClient(
         val session = transport.open() ?: return null
         return session.use {
             // GOVREAD has no legacy/raw path: this identity belongs to the socket carrying the read.
-            val version = it.bootstrap("VERSION", newDeadline()) as? HelperBootstrapReply.Line ?: return null
+            val version = version(it, newDeadline()) as? HelperBootstrapReply.Line ?: return null
             val identity = parseHelperIdentity(version.value) ?: return null
             if (identity.protocolMajor != SUPPORTED_HELPER_PROTOCOL_MAJOR || identity.protocolMinor < GOVREAD_PROTOCOL_MINOR) return null
             parseGovernorReply(it.sendBytes("GOVREAD $selector", MAX_GOVREAD_REPLY_BYTES), single)
@@ -461,7 +463,7 @@ internal class IdentityAdmittingHelperClient(
         val deadline = newDeadline()
         val session = transport.open(deadline) ?: return null
         try {
-            val version = session.bootstrap("VERSION", deadline) as? HelperBootstrapReply.Line
+            val version = version(session, deadline) as? HelperBootstrapReply.Line
             val identity = version?.let { parseHelperIdentity(it.value) }
             if (deadline.remainingMs() > 0L && identity?.protocolMajor == SUPPORTED_HELPER_PROTOCOL_MAJOR && identity.protocolMinor >= 16) {
                 val build = session.bootstrap("BUILDID", deadline) as? HelperBootstrapReply.Line
@@ -494,7 +496,7 @@ internal class IdentityAdmittingHelperClient(
             // VERSION and BUILDID together share the shorter admission allowance.
             val admission = deadline.cappedTo(bootstrapTimeoutMs)
             if (admission.remainingMs() == 0L) return false
-            val version = it.bootstrap("VERSION", admission) as? HelperBootstrapReply.Line ?: return false
+            val version = version(it, admission) as? HelperBootstrapReply.Line ?: return false
             val identity = parseHelperIdentity(version.value) ?: return false
             if (identity.protocolMajor != SUPPORTED_HELPER_PROTOCOL_MAJOR || identity.protocolMinor < 15) return false
             if (admission.remainingMs() == 0L) return false
@@ -556,7 +558,7 @@ internal class IdentityAdmittingHelperClient(
         return session.use {
             val bootstrapDeadline = deadline?.cappedTo(bootstrapTimeoutMs) ?: newDeadline()
             if (bootstrapDeadline.remainingMs() == 0L) return null
-            val version = it.bootstrap("VERSION", bootstrapDeadline) as? HelperBootstrapReply.Line ?: return null
+            val version = version(it, bootstrapDeadline) as? HelperBootstrapReply.Line ?: return null
             val identity = parseHelperIdentity(version.value) ?: return null
             if (identity.protocolMajor != SUPPORTED_HELPER_PROTOCOL_MAJOR || identity.protocolMinor < minimumMinor) return null
             if (deadline == null) it.sendBytes(command, maxBytes) else {
@@ -614,20 +616,19 @@ internal class IdentityAdmittingHelperClient(
     private fun newDeadline(): MonotonicDeadline =
         MonotonicDeadline(bootstrapTimeoutMs, nowNs)
 
+    /** Every `VERSION` read goes through here, so [identities] sees a replaced helper on whichever session meets it. */
+    private fun version(session: HelperCommandSession, deadline: MonotonicDeadline): HelperBootstrapReply =
+        session.bootstrap("VERSION", deadline).also { if (it is HelperBootstrapReply.Line) identities.observed(it.value) }
+
     private fun probeIdentity(
         session: HelperCommandSession,
         deadline: MonotonicDeadline,
-    ): HelperIdentityProbe = when (val version = session.bootstrap("VERSION", deadline)) {
-        HelperBootstrapReply.Missing -> {
-            // A helper that predates VERSION is an identity too, so its replacement is seen.
-            replacements.unanswered()
-            HelperIdentityProbe(HelperIdentityStatus.Missing, rawFallbackAllowed = true)
-        }
+    ): HelperIdentityProbe = when (val version = version(session, deadline)) {
+        HelperBootstrapReply.Missing -> HelperIdentityProbe(HelperIdentityStatus.Missing, rawFallbackAllowed = true)
         HelperBootstrapReply.Malformed -> HelperIdentityProbe(
             HelperIdentityStatus.Incompatible(null, HelperIdentityIssue.MALFORMED_IDENTITY),
         )
         is HelperBootstrapReply.Line -> {
-            replacements.observed(version.value)
             val status = if (version.value == "ERR") {
                 if (session.bootstrap("PING", deadline) == HelperBootstrapReply.Line("OK")) {
                     HelperIdentityStatus.ReachableUnverified
@@ -637,11 +638,15 @@ internal class IdentityAdmittingHelperClient(
             } else {
                 classifyHelperIdentity(version.value)
             }
-            HelperIdentityProbe(status)
+            HelperIdentityProbe(status, reply = version.value)
         }
     }
 
-    private fun openAdmittedSession(requireCompanionCapability: Boolean): HelperCommandSession? {
+    private fun openAdmittedSession(requireCompanionCapability: Boolean): HelperCommandSession? =
+        admit(requireCompanionCapability)?.first
+
+    /** An admitted session and the `VERSION` reply it carried; null reply after the raw fallback. */
+    private fun admit(requireCompanionCapability: Boolean): Pair<HelperCommandSession, String?>? {
         var session = transport.open() ?: return null
         var deadline = newDeadline()
         val identity = probeIdentity(session, deadline)
@@ -661,17 +666,27 @@ internal class IdentityAdmittingHelperClient(
                 session.close()
                 session = transport.open() ?: return null
                 deadline = newDeadline()
+                return admitted(session, deadline, requireCompanionCapability, null)
             }
             is HelperIdentityStatus.Compatible,
             HelperIdentityStatus.ReachableUnverified -> Unit
         }
+        return admitted(session, deadline, requireCompanionCapability, identity.reply)
+    }
+
+    private fun admitted(
+        session: HelperCommandSession,
+        deadline: MonotonicDeadline,
+        requireCompanionCapability: Boolean,
+        reply: String?,
+    ): Pair<HelperCommandSession, String?>? {
         if (requireCompanionCapability &&
             session.bootstrap("COMPANIONCAPS", deadline) != HelperBootstrapReply.Line(COMPANION_CAPABILITY_VERSION)
         ) {
             session.close()
             return null
         }
-        return session
+        return session to reply
     }
 
     private inline fun <T> execute(

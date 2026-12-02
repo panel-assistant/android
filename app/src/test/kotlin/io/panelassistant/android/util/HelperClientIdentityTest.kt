@@ -277,7 +277,7 @@ class HelperClientIdentityTest {
     @Test
     fun logcatFallbackIsOnlyForExactUnsupportedCapability() {
         val old = FakeHelperTransport(FakeGeneration(lineReplies = mapOf("LOGCATCAPS" to "ERR")))
-        assertEquals(HelperLogcatOpenResult.Unsupported, IdentityAdmittingHelperClient(old).openLogcat())
+        assertTrue(IdentityAdmittingHelperClient(old).openLogcat() is HelperLogcatOpenResult.Unsupported)
         assertEquals(listOf("LOGCATCAPS"), old.lineCommands.map { it.command })
 
         val failed = FakeHelperTransport(FakeGeneration(lineReplies = mapOf("LOGCATCAPS" to null)))

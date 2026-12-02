@@ -124,7 +124,7 @@ import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.InstallOutcome
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.HelperClient
-import io.panelassistant.android.util.HelperReplacements
+import io.panelassistant.android.util.HelperIdentities
 import io.panelassistant.android.util.GuardDbProcessAdmission
 import io.panelassistant.android.util.GuardDbSentinelLoad
 import io.panelassistant.android.util.HelperInstallReconciler
@@ -714,7 +714,7 @@ class PaneldService : Service() {
         logCaptureApp = LogCapture.app(scope) { profile.knownLogNoise }
         logCaptureSystem = LogCapture.system(
             scope,
-            helperLines = LogCapture.helperLines(HelperClient::openLogcat, HelperReplacements.process.generation),
+            helperLines = LogCapture.helperLines(HelperClient::openLogcat, HelperIdentities.process.latest),
             helperDump = HelperClient::logcatDump,
             knownNoise = { profile.knownLogNoise },
         )
