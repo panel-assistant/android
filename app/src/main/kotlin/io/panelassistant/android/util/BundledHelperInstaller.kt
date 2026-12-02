@@ -74,14 +74,6 @@ internal object BundledHelperInstaller {
         return result
     }
 
-    // Once per process, behind a serving helper: init's retry of the deleted provisioner's rc.
-    private val leftoverBootService = LeftoverBootServiceLatch {
-        if (!Su.available()) return@LeftoverBootServiceLatch true
-        Su.runSingleAttempt(leftoverBootServiceStopCommand(), INSTALL_TIMEOUT_MS).also { settled ->
-            if (!settled) Log.w(TAG, "init's leftover helper service not confirmed stopped; retrying on the next check")
-        }
-    }
-
     private fun refused(result: Result, reason: String): Result {
         lastReason = reason
         Log.w(TAG, "bundled helper $result: $reason")
