@@ -108,7 +108,8 @@ class AndroidWebViewUpdateIoTest {
     @Test fun receiptRecoversAtomicBackupAndRollsBackInterruptedWriteBeforeAnyRead() {
         val fixture = fixture()
         val original = JSONObject().put("request_id", "original").put("state", "submitted_unknown")
-        fixture.io.writeReceipt(original)
+        val published = runCatching { fixture.io.writeReceipt(original) }
+        assertNull("A completed receipt write must publish: ${published.exceptionOrNull()}", published.exceptionOrNull())
         val receipt = File(fixture.io.directory, "receipt.json")
         assertEquals(original.toString(), receipt.readText())
         val backup = File(receipt.path + ".bak")
