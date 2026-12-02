@@ -731,6 +731,31 @@ class PanelAssistantLogsTest {
         } finally { rig.close() }
     }
 
+    /** A control call waiting for the writer's group holds no lock the sender needs (shared settings regrant, 20261202T200020Z). */
+    @Test fun aRegrantWaitingForTheWriterDoesNotHoldTheSender() = runTest {
+        val rig = Stall(this, JSONObject().put("app", 5))
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            rig.fixture.start()
+            val lease = rig.fixture.sender.lease()
+            rig.armed.set(true)
+            rig.fixture.emit(line("W", "written during the stall"), settle = false)
+            assertTrue(rig.stalled.await(5, TimeUnit.SECONDS))
+            val regrant = pool.submit<Boolean> { rig.fixture.sender.regrant(lease, mapOf("app" to 6)) }
+            Thread.sleep(100)
+            val sender = pool.submit<Boolean> {
+                rig.fixture.sender.expire(0)
+                rig.fixture.sender.deadline()
+                rig.fixture.sender.next(91, 0, "probe") == null
+            }
+            val answer = runCatching { sender.get(2, TimeUnit.SECONDS) }
+            assertTrue("the sender waited behind the regrant", answer.isSuccess && answer.getOrThrow())
+            assertFalse("the regrant is still waiting for the writer", regrant.isDone)
+            rig.release.countDown()
+            assertTrue(regrant.get(5, TimeUnit.SECONDS))
+        } finally { pool.shutdownNow(); rig.close() }
+    }
+
     /** A control call waits for the writer's current group only, not for a capture that keeps it busy. */
     @Test fun aControlCallIsNotHeldByACaptureThatKeepsTheWriterBusy() = runTest {
         val rig = Stall(this, JSONObject().put("app", 5))
