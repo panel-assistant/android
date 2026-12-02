@@ -1,5 +1,8 @@
 package io.panelassistant.android.control
 
+import android.content.ContextWrapper
+import io.panelassistant.android.Config
+import io.panelassistant.android.fakePreferences
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -7,6 +10,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CdpRelayStateTest {
+
+    @Test fun startReadsRootAvailabilityWithTheGateAndRelayMonitorFree() {
+        val gateFree = mutableListOf<Boolean>()
+        val relayMonitorHeld = mutableListOf<Boolean>()
+        val result = CdpRelay.start(ContextWrapper(null), Config(fakePreferences().instance)) {
+            gateFree += transitionGateFreeForAnotherThread()
+            relayMonitorHeld += Thread.holdsLock(CdpRelay)
+            false
+        }
+        assertEquals("needs-root", result)
+        assertEquals(listOf(true), gateFree)
+        assertEquals(listOf(false), relayMonitorHeld)
+    }
+
+    @Test fun hardenedModeRefusesStartWithoutCheckingRoot() {
+        val hardened = Config(fakePreferences(mapOf(Config.SECURITY_MODE_PREF to true)).instance)
+        assertTrue(hardened.hardenedSecurityEnabled)
+        var checks = 0
+        assertEquals("failed", CdpRelay.start(ContextWrapper(null), hardened) { checks++; true })
+        assertEquals(0, checks)
+    }
 
     @Test fun acceptedLaunchIsNotRunningWhenChildProbeFails() {
         val state = RelayProcessState(probe = { RelayExposureState.ABSENT })

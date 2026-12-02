@@ -140,13 +140,18 @@ object CdpRelay {
     }
 
     /** Status codes the HTTP layer maps to UI text. */
-    fun start(ctx: Context): String = RemoteDebugSecurityTransitionGate.mutate {
-        synchronized(this) {
+    fun start(ctx: Context): String = start(ctx, Config(ctx), Su::available)
+
+    internal fun start(ctx: Context, config: Config, rootAvailable: () -> Boolean): String {
+        // Outside the gate and this monitor: a slow first su check must not hold up other transitions.
+        // Hardened mode still refuses before any su check; the check under the gate below stays the authority.
+        val rooted = !config.hardenedSecurityEnabled && rootAvailable()
+        return RemoteDebugSecurityTransitionGate.mutate { synchronized(this) {
             // A DevTools relay would allow its LAN client to drive an authenticated browser after the one
             // physical approval has been consumed. It is therefore incompatible with Hardened mode, and
             // this check shares the transition lock so a Relaxed-mode request cannot race mode entry.
-            if (Config(ctx).hardenedSecurityEnabled) return@mutate "failed"
-            if (!Su.available()) return@mutate "needs-root"
+            if (config.hardenedSecurityEnabled) return@mutate "failed"
+            if (!rooted) return@mutate "needs-root"
             val name = socketName(ctx) ?: return@mutate "no-socket" // WebView debugging not enabled
             val bin = extractBinary(ctx) ?: return@mutate "no-binary"
             if (!stopLocked()) return@mutate "failed" // clear and prove away any stale instance first
@@ -157,7 +162,7 @@ object CdpRelay {
             }
             Log.i(TAG, "start relay ($name) -> $ok")
             if (ok) "started" else "failed"
-        }
+        } }
     }
 
     fun stop(): Boolean = RemoteDebugSecurityTransitionGate.mutate { synchronized(this) { stopLocked() } }

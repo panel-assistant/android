@@ -1,5 +1,10 @@
 package io.panelassistant.android.control
 
+import io.panelassistant.android.Config
+import io.panelassistant.android.fakePreferences
+import io.panelassistant.android.platform.Daemon
+import io.panelassistant.android.platform.HelperAdbState
+import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.testsupport.scratchDirectory
 
 import java.nio.file.Files
@@ -554,5 +559,57 @@ class AdbControllerPolicyTest {
                 cut != ProcessCut.AFTER_MARKER_REMOVAL
             },
         )
+    }
+
+    /** A root boundary that records, for each availability check, whether another thread could take the gate. */
+    private class GateObservingRoot(private val inner: FakeRootShell) : RootShell by inner {
+        val checksWithGateFree = mutableListOf<Boolean>()
+        override fun available(): Boolean {
+            checksWithGateFree += transitionGateFreeForAnotherThread()
+            return inner.available()
+        }
+    }
+
+    private fun gateObservingController(root: RootShell, config: Config, marker: NetworkAdbDisableTransitionMarker): AdbController {
+        var elapsed = 0L
+        return AdbController(
+            config, marker, root,
+            daemon = object : Daemon by FakeDaemon() {
+                override fun adbState() = HelperAdbState(false, false)
+            },
+            directPropertyRead = { null },
+            directListenerRead = { null },
+            monotonicMs = { elapsed },
+            waitMs = { elapsed += it; true },
+        )
+    }
+
+    @Test fun `reassert reads root availability once, with the gate free, when recovering an interrupted OFF`() {
+        val config = Config(fakePreferences().instance)
+        val marker = NetworkAdbDisableTransitionMarker(scratchDirectory("adb-reassert-off").resolve("disable").toFile())
+        assertTrue(config.setNetworkAdbEnabled(true))
+        assertTrue(marker.arm())
+        val inner = FakeRootShell()
+        val root = GateObservingRoot(inner)
+
+        gateObservingController(root, config, marker).reassert()
+
+        assertEquals(listOf(true), root.checksWithGateFree)
+        assertEquals(listOf(networkAdbDisableCommand()), inner.ran)
+        assertFalse(marker.isPending())
+        assertFalse(config.networkAdbEnabled)
+    }
+
+    @Test fun `reassert reads root availability once, with the gate free, before re-opening a persisted port`() {
+        val config = Config(fakePreferences().instance)
+        val marker = NetworkAdbDisableTransitionMarker(scratchDirectory("adb-reassert-on").resolve("disable").toFile())
+        assertTrue(config.setNetworkAdbEnabled(true))
+        val inner = FakeRootShell()
+        val root = GateObservingRoot(inner)
+
+        gateObservingController(root, config, marker).reassert()
+
+        assertEquals(listOf(true), root.checksWithGateFree)
+        assertEquals(listOf(networkAdbEnableCommand()), inner.ran)
     }
 }
