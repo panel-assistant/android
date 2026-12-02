@@ -10,7 +10,7 @@
     "Wake-word prebuilt": 180
   },
   "setup_step": {
-    "_comment": "Ceiling in seconds for any one set-up step (a step whose name starts with one of the prefixes). The weekly check fails on a step whose median over the sampled push runs is over; each push's budget job warns on its own. Cut a slow step by eliminating, prebuilding or caching it; exempt a step only with the reason none of those can.",
+    "_comment": "Ceiling in seconds for any one set-up step (a step whose name starts with one of the prefixes). The weekly check fails on a step whose median over the sampled push runs is over and whose newest run still is; each push's budget job warns on its own. Cut a slow step by eliminating, prebuilding or caching it; exempt a step only with the reason none of those can.",
     "budget_seconds": 10,
     "prefixes": [
       "Set up ",

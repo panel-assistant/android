@@ -12,7 +12,8 @@ Both modes also hold each set-up step (checkout, toolchain, image pull, cache
 restore) to a per-step budget, "setup_step" in the budget file. A whole
 workflow can stay inside its budget while one download grows from 2 s to 30 s,
 and that is the slowdown nobody looks for. The weekly check fails on a step
-whose median over the sampled runs is over; --this-run warns on this run's.
+whose median over the sampled runs is over and whose newest run still is;
+--this-run warns on this run's.
 """
 
 from __future__ import annotations
@@ -22,6 +23,8 @@ import json
 import os
 import statistics
 import sys
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import UTC, datetime
@@ -32,6 +35,12 @@ _API = "https://api.github.com"
 # Bound API work even when a workflow has only malformed history.
 _MAX_PAGES = 10
 _TIMESTAMP = "%Y-%m-%dT%H:%M:%SZ"
+# Seconds to wait before each further try after GitHub answers a request with a
+# server error. The weekly check makes about 70 requests, and a 502 on one of
+# them failed the run of 2026-11-30 and a local run on 2026-12-02; each was gone
+# on the next try, 2 s later. The two doublings after it are margin, not a
+# measurement: a real outage costs 14 s a request and then fails as before.
+_RETRY_WAITS = (2, 4, 8)
 
 
 def run_seconds(run: dict[str, Any]) -> float | None:
@@ -174,8 +183,12 @@ def slow_setup_steps(
 ) -> list[tuple[str, str, float]]:
     """Return (job, step, median seconds) for each set-up step over budget.
 
-    The median across the sampled runs, so one cold-cache run cannot fail the
-    weekly check on its own; a single sample is judged as it stands.
+    Samples are newest first. A step is over when its median across the sampled
+    runs is over and its newest run is too. The median keeps one cold-cache run
+    from failing the weekly check on its own. The newest run keeps a step that
+    has since been cut from failing it until half the sample has turned over,
+    which is weeks for a workflow that runs only when its paths change. A single
+    sample is judged as it stands.
     """
     by_step: dict[tuple[str, str], list[float]] = {}
     for sample in samples:
@@ -184,7 +197,7 @@ def slow_setup_steps(
     rows = []
     for (job, step), values in sorted(by_step.items()):
         seconds = statistics.median(values)
-        if seconds > budget:
+        if seconds > budget and values[0] > budget:
             rows.append((job, step, seconds))
     return rows
 
@@ -199,10 +212,9 @@ def setup_step_warning(job: str, step: str, seconds: float, budget: int) -> str:
     )
 
 
-def _jobs(api: str, run_id: object, token: str) -> list[dict[str, Any]]:
-    return _fetch(f"{api}/runs/{run_id}/jobs?filter=latest&per_page=100", token).get(
-        "jobs", []
-    )
+def _jobs(api: str, run_id: object, token: str, fetch=None) -> list[dict[str, Any]]:
+    url = f"{api}/runs/{run_id}/jobs?filter=latest&per_page=100"
+    return (fetch or _fetch)(url, token).get("jobs", [])
 
 
 def summary_lines(*, over: bool, no_data: bool) -> list[str]:
@@ -240,6 +252,26 @@ def _fetch(url: str, token: str) -> dict[str, Any]:
     )
     with urllib.request.urlopen(request, timeout=30) as response:
         return json.loads(response.read())
+
+
+def _fetch_retrying(url: str, token: str) -> dict[str, Any]:
+    """Fetch for the weekly check, trying again after a server error (HTTP 5xx).
+
+    Only the weekly check uses it. A push's budget job advises and never fails,
+    so there a failed request is reported as "not checked" at once.
+    """
+    for wait in _RETRY_WAITS:
+        try:
+            return _fetch(url, token)
+        except urllib.error.HTTPError as error:
+            if error.code < 500:
+                raise
+            print(
+                f"GitHub answered {error.code}; trying again in {wait}s",
+                file=sys.stderr,
+            )
+            time.sleep(wait)
+    return _fetch(url, token)
 
 
 def check_this_run(args: argparse.Namespace) -> int:
@@ -319,9 +351,9 @@ def main(argv: list[str] | None = None) -> int:
     api = f"{_API}/repos/{args.repository}/actions"
     workflow_ids: dict[str, list[int]] = {}
     for page in range(1, _MAX_PAGES + 1):
-        workflows = _fetch(f"{api}/workflows?per_page=100&page={page}", token).get(
-            "workflows", []
-        )
+        workflows = _fetch_retrying(
+            f"{api}/workflows?per_page=100&page={page}", token
+        ).get("workflows", [])
         for workflow in workflows:
             if workflow.get("name") in budgets:
                 workflow_ids.setdefault(workflow["name"], []).append(workflow["id"])
@@ -346,9 +378,10 @@ def main(argv: list[str] | None = None) -> int:
                     "page": page,
                 }
             )
-            history = _fetch(f"{api}/workflows/{ids[0]}/runs?{query}", token).get(
-                "workflow_runs", []
-            )
+            # GitHub lists runs newest first, the order the set-up step check relies on.
+            history = _fetch_retrying(
+                f"{api}/workflows/{ids[0]}/runs?{query}", token
+            ).get("workflow_runs", [])
             for run in history:
                 if run_seconds(run) is not None:
                     runs.append(run)
@@ -362,7 +395,7 @@ def main(argv: list[str] | None = None) -> int:
         if run.get("id") is None:
             return []
         if run["id"] not in jobs_by_run:
-            jobs_by_run[run["id"]] = _jobs(api, run["id"], token)
+            jobs_by_run[run["id"]] = _jobs(api, run["id"], token, _fetch_retrying)
         return jobs_by_run[run["id"]]
 
     for runs in by_workflow.values():
@@ -381,7 +414,7 @@ def main(argv: list[str] | None = None) -> int:
         samples = [setup_step_times(jobs_of(run), rule) for run in runs]
         for job, step, seconds in slow_setup_steps(samples, rule["budget_seconds"]):
             print(
-                f"SETUP    {workflow} / {job} / {step}: median {seconds:.0f}s "
+                f"SETUP    {workflow} / {job} / {step}: median {seconds:g}s "
                 f"> {rule['budget_seconds']}s per step ({len(samples)} runs)"
             )
             over = True
