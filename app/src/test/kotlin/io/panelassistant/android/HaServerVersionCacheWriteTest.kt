@@ -86,6 +86,38 @@ class HaServerVersionCacheWriteTest {
         assertEquals("2025.1.0", read.get())
     }
 
+    @Test fun onlyAnOutageThatAllowsTheCacheWaitsForQueuedObservations() {
+        val prefs = fakePreferences(initial = mapOf("ha_url" to "https://ha.example"))
+        val config = Config(prefs.instance)
+        assertTrue(config.setHaServerVersionIfOwned("https://ha.example", "2026.4.2"))
+        holdConfigLock()
+        recordFromRendererThread(config, "https://ha.example", "2025.1.0")
+
+        for (result in listOf(
+            DashboardV2ProbeResult.UnsupportedHa("2025.1.0"),
+            DashboardV2ProbeResult.Compatible("2026.4.2"),
+            DashboardV2ProbeResult.Unavailable("offline", allowCachedVersion = false),
+        )) {
+            val answered = CountDownLatch(1)
+            thread(isDaemon = true, name = "renderer-main") {
+                runBlocking { config.fallbackHaServerVersion(result, "https://ha.example") }
+                answered.countDown()
+            }
+            assertTrue("$result waited for the version cache", answered.await(5, TimeUnit.SECONDS))
+        }
+
+        val read = AtomicReference<String?>()
+        val answered = CountDownLatch(1)
+        thread(isDaemon = true, name = "renderer-main") {
+            read.set(runBlocking { config.fallbackHaServerVersion(DashboardV2ProbeResult.Unavailable("offline"), "https://ha.example") })
+            answered.countDown()
+        }
+        assertFalse(answered.await(500, TimeUnit.MILLISECONDS))
+        release.countDown()
+        assertTrue(answered.await(5, TimeUnit.SECONDS))
+        assertEquals("2025.1.0", read.get())
+    }
+
     private fun holdConfigLock() {
         val held = CountDownLatch(1)
         thread(isDaemon = true, name = "config-transaction") {

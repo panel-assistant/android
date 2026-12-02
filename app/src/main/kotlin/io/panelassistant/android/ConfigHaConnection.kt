@@ -128,6 +128,14 @@ internal fun Config.recordHaServerVersion(url: String, version: String): Job =
 internal suspend fun Config.cachedHaServerVersionAfterWrites(url: String): String? =
     withContext(haServerVersionDispatcher) { cachedHaServerVersion(url) }
 
+/** The cached version a compatibility [result] may fall back on. Only an outage that allows a cached
+ *  admission waits for it; every other result returns at once, so the renderer acts on it (and queues
+ *  its observation) before anything else can run, including its own destruction. */
+internal suspend fun Config.fallbackHaServerVersion(result: DashboardV2ProbeResult, url: String): String? =
+    if (result is DashboardV2ProbeResult.Unavailable && result.allowCachedVersion) {
+        cachedHaServerVersionAfterWrites(url)
+    } else null
+
 /** The persisted launch cache's live owner: endpoint + stable credential + configured
  *  home_dashboard, one-way hashed (see [HomeDashboardLaunchCache.ownerFingerprint]). */
 internal fun Config.homeDashboardLaunchOwner(): String = synchronized(CONFIG_LOCK) {

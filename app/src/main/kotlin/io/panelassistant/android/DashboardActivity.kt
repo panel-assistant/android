@@ -1575,7 +1575,7 @@ class DashboardActivity : AppCompatActivity() {
                         compatibilityAttempts.owns(compatibilityTicket, compatibilityOwner(config))
                 },
             ).check()
-            val cachedVersion = config.cachedHaServerVersionAfterWrites(versionUrl)
+            val cachedVersion = config.fallbackHaServerVersion(result, versionUrl)
             val currentConfig = activityConfig
             val currentOwner = compatibilityOwner(currentConfig)
             if (destroyed || !BuiltinDashboard.ownsActivity(activityOwner) ||
