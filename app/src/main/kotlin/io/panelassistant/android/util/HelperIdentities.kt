@@ -10,7 +10,13 @@ import kotlinx.coroutines.flow.asStateFlow
  * opened to the old helper before a replacement can answer after the new one, and a latest value would then hide
  * the replacement. The same reply again is not a change; a session the helper did not answer records nothing.
  */
-internal class HelperIdentities {
+internal class HelperIdentities(
+    /** Runs after each [since] has read; tests use it to land a reply exactly between two reads. */
+    private val afterRead: () -> Unit = {},
+) {
+    /** One consistent read: the changes after a mark, and the mark that read ends at. */
+    class Changes(val replies: List<String>?, val mark: Long)
+
     private var last: String? = null
     private val count = MutableStateFlow(0L)
     /** How many changes of reply have been read; a mark for [since]. */
@@ -26,11 +32,16 @@ internal class HelperIdentities {
      * The reply after [mark] when exactly one change was read since, an empty list for none, and null for more
      * than one, when another helper answered in between whatever the latest reply is.
      */
-    @Synchronized fun since(mark: Long): List<String>? = when (count.value - mark) {
-        0L -> emptyList()
-        1L -> listOfNotNull(last)
-        else -> null
-    }
+    fun since(mark: Long): Changes = synchronized(this) {
+        Changes(
+            when (count.value - mark) {
+                0L -> emptyList()
+                1L -> listOfNotNull(last)
+                else -> null
+            },
+            count.value,
+        )
+    }.also { afterRead() }
 
     companion object {
         val process = HelperIdentities()
