@@ -180,8 +180,6 @@ internal class ServiceHaLinks(
     panelAssistantBluetooth: io.panelassistant.android.panelassistant.PanelAssistantBluetooth? = null,
     /** Disabled by default. An injected factory creates one fresh owner using the socket clock. */
     filterLoadFactory: ((() -> Long) -> PanelAssistantFilterLoadOwner)? = null,
-    /** Optional authority recovery uses the same socket clock; the production construction leaves it null. */
-    filterRecoveryFactory: ((() -> Long) -> PanelAssistantEntityFilterRecovery)? = null,
     /** Explicit source-only assembly. Normal service construction supplies no runtime. */
     filterRuntimeFactory: ((() -> Long, io.panelassistant.android.panelassistant.PanelAssistantBlobs) -> PanelAssistantEntityFilterRuntime)? = null,
 ) {
@@ -209,7 +207,7 @@ internal class ServiceHaLinks(
     )
 
     init {
-        require(filterRuntimeFactory == null || (filterLoadFactory == null && filterRecoveryFactory == null))
+        require(filterRuntimeFactory == null || filterLoadFactory == null)
         haSessionAuthority = DashboardHaApiSessionProvider(config)
         haApi = KtorHaAmbientTransport()
         // The layer-3 probe is constructed before the transport so the transport can report the
@@ -251,7 +249,7 @@ internal class ServiceHaLinks(
             monotonicMillis = haSocketClock,
             filterReporter = filterLoads?.reporter,
             filterLoads = filterLoads,
-            filterRecovery = filterRuntime?.recovery ?: filterRecoveryFactory?.invoke(haSocketClock),
+            filterRecovery = filterRuntime?.recovery,
             onFilterApplied = ::refreshFilterApplied,
             onFilterGrantChanged = BuiltinDashboard::onEntityFilterGrantChanged,
             addresses = {

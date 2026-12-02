@@ -27,6 +27,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -40,16 +41,17 @@ import java.util.concurrent.locks.LockSupport
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class PanelAssistantEntityFilterRecoveryTest {
-    @Test fun validatedHelloWithoutTheGrantReleasesThroughTheActualTransport() = runTest {
+    @Test fun validatedHelloWithoutTheGrantKeepsServerAuthority() = runTest {
         val fixture = Fixture()
         val socket = Socket()
+        val before = fixture.config.dashboardEntityBackupState()
         val owner = owner(fixture, listOf(socket))
         try {
             owner.replaceDemand(DEMAND)
             runCurrent()
 
-            assertNull(fixture.config.servedEntityFilterState())
-            assertEquals(WANTED, fixture.config.dashboardEntityFilterIds)
+            assertEquals(before, fixture.config.dashboardEntityBackupState())
+            assertNotNull(fixture.config.servedEntityFilterState())
             assertEquals(PanelAssistantTransportPhase.CONNECTED, owner.status.phase)
             assertFalse(socket.closed)
         } finally { owner.close(); runCurrent() }
@@ -213,6 +215,8 @@ class PanelAssistantEntityFilterRecoveryTest {
 
     @Test fun retiringTheAttemptWhileTheWriterWaitsCannotPublishARelease() {
         val fixture = Fixture()
+        fixture.unknown()
+        fixture.clock.set(DAY)
         val admitted = AtomicBoolean(true)
         val attempt = fixture.recovery.capture(ORIGIN, admitted::get)
         val before = fixture.config.dashboardEntityBackupState()
@@ -220,7 +224,7 @@ class PanelAssistantEntityFilterRecoveryTest {
         val executor = Executors.newSingleThreadExecutor { task -> Thread(task, "filter-recovery-commit").also(worker::set) }
         try {
             val result = fixture.config.synchronizedTransaction {
-                val pending = executor.submit<ServedEntityFilterResult?> { fixture.recovery.accepted(attempt, emptyList()) }
+                val pending = executor.submit<ServedEntityFilterResult?> { fixture.recovery.refused(attempt, "unknown_command") }
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
                 while (worker.get()?.state != Thread.State.BLOCKED && System.nanoTime() < deadline) {
                     LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1))
@@ -240,12 +244,14 @@ class PanelAssistantEntityFilterRecoveryTest {
     @Test fun anActualInstanceChangeCannotImportTheOldAcceptedBaseline() {
         val fixture = Fixture()
         val old = fixture.attempt()
+        fixture.recovery.refused(old, "unknown_command")
         assertTrue(fixture.config.setHaConnection(OTHER_ORIGIN, ""))
         assertEquals("other-instance", fixture.config.prepareDashboardEntityInstance(OTHER_ORIGIN, "/office", "other-instance"))
         assertTrue(fixture.config.commitDashboardEntitySubscription(true, listOf("sensor.other"), applied = true))
         assertEquals(listOf("sensor.other"), fixture.config.dashboardEntityFilterIds)
         val replacement = fixture.config.dashboardEntityBackupState()
-        assertEquals(ServedEntityFilterStatus.STALE_INSTANCE, fixture.recovery.accepted(old, emptyList())?.status)
+        fixture.clock.set(DAY)
+        assertEquals(ServedEntityFilterStatus.STALE_INSTANCE, fixture.recovery.refused(old, "unknown_command")?.status)
         assertEquals(replacement, fixture.config.dashboardEntityBackupState())
         assertEquals(listOf("sensor.other"), fixture.config.dashboardEntityFilterIds)
         assertNull(fixture.config.servedEntityFilterState())

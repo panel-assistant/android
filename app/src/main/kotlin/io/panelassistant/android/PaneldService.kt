@@ -755,12 +755,6 @@ class PaneldService internal constructor(
             retryPendingAdbReplacement = { controls.adb.retryPendingReplacement() },
             panelAssistantLogs = io.panelassistant.android.panelassistant.PanelAssistantLogs(config, logCaptureApp, logCaptureSystem, java.io.File(noBackupFilesDir, "panel-log-spool")),
             panelAssistantBluetooth = bluetoothProxy?.sender,
-            // Previously accepted server authority must recover after an ordinary-build rollback.
-            filterRecoveryFactory = if (filterRuntimeFactory == null) {
-                io.panelassistant.android.panelassistant.PanelAssistantEntityFilterPrototype.recoveryFactory(enabled = false)?.let { create ->
-                    { clock -> create(config, preparedEntityLearning, clock) }
-                }
-            } else null,
             filterRuntimeFactory = filterRuntimeFactory?.let { create ->
                 { clock, blobs -> create(config, preparedEntityLearning, clock, blobs) }
             },

@@ -19,13 +19,4 @@ internal object PanelAssistantEntityFilterPrototype {
     ): (() -> PanelAssistantFilterObserverRuntime.CapturedDependencies?)? =
         if (enabled) PanelAssistantFilterObserverRuntime::captureDependencies else null
 
-    /** A compatibility build can recover ownership retained by an earlier server-capable build. */
-    fun recoveryFactory(
-        enabled: Boolean = BuildConfig.ENTITY_FILTER_PROTOTYPE,
-    ): ((Config, EntityLearningManager, () -> Long) -> PanelAssistantEntityFilterRecovery)? =
-        if (enabled) null else { config, manager, monotonicMillis ->
-            PanelAssistantEntityFilterRecovery(config, { instance, origin, admit ->
-                manager.releaseServedFilter(instance, expectedOrigin = origin, admit = admit)
-            }, monotonicMillis)
-        }
 }

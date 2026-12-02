@@ -8,12 +8,11 @@ import io.panelassistant.android.dashboardEntityInstanceKey
 import io.panelassistant.android.dashboardEntityInstanceOrigin
 import io.panelassistant.android.dashboardEntityServerManaged
 
-/** Optional recovery for the existing server-owned set; the production service leaves it absent. */
+/** Hands a server-owned set back to the panel after 24 running hours of unknown-command answers. */
 internal class PanelAssistantEntityFilterRecovery(
     private val config: Config,
     private val release: (String, String, () -> Boolean) -> ServedEntityFilterResult,
     private val monotonicMillis: () -> Long,
-    private val releaseOnMissingGrant: Boolean = true,
 ) {
     internal data class Binding(val instance: String, val origin: String)
     internal class Attempt internal constructor(internal val binding: Binding, internal val admit: () -> Boolean)
@@ -44,9 +43,7 @@ internal class PanelAssistantEntityFilterRecovery(
         if (attempt == null || !attempt.admit()) return null
         reset()
         // Managed upgrades keep the last accepted set across a temporarily withdrawn grant.
-        // An explicitly compatibility-only build can still hand it back to its local learner.
-        if (!releaseOnMissingGrant || PanelAssistantEntityFilterManagement.CAPABILITY in capabilities) return null
-        return release(attempt.binding, attempt.admit)
+        return null
     }
 
     /**

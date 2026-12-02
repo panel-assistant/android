@@ -76,7 +76,6 @@ class PanelAssistantEntityFilterManagedUpgradeTest {
             val factory = PanelAssistantEntityFilterPrototype.runtimeFactory()
             if (!BuildConfig.ENTITY_FILTER_PROTOTYPE) {
                 assertNull(factory)
-                assertNotNull(PanelAssistantEntityFilterPrototype.recoveryFactory())
                 assertLocalBaseline(config)
                 assertEquals(legacyPreferences, preferences.values)
                 return@runTest
