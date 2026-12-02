@@ -656,6 +656,8 @@ class PanelAssistantLogsTest {
     private class Stall(scope: TestScope, sources: JSONObject) {
         val directory: java.io.File = java.nio.file.Files.createTempDirectory("panel-logs-stall").toFile()
         val armed = java.util.concurrent.atomic.AtomicBoolean(false)
+        /** Milliseconds every writer sync takes, for a disk that is slow rather than stalled. */
+        @Volatile var slowMs = 0L
         val stalled = CountDownLatch(1)
         val release = CountDownLatch(1)
         val writerSyncs = java.util.concurrent.atomic.AtomicInteger()
@@ -664,6 +666,7 @@ class PanelAssistantLogsTest {
             if (Thread.currentThread().name == "panel-log-spool") {
                 writerSyncs.incrementAndGet()
                 if (armed.compareAndSet(true, false)) { stalled.countDown(); release.await(10, TimeUnit.SECONDS) }
+                if (slowMs > 0) Thread.sleep(slowMs)
             }
             out.fd.sync()
         })
@@ -726,6 +729,30 @@ class PanelAssistantLogsTest {
             assertEquals("the acknowledged batch is not sent again", first.getLong("sequence") + 1, connection.reports[1].getLong("sequence"))
             assertTrue("one group, not one sync per record: ${rig.writerSyncs.get() - before}", rig.writerSyncs.get() - before <= 1)
         } finally { rig.close() }
+    }
+
+    /** A control call waits for the writer's current group only, not for a capture that keeps it busy. */
+    @Test fun aControlCallIsNotHeldByACaptureThatKeepsTheWriterBusy() = runTest {
+        val rig = Stall(this, JSONObject().put("app", 5))
+        val producing = java.util.concurrent.atomic.AtomicBoolean(true)
+        val producer = Thread {
+            var n = 0
+            while (producing.get()) rig.fixture.emit(*(1..50).map { line("W", "burst ${n++}") }.toTypedArray(), settle = false)
+        }
+        try {
+            rig.fixture.start()
+            rig.slowMs = 30
+            producer.start()
+            Thread.sleep(300)
+            val control = java.util.concurrent.Executors.newSingleThreadExecutor()
+            try {
+                val started = System.nanoTime()
+                val disconnected = control.submit { rig.fixture.sender.disconnect() }
+                val answer = runCatching { disconnected.get(2, TimeUnit.SECONDS) }
+                assertTrue("disconnect waited for the capture to stop", answer.isSuccess && producing.get())
+                assertTrue("disconnect took ${(System.nanoTime() - started) / 1_000_000} ms", System.nanoTime() - started < 1_500_000_000L)
+            } finally { control.shutdownNow() }
+        } finally { producing.set(false); producer.join(5_000); rig.close() }
     }
 
     /** Records pushed out while the writer is stalled, at the staging bound and then the spool's, are all counted. */

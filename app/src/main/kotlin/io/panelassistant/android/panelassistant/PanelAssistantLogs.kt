@@ -48,7 +48,8 @@ internal class PanelAssistantLogs(
     /** A captured record waiting for the spool; null [record] is a malformed one, counted as dropped. */
     private class Staged(val generation: Any, val record: JSONObject?, val live: Boolean, val bytes: Int)
     private class Acknowledgement(val stream: Any?, val sequence: Any?)
-    private val spoolLock = ReentrantLock()
+    /** Fair, so a control call waiting on it gets it after the writer's current group. */
+    private val spoolLock = ReentrantLock(true)
     private val spool = PanelLogSpool(spoolDirectory, spoolSync)
     @Volatile private var reliable = false
     @Volatile private var connected = false
@@ -258,27 +259,36 @@ internal class PanelAssistantLogs(
      */
     private fun write() {
         writing.set(false)
-        spoolLock.withLock { flushStaged() }
+        // One group a turn of the lock: a control call never waits behind a capture burst.
+        while (spoolLock.withLock { flushStaged(groups = 1) }) wake.trySend(Unit)
         wake.trySend(Unit)
     }
 
-    /** Under [spoolLock]. A record staged for a capture generation that has since ended is not written. */
-    private fun flushStaged() {
+    /**
+     * Under [spoolLock]: at most [groups] groups of the records staged when it was called, so a capture that keeps
+     * staging cannot hold its caller. True when records remain staged. A record staged for a capture generation that
+     * has since ended is not written.
+     */
+    private fun flushStaged(groups: Int = Int.MAX_VALUE): Boolean {
         check(spoolLock.isHeldByCurrentThread)
-        while (true) {
+        var remaining = synchronized(staged) { staged.size }
+        var written = 0
+        while (written < groups) {
             val group = ArrayList<Staged>()
             val lost = synchronized(staged) {
                 var groupBytes = 0
-                while (staged.isNotEmpty() && group.size < GROUP_RECORDS &&
+                while (remaining > 0 && staged.isNotEmpty() && group.size < GROUP_RECORDS &&
                     (group.isEmpty() || groupBytes + staged.first().bytes <= GROUP_BYTES)) {
                     val item = staged.removeFirst()
                     stagedBytes -= item.bytes
                     groupBytes += item.bytes
                     group += item
+                    remaining--
                 }
                 stagedLost.also { stagedLost = 0L }
             }
             if (group.isEmpty() && lost == 0L) break
+            written++
             val current = generation
             val admitted = group.filter { it.generation === current }
             spool.append(
@@ -288,6 +298,7 @@ internal class PanelAssistantLogs(
             )
         }
         refreshDurable()
+        return synchronized(staged) { staged.isNotEmpty() || stagedLost > 0L }
     }
 
     private fun refreshDurable() {
@@ -302,7 +313,6 @@ internal class PanelAssistantLogs(
             // The spool writer wakes this loop when it is done.
             if (!spoolLock.tryLock()) return null
             val selected = try {
-                flushStaged()
                 acknowledgement?.let { acknowledge(it) }
                 if (now < retryAt) return null
                 val offeredStream = spool.stream
