@@ -55,6 +55,7 @@ internal class HaOAuthRuntime(
                 )
             },
             allowPseudoLocale = BuildConfig.DEBUG,
+            consumeStartToken = PanelSignInStartTokens.shared::consume,
             claim = haOAuthFlow::claim,
             exchange = { attempt, code -> withContext(Dispatchers.IO) {
                 haOAuthExchange(attempt.haUrl, code, attempt.clientId)

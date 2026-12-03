@@ -55,6 +55,8 @@ internal data class HaOAuthRouteDependencies(
     },
     /** Debug builds alone may admit the opt-in pseudolocale. */
     val allowPseudoLocale: Boolean = false,
+    /** Consume a one-time token from the panel's own sign-in screen ([PanelSignInStartTokens]). */
+    val consumeStartToken: (token: String?) -> Boolean = { false },
     val claim: (state: String, panelOrigin: String) -> HaOAuthClaim,
     val exchange: suspend (attempt: HaOAuthAttempt, code: String) -> HaLink.AuthorizationCodeExchange,
     val complete: suspend (attempt: HaOAuthAttempt, tokens: HaLink.OAuthTokens) -> HaOAuthCompletion,
@@ -134,6 +136,17 @@ internal fun Route.haOAuthRoutes(dependencies: HaOAuthRouteDependencies) {
 
             get("/panel-start", kind = ManageKind.COMMAND) {
                 call.noStoreHaOAuth()
+                // Over HTTP only the panel's own sign-in screen may start here, proved by the one-time token it
+                // adds, never by the address the request comes from: a URL the panel fetches for someone else
+                // (a media URL, say) comes from loopback or the panel's own address too. Without the token the
+                // start is refused first, whatever the rest of the request; browsers on the LAN start with
+                // POST /start.
+                if (call.http != null &&
+                    !dependencies.consumeStartToken(call.request.queryParameters[HA_OAUTH_START_TOKEN_FIELD])
+                ) {
+                    call.respondText(HA_OAUTH_OWNER_REQUIRED, ContentType.Text.Plain, HttpStatusCode.Forbidden)
+                    return@get
+                }
                 val rawUrl = call.request.queryParameters["ha_url"].orEmpty()
                 val spec = requireNotNull(SettingsRegistry.spec("ha_url"))
                 val haUrl = when (val validation = SettingValue.validate(spec, rawUrl)) {
@@ -281,6 +294,8 @@ private fun HaOAuthRouteDependencies.startOAuth(
         ?: HaOAuthStartContext.ENGLISH_CONFIGURE
     return startWithContext.invoke(haUrl, panelOrigin, context)
 }
+
+private const val HA_OAUTH_OWNER_REQUIRED = "Start Home Assistant sign-in on the panel or from Configure."
 
 /** All fields absent means a legacy caller. Any partial/malformed request uses a complete closed
  * English Configure selection, never a partially trusted locale or destination. */

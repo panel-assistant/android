@@ -261,7 +261,7 @@ internal class HaOAuthFlow(
 internal fun validHaOAuthState(value: String): Boolean =
     value.length in 43..86 && value.all { it.isLetterOrDigit() || it == '-' || it == '_' }
 
-private fun secureHaOAuthState(): String = ByteArray(32)
+internal fun secureHaOAuthState(): String = ByteArray(32)
     .also(SecureRandom()::nextBytes)
     .let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
 

@@ -403,8 +403,8 @@ class DashboardRecoveryTest {
     @Test fun `on-panel sign-in names the panel's LAN address while the listener answers the LAN`() {
         assertEquals("192.168.1.20", panelSignInHost(listenerOffLan = false, lanIpv4 = "192.168.1.20"))
         assertEquals(
-            "http://192.168.1.20:8889/api/v1/ha/oauth/panel-start?ha_url=https%3A%2F%2Fha.example",
-            panelHaOAuthStartUrl("https://ha.example", 8889, panelSignInHost(false, "192.168.1.20")),
+            "http://192.168.1.20:8889/api/v1/ha/oauth/panel-start?ha_url=https%3A%2F%2Fha.example&start_token=t",
+            panelHaOAuthStartUrl("https://ha.example", 8889, panelSignInHost(false, "192.168.1.20"), "t"),
         )
         // Off the LAN the listener binds loopback alone, and a LAN address would not load.
         assertEquals("127.0.0.1", panelSignInHost(listenerOffLan = true, lanIpv4 = "192.168.1.20"))
@@ -419,8 +419,8 @@ class DashboardRecoveryTest {
 
     @Test fun `physical panel oauth start url targets current local control port`() {
         assertEquals(
-            "http://127.0.0.1:8889/api/v1/ha/oauth/panel-start?ha_url=https%3A%2F%2Fha.example%3A8123",
-            panelHaOAuthStartUrl("https://ha.example:8123/", 8889),
+            "http://127.0.0.1:8889/api/v1/ha/oauth/panel-start?ha_url=https%3A%2F%2Fha.example%3A8123&start_token=t",
+            panelHaOAuthStartUrl("https://ha.example:8123/", 8889, startToken = "t"),
         )
     }
 

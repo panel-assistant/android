@@ -550,11 +550,12 @@
       }
     },
     "/api/v1/ha/oauth/panel-start": {
-      "get": { "summary": "Start a short-lived Home Assistant sign-in from the panel itself", "description": "Starts the same bounded Home Assistant sign-in flow without a remote administrator browser. The request must come through this panel's local HTTP endpoint and carry a valid current Home Assistant URL.", "tags": ["config"],
+      "get": { "summary": "Start a short-lived Home Assistant sign-in from the panel itself", "description": "Starts the same bounded Home Assistant sign-in flow without a remote administrator browser. The request must come through this panel's local HTTP endpoint, carry a valid current Home Assistant URL and carry the one-time start token the panel's own sign-in screen adds, which is checked first; browsers on the network start with POST /api/v1/ha/oauth/start instead.", "tags": ["config"],
         "parameters": [
-          { "name": "ha_url", "in": "query", "required": true, "schema": { "type": "string", "format": "uri" }, "description": "Home Assistant base URL reachable by this panel" }
+          { "name": "ha_url", "in": "query", "required": true, "schema": { "type": "string", "format": "uri" }, "description": "Home Assistant base URL reachable by this panel" },
+          { "name": "start_token", "in": "query", "required": true, "schema": { "type": "string" }, "description": "One-time token the panel's own sign-in screen adds to each start" }
         ],
-        "responses": { "200": { "description": "Minimal success HTML that opens the Home Assistant sign-in flow on the panel" }, "400": { "description": "Missing or invalid Home Assistant URL, or the request did not come through the panel's local HTTP endpoint" } }
+        "responses": { "302": { "description": "Redirect to the chosen Home Assistant's sign-in page" }, "403": { "description": "No current start token: only the panel's own sign-in screen starts a sign-in here. Checked before the URL and the panel address" }, "400": { "description": "Missing or invalid Home Assistant URL, or the request did not come through the panel's local HTTP endpoint" } }
       }
     },
     "/api/v1/ha/oauth/callback": {

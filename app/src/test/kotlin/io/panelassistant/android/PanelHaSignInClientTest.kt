@@ -3,9 +3,11 @@ package io.panelassistant.android
 import android.content.ContextWrapper
 import android.webkit.ValueCallback
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import io.panelassistant.android.DashboardRendererRig.Companion.HA
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.lang.reflect.Proxy
@@ -25,7 +27,7 @@ class PanelHaSignInClientTest {
         override fun showUnreachable() { unreachable++ }
         override fun onSignedIn(view: WebView) = error("no sign-in completes here")
     })
-    private val start = panelHaOAuthStartUrl(HA, 8889)
+    private val start = panelHaOAuthStartUrl(HA, 8889, startToken = "t")
     private val page = RecordingWebView(start)
     private val mainFrame = Proxy.newProxyInstance(
         WebResourceRequest::class.java.classLoader,
@@ -57,6 +59,46 @@ class PanelHaSignInClientTest {
 
         assertEquals("every failure retried quietly", 8, retries.size)
         assertEquals("the sign-in stayed", 0, unreachable)
+    }
+
+    /** The panel's server refused the start page: its one-time token had expired before the page loaded. */
+    private class Refused(private val status: Int) : WebResourceResponse("text/plain", "utf-8", null) {
+        override fun getStatusCode() = status
+    }
+
+    private fun refusedLoad(status: Int, url: String) {
+        client.onReceivedHttpError(page, mainFrame, Refused(status))
+        client.onPageFinished(page, url)
+    }
+
+    @Test fun aRefusedStartPageIsRetriedFromAFreshStartLikeAFailedLoad() {
+        repeat(4) { refusedLoad(403, start) }
+        assertEquals("each refusal retried quietly", List(4) { PanelHaSignInClient.LOAD_RETRY_MS }, retries)
+        refusedLoad(403, start)
+        assertEquals("a refusal that keeps coming gives the verdict, once", 1, unreachable)
+    }
+
+    @Test fun aRefusalFromHomeAssistantOrAnotherErrorStaysOnScreen() {
+        refusedLoad(403, "$HA/auth/authorize?client_id=x")
+        refusedLoad(403, "http://127.0.0.1:8888/api/v1/ha/oauth/panel-start?ha_url=x")
+        refusedLoad(400, start)
+        cleanLoad()
+        assertEquals("no restart replaces the sign-in in progress", emptyList<Long>(), retries)
+        assertEquals(0, unreachable)
+    }
+
+    @Test fun everyLoadOfTheStartPageCarriesAFreshToken() {
+        var issued = 0
+        val signIn = PanelHaSignInClient(HA, 8889, object : PanelHaSignInClient.Host {
+            override fun isCurrent(view: WebView) = true
+            override fun retryLater(view: WebView, delayMs: Long) = Unit
+            override fun showUnreachable() = Unit
+            override fun onSignedIn(view: WebView) = Unit
+        }, startToken = { "token-${++issued}" })
+
+        assertTrue(signIn.startUrl().endsWith("&start_token=token-1"))
+        assertNotEquals(signIn.startUrl(), signIn.startUrl())
+        assertEquals(3, issued)
     }
 
     @Test fun fiveFailuresInARowGiveTheVerdict() {
@@ -105,9 +147,10 @@ class PanelHaSignInClientTest {
             override fun onSignedIn(view: WebView) { signedIn++ }
         }, panelHost = panelSignInHost(listenerOffLan = false, lanIpv4 = "192.168.1.20"))
 
-        assertTrue(lan.startUrl, lan.startUrl.startsWith("http://192.168.1.20:8889/api/v1/ha/oauth/panel-start?"))
+        val lanStart = lan.startUrl()
+        assertTrue(lanStart, lanStart.startsWith("http://192.168.1.20:8889/api/v1/ha/oauth/panel-start?"))
 
-        val otherPanel = RecordingWebView(lan.startUrl)
+        val otherPanel = RecordingWebView(lanStart)
         lan.onPageFinished(otherPanel, "http://192.168.1.21:8889/api/v1/ha/oauth/callback?state=s&code=c")
         assertEquals("another address's callback is not this sign-in's", emptyList<String>(), otherPanel.calls)
 
