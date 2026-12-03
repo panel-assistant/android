@@ -71,9 +71,10 @@ class RelayControllerTest {
         val wire = wire().apply { missing = true }; val root = FakeRootShell(available = false)
         val relay = legacyShelly(wire, root)
         assertEquals(1, relay.count())
+        assertEquals("0\n", red.readText())
         assertEquals(false, relay.read(1))
-        assertTrue(relay.set(1, true)); assertEquals("1", red.readText()); assertEquals(true, relay.read(1))
-        assertTrue(relay.set(1, false)); assertEquals("0", red.readText())
+        assertTrue(relay.set(1, true)); assertEquals("1\n", red.readText()); assertEquals(true, relay.read(1))
+        assertTrue(relay.set(1, false)); assertEquals("0\n", red.readText())
         assertFalse(relay.set(2, true)); assertNull(relay.read(2))
         others.forEach { assertEquals("0\n", it.readText()) }
         assertTrue(root.ran.isEmpty()); assertTrue(wire.bytes.isEmpty())
