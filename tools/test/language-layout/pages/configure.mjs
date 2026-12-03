@@ -1,10 +1,27 @@
 // Configure: mirror of PaneldServer.configureBody() inside page(), with the settings schema derived from
 // the real SettingsRegistry so every shipped setting label and help string is laid out in every locale.
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ROOT, tabbedPage } from '../harness.mjs';
 
 const REGISTRY = resolve(ROOT, 'app/src/main/kotlin/io/panelassistant/android/config/SettingsRegistry.kt');
+const KOTLIN = resolve(ROOT, 'app/src/main/kotlin');
+
+/** The string value of `Object.CONSTANT` (a `const val` in Object.kt), so a key named by constant is laid out too. */
+function kotlinConstant(qualified) {
+  const [object, name] = qualified.split('.');
+  const find = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = resolve(dir, entry.name);
+      if (entry.isDirectory()) { const found = find(path); if (found) return found; } else if (entry.name === `${object}.kt`) return path;
+    }
+    return null;
+  };
+  const file = find(KOTLIN);
+  const match = file && readFileSync(file, 'utf8').match(new RegExp(`const val ${name}\\s*=\\s*("(?:[^"\\\\]|\\\\.)*")`));
+  if (!match) throw new Error(`SettingsRegistry names ${qualified}, which the Configure fixture cannot resolve`);
+  return JSON.parse(match[1]);
+}
 
 /** Each `SettingSpec(...)` call in the registry, parsed for the fields the Configure form lays out. */
 export function registrySpecs() {
@@ -22,7 +39,11 @@ export function registrySpecs() {
     }
     const chunk = source.slice(at, end + 1);
     const field = (name) => chunk.match(new RegExp(`\\b${name}\\s*=\\s*("(?:[^"\\\\]|\\\\.)*"|[^,\\n)]+)`))?.[1]?.trim();
-    const literal = (name) => { const raw = field(name); return raw && raw.startsWith('"') ? JSON.parse(raw) : undefined; };
+    const literal = (name) => {
+      const raw = field(name);
+      if (raw && raw.startsWith('"')) return JSON.parse(raw);
+      return raw && /^[A-Z]\w*\.[A-Z][A-Z0-9_]*$/.test(raw) ? kotlinConstant(raw) : undefined;
+    };
     const number = (name) => { const raw = field(name); const value = raw === undefined ? NaN : Number(raw.replaceAll('_', '')); return Number.isFinite(value) ? value : null; };
     const key = literal('key');
     if (key) {
@@ -79,6 +100,8 @@ function settings() {
     auto_sleep: 'true', presence_mode: 'home_assistant',
     auto_brightness: 'true', auto_brightness_ha_entity: 'sensor.hallway_illuminance',
     auto_brightness_response_percent: '40', auto_brightness_minimum_percent: '10',
+    // Two gestures this panel overrides, so the Gestures card draws its per-gesture rows as well as Set.
+    gesture_overrides: JSON.stringify({ edge_top: 'dashboard:hallway-panel', two_down: 'screen_off' }),
   });
   return values;
 }
@@ -120,6 +143,15 @@ function api(url) {
   }
   if (path === '/api/v1/auto-brightness/sources') return { items: [{ entity_id: 'sensor.hallway_illuminance', name: 'Hallway illuminance' }] };
   if (path === '/api/v1/camera/status') return { state: 'absent' };
+  if (path === '/api/v1/config/gestures') {
+    const triggers = ['edge_top', 'edge_left', 'edge_right', 'two_left', 'two_right', 'two_up', 'two_down', 'two_double_tap', 'hold_top_left', 'hold_top_right', 'hold_bottom_left', 'hold_bottom_right', 'wave'];
+    const fleet = Object.fromEntries(triggers.map((trigger) => [trigger, 'none']));
+    Object.assign(fleet, { edge_top: 'navbar', two_left: 'next_view', two_right: 'previous_view', two_double_tap: 'reload' });
+    return {
+      triggers, defaults: fleet, fleet, proximity: false,
+      targets: { queried: true, dashboards: [{ target: 'hallway-panel', name: 'Hallway panel dashboard' }], cameras: [], scripts: [{ target: 'script.goodnight', name: 'Goodnight' }], automations: [] },
+    };
+  }
   if (path === '/api/v1/voice/pipelines') return { items: [{ id: 'default', name: 'Home Assistant' }] };
   return {};
 }
@@ -149,5 +181,8 @@ export default {
     await frame.waitForFunction(() => typeof window.cfgTab === 'function');
     await frame.evaluate(() => window.cfgTab(true));
     await frame.waitForFunction(() => document.querySelectorAll('#cfg-groups .card').length >= 6 && document.querySelector('.auto-sleep-lane.source'));
+    // The Gestures card, drawn from the config.gestures read: both overridden gestures and the Set row.
+    await frame.waitForFunction(() => document.querySelectorAll('[id^="cfg-gesture_overrides-"][id$="-reset"]').length === 2
+      && document.querySelector('.gesture-followed, [aria-controls^="cfg-gesture"]'));
   },
 };
