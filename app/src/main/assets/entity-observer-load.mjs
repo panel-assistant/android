@@ -81,6 +81,23 @@ export function installEntityObserverLoad(options) {
     }
     return true;
   }
+  // Lovelace replaces a bare dashboard route once with its default view, after the load has begun: the
+  // first view its own hui-root shows, by path or else by index. That view is what the bare load renders,
+  // so the load follows exactly that route; every other route change still retires it.
+  function follow(route) {
+    const load = current, from = load?.route;
+    if (!active || !load?.clean || typeof route !== 'string' || host.location.pathname !== route ||
+        !/^\/[^/]+$/.test(from) || !route.startsWith(from + '/') || !/^\/[^/]+$/.test(route.slice(from.length))) return false;
+    const lovelace = load.panel.lovelace, root = load.panel.shadowRoot?.querySelector('hui-root');
+    const views = lovelace?.config?.views, visible = root?._isVisible;
+    if (root?.lovelace !== lovelace || !Array.isArray(views) || typeof visible !== 'function') return false;
+    const index = views.findIndex(visible);
+    let segment;
+    try { segment = decodeURI(route.slice(from.length + 1)); } catch (error) { return false; }
+    if (index < 0 || segment !== String(views[index].path || index)) return false;
+    load.route = route;
+    return clean(load);
+  }
   const composedParent = node => node.assignedSlot ?? node.parentElement ?? node.getRootNode()?.host;
   function activeView(card, load) {
     if (!card.isConnected || !load?.published || !clean(load)) return null;
@@ -520,7 +537,7 @@ export function installEntityObserverLoad(options) {
     }
     return result;
   }
-  const port = Object.freeze({bind, owner, read, flush, drop: () => stop('collector_loss'), stop,
+  const port = Object.freeze({bind, owner, read, flush, follow, drop: () => stop('collector_loss'), stop,
     get active() { return active; }, get losses() { return losses; }, async settled() { await drain; }});
   try {
     Object.defineProperty(proto, '_fetchConfig', {configurable: true, writable: true,
