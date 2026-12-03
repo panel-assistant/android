@@ -641,7 +641,8 @@
         score: Number(c.score || 0).toFixed(2), cutoff: Number(c.cutoff || 0).toFixed(2)
       }) + " · " + (c.command_followed ? cfg.i18nText("configure.voice.wake_clips.command", "a command followed")
         : cfg.i18nText("configure.voice.wake_clips.no_command", "nothing was said after it"));
-      list.appendChild(cfg.el("div", { class: "frow" }, [
+      // Compact: Play and Delete stay beside the clip at phone width, as in the approved design.
+      list.appendChild(cfg.el("div", { class: "frow frow-compact" }, [
         cfg.el("div", { class: "flabel" }, [cfg.el("span", { text: wakeClipTime(Date.parse(c.recorded_at)) }), cfg.el("small", { class: "fsum", text: detail })]),
         cfg.el("div", { class: "fctl" }, [play, del])
       ]));
