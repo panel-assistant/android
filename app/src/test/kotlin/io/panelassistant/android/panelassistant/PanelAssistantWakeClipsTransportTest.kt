@@ -38,11 +38,13 @@ class PanelAssistantWakeClipsTransportTest {
 
     private val dir by lazy { temporary.newFolder("wake-clips") }
 
-    private fun clips() = WakeClips(dir, until = { Long.MAX_VALUE }, versionCode = 7, sync = {})
+    private fun clips(configured: HaAuthOwner = CREDENTIAL) = WakeClips(
+        dir, until = { Long.MAX_VALUE }, versionCode = 7, sync = {}, configuredOwner = { HaConnectionRoutes.ownerKey(configured) },
+    )
 
     /** One clip queued under [recordedFor]'s grant, left as a hello that withheld the grant would leave it. */
     private fun queuedClips(recordedFor: HaAuthOwner = CREDENTIAL): WakeClips {
-        val clips = clips()
+        val clips = clips(recordedFor).also { it.consentChanged() }
         clips.grant(true, HaConnectionRoutes.ownerKey(recordedFor))
         val tap = clips.tap(object : PcmConsumer { override fun onFrame(frame: PcmFrame) = Unit })
         repeat(5) { n -> tap.onFrame(PcmFrame(ShortArray(MicrophoneSource.SAMPLES_PER_FRAME) { (n * 7 + it).toShort() }, timestampNs = n * 10_000_000L)) }

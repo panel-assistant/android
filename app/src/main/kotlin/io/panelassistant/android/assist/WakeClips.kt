@@ -49,6 +49,10 @@ internal class WakeClips(
     private val newId: () -> String = ::randomClipId,
     /** The panel offers a microphone, without which the hello makes no `wake_clips` offer. */
     private val microphone: () -> Boolean = { true },
+    /** The configured Home Assistant account's owner key; the end time is the consent of the account that set it. */
+    private val configuredOwner: () -> String? = { null },
+    /** Sets the end time to 0: a hello from an account other than the one that opted in ends that opt-in. */
+    private val endConsent: () -> Unit = {},
 ) {
     private class Entry(val id: String, val recordedAtMs: Long, val metadata: JSONObject)
     /** A report awaiting its result; [upload] is the path a confirming report (step 3) names, null for step 1. */
@@ -74,10 +78,39 @@ internal class WakeClips(
     /** Wakes the transport loop when a clip is queued or a result frees the next one. */
     val wake = Channel<Unit>(Channel.CONFLATED)
 
+    /** The owner key the end time was set under, kept in [consentMarker]; another account's end time is no consent. */
+    @Volatile private var consentOwner: String? = null
+
     init {
         load()
         owner = runCatching { grantMarker.readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
         granted = owner != null
+        consentOwner = runCatching { consentMarker.readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * An admitted write of the end time (the panel's own screen or the Panel Assistant sidebar): it is the consent of the
+     * account configured now, and only of that account. A later change of account leaves it with the earlier one.
+     */
+    @Synchronized fun consentChanged() {
+        val key = configuredOwner()?.takeIf { until() > 0L }
+        consentOwner = key
+        runCatching {
+            if (key != null) {
+                directory.parentFile?.mkdirs()
+                consentMarker.writeText(key)
+            } else {
+                consentMarker.delete()
+            }
+        }
+    }
+
+    private val consentMarker get() = File(directory.parentFile, directory.name + CONSENT_MARKER_SUFFIX)
+
+    /** The end time when the configured account set it, else 0: a new account inherits no earlier opt-in. */
+    private fun consentedUntil(): Long {
+        val consented = consentOwner ?: return 0L
+        return if (consented == configuredOwner()) until() else 0L
     }
 
     /**
@@ -87,6 +120,11 @@ internal class WakeClips(
      */
     @Synchronized fun grant(on: Boolean, ownerKey: String) {
         for (entry in entries.filter { it.metadata.optString(OWNER) != ownerKey }) remove(entry.id)
+        if (consentOwner.let { it != null && it != ownerKey }) {
+            consentOwner = null
+            runCatching { consentMarker.delete() }
+            endConsent()
+        }
         owner = ownerKey
         remember(on)
         connected = true
@@ -128,7 +166,7 @@ internal class WakeClips(
     /** Whether the hello offers `wake_clips`. */
     fun offered(): Boolean = microphone()
 
-    private fun windowOpen(): Boolean = granted && clock() < until()
+    private fun windowOpen(): Boolean = granted && clock() < consentedUntil()
 
     /** Why saving is paused while the window is open, or null when a clip would be kept. */
     private fun pausedReason(): String? = when {
@@ -359,7 +397,7 @@ internal class WakeClips(
 
     /** What the Voice card shows: `wake_clips` in `voice.microphone`. */
     fun status(): JSONObject {
-        val until = until()
+        val until = consentedUntil()
         val now = clock()
         val on = until > now
         return JSONObject()
@@ -421,6 +459,7 @@ internal class WakeClips(
         const val CODE_NOT_GRANTED = "wake_clips_not_granted"
         /** Names the file present while the last accepted hello granted `wake_clips`. */
         const val GRANT_MARKER_SUFFIX = ".granted"
+        const val CONSENT_MARKER_SUFFIX = ".consent"
         /** Each clip's metadata key for the owner it was recorded under; never sent. */
         const val OWNER = "owner"
         private const val BLOB_PATH = PanelAssistantBlobs.PATH

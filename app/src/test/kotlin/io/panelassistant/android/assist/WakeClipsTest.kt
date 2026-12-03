@@ -25,13 +25,30 @@ class WakeClipsTest {
     private var pressure = false
     private var ids = 0
     private lateinit var dir: File
+    /** The account configured on the panel; an admitted write of [until] is its consent. */
+    private var configured: String? = OWNER
+    private var ended = 0
 
-    private fun clips(max: Int = WakeClips.MAX_CLIPS, sync: (java.io.FileOutputStream) -> Unit = {}): WakeClips {
+    /** [consent]: the end time was just written by an admitted writer, as the settings listener reports it. */
+    private fun clips(max: Int = WakeClips.MAX_CLIPS, sync: (java.io.FileOutputStream) -> Unit = {}, consent: Boolean = true): WakeClips {
         if (!::dir.isInitialized) dir = temporary.newFolder("wake-clips")
         return WakeClips(
             dir, until = { until }, versionCode = 2930, storagePressure = { pressure }, clock = { now },
             maxClips = max, sync = sync, newId = { "%032x".format(++ids) },
-        )
+            configuredOwner = { configured }, endConsent = { ended++; until = 0L },
+        ).also { if (consent) it.consentChanged() }
+    }
+
+    /** An admitted write of a new end time by the account configured now. */
+    private fun optIn(c: WakeClips) {
+        until = now + 3_600_000L
+        c.consentChanged()
+    }
+
+    private fun takeOrNull(c: WakeClips): WakeClipTake? {
+        val tap = c.tap(object : PcmConsumer { override fun onFrame(frame: PcmFrame) {} })
+        push(tap, 0, 10)
+        return tap.take(activation)
     }
 
     private val frame = MicrophoneSource.SAMPLES_PER_FRAME
@@ -288,8 +305,10 @@ class WakeClipsTest {
         assertEquals("none of the first owner's clips remain", emptyList<String>(), dir.list()!!.toList())
         c.finished(pending, true)
         assertEquals("a wake heard under the first owner is not kept for the second", 0, c.size())
+        configured = OTHER
+        optIn(c)
         queue(c, 1)
-        val restarted = clips()
+        val restarted = clips(consent = false)
         assertEquals("the queue is the second owner's", 1, restarted.size())
         restarted.grant(true, OTHER)
         assertEquals(1, restarted.size())
@@ -299,7 +318,9 @@ class WakeClipsTest {
         val c = clips().apply { grant(true, OWNER) }
         val tap = c.tap(object : PcmConsumer { override fun onFrame(frame: PcmFrame) {} })
         push(tap, 0, 200)
+        configured = OTHER
         c.grant(true, OTHER)
+        optIn(c)
         assertNull("nothing heard since the change of owner", tap.take(activation))
         push(tap, 200, 50)
         val clip = requireNotNull(tap.take(activation))
@@ -310,13 +331,37 @@ class WakeClipsTest {
         assertEquals(1, c.size())
     }
 
+    @Test fun `an end time set under one account records nothing for another, before its hello, after a restart or after it`() {
+        val c = clips().apply { grant(true, OWNER) }
+        assertNotNull(takeOrNull(c))
+        configured = OTHER
+        assertNull("the panel now signs in as another account, before its hello", takeOrNull(c))
+        assertEquals(0L, c.status().getLong("until"))
+        assertFalse(c.status().getBoolean("collecting"))
+        val restarted = clips(consent = false)
+        assertNull("after a restart", takeOrNull(restarted))
+        restarted.grant(true, OTHER)
+        assertEquals("the new account's hello ends the earlier opt-in", 1, ended)
+        assertEquals(0L, until)
+        until = now + 3_600_000L
+        assertNull("an end time no admitted write set for this account", takeOrNull(restarted))
+        restarted.consentChanged()
+        val clip = takeOrNull(restarted)
+        assertNotNull("the new account's own opt-in records", clip)
+        assertEquals(OTHER, clip!!.owner)
+        clips(consent = false).grant(true, OTHER)
+        assertEquals("a later hello from the same account ends nothing", 1, ended)
+    }
+
     @Test fun `a hello from the same owner keeps the queue, across a restart and a withheld grant`() {
         val c = clips().apply { grant(true, OWNER) }
         queue(c, 2)
         c.grant(false, OWNER)
-        val restarted = clips()
+        val restarted = clips(consent = false)
         restarted.grant(true, OWNER)
         assertEquals(2, restarted.size())
+        assertEquals("the same account's opt-in stands", 0, ended)
+        assertNotNull("and it still records", takeOrNull(restarted))
         assertEquals("%032x".format(1), JSONObject(restarted.next(1, 0, "s", "t")!!).getString("clip"))
     }
 
