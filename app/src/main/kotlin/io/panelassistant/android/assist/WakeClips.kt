@@ -148,6 +148,8 @@ internal class WakeClips(
 
     inner class Tap internal constructor(private val listener: PcmConsumer) : PcmConsumer {
         private var ring: ShortArray? = null
+        /** The owner the ring's samples were heard under; audio is never carried from one owner to the next. */
+        private var ringOwner: String? = null
         private var next = 0
         private var filled = 0
         private var expectedNs = Long.MIN_VALUE
@@ -186,6 +188,12 @@ internal class WakeClips(
 
         private fun record(frame: PcmFrame) {
             val buffer = ring ?: ShortArray(RING_SAMPLES).also { ring = it; restart() }
+            // A hello from another Home Assistant owner starts the clip afresh: none of the earlier sound is theirs.
+            val heardFor = owner
+            if (heardFor != ringOwner) {
+                restart()
+                ringOwner = heardFor
+            }
             // A gap in capture time (a lease paused for a conversation) starts the clip afresh rather than splicing.
             if (expectedNs != Long.MIN_VALUE && (frame.timestampNs < expectedNs - GAP_NS || frame.timestampNs > expectedNs + GAP_NS)) restart()
             expectedNs = frame.timestampNs + frame.samples.size * 1_000_000_000L / MicrophoneSource.SAMPLE_RATE_HZ
@@ -199,11 +207,12 @@ internal class WakeClips(
         /** The sound up to the hit [activation] reports, called on the capture thread inside the hit's frame. */
         fun take(activation: WakeWordActivation): WakeClipTake? {
             val buffer = ring ?: return null
-            if (filled == 0 || !collecting()) return null
+            val heardFor = ringOwner
+            if (filled == 0 || heardFor != owner || !collecting()) return null
             val out = ShortArray(filled)
             val start = (next - filled + buffer.size) % buffer.size
             for (i in 0 until filled) out[i] = buffer[(start + i) % buffer.size]
-            return WakeClipTake(out, activation, clock(), owner)
+            return WakeClipTake(out, activation, clock(), heardFor)
         }
     }
 

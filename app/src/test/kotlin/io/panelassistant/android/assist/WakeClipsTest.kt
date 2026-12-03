@@ -295,6 +295,21 @@ class WakeClipsTest {
         assertEquals(1, restarted.size())
     }
 
+    @Test fun `a live ring heard under one owner gives another owner none of that sound`() {
+        val c = clips().apply { grant(true, OWNER) }
+        val tap = c.tap(object : PcmConsumer { override fun onFrame(frame: PcmFrame) {} })
+        push(tap, 0, 200)
+        c.grant(true, OTHER)
+        assertNull("nothing heard since the change of owner", tap.take(activation))
+        push(tap, 200, 50)
+        val clip = requireNotNull(tap.take(activation))
+        assertEquals("only the frames heard under the new owner", 50 * frame, clip.samples.size)
+        assertEquals((200 * frame).toShort(), clip.samples.first())
+        assertEquals(OTHER, clip.owner)
+        c.finished(clip, true)
+        assertEquals(1, c.size())
+    }
+
     @Test fun `a hello from the same owner keeps the queue, across a restart and a withheld grant`() {
         val c = clips().apply { grant(true, OWNER) }
         queue(c, 2)
