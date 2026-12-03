@@ -217,7 +217,8 @@ internal class PanelAssistantTransportOwner(
     private val restartWake = Channel<Unit>(Channel.CONFLATED)
 
     /** A support report waiting to be handed to Panel Assistant; [answer] completes with its reference or null. */
-    private class SupportReportRequest(val report: String, val answer: CompletableDeferred<String?>)
+    /** A report bound to the [session] that granted it: a replacement session fails it rather than sending it. */
+    private class SupportReportRequest(val report: String, val session: PanelAssistantSession, val answer: CompletableDeferred<String?>)
     private val supportReports = java.util.concurrent.ConcurrentLinkedQueue<SupportReportRequest>()
     private val supportReportWake = Channel<Unit>(Channel.CONFLATED)
 
@@ -302,10 +303,10 @@ internal class PanelAssistantTransportOwner(
         val current = status
         val session = current.session ?: return null
         if (current.phase != PanelAssistantTransportPhase.CONNECTED ||
-            PanelAssistantTransportProtocol.CAPABILITY_SUPPORT_REPORT !in session.capabilities
+            !session.supportReport
         ) return null
         val answer = CompletableDeferred<String?>()
-        supportReports.add(SupportReportRequest(report, answer))
+        supportReports.add(SupportReportRequest(report, session, answer))
         supportReportWake.trySend(Unit)
         return answer
     }
@@ -384,8 +385,6 @@ internal class PanelAssistantTransportOwner(
                             when (capability) {
                                 PanelAssistantTransportProtocol.CAPABILITY_STATE -> reporter != null
                                 PanelAssistantTransportProtocol.CAPABILITY_LOGS -> logs != null
-                                // Every connected session can carry a report; the owner holds no other component for it.
-                                PanelAssistantTransportProtocol.CAPABILITY_SUPPORT_REPORT -> true
                                 PanelAssistantTransportProtocol.CAPABILITY_VOICE -> voice?.offered() == true
                                 PanelAssistantTransportProtocol.CAPABILITY_MEDIA,
                                 PanelAssistantTransportProtocol.CAPABILITY_UNKNOWN_STATE,
@@ -715,7 +714,7 @@ internal class PanelAssistantTransportOwner(
             }
             val report = generateSequence { supportReports.poll() }.firstOrNull { !it.answer.isCompleted }
             if (report != null &&
-                PanelAssistantTransportProtocol.CAPABILITY_SUPPORT_REPORT in session.capabilities
+                session.supportReport && report.session === session
             ) {
                 connection.send(PanelAssistantTransportProtocol.sendSupportReport(nextMessageId, session.token, report.report))
                 reportAnswers[nextMessageId++] = report.answer

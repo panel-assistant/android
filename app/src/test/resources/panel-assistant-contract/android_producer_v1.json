@@ -136,8 +136,7 @@
           "ui_bundle",
           "rest_retired",
           "unknown_state",
-          "logs",
-          "support_report"
+          "logs"
         ],
         "unsupported": [
           "camera_snapshot",
@@ -167,7 +166,8 @@
           "family": "relay",
           "force_update": false
         }],
-        "contract_digest": "644cb9e2e652566f5b9cd6c795029474836832be3f5d1370905e0a878855c002",
+        "contract_digest": "298888f1208831122132cbcd9d27edb0bb08f1cd019340f43be7cd8fba118922",
+        "support_report": {"version": 1},
         "id": 1,
         "type": "panel_assistant/hello",
         "did": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",

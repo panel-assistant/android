@@ -40,6 +40,8 @@ internal data class PanelAssistantSession(
     val expectedEntityCount: Int? = null,
     /** Session-only source minimum priorities; absent unless `logs` was granted. */
     val logs: Map<String, Int>? = null,
+    /** Panel Assistant granted `support_report`, so it uploads this panel's support reports. */
+    val supportReport: Boolean = false,
 ) {
     /** The session token is a bearer for this session's requests; keep it out of logs. */
     override fun toString(): String =
@@ -196,8 +198,12 @@ internal object PanelAssistantTransportProtocol {
      * sends a sensor with no reading as unavailable, since an older integration refuses the whole `report_state`.
      */
     const val CAPABILITY_UNKNOWN_STATE = "unknown_state"
-    /** Panel Assistant uploads this panel's support reports ([COMMAND_SEND_SUPPORT_REPORT]), so the panel needs no internet. */
-    const val CAPABILITY_SUPPORT_REPORT = "support_report"
+    /**
+     * The hello field offering [COMMAND_SEND_SUPPORT_REPORT], and the hello result field granting it, at
+     * [SUPPORT_REPORT_VERSION]. Outside the capability list, which a released integration caps at 16.
+     */
+    const val SUPPORT_REPORT = "support_report"
+    const val SUPPORT_REPORT_VERSION = 1
     const val COMMAND_UI_UPDATE = "panel_assistant/ui_update"
     const val MANAGE_BUNDLE = "bundle"
     const val MANAGE_SNAPSHOT = "snapshot"
@@ -260,7 +266,6 @@ internal object PanelAssistantTransportProtocol {
             CAPABILITY_REST_RETIRED,
             CAPABILITY_UNKNOWN_STATE,
             CAPABILITY_LOGS,
-            CAPABILITY_SUPPORT_REPORT,
         )
 
     /**
@@ -269,7 +274,7 @@ internal object PanelAssistantTransportProtocol {
      * text, so a change to the handshake vocabulary changes the digest the integration records.
      */
     internal const val CANONICAL_CONTRACT: String =
-        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/ui_update","panel_assistant/report_log","panel_assistant/send_support_report"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_retired","unknown_state","logs","support_report"]}"""
+        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/ui_update","panel_assistant/report_log","panel_assistant/send_support_report"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_retired","unknown_state","logs"]}"""
 
     val CONTRACT_DIGEST: String = MessageDigest.getInstance("SHA-256")
         .digest(CANONICAL_CONTRACT.toByteArray(Charsets.UTF_8))
@@ -309,6 +314,8 @@ internal object PanelAssistantTransportProtocol {
         .put("contract_digest", CONTRACT_DIGEST)
         .put("capabilities", JSONArray(capabilities))
         .put("channels", JSONArray(channels.map { it.toJson() }))
+        // Every session can carry a support report; the owner holds no other component for it.
+        .put(SUPPORT_REPORT, JSONObject().put("version", SUPPORT_REPORT_VERSION))
         .apply { if (logs != null && CAPABILITY_LOGS in capabilities) put("logs", logs) }
         .apply { if (addresses.isNotEmpty()) put("addresses", JSONArray(addresses)) }
         // An explicit statement that these channels cannot be served here, so the integration removes their
@@ -478,7 +485,8 @@ internal object PanelAssistantTransportProtocol {
                 voiceStream,
                 (result.opt("entry_id") as? String)?.takeIf(ENTRY_ID::matches),
                 (result.opt("expected_entity_count") as? Int)?.takeIf { it > 0 },
-                if (CAPABILITY_LOGS in capabilities) logsGrant(result.optJSONObject("logs")) else null),
+                if (CAPABILITY_LOGS in capabilities) logsGrant(result.optJSONObject("logs")) else null,
+                result.optJSONObject(SUPPORT_REPORT)?.opt("version") == SUPPORT_REPORT_VERSION),
         )
     }
 

@@ -483,7 +483,7 @@ class PanelAssistantTransportOwnerTest {
         assertEquals(IDENTITY.did, hello.getString("did"))
         assertEquals("0.9.8-rc1", hello.getJSONObject("app").getString("version"))
         assertEquals(790, hello.getJSONObject("app").getInt("version_code"))
-        assertEquals(listOf("support_report"), hello.getJSONArray("capabilities").let { (0 until it.length()).map(it::getString) })
+        assertEquals(emptyList<String>(), hello.getJSONArray("capabilities").let { (0 until it.length()).map(it::getString) })
         assertEquals(0, hello.getJSONArray("channels").length())
         harness.owner.close()
     }
@@ -527,12 +527,12 @@ class PanelAssistantTransportOwnerTest {
     }
 
     @Test fun `a granted session hands the report to Panel Assistant and answers its reference`() = runTest {
-        val connection = FakeConnection(Ha.accepting(capabilities = listOf("support_report")))
+        val connection = FakeConnection(Ha.accepting(grantSupportReport = true))
         val harness = harness(connection)
         harness.owner.replaceDemand(DEMAND)
         runCurrent()
         val hello = connection.sent.map(::JSONObject).first { it.optString("type") == "panel_assistant/hello" }
-        assertTrue("support_report" in hello.getJSONArray("capabilities").let { (0 until it.length()).map(it::getString) })
+        assertEquals(1, hello.getJSONObject("support_report").getInt("version"))
         val answer = requireNotNull(harness.owner.sendSupportReport("# Panel Assistant support report\n\nbody"))
         runCurrent()
         assertEquals("PA-482913", answer.await())
@@ -555,7 +555,7 @@ class PanelAssistantTransportOwnerTest {
     }
 
     @Test fun `a report Panel Assistant could not send, or a session that ends first, answers no reference`() = runTest {
-        val refused = FakeConnection(Ha.accepting(capabilities = listOf("support_report"), supportReport = null))
+        val refused = FakeConnection(Ha.accepting(grantSupportReport = true, supportReport = null))
         val first = harness(refused)
         first.owner.replaceDemand(DEMAND)
         runCurrent()
@@ -564,7 +564,7 @@ class PanelAssistantTransportOwnerTest {
         assertNull(failed.await())
         first.owner.close()
 
-        val held = FakeConnection(Ha.accepting(capabilities = listOf("support_report"), supportReport = Ha.HOLD))
+        val held = FakeConnection(Ha.accepting(grantSupportReport = true, supportReport = Ha.HOLD))
         val second = harness(held)
         second.owner.replaceDemand(DEMAND)
         runCurrent()
@@ -578,8 +578,25 @@ class PanelAssistantTransportOwnerTest {
         second.owner.close()
     }
 
+    @Test fun `a report the session that granted it never sent fails rather than reaching a replacement session`() = runTest {
+        val first = FakeConnection(Ha.accepting(grantSupportReport = true))
+        val second = FakeConnection(Ha.accepting(grantSupportReport = true))
+        val harness = harness(first, second)
+        try {
+            harness.owner.replaceDemand(DEMAND)
+            runCurrent()
+            val answer = requireNotNull(harness.owner.sendSupportReport("report"))
+            harness.owner.replaceDemand(DEMAND.copy(routeEpoch = 1))
+            runCurrent()
+            assertTrue(first.closed)
+            assertEquals(PanelAssistantTransportPhase.CONNECTED, harness.owner.status.phase)
+            assertNull(answer.await())
+            assertTrue((first.sent + second.sent).none { JSONObject(it).optString("type") == "panel_assistant/send_support_report" })
+        } finally { harness.owner.close() }
+    }
+
     @Test fun `a report the caller stopped waiting for is never sent`() = runTest {
-        val connection = FakeConnection(Ha.accepting(capabilities = listOf("support_report")))
+        val connection = FakeConnection(Ha.accepting(grantSupportReport = true))
         val harness = harness(connection)
         harness.owner.replaceDemand(DEMAND)
         runCurrent()
@@ -907,7 +924,7 @@ class PanelAssistantTransportOwnerTest {
         runCurrent()
 
         val hello = JSONObject(connection.sent.first())
-        assertEquals(listOf("state", "media", "unknown_state", "support_report"), hello.getJSONArray("capabilities").let { (0 until it.length()).map(it::getString) })
+        assertEquals(listOf("state", "media", "unknown_state"), hello.getJSONArray("capabilities").let { (0 until it.length()).map(it::getString) })
         assertEquals(listOf("relay1", "screen"), hello.getJSONArray("channels").let { (0 until it.length()).map { i -> it.getJSONObject(i).getString("channel") } })
         assertEquals(listOf("panel_assistant/hello", "full_begin", "full_end"), connection.sent.map(::kind))
         assertEquals("opaque-session", JSONObject(connection.sent[1]).getString("session"))
@@ -1171,7 +1188,7 @@ class PanelAssistantTransportOwnerTest {
         runCurrent()
 
         val hello = JSONObject(connection.sent.first())
-        assertEquals(listOf("state", "commands", "approval", "media", "unknown_state", "support_report"), hello.getJSONArray("capabilities").let { (0 until it.length()).map(it::getString) })
+        assertEquals(listOf("state", "commands", "approval", "media", "unknown_state"), hello.getJSONArray("capabilities").let { (0 until it.length()).map(it::getString) })
         assertEquals(listOf("panel_assistant/hello", "full_begin", "full_end"), connection.sent.map(::kind))
 
         connection.inbound.trySend(Ha.command("c1", "relay1", true))
@@ -1503,9 +1520,9 @@ class PanelAssistantTransportOwnerTest {
 
     @Test fun everyHelloOffersExactlyWhatIsWired() = runTest {
         for ((shadow, commands, expected) in listOf(
-            Triple(null, null, listOf("support_report")),
-            Triple(Shadow(listOf("relay1")).reporter, null, listOf("state", "media", "unknown_state", "support_report")),
-            Triple(null, ImmediateSink(), listOf("commands", "approval", "support_report")),
+            Triple(null, null, emptyList()),
+            Triple(Shadow(listOf("relay1")).reporter, null, listOf("state", "media", "unknown_state")),
+            Triple(null, ImmediateSink(), listOf("commands", "approval")),
         )) {
             val connection = FakeConnection(Ha.accepting())
             val harness = harness(connection, shadow = shadow, commands = commands)
@@ -1519,8 +1536,8 @@ class PanelAssistantTransportOwnerTest {
 
     @Test fun theSidebarCapabilitiesAreOfferedExactlyWhenManagementIsWired() = runTest {
         for ((management, expected) in listOf(
-            null to listOf("support_report"),
-            FakeManagement() to listOf("management", "ui_subscribe", "ui_bundle", "rest_retired", "support_report"),
+            null to emptyList(),
+            FakeManagement() to listOf("management", "ui_subscribe", "ui_bundle", "rest_retired"),
         )) {
             val connection = FakeConnection(Ha.accepting())
             val harness = harness(connection, management = management)
@@ -2056,6 +2073,8 @@ class PanelAssistantTransportOwnerTest {
             logs: JSONObject? = null,
             /** The reference a `send_support_report` answers; null answers `send_failed`, [HOLD] answers nothing. */
             supportReport: String? = "PA-482913",
+            /** Grant `support_report` in the hello result. */
+            grantSupportReport: Boolean = false,
         ): (JSONObject, FakeConnection) -> Unit = { frame, connection ->
             when (frame.getString("type")) {
                 "panel_assistant/hello" -> connection.inbound.trySend(
@@ -2073,6 +2092,7 @@ class PanelAssistantTransportOwnerTest {
                                 .put("channels", JSONObject().put("accepted", 0).put("unknown", JSONArray()))
                                 .apply { if (voiceStream != null) put("voice_stream_session", voiceStream) }
                                 .apply { if (logs != null) put("logs", JSONObject().put("sources", logs)) }
+                                .apply { if (grantSupportReport) put("support_report", JSONObject().put("version", 1)) }
                                 .apply { if (lifecycle != null) put("lifecycle", lifecycle) }
                                 .apply { if (expectedEntityCount != null) put("expected_entity_count", expectedEntityCount) }
                                 .apply {
