@@ -5,6 +5,7 @@ import io.panelassistant.android.Config
 import io.panelassistant.android.fakePreferences
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -58,6 +59,49 @@ class CdpRelayStateTest {
         assertEquals("needs-root", result)
         assertEquals(listOf(true), gateFree)
         assertEquals(listOf(false), relayMonitorHeld)
+    }
+
+    @Test fun hardenedSealCommittedDuringTheRootReadingSurvivesTheRefusal() = withAuthorityStore {
+        val prefs = fakePreferences()
+        val config = Config(prefs.instance)
+        val result = CdpRelay.start(ContextWrapper(null), config) {
+            // Hardened mode is entered and sealed while the reading runs with the gate free.
+            prefs.values[Config.SECURITY_MODE_PREF] = true
+            RemoteDebugSecurityTransitionGate.mutate { Unit }
+            assertTrue(RemoteDebugSecurityTransitionGate.sealHardened())
+            true
+        }
+        assertEquals("failed", result)
+        assertNotNull(RemoteDebugSecurityTransitionGate.hardenedAuthorityEpoch())
+    }
+
+    @Test fun steadyHardenedRefusalKeepsTheSeal() = withAuthorityStore {
+        val config = Config(fakePreferences(mapOf(Config.SECURITY_MODE_PREF to true)).instance)
+        RemoteDebugSecurityTransitionGate.mutate { Unit }
+        assertTrue(RemoteDebugSecurityTransitionGate.sealHardened())
+        val sealed = RemoteDebugSecurityTransitionGate.hardenedAuthorityEpoch()
+        assertEquals("failed", CdpRelay.start(ContextWrapper(null), config) { error("no root check in Hardened") })
+        assertEquals(sealed, RemoteDebugSecurityTransitionGate.hardenedAuthorityEpoch())
+    }
+
+    private fun withAuthorityStore(body: () -> Unit) {
+        val gate = RemoteDebugSecurityTransitionGate::class.java
+        val storeField = gate.getDeclaredField("authorityStore").apply { isAccessible = true }
+        val epochField = gate.getDeclaredField("epoch").apply { isAccessible = true }
+        val savedStore = storeField.get(null)
+        val savedEpoch = epochField.getLong(null)
+        val directory = kotlin.io.path.createTempDirectory("cdp-seal").toFile()
+        try {
+            var serial = 700L
+            storeField.set(null, RemoteDebugSecurityAuthorityStore(directory,
+                nextEpoch = { ++serial }, validRegularFile = { it.isFile },
+                chmod0600 = { true }, syncDirectory = { true }))
+            body()
+        } finally {
+            storeField.set(null, savedStore)
+            epochField.setLong(null, savedEpoch)
+            directory.deleteRecursively()
+        }
     }
 
     @Test fun acceptedLaunchIsNotRunningWhenChildProbeFails() {
