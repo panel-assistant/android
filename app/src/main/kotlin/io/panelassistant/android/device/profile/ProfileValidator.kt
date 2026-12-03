@@ -299,7 +299,7 @@ internal object ProfileValidator {
             setOf("/vendor/bin/siliconlabs_host"),
             issues,
         )
-        val relayClasses = setOf("/sys/class/relay", "/sys/class/st_relay", "/sys/class/strelay")
+        val relayClasses = setOf("/sys/class/relay", "/sys/class/st_relay", "/sys/class/strelay", "/sys/devices/platform/leds")
         validateAllowedPath(document.hardware.relayBase, "hardware.relay_base", relayClasses, issues)
         document.hardware.relayBaseFallbacks.forEachIndexed { index, path ->
             validateAllowedPath(path, "hardware.relay_base_fallbacks[$index]", relayClasses, issues)
