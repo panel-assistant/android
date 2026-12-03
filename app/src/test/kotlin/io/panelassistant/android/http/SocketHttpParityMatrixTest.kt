@@ -94,6 +94,9 @@ class SocketHttpParityMatrixTest {
             path = path.replace(match.value, all.optString(match.groupValues[1]))
             all.remove(match.groupValues[1])
         }
+        // Over HTTP the panel's own sign-in start also needs the one-time token its sign-in screen adds; the socket
+        // door has no such gate, so the request carries a fresh one, as the screen's would.
+        if (name == "ha.oauth.panel_start") all.put(HA_OAUTH_START_TOKEN_FIELD, PanelSignInStartTokens.shared.issue())
         val pairs = all.keys().asSequence().map { it to all.get(it).toString() }.toList()
         val response: HttpResponse = client.request(path) {
             method = HttpMethod.parse(route.method)
