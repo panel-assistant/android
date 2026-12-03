@@ -13,8 +13,7 @@ import io.panelassistant.android.hardware.GpioControlRelays
 import io.panelassistant.android.hardware.NativeGpioControl
 import io.panelassistant.android.util.MonotonicDeadline
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
+import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 
 /**
@@ -147,16 +146,16 @@ class RelayController(
 
     /** Leading named nodes the app opens for writing; their value format is not part of discovery. The
      *  probe is the write open itself, without creating, truncating or writing the node. */
-    private fun directOnlyRelayCount(base: String, nodes: List<String>): Int = nodes.takeWhile { name ->
-        val node = relayFile("$base/$name")
-        node.isFile && node.canRead() && try { openForWrite(node).close(); true } catch (_: Exception) { false }
-    }.size
+    private fun directOnlyRelayCount(base: String, nodes: List<String>): Int = try {
+        nodes.takeWhile { name ->
+            val node = relayFile("$base/$name")
+            node.isFile && node.canRead() && openLegacyRelayOutput(node).use { true }
+        }.size
+    } catch (_: Exception) { 0 }
 
-    /** The app-UID write open shared by the probe and every direct write; it never creates the node.
-     *  Only a write truncates, as `echo` does; the probe leaves the node untouched. */
-    private fun openForWrite(node: File, truncate: Boolean = false): FileChannel =
-        if (truncate) FileChannel.open(node.toPath(), StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)
-        else FileChannel.open(node.toPath(), StandardOpenOption.WRITE)
+    /** Open an existing sysfs attribute as the app UID without creating or truncating it. */
+    private fun openLegacyRelayOutput(node: File) =
+        Files.newOutputStream(node.toPath(), StandardOpenOption.WRITE)
 
     private fun relayNode(base: String, n: Int): String =
         DIRECT_ONLY_RELAY_NODES[base]?.let { "$base/${it[n - 1]}" } ?: "$base/relay$n"
@@ -201,7 +200,10 @@ class RelayController(
             val value = if (on) "1" else "0"
             val ok = if (directRelays) {
                 try {
-                    openForWrite(relayFile(relayNode(base, n)), truncate = true).use { it.write(ByteBuffer.wrap(value.toByteArray())) }
+                    val node = relayFile(relayNode(base, n))
+                    if (base in DIRECT_ONLY_RELAY_NODES) {
+                        openLegacyRelayOutput(node).use { it.write(value.toByteArray()) }
+                    } else node.writeText(value)
                     true
                 } catch (_: Exception) { false }
             } else root.writeSysfs(relayNode(base, n), value)
