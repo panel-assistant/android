@@ -642,7 +642,7 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 @media(max-width:600px){
   .frow{gap:8px}
   .frow .fctl{max-width:100%}
-  .frow .fctl:has(>input[type=text],>input[type=password],>input[type=search],>.ha-entity-picker){flex:1 1 100%}
+  .frow .fctl:has(>input[type=text],>input[type=password],>input[type=search],>.ha-entity-picker,textarea){flex:1 1 100%}
   .frow .fctl>input:is([type=text],[type=password],[type=search]){flex:1 1 auto;min-width:0}
   .frow .fctl>input[type=number]{min-width:0;width:6em}
   .frow.frow-compact .flabel{flex:1 1 0;min-width:0}

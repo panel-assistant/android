@@ -157,6 +157,21 @@ for (const browserName of BROWSERS) {
           (${unnecessarySplits.toString()})();
           return before.every((value, index) => parts[index].getAttribute('style') === value); })()`);
         assert.ok(restored, `${view.name}: the check must restore the row's style attributes`);
+        // A free-text field is exempt from the check because it takes the whole row on a phone; hold the CSS to
+        // that. The wake-word fallback (Home Assistant has not answered the list) is a text area in a wrapper.
+        if (view.name === 'phone-large') {
+          const fallback = await page.evaluate(() => {
+            const row = document.getElementById('cfg-voice_wake_words');
+            const control = row.querySelector(':scope>.fctl');
+            control.innerHTML = '<div class="voice-wake-words-picker"><textarea class="voice-wake-words-raw" rows="2">["okay_nabu"]</textarea></div>';
+            const style = getComputedStyle(row);
+            const room = row.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+            return { room, control: control.getBoundingClientRect().width,
+              below: control.getBoundingClientRect().top >= row.querySelector(':scope>.flabel').getBoundingClientRect().bottom - 2 };
+          });
+          assert.ok(fallback.below && fallback.control >= fallback.room - 1,
+            `the wake-word text area must take the whole row under its label on a phone: ${JSON.stringify(fallback)}`);
+        }
         await context.close();
       }
     } finally {
