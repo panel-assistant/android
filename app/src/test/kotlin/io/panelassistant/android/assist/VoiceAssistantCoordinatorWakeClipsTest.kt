@@ -70,7 +70,7 @@ class VoiceAssistantCoordinatorWakeClipsTest {
 
     private fun start() {
         dir = temporary.newFolder("wake-clips")
-        clips = WakeClips(dir, until = { Long.MAX_VALUE }, versionCode = 1, sync = {}).apply { grant(true) }
+        clips = WakeClips(dir, until = { Long.MAX_VALUE }, versionCode = 1, sync = {}).apply { grant(true, "owner") }
         coordinator = VoiceAssistantCoordinator(
             scope = scope,
             settings = { VoiceSettings(enabled = true, wakeWords = listOf("okay_nabu"), pipelines = emptyMap(), stopWord = stopWord) },

@@ -241,6 +241,8 @@ internal class PanelAssistantTransportOwner(
     private val logs: PanelAssistantLogs? = null,
     /** Wake clips to hand over (section 29); null makes no `wake_clips` offer. */
     private val wakeClips: io.panelassistant.android.assist.WakeClips? = null,
+    /** Moves each wake clip's WAV to the upload slot Panel Assistant opens for it, on the session's own credential. */
+    private val blobs: PanelAssistantBlobs = PanelAssistantBlobs(auth),
     private val notifications: PanelNotificationSink? = null,
     private val notificationAudio: PanelNotificationAudioSink? = null,
     private val notificationAudioAllowed: () -> Boolean = { true },
@@ -588,7 +590,9 @@ internal class PanelAssistantTransportOwner(
                                         }
                                     }
                                     logs?.open(outcome.session.logs.orEmpty(), outcome.session.logsStream)
-                                    wakeClips?.grant(outcome.session.wakeClips)
+                                    // Keyed like learned records: an access-token refresh keeps the queue, another account or
+                                    // Home Assistant deletes it.
+                                    wakeClips?.grant(outcome.session.wakeClips, io.panelassistant.android.HaConnectionRoutes.ownerKey(demand.credential))
                                     requests?.open(outcome.session.token, presenceOffer)
                                     bluetooth?.open(outcome.session.bluetooth)
                                     reporting?.open(
@@ -885,8 +889,22 @@ internal class PanelAssistantTransportOwner(
             }
         }
         val reportAnswers = HashMap<Long, CompletableDeferred<String?>>()
+        val clipBlobs = blobs.forSession(authenticated) { generation.get() == run }
+        // On the owner's scope, off the session loop: a PUT blocked in I/O must never hold the session's teardown.
+        val uploadClip: (io.panelassistant.android.assist.WakeClipUpload) -> Unit = { put ->
+            scope.launch(workerDispatcher) {
+                val ok = try {
+                    clipBlobs.upload(put.token, put.bytes, io.panelassistant.android.assist.WakeClips.CONTENT_TYPE) != null
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    false
+                }
+                wakeClips?.uploaded(put, ok, monotonicMillis())
+            }
+        }
         try {
-            sessionLoop(run, connection, session, reporting, filtering, loading, commanding, managing, frames, speaking, streaming, notifying, helloId, reportAnswers)
+            sessionLoop(run, connection, session, reporting, filtering, loading, commanding, managing, frames, speaking, streaming, notifying, helloId, reportAnswers, uploadClip)
         } finally {
             // A report handed over without an answer may or may not have been stored; the owner sees an error.
             reportAnswers.values.forEach { it.complete(null) }
@@ -916,6 +934,7 @@ internal class PanelAssistantTransportOwner(
         helloId: Long,
         // Support reports handed to Panel Assistant on this session, by request id; the caller fails the rest.
         reportAnswers: HashMap<Long, CompletableDeferred<String?>>,
+        uploadClip: (io.panelassistant.android.assist.WakeClipUpload) -> Unit,
     ): String {
         var nextMessageId = helloId + 1
         // Ids of command_result requests awaiting their result, kept apart from report_state results.
@@ -1057,6 +1076,7 @@ internal class PanelAssistantTransportOwner(
                     nextMessageId++
                     continue
                 }
+                wakeClips?.takeUpload()?.let(uploadClip)
                 val clip = wakeClips?.next(nextMessageId, now, session.token, PanelAssistantTransportProtocol.COMMAND_REPORT_WAKE_CLIP)
                 if (clip != null) {
                     send(clip)

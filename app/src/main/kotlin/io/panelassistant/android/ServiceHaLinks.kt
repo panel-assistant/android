@@ -299,6 +299,7 @@ internal class ServiceHaLinks(
             voiceStream = voiceStream,
             logs = panelAssistantLogs,
             wakeClips = wakeClips,
+            blobs = managementBlobs,
             bluetooth = panelAssistantBluetooth,
             requests = panelAssistantRequests,
             notifications = PanelNotificationRuntime,

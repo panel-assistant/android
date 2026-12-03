@@ -16,7 +16,6 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.Base64
 
 class WakeClipsTest {
     @get:Rule val temporary = TemporaryFolder()
@@ -27,11 +26,11 @@ class WakeClipsTest {
     private var ids = 0
     private lateinit var dir: File
 
-    private fun clips(max: Int = WakeClips.MAX_CLIPS): WakeClips {
+    private fun clips(max: Int = WakeClips.MAX_CLIPS, sync: (java.io.FileOutputStream) -> Unit = {}): WakeClips {
         if (!::dir.isInitialized) dir = temporary.newFolder("wake-clips")
         return WakeClips(
             dir, until = { until }, versionCode = 2930, storagePressure = { pressure }, clock = { now },
-            maxClips = max, sync = {}, newId = { "%032x".format(++ids) },
+            maxClips = max, sync = sync, newId = { "%032x".format(++ids) },
         )
     }
 
@@ -59,7 +58,7 @@ class WakeClipsTest {
     }
 
     @Test fun `the ring holds exactly the last three seconds ending at the hit, fewer when the stream is younger`() {
-        val c = clips().apply { grant(true) }
+        val c = clips().apply { grant(true, OWNER) }
         val heard = ArrayList<PcmFrame>()
         val tap = c.tap(object : PcmConsumer { override fun onFrame(frame: PcmFrame) { heard += frame } })
         push(tap, 0, 120)
@@ -75,7 +74,7 @@ class WakeClipsTest {
     }
 
     @Test fun `a gap in capture time starts the clip afresh`() {
-        val c = clips().apply { grant(true) }
+        val c = clips().apply { grant(true, OWNER) }
         val tap = c.tap(object : PcmConsumer { override fun onFrame(frame: PcmFrame) {} })
         push(tap, 0, 100)
         push(tap, 100, 20, offsetNs = 5_000_000_000L)
@@ -85,7 +84,7 @@ class WakeClipsTest {
     }
 
     @Test fun `read-time jitter of the real capture loop is not a gap`() {
-        val c = clips().apply { grant(true) }
+        val c = clips().apply { grant(true, OWNER) }
         val tap = c.tap(object : PcmConsumer { override fun onFrame(frame: PcmFrame) {} })
         // The capture loop stamps each frame when its read starts, so stamps wander by tens of milliseconds.
         for (n in 0 until 400) {
@@ -99,7 +98,7 @@ class WakeClipsTest {
         val c = clips()
         val ungranted = c.tap(object : PcmConsumer { override fun onFrame(frame: PcmFrame) {} })
         push(ungranted, 0, 50)
-        c.grant(true)
+        c.grant(true, OWNER)
         assertNull("frames heard before the grant were never kept", ungranted.take(activation))
 
         until = now - 1
@@ -111,7 +110,7 @@ class WakeClipsTest {
     }
 
     @Test fun `a finished clip is saved as a 16 kHz mono WAV and its metadata, atomically`() {
-        val c = clips().apply { grant(true) }
+        val c = clips().apply { grant(true, OWNER) }
         c.finished(take(c, frames = 30), commandFollowed = false)
         val names = dir.list()!!.sorted()
         assertEquals(listOf("%032x.json".format(1), "%032x.wav".format(1)), names)
@@ -129,19 +128,19 @@ class WakeClipsTest {
     }
 
     @Test fun `a full queue saves nothing more and never overwrites`() {
-        val c = clips().apply { grant(true) }
+        val c = clips().apply { grant(true, OWNER) }
         queue(c, 25)
         val before = dir.listFiles()!!.associate { it.name to it.readBytes().toList() }
         assertEquals(50, before.size)
         assertEquals("queue_full", c.status().get("paused"))
         assertFalse(c.collecting())
-        c.finished(WakeClipTake(ShortArray(10), activation, now), true)
+        c.finished(WakeClipTake(ShortArray(10), activation, now, OWNER), true)
         assertEquals(25, c.size())
         assertEquals(before, dir.listFiles()!!.associate { it.name to it.readBytes().toList() })
     }
 
     @Test fun `storage pressure saves nothing`() {
-        val c = clips().apply { grant(true) }
+        val c = clips().apply { grant(true, OWNER) }
         val clip = take(c)
         pressure = true
         c.finished(clip, true)
@@ -151,7 +150,7 @@ class WakeClipsTest {
     }
 
     @Test fun `the oldest clip is sent alone with the fields section 29 names`() {
-        val c = clips().apply { grant(true) }
+        val c = clips().apply { grant(true, OWNER) }
         queue(c, 2)
         val frame = JSONObject(requireNotNull(c.next(7, 0, "token", "panel_assistant/report_wake_clip")))
         assertEquals("panel_assistant/report_wake_clip", frame.getString("type"))
@@ -166,14 +165,148 @@ class WakeClipsTest {
         assertTrue(frame.getBoolean("command_followed"))
         assertEquals(2930, frame.getInt("version_code"))
         assertFalse(frame.has("recorded_at_ms"))
-        val wav = Base64.getDecoder().decode(frame.getString("wav"))
+        assertFalse("the owner key stays on the panel", frame.has("owner"))
+        assertFalse("the audio never rides a session frame", frame.has("wav"))
+        assertFalse(frame.has("upload"))
+        val wav = File(dir, "%032x.wav".format(1)).readBytes()
         assertEquals(WakeClips.sha256(wav), frame.getString("sha256"))
-        assertArrayEquals(File(dir, "%032x.wav".format(1)).readBytes(), wav)
+        assertEquals(wav.size, frame.getInt("bytes"))
         assertNull("one outstanding request", c.next(8, 0, "token", "t"))
     }
 
+    private fun slot(c: WakeClips, id: Long, clip: String, path: String = PATH) =
+        c.result(id, 0, true, JSONObject().put("clip", clip).put("upload", path), null)
+
+    @Test fun `an upload slot moves the WAV by PUT, then a report naming the path is stored and deletes the clip`() {
+        val c = clips().apply { grant(true, OWNER) }
+        queue(c, 2)
+        val clip = "%032x".format(1)
+        val first = JSONObject(c.next(1, 0, "s", "t")!!)
+        assertTrue(slot(c, 1, clip))
+        assertNull("nothing is sent while the PUT is due", c.next(2, 0, "s", "t"))
+        val put = requireNotNull(c.takeUpload())
+        assertNull("the PUT is taken once", c.takeUpload())
+        assertEquals("u4lbZp1y6wVKw3ZQx7_3iA", put.token)
+        assertArrayEquals(File(dir, "$clip.wav").readBytes(), put.bytes)
+        assertNull("nothing is sent while the PUT runs", c.next(2, 0, "s", "t"))
+        assertNull("no busy deadline while the PUT runs", c.deadline())
+        c.uploaded(put, ok = true, now = 0)
+        val confirm = JSONObject(c.next(3, 0, "s", "t")!!)
+        assertEquals(clip, confirm.getString("clip"))
+        assertEquals(PATH, confirm.getString("upload"))
+        assertEquals(first.getString("sha256"), confirm.getString("sha256"))
+        assertEquals(first.getInt("bytes"), confirm.getInt("bytes"))
+        assertFalse(confirm.has("wav"))
+        assertEquals(2, c.size())
+        c.result(3, 0, true, JSONObject().put("clip", clip).put("stored", true), null)
+        assertEquals(1, c.size())
+        assertFalse(File(dir, "$clip.wav").exists())
+        assertFalse("the next clip starts at step 1", JSONObject(c.next(4, 0, "s", "t")!!).has("upload"))
+    }
+
+    @Test fun `a failed PUT keeps the clip and starts again at step 1 after a backoff`() {
+        val c = clips().apply { grant(true, OWNER) }
+        queue(c, 1)
+        val clip = "%032x".format(1)
+        c.next(1, 0, "s", "t")
+        slot(c, 1, clip)
+        c.uploaded(requireNotNull(c.takeUpload()), ok = false, now = 0)
+        assertEquals(1, c.size())
+        assertNull(c.next(2, 500, "s", "t"))
+        val retry = JSONObject(c.next(3, 1_000, "s", "t")!!)
+        assertFalse(retry.has("upload"))
+    }
+
+    @Test fun `a store failure after the PUT keeps the clip and starts again at step 1`() {
+        val c = clips().apply { grant(true, OWNER) }
+        queue(c, 1)
+        val clip = "%032x".format(1)
+        c.next(1, 0, "s", "t")
+        slot(c, 1, clip)
+        c.uploaded(requireNotNull(c.takeUpload()), ok = true, now = 0)
+        assertTrue(JSONObject(c.next(2, 0, "s", "t")!!).has("upload"))
+        c.result(2, 0, false, null, "wake_clip_store_failed")
+        assertEquals(1, c.size())
+        assertFalse(JSONObject(c.next(3, 1_000, "s", "t")!!).has("upload"))
+    }
+
+    @Test fun `an upload path outside the blob view is never PUT`() {
+        val c = clips().apply { grant(true, OWNER) }
+        queue(c, 1)
+        val clip = "%032x".format(1)
+        for ((n, path) in listOf("https://elsewhere.example/api/panel_assistant/blob/u4lbZp1y6wVKw3ZQx7_3iA", "/api/other/u4lbZp1y6wVKw3ZQx7_3iA", "/api/panel_assistant/blob/short").withIndex()) {
+            val id = n.toLong() * 2 + 1
+            assertNotNull(c.next(id, n * 120_000L, "s", "t"))
+            c.result(id, n * 120_000L, true, JSONObject().put("clip", clip).put("upload", path), null)
+            assertNull(path, c.takeUpload())
+        }
+        assertEquals(1, c.size())
+    }
+
+    @Test fun `a session that ends while the PUT runs abandons it, and its late end changes nothing`() {
+        val c = clips().apply { grant(true, OWNER) }
+        queue(c, 1)
+        val clip = "%032x".format(1)
+        c.next(1, 0, "s", "t")
+        slot(c, 1, clip)
+        val put = requireNotNull(c.takeUpload())
+        c.disconnect()
+        c.grant(true, OWNER)
+        c.uploaded(put, ok = true, now = 0)
+        assertFalse("the new session starts at step 1", JSONObject(c.next(2, 0, "s", "t")!!).has("upload"))
+    }
+
+    @Test fun `a save whose sync fails stores nothing and leaves nothing, and the next save works`() {
+        var failing = true
+        val c = clips(sync = { if (failing) throw java.io.IOException("sync failed") }).apply { grant(true, OWNER) }
+        queue(c, 26)
+        assertEquals(0, c.size())
+        assertEquals(emptyList<String>(), dir.list()!!.toList())
+        failing = false
+        queue(c, 1)
+        assertEquals(1, c.size())
+        assertEquals(2, dir.list()!!.size)
+    }
+
+    @Test fun `a metadata write that fails after the WAV is in place leaves neither half`() {
+        var syncs = 0
+        val c = clips(sync = { if (++syncs == 2) throw java.io.IOException("sync failed") }).apply { grant(true, OWNER) }
+        queue(c, 1)
+        assertEquals(0, c.size())
+        assertEquals(emptyList<String>(), dir.list()!!.toList())
+        queue(c, 1)
+        assertEquals(1, c.size())
+    }
+
+    @Test fun `a hello from another owner deletes the queue and grant recorded under the first`() {
+        val c = clips().apply { grant(true, OWNER) }
+        queue(c, 3)
+        val pending = take(c)
+        c.disconnect()
+        c.grant(true, OTHER)
+        assertEquals(0, c.size())
+        assertEquals("none of the first owner's clips remain", emptyList<String>(), dir.list()!!.toList())
+        c.finished(pending, true)
+        assertEquals("a wake heard under the first owner is not kept for the second", 0, c.size())
+        queue(c, 1)
+        val restarted = clips()
+        assertEquals("the queue is the second owner's", 1, restarted.size())
+        restarted.grant(true, OTHER)
+        assertEquals(1, restarted.size())
+    }
+
+    @Test fun `a hello from the same owner keeps the queue, across a restart and a withheld grant`() {
+        val c = clips().apply { grant(true, OWNER) }
+        queue(c, 2)
+        c.grant(false, OWNER)
+        val restarted = clips()
+        restarted.grant(true, OWNER)
+        assertEquals(2, restarted.size())
+        assertEquals("%032x".format(1), JSONObject(restarted.next(1, 0, "s", "t")!!).getString("clip"))
+    }
+
     @Test fun `a stored answer naming the clip deletes it, duplicate or not`() {
-        val c = clips().apply { grant(true) }
+        val c = clips().apply { grant(true, OWNER) }
         queue(c, 2)
         assertNotNull(c.next(1, 0, "s", "t"))
         assertTrue(c.result(1, 0, true, JSONObject().put("clip", "%032x".format(1)).put("stored", true), null))
@@ -187,7 +320,7 @@ class WakeClipsTest {
     }
 
     @Test fun `a success naming another clip keeps it`() {
-        val c = clips().apply { grant(true) }
+        val c = clips().apply { grant(true, OWNER) }
         queue(c, 1)
         c.next(1, 0, "s", "t")
         c.result(1, 0, true, JSONObject().put("clip", "%032x".format(9)).put("stored", true), null)
@@ -198,7 +331,7 @@ class WakeClipsTest {
     }
 
     @Test fun `an invalid clip is dropped`() {
-        val c = clips().apply { grant(true) }
+        val c = clips().apply { grant(true, OWNER) }
         queue(c, 1)
         c.next(1, 0, "s", "t")
         c.result(1, 0, false, null, "wake_clip_invalid")
@@ -207,19 +340,19 @@ class WakeClipsTest {
     }
 
     @Test fun `a refused grant keeps the clip and waits for a hello that grants again`() {
-        val c = clips().apply { grant(true) }
+        val c = clips().apply { grant(true, OWNER) }
         queue(c, 1)
         c.next(1, 0, "s", "t")
         c.result(1, 0, false, null, "wake_clips_not_granted")
         assertEquals(1, c.size())
         assertNull(c.next(2, 120_000, "s", "t"))
         assertEquals("not_granted", c.status().get("paused"))
-        c.grant(true)
+        c.grant(true, OWNER)
         assertEquals("%032x".format(1), JSONObject(c.next(3, 120_000, "s", "t")!!).getString("clip"))
     }
 
     @Test fun `a failed store is kept and retried after a backoff, never in a loop`() {
-        val c = clips().apply { grant(true) }
+        val c = clips().apply { grant(true, OWNER) }
         queue(c, 1)
         c.next(1, 0, "s", "t")
         c.result(1, 0, false, null, "wake_clip_store_failed")
@@ -234,7 +367,7 @@ class WakeClipsTest {
     }
 
     @Test fun `an unanswered request is kept and retried after the timeout and a backoff`() {
-        val c = clips().apply { grant(true) }
+        val c = clips().apply { grant(true, OWNER) }
         queue(c, 1)
         c.next(1, 0, "s", "t")
         assertEquals(WakeClips.ACK_TIMEOUT_MS, c.deadline())
@@ -248,41 +381,41 @@ class WakeClipsTest {
     }
 
     @Test fun `without a grant nothing is sent`() {
-        val c = clips().apply { grant(true) }
+        val c = clips().apply { grant(true, OWNER) }
         queue(c, 1)
-        c.grant(false)
+        c.grant(false, OWNER)
         assertNull(c.next(1, 0, "s", "t"))
         assertEquals("not_granted", c.status().get("paused"))
     }
 
     @Test fun `while Panel Assistant is away clips keep queuing and go over once it is back`() {
-        val c = clips().apply { grant(true) }
+        val c = clips().apply { grant(true, OWNER) }
         c.disconnect()
         queue(c, 2)
         assertEquals("captured while away", 2, c.size())
         assertNull("nothing is sent without a session", c.next(1, 0, "s", "t"))
         assertEquals(true, c.status().get("collecting"))
-        c.grant(true)
+        c.grant(true, OWNER)
         assertNotNull(c.next(2, 0, "s", "t"))
     }
 
     @Test fun `the grant outlives a restart until a hello withholds it`() {
-        clips().grant(true)
+        clips().grant(true, OWNER)
         val restarted = clips()
         assertEquals(true, restarted.status().get("available"))
         queue(restarted, 1)
         assertEquals("a restart while Home Assistant is down still captures", 1, restarted.size())
-        restarted.grant(false)
+        restarted.grant(false, OWNER)
         assertEquals(false, clips().status().get("available"))
     }
 
     @Test fun `a restart reloads the queue in recorded order and clears partial writes`() {
-        val first = clips().apply { grant(true) }
+        val first = clips().apply { grant(true, OWNER) }
         queue(first, 3)
         File(dir, "%032x.wav.tmp".format(9)).writeText("partial")
         File(dir, "%032x.wav".format(8)).writeBytes(ByteArray(10))
         File(dir, "%032x.json".format(7)).writeText(JSONObject().put("clip", "%032x".format(7)).toString())
-        val reloaded = clips().apply { grant(true) }
+        val reloaded = clips().apply { grant(true, OWNER) }
         assertEquals(3, reloaded.size())
         assertEquals(6, dir.list()!!.size)
         val order = (1..3).map { id ->
@@ -303,4 +436,10 @@ class WakeClipsTest {
     }
 
     private fun ok(v: io.panelassistant.android.config.Validation) = (v as io.panelassistant.android.config.Validation.Ok).normalized
+
+    private companion object {
+        const val OWNER = "owner-a"
+        const val OTHER = "owner-b"
+        const val PATH = "/api/panel_assistant/blob/u4lbZp1y6wVKw3ZQx7_3iA"
+    }
 }
