@@ -36,6 +36,7 @@
     "page.install": "GET /install", "page.logs": "GET /logs", "page.entities": "GET /entities",
     "health": "GET /health",
     "diag": "GET diag",
+    "support_report": "POST support-report",
     "openapi.json": "GET openapi.json",
     "action.dashboard": ["POST action", { f: { a: "dashboard" } }],
     "action": "POST action",
@@ -152,6 +153,8 @@
   var LONG_DEADLINE_MS = {
     backup: 120000, restore: 120000, "config.import": 120000, "install.apk": 120000,
     screenshot: 120000, "config.export": 120000, "dashboard.entities.export": 120000,
+    // Building the report and the upload's own connect and read timeouts (SupportReport.kt), with headroom.
+    support_report: 40000,
   };
   var BLOB_LIMIT = 256 * 1024;
 

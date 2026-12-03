@@ -25,6 +25,7 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
             key in REST_API_PENDING_TRANSLATION ||
             // The Configure Gestures card has explicit English fallback records pending its translation pass.
             gesturesPendingTranslation(key) ||
+            key.startsWith(SUPPORT_REPORT_PENDING_TRANSLATION) ||
             EarlyAccessReviewHold.holds(locale, key, translated)
 }
 
@@ -52,6 +53,8 @@ internal val REST_API_PENDING_TRANSLATION = setOf(
     // The API Explorer's network note, reworded when REST became off by default.
     "api.intro.network",
 )
+/** Send to the developer on the dashboard (1.0.7); the translation pass that reviews these removes this prefix. */
+private const val SUPPORT_REPORT_PENDING_TRANSLATION = "dashboard.support_report."
 
 class ReleaseReadinessContractTest {
     // Source-text reason: loads the shipped i18n catalogues as input data.
