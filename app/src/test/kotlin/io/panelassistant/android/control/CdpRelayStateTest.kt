@@ -32,6 +32,34 @@ class CdpRelayStateTest {
         assertEquals(0, checks)
     }
 
+    @Test fun modeOpenedAfterTheEarlyReadTakesARootReadingOutsideBothLocks() {
+        val prefs = fakePreferences(mapOf(Config.SECURITY_MODE_PREF to true))
+        val config = Config(prefs.instance)
+        val gateFree = mutableListOf<Boolean>()
+        val relayMonitorHeld = mutableListOf<Boolean>()
+        var result: String? = null
+        val request = Thread({
+            result = CdpRelay.start(ContextWrapper(null), config) {
+                gateFree += transitionGateFreeForAnotherThread()
+                relayMonitorHeld += Thread.holdsLock(CdpRelay)
+                false
+            }
+        }, "relay-start")
+        RemoteDebugSecurityTransitionGate.withLock {
+            // The request reads Hardened before the gate, then waits for the gated check.
+            request.start()
+            val deadline = System.currentTimeMillis() + 2_000L
+            while (request.state != Thread.State.BLOCKED && System.currentTimeMillis() < deadline) Thread.sleep(1)
+            assertEquals(Thread.State.BLOCKED, request.state)
+            prefs.values[Config.SECURITY_MODE_PREF] = false
+            assertFalse(config.hardenedSecurityEnabled)
+        }
+        request.join(5_000L)
+        assertEquals("needs-root", result)
+        assertEquals(listOf(true), gateFree)
+        assertEquals(listOf(false), relayMonitorHeld)
+    }
+
     @Test fun acceptedLaunchIsNotRunningWhenChildProbeFails() {
         val state = RelayProcessState(probe = { RelayExposureState.ABSENT })
         assertFalse(state.start { true })

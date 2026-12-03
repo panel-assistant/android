@@ -100,6 +100,9 @@ object CdpRelay {
     const val PORT = 9222
     private const val ROOT_DIR = "/data/local/.hapaneld-cdp"
     private const val BIN = "$ROOT_DIR/cdprelay"
+    // One pass for the steady case, a second when the mode opens after the early read; a third covers a
+    // further flip back to Hardened and open again, after which the request is reported failed.
+    private const val START_MODE_ATTEMPTS = 3
 
     private val process = RelayProcessState(
         probe = ::probeStatusExposure,
@@ -145,12 +148,23 @@ object CdpRelay {
     internal fun start(ctx: Context, config: Config, rootAvailable: () -> Boolean): String {
         // Outside the gate and this monitor: a slow first su check must not hold up other transitions.
         // Hardened mode still refuses before any su check; the check under the gate below stays the authority.
-        val rooted = !config.hardenedSecurityEnabled && rootAvailable()
-        return RemoteDebugSecurityTransitionGate.mutate { synchronized(this) {
+        // If the mode leaves Hardened after the early read, the gated check below finds no reading, and
+        // the request takes one outside both locks and re-reads the mode under the gate.
+        var rooted: Boolean? = null
+        repeat(START_MODE_ATTEMPTS) {
+            if (rooted == null && !config.hardenedSecurityEnabled) rooted = rootAvailable()
+            startGated(ctx, config, rooted)?.let { return it }
+        }
+        return "failed"
+    }
+
+    private fun startGated(ctx: Context, config: Config, rooted: Boolean?): String? =
+        RemoteDebugSecurityTransitionGate.mutate { synchronized(this) {
             // A DevTools relay would allow its LAN client to drive an authenticated browser after the one
             // physical approval has been consumed. It is therefore incompatible with Hardened mode, and
             // this check shares the transition lock so a Relaxed-mode request cannot race mode entry.
             if (config.hardenedSecurityEnabled) return@mutate "failed"
+            if (rooted == null) return@mutate null // mode opened after the early read: take a reading
             if (!rooted) return@mutate "needs-root"
             val name = socketName(ctx) ?: return@mutate "no-socket" // WebView debugging not enabled
             val bin = extractBinary(ctx) ?: return@mutate "no-binary"
@@ -163,7 +177,6 @@ object CdpRelay {
             Log.i(TAG, "start relay ($name) -> $ok")
             if (ok) "started" else "failed"
         } }
-    }
 
     fun stop(): Boolean = RemoteDebugSecurityTransitionGate.mutate { synchronized(this) { stopLocked() } }
 
