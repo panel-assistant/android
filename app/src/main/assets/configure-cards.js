@@ -601,12 +601,11 @@
 
   function playWakeClip(id, button) {
     button.disabled = true;
+    // Panel Assistant answers with a short-lived signed link, so the audio never rides a logged WebSocket frame.
     wakeClipAction("voice.wake_clips.get", { clip: id }).then(function (body) {
-      var binary = atob(String(body.wav || "")), bytes = new Uint8Array(binary.length);
-      for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-      var url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
-      var audio = new Audio(url);
-      audio.onended = audio.onerror = function () { URL.revokeObjectURL(url); button.disabled = false; };
+      if (!body.url) { button.disabled = false; return; }
+      var audio = new Audio(String(body.url));
+      audio.onended = audio.onerror = function () { button.disabled = false; };
       return audio.play();
     }).catch(function () { button.disabled = false; });
   }

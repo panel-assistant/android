@@ -8,14 +8,15 @@ import { i18nBridge } from './fixtures/i18n-bridge.mjs';
 import { chrome, json, startHarness as startHarnessWith } from './fixtures/browser-harness.mjs';
 
 // In the sidebar the clip ops go to Panel Assistant, which answers them itself; the stub records them.
-const RELAY_STUB = `<script>window.wakeClipOps=[];(function(){var real=window.PaneldTransport.request;
+const RELAY_STUB = `<script>window.wakeClipOps=[];window.played=[];(function(){var real=window.PaneldTransport.request;
+  var RealAudio=window.Audio;window.Audio=function(src){window.played.push(src);return new RealAudio(src);};
   var clips=[];for(var n=0;n<7;n++)clips.push({clip:("0000000000000000000000000000000"+n).slice(-32),recorded_at:new Date(Date.UTC(2026,11,3,14,n)).toISOString(),wake_word:"okay_nabu",phrase:"Okay Nabu",score:0.97,cutoff:0.9,command_followed:n%2===0});
   window.PaneldTransport.request=function(op,args){
     if(op.indexOf("voice.wake_clips.")!==0)return real.apply(this,arguments);
     window.wakeClipOps.push([op,JSON.stringify(args||{})]);
     var r={};
     if(op==="voice.wake_clips.list")r={count:clips.length,bytes:clips.length*96044,clips:clips.slice().reverse().slice(0,(args&&args.limit)||50)};
-    if(op==="voice.wake_clips.get")r={clip:args.clip,wav:""};
+    if(op==="voice.wake_clips.get")r={clip:args.clip,url:"/api/panel_assistant/wake_clips/e/"+args.clip+"?authSig=x"};
     if(op==="voice.wake_clips.delete")r={deleted:1};
     if(op==="voice.wake_clips.download")r={url:"#download"};
     return Promise.resolve({outcome:"applied",result:r});
@@ -129,6 +130,8 @@ for (const engine of engines) {
     assert.equal(asked, 1);
     await voice(page).getByRole('button', { name: 'Play' }).first().click();
     await page.waitForFunction(() => window.wakeClipOps.some(([op]) => op === 'voice.wake_clips.get'));
+    await page.waitForFunction(() => window.played.length > 0);
+    assert.deepEqual(await page.evaluate(() => window.played), ['/api/panel_assistant/wake_clips/e/00000000000000000000000000000006?authSig=x'], 'plays the signed link Panel Assistant returned');
     await voice(page).getByRole('button', { name: 'Download all' }).click();
     await page.waitForFunction(() => window.wakeClipOps.some(([op]) => op === 'voice.wake_clips.download'));
     assert.deepEqual(relayed, [], 'no clip op reaches the panel');
