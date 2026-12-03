@@ -33,6 +33,11 @@ import java.io.File
  * Discovery is read-only and requires contiguous binary relay nodes. Otherwise passive observations
  * use fixed helper reads and explicit writes go through [Su]. Lazy GPIO preparation always uses [Su].
  *
+ * Legacy Shelly Wall Displays (the X2, `pegasus`) switch their one relay through
+ * `/sys/devices/platform/leds/red_enable`. That base is direct-only ([DIRECT_ONLY_RELAY_NODES]): its
+ * relay is offered only when the app can open the node for reading and writing, and it never reaches
+ * the helper or root.
+ *
  * ⚠️ UNTESTED on hardware — derived from the vendor paths reported in
  * seaky/nspanel_pro_tools_apk#98 + two stock firmware images; no S9E was available to validate. These
  * switch **mains loads**, so treat as experimental until confirmed on a real unit.
@@ -87,6 +92,14 @@ class RelayController(
         try {
             var probeFailed = false
             for (candidate in candidateBases) {
+                DIRECT_ONLY_RELAY_NODES[candidate]?.let { nodes ->
+                    val count = directOnlyRelayCount(candidate, nodes)
+                    if (count > 0) {
+                        cost.work(units = adopt(candidate, count, direct = true).toLong())
+                        return
+                    }
+                    continue
+                }
                 // Keep direct I/O inside the same reviewed class allowlist as helper observations.
                 val relayClass = HelperRelayClass.fromSysfsBase(candidate)
                 if (relayClass == null) {
@@ -104,15 +117,7 @@ class RelayController(
                     continue
                 }
                 if (count > 0) {
-                    val offered = relayCap?.let { minOf(count, it) } ?: count
-                    synchronized(this) {
-                        if (resolvedRelayCount == null) {
-                            resolvedBase = candidate
-                            directRelays = directCount != null
-                            resolvedRelayCount = offered
-                        }
-                    }
-                    cost.work(units = offered.toLong())
+                    cost.work(units = adopt(candidate, count, direct = directCount != null).toLong())
                     return
                 }
             }
@@ -124,6 +129,26 @@ class RelayController(
             cost.close()
         }
     }
+
+    private fun adopt(base: String, count: Int, direct: Boolean): Int {
+        val offered = relayCap?.let { minOf(count, it) } ?: count
+        synchronized(this) {
+            if (resolvedRelayCount == null) {
+                resolvedBase = base
+                directRelays = direct
+                resolvedRelayCount = offered
+            }
+        }
+        return offered
+    }
+
+    /** Leading named nodes the app can read and write; their value format is not part of discovery. */
+    private fun directOnlyRelayCount(base: String, nodes: List<String>): Int = try {
+        nodes.takeWhile { name -> relayFile("$base/$name").let { it.isFile && it.canRead() && it.canWrite() } }.size
+    } catch (_: Exception) { 0 }
+
+    private fun relayNode(base: String, n: Int): String =
+        DIRECT_ONLY_RELAY_NODES[base]?.let { "$base/${it[n - 1]}" } ?: "$base/relay$n"
 
     /** Access checks run as the app UID. Never write a node merely to discover capabilities. */
     private fun directRelayCount(base: String): Int? = try {
@@ -164,8 +189,8 @@ class RelayController(
         try {
             val value = if (on) "1" else "0"
             val ok = if (directRelays) {
-                try { relayFile("$base/relay$n").writeText(value); true } catch (_: Exception) { false }
-            } else root.writeSysfs("$base/relay$n", value)
+                try { relayFile(relayNode(base, n)).writeText(value); true } catch (_: Exception) { false }
+            } else root.writeSysfs(relayNode(base, n), value)
             if (ok) outcome = FeatureCostOutcome.SUCCESS
             return ok
         } finally {
@@ -185,11 +210,13 @@ class RelayController(
     fun read(n: Int): Boolean? {
         if (n !in 1..count()) return null
         if (gpioRelays.isNotEmpty()) return gpioControl.read(gpioRelays[n - 1])
-        val relayClass = resolvedBase?.let(HelperRelayClass::fromSysfsBase) ?: return null
+        val base = resolvedBase ?: return null
+        val relayClass = HelperRelayClass.fromSysfsBase(base)
+        if (!directRelays && relayClass == null) return null
         val cost = FeatureCosts.registry.beginSynchronous(FeatureCostOperation.RELAY_STATE_READ)
         var outcome = FeatureCostOutcome.SUCCESS
         return try {
-            (if (directRelays) readDirect(relayFile("${relayClass.sysfsBase}/relay$n"))
+            (if (directRelays || relayClass == null) readDirect(relayFile(relayNode(base, n)))
             else daemon.relayRead(relayClass, n)).also { if (it == null) outcome = FeatureCostOutcome.FAILURE }
         } catch (failure: Exception) {
             outcome = FeatureCostOutcome.FAILURE
@@ -316,5 +343,10 @@ class RelayController(
 
     private companion object {
         const val BUTTON_LED_COUNT = 4
+
+        // Reviewed relay nodes outside a relay class, relay 1 first, driven only by direct app-UID I/O.
+        // green_enable and gpioN_enable on the same base are deliberately absent: on the X2 green_enable
+        // switches the same single relay (android #228).
+        val DIRECT_ONLY_RELAY_NODES = mapOf("/sys/devices/platform/leds" to listOf("red_enable"))
     }
 }

@@ -1,6 +1,6 @@
 schema: 2
 id: shelly-wall-display
-version: 2.1.3
+version: 2.2.0
 display_name: Shelly Wall Display (legacy)
 soc_class: "Model-dependent (known: MT6580 / SC7731E)"
 metadata:
@@ -10,11 +10,12 @@ metadata:
   maturity: experimental
   limitations:
     - SoC, relay, proximity, Recents, and display details vary by model and still need live-hardware confirmation.
-    - On-board relays are not exposed because no safe supported local control path is known.
+    - One on-board relay is offered through /sys/devices/platform/leds/red_enable only when the app can read and write that node, as reported on the Wall Display X2. Other models, and firmware that refuses the app access, show no relay.
 requires:
   min_core_version: 0.9.5-rc1
   drivers:
     - screen.brightness-zero
+    - relay.sysfs
     - sensor.android
 match:
   # Match values are derived from the legacy Shelly Wall Display firmware identity.
@@ -78,6 +79,9 @@ hardware:
     transfer: identity
   screen_off: brightness-zero
   has_button_backlight: false
+  # The X2 has one relay; green_enable switches the same relay, so only red_enable is driven.
+  relay_base: /sys/devices/platform/leds
+  relay_count: 1
 sensors:
   light_technology: Ambient light
   cht8305: false
