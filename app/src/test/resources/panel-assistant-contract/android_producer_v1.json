@@ -136,7 +136,8 @@
           "ui_bundle",
           "rest_retired",
           "unknown_state",
-          "logs"
+          "logs",
+          "support_report"
         ],
         "unsupported": [
           "camera_snapshot",
@@ -166,7 +167,7 @@
           "family": "relay",
           "force_update": false
         }],
-        "contract_digest": "649abf9c68267a97f7a0df42be31511f6233304b1dbe57c9184e6b0b19c7a08b",
+        "contract_digest": "644cb9e2e652566f5b9cd6c795029474836832be3f5d1370905e0a878855c002",
         "id": 1,
         "type": "panel_assistant/hello",
         "did": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
@@ -225,6 +226,15 @@
         "channel": "button",
         "id": 5,
         "type": "panel_assistant/report_event"
+      }
+    },
+    {
+      "name": "send_support_report",
+      "message": {
+        "report": "# Panel Assistant support report\n\n```text\nreport.kind: panel_app\npanel_app.version: 0.9.8-rc2\n```",
+        "session": "fixture-session",
+        "id": 6,
+        "type": "panel_assistant/send_support_report"
       }
     }
   ],

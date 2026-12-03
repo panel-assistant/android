@@ -18,6 +18,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.advanceTimeBy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,6 +38,9 @@ class SupportReportTest {
     private var status = 201
     private var reply = """{"id":"PA-482913","received":"2026-12-03T10:00:00Z"}"""
     private var location: String? = null
+    /** What the panel's session to Panel Assistant does with a report: null means no session takes it. */
+    private var viaPanelAssistant: (String) -> kotlinx.coroutines.CompletableDeferred<String?>? = { null }
+    private val handedOver = CopyOnWriteArrayList<String>()
 
     private val intake: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/api/support-report") { exchange ->
@@ -73,7 +78,9 @@ class SupportReportTest {
             paneldRoot({ emptySet() }, { false }, { "/setup" }) {
                 table?.let { serveOperations(it) }
                 route("/api/v1") {
-                    supportReportRoutes(report = build, upload = { PanelSupportReport.upload(it, intakeUrl) })
+                    supportReportRoutes(report = build) { body ->
+                        PanelSupportReport.send(body, viaPanelAssistant, { PanelSupportReport.upload(it, intakeUrl) })
+                    }
                 }
             }
         }
@@ -156,7 +163,9 @@ class SupportReportTest {
         application {
             paneldRoot({ emptySet() }, { false }, { "/setup" }) {
                 route("/api/v1") {
-                    supportReportRoutes(report = { report() }, upload = { PanelSupportReport.upload(it, "http://127.0.0.1:$closed/api/support-report") })
+                    supportReportRoutes(report = { report() }) { body ->
+                        PanelSupportReport.send(body, { null }, { PanelSupportReport.upload(it, "http://127.0.0.1:$closed/api/support-report") })
+                    }
                 }
             }
         }
@@ -188,5 +197,33 @@ class SupportReportTest {
         location = "http://127.0.0.1:${intake.address.port}/elsewhere"
         assertNull(PanelSupportReport.upload(report(), intakeUrl))
         assertEquals(emptyList<String>(), redirectHits.toList())
+    }
+
+    @Test fun `a panel whose session takes reports sends through Panel Assistant and never to the internet`() = testApplication {
+        viaPanelAssistant = { body -> handedOver += body; kotlinx.coroutines.CompletableDeferred("PA-777777") }
+        val built = report()
+        mount { built }
+        val response = client.post("/api/v1/support-report")
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertEquals("PA-777777", JSONObject(response.bodyAsText()).getString("id"))
+        assertEquals(listOf(built), handedOver.toList())
+        assertEquals(emptyList<Pair<String, String>>(), received.toList())
+    }
+
+    @Test fun `a report Panel Assistant could not send is an error and is not uploaded again from the panel`() = testApplication {
+        viaPanelAssistant = { body -> handedOver += body; kotlinx.coroutines.CompletableDeferred<String?>(null) }
+        mount()
+        val response = client.post("/api/v1/support-report")
+        assertEquals(HttpStatusCode.BadGateway, response.status)
+        assertEquals(1, handedOver.size)
+        assertEquals(emptyList<Pair<String, String>>(), received.toList())
+    }
+
+    @Test fun `the panel stops waiting for Panel Assistant after its timeout and withdraws the report`() = kotlinx.coroutines.test.runTest {
+        val handed = kotlinx.coroutines.CompletableDeferred<String?>()
+        val sent = async { PanelSupportReport.send("body", { handed }, { error("no direct upload") }) }
+        advanceTimeBy(PanelSupportReport.VIA_PANEL_ASSISTANT_TIMEOUT_MS + 1)
+        assertNull(sent.await())
+        assertTrue(handed.isCompleted)
     }
 }

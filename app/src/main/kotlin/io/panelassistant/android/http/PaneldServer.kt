@@ -618,7 +618,9 @@ class PaneldServer internal constructor(
                         logApp, logSystem, logWebView, webViewConsoleEnabled, systemLogAvailable,
                         admitActiveRead = { admitActiveRead(it) },
                     )
-                    supportReportRoutes(report = ::supportReport)
+                    supportReportRoutes(report = ::supportReport) { body ->
+                        PanelSupportReport.send(body, { panelAssistantTransport?.sendSupportReport(it) })
+                    }
                     powerSafetyRoutes(
                         config, powerSafety,
                         powerSafetyAdvisory = { pageHealth.powerSafetyAdvisory(managementObservations.snapStaleOk().privilege, { profile.appCanSu }, powerSafety) },

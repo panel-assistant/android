@@ -147,6 +147,8 @@ internal object PanelAssistantTransportProtocol {
     const val COMMAND_COMMAND_RESULT = "panel_assistant/command_result"
     const val COMMAND_RESTART_NOTICE = "panel_assistant/restart_notice"
     const val COMMAND_REPORT_EVENT = "panel_assistant/report_event"
+    /** Hand a rendered support report to Panel Assistant, which uploads it and answers the reference. */
+    const val COMMAND_SEND_SUPPORT_REPORT = "panel_assistant/send_support_report"
 
     const val CAPABILITY_STATE = "state"
     const val CAPABILITY_LOGS = "logs"
@@ -194,6 +196,8 @@ internal object PanelAssistantTransportProtocol {
      * sends a sensor with no reading as unavailable, since an older integration refuses the whole `report_state`.
      */
     const val CAPABILITY_UNKNOWN_STATE = "unknown_state"
+    /** Panel Assistant uploads this panel's support reports ([COMMAND_SEND_SUPPORT_REPORT]), so the panel needs no internet. */
+    const val CAPABILITY_SUPPORT_REPORT = "support_report"
     const val COMMAND_UI_UPDATE = "panel_assistant/ui_update"
     const val MANAGE_BUNDLE = "bundle"
     const val MANAGE_SNAPSHOT = "snapshot"
@@ -256,6 +260,7 @@ internal object PanelAssistantTransportProtocol {
             CAPABILITY_REST_RETIRED,
             CAPABILITY_UNKNOWN_STATE,
             CAPABILITY_LOGS,
+            CAPABILITY_SUPPORT_REPORT,
         )
 
     /**
@@ -264,7 +269,7 @@ internal object PanelAssistantTransportProtocol {
      * text, so a change to the handshake vocabulary changes the digest the integration records.
      */
     internal const val CANONICAL_CONTRACT: String =
-        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/ui_update","panel_assistant/report_log"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_retired","unknown_state","logs"]}"""
+        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/ui_update","panel_assistant/report_log","panel_assistant/send_support_report"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_retired","unknown_state","logs","support_report"]}"""
 
     val CONTRACT_DIGEST: String = MessageDigest.getInstance("SHA-256")
         .digest(CANONICAL_CONTRACT.toByteArray(Charsets.UTF_8))
@@ -382,6 +387,18 @@ internal object PanelAssistantTransportProtocol {
     /** One relayed subscription's update (protocol section 20.4): the `/ui` frame's update with `type` and `session`. */
     fun uiUpdate(id: Long, session: String, update: JSONObject): String =
         JSONObject(update.toString()).put("id", id).put("type", COMMAND_UI_UPDATE).put("session", session).toString()
+
+    fun sendSupportReport(id: Long, session: String, report: String): String =
+        JSONObject().put("id", id).put("type", COMMAND_SEND_SUPPORT_REPORT).put("session", session)
+            .put("report", report).toString()
+
+    /** The `PA-` reference a `send_support_report` result carries, or null for an error or any other answer. */
+    fun supportReportReference(frame: JSONObject): String? {
+        if (frame.optString("type") != "result" || frame.opt("success") != true) return null
+        return (frame.optJSONObject("result")?.opt("id") as? String)?.takeIf(SUPPORT_REPORT_REFERENCE::matches)
+    }
+
+    private val SUPPORT_REPORT_REFERENCE = Regex("^PA-[1-9][0-9]{5}$")
 
     fun ping(id: Long): String = JSONObject().put("id", id).put("type", "ping").toString()
 

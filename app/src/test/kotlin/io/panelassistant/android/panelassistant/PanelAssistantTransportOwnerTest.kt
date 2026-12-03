@@ -483,7 +483,7 @@ class PanelAssistantTransportOwnerTest {
         assertEquals(IDENTITY.did, hello.getString("did"))
         assertEquals("0.9.8-rc1", hello.getJSONObject("app").getString("version"))
         assertEquals(790, hello.getJSONObject("app").getInt("version_code"))
-        assertEquals(emptyList<String>(), hello.getJSONArray("capabilities").let { (0 until it.length()).map(it::getString) })
+        assertEquals(listOf("support_report"), hello.getJSONArray("capabilities").let { (0 until it.length()).map(it::getString) })
         assertEquals(0, hello.getJSONArray("channels").length())
         harness.owner.close()
     }
@@ -524,6 +524,69 @@ class PanelAssistantTransportOwnerTest {
         } finally {
             harness.owner.close()
         }
+    }
+
+    @Test fun `a granted session hands the report to Panel Assistant and answers its reference`() = runTest {
+        val connection = FakeConnection(Ha.accepting(capabilities = listOf("support_report")))
+        val harness = harness(connection)
+        harness.owner.replaceDemand(DEMAND)
+        runCurrent()
+        val hello = connection.sent.map(::JSONObject).first { it.optString("type") == "panel_assistant/hello" }
+        assertTrue("support_report" in hello.getJSONArray("capabilities").let { (0 until it.length()).map(it::getString) })
+        val answer = requireNotNull(harness.owner.sendSupportReport("# Panel Assistant support report\n\nbody"))
+        runCurrent()
+        assertEquals("PA-482913", answer.await())
+        val sent = connection.sent.map(::JSONObject).single { it.optString("type") == "panel_assistant/send_support_report" }
+        assertEquals("opaque-session", sent.getString("session"))
+        assertEquals("# Panel Assistant support report\n\nbody", sent.getString("report"))
+        harness.owner.close()
+    }
+
+    @Test fun `a session that did not grant reports leaves the panel to upload it itself`() = runTest {
+        val connection = FakeConnection(Ha.accepting(capabilities = listOf("state")))
+        val harness = harness(connection)
+        assertNull(harness.owner.sendSupportReport("report"))
+        harness.owner.replaceDemand(DEMAND)
+        runCurrent()
+        assertNull(harness.owner.sendSupportReport("report"))
+        runCurrent()
+        assertTrue(connection.sent.none { JSONObject(it).optString("type") == "panel_assistant/send_support_report" })
+        harness.owner.close()
+    }
+
+    @Test fun `a report Panel Assistant could not send, or a session that ends first, answers no reference`() = runTest {
+        val refused = FakeConnection(Ha.accepting(capabilities = listOf("support_report"), supportReport = null))
+        val first = harness(refused)
+        first.owner.replaceDemand(DEMAND)
+        runCurrent()
+        val failed = requireNotNull(first.owner.sendSupportReport("report"))
+        runCurrent()
+        assertNull(failed.await())
+        first.owner.close()
+
+        val held = FakeConnection(Ha.accepting(capabilities = listOf("support_report"), supportReport = Ha.HOLD))
+        val second = harness(held)
+        second.owner.replaceDemand(DEMAND)
+        runCurrent()
+        val pending = requireNotNull(second.owner.sendSupportReport("report"))
+        runCurrent()
+        assertTrue(held.sent.any { JSONObject(it).optString("type") == "panel_assistant/send_support_report" })
+        assertFalse(pending.isCompleted)
+        second.owner.replaceDemand(null)
+        runCurrent()
+        assertNull(pending.await())
+        second.owner.close()
+    }
+
+    @Test fun `a report the caller stopped waiting for is never sent`() = runTest {
+        val connection = FakeConnection(Ha.accepting(capabilities = listOf("support_report")))
+        val harness = harness(connection)
+        harness.owner.replaceDemand(DEMAND)
+        runCurrent()
+        requireNotNull(harness.owner.sendSupportReport("report")).complete(null)
+        runCurrent()
+        assertTrue(connection.sent.none { JSONObject(it).optString("type") == "panel_assistant/send_support_report" })
+        harness.owner.close()
     }
 
     @Test fun `a deliberate restart reaches the peer and health expires if the panel stays down`() = runTest {
@@ -844,7 +907,7 @@ class PanelAssistantTransportOwnerTest {
         runCurrent()
 
         val hello = JSONObject(connection.sent.first())
-        assertEquals(listOf("state", "media", "unknown_state"), hello.getJSONArray("capabilities").let { (0 until it.length()).map(it::getString) })
+        assertEquals(listOf("state", "media", "unknown_state", "support_report"), hello.getJSONArray("capabilities").let { (0 until it.length()).map(it::getString) })
         assertEquals(listOf("relay1", "screen"), hello.getJSONArray("channels").let { (0 until it.length()).map { i -> it.getJSONObject(i).getString("channel") } })
         assertEquals(listOf("panel_assistant/hello", "full_begin", "full_end"), connection.sent.map(::kind))
         assertEquals("opaque-session", JSONObject(connection.sent[1]).getString("session"))
@@ -1108,7 +1171,7 @@ class PanelAssistantTransportOwnerTest {
         runCurrent()
 
         val hello = JSONObject(connection.sent.first())
-        assertEquals(listOf("state", "commands", "approval", "media", "unknown_state"), hello.getJSONArray("capabilities").let { (0 until it.length()).map(it::getString) })
+        assertEquals(listOf("state", "commands", "approval", "media", "unknown_state", "support_report"), hello.getJSONArray("capabilities").let { (0 until it.length()).map(it::getString) })
         assertEquals(listOf("panel_assistant/hello", "full_begin", "full_end"), connection.sent.map(::kind))
 
         connection.inbound.trySend(Ha.command("c1", "relay1", true))
@@ -1440,9 +1503,9 @@ class PanelAssistantTransportOwnerTest {
 
     @Test fun everyHelloOffersExactlyWhatIsWired() = runTest {
         for ((shadow, commands, expected) in listOf(
-            Triple(null, null, emptyList()),
-            Triple(Shadow(listOf("relay1")).reporter, null, listOf("state", "media", "unknown_state")),
-            Triple(null, ImmediateSink(), listOf("commands", "approval")),
+            Triple(null, null, listOf("support_report")),
+            Triple(Shadow(listOf("relay1")).reporter, null, listOf("state", "media", "unknown_state", "support_report")),
+            Triple(null, ImmediateSink(), listOf("commands", "approval", "support_report")),
         )) {
             val connection = FakeConnection(Ha.accepting())
             val harness = harness(connection, shadow = shadow, commands = commands)
@@ -1456,8 +1519,8 @@ class PanelAssistantTransportOwnerTest {
 
     @Test fun theSidebarCapabilitiesAreOfferedExactlyWhenManagementIsWired() = runTest {
         for ((management, expected) in listOf(
-            null to emptyList(),
-            FakeManagement() to listOf("management", "ui_subscribe", "ui_bundle", "rest_retired"),
+            null to listOf("support_report"),
+            FakeManagement() to listOf("management", "ui_subscribe", "ui_bundle", "rest_retired", "support_report"),
         )) {
             val connection = FakeConnection(Ha.accepting())
             val harness = harness(connection, management = management)
@@ -1977,6 +2040,7 @@ class PanelAssistantTransportOwnerTest {
     }
 
     private object Ha {
+        const val HOLD = "hold"
         fun accepting(
             protocol: Int = 5,
             answerPings: Boolean = true,
@@ -1990,6 +2054,8 @@ class PanelAssistantTransportOwnerTest {
             /** Leave the `full_end` request unanswered; the test injects [reportAcknowledged] itself. */
             holdFullEnd: Boolean = false,
             logs: JSONObject? = null,
+            /** The reference a `send_support_report` answers; null answers `send_failed`, [HOLD] answers nothing. */
+            supportReport: String? = "PA-482913",
         ): (JSONObject, FakeConnection) -> Unit = { frame, connection ->
             when (frame.getString("type")) {
                 "panel_assistant/hello" -> connection.inbound.trySend(
@@ -2034,6 +2100,15 @@ class PanelAssistantTransportOwnerTest {
                     } else {
                         JSONObject().put("id", frame.getLong("id")).put("type", "result").put("success", true)
                             .put("result", JSONObject()).toString()
+                    },
+                )
+                "panel_assistant/send_support_report" -> if (supportReport != HOLD) connection.inbound.trySend(
+                    if (supportReport == null) {
+                        JSONObject().put("id", frame.getLong("id")).put("type", "result").put("success", false)
+                            .put("error", JSONObject().put("code", "send_failed").put("message", "x")).toString()
+                    } else {
+                        JSONObject().put("id", frame.getLong("id")).put("type", "result").put("success", true)
+                            .put("result", JSONObject().put("id", supportReport)).toString()
                     },
                 )
                 "panel_assistant/restart_notice" -> connection.inbound.trySend(
