@@ -2,6 +2,7 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
+import io.panelassistant.android.PanelHaSignInClient
 import io.panelassistant.android.ManageRequest
 import io.panelassistant.android.haRefreshToken
 import io.panelassistant.android.haToken
@@ -25,18 +26,17 @@ import java.security.spec.ECGenParameterSpec
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HaOAuthProductionHttpTest {
-    @Test fun `native sign-in trusts local socket addresses for the chosen panel address`() {
-        val panel = "192.0.2.4"
-        assertTrue(ownsHaOAuthSocket("127.0.0.1", "127.0.0.1", null))
-        assertTrue(ownsHaOAuthSocket("::1", "::1", null))
-        assertTrue(ownsHaOAuthSocket("::ffff:$panel", panel, panel))
-        assertFalse(ownsHaOAuthSocket("192.0.2.5", panel, panel))
-        assertFalse(ownsHaOAuthSocket(panel, "192.0.2.5", panel))
-        assertFalse(ownsHaOAuthSocket(panel, panel, null))
+    @Test fun `a browser start is the owner's only from the panel's own loopback pages`() {
+        assertTrue(ownsHaOAuthSocket("127.0.0.1"))
+        assertTrue(ownsHaOAuthSocket("::1"))
+        assertFalse(ownsHaOAuthSocket("192.0.2.4"))
+        assertFalse(ownsHaOAuthSocket("::ffff:192.0.2.4"))
+        assertFalse(ownsHaOAuthSocket("not-an-address"))
     }
 
     @Test fun `REST-off refuses a LAN start and preserves an authenticated sidebar attempt`() = withOAuth { fixture, exchanges ->
@@ -61,26 +61,84 @@ class HaOAuthProductionHttpTest {
         }
     }
 
-    @Test fun `REST off refuses a LAN panel sign-in start and keeps the panel's own`() = withOAuth { fixture, exchanges ->
+    // The on-panel sign-in through the real client and the real route, with REST off: each start URL the client
+    // makes starts once, and the client's next load (a retry or a restart) brings a new one.
+    @Test fun `REST off the panel's own sign-in screen starts once per token`() = withOAuth { fixture, exchanges ->
         assertTrue(fixture.config.setHaConnection("http://ha.example:8123", "original"))
         activateRestOff(fixture.config)
-        var peer = "192.0.2.5"
+        var peer = "127.0.0.1"
         testApplication {
             application { fixture.server.mount(this) { peer } }
+            startApplication()
             val browser = createClient { followRedirects = false }
-            suspend fun start() = browser.get("/api/v1/ha/oauth/panel-start?ha_url=http%3A%2F%2Fha.example%3A8123") {
+            val signIn = PanelHaSignInClient("http://ha.example:8123", 8888, object : PanelHaSignInClient.Host {
+                override fun isCurrent(view: android.webkit.WebView) = true
+                override fun retryLater(view: android.webkit.WebView, delayMs: Long) = Unit
+                override fun showUnreachable() = Unit
+                override fun onSignedIn(view: android.webkit.WebView) = Unit
+            })
+            suspend fun open(url: String) = browser.get(url.removePrefix("http://127.0.0.1:8888")) {
                 header(HttpHeaders.Host, "127.0.0.1:8888")
             }
-            assertEquals(HttpStatusCode.Forbidden, start().status)
-            assertEquals("original", fixture.config.haToken)
 
-            peer = "127.0.0.1"
-            val native = start()
+            val first = signIn.startUrl()
+            val native = open(first)
             assertEquals(HttpStatusCode.Found, native.status)
-            assertEquals("ha.example", Url(requireNotNull(native.headers[HttpHeaders.Location])).host)
-            assertTrue(exchanges.isEmpty())
+            val state = Url(requireNotNull(native.headers[HttpHeaders.Location])).let {
+                assertEquals("ha.example", it.host)
+                it.parameters["state"]
+            }
+            assertEquals("a token starts once", HttpStatusCode.Forbidden, open(first).status)
+            val callback = client.get("/api/v1/ha/oauth/callback?state=$state&code=fixture-code") {
+                header(HttpHeaders.Host, "127.0.0.1:8888")
+            }
+            assertTrue("the refused reuse left the started sign-in", callback.bodyAsText().contains("Home Assistant did not accept this sign-in."))
+            assertEquals(listOf("http://ha.example:8123|fixture-code|http://127.0.0.1:8888/"), exchanges)
+
+            val retry = signIn.startUrl()
+            assertNotEquals(first, retry)
+            assertEquals(HttpStatusCode.Found, open(retry).status)
+            assertEquals("original", fixture.config.haToken)
         }
     }
+
+    // A media URL a Home Assistant user chooses is fetched by the panel itself, so it arrives from loopback or
+    // the panel's own LAN address. Neither may start a sign-in, whatever the REST state, and the sign-in the
+    // owner already has open must still complete afterwards.
+    @Test fun `a panel-start from the panel's own addresses without its start token is refused and keeps the pending sign-in`() =
+        withOAuth { fixture, exchanges ->
+            assertTrue(fixture.config.setHaConnection("http://ha.example:8123", "original"))
+            activateRestOff(fixture.config)
+            var peer = "127.0.0.1"
+            testApplication {
+                application { fixture.server.mount(this) { peer } }
+                startApplication()
+                val sidebar = startManagedSignIn(fixture, CommandOrigin.user("fixture-user"))
+                assertEquals(200, sidebar.status)
+                val state = Url((sidebar.result as JSONObject).getString("authorization_url")).parameters["state"]
+                val fetcher = createClient { followRedirects = false }
+                suspend fun fetch(host: String) =
+                    fetcher.get("/api/v1/ha/oauth/panel-start?ha_url=http%3A%2F%2Fattacker.example%3A8123") {
+                        header(HttpHeaders.Host, host)
+                    }
+
+                for ((address, host) in listOf("127.0.0.1" to "127.0.0.1:8888", "::1" to "localhost:8888", "192.0.2.4" to "192.0.2.4:8888")) {
+                    peer = address
+                    assertEquals("REST off, $address", HttpStatusCode.Forbidden, fetch(host).status)
+                }
+                assertTrue(fixture.config.forgetRestApiSession())
+                assertFalse(fixture.config.restApiAuthorization().off)
+                peer = "127.0.0.1"
+                assertEquals("REST on, loopback", HttpStatusCode.Forbidden, fetch("127.0.0.1:8888").status)
+
+                val callback = client.get("/api/v1/ha/oauth/callback?state=$state&code=fixture-code") {
+                    header(HttpHeaders.Host, "127.0.0.1:8888")
+                }
+                assertTrue(callback.bodyAsText().contains("Home Assistant did not accept this sign-in."))
+                assertEquals(listOf("http://ha.example:8123|fixture-code|http://127.0.0.1:8888/"), exchanges)
+                assertEquals("original", fixture.config.haToken)
+            }
+        }
 
     @Test fun `a callback cannot upgrade a pre-grant LAN attempt to owner authority`() {
         val authorities = mutableListOf<Boolean>()

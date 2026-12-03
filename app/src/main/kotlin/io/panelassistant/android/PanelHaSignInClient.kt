@@ -3,9 +3,12 @@ package io.panelassistant.android
 import android.util.Log
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import io.panelassistant.android.http.HA_OAUTH_CALLBACK_PATH
+import io.panelassistant.android.http.HA_OAUTH_START_TOKEN_FIELD
+import io.panelassistant.android.http.PanelSignInStartTokens
 import java.net.URI
 import java.net.URLEncoder
 
@@ -23,6 +26,8 @@ internal class PanelHaSignInClient(
     private val host: Host,
     /** The panel host this sign-in was opened on ([panelSignInHost]); its callback comes back to it. */
     private val panelHost: String = PANEL_SIGN_IN_LOOPBACK_HOST,
+    /** A one-time token from the in-process server; the start route admits no sign-in without one. */
+    private val startToken: () -> String = PanelSignInStartTokens.shared::issue,
 ) : WebViewClient() {
     interface Host {
         /** Whether [view] is still the activity's current sign-in WebView. */
@@ -38,8 +43,9 @@ internal class PanelHaSignInClient(
         fun onSignedIn(view: WebView)
     }
 
-    /** The sign-in start page: the first load and every restart, on the one host the callback is checked against. */
-    val startUrl: String = panelHaOAuthStartUrl(haUrl, httpPort, panelHost)
+    /** The sign-in start page for one load: the first and every restart, on the one host the callback is checked
+     *  against. Each call carries a fresh one-time token, since the route consumes the token it admits. */
+    fun startUrl(): String = panelHaOAuthStartUrl(haUrl, httpPort, panelHost, startToken())
 
     private var loadRetries = 0
 
@@ -86,6 +92,17 @@ internal class PanelHaSignInClient(
     // The error is never read: which failure it was does not change the retry.
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError?) {
         if (!host.isCurrent(view) || !request.isForMainFrame) return
+        retryOrGiveUp(view)
+    }
+
+    // A refused page (the start page's one-time token had expired, say) is not a page anyone can act on, so it
+    // is retried from a fresh start, with a fresh token, like a page that failed to load.
+    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse?) {
+        if (!host.isCurrent(view) || !request.isForMainFrame || errorResponse?.statusCode != 403) return
+        retryOrGiveUp(view)
+    }
+
+    private fun retryOrGiveUp(view: WebView) {
         loadFailed = true
         // A main-frame error here is usually TRANSIENT: the sign-in start page is served by this panel's own
         // local HTTP server, which restarts briefly during a config reconfigure — exactly when a first-run
@@ -126,8 +143,14 @@ internal fun isIpv4Literal(host: String): Boolean {
     return parts.size == 4 && parts.all { part -> part.length in 1..3 && part.all(Char::isDigit) && part.toInt() <= 255 }
 }
 
-internal fun panelHaOAuthStartUrl(haUrl: String, httpPort: Int, panelHost: String = PANEL_SIGN_IN_LOOPBACK_HOST): String =
-    "http://$panelHost:$httpPort/api/v1/ha/oauth/panel-start?ha_url=${URLEncoder.encode(haUrl.trim().trimEnd('/'), "UTF-8")}"
+internal fun panelHaOAuthStartUrl(
+    haUrl: String,
+    httpPort: Int,
+    panelHost: String = PANEL_SIGN_IN_LOOPBACK_HOST,
+    startToken: String,
+): String =
+    "http://$panelHost:$httpPort/api/v1/ha/oauth/panel-start?ha_url=${URLEncoder.encode(haUrl.trim().trimEnd('/'), "UTF-8")}" +
+        "&$HA_OAUTH_START_TOKEN_FIELD=${URLEncoder.encode(startToken, "UTF-8")}"
 
 internal fun panelHaOAuthNavigationAllowed(
     configuredUrl: String,
