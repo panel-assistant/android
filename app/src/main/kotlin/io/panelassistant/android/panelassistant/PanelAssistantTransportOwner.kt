@@ -282,6 +282,12 @@ internal class PanelAssistantTransportOwner(
     private val restart = AtomicReference<RestartRequest?>()
     private val restartWake = Channel<Unit>(Channel.CONFLATED)
 
+    /** A support report waiting to be handed to Panel Assistant; [answer] completes with its reference or null. */
+    /** A report bound to the [session] that granted it: a replacement session fails it rather than sending it. */
+    private class SupportReportRequest(val report: String, val session: PanelAssistantSession, val answer: CompletableDeferred<String?>)
+    private val supportReports = java.util.concurrent.ConcurrentLinkedQueue<SupportReportRequest>()
+    private val supportReportWake = Channel<Unit>(Channel.CONFLATED)
+
     /**
      * Held for a generation's whole run, teardown included. The state reporter has no session identity, so
      * a replaced generation still closing it must finish before the next one opens it, or its late close
@@ -369,6 +375,24 @@ internal class PanelAssistantTransportOwner(
         } else {
             answer.complete(false)
         }
+        return answer
+    }
+
+    /**
+     * Hand [report] to Panel Assistant to upload, when the current session granted `support_report`; null
+     * otherwise, and the caller uploads it itself. The answer is the `PA-` reference, or null when Panel
+     * Assistant could not send it or the session ended first. A caller that stops waiting completes it with
+     * null, and a report still queued then is never sent.
+     */
+    fun sendSupportReport(report: String): CompletableDeferred<String?>? {
+        val current = status
+        val session = current.session ?: return null
+        if (current.phase != PanelAssistantTransportPhase.CONNECTED ||
+            !session.supportReport
+        ) return null
+        val answer = CompletableDeferred<String?>()
+        supportReports.add(SupportReportRequest(report, session, answer))
+        supportReportWake.trySend(Unit)
         return answer
     }
 
@@ -855,9 +879,12 @@ internal class PanelAssistantTransportOwner(
                 frames.close(failure)
             }
         }
+        val reportAnswers = HashMap<Long, CompletableDeferred<String?>>()
         try {
-            sessionLoop(run, connection, session, reporting, filtering, loading, commanding, managing, frames, speaking, streaming, notifying, helloId)
+            sessionLoop(run, connection, session, reporting, filtering, loading, commanding, managing, frames, speaking, streaming, notifying, helloId, reportAnswers)
         } finally {
+            // A report handed over without an answer may or may not have been stored; the owner sees an error.
+            reportAnswers.values.forEach { it.complete(null) }
             // Retire capture authority before coroutineScope waits for a cancelled socket reader.
             closeFilterGrant()
             logs?.disconnect()
@@ -882,6 +909,8 @@ internal class PanelAssistantTransportOwner(
         streaming: PanelAssistantVoiceStream?,
         notifying: PanelAssistantNotifications?,
         helloId: Long,
+        // Support reports handed to Panel Assistant on this session, by request id; the caller fails the rest.
+        reportAnswers: HashMap<Long, CompletableDeferred<String?>>,
     ): String {
         var nextMessageId = helloId + 1
         // Ids of command_result requests awaiting their result, kept apart from report_state results.
@@ -1008,6 +1037,14 @@ internal class PanelAssistantTransportOwner(
                     nextMessageId++
                     continue
                 }
+                val report = generateSequence { supportReports.poll() }.firstOrNull { !it.answer.isCompleted }
+                if (report != null &&
+                    session.supportReport && report.session === session
+                ) {
+                    send(PanelAssistantTransportProtocol.sendSupportReport(nextMessageId, session.token, report.report))
+                    reportAnswers[nextMessageId++] = report.answer
+                    continue
+                } else report?.answer?.complete(null)
                 val logBatch = logs?.next(nextMessageId, now, session.token)
                 if (logBatch != null) {
                     send(logBatch.toString())
@@ -1025,6 +1062,7 @@ internal class PanelAssistantTransportOwner(
                 managing?.wake?.onReceive { null }
                 notifying?.wake?.onReceive { null }
                 restartWake.onReceive { null }
+                supportReportWake.onReceive { null }
                 speaking?.wake?.onReceive { null }
                 streaming?.wake?.onReceive { null }
                 logs?.wake?.onReceive { null }
@@ -1070,6 +1108,10 @@ internal class PanelAssistantTransportOwner(
             if (id != null) {
                 restartAnswers.remove(id)?.let { answer ->
                     answer.complete(frame.optString("type") == "result" && frame.opt("success") == true)
+                    continue
+                }
+                reportAnswers.remove(id)?.let { answer ->
+                    answer.complete(PanelAssistantTransportProtocol.supportReportReference(frame))
                     continue
                 }
             }

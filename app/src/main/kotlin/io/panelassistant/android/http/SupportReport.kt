@@ -6,8 +6,10 @@ import io.ktor.server.routing.Route
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -31,7 +33,28 @@ internal object PanelSupportReport {
     const val CONNECT_TIMEOUT_MS = 10_000
     const val READ_TIMEOUT_MS = 15_000
 
+    /**
+     * How long the panel waits for Panel Assistant to upload a report it handed over: Panel Assistant's own
+     * upload gives up after 20 s (support_report.py `_SEND_TIMEOUT`), plus the session round trip.
+     */
+    const val VIA_PANEL_ASSISTANT_TIMEOUT_MS = 30_000L
+
     private val REFERENCE = Regex("^PA-[1-9][0-9]{5}$")
+
+    /**
+     * Send [body] through Panel Assistant when its session takes reports ([viaPanelAssistant] answers an
+     * answer to wait for), so the panel needs no internet access of its own; only a panel with no such
+     * session uploads it [direct]ly. A report Panel Assistant could not send is not uploaded again here.
+     */
+    suspend fun send(
+        body: String,
+        viaPanelAssistant: (String) -> CompletableDeferred<String?>?,
+        direct: (String) -> String? = { upload(it) },
+    ): String? {
+        val handed = viaPanelAssistant(body) ?: return withContext(Dispatchers.IO) { direct(body) }
+        return withTimeoutOrNull(VIA_PANEL_ASSISTANT_TIMEOUT_MS) { handed.await() }
+            .also { if (it == null) handed.complete(null) }
+    }
     private const val MAX_REPLY_BYTES = 4 * 1024
 
     /** The report as the intake stores it; [details] keep their order. */
@@ -127,10 +150,10 @@ internal object PanelSupportReport {
  */
 internal fun Route.supportReportRoutes(
     report: () -> String,
-    upload: (String) -> String? = PanelSupportReport::upload,
+    send: suspend (String) -> String?,
 ) = ops {
     post("/support-report") {
-        val reference = withContext(Dispatchers.IO) { upload(report()) }
+        val reference = send(withContext(Dispatchers.IO) { report() })
         call.response.headers.append("Cache-Control", "no-store")
         if (reference == null) {
             call.respondText("{\"error\":\"send_failed\"}", ContentType.Application.Json, HttpStatusCode.BadGateway)

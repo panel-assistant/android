@@ -592,7 +592,9 @@ class PaneldServer internal constructor(
                         cachedStorage = storageHealth,
                     )
                     loggingRoutes(logApp, logSystem, systemLogAvailable)
-                    supportReportRoutes(report = ::supportReport)
+                    supportReportRoutes(report = ::supportReport) { body ->
+                        PanelSupportReport.send(body, { panelAssistantTransport?.sendSupportReport(it) })
+                    }
                     powerSafetyRoutes(
                         config, powerSafety,
                         powerSafetyAdvisory = { pageHealth.powerSafetyAdvisory(managementObservations.snapStaleOk().privilege, { profile.appCanSu }, powerSafety) },

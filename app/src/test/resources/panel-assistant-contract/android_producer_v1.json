@@ -168,7 +168,8 @@
           "family": "relay",
           "force_update": false
         }],
-        "contract_digest": "eb810633796151f43a5893c556b94b9ce1c8efefb1e31d3823ad540202bd4eed",
+        "contract_digest": "792876d3e8b6d20d57ec5e50a19a0c344e4407fb5134699c444cb6577dbc29bb",
+        "support_report": {"version": 1},
         "features": ["ha_facts_panels_v1"],
         "managed_profiles": {"version": 1},
         "rest_api_fallback": 1,
@@ -230,6 +231,15 @@
         "channel": "button",
         "id": 5,
         "type": "panel_assistant/report_event"
+      }
+    },
+    {
+      "name": "send_support_report",
+      "message": {
+        "report": "# Panel Assistant support report\n\n```text\nreport.kind: panel_app\npanel_app.version: 0.9.8-rc2\n```",
+        "session": "fixture-session",
+        "id": 6,
+        "type": "panel_assistant/send_support_report"
       }
     }
   ],

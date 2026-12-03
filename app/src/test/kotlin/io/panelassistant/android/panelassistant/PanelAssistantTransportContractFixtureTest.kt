@@ -60,12 +60,13 @@ internal class PanelAssistantTransportContractFixtureTest : PanelRuntimeRig() {
             ),
             JSONObject(PanelAssistantTransportProtocol.restartNotice(4, "fixture-session", "app", "settings", 30_000)),
             JSONObject(PanelAssistantTransportProtocol.reportEvent(5, "fixture-session", "button", 1, "keycode_home")),
+            JSONObject(PanelAssistantTransportProtocol.sendSupportReport(6, "fixture-session", SUPPORT_REPORT)),
         )
         val expected = fixture.getJSONArray("transportMessages").objects()
-        assertEquals(expected.map { it.getString("name") }, listOf("hello", "report_state", "command_result", "restart_notice", "report_event"))
+        assertEquals(expected.map { it.getString("name") }, listOf("hello", "report_state", "command_result", "restart_notice", "report_event", "send_support_report"))
         if (recordingProducer()) {
             recordProducer("transportMessages", JSONArray().apply {
-                listOf("hello", "report_state", "command_result", "restart_notice", "report_event").zip(messages).forEach { (name, message) ->
+                listOf("hello", "report_state", "command_result", "restart_notice", "report_event", "send_support_report").zip(messages).forEach { (name, message) ->
                     put(JSONObject().put("name", name).put("message", message))
                 }
             })
@@ -253,3 +254,6 @@ internal class PanelAssistantTransportContractFixtureTest : PanelRuntimeRig() {
         const val PRODUCER_FIXTURE = "/panel-assistant-contract/android_producer_v1.json"
     }
 }
+
+/** A rendered panel report as the dashboard's Send to the developer hands it over (SupportReport.kt's format). */
+private const val SUPPORT_REPORT = "# Panel Assistant support report\n\n```text\nreport.kind: panel_app\npanel_app.version: 0.9.8-rc2\n```"

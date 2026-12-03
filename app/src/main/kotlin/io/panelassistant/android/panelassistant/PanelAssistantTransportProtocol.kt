@@ -64,6 +64,8 @@ internal data class PanelAssistantSession(
     val notificationAudio: Boolean = false,
     /** Panel Assistant granted `managed_profiles` at version 1, so it manages this panel's profiles centrally. */
     val managedProfiles: Boolean = false,
+    /** Panel Assistant granted `support_report`, so it uploads this panel's support reports. */
+    val supportReport: Boolean = false,
 ) {
     /** The session token is a bearer for this session's requests; keep it out of logs. */
     override fun toString(): String =
@@ -188,6 +190,8 @@ internal object PanelAssistantTransportProtocol {
     const val COMMAND_PRESENCE = "panel_assistant/presence"
     /** An on-demand read of Home Assistant on the panel's own session (protocol section 28.5). */
     const val COMMAND_HA_READ = "panel_assistant/ha_read"
+    /** Hand a rendered support report to Panel Assistant, which uploads it and answers the reference. */
+    const val COMMAND_SEND_SUPPORT_REPORT = "panel_assistant/send_support_report"
 
     const val CAPABILITY_STATE = "state"
     const val CAPABILITY_LOGS = "logs"
@@ -244,6 +248,12 @@ internal object PanelAssistantTransportProtocol {
      * sends a sensor with no reading as unavailable, since an older integration refuses the whole `report_state`.
      */
     const val CAPABILITY_UNKNOWN_STATE = "unknown_state"
+    /**
+     * The hello field offering [COMMAND_SEND_SUPPORT_REPORT], and the hello result field granting it, at
+     * [SUPPORT_REPORT_VERSION]. Outside the capability list, which a released integration caps at 16.
+     */
+    const val SUPPORT_REPORT = "support_report"
+    const val SUPPORT_REPORT_VERSION = 1
     const val COMMAND_UI_UPDATE = "panel_assistant/ui_update"
     const val MANAGE_BUNDLE = "bundle"
     const val MANAGE_SNAPSHOT = "snapshot"
@@ -335,7 +345,7 @@ internal object PanelAssistantTransportProtocol {
      * text, so a change to the handshake vocabulary changes the digest the integration records.
      */
     internal const val CANONICAL_CONTRACT: String =
-        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/voice_stream_ready","panel_assistant/ui_update","panel_assistant/report_log","panel_assistant/notification_callback","panel_assistant/report_ble"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_api_optional","unknown_state","logs","notifications_v2","notification_rich_v1"],"rest_api_fallback":1}"""
+        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/voice_stream_ready","panel_assistant/ui_update","panel_assistant/report_log","panel_assistant/notification_callback","panel_assistant/report_ble","panel_assistant/send_support_report"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_api_optional","unknown_state","logs","notifications_v2","notification_rich_v1"],"rest_api_fallback":1}"""
 
     val CONTRACT_DIGEST: String = MessageDigest.getInstance("SHA-256")
         .digest(CANONICAL_CONTRACT.toByteArray(Charsets.UTF_8))
@@ -388,6 +398,8 @@ internal object PanelAssistantTransportProtocol {
         .put("capabilities", JSONArray(capabilities))
         .put("features", JSONArray(FEATURES))
         .put("channels", JSONArray(channels.map { it.toJson() }))
+        // Every session can carry a support report; the owner holds no other component for it.
+        .put(SUPPORT_REPORT, JSONObject().put("version", SUPPORT_REPORT_VERSION))
         .apply { if (logs != null && CAPABILITY_LOGS in capabilities) put("logs", logs) }
         .apply { if (sharedSettings != null && CAPABILITY_MANAGEMENT in capabilities) put("shared_settings", sharedSettings) }
         .apply { if (CAPABILITY_MANAGEMENT in capabilities) put("managed_profiles", JSONObject().put("version", 1)) }
@@ -491,6 +503,18 @@ internal object PanelAssistantTransportProtocol {
     fun uiUpdate(id: Long, session: String, update: JSONObject): String =
         JSONObject(update.toString()).put("id", id).put("type", COMMAND_UI_UPDATE).put("session", session).toString()
 
+    fun sendSupportReport(id: Long, session: String, report: String): String =
+        JSONObject().put("id", id).put("type", COMMAND_SEND_SUPPORT_REPORT).put("session", session)
+            .put("report", report).toString()
+
+    /** The `PA-` reference a `send_support_report` result carries, or null for an error or any other answer. */
+    fun supportReportReference(frame: JSONObject): String? {
+        if (frame.optString("type") != "result" || frame.opt("success") != true) return null
+        return (frame.optJSONObject("result")?.opt("id") as? String)?.takeIf(SUPPORT_REPORT_REFERENCE::matches)
+    }
+
+    private val SUPPORT_REPORT_REFERENCE = Regex("^PA-[1-9][0-9]{5}$")
+
     fun ping(id: Long): String = JSONObject().put("id", id).put("type", "ping").toString()
 
     /**
@@ -585,7 +609,8 @@ internal object PanelAssistantTransportProtocol {
                     ?.takeIf(PanelAssistantRestApiFallbackKey::hasWireShape),
                 notificationAudio = notificationAudioOffered && CAPABILITY_NOTIFICATIONS in capabilities &&
                     CAPABILITY_NOTIFICATION_RICH in capabilities,
-                managedProfiles = result.optJSONObject("managed_profiles")?.opt("version") == 1),
+                managedProfiles = result.optJSONObject("managed_profiles")?.opt("version") == 1,
+                supportReport = result.optJSONObject(SUPPORT_REPORT)?.opt("version") == SUPPORT_REPORT_VERSION),
         )
     }
 
