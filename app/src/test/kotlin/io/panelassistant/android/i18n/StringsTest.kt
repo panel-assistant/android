@@ -169,8 +169,7 @@ class StringsTest {
         val source = SourceCatalogue.parse(File("src/main/assets/i18n/en.json").readText())
         // Keys awaiting their translation pass are treated as reviewed here, so this proves the promotion
         // rule rather than the current translation backlog.
-        val pendingSettingsKeys = (KEEP_ADB_OFF_PENDING_TRANSLATION + ADB_COMBINATIONS_PENDING_TRANSLATION).filter { it.startsWith("settings.") } +
-            REST_API_PENDING_TRANSLATION +
+        val pendingSettingsKeys = REST_API_PENDING_TRANSLATION +
             listOf("label", "summary", "help").map { "settings.gesture_overrides.$it" }
         val promotedJson = pendingSettingsKeys.fold(File("src/main/assets/i18n/de.json").readText()) { json, key ->
             Regex("(\"" + Regex.escape(key) + "\": \\{[^}]*\"state\": )\"english-fallback\"")

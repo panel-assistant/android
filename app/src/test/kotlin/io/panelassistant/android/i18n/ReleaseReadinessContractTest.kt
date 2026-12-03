@@ -16,32 +16,12 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
     TranslationState.MACHINE_DRAFT -> locale in AppLocale.EARLY_ACCESS_LOCALES
     TranslationState.ENGLISH_FALLBACK ->
         (locale to key) in APPROVED_PROFILES_ENGLISH_FALLBACKS ||
-            // Keep ADB off has explicit English fallback records pending its translation pass.
-            key in KEEP_ADB_OFF_PENDING_TRANSLATION ||
-            // The Network ADB and Keep ADB off wording pass has explicit English fallback records pending its
-            // translation pass; that pass removes this line.
-            key in ADB_COMBINATIONS_PENDING_TRANSLATION ||
             // The REST API setting has explicit English fallback records pending its translation pass.
             key in REST_API_PENDING_TRANSLATION ||
             // The Configure Gestures card has explicit English fallback records pending its translation pass.
             gesturesPendingTranslation(key) ||
-            key.startsWith(SUPPORT_REPORT_PENDING_TRANSLATION) ||
             EarlyAccessReviewHold.holds(locale, key, translated)
 }
-
-/** English records the Keep ADB off change added; the translation pass that reviews them removes this set. */
-internal val KEEP_ADB_OFF_PENDING_TRANSLATION = setOf(
-    "configure.adb_keep_off.waiting", "settings.adb_keep_off.label",
-    "settings.adb_keep_off.summary",
-)
-
-/** English the Network ADB and Keep ADB off wording pass changed; the translation pass that reviews them removes this set. */
-internal val ADB_COMBINATIONS_PENDING_TRANSLATION = setOf(
-    "settings.adb_keep_off.help", "settings.adb_keep_off.summary", "settings.network_adb.help", "settings.network_adb.summary",
-    "configure.network_adb.external_closing",
-    // Names no opener (the panel cannot tell what opened ADB) and promises no closure.
-    "configure.network_adb.external",
-)
 
 /** English records the Configure Gestures card added; the translation pass that reviews them removes this. */
 internal fun gesturesPendingTranslation(key: String): Boolean =
@@ -53,9 +33,6 @@ internal val REST_API_PENDING_TRANSLATION = setOf(
     // The API Explorer's network note, reworded when REST became off by default.
     "api.intro.network",
 )
-/** Send to the developer on the dashboard (1.0.7); the translation pass that reviews these removes this prefix. */
-private const val SUPPORT_REPORT_PENDING_TRANSLATION = "dashboard.support_report."
-
 class ReleaseReadinessContractTest {
     // Source-text reason: loads the shipped i18n catalogues as input data.
     private val sourceJson = TestSources.asset("i18n/en.json").readText()
