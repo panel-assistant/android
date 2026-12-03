@@ -84,6 +84,17 @@ class WakeClipsTest {
         assertEquals((100 * frame).toShort(), clip.samples.first())
     }
 
+    @Test fun `read-time jitter of the real capture loop is not a gap`() {
+        val c = clips().apply { grant(true) }
+        val tap = c.tap(object : PcmConsumer { override fun onFrame(frame: PcmFrame) {} })
+        // The capture loop stamps each frame when its read starts, so stamps wander by tens of milliseconds.
+        for (n in 0 until 400) {
+            val jitter = if (n % 2 == 0) 0L else 40_000_000L
+            tap.onFrame(PcmFrame(ShortArray(frame) { (n * frame + it).toShort() }, timestampNs = n * frameNs + jitter))
+        }
+        assertEquals(WakeClips.RING_SAMPLES, requireNotNull(tap.take(activation)).samples.size)
+    }
+
     @Test fun `nothing is kept while the window is closed or ungranted`() {
         val c = clips()
         val ungranted = c.tap(object : PcmConsumer { override fun onFrame(frame: PcmFrame) {} })

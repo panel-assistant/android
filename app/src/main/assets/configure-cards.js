@@ -578,7 +578,8 @@
   function loadWakeClips() {
     if (wakeClipLoading) return;
     wakeClipLoading = true;
-    window.PaneldTransport.request("voice.wake_clips.list", { limit: wakeClipShown }).then(function (r) {
+    // Panel Assistant pages at most 50 clips a read.
+    window.PaneldTransport.request("voice.wake_clips.list", { limit: Math.min(wakeClipShown, 50) }).then(function (r) {
       var body = r.result && typeof r.result === "object" ? r.result : null;
       wakeClipList = r.outcome === "applied" && body && Array.isArray(body.clips) ? body : { refused: true, clips: [] };
     }).catch(function () {
@@ -646,7 +647,7 @@
         cfg.el("div", { class: "fctl" }, [play, del])
       ]));
     });
-    if (count > wakeClipShown) {
+    if (count > wakeClipShown && wakeClipShown < 50) {
       var more = cfg.el("button", { type: "button", class: "cfg-more", text: cfg.i18nText("configure.voice.wake_clips.more", "Show {count} older clips", { count: String(Math.min(count - wakeClipShown, 20)) }) });
       more.addEventListener("click", function () { wakeClipShown += 20; refreshWakeClips(); });
       list.appendChild(more);
@@ -654,7 +655,12 @@
     if (count) {
       var download = cfg.el("button", { type: "button", class: "pbtn", text: cfg.i18nText("configure.voice.wake_clips.download", "Download all") });
       download.addEventListener("click", function () {
-        wakeClipAction("voice.wake_clips.download", {}).then(function (body) { if (body.url) window.open(String(body.url), "_blank"); });
+        // A link click rather than window.open, which Safari blocks once the request has been awaited.
+        wakeClipAction("voice.wake_clips.download", {}).then(function (body) {
+          if (!body.url) return;
+          var link = cfg.el("a", { href: String(body.url), download: "wake-clips.zip" });
+          document.body.appendChild(link); link.click(); link.remove();
+        });
       });
       var deleteAll = cfg.el("button", { type: "button", class: "pbtn", text: cfg.i18nText("configure.voice.wake_clips.delete_all", "Delete all") });
       deleteAll.addEventListener("click", function () {

@@ -311,8 +311,11 @@ internal class WakeClips(
         private const val BACKOFF_BASE_MS = 1_000L
         private const val BACKOFF_MAX_MS = 60_000L
         private const val BACKOFF_STEPS = 7
-        /** Half a frame either way is still contiguous capture. */
-        private const val GAP_NS = 5_000_000L
+        /**
+         * Frames are stamped when each read starts, so stamps wander by tens of milliseconds; a lease paused for a
+         * conversation leaves a gap of seconds (MicrophoneFanOut reports no drop for it).
+         */
+        private const val GAP_NS = 250_000_000L
         private const val WINDOW_CHECK_NS = 1_000_000_000L
 
         private val random = SecureRandom()
