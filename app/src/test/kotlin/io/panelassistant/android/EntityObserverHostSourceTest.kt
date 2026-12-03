@@ -350,8 +350,12 @@ class EntityObserverHostSourceTest {
 
     @Test fun lovelaceDefaultViewRedirectKeepsABareDashboardLoadWhileOtherNavigationStillStops() = node("""
         const go=(f,path,detail)=>{f.host.location.pathname='/test'+path;f.panel.route.path=path;f.event('location-changed',detail)};
-        const f=fixture({pathname:'/test'});vm.runInContext(source,f.context);await tick();
-        assert.equal(await f.panel._fetchConfig(),f.config);await tick();assert.equal(f.rpc[0].params.view,'');
+        // hui-root's own choice: the first view its _isVisible admits, by path or else by index.
+        const lovelace=(f,views,visible=view=>view.visible!==false)=>{f.panel.lovelace.config={views};
+          f.panel.shadowRoot={querySelector:name=>name==='hui-root'?{lovelace:f.panel.lovelace,_isVisible:visible}:null}};
+        const bare=async(views)=>{const f=fixture({pathname:'/test'});vm.runInContext(source,f.context);await tick();
+          assert.equal(await f.panel._fetchConfig(),f.config);await tick();if(views)lovelace(f,views);return f};
+        const f=await bare([{path:'hidden',visible:false},{path:'home'},{path:'other'}]);assert.equal(f.rpc[0].params.view,'');
         go(f,'/home',{replace:true});await tick();
         assert.equal(f.rpc.some(frame=>frame.method==='sourceError'),false,'the default-view redirect is part of the bare load');
         f.flush();await tick();
@@ -360,17 +364,24 @@ class EntityObserverHostSourceTest {
         go(f,'/other',{replace:true});await tick();
         assert.equal(f.intervals.size,0,'only one redirect follows the bare load');assert.equal(f.Panel.prototype._fetchConfig,f.fetch);
         assert.equal(f.rpc.some(frame=>frame.method==='sourceError'),true);await f.close();
-        for(const [path,detail] of [['/home',{replace:false}],['/home',undefined],['/home/more',{replace:true}],['/home/',{replace:true}]]){
-          const g=fixture({pathname:'/test'});vm.runInContext(source,g.context);await tick();await g.panel._fetchConfig();await tick();
-          go(g,path,detail);await tick();
-          assert.equal(g.intervals.size,0,path+' '+JSON.stringify(detail));assert.equal(g.Panel.prototype._fetchConfig,g.fetch);
-          assert.equal(g.rpc.some(frame=>frame.method==='callback'),false);await g.close();
+        const indexed=await bare([{title:'no path'},{path:'later'}]);go(indexed,'/0',{replace:true});await tick();
+        indexed.flush();await tick();assert.equal(indexed.rpc.filter(frame=>frame.method==='callback').length,1,'a pathless default is its index');await indexed.close();
+        const cases=[[[{path:'home'},{path:'alternate'}],'/alternate',{replace:true},'a replacement to a view other than the default'],
+          [[{path:'hidden',visible:false},{path:'home'}],'/hidden',{replace:true},'a view hui-root would not show'],
+          [[{path:'home'}],'/home',{replace:false},'a pushed navigation'],[[{path:'home'}],'/home',undefined,'an event without detail'],
+          [[{path:'home'}],'/home/more',{replace:true},'a deeper path'],[[{path:'home'}],'/home/',{replace:true},'a trailing slash'],
+          [null,'/home',{replace:true},'no hui-root to name the default'],[[],'/0',{replace:true},'a dashboard without views']];
+        for(const [views,path,detail,label] of cases){
+          const g=await bare(views);go(g,path,detail);await tick();
+          assert.equal(g.intervals.size,0,label);assert.equal(g.Panel.prototype._fetchConfig,g.fetch,label);
+          assert.equal(g.rpc.some(frame=>frame.method==='callback'),false,label);await g.close();
         }
+        const stale=await bare([{path:'home'}]);stale.panel.shadowRoot={querySelector:()=>({lovelace:{config:{views:[{path:'home'}]}},_isVisible:()=>true})};
+        go(stale,'/home',{replace:true});await tick();assert.equal(stale.intervals.size,0,'only the hui-root of this load names its default');await stale.close();
         const viewed=fixture();vm.runInContext(source,viewed.context);await tick();await viewed.panel._fetchConfig();await tick();
-        viewed.host.location.pathname='/test/main/again';viewed.event('location-changed',{replace:true});await tick();
+        lovelace(viewed,[{path:'main'}]);viewed.host.location.pathname='/test/main/again';viewed.event('location-changed',{replace:true});await tick();
         assert.equal(viewed.intervals.size,0,'a load begun at a view path never follows a redirect');await viewed.close();
-        const foreign=fixture({pathname:'/test'});vm.runInContext(source,foreign.context);await tick();await foreign.panel._fetchConfig();await tick();
-        foreign.host.location.pathname='/testing/home';foreign.event('location-changed',{replace:true});await tick();
+        const foreign=await bare([{path:'home'}]);foreign.host.location.pathname='/testing/home';foreign.event('location-changed',{replace:true});await tick();
         assert.equal(foreign.intervals.size,0,'a redirect leaves the dashboard prefix only as a departure');await foreign.close();
     """.trimIndent())
 
