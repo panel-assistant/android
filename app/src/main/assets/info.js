@@ -522,6 +522,26 @@ function inspStart(){var hint=document.getElementById('insthint');
  PT.request('inspect.start').then(responseBody).then(function(result){inspApply(result.body);})
  .catch(function(error){if(hint)hint.textContent=error&&error.approvalRequired?i18nText('dashboard.actions.approve_on_panel','Approve this request on the panel, then retry it.'):i18nText('dashboard.inspect.start_failed','Could not start the relay.');});}
 function inspStop(){PT.request('inspect.stop').then(function(r){return r.result;}).then(inspApply).catch(function(){});}
+
+// Send to the developer (Capabilities card): the first press says what is sent and who reads it, the second
+// sends. The panel uploads the report itself (support_report) and answers the reference, or an error that
+// leaves the owner with the diagnostics dump to share by hand.
+var supportReportArmed=false,supportReportBusy=false;
+function supportReportShow(label,cancel,text){var send=document.getElementById('supportreportsend'),stop=document.getElementById('supportreportcancel'),msg=document.getElementById('supportreportmsg');
+ if(send){send.textContent=label;send.disabled=supportReportBusy;}if(stop)stop.hidden=!cancel;if(msg&&text!=null)msg.textContent=text;}
+function supportReportSendLabel(){return i18nText('dashboard.support_report.send','Send to the developer');}
+function supportReportCancel(){if(supportReportBusy)return;supportReportArmed=false;
+ supportReportShow(supportReportSendLabel(),false,i18nText('dashboard.support_report.explanation','Having a problem with this panel? Send its diagnostics dump and recent log lines to the developer.'));}
+function supportReportSend(){if(supportReportBusy)return;
+ if(!supportReportArmed){supportReportArmed=true;
+  supportReportShow(i18nText('dashboard.support_report.confirm','Send'),true,i18nText('dashboard.support_report.confirm_explanation','This sends the panel\'s name, model, versions, diagnostics dump and recent log lines to the Panel Assistant developer. Only the developer can read it.'));return;}
+ supportReportArmed=false;supportReportBusy=true;supportReportShow(i18nText('dashboard.support_report.sending','Sending…'),false,null);
+ PT.request('support_report').then(function(reply){var id=reply&&reply.result&&reply.result.id;
+  if(!reply||reply.outcome!=='applied'||typeof id!=='string'||!/^PA-[1-9][0-9]{5}$/.test(id))throw new Error('send_failed');return id;})
+ .then(function(id){supportReportBusy=false;
+  supportReportShow(supportReportSendLabel(),false,i18nText('dashboard.support_report.sent','Sent. Your reference is {reference}. Quote it in a GitHub issue or Discord message about this panel.',{reference:id}));},
+ function(){supportReportBusy=false;
+  supportReportShow(supportReportSendLabel(),false,i18nText('dashboard.support_report.failed','The report could not be sent. Download the diagnostics dump above and attach it to a GitHub issue instead.'));});}
 insp();
 
 var scheduleDashboardColumnAlignment=window.CardColumnAlignment

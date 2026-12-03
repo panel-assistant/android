@@ -81,7 +81,9 @@ internal fun dashboardBody(
         rows.isBlank() -> ""
         else -> """<div class="card" data-layout-key="$id"><h2>${esc(title)}</h2>$pre<table id="$id">$rows</table>$post</div>"""
     }
-    val capNote = """<p class="note"><a href="api/v1/diag" data-op="diag" data-relay-only data-file="diag.txt" target="_blank" style="color:var(--link)">⭳ ${esc(strings.get("dashboard.diagnostics_dump.link"))}</a> — ${esc(strings.get("dashboard.diagnostics_dump.explanation"))}</p>"""
+    val capNote = """<p class="note"><a href="api/v1/diag" data-op="diag" data-relay-only data-file="diag.txt" target="_blank" style="color:var(--link)">⭳ ${esc(strings.get("dashboard.diagnostics_dump.link"))}</a> — ${esc(strings.get("dashboard.diagnostics_dump.explanation"))}</p>
+<div class="note" id="supportreport"><button type="button" class="pbtn" id="supportreportsend" onclick="supportReportSend()">${esc(strings.get("dashboard.support_report.send"))}</button> <button type="button" class="pbtn" id="supportreportcancel" onclick="supportReportCancel()" hidden>${esc(strings.get("dashboard.support_report.cancel"))}</button>
+<p id="supportreportmsg" role="status" aria-live="polite">${esc(strings.get("dashboard.support_report.explanation"))}</p></div>"""
     return """<div id="bannerzone">${banners}</div>
 <div class="cards" id="dashboard-cards" data-card-size-page="dashboard" data-card-size-epoch="1" data-card-size-restore="1">
 <div class="card" data-layout-key="controls"><h2>${esc(strings.get("dashboard.card.controls"))} <small>· ${esc(strings.get("dashboard.card.software_nav_bar"))}</small></h2>

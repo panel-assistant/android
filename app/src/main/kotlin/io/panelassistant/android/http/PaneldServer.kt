@@ -246,6 +246,24 @@ class PaneldServer internal constructor(
     /** The diag text, with the stub's 410 counts; `/diag`, `/api/v1/diag` and the `diag` read all answer it. */
     private fun diagText(): String = managementObservations.diagStaleOk().trimEnd('\n') + "\n" + goneCounts.text()
 
+    /** The report Send to the developer uploads: this panel, its diagnostics dump and its recent app log. */
+    private fun supportReport(): String = PanelSupportReport.render(
+        PanelSupportReport.details(
+            appVersion = io.panelassistant.android.BuildConfig.VERSION_NAME,
+            appBuild = io.panelassistant.android.BuildConfig.VERSION_CODE,
+            panel = linkedMapOf(
+                "name" to config.friendlyName,
+                "profile" to profile.id,
+                "manufacturer" to android.os.Build.MANUFACTURER,
+                "model" to android.os.Build.MODEL,
+                "android" to android.os.Build.VERSION.RELEASE,
+                "sdk" to android.os.Build.VERSION.SDK_INT,
+            ),
+            diagnostics = ::diagText,
+            logs = { logApp?.initialBacklog().orEmpty() },
+        ),
+    )
+
     private suspend fun authorizeSensitive(
         call: ApplicationCall,
         operation: SensitiveOperation,
@@ -600,6 +618,7 @@ class PaneldServer internal constructor(
                         logApp, logSystem, logWebView, webViewConsoleEnabled, systemLogAvailable,
                         admitActiveRead = { admitActiveRead(it) },
                     )
+                    supportReportRoutes(report = ::supportReport)
                     powerSafetyRoutes(
                         config, powerSafety,
                         powerSafetyAdvisory = { pageHealth.powerSafetyAdvisory(managementObservations.snapStaleOk().privilege, { profile.appCanSu }, powerSafety) },

@@ -12742,6 +12742,46 @@
    "text": "Keep ADB off is on but is not holding ADB closed yet. It can only do so while the panel is connected to Home Assistant.",
    "sourceHash": "da281ed78209d7b536a1abb9f153dc6184db7141b457e44690af6cd9ae4893b0",
    "state": "english-fallback"
+  },
+  "dashboard.support_report.cancel": {
+   "text": "Cancel",
+   "sourceHash": "19766ed6ccb2f4a32778eed80d1928d2c87a18d7c275ccb163ec6709d3eb2e27",
+   "state": "english-fallback"
+  },
+  "dashboard.support_report.confirm": {
+   "text": "Send",
+   "sourceHash": "f6f4688ff23d50c67053963c251fa0ce64a925cf283537cf066b1f362cb9b778",
+   "state": "english-fallback"
+  },
+  "dashboard.support_report.confirm_explanation": {
+   "text": "This sends the panel's name, model, versions, diagnostics dump and recent log lines to the Panel Assistant developer. Only the developer can read it.",
+   "sourceHash": "ce970ad6c7dc5ece559234fae1972107f062e3beec436722b379013fcdc386bc",
+   "state": "english-fallback"
+  },
+  "dashboard.support_report.explanation": {
+   "text": "Having a problem with this panel? Send its diagnostics dump and recent log lines to the developer.",
+   "sourceHash": "fa387c61f3768fb4102b5c50c2c994b2cb2d5cda99defe05d459353dbb0385ee",
+   "state": "english-fallback"
+  },
+  "dashboard.support_report.failed": {
+   "text": "The report could not be sent. Download the diagnostics dump above and attach it to a GitHub issue instead.",
+   "sourceHash": "6910cdfb64c55f077093204950ce6801af9a3d7a6e01b9ee40196bf91f8a3277",
+   "state": "english-fallback"
+  },
+  "dashboard.support_report.send": {
+   "text": "Send to the developer",
+   "sourceHash": "fe807f247619b6c13c4b9fc4d3db8bf965509e33a49d8c42f91e4ecd3fb4d62d",
+   "state": "english-fallback"
+  },
+  "dashboard.support_report.sending": {
+   "text": "Sending…",
+   "sourceHash": "b8ed5279e897be5def6b902caa5121b3c1ee6957209f715187878a93ae0ca8be",
+   "state": "english-fallback"
+  },
+  "dashboard.support_report.sent": {
+   "text": "Sent. Your reference is {reference}. Quote it in a GitHub issue or Discord message about this panel.",
+   "sourceHash": "0cfc2a147b37f55cf7aa919f5b0bdd6042fa5bde61549f6bd6325c238601ceef",
+   "state": "english-fallback"
   }
  }
 }

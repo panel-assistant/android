@@ -232,6 +232,7 @@ class SocketHttpParityMatrixTest {
             "setup.home_dashboard" to "renders from the setup journey, which needs the device profile and an Android context",
             "setup.identity" to "renders from the setup journey, which needs the device profile and an Android context",
             "status" to "reads the package version through Android's PackageManager",
+            "support_report" to "uploads to the developer's intake on the internet; SupportReportTest drives it against a local intake",
             "tame" to "needs the tame controller, which the fixture leaves out",
         )
     }

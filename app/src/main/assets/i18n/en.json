@@ -14008,6 +14008,112 @@
       "softMaxChars": 40,
       "hardMaxChars": 80
     },
+    "dashboard.support_report.cancel": {
+      "text": "Cancel",
+      "sourceHash": "19766ed6ccb2f4a32778eed80d1928d2c87a18d7c275ccb163ec6709d3eb2e27",
+      "surface": "dashboard",
+      "context": "Button that cancels sending the support report",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 16,
+      "hardMaxChars": 32
+    },
+    "dashboard.support_report.confirm": {
+      "text": "Send",
+      "sourceHash": "f6f4688ff23d50c67053963c251fa0ce64a925cf283537cf066b1f362cb9b778",
+      "surface": "dashboard",
+      "context": "Button that confirms sending the support report",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 16,
+      "hardMaxChars": 32
+    },
+    "dashboard.support_report.confirm_explanation": {
+      "text": "This sends the panel's name, model, versions, diagnostics dump and recent log lines to the Panel Assistant developer. Only the developer can read it.",
+      "sourceHash": "ce970ad6c7dc5ece559234fae1972107f062e3beec436722b379013fcdc386bc",
+      "surface": "dashboard",
+      "context": "Confirmation of what the support report contains and who can read it",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
+      "softMaxChars": 192,
+      "hardMaxChars": 320
+    },
+    "dashboard.support_report.explanation": {
+      "text": "Having a problem with this panel? Send its diagnostics dump and recent log lines to the developer.",
+      "sourceHash": "fa387c61f3768fb4102b5c50c2c994b2cb2d5cda99defe05d459353dbb0385ee",
+      "surface": "dashboard",
+      "context": "Note beside the Send to the developer button",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 128,
+      "hardMaxChars": 256
+    },
+    "dashboard.support_report.failed": {
+      "text": "The report could not be sent. Download the diagnostics dump above and attach it to a GitHub issue instead.",
+      "sourceHash": "6910cdfb64c55f077093204950ce6801af9a3d7a6e01b9ee40196bf91f8a3277",
+      "surface": "dashboard",
+      "context": "Error when the support report could not be sent",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [
+        "GitHub"
+      ],
+      "softMaxChars": 160,
+      "hardMaxChars": 256
+    },
+    "dashboard.support_report.send": {
+      "text": "Send to the developer",
+      "sourceHash": "fe807f247619b6c13c4b9fc4d3db8bf965509e33a49d8c42f91e4ecd3fb4d62d",
+      "surface": "dashboard",
+      "context": "Button that starts sending this panel's support report to the developer",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 24,
+      "hardMaxChars": 48
+    },
+    "dashboard.support_report.sending": {
+      "text": "Sending…",
+      "sourceHash": "b8ed5279e897be5def6b902caa5121b3c1ee6957209f715187878a93ae0ca8be",
+      "surface": "dashboard",
+      "context": "Button label while the support report uploads",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 16,
+      "hardMaxChars": 32
+    },
+    "dashboard.support_report.sent": {
+      "text": "Sent. Your reference is {reference}. Quote it in a GitHub issue or Discord message about this panel.",
+      "sourceHash": "0cfc2a147b37f55cf7aa919f5b0bdd6042fa5bde61549f6bd6325c238601ceef",
+      "surface": "dashboard",
+      "context": "Result after the support report was stored; keep the reference placeholder unchanged.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [
+        "{reference}"
+      ],
+      "frozen": [
+        "{reference}",
+        "GitHub",
+        "Discord"
+      ],
+      "softMaxChars": 160,
+      "hardMaxChars": 256
+    },
     "dashboard.top_processes.needs_root": {
       "text": "needs root (su)",
       "sourceHash": "81a61a7141f718dbaecd630bafd4b3c1d7f8db6bd98585e2380b27b0d861b043",

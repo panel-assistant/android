@@ -19,6 +19,7 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
             // The waiting copy needs a caller that distinguishes waiting from already managed.
             key == "configure.adb_keep_off.waiting" ||
             key in ADB_COMBINATIONS_PENDING_TRANSLATION ||
+            key.startsWith(SUPPORT_REPORT_PENDING_TRANSLATION) ||
             EarlyAccessReviewHold.holds(locale, key, translated)
 }
 
@@ -29,6 +30,9 @@ private val ADB_COMBINATIONS_PENDING_TRANSLATION = setOf(
     // Names no opener (the panel cannot tell what opened ADB) and promises no closure.
     "configure.network_adb.external",
 )
+
+/** Send to the developer on the dashboard (1.0.7); the translation pass that reviews these removes this prefix. */
+private const val SUPPORT_REPORT_PENDING_TRANSLATION = "dashboard.support_report."
 
 class ReleaseReadinessContractTest {
     // Source-text reason: loads the shipped i18n catalogues as input data.
