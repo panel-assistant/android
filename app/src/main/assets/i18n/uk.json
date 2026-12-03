@@ -9439,7 +9439,7 @@
    "state": "machine-cross-checked"
   },
   "settings.dashboard_package.label": {
-   "text": "Застосунок інформаційної панелі",
+   "text": "Застосунок панелі",
    "sourceHash": "e70b7822979e8c3a5f86cd4250e7fd878f8c78e14b5d46cf1ce959e1dd8d6f75",
    "state": "machine-cross-checked"
   },
@@ -10179,7 +10179,7 @@
    "state": "machine-cross-checked"
   },
   "settings.watchdog_enabled.label": {
-   "text": "Сторожовий таймер застосунку",
+   "text": "Сторожовий таймер",
    "sourceHash": "b26bc7ffa70ab7160d62be62a315160fdf6e8e5b2c000e081cc9fcfd1b17c00d",
    "state": "machine-cross-checked"
   },
