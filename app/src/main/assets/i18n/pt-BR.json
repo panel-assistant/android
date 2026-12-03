@@ -12747,6 +12747,176 @@
       "text": "Sent. Your reference is {reference}. Quote it in a GitHub issue or Discord message about this panel.",
       "sourceHash": "0cfc2a147b37f55cf7aa919f5b0bdd6042fa5bde61549f6bd6325c238601ceef",
       "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.command": {
+      "text": "a command followed",
+      "sourceHash": "76da9ad6d6e0987998e59f496f1d30154e91e7c40ee75ed7083788c8684d779d",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.count": {
+      "text": "{count} in Home Assistant",
+      "sourceHash": "b6f1992899f7f7a54fc73b1774c431d7537733fb3f0e0252ca9fa112b0800b00",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.day": {
+      "text": "For 1 day",
+      "sourceHash": "1a0558fa1cfbd64c67900c6ffd5d20b2639931df948c81fcfcd281332ebdd7c2",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.day_from_now": {
+      "text": "For 1 day from now",
+      "sourceHash": "a4c71e10c0cc6d4120d16fe917f7b9cb1f008ad2e0b485c01da8816ab2b1cf42",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.delete": {
+      "text": "Delete",
+      "sourceHash": "e2d0a54968ead24efc0dffa6ac78fc606dceec34a0f586177a74a54cc2272cf8",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.delete_all": {
+      "text": "Delete all",
+      "sourceHash": "978111835dfadd7a1327db1cd6613b6109d92a0dfe4c627f64eaeae6056bff21",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.delete_all_confirm": {
+      "text": "Delete all {count} wake clips of this panel from Home Assistant?",
+      "sourceHash": "f4c9d5200c92e032e93989a95e6040d7e1597fcfdce189a917666c1730b21810",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.download": {
+      "text": "Download all",
+      "sourceHash": "f7917eced9c2ee6916055f126745292488c68801263a37927ed2739ada50c232",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.download_help": {
+      "text": "Each clip is the sound the wake word detector heard, before any gain. Downloads are WAV files with a list of times, wake words and scores.",
+      "sourceHash": "a3f6a9944eb8fab85216f2ffedd5aae38ea856abf6ab991e67677607b56c4106",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.empty": {
+      "text": "No clips yet. A clip is saved each time the panel wakes.",
+      "sourceHash": "6347c7dbfbda9a2dc25cb1a291900f8013220b770fb71d868d0a251c022be258",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.hour": {
+      "text": "For 1 hour",
+      "sourceHash": "445a11fd9d5e53b109a52eebe461b3261d1b9b79cb4c2648cbb9d68f433de1e6",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.hour_from_now": {
+      "text": "For 1 hour from now",
+      "sourceHash": "6730892da755c28bc6031556aa3271e2b516f277ab80b6a0832e90d7a3559ac2",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.in_panel_assistant": {
+      "text": "Play, download or delete clips on this panel's Configure page in Panel Assistant.",
+      "sourceHash": "407afc2b8d807a067719544cdd6f6b9a04a04c6eaf8ce1c40c55ae0637c19eb2",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.keeping": {
+      "text": "Keeping the sound of each wake until {time}.",
+      "sourceHash": "888d8461b80c266c6ae1d1ea5bf5a2942df05de15d58ae4a50992ec945e40de3",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.last_handover": {
+      "text": "Home Assistant last collected a clip {time}.",
+      "sourceHash": "12acf66bf89f7bda5b6c691f3abf9288ce29853f22dca670c4c6d157569a903f",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.more": {
+      "text": "Show {count} older clips",
+      "sourceHash": "e7dbe19ac85ed44e3c1fd4fc1cc022186a9ad88848be0ad1b75cf4ef09dffa71",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.no_command": {
+      "text": "nothing was said after it",
+      "sourceHash": "e0aac524afa9f981aacd0de3494d4d30b2c8a80ce677ba621a25bbed6890862d",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.off": {
+      "text": "Off",
+      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.on": {
+      "text": "On",
+      "sourceHash": "130011756125313c72f2cab730db4347e2841526d236a89cb25f38789fa49229",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.on_until": {
+      "text": "On until {time}",
+      "sourceHash": "25d4bed92e57688c44addd3556b2b67092a17a0cb8141e8af625cd3b13762d62",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.paused_full": {
+      "text": "{count} clips are waiting on this panel, the most it holds, so saving is paused until Home Assistant collects them.",
+      "sourceHash": "d7bf20bef4900c6dc773d169969b2a57e4967581d257a579b995e986f2838d4f",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.paused_not_granted": {
+      "text": "Saving is paused until Panel Assistant is connected and accepts wake clips.",
+      "sourceHash": "286a472635f68c0afd6cb61ece1c364acbb3b18abe75a304809b768d88bc96d7",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.paused_storage": {
+      "text": "Saving is paused while the panel is short of storage.",
+      "sourceHash": "f8e6ec839cf0603b9137a6e9dac561d8fe243b17f75aff41ee69bcb4bbcc9ed7",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.play": {
+      "text": "Play",
+      "sourceHash": "436e61016e26fcb773b9725745cbbf0afe7f001ea26041a814a7712c2925c442",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.score": {
+      "text": "score {score}, needed {cutoff}",
+      "sourceHash": "b3d43f1d2930ec30d85fcc71606dd3b57ca536b768b842b54bbdb000a0385936",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.stop": {
+      "text": "Stop now",
+      "sourceHash": "6ebe38635e6234cdfb08342a0d1f55baafcecf8ced7dd38094f9f382994a2040",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.stop_link": {
+      "text": "Stop",
+      "sourceHash": "cae7d57bc067a514b8e34c9589631a95c7dc051638ddd2a190773269279a99df",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.title": {
+      "text": "Wake clips",
+      "sourceHash": "3b93b174fad36fea4f868bc7cd63ef021d9d77980bb6b3b191697fca12410b56",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.waiting": {
+      "text": "{count} waiting on this panel.",
+      "sourceHash": "03583868198be34de821f345280c3ce47f8647e4b6ab36cca8101f1ca088e8e8",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.week": {
+      "text": "For 7 days",
+      "sourceHash": "8098d29ff93012ed3657c20493416ef7391e1646c976dbf5051117f33834b3b2",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.week_from_now": {
+      "text": "For 7 days from now",
+      "sourceHash": "62c02f19ff17c50730b2cfe512ff3151278f39497ed9d77de316e20632403e93",
+      "state": "english-fallback"
+    },
+    "settings.voice_wake_clips_until.help": {
+      "text": "Saves the 3 seconds of sound before each wake that starts a conversation and sends it to Home Assistant, so you can hear what set it off. Home Assistant deletes each clip 30 days after it was recorded.\n\nCollection stops by itself after at most 7 days. The panel holds at most 25 clips while Home Assistant cannot take them, and saves nothing more until they are collected.",
+      "sourceHash": "41f54f9c2954db6b07004fd6635fe0756fa2e57bddd1b2030b160458845e5ac1",
+      "state": "english-fallback"
+    },
+    "settings.voice_wake_clips_until.label": {
+      "text": "Keep wake clips",
+      "sourceHash": "07a4d96df76be02abebe58d5d5c0de34520f5048517464be43fce27875b54fc8",
+      "state": "english-fallback"
+    },
+    "settings.voice_wake_clips_until.summary": {
+      "text": "Saves the 3 seconds before each wake in Home Assistant, to hear what set it off.",
+      "sourceHash": "28b8f1170f961ef7550a367f56e2fdad3c55ccb8ac2801e27a8c4a77af24d3b4",
+      "state": "english-fallback"
     }
   }
 }

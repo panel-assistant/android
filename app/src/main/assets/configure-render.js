@@ -342,7 +342,8 @@
           cfg.gestureRows(f).forEach(function (node) { card.appendChild(node); });
           return;
         }
-        card.appendChild(row(f));
+        var fieldRow = row(f);
+        card.appendChild(fieldRow);
         if (g === "Auto-sleep" && f.key === "auto_sleep") card.appendChild(cfg.autoSleepPrerequisiteNode());
         if (g === "Auto-sleep" && f.key === "auto_sleep" && cfg.values.auto_sleep === "true") {
           card.appendChild(retainedAutoSleepPanel || cfg.autoSleepPanel());
@@ -354,6 +355,7 @@
         if (f.key === "voice_enabled") {
           var quiet = cfg.voiceMicrophoneNode();
           if (quiet) card.appendChild(quiet);
+          cfg.voiceWakeClipsNotes().forEach(function (note) { card.appendChild(note); });
           // The owner's tuning and diagnostics, while voice is on (configure-voice-tuning.js).
           if (cfg.values.voice_enabled === "true" && cfg.voiceTuningNode) card.appendChild(cfg.voiceTuningNode());
         }
@@ -361,6 +363,12 @@
           var download = cfg.voiceWakeWordDownloadRow();
           if (download) card.appendChild(download);
           card.appendChild(cfg.voiceWakeWordImportRow());
+        }
+        if (f.key === "voice_wake_clips_until") {
+          var untilNode = cfg.voiceWakeClipsUntilNode();
+          if (untilNode) fieldRow.querySelector(".flabel").appendChild(untilNode);
+          var clipBlock = cfg.voiceWakeClipsBlock();
+          if (clipBlock) card.appendChild(clipBlock);
         }
         if (f.key === "zigbee_router") {
           var join = cfg.zigbeeJoinRow();

@@ -1,0 +1,343 @@
+package io.panelassistant.android.assist
+
+import io.panelassistant.android.audio.MicrophoneSource
+import io.panelassistant.android.audio.PcmConsumer
+import io.panelassistant.android.audio.PcmFrame
+import kotlinx.coroutines.channels.Channel
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Base64
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+/** The sound of one wake, snapshotted at the hit that started a conversation; saved when that conversation ends. */
+internal class WakeClipTake(val samples: ShortArray, val activation: WakeWordActivation, val recordedAtMs: Long)
+
+/**
+ * Wake clips (protocol section 29): while the owner's `voice_wake_clips_until` is in the future and the live Panel
+ * Assistant session granted `wake_clips`, keep the last 3 s the wake-word listener heard, and hand each clip that
+ * started a conversation to Panel Assistant, one request at a time, oldest first. The panel only queues: at most
+ * [maxClips] in [directory] (outside every backup), nothing saved while that is full or storage is under pressure,
+ * and a clip is deleted once Panel Assistant confirms storing it.
+ */
+internal class WakeClips(
+    private val directory: File,
+    /** The owner's end time, epoch milliseconds; 0 is off. */
+    private val until: () -> Long,
+    private val versionCode: Int,
+    private val storagePressure: () -> Boolean = { false },
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val maxClips: Int = MAX_CLIPS,
+    private val sync: (FileOutputStream) -> Unit = { it.fd.sync() },
+    private val newId: () -> String = ::randomClipId,
+    /** The panel offers a microphone, without which the hello makes no `wake_clips` offer. */
+    private val microphone: () -> Boolean = { true },
+) {
+    private class Entry(val id: String, val recordedAtMs: Long, val metadata: JSONObject)
+    private class Pending(val id: Long, val clip: String, val deadline: Long)
+
+    private val entries = ArrayList<Entry>()
+    @Volatile private var granted = false
+    private var pending: Pending? = null
+    private var retryAt = 0L
+    private var failures = 0
+    @Volatile private var lastHandoverMs: Long? = null
+
+    /** Wakes the transport loop when a clip is queued or a result frees the next one. */
+    val wake = Channel<Unit>(Channel.CONFLATED)
+
+    init { load() }
+
+    /** The accepted hello's grant; false when the session ends. Capture and hand-over need it. */
+    @Synchronized fun grant(on: Boolean) {
+        granted = on
+        pending = null
+        if (on) wake.trySend(Unit)
+    }
+
+    val isGranted: Boolean get() = granted
+
+    /** Whether the hello offers `wake_clips`. */
+    fun offered(): Boolean = microphone()
+
+    private fun windowOpen(): Boolean = granted && clock() < until()
+
+    /** Why saving is paused while the window is open, or null when a clip would be kept. */
+    private fun pausedReason(): String? = when {
+        !granted -> PAUSED_NOT_GRANTED
+        size() >= maxClips -> PAUSED_QUEUE_FULL
+        storagePressure() -> PAUSED_STORAGE_PRESSURE
+        else -> null
+    }
+
+    /** A clip taken now would be kept. */
+    fun collecting(): Boolean = windowOpen() && pausedReason() == null
+
+    @Synchronized fun size(): Int = entries.size
+
+    /** The wake listener's frames, through a 3 s ring that exists only while the collection window is open. */
+    fun tap(listener: PcmConsumer): Tap = Tap(listener)
+
+    inner class Tap internal constructor(private val listener: PcmConsumer) : PcmConsumer {
+        private var ring: ShortArray? = null
+        private var next = 0
+        private var filled = 0
+        private var expectedNs = Long.MIN_VALUE
+        private var checkedAtNs = Long.MIN_VALUE
+        private var open = false
+
+        override fun onFrame(frame: PcmFrame) {
+            val now = System.nanoTime()
+            if (checkedAtNs == Long.MIN_VALUE || now - checkedAtNs >= WINDOW_CHECK_NS) {
+                checkedAtNs = now
+                open = windowOpen()
+            }
+            if (open) record(frame) else if (ring != null) {
+                ring = null
+                filled = 0
+            }
+            // After the frame is in the ring: a hit this frame completes is snapshotted ending with it.
+            listener.onFrame(frame)
+        }
+
+        override fun onDropped(count: Int) {
+            restart()
+            listener.onDropped(count)
+        }
+
+        override fun onReset() {
+            restart()
+            listener.onReset()
+        }
+
+        private fun restart() {
+            filled = 0
+            next = 0
+            expectedNs = Long.MIN_VALUE
+        }
+
+        private fun record(frame: PcmFrame) {
+            val buffer = ring ?: ShortArray(RING_SAMPLES).also { ring = it; restart() }
+            // A gap in capture time (a lease paused for a conversation) starts the clip afresh rather than splicing.
+            if (expectedNs != Long.MIN_VALUE && (frame.timestampNs < expectedNs - GAP_NS || frame.timestampNs > expectedNs + GAP_NS)) restart()
+            expectedNs = frame.timestampNs + frame.samples.size * 1_000_000_000L / MicrophoneSource.SAMPLE_RATE_HZ
+            for (sample in frame.samples) {
+                buffer[next] = sample
+                next = (next + 1) % buffer.size
+            }
+            filled = minOf(buffer.size, filled + frame.samples.size)
+        }
+
+        /** The sound up to the hit [activation] reports, called on the capture thread inside the hit's frame. */
+        fun take(activation: WakeWordActivation): WakeClipTake? {
+            val buffer = ring ?: return null
+            if (filled == 0 || !collecting()) return null
+            val out = ShortArray(filled)
+            val start = (next - filled + buffer.size) % buffer.size
+            for (i in 0 until filled) out[i] = buffer[(start + i) % buffer.size]
+            return WakeClipTake(out, activation, clock())
+        }
+    }
+
+    /** The conversation [take] started has ended; keep its clip unless the queue is full or storage is short. */
+    fun finished(take: WakeClipTake, commandFollowed: Boolean) {
+        if (storagePressure()) return
+        synchronized(this) {
+            if (entries.size >= maxClips) return
+            val id = newId()
+            val metadata = JSONObject()
+                .put("clip", id)
+                .put("recorded_at", iso(take.recordedAtMs))
+                .put("recorded_at_ms", take.recordedAtMs)
+                .put("wake_word", take.activation.modelId.take(64))
+                .put("phrase", take.activation.phrase.take(128))
+                .put("score", (take.activation.probability ?: 0f).toDouble().coerceIn(0.0, 1.0))
+                .put("cutoff", (take.activation.cutoff ?: 0f).toDouble().coerceIn(0.0, 1.0))
+                .put("command_followed", commandFollowed)
+                .put("version_code", versionCode)
+            val saved = runCatching {
+                directory.mkdirs()
+                writeAtomically(File(directory, "$id.wav"), wav(take.samples))
+                writeAtomically(File(directory, "$id.json"), metadata.toString().toByteArray(Charsets.UTF_8))
+            }
+            if (saved.isFailure) {
+                File(directory, "$id.wav").delete()
+                return
+            }
+            entries += Entry(id, take.recordedAtMs, metadata)
+        }
+        wake.trySend(Unit)
+    }
+
+    /** The next `report_wake_clip` request, or null when none is due. */
+    @Synchronized fun next(id: Long, now: Long, session: String, type: String): String? {
+        if (!granted || pending != null || now < retryAt) return null
+        while (true) {
+            val entry = entries.firstOrNull() ?: return null
+            val bytes = runCatching { File(directory, "${entry.id}.wav").readBytes() }.getOrNull()
+            if (bytes == null) {
+                remove(entry.id)
+                continue
+            }
+            val frame = JSONObject(entry.metadata.toString())
+            frame.remove("recorded_at_ms")
+            frame.put("id", id).put("type", type).put("session", session)
+                .put("sha256", sha256(bytes))
+                .put("wav", Base64.getEncoder().encodeToString(bytes))
+            pending = Pending(id, entry.id, now + ACK_TIMEOUT_MS)
+            return frame.toString()
+        }
+    }
+
+    /**
+     * The answer to request [id]; false when it is not ours. A success naming the clip deletes it, as does
+     * `wake_clip_invalid`, which no resend can fix; anything else keeps it for a later retry.
+     */
+    @Synchronized fun result(id: Long, now: Long, success: Boolean, result: JSONObject?, errorCode: String?): Boolean {
+        val request = pending?.takeIf { it.id == id } ?: return false
+        pending = null
+        when {
+            success && result?.opt("clip") == request.clip && result.opt("stored") == true -> {
+                remove(request.clip)
+                lastHandoverMs = clock()
+                failures = 0
+                retryAt = 0L
+            }
+            !success && errorCode == CODE_INVALID -> {
+                remove(request.clip)
+                failures = 0
+                retryAt = 0L
+            }
+            // Panel Assistant no longer grants this session: keep the clip and wait for a hello that grants again.
+            !success && errorCode == CODE_NOT_GRANTED -> granted = false
+            else -> backoff(now)
+        }
+        wake.trySend(Unit)
+        return true
+    }
+
+    /** An unanswered request is kept for a later retry; the session itself is not at fault. */
+    @Synchronized fun expire(now: Long) {
+        val request = pending ?: return
+        if (now < request.deadline) return
+        pending = null
+        backoff(now)
+    }
+
+    /** When the transport loop should look again, or null. */
+    @Synchronized fun deadline(): Long? = pending?.deadline ?: retryAt.takeIf { granted && it > 0L && entries.isNotEmpty() }
+
+    private fun backoff(now: Long) {
+        failures = (failures + 1).coerceAtMost(BACKOFF_STEPS)
+        retryAt = now + minOf(BACKOFF_MAX_MS, BACKOFF_BASE_MS shl (failures - 1))
+    }
+
+    private fun remove(clip: String) {
+        entries.removeAll { it.id == clip }
+        File(directory, "$clip.json").delete()
+        File(directory, "$clip.wav").delete()
+    }
+
+    /** What the Voice card shows: `wake_clips` in `voice.microphone`. */
+    fun status(): JSONObject {
+        val until = until()
+        val now = clock()
+        val on = until > now
+        return JSONObject()
+            .put("available", granted)
+            .put("until", if (on) until else 0L)
+            .put("collecting", on && collecting())
+            .put("queued", size())
+            .put("max", maxClips)
+            .put("paused", if (on) pausedReason() ?: JSONObject.NULL else JSONObject.NULL)
+            .put("last_handover", lastHandoverMs ?: JSONObject.NULL)
+    }
+
+    private fun load() {
+        val files = directory.listFiles() ?: return
+        val loaded = ArrayList<Entry>()
+        for (file in files) {
+            val name = file.name
+            when {
+                name.endsWith(".tmp") -> file.delete()
+                name.endsWith(".json") -> {
+                    val id = name.removeSuffix(".json")
+                    val metadata = runCatching { JSONObject(file.readText()) }.getOrNull()
+                    if (metadata == null || metadata.optString("clip") != id || !File(directory, "$id.wav").isFile) {
+                        file.delete()
+                        File(directory, "$id.wav").delete()
+                    } else {
+                        loaded += Entry(id, metadata.optLong("recorded_at_ms"), metadata)
+                    }
+                }
+                name.endsWith(".wav") -> if (!File(directory, name.removeSuffix(".wav") + ".json").isFile) file.delete()
+            }
+        }
+        loaded.sortWith(compareBy<Entry> { it.recordedAtMs }.thenBy { it.id })
+        entries += loaded
+    }
+
+    private fun writeAtomically(target: File, bytes: ByteArray) {
+        val temp = File(target.parentFile, target.name + ".tmp")
+        FileOutputStream(temp).use { out ->
+            out.write(bytes)
+            out.flush()
+            sync(out)
+        }
+        if (!temp.renameTo(target)) {
+            temp.delete()
+            throw java.io.IOException("could not save ${target.name}")
+        }
+    }
+
+    companion object {
+        const val MAX_CLIPS = 25
+        /** 3.0 s of 16 kHz mono. */
+        const val RING_SAMPLES = 3 * MicrophoneSource.SAMPLE_RATE_HZ
+        const val MAX_WINDOW_MS = 7L * 24 * 60 * 60 * 1000
+        const val CODE_INVALID = "wake_clip_invalid"
+        const val CODE_NOT_GRANTED = "wake_clips_not_granted"
+        const val PAUSED_QUEUE_FULL = "queue_full"
+        const val PAUSED_STORAGE_PRESSURE = "storage_pressure"
+        const val PAUSED_NOT_GRANTED = "not_granted"
+        /** As for log batches. */
+        const val ACK_TIMEOUT_MS = 15_000L
+        /** The transport owner's reconnect backoff, so an unanswering Panel Assistant is never asked in a loop. */
+        private const val BACKOFF_BASE_MS = 1_000L
+        private const val BACKOFF_MAX_MS = 60_000L
+        private const val BACKOFF_STEPS = 7
+        /** Half a frame either way is still contiguous capture. */
+        private const val GAP_NS = 5_000_000L
+        private const val WINDOW_CHECK_NS = 1_000_000_000L
+
+        private val random = SecureRandom()
+
+        fun randomClipId(): String {
+            val bytes = ByteArray(16).also(random::nextBytes)
+            return bytes.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+        }
+
+        fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+
+        private fun iso(ms: Long): String = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.ROOT)
+            .apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(ms))
+
+        /** A RIFF/WAVE PCM file: 1 channel, 16 kHz, 16 bits. */
+        fun wav(samples: ShortArray): ByteArray {
+            val data = samples.size * 2
+            val out = java.nio.ByteBuffer.allocate(44 + data).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            out.put("RIFF".toByteArray(Charsets.US_ASCII)).putInt(36 + data).put("WAVE".toByteArray(Charsets.US_ASCII))
+            out.put("fmt ".toByteArray(Charsets.US_ASCII)).putInt(16).putShort(1).putShort(1)
+                .putInt(MicrophoneSource.SAMPLE_RATE_HZ).putInt(MicrophoneSource.SAMPLE_RATE_HZ * 2).putShort(2).putShort(16)
+            out.put("data".toByteArray(Charsets.US_ASCII)).putInt(data)
+            for (sample in samples) out.putShort(sample)
+            return out.array()
+        }
+    }
+}

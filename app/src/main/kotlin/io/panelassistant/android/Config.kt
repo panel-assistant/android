@@ -684,6 +684,8 @@ class Config private constructor(
     val voiceMicGainDb: Int get() = intPrefInRange("voice_mic_gain_db")
 
     val voiceStopWord: Boolean get() = boolPref("voice_stop_word")
+    /** When wake clip collection ends, epoch milliseconds; 0 is off. */
+    val voiceWakeClipsUntil: Long get() = longPref("voice_wake_clips_until")
     val dashboardMicrophone: Boolean get() = boolPref("dashboard_microphone")
 
     /** Device-local acknowledgement of the built-in launch screen for one exact app version. This is

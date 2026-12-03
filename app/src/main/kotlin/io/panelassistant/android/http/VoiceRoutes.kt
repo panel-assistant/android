@@ -27,6 +27,8 @@ internal fun Route.voiceRoutes(
     onWakeWordsChanged: () -> Unit,
     voiceDiagnostics: io.panelassistant.android.assist.VoiceDiagnosticsControl =
         io.panelassistant.android.assist.VoiceDiagnosticsControl.NONE,
+    /** Wake clip status as JSON for the Voice card, or null on a panel that keeps none. */
+    wakeClips: () -> String? = { null },
 ) {
     // Home Assistant Assist pipelines for the Configure voice_pipelines picker, through the
     // injected directory rather than talking to Home Assistant here.
@@ -47,7 +49,7 @@ internal fun Route.voiceRoutes(
     // What the panel has and what its own capture check found, so the Voice card can say why it is
     // quiet: no microphone, or one that recorded silence or delivered nothing when checked.
     get("/voice/microphone") {
-        call.respondText(voiceMicrophoneJson(microphone()), ContentType.Application.Json)
+        call.respondText(voiceMicrophoneJson(microphone(), wakeClips()), ContentType.Application.Json)
     }
     // The owner's diagnostics for the Voice card: the level meter and wake-word test a tuning session runs,
     // and the last command the panel heard, which is held in memory only.

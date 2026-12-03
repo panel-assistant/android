@@ -66,6 +66,8 @@ internal data class PanelAssistantSession(
     val managedProfiles: Boolean = false,
     /** Panel Assistant granted `support_report`, so it uploads this panel's support reports. */
     val supportReport: Boolean = false,
+    /** Panel Assistant answered the hello's `wake_clips` offer (section 29), so `report_wake_clip` may be sent. */
+    val wakeClips: Boolean = false,
 ) {
     /** The session token is a bearer for this session's requests; keep it out of logs. */
     override fun toString(): String =
@@ -181,6 +183,8 @@ internal object PanelAssistantTransportProtocol {
     const val COMMAND_HELLO = "panel_assistant/hello"
     const val COMMAND_REPORT_STATE = "panel_assistant/report_state"
     const val COMMAND_REPORT_LOG = "panel_assistant/report_log"
+    /** One wake clip for Panel Assistant to store (section 29); offered as a top-level hello field, not a capability. */
+    const val COMMAND_REPORT_WAKE_CLIP = "panel_assistant/report_wake_clip"
     const val COMMAND_COMMAND_RESULT = "panel_assistant/command_result"
     const val COMMAND_RESTART_NOTICE = "panel_assistant/restart_notice"
     const val COMMAND_REPORT_EVENT = "panel_assistant/report_event"
@@ -383,6 +387,8 @@ internal object PanelAssistantTransportProtocol {
         readdSetupProof: String? = null,
         /** What Panel Assistant's screen view can do here (`view`, `control`); a top-level object, not a capability. */
         screenAccess: JSONObject? = null,
+        /** Offer wake clips (section 29), a top-level field an older Panel Assistant drops. */
+        wakeClips: Boolean = false,
     ): String = JSONObject()
         .put("id", id)
         .put("type", COMMAND_HELLO)
@@ -407,6 +413,7 @@ internal object PanelAssistantTransportProtocol {
         .apply { if (bluetooth != null) put("bluetooth", bluetooth) }
         .apply { if (presence != null) put("presence", presence) }
         .apply { if (screenAccess != null) put("screen_access", screenAccess) }
+        .apply { if (wakeClips) put("wake_clips", 1) }
         .apply { if (notificationAudio && CAPABILITY_NOTIFICATION_RICH in capabilities) put("notification_audio", true) }
         .apply { if (addresses.isNotEmpty()) put("addresses", JSONArray(addresses)) }
         .apply { if (readdSetupProof != null) put("readd_setup_proof", readdSetupProof) }
@@ -610,7 +617,8 @@ internal object PanelAssistantTransportProtocol {
                 notificationAudio = notificationAudioOffered && CAPABILITY_NOTIFICATIONS in capabilities &&
                     CAPABILITY_NOTIFICATION_RICH in capabilities,
                 managedProfiles = result.optJSONObject("managed_profiles")?.opt("version") == 1,
-                supportReport = result.optJSONObject(SUPPORT_REPORT)?.opt("version") == SUPPORT_REPORT_VERSION),
+                supportReport = result.optJSONObject(SUPPORT_REPORT)?.opt("version") == SUPPORT_REPORT_VERSION,
+                wakeClips = result.opt("wake_clips") == 1),
         )
     }
 

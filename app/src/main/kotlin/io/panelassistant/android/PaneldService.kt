@@ -738,6 +738,7 @@ class PaneldService internal constructor(
             retryPendingAdbReplacement = { controls.adb.retryPendingReplacement() },
             panelAssistantLogs = io.panelassistant.android.panelassistant.PanelAssistantLogs(config, logCaptureApp, logCaptureSystem, java.io.File(noBackupFilesDir, "panel-log-spool")),
             panelAssistantBluetooth = bluetoothProxy?.sender,
+            wakeClips = voiceAudio.wakeClips,
             filterRuntimeFactory = filterRuntimeFactory?.let { create ->
                 { clock, blobs -> create(config, preparedEntityLearning, clock, blobs) }
             },
@@ -871,6 +872,7 @@ class PaneldService internal constructor(
             voiceTest = io.panelassistant.android.assist.VoiceTestTrigger { voiceAudio.voice.trigger() },
             voiceDiagnostics = io.panelassistant.android.assist.VoiceDiagnosticsControl.following { voiceAudio.voice },
             voiceMicrophone = { voiceAudio.voice.microphoneStatus().copy(route = voiceAudio.captureRoute()) },
+            wakeClips = voiceAudio.wakeClips,
             wakeWords = voiceAudio.wakeWordCatalog,
             onWakeWordsChanged = { voiceAudio.restartVoice() },
             // Controller-sourced setting values (their state isn't in the config namespace) so the

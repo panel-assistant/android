@@ -26,6 +26,7 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
             // The Configure Gestures card has explicit English fallback records pending its translation pass.
             gesturesPendingTranslation(key) ||
             key.startsWith(SUPPORT_REPORT_PENDING_TRANSLATION) ||
+            WAKE_CLIPS_PENDING_TRANSLATION.any(key::startsWith) ||
             EarlyAccessReviewHold.holds(locale, key, translated)
 }
 
@@ -55,6 +56,8 @@ internal val REST_API_PENDING_TRANSLATION = setOf(
 )
 /** Send to the developer on the dashboard (1.0.7); the translation pass that reviews these removes this prefix. */
 private const val SUPPORT_REPORT_PENDING_TRANSLATION = "dashboard.support_report."
+/** Keep wake clips on the Voice card; the translation pass that reviews these removes this set. */
+private val WAKE_CLIPS_PENDING_TRANSLATION = listOf("configure.voice.wake_clips.", "settings.voice_wake_clips_until.")
 
 class ReleaseReadinessContractTest {
     // Source-text reason: loads the shipped i18n catalogues as input data.

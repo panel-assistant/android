@@ -580,7 +580,7 @@ internal class DirectConfigPost(
         }
         if (changed.isEmpty()) return false
         call.respondText(
-            """{"ok":false,"error":"owner-only-setting","rejected":["${changed.joinToString("\",\"")}"],"message":"The REST API setting changes only in the panel's settings page, on the panel or from Home Assistant's sidebar."}""",
+            """{"ok":false,"error":"owner-only-setting","rejected":["${changed.joinToString("\",\"")}"],"message":"${if (changed == listOf("rest_api")) "The REST API setting" else "This setting"} changes only in the panel's settings page, on the panel or from Home Assistant's sidebar."}""",
             ContentType.Application.Json,
             HttpStatusCode.Forbidden,
         )

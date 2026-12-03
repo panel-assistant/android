@@ -9,4 +9,6 @@
     <exclude domain="file" path="last-panel-screenshot.png" />
     <!-- Revision snapshots contain historical credentials as well as ordinary settings. -->
     <exclude domain="file" path="config-revisions/" />
+    <!-- Wake clips waiting for Panel Assistant are household audio, never part of any backup. -->
+    <exclude domain="root" path="no_backup/wake-clips/" />
 </full-backup-content>

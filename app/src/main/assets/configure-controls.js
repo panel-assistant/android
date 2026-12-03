@@ -276,6 +276,7 @@
       });
       return s;
     }
+    if (f.picker === "voice_wake_clips") return cfg.voiceWakeClipsControl(f);
     // Gestures (configure-cards.js): the setting's own row is the "Set for this panel" menu, and each of this
     // panel's overrides is a row of its own whose one menu is that gesture's action.
     if (f.picker === "gesture_overrides") return cfg.gestureSetControl(f);

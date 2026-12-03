@@ -239,6 +239,8 @@ internal class PanelAssistantTransportOwner(
     /** The current session's Home Assistant refused the hello `entry_removed`: its Panel Assistant removed this panel. */
     private val onEntryRemoved: (io.panelassistant.android.sensors.HaApiSession, String?) -> Unit = { _, _ -> },
     private val logs: PanelAssistantLogs? = null,
+    /** Wake clips to hand over (section 29); null makes no `wake_clips` offer. */
+    private val wakeClips: io.panelassistant.android.assist.WakeClips? = null,
     private val notifications: PanelNotificationSink? = null,
     private val notificationAudio: PanelNotificationAudioSink? = null,
     private val notificationAudioAllowed: () -> Boolean = { true },
@@ -586,6 +588,7 @@ internal class PanelAssistantTransportOwner(
                                         }
                                     }
                                     logs?.open(outcome.session.logs.orEmpty(), outcome.session.logsStream)
+                                    wakeClips?.grant(outcome.session.wakeClips)
                                     requests?.open(outcome.session.token, presenceOffer)
                                     bluetooth?.open(outcome.session.bluetooth)
                                     reporting?.open(
@@ -605,6 +608,7 @@ internal class PanelAssistantTransportOwner(
                                     closeFilterGrant()
                                     publish(run, PanelAssistantTransportStatus(PanelAssistantTransportPhase.WAITING, attempt))
                                     logs?.disconnect()
+                                    wakeClips?.grant(false)
                                     bluetooth?.disconnect()
                                     requests?.close()
                                     speaking?.close()
@@ -775,6 +779,7 @@ internal class PanelAssistantTransportOwner(
             sharedSettingsOffer, bluetoothOffer, presenceOffer,
             restApiFallback = offerRestFallback, notificationAudio = notificationAudioOffered,
             readdSetupProof = offeredReaddProof, screenAccess = screenAccessNow(),
+            wakeClips = wakeClips?.offered() == true,
         )
         connection.send(hello())
         val deadline = monotonicMillis() + helloTimeoutMs
@@ -954,6 +959,7 @@ internal class PanelAssistantTransportOwner(
             if (bluetooth?.expire(now) == true) {
                 throw PanelAssistantProtocolException("Bluetooth batch was not acknowledged")
             }
+            wakeClips?.expire(now)
             if (queued == null) {
                 val notice = restart.get()
                 if (notice != null && now >= notice.expiresAtMs) notice.acknowledged.complete(false)
@@ -1051,8 +1057,14 @@ internal class PanelAssistantTransportOwner(
                     nextMessageId++
                     continue
                 }
+                val clip = wakeClips?.next(nextMessageId, now, session.token, PanelAssistantTransportProtocol.COMMAND_REPORT_WAKE_CLIP)
+                if (clip != null) {
+                    send(clip)
+                    nextMessageId++
+                    continue
+                }
             }
-            val due = listOfNotNull(pongDeadline ?: nextPingAt, reporting?.nextDeadline(now), filtering?.nextDeadline(now), loading?.nextDeadline(), commanding?.nextDeadline(now), logs?.deadline(), bluetooth?.deadline(now)).min()
+            val due = listOfNotNull(pongDeadline ?: nextPingAt, reporting?.nextDeadline(now), filtering?.nextDeadline(now), loading?.nextDeadline(), commanding?.nextDeadline(now), logs?.deadline(), bluetooth?.deadline(now), wakeClips?.deadline()).min()
             val text = queued ?: select<String?> {
                 frames.onReceive { it }
                 reporting?.wake?.onReceive { null }
@@ -1066,6 +1078,7 @@ internal class PanelAssistantTransportOwner(
                 speaking?.wake?.onReceive { null }
                 streaming?.wake?.onReceive { null }
                 logs?.wake?.onReceive { null }
+                wakeClips?.wake?.onReceive { null }
                 bluetooth?.wake?.onReceive { null }
                 requests?.wake?.onReceive { null }
                 onTimeout((due - now).coerceAtLeast(0L)) { null }
@@ -1145,6 +1158,16 @@ internal class PanelAssistantTransportOwner(
                     return PanelAssistantTransportProtocol.CODE_SESSION_UNKNOWN
                 }
                 if (result is PanelAssistantReportResult.Failed) log("native transport report_ble refused: ${result.code}")
+                continue
+            }
+            if (frame.optString("type") == "result" && id != null && wakeClips?.result(
+                    id, monotonicMillis(), frame.opt("success") == true, frame.optJSONObject("result"),
+                    frame.optJSONObject("error")?.opt("code") as? String,
+                ) == true
+            ) {
+                if (frame.optJSONObject("error")?.opt("code") == PanelAssistantTransportProtocol.CODE_SESSION_UNKNOWN) {
+                    return PanelAssistantTransportProtocol.CODE_SESSION_UNKNOWN
+                }
                 continue
             }
             if (frame.optString("type") == "result" && id != null && logs?.result(id, frame.opt("success") == true, frame.optJSONObject("result")) == true) {
