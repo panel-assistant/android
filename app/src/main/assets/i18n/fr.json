@@ -11059,9 +11059,9 @@
       "state": "machine-cross-checked"
     },
     "settings.network_adb.help": {
-      "text": "**What it does:** leaves classic ADB listening on TCP port 5555, across restarts and reconnects, for your own tools.\n\n**Security risk:** anyone on your network may be able to control the panel fully, often with no password. Turn it on only while you need it, on a network you trust.\n\n**Turning it off:** closes the ADB that Panel Assistant opened. ADB that something else opened, such as the panel's own system, stays open; Keep ADB off closes that too.\n\n**With Keep ADB off:** turning this on also turns off the Keep ADB off option.",
+      "text": "**Effet :** Laisse ADB classique en écoute sur le port TCP 5555 pour vos outils, même après un redémarrage ou une reconnexion.\n\n**Risque pour la sécurité :** Toute personne sur votre réseau pourrait contrôler entièrement le panneau, souvent sans mot de passe. Activez cette option uniquement tant que vous en avez besoin, sur un réseau de confiance.\n\n**Désactivation :** Ferme l’accès ADB ouvert par Panel Assistant. L’accès ADB ouvert autrement, par exemple par le système du panneau, reste ouvert. « Laisser ADB désactivé » le ferme aussi.\n\n**Avec « Laisser ADB désactivé » :** Activer cet interrupteur désactive aussi l’option « Laisser ADB désactivé ».",
       "sourceHash": "790040eac2f14da7b21b6c1a5c74f5eaf84c8d80eb4eeddff3a4870f460082e0",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.network_adb.label": {
       "sourceHash": "468304e24dd01a9c3ac85163a7ea7bb83e11644a2d5b632c817863337454701b",
@@ -11069,9 +11069,9 @@
       "text": "ADB réseau"
     },
     "settings.network_adb.summary": {
-      "text": "Security risk. Leaves ADB open on port 5555, across restarts.",
+      "text": "Risque pour la sécurité. Laisse ADB ouvert sur le port 5555, même après un redémarrage.",
       "sourceHash": "250b529bc20ca9c15907bc27d7c024d9e622fe48a4e9f595959542ddb237adb2",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.panel_id.help": {
       "sourceHash": "f6f3b34b5d382474a82ac87481b3a630471efddad5ca8ed1b5cccdf94edae85e",
@@ -12699,14 +12699,14 @@
       "state": "machine-cross-checked"
     },
     "configure.network_adb.external": {
-      "text": "The panel reports ADB as on for the network, but not through Network ADB. Anyone on your network may be able to use it. Keep ADB off below can close it.",
+      "text": "Le panneau indique qu’ADB est actif sur le réseau, mais pas via « ADB réseau ». Toute personne sur votre réseau pourrait l’utiliser. L’option « Laisser ADB désactivé » ci-dessous peut le fermer.",
       "sourceHash": "92ca0163e7bf66d29d594b827314f2b3ab45cfeb4a21b93f3965cb079da8445d",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.network_adb.external_closing": {
-      "text": "The panel reports ADB as on for the network, but not through Network ADB. Keep ADB off is on but has not closed it yet.",
+      "text": "Le panneau indique qu’ADB est actif sur le réseau, mais pas via « ADB réseau ». « Laisser ADB désactivé » est actif, mais ne l’a pas encore fermé.",
       "sourceHash": "3278a8209e07e1bbe5985f1732c8e56552a71d1ddb150d9d00a18a9118f7ae43",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.network_adb.hardened": {
       "text": "Le mode renforcé maintient ADB désactivé. Passez en mode assoupli sur le panneau pour activer « ADB réseau ».",
@@ -12714,9 +12714,9 @@
       "state": "machine-cross-checked"
     },
     "configure.network_adb.hardened_open": {
-      "text": "The panel reports ADB as on for the network: Hardened mode has not closed it yet. Switch to Relaxed mode at the panel to turn on Network ADB.",
+      "text": "Le panneau indique qu’ADB est actif sur le réseau. Le mode renforcé ne l’a pas encore fermé. Passez en mode assoupli sur le panneau pour activer « ADB réseau ».",
       "sourceHash": "66e688ffee8f2ec76f2d2ddd4cc696f88447280314f6611440d9f48d74e92b18",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.network_adb.kept_off": {
       "text": "ADB est désactivé car « Laisser ADB désactivé » est actif. Activer cet interrupteur désactive cette option et ouvre ADB.",
@@ -12724,9 +12724,9 @@
       "state": "machine-cross-checked"
     },
     "settings.adb_keep_off.help": {
-      "text": "**Optional:** Panel Assistant works over its own connection to Home Assistant and does not need ADB on this panel. Leave this off if you use ADB yourself, for example with Network ADB.\n\n**What it does:** Panel Assistant closes ADB, over the network and over USB, whatever opened it, and keeps it closed. It can do so only while the panel is connected to Home Assistant, so ADB can stay open for a while, for example after a restart; Network ADB says when it is open.\n\n**Why turn it on:** ADB can let anyone on your network control the panel fully, often with no password.\n\n**With Network ADB:** turning on Network ADB turns this off; turning this on turns Network ADB off.\n\n**Turning it off:** if Keep ADB off was holding ADB closed, ADB opens again and Network ADB reads on; turn Network ADB off to close it.",
+      "text": "**Option facultative :** Panel Assistant utilise sa propre connexion à Home Assistant et n’a pas besoin d’ADB sur ce panneau. Laissez cette option désactivée si vous utilisez ADB vous-même, par exemple via « ADB réseau ».\n\n**Effet :** Panel Assistant ferme les accès ADB par le réseau et par USB, quelle que soit leur origine, et les maintient fermés. L’option n’agit que si le panneau est connecté à Home Assistant. ADB peut donc rester ouvert un moment, par exemple après un redémarrage. « ADB réseau » indique quand il est ouvert.\n\n**Pourquoi l’activer :** ADB peut permettre à toute personne sur votre réseau de contrôler entièrement le panneau, souvent sans mot de passe.\n\n**Avec « ADB réseau » :** Activer « ADB réseau » désactive cette option. Activer cette option désactive « ADB réseau ».\n\n**Désactivation :** Si « Laisser ADB désactivé » maintenait ADB fermé, ADB se rouvre et « ADB réseau » s’affiche comme actif. Désactivez « ADB réseau » pour le fermer.",
       "sourceHash": "a165d2093ed6b1be22ce4968031d6b5212568b31df25eb73f8193160e3214040",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.adb_keep_off.label": {
       "text": "Laisser ADB désactivé",
@@ -12734,54 +12734,54 @@
       "state": "machine-cross-checked"
     },
     "settings.adb_keep_off.summary": {
-      "text": "Optional lock-down. Closes ADB once the panel connects to Home Assistant.",
+      "text": "Protection facultative. Ferme ADB dès que le panneau se connecte à Home Assistant.",
       "sourceHash": "b688a3e4bca7a348fd9964da5ad8fcf89f3b0f5f14e2ba37441f3c0d82a8dda8",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.adb_keep_off.waiting": {
-      "text": "Keep ADB off is on but is not holding ADB closed yet. It can only do so while the panel is connected to Home Assistant.",
+      "text": "« Laisser ADB désactivé » est actif, mais ne maintient pas encore ADB fermé. Cette option n’agit que si le panneau est connecté à Home Assistant.",
       "sourceHash": "da281ed78209d7b536a1abb9f153dc6184db7141b457e44690af6cd9ae4893b0",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.support_report.send": {
-      "text": "Send to the developer",
+      "text": "Envoyer au développeur",
       "sourceHash": "fe807f247619b6c13c4b9fc4d3db8bf965509e33a49d8c42f91e4ecd3fb4d62d",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.support_report.cancel": {
-      "text": "Cancel",
+      "text": "Annuler",
       "sourceHash": "19766ed6ccb2f4a32778eed80d1928d2c87a18d7c275ccb163ec6709d3eb2e27",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.support_report.explanation": {
-      "text": "Having a problem with this panel? Send its diagnostics dump and recent log lines to the developer.",
+      "text": "Vous rencontrez un problème avec ce panneau ? Envoyez son rapport de diagnostic et les dernières lignes du journal au développeur.",
       "sourceHash": "fa387c61f3768fb4102b5c50c2c994b2cb2d5cda99defe05d459353dbb0385ee",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.support_report.confirm": {
-      "text": "Send",
+      "text": "Envoyer",
       "sourceHash": "f6f4688ff23d50c67053963c251fa0ce64a925cf283537cf066b1f362cb9b778",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.support_report.confirm_explanation": {
-      "text": "This sends the panel's name, model, versions, diagnostics dump and recent log lines to the Panel Assistant developer. Only the developer can read it.",
+      "text": "Cette action envoie le nom, le modèle, les versions, le rapport de diagnostic et les dernières lignes du journal du panneau au développeur de Panel Assistant. Seul le développeur peut lire le rapport.",
       "sourceHash": "ce970ad6c7dc5ece559234fae1972107f062e3beec436722b379013fcdc386bc",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.support_report.sending": {
-      "text": "Sending…",
+      "text": "Envoi en cours…",
       "sourceHash": "b8ed5279e897be5def6b902caa5121b3c1ee6957209f715187878a93ae0ca8be",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.support_report.sent": {
-      "text": "Sent. Your reference is {reference}. Quote it in a GitHub issue or Discord message about this panel.",
+      "text": "Envoyé. Votre référence est {reference}. Indiquez-la dans un ticket sur GitHub ou un message sur Discord au sujet de ce panneau.",
       "sourceHash": "0cfc2a147b37f55cf7aa919f5b0bdd6042fa5bde61549f6bd6325c238601ceef",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.support_report.failed": {
-      "text": "The report could not be sent. Download the diagnostics dump above and attach it to a GitHub issue instead.",
+      "text": "L’envoi a échoué. Téléchargez le rapport de diagnostic ci-dessus et joignez-le à un ticket sur GitHub.",
       "sourceHash": "6910cdfb64c55f077093204950ce6801af9a3d7a6e01b9ee40196bf91f8a3277",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     }
   }
 }

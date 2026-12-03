@@ -9884,9 +9884,9 @@
    "state": "machine-cross-checked"
   },
   "settings.network_adb.help": {
-   "text": "**What it does:** leaves classic ADB listening on TCP port 5555, across restarts and reconnects, for your own tools.\n\n**Security risk:** anyone on your network may be able to control the panel fully, often with no password. Turn it on only while you need it, on a network you trust.\n\n**Turning it off:** closes the ADB that Panel Assistant opened. ADB that something else opened, such as the panel's own system, stays open; Keep ADB off closes that too.\n\n**With Keep ADB off:** turning this on also turns off the Keep ADB off option.",
+   "text": "**Wat deze optie doet:** Laat klassiek ADB voor je eigen hulpmiddelen luisteren op TCP-poort 5555, ook na een herstart of nieuwe verbinding.\n\n**Beveiligingsrisico:** Iedereen in je netwerk kan mogelijk het paneel volledig bedienen, vaak zonder wachtwoord. Zet deze optie alleen aan zolang je haar nodig hebt, op een netwerk dat je vertrouwt.\n\n**Uitschakelen:** Sluit de ADB-toegang die Panel Assistant heeft geopend. ADB-toegang die iets anders heeft geopend, zoals het paneelsysteem zelf, blijft open. ‘ADB uitgeschakeld houden’ sluit ook die toegang.\n\n**Samen met ‘ADB uitgeschakeld houden’:** Zet je deze schakelaar aan, dan gaat de optie ‘ADB uitgeschakeld houden’ ook uit.",
    "sourceHash": "790040eac2f14da7b21b6c1a5c74f5eaf84c8d80eb4eeddff3a4870f460082e0",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "settings.network_adb.label": {
    "text": "Netwerk-ADB",
@@ -9894,9 +9894,9 @@
    "state": "machine-cross-checked"
   },
   "settings.network_adb.summary": {
-   "text": "Security risk. Leaves ADB open on port 5555, across restarts.",
+   "text": "Beveiligingsrisico. Laat ADB open op poort 5555, ook na een herstart.",
    "sourceHash": "250b529bc20ca9c15907bc27d7c024d9e622fe48a4e9f595959542ddb237adb2",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "settings.panel_id.help": {
    "text": "Stabiele id die wordt gebruikt in entiteit-IDs (kleine letters, cijfers, underscores; maximaal 63 tekens).",
@@ -12699,14 +12699,14 @@
    "state": "machine-cross-checked"
   },
   "configure.network_adb.external": {
-   "text": "The panel reports ADB as on for the network, but not through Network ADB. Anyone on your network may be able to use it. Keep ADB off below can close it.",
+   "text": "Het paneel meldt dat ADB aanstaat voor netwerkgebruik, maar niet via ‘Netwerk-ADB’. Iedereen in je netwerk kan er mogelijk gebruik van maken. ‘ADB uitgeschakeld houden’ hieronder kan de toegang sluiten.",
    "sourceHash": "92ca0163e7bf66d29d594b827314f2b3ab45cfeb4a21b93f3965cb079da8445d",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "configure.network_adb.external_closing": {
-   "text": "The panel reports ADB as on for the network, but not through Network ADB. Keep ADB off is on but has not closed it yet.",
+   "text": "Het paneel meldt dat ADB aanstaat voor netwerkgebruik, maar niet via ‘Netwerk-ADB’. ‘ADB uitgeschakeld houden’ staat aan, maar heeft de toegang nog niet gesloten.",
    "sourceHash": "3278a8209e07e1bbe5985f1732c8e56552a71d1ddb150d9d00a18a9118f7ae43",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "configure.network_adb.hardened": {
    "text": "De Hardened-modus houdt ADB uitgeschakeld. Schakel op het paneel over naar de Relaxed-modus om ‘Netwerk-ADB’ in te schakelen.",
@@ -12714,9 +12714,9 @@
    "state": "machine-cross-checked"
   },
   "configure.network_adb.hardened_open": {
-   "text": "The panel reports ADB as on for the network: Hardened mode has not closed it yet. Switch to Relaxed mode at the panel to turn on Network ADB.",
+   "text": "Het paneel meldt dat ADB aanstaat voor netwerkgebruik. De Hardened-modus heeft de toegang nog niet gesloten. Schakel op het paneel over naar de Relaxed-modus om ‘Netwerk-ADB’ in te schakelen.",
    "sourceHash": "66e688ffee8f2ec76f2d2ddd4cc696f88447280314f6611440d9f48d74e92b18",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "configure.network_adb.kept_off": {
    "text": "ADB staat uit doordat ‘ADB uitgeschakeld houden’ aanstaat. Zet je deze schakelaar aan, dan gaat die optie uit en gaat ADB open.",
@@ -12724,9 +12724,9 @@
    "state": "machine-cross-checked"
   },
   "settings.adb_keep_off.help": {
-   "text": "**Optional:** Panel Assistant works over its own connection to Home Assistant and does not need ADB on this panel. Leave this off if you use ADB yourself, for example with Network ADB.\n\n**What it does:** Panel Assistant closes ADB, over the network and over USB, whatever opened it, and keeps it closed. It can do so only while the panel is connected to Home Assistant, so ADB can stay open for a while, for example after a restart; Network ADB says when it is open.\n\n**Why turn it on:** ADB can let anyone on your network control the panel fully, often with no password.\n\n**With Network ADB:** turning on Network ADB turns this off; turning this on turns Network ADB off.\n\n**Turning it off:** if Keep ADB off was holding ADB closed, ADB opens again and Network ADB reads on; turn Network ADB off to close it.",
+   "text": "**Optioneel:** Panel Assistant gebruikt een eigen verbinding met Home Assistant en heeft ADB op dit paneel niet nodig. Laat deze optie uit als je zelf ADB gebruikt, bijvoorbeeld via ‘Netwerk-ADB’.\n\n**Wat deze optie doet:** Panel Assistant sluit ADB via het netwerk en via USB, ongeacht wat de toegang heeft geopend, en houdt die dicht. Dat kan alleen zolang het paneel met Home Assistant is verbonden. ADB kan dus even open blijven, bijvoorbeeld na een herstart. ‘Netwerk-ADB’ laat zien wanneer de toegang open is.\n\n**Waarom inschakelen:** Via ADB kan iedereen in je netwerk mogelijk het paneel volledig bedienen, vaak zonder wachtwoord.\n\n**Samen met ‘Netwerk-ADB’:** Zet je ‘Netwerk-ADB’ aan, dan gaat deze optie uit. Zet je deze optie aan, dan gaat ‘Netwerk-ADB’ uit.\n\n**Uitschakelen:** Als ‘ADB uitgeschakeld houden’ ADB dicht hield, gaat ADB weer open en wordt ‘Netwerk-ADB’ als ingeschakeld weergegeven. Zet ‘Netwerk-ADB’ uit om de toegang te sluiten.",
    "sourceHash": "a165d2093ed6b1be22ce4968031d6b5212568b31df25eb73f8193160e3214040",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "settings.adb_keep_off.label": {
    "text": "ADB uitgeschakeld houden",
@@ -12734,54 +12734,54 @@
    "state": "machine-cross-checked"
   },
   "settings.adb_keep_off.summary": {
-   "text": "Optional lock-down. Closes ADB once the panel connects to Home Assistant.",
+   "text": "Optionele beveiliging. Sluit ADB zodra het paneel met Home Assistant is verbonden.",
    "sourceHash": "b688a3e4bca7a348fd9964da5ad8fcf89f3b0f5f14e2ba37441f3c0d82a8dda8",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "configure.adb_keep_off.waiting": {
-   "text": "Keep ADB off is on but is not holding ADB closed yet. It can only do so while the panel is connected to Home Assistant.",
+   "text": "‘ADB uitgeschakeld houden’ staat aan, maar houdt ADB nog niet dicht. Dat kan alleen zolang het paneel met Home Assistant is verbonden.",
    "sourceHash": "da281ed78209d7b536a1abb9f153dc6184db7141b457e44690af6cd9ae4893b0",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.support_report.cancel": {
-   "text": "Cancel",
+   "text": "Annuleren",
    "sourceHash": "19766ed6ccb2f4a32778eed80d1928d2c87a18d7c275ccb163ec6709d3eb2e27",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.support_report.confirm": {
-   "text": "Send",
+   "text": "Versturen",
    "sourceHash": "f6f4688ff23d50c67053963c251fa0ce64a925cf283537cf066b1f362cb9b778",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.support_report.confirm_explanation": {
-   "text": "This sends the panel's name, model, versions, diagnostics dump and recent log lines to the Panel Assistant developer. Only the developer can read it.",
+   "text": "Hiermee stuur je de naam, het model, de versies, de diagnostische dump en recente logregels van het paneel naar de ontwikkelaar van Panel Assistant. Alleen de ontwikkelaar kan het rapport lezen.",
    "sourceHash": "ce970ad6c7dc5ece559234fae1972107f062e3beec436722b379013fcdc386bc",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.support_report.explanation": {
-   "text": "Having a problem with this panel? Send its diagnostics dump and recent log lines to the developer.",
+   "text": "Heb je een probleem met dit paneel? Stuur de diagnostische dump en recente logregels naar de ontwikkelaar.",
    "sourceHash": "fa387c61f3768fb4102b5c50c2c994b2cb2d5cda99defe05d459353dbb0385ee",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.support_report.failed": {
-   "text": "The report could not be sent. Download the diagnostics dump above and attach it to a GitHub issue instead.",
+   "text": "Het rapport kon niet worden verstuurd. Download de diagnostische dump hierboven en voeg die toe aan een melding op GitHub.",
    "sourceHash": "6910cdfb64c55f077093204950ce6801af9a3d7a6e01b9ee40196bf91f8a3277",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.support_report.send": {
-   "text": "Send to the developer",
+   "text": "Naar ontwikkelaar sturen",
    "sourceHash": "fe807f247619b6c13c4b9fc4d3db8bf965509e33a49d8c42f91e4ecd3fb4d62d",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.support_report.sending": {
-   "text": "Sending…",
+   "text": "Bezig met versturen…",
    "sourceHash": "b8ed5279e897be5def6b902caa5121b3c1ee6957209f715187878a93ae0ca8be",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.support_report.sent": {
-   "text": "Sent. Your reference is {reference}. Quote it in a GitHub issue or Discord message about this panel.",
+   "text": "Verstuurd. Je referentie is {reference}. Vermeld die in een melding op GitHub of een bericht op Discord over dit paneel.",
    "sourceHash": "0cfc2a147b37f55cf7aa919f5b0bdd6042fa5bde61549f6bd6325c238601ceef",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   }
  }
 }

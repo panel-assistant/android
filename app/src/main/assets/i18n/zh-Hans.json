@@ -11059,9 +11059,9 @@
       "state": "machine-cross-checked"
     },
     "settings.network_adb.help": {
-      "text": "**What it does:** leaves classic ADB listening on TCP port 5555, across restarts and reconnects, for your own tools.\n\n**Security risk:** anyone on your network may be able to control the panel fully, often with no password. Turn it on only while you need it, on a network you trust.\n\n**Turning it off:** closes the ADB that Panel Assistant opened. ADB that something else opened, such as the panel's own system, stays open; Keep ADB off closes that too.\n\n**With Keep ADB off:** turning this on also turns off the Keep ADB off option.",
+      "text": "**作用：** 让经典 ADB 持续监听 TCP 端口 5555，供你自己的工具使用，重启或重新连接后仍然如此。\n\n**安全风险：** 你所在网络中的任何人都可能完全控制面板，且通常无需密码。仅在需要时在你信任的网络上开启此选项。\n\n**关闭此选项：** 关闭 Panel Assistant 开启的 ADB 访问。由其他途径开启的 ADB 访问仍保持开启，例如面板系统自行开启的访问。“保持 ADB 关闭”也会将其关闭。\n\n**与“保持 ADB 关闭”的关系：** 开启此开关也会关闭“保持 ADB 关闭”选项。",
       "sourceHash": "790040eac2f14da7b21b6c1a5c74f5eaf84c8d80eb4eeddff3a4870f460082e0",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.network_adb.label": {
       "sourceHash": "468304e24dd01a9c3ac85163a7ea7bb83e11644a2d5b632c817863337454701b",
@@ -11069,9 +11069,9 @@
       "text": "网络 ADB"
     },
     "settings.network_adb.summary": {
-      "text": "Security risk. Leaves ADB open on port 5555, across restarts.",
+      "text": "安全风险。让 ADB 在端口 5555 上保持开启，重启后仍然如此。",
       "sourceHash": "250b529bc20ca9c15907bc27d7c024d9e622fe48a4e9f595959542ddb237adb2",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.panel_id.help": {
       "sourceHash": "f6f3b34b5d382474a82ac87481b3a630471efddad5ca8ed1b5cccdf94edae85e",
@@ -12699,14 +12699,14 @@
       "state": "machine-cross-checked"
     },
     "configure.network_adb.external": {
-      "text": "The panel reports ADB as on for the network, but not through Network ADB. Anyone on your network may be able to use it. Keep ADB off below can close it.",
+      "text": "面板报告 ADB 已在网络上开启，但并非通过“网络 ADB”开启。你所在网络中的任何人都可能使用它。下方的“保持 ADB 关闭”可以关闭此访问。",
       "sourceHash": "92ca0163e7bf66d29d594b827314f2b3ab45cfeb4a21b93f3965cb079da8445d",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.network_adb.external_closing": {
-      "text": "The panel reports ADB as on for the network, but not through Network ADB. Keep ADB off is on but has not closed it yet.",
+      "text": "面板报告 ADB 已在网络上开启，但并非通过“网络 ADB”开启。“保持 ADB 关闭”已开启，但尚未关闭此访问。",
       "sourceHash": "3278a8209e07e1bbe5985f1732c8e56552a71d1ddb150d9d00a18a9118f7ae43",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.network_adb.hardened": {
       "text": "强化模式会让 ADB 保持关闭。要开启“网络 ADB”，请在面板上切换到宽松模式。",
@@ -12714,9 +12714,9 @@
       "state": "machine-cross-checked"
     },
     "configure.network_adb.hardened_open": {
-      "text": "The panel reports ADB as on for the network: Hardened mode has not closed it yet. Switch to Relaxed mode at the panel to turn on Network ADB.",
+      "text": "面板报告 ADB 已在网络上开启，强化模式尚未关闭它。要开启“网络 ADB”，请在面板上切换到宽松模式。",
       "sourceHash": "66e688ffee8f2ec76f2d2ddd4cc696f88447280314f6611440d9f48d74e92b18",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.network_adb.kept_off": {
       "text": "由于“保持 ADB 关闭”已开启，ADB 目前处于关闭状态。开启此开关会关闭该选项并打开 ADB。",
@@ -12724,9 +12724,9 @@
       "state": "machine-cross-checked"
     },
     "settings.adb_keep_off.help": {
-      "text": "**Optional:** Panel Assistant works over its own connection to Home Assistant and does not need ADB on this panel. Leave this off if you use ADB yourself, for example with Network ADB.\n\n**What it does:** Panel Assistant closes ADB, over the network and over USB, whatever opened it, and keeps it closed. It can do so only while the panel is connected to Home Assistant, so ADB can stay open for a while, for example after a restart; Network ADB says when it is open.\n\n**Why turn it on:** ADB can let anyone on your network control the panel fully, often with no password.\n\n**With Network ADB:** turning on Network ADB turns this off; turning this on turns Network ADB off.\n\n**Turning it off:** if Keep ADB off was holding ADB closed, ADB opens again and Network ADB reads on; turn Network ADB off to close it.",
+      "text": "**可选：** Panel Assistant 通过自己的连接与 Home Assistant 通信，无需使用此面板上的 ADB。如果你自己使用 ADB，例如通过“网络 ADB”，请关闭此选项。\n\n**作用：** Panel Assistant 会关闭网络和 USB 上的 ADB 并保持关闭，无论它是如何开启的。只有面板已连接到 Home Assistant 时，此选项才能生效，因此 ADB 可能暂时保持开启，例如重启后。“网络 ADB”会显示是否已开启。\n\n**为何开启：** ADB 可能让你所在网络中的任何人完全控制面板，且通常无需密码。\n\n**与“网络 ADB”的关系：** 开启“网络 ADB”会关闭此选项。开启此选项会关闭“网络 ADB”。\n\n**关闭此选项：** 如果“保持 ADB 关闭”原本使 ADB 保持关闭，ADB 会重新开启，“网络 ADB”也会显示为已开启。要关闭此访问，请关闭“网络 ADB”。",
       "sourceHash": "a165d2093ed6b1be22ce4968031d6b5212568b31df25eb73f8193160e3214040",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.adb_keep_off.label": {
       "text": "保持 ADB 关闭",
@@ -12734,54 +12734,54 @@
       "state": "machine-cross-checked"
     },
     "settings.adb_keep_off.summary": {
-      "text": "Optional lock-down. Closes ADB once the panel connects to Home Assistant.",
+      "text": "可选的锁定措施。面板连接到 Home Assistant 后关闭 ADB。",
       "sourceHash": "b688a3e4bca7a348fd9964da5ad8fcf89f3b0f5f14e2ba37441f3c0d82a8dda8",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.adb_keep_off.waiting": {
-      "text": "Keep ADB off is on but is not holding ADB closed yet. It can only do so while the panel is connected to Home Assistant.",
+      "text": "“保持 ADB 关闭”已开启，但尚未使 ADB 保持关闭。只有面板连接到 Home Assistant 时，此选项才能生效。",
       "sourceHash": "da281ed78209d7b536a1abb9f153dc6184db7141b457e44690af6cd9ae4893b0",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.support_report.send": {
-      "text": "Send to the developer",
+      "text": "发送给开发者",
       "sourceHash": "fe807f247619b6c13c4b9fc4d3db8bf965509e33a49d8c42f91e4ecd3fb4d62d",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.support_report.cancel": {
-      "text": "Cancel",
+      "text": "取消",
       "sourceHash": "19766ed6ccb2f4a32778eed80d1928d2c87a18d7c275ccb163ec6709d3eb2e27",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.support_report.explanation": {
-      "text": "Having a problem with this panel? Send its diagnostics dump and recent log lines to the developer.",
+      "text": "此面板遇到问题？请将诊断信息和近期日志发送给开发者。",
       "sourceHash": "fa387c61f3768fb4102b5c50c2c994b2cb2d5cda99defe05d459353dbb0385ee",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.support_report.confirm": {
-      "text": "Send",
+      "text": "发送",
       "sourceHash": "f6f4688ff23d50c67053963c251fa0ce64a925cf283537cf066b1f362cb9b778",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.support_report.confirm_explanation": {
-      "text": "This sends the panel's name, model, versions, diagnostics dump and recent log lines to the Panel Assistant developer. Only the developer can read it.",
+      "text": "这会将面板的名称、型号、版本、诊断信息和近期日志发送给 Panel Assistant 开发者。只有开发者可以查看这份报告。",
       "sourceHash": "ce970ad6c7dc5ece559234fae1972107f062e3beec436722b379013fcdc386bc",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.support_report.sending": {
-      "text": "Sending…",
+      "text": "正在发送…",
       "sourceHash": "b8ed5279e897be5def6b902caa5121b3c1ee6957209f715187878a93ae0ca8be",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.support_report.sent": {
-      "text": "Sent. Your reference is {reference}. Quote it in a GitHub issue or Discord message about this panel.",
+      "text": "已发送。你的参考编号是 {reference}。在 GitHub 议题或 Discord 消息中讨论此面板时，请注明该编号。",
       "sourceHash": "0cfc2a147b37f55cf7aa919f5b0bdd6042fa5bde61549f6bd6325c238601ceef",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.support_report.failed": {
-      "text": "The report could not be sent. Download the diagnostics dump above and attach it to a GitHub issue instead.",
+      "text": "无法发送报告。请改为下载上方的诊断信息，并将其作为附件添加到 GitHub 议题。",
       "sourceHash": "6910cdfb64c55f077093204950ce6801af9a3d7a6e01b9ee40196bf91f8a3277",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     }
   }
 }
