@@ -346,7 +346,7 @@ class RelayController(
 
         // Reviewed relay nodes outside a relay class, relay 1 first, driven only by direct app-UID I/O.
         // green_enable and gpioN_enable on the same base are deliberately absent: on the X2 green_enable
-        // switches the same single relay (android #228).
+        // switches the same single relay (#228).
         val DIRECT_ONLY_RELAY_NODES = mapOf("/sys/devices/platform/leds" to listOf("red_enable"))
     }
 }

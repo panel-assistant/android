@@ -83,7 +83,7 @@ class RelayControllerTest {
 
         // The app cannot open the node: no relay, and neither the helper nor root is asked.
         red.writeText("0\n")
-        val lockedWire = wire().apply { missing = true }; val lockedRoot = FakeRootShell()
+        val lockedWire = wire(); val lockedRoot = FakeRootShell()
         val locked = legacyShelly(lockedWire, lockedRoot, writable = false)
         assertEquals(0, locked.count()); assertFalse(locked.set(1, true)); assertNull(locked.read(1))
         assertEquals("0\n", red.readText()); assertTrue(lockedRoot.ran.isEmpty()); assertTrue(lockedWire.bytes.isEmpty())
