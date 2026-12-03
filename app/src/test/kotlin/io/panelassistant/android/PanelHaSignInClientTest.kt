@@ -66,18 +66,25 @@ class PanelHaSignInClientTest {
         override fun getStatusCode() = status
     }
 
-    @Test fun aRefusedStartPageIsRetriedFromAFreshStartLikeAFailedLoad() {
-        repeat(4) {
-            client.onReceivedHttpError(page, mainFrame, Refused(403))
-            client.onPageFinished(page, start)
-        }
-        assertEquals("each refusal retried quietly", List(4) { PanelHaSignInClient.LOAD_RETRY_MS }, retries)
-        client.onReceivedHttpError(page, mainFrame, Refused(403))
-        assertEquals("a refusal that keeps coming gives the verdict, once", 1, unreachable)
+    private fun refusedLoad(status: Int, url: String) {
+        client.onReceivedHttpError(page, mainFrame, Refused(status))
+        client.onPageFinished(page, url)
+    }
 
-        retries.clear()
-        client.onReceivedHttpError(page, mainFrame, Refused(400))
-        assertEquals("another error page stays for the person to read", emptyList<Long>(), retries)
+    @Test fun aRefusedStartPageIsRetriedFromAFreshStartLikeAFailedLoad() {
+        repeat(4) { refusedLoad(403, start) }
+        assertEquals("each refusal retried quietly", List(4) { PanelHaSignInClient.LOAD_RETRY_MS }, retries)
+        refusedLoad(403, start)
+        assertEquals("a refusal that keeps coming gives the verdict, once", 1, unreachable)
+    }
+
+    @Test fun aRefusalFromHomeAssistantOrAnotherErrorStaysOnScreen() {
+        refusedLoad(403, "$HA/auth/authorize?client_id=x")
+        refusedLoad(403, "http://127.0.0.1:8888/api/v1/ha/oauth/panel-start?ha_url=x")
+        refusedLoad(400, start)
+        cleanLoad()
+        assertEquals("no restart replaces the sign-in in progress", emptyList<Long>(), retries)
+        assertEquals(0, unreachable)
     }
 
     @Test fun everyLoadOfTheStartPageCarriesAFreshToken() {

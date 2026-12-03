@@ -57,6 +57,9 @@ internal class PanelHaSignInClient(
      *  finished page counts as working only when no error came first. */
     private var loadFailed = false
 
+    /** The current main frame answered 403; the finished page's URL says whether it was this panel's start page. */
+    private var refused = false
+
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         if (!host.isCurrent(view)) return true
         return !panelHaOAuthNavigationAllowed(haUrl, request.url.toString(), httpPort, panelHost)
@@ -64,6 +67,11 @@ internal class PanelHaSignInClient(
 
     override fun onPageFinished(view: WebView, url: String) {
         if (!host.isCurrent(view)) return
+        // A refused start page (its one-time token had expired, say) is not a page anyone can act on, so it is
+        // retried from a fresh start, with a fresh token, like a page that failed to load. A refusal from
+        // Home Assistant or a proxy in front of it stays on screen as before.
+        if (refused && isPanelHaOAuthStart(url, httpPort, panelHost)) retryOrGiveUp(view)
+        refused = false
         // A page that loaded restores the budget: it counts failures in a row, not every hiccup of a long
         // sign-in, whose verdict would throw away what the person had typed.
         if (!loadFailed) loadRetries = 0
@@ -95,11 +103,10 @@ internal class PanelHaSignInClient(
         retryOrGiveUp(view)
     }
 
-    // A refused page (the start page's one-time token had expired, say) is not a page anyone can act on, so it
-    // is retried from a fresh start, with a fresh token, like a page that failed to load.
+    // Which page refused is read from the finished page's URL in onPageFinished.
     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse?) {
-        if (!host.isCurrent(view) || !request.isForMainFrame || errorResponse?.statusCode != 403) return
-        retryOrGiveUp(view)
+        if (!host.isCurrent(view) || !request.isForMainFrame) return
+        refused = errorResponse?.statusCode == 403
     }
 
     private fun retryOrGiveUp(view: WebView) {
@@ -149,7 +156,7 @@ internal fun panelHaOAuthStartUrl(
     panelHost: String = PANEL_SIGN_IN_LOOPBACK_HOST,
     startToken: String,
 ): String =
-    "http://$panelHost:$httpPort/api/v1/ha/oauth/panel-start?ha_url=${URLEncoder.encode(haUrl.trim().trimEnd('/'), "UTF-8")}" +
+    "http://$panelHost:$httpPort$PANEL_SIGN_IN_START_PATH?ha_url=${URLEncoder.encode(haUrl.trim().trimEnd('/'), "UTF-8")}" +
         "&$HA_OAUTH_START_TOKEN_FIELD=${URLEncoder.encode(startToken, "UTF-8")}"
 
 internal fun panelHaOAuthNavigationAllowed(
@@ -164,12 +171,23 @@ internal fun isPanelHaOAuthCallback(
     candidateUrl: String,
     httpPort: Int,
     panelHost: String = PANEL_SIGN_IN_LOOPBACK_HOST,
-): Boolean = runCatching {
+): Boolean = isPanelSignInPage(candidateUrl, httpPort, panelHost, HA_OAUTH_CALLBACK_PATH)
+
+/** The panel's own sign-in start page, on the host the sign-in was started on (or loopback) and the current port. */
+internal fun isPanelHaOAuthStart(
+    candidateUrl: String,
+    httpPort: Int,
+    panelHost: String = PANEL_SIGN_IN_LOOPBACK_HOST,
+): Boolean = isPanelSignInPage(candidateUrl, httpPort, panelHost, PANEL_SIGN_IN_START_PATH)
+
+private const val PANEL_SIGN_IN_START_PATH = "/api/v1/ha/oauth/panel-start"
+
+private fun isPanelSignInPage(candidateUrl: String, httpPort: Int, panelHost: String, path: String): Boolean = runCatching {
     val uri = URI(candidateUrl.trim())
     val scheme = uri.scheme?.lowercase() ?: return@runCatching false
     val host = uri.host?.lowercase() ?: return@runCatching false
     scheme == "http" &&
         host in setOf(PANEL_SIGN_IN_LOOPBACK_HOST, "localhost", panelHost.lowercase()) &&
         uri.port == httpPort &&
-        uri.path == HA_OAUTH_CALLBACK_PATH
+        uri.path == path
 }.getOrDefault(false)

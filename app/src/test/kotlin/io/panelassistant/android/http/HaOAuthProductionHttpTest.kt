@@ -126,6 +126,12 @@ class HaOAuthProductionHttpTest {
                     peer = address
                     assertEquals("REST off, $address", HttpStatusCode.Forbidden, fetch(host).status)
                 }
+                // The token is checked first, so a fetcher learns nothing from the rest of its request.
+                peer = "127.0.0.1"
+                assertEquals("no URL", HttpStatusCode.Forbidden, fetcher.get("/api/v1/ha/oauth/panel-start") {
+                    header(HttpHeaders.Host, "127.0.0.1:8888")
+                }.status)
+                assertEquals("no usable panel address", HttpStatusCode.Forbidden, fetch("127.0.0.1:0").status)
                 assertTrue(fixture.config.forgetRestApiSession())
                 assertFalse(fixture.config.restApiAuthorization().off)
                 peer = "127.0.0.1"

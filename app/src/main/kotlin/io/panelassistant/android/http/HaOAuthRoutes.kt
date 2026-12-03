@@ -147,6 +147,19 @@ internal fun Route.haOAuthRoutes(dependencies: HaOAuthRouteDependencies) {
 
             get("/panel-start", kind = ManageKind.COMMAND) {
                 call.noStoreHaOAuth()
+                // Over HTTP only the panel's own sign-in screen may start here, proved by the one-time token it
+                // adds, never by the address the request comes from: a URL the panel fetches for someone else
+                // (a media URL, say) comes from loopback or the panel's own address too. Without the token the
+                // start is refused first, whatever the REST state or the rest of the request; browsers on the
+                // LAN start with POST /start.
+                val ownerAuthorized = if (call.http == null) {
+                    call.haBindingOwnerAuthorized()
+                } else if (dependencies.consumeStartToken(call.request.queryParameters[HA_OAUTH_START_TOKEN_FIELD])) {
+                    true
+                } else {
+                    call.respondText(HA_OAUTH_OWNER_REQUIRED, ContentType.Text.Plain, HttpStatusCode.Forbidden)
+                    return@get
+                }
                 val rawUrl = call.request.queryParameters["ha_url"].orEmpty()
                 val spec = requireNotNull(SettingsRegistry.spec("ha_url"))
                 val haUrl = when (val validation = SettingValue.validate(spec, rawUrl)) {
@@ -164,18 +177,6 @@ internal fun Route.haOAuthRoutes(dependencies: HaOAuthRouteDependencies) {
                         ContentType.Text.Plain,
                         HttpStatusCode.BadRequest,
                     )
-                    return@get
-                }
-                // Over HTTP only the panel's own sign-in screen may start here, proved by the one-time token it
-                // adds, never by the address the request comes from: a URL the panel fetches for someone else
-                // (a media URL, say) comes from loopback or the panel's own address too. Without the token the
-                // start is refused whatever the REST state; browsers on the LAN start with POST /start.
-                val ownerAuthorized = if (call.http == null) {
-                    call.haBindingOwnerAuthorized()
-                } else if (dependencies.consumeStartToken(call.request.queryParameters[HA_OAUTH_START_TOKEN_FIELD])) {
-                    true
-                } else {
-                    call.respondText(HA_OAUTH_OWNER_REQUIRED, ContentType.Text.Plain, HttpStatusCode.Forbidden)
                     return@get
                 }
                 val started = dependencies.startOAuth(
