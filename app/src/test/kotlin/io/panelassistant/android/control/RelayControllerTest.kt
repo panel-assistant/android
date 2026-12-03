@@ -55,10 +55,12 @@ class RelayControllerTest {
         assertTrue(wire.bytes.isEmpty())
     }
 
-    private fun legacyShelly(wire: ZigbeeReadFixture, root: RootShell, writable: Boolean = true): RelayController =
+    // [openDenied] keeps every access check passing but sends the open to a directory, which the kernel
+    // refuses for writing even as root: the kernfs case where the mode allows access and open() fails.
+    private fun legacyShelly(wire: ZigbeeReadFixture, root: RootShell, openDenied: Boolean = false): RelayController =
         RelayController(BundledProfileFixtures.bundledById.getValue("shelly-wall-display").profile(), root, wire.client, relayFile = { path ->
             object : File(sysfs.root, path.removePrefix("/sys/devices/platform/")) {
-                override fun canWrite() = writable && super.canWrite()
+                override fun toPath(): java.nio.file.Path = if (openDenied) sysfs.root.toPath() else super.toPath()
             }
         })
 
@@ -81,16 +83,18 @@ class RelayControllerTest {
         assertEquals(1, legacyShelly(wire().apply { missing = true }, FakeRootShell(available = false)).count())
         assertNull(relay.read(1))
 
-        // The app cannot open the node: no relay, and neither the helper nor root is asked.
+        // Access checks pass but the app's write open is refused: no relay, and neither the helper nor root is asked.
         red.writeText("0\n")
         val lockedWire = wire(); val lockedRoot = FakeRootShell()
-        val locked = legacyShelly(lockedWire, lockedRoot, writable = false)
+        val locked = legacyShelly(lockedWire, lockedRoot, openDenied = true)
+        assertTrue(File(leds, "red_enable").canWrite())
         assertEquals(0, locked.count()); assertFalse(locked.set(1, true)); assertNull(locked.read(1))
         assertEquals("0\n", red.readText()); assertTrue(lockedRoot.ran.isEmpty()); assertTrue(lockedWire.bytes.isEmpty())
 
-        // A legacy model without the node offers none.
+        // A legacy model without the node offers none, and a write after the node vanished never creates it.
         red.delete()
         assertEquals(0, legacyShelly(wire().apply { missing = true }, FakeRootShell(available = false)).count())
+        assertFalse(relay.set(1, true)); assertFalse(red.exists())
     }
 
     @Test fun declaredRelayCountHidesNodesAboveIt() {
