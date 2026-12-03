@@ -19,8 +19,9 @@ import java.util.TimeZone
 internal class WakeClipTake(val samples: ShortArray, val activation: WakeWordActivation, val recordedAtMs: Long)
 
 /**
- * Wake clips (protocol section 29): while the owner's `voice_wake_clips_until` is in the future and the live Panel
- * Assistant session granted `wake_clips`, keep the last 3 s the wake-word listener heard, and hand each clip that
+ * Wake clips (protocol section 29): while the owner's `voice_wake_clips_until` is in the future and the last accepted
+ * Panel Assistant hello granted `wake_clips` (remembered across a disconnect and a restart, so a Home Assistant outage
+ * fills the queue rather than losing wakes), keep the last 3 s the wake-word listener heard, and hand each clip that
  * started a conversation to Panel Assistant, one request at a time, oldest first. The panel only queues: at most
  * [maxClips] in [directory] (outside every backup), nothing saved while that is full or storage is under pressure,
  * and a clip is deleted once Panel Assistant confirms storing it.
@@ -42,7 +43,10 @@ internal class WakeClips(
     private class Pending(val id: Long, val clip: String, val deadline: Long)
 
     private val entries = ArrayList<Entry>()
+    /** The last accepted hello's grant, kept in [grantMarker] so it outlives a disconnect and a restart. */
     @Volatile private var granted = false
+    /** A Panel Assistant session is live: hand-over needs it, capture does not. */
+    @Volatile private var connected = false
     private var pending: Pending? = null
     private var retryAt = 0L
     private var failures = 0
@@ -51,13 +55,31 @@ internal class WakeClips(
     /** Wakes the transport loop when a clip is queued or a result frees the next one. */
     val wake = Channel<Unit>(Channel.CONFLATED)
 
-    init { load() }
+    init {
+        load()
+        granted = grantMarker.isFile
+    }
 
-    /** The accepted hello's grant; false when the session ends. Capture and hand-over need it. */
+    /** An accepted hello's grant. Capture needs it; hand-over also needs the session to be live. */
     @Synchronized fun grant(on: Boolean) {
-        granted = on
+        remember(on)
+        connected = true
         pending = null
         if (on) wake.trySend(Unit)
+    }
+
+    /** The session ended. The grant stays, so clips keep queuing until Panel Assistant is back or the queue is full. */
+    @Synchronized fun disconnect() {
+        connected = false
+        pending = null
+    }
+
+    /** Beside the queue rather than in it, so it is never taken for a clip; `no_backup` like the queue. */
+    private val grantMarker get() = File(directory.parentFile, directory.name + GRANT_MARKER_SUFFIX)
+
+    private fun remember(on: Boolean) {
+        granted = on
+        runCatching { if (on) { directory.parentFile?.mkdirs(); grantMarker.createNewFile() } else grantMarker.delete() }
     }
 
     val isGranted: Boolean get() = granted
@@ -176,7 +198,7 @@ internal class WakeClips(
 
     /** The next `report_wake_clip` request, or null when none is due. */
     @Synchronized fun next(id: Long, now: Long, session: String, type: String): String? {
-        if (!granted || pending != null || now < retryAt) return null
+        if (!granted || !connected || pending != null || now < retryAt) return null
         while (true) {
             val entry = entries.firstOrNull() ?: return null
             val bytes = runCatching { File(directory, "${entry.id}.wav").readBytes() }.getOrNull()
@@ -214,7 +236,7 @@ internal class WakeClips(
                 retryAt = 0L
             }
             // Panel Assistant no longer grants this session: keep the clip and wait for a hello that grants again.
-            !success && errorCode == CODE_NOT_GRANTED -> granted = false
+            !success && errorCode == CODE_NOT_GRANTED -> remember(false)
             else -> backoff(now)
         }
         wake.trySend(Unit)
@@ -230,7 +252,7 @@ internal class WakeClips(
     }
 
     /** When the transport loop should look again, or null. */
-    @Synchronized fun deadline(): Long? = pending?.deadline ?: retryAt.takeIf { granted && it > 0L && entries.isNotEmpty() }
+    @Synchronized fun deadline(): Long? = pending?.deadline ?: retryAt.takeIf { granted && connected && it > 0L && entries.isNotEmpty() }
 
     private fun backoff(now: Long) {
         failures = (failures + 1).coerceAtMost(BACKOFF_STEPS)
@@ -302,6 +324,8 @@ internal class WakeClips(
         const val MAX_WINDOW_MS = 7L * 24 * 60 * 60 * 1000
         const val CODE_INVALID = "wake_clip_invalid"
         const val CODE_NOT_GRANTED = "wake_clips_not_granted"
+        /** Names the file present while the last accepted hello granted `wake_clips`. */
+        const val GRANT_MARKER_SUFFIX = ".granted"
         const val PAUSED_QUEUE_FULL = "queue_full"
         const val PAUSED_STORAGE_PRESSURE = "storage_pressure"
         const val PAUSED_NOT_GRANTED = "not_granted"

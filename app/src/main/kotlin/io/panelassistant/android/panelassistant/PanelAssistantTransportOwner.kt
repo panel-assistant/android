@@ -608,7 +608,7 @@ internal class PanelAssistantTransportOwner(
                                     closeFilterGrant()
                                     publish(run, PanelAssistantTransportStatus(PanelAssistantTransportPhase.WAITING, attempt))
                                     logs?.disconnect()
-                                    wakeClips?.grant(false)
+                                    wakeClips?.disconnect()
                                     bluetooth?.disconnect()
                                     requests?.close()
                                     speaking?.close()

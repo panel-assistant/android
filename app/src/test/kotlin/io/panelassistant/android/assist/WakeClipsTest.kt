@@ -255,6 +255,27 @@ class WakeClipsTest {
         assertEquals("not_granted", c.status().get("paused"))
     }
 
+    @Test fun `while Panel Assistant is away clips keep queuing and go over once it is back`() {
+        val c = clips().apply { grant(true) }
+        c.disconnect()
+        queue(c, 2)
+        assertEquals("captured while away", 2, c.size())
+        assertNull("nothing is sent without a session", c.next(1, 0, "s", "t"))
+        assertEquals(true, c.status().get("collecting"))
+        c.grant(true)
+        assertNotNull(c.next(2, 0, "s", "t"))
+    }
+
+    @Test fun `the grant outlives a restart until a hello withholds it`() {
+        clips().grant(true)
+        val restarted = clips()
+        assertEquals(true, restarted.status().get("available"))
+        queue(restarted, 1)
+        assertEquals("a restart while Home Assistant is down still captures", 1, restarted.size())
+        restarted.grant(false)
+        assertEquals(false, clips().status().get("available"))
+    }
+
     @Test fun `a restart reloads the queue in recorded order and clears partial writes`() {
         val first = clips().apply { grant(true) }
         queue(first, 3)
