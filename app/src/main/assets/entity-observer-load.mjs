@@ -81,6 +81,15 @@ export function installEntityObserverLoad(options) {
     }
     return true;
   }
+  // Lovelace replaces a bare dashboard route once with its default view, after the load has begun. That
+  // view is what the bare load renders, so the load follows it; every other route change still retires it.
+  function follow(route) {
+    const load = current, from = load?.route;
+    if (!active || !load?.clean || typeof route !== 'string' || host.location.pathname !== route ||
+        !/^\/[^/]+$/.test(from) || !route.startsWith(from + '/') || !/^\/[^/]+$/.test(route.slice(from.length))) return false;
+    load.route = route;
+    return clean(load);
+  }
   const composedParent = node => node.assignedSlot ?? node.parentElement ?? node.getRootNode()?.host;
   function activeView(card, load) {
     if (!card.isConnected || !load?.published || !clean(load)) return null;
@@ -520,7 +529,7 @@ export function installEntityObserverLoad(options) {
     }
     return result;
   }
-  const port = Object.freeze({bind, owner, read, flush, drop: () => stop('collector_loss'), stop,
+  const port = Object.freeze({bind, owner, read, flush, follow, drop: () => stop('collector_loss'), stop,
     get active() { return active; }, get losses() { return losses; }, async settled() { await drain; }});
   try {
     Object.defineProperty(proto, '_fetchConfig', {configurable: true, writable: true,

@@ -57,7 +57,12 @@ internal object EntityObserverHostSource {
               }
               function changed(event){
                 if(event.type==='pagehide'){stop('document_ended');return}
-                if(load&&window.location.pathname!==observedRoute){stop('observer_route_changed');return}
+                if(load&&window.location.pathname!==observedRoute){
+                  const route=window.location.pathname;
+                  // Only Lovelace's default-view replacement of a bare dashboard route; the load decides.
+                  if(event.type==='location-changed'&&event.detail?.replace===true&&load.follow(route)){observedRoute=route;return}
+                  stop('observer_route_changed');return
+                }
                 try{page(window.location.pathname)}catch(e){stop('observer_left_dashboard')}
               }
               try{

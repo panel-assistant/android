@@ -186,7 +186,7 @@ class EntityObserverHostSourceTest {
               return {host,root,registered,panel,Panel,fetch,publish,events,rpc,legacy,intervals,context,value,
                 get config(){return config},define,mount(){rootPresent=true},useFreshConfig(){usePreload=false},
                 hydrate(){root.hass.panels={test:registered};panel.hass=root.hass},
-                event(name){for(const fn of [...listeners.get(name)??[]])fn({type:name})},
+                event(name,detail){for(const fn of [...listeners.get(name)??[]])fn({type:name,detail})},
                 flush(){const entry=[...intervals.values()].find(entry=>entry.ms===2000);assert.ok(entry);entry.fn()},
                 async close(){this.event('pagehide');await tick()}};
             }
@@ -346,6 +346,32 @@ class EntityObserverHostSourceTest {
         assert.equal(await f.panel._fetchConfig(),f.config);await tick();
         assert.equal(f.rpc.filter(frame=>frame.method==='begin').length,1,'returning to the old path cannot restore its lease');
         assert.equal(f.panel.lovelace.rawConfig,f.config);assert.equal(f.rpc.some(frame=>frame.method==='callback'),false);await f.close();
+    """.trimIndent())
+
+    @Test fun lovelaceDefaultViewRedirectKeepsABareDashboardLoadWhileOtherNavigationStillStops() = node("""
+        const go=(f,path,detail)=>{f.host.location.pathname='/test'+path;f.panel.route.path=path;f.event('location-changed',detail)};
+        const f=fixture({pathname:'/test'});vm.runInContext(source,f.context);await tick();
+        assert.equal(await f.panel._fetchConfig(),f.config);await tick();assert.equal(f.rpc[0].params.view,'');
+        go(f,'/home',{replace:true});await tick();
+        assert.equal(f.rpc.some(frame=>frame.method==='sourceError'),false,'the default-view redirect is part of the bare load');
+        f.flush();await tick();
+        const callbacks=f.rpc.filter(frame=>frame.method==='callback');assert.equal(callbacks.length,1);
+        assert.equal(callbacks[0].params.handle,f.rpc.find(frame=>frame.method==='capture').params.handle);
+        go(f,'/other',{replace:true});await tick();
+        assert.equal(f.intervals.size,0,'only one redirect follows the bare load');assert.equal(f.Panel.prototype._fetchConfig,f.fetch);
+        assert.equal(f.rpc.some(frame=>frame.method==='sourceError'),true);await f.close();
+        for(const [path,detail] of [['/home',{replace:false}],['/home',undefined],['/home/more',{replace:true}],['/home/',{replace:true}]]){
+          const g=fixture({pathname:'/test'});vm.runInContext(source,g.context);await tick();await g.panel._fetchConfig();await tick();
+          go(g,path,detail);await tick();
+          assert.equal(g.intervals.size,0,path+' '+JSON.stringify(detail));assert.equal(g.Panel.prototype._fetchConfig,g.fetch);
+          assert.equal(g.rpc.some(frame=>frame.method==='callback'),false);await g.close();
+        }
+        const viewed=fixture();vm.runInContext(source,viewed.context);await tick();await viewed.panel._fetchConfig();await tick();
+        viewed.host.location.pathname='/test/main/again';viewed.event('location-changed',{replace:true});await tick();
+        assert.equal(viewed.intervals.size,0,'a load begun at a view path never follows a redirect');await viewed.close();
+        const foreign=fixture({pathname:'/test'});vm.runInContext(source,foreign.context);await tick();await foreign.panel._fetchConfig();await tick();
+        foreign.host.location.pathname='/testing/home';foreign.event('location-changed',{replace:true});await tick();
+        assert.equal(foreign.intervals.size,0,'a redirect leaves the dashboard prefix only as a departure');await foreign.close();
     """.trimIndent())
 
     @Test fun interposedDiscoveryRemainsOwnedByItsCallerWithoutRecursionOrCollectorStart() = node("""
