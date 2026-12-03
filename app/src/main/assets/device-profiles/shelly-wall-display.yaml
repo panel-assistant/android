@@ -10,7 +10,7 @@ metadata:
   maturity: experimental
   limitations:
     - SoC, relay, proximity, Recents, and display details vary by model and still need live-hardware confirmation.
-    - One on-board relay is offered through /sys/devices/platform/leds/red_enable only when the app can read and write that node, as reported on the Wall Display X2. Other models, and firmware that refuses the app access, show no relay.
+    - One on-board relay is offered through /sys/devices/platform/leds/red_enable only when the app can open that node for writing, as reported on the Wall Display X2. Firmware that refuses the app that open shows no relay; whether other legacy models carry the node is unknown.
 requires:
   min_core_version: 0.9.5-rc1
   drivers:

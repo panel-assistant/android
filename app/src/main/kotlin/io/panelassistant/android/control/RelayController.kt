@@ -13,6 +13,9 @@ import io.panelassistant.android.hardware.GpioControlRelays
 import io.panelassistant.android.hardware.NativeGpioControl
 import io.panelassistant.android.util.MonotonicDeadline
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 
 /**
  * On-board relay + button-LED control for profile-declared sysfs paths. The **Smatek S9E**
@@ -35,8 +38,8 @@ import java.io.File
  *
  * Legacy Shelly Wall Displays (the X2, `pegasus`) switch their one relay through
  * `/sys/devices/platform/leds/red_enable`. That base is direct-only ([DIRECT_ONLY_RELAY_NODES]): its
- * relay is offered only when the app can open the node for reading and writing, and it never reaches
- * the helper or root.
+ * relay is offered only when the app UID actually opens the node for writing (kernfs can refuse the open
+ * even when the mode allows it), and it never reaches the helper or root.
  *
  * ⚠️ UNTESTED on hardware — derived from the vendor paths reported in
  * seaky/nspanel_pro_tools_apk#98 + two stock firmware images; no S9E was available to validate. These
@@ -142,10 +145,18 @@ class RelayController(
         return offered
     }
 
-    /** Leading named nodes the app can read and write; their value format is not part of discovery. */
-    private fun directOnlyRelayCount(base: String, nodes: List<String>): Int = try {
-        nodes.takeWhile { name -> relayFile("$base/$name").let { it.isFile && it.canRead() && it.canWrite() } }.size
-    } catch (_: Exception) { 0 }
+    /** Leading named nodes the app opens for writing; their value format is not part of discovery. The
+     *  probe is the write open itself, without creating, truncating or writing the node. */
+    private fun directOnlyRelayCount(base: String, nodes: List<String>): Int = nodes.takeWhile { name ->
+        val node = relayFile("$base/$name")
+        node.isFile && node.canRead() && try { openForWrite(node).close(); true } catch (_: Exception) { false }
+    }.size
+
+    /** The app-UID write open shared by the probe and every direct write; it never creates the node.
+     *  Only a write truncates, as `echo` does; the probe leaves the node untouched. */
+    private fun openForWrite(node: File, truncate: Boolean = false): FileChannel =
+        if (truncate) FileChannel.open(node.toPath(), StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)
+        else FileChannel.open(node.toPath(), StandardOpenOption.WRITE)
 
     private fun relayNode(base: String, n: Int): String =
         DIRECT_ONLY_RELAY_NODES[base]?.let { "$base/${it[n - 1]}" } ?: "$base/relay$n"
@@ -189,7 +200,10 @@ class RelayController(
         try {
             val value = if (on) "1" else "0"
             val ok = if (directRelays) {
-                try { relayFile(relayNode(base, n)).writeText(value); true } catch (_: Exception) { false }
+                try {
+                    openForWrite(relayFile(relayNode(base, n)), truncate = true).use { it.write(ByteBuffer.wrap(value.toByteArray())) }
+                    true
+                } catch (_: Exception) { false }
             } else root.writeSysfs(relayNode(base, n), value)
             if (ok) outcome = FeatureCostOutcome.SUCCESS
             return ok
