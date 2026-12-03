@@ -647,9 +647,11 @@
         cfg.el("div", { class: "fctl" }, [play, del])
       ]));
     });
-    if (count > wakeClipShown && wakeClipShown < 50) {
-      var more = cfg.el("button", { type: "button", class: "cfg-more", text: cfg.i18nText("configure.voice.wake_clips.more", "Show {count} older clips", { count: String(Math.min(count - wakeClipShown, 20)) }) });
-      more.addEventListener("click", function () { wakeClipShown += 20; refreshWakeClips(); });
+    // As many as the next read adds: at most 20 more, and never past the 50 a read returns.
+    var older = Math.min(count - wakeClipShown, 20, 50 - wakeClipShown);
+    if (older > 0) {
+      var more = cfg.el("button", { type: "button", class: "cfg-more", text: cfg.i18nText("configure.voice.wake_clips.more", "Show {count} older clips", { count: String(older) }) });
+      more.addEventListener("click", function () { wakeClipShown += older; refreshWakeClips(); });
       list.appendChild(more);
     }
     if (count) {

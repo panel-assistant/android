@@ -8,9 +8,9 @@ import { i18nBridge } from './fixtures/i18n-bridge.mjs';
 import { chrome, json, startHarness as startHarnessWith } from './fixtures/browser-harness.mjs';
 
 // In the sidebar the clip ops go to Panel Assistant, which answers them itself; the stub records them.
-const RELAY_STUB = `<script>window.wakeClipOps=[];window.played=[];(function(){var real=window.PaneldTransport.request;
+const RELAY_STUB = (stored) => `<script>window.wakeClipOps=[];window.played=[];(function(){var real=window.PaneldTransport.request;
   var RealAudio=window.Audio;window.Audio=function(src){window.played.push(src);return new RealAudio(src);};
-  var clips=[];for(var n=0;n<7;n++)clips.push({clip:("0000000000000000000000000000000"+n).slice(-32),recorded_at:new Date(Date.UTC(2026,11,3,14,n)).toISOString(),wake_word:"okay_nabu",phrase:"Okay Nabu",score:0.97,cutoff:0.9,command_followed:n%2===0});
+  var clips=[];for(var n=0;n<${stored};n++)clips.push({clip:("0000000000000000000000000000000"+n.toString(16)).slice(-32),recorded_at:new Date(Date.UTC(2026,11,3,14,n)).toISOString(),wake_word:"okay_nabu",phrase:"Okay Nabu",score:0.97,cutoff:0.9,command_followed:n%2===0});
   window.PaneldTransport.request=function(op,args){
     if(op.indexOf("voice.wake_clips.")!==0)return real.apply(this,arguments);
     window.wakeClipOps.push([op,JSON.stringify(args||{})]);
@@ -22,10 +22,10 @@ const RELAY_STUB = `<script>window.wakeClipOps=[];window.played=[];(function(){v
     return Promise.resolve({outcome:"applied",result:r});
   };})();</script>`;
 
-function fixture(embedded = false) {
+function fixture(embedded = false, clipCount = 7) {
   const stored = `<script>try{localStorage.setItem('ha-paneld.configure.view.v1',${JSON.stringify(JSON.stringify({ advanced: true }))})}catch(e){}</script>`;
   return () => `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/info.css">${i18nBridge({ locale: 'en', strings: {} })}</head><body>
-    ${embedded ? '<script>document.body.setAttribute("data-embedded","")</script>' + RELAY_STUB : ''}
+    ${embedded ? '<script>document.body.setAttribute("data-embedded","")</script>' + RELAY_STUB(clipCount) : ''}
     <button id="tab-basic"></button><button id="tab-adv"></button>
     <p id="cfg-msg"></p><p id="cfg-status"></p><div id="cfg-groups"></div>
     <div id="proximity-learning-mount"></div><div id="savebar" hidden><button id="savebtn"></button></div>
@@ -46,7 +46,7 @@ async function body(request) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-async function open(t, { until, clips, embedded = false, launcher = chromium }) {
+async function open(t, { until, clips, embedded = false, stored = 7, launcher = chromium }) {
   const posts = [];
   const relayed = [];
   const harness = await startHarnessWith(async (path, request) => {
@@ -64,7 +64,7 @@ async function open(t, { until, clips, embedded = false, launcher = chromium }) 
     if (path === '/api/v1/apps') return json({ apps: [] });
     if (path === '/api/v1/radio' || path === '/api/v1/proximity') return json({ present: false });
     if (path === '/health') return { body: 'ok cfg=test' };
-  }, fixture(embedded));
+  }, fixture(embedded, stored));
   const browser = await launcher.launch(launcher === chromium ? { executablePath: chrome, headless: true } : { headless: true });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(3_000);
@@ -135,5 +135,18 @@ for (const engine of engines) {
     await voice(page).getByRole('button', { name: 'Download all' }).click();
     await page.waitForFunction(() => window.wakeClipOps.some(([op]) => op === 'voice.wake_clips.download'));
     assert.deepEqual(relayed, [], 'no clip op reaches the panel');
+  });
+
+  engineTest(`${engine.name}: Show older clips offers only what the next read adds, up to the 50 a read returns`, async (t) => {
+    const { page } = await open(t, { launcher: engine.type, embedded: true, stored: 70, until: 0, clips: { available: true, until: 0, collecting: false, queued: 0, max: 25, paused: null, last_handover: null } });
+    const plays = () => voice(page).getByRole('button', { name: 'Play' }).count();
+    await voice(page).getByText('70 in Home Assistant').waitFor();
+    for (const [shown, offered] of [[5, 20], [25, 20], [45, 5]]) {
+      await page.waitForFunction((n) => document.querySelectorAll('[data-config-group="Voice"] button').length && [...document.querySelectorAll('[data-config-group="Voice"] button')].filter((b) => b.textContent === 'Play').length === n, shown);
+      assert.equal(await plays(), shown);
+      await voice(page).getByRole('button', { name: `Show ${offered} older clips` }).click();
+    }
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-config-group="Voice"] button')].filter((b) => b.textContent === 'Play').length === 50);
+    assert.equal(await voice(page).getByRole('button', { name: /older clips/ }).count(), 0, 'nothing more a read can return');
   });
 }
