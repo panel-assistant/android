@@ -705,6 +705,39 @@ class RestApiOffTest {
         }
     }
 
+    @Test fun `only loopback and authenticated sidebar requests start wake clips`() = served { config, fixture, peer ->
+        val key = "voice_wake_clips_until"
+        restSetting(config, true)
+        data class Row(val writer: String, val allowed: Boolean, val write: suspend (Map<String, Any>) -> String)
+        val rows = listOf(
+            Row("HTTP from a LAN peer", false) { values ->
+                peer(lan)
+                val response = post(values)
+                assertEquals(HttpStatusCode.Forbidden, response.status, response.bodyAsText())
+                JSONObject(response.bodyAsText()).getString("error").also { assertEquals("owner-only-setting", it) }
+            },
+            Row("Panel Assistant's managed settings", false) { values ->
+                requireNotNull(fixture.server.applyManagedSettings(values.mapValues { it.value.toString() }) { true })
+            },
+            Row("loopback HTTP", true) { values ->
+                peer("127.0.0.1")
+                val response = post(values)
+                assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+                "applied"
+            },
+            Row("loopback /ui socket", true) { values -> peer("127.0.0.1"); socketSettings(values).getString("outcome") },
+            Row("authenticated sidebar relay", true) { values -> relaySettings(fixture, values).getString("outcome") },
+        )
+        for (row in rows) {
+            assertTrue(config.commitRaw(requireNotNull(SettingsRegistry.spec(key)), "0"))
+            val until = System.currentTimeMillis() + 3_600_000L
+            val outcome = row.write(mapOf(key to until))
+            assertEquals(if (row.allowed) "applied" else outcome, outcome, row.writer)
+            assertEquals(if (row.allowed) until else 0L, config.voiceWakeClipsUntil, row.writer)
+        }
+        assertTrue(key in SettingsRegistry.ownerOnlyKeys)
+    }
+
     @Test fun `a live LAN socket loses write and export access when the owner turns REST off`() = served { config, _, peer ->
         grant(config)
         peer(lan)

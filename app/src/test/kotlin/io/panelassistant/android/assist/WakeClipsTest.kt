@@ -1,0 +1,274 @@
+package io.panelassistant.android.assist
+
+import io.panelassistant.android.audio.MicrophoneSource
+import io.panelassistant.android.audio.PcmConsumer
+import io.panelassistant.android.audio.PcmFrame
+import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.Base64
+
+class WakeClipsTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    private var now = 1_700_000_000_000L
+    private var until = now + 3_600_000L
+    private var pressure = false
+    private var ids = 0
+    private lateinit var dir: File
+
+    private fun clips(max: Int = WakeClips.MAX_CLIPS): WakeClips {
+        if (!::dir.isInitialized) dir = temporary.newFolder("wake-clips")
+        return WakeClips(
+            dir, until = { until }, versionCode = 2930, storagePressure = { pressure }, clock = { now },
+            maxClips = max, sync = {}, newId = { "%032x".format(++ids) },
+        )
+    }
+
+    private val frame = MicrophoneSource.SAMPLES_PER_FRAME
+    private val frameNs = 10_000_000L
+
+    /** Frame n carries sample values n*160 .. n*160+159 (mod 2^16), so order and the end are visible. */
+    private fun push(tap: PcmConsumer, from: Int, count: Int, offsetNs: Long = 0L) {
+        for (n in from until from + count) {
+            tap.onFrame(PcmFrame(ShortArray(frame) { (n * frame + it).toShort() }, timestampNs = offsetNs + n * frameNs))
+        }
+    }
+
+    private val activation = WakeWordActivation("okay_nabu", "Okay Nabu", probability = 0.97f, cutoff = 0.9f)
+
+    private fun take(c: WakeClips, frames: Int = 10): WakeClipTake {
+        val tap = c.tap(object : PcmConsumer { override fun onFrame(frame: PcmFrame) {} })
+        push(tap, 0, frames)
+        return requireNotNull(tap.take(activation))
+    }
+
+    private fun queue(c: WakeClips, count: Int, followed: Boolean = true) = repeat(count) {
+        now += 1_000
+        c.finished(take(c), followed)
+    }
+
+    @Test fun `the ring holds exactly the last three seconds ending at the hit, fewer when the stream is younger`() {
+        val c = clips().apply { grant(true) }
+        val heard = ArrayList<PcmFrame>()
+        val tap = c.tap(object : PcmConsumer { override fun onFrame(frame: PcmFrame) { heard += frame } })
+        push(tap, 0, 120)
+        val young = requireNotNull(tap.take(activation))
+        assertEquals(120 * frame, young.samples.size)
+        assertEquals(0.toShort(), young.samples.first())
+        push(tap, 120, 300)
+        val full = requireNotNull(tap.take(activation))
+        assertEquals(WakeClips.RING_SAMPLES, full.samples.size)
+        assertEquals((420 * frame - 1).toShort(), full.samples.last())
+        assertEquals(((420 - 300) * frame).toShort(), full.samples.first())
+        assertEquals("the listener still hears every frame", 420, heard.size)
+    }
+
+    @Test fun `a gap in capture time starts the clip afresh`() {
+        val c = clips().apply { grant(true) }
+        val tap = c.tap(object : PcmConsumer { override fun onFrame(frame: PcmFrame) {} })
+        push(tap, 0, 100)
+        push(tap, 100, 20, offsetNs = 5_000_000_000L)
+        val clip = requireNotNull(tap.take(activation))
+        assertEquals(20 * frame, clip.samples.size)
+        assertEquals((100 * frame).toShort(), clip.samples.first())
+    }
+
+    @Test fun `nothing is kept while the window is closed or ungranted`() {
+        val c = clips()
+        val ungranted = c.tap(object : PcmConsumer { override fun onFrame(frame: PcmFrame) {} })
+        push(ungranted, 0, 50)
+        c.grant(true)
+        assertNull("frames heard before the grant were never kept", ungranted.take(activation))
+
+        until = now - 1
+        val expired = c.tap(object : PcmConsumer { override fun onFrame(frame: PcmFrame) {} })
+        push(expired, 0, 50)
+        assertNull(expired.take(activation))
+        until = now + 60_000
+        assertNull("the closed window kept no ring", expired.take(activation))
+    }
+
+    @Test fun `a finished clip is saved as a 16 kHz mono WAV and its metadata, atomically`() {
+        val c = clips().apply { grant(true) }
+        c.finished(take(c, frames = 30), commandFollowed = false)
+        val names = dir.list()!!.sorted()
+        assertEquals(listOf("%032x.json".format(1), "%032x.wav".format(1)), names)
+        val wav = File(dir, "%032x.wav".format(1)).readBytes()
+        assertEquals(44 + 2 * 30 * frame, wav.size)
+        val header = ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals("RIFF", String(wav, 0, 4))
+        assertEquals("WAVE", String(wav, 8, 4))
+        assertEquals(1.toShort(), header.getShort(20))
+        assertEquals(1.toShort(), header.getShort(22))
+        assertEquals(16_000, header.getInt(24))
+        assertEquals(16.toShort(), header.getShort(34))
+        assertEquals(2 * 30 * frame, header.getInt(40))
+        assertEquals(1, c.size())
+    }
+
+    @Test fun `a full queue saves nothing more and never overwrites`() {
+        val c = clips().apply { grant(true) }
+        queue(c, 25)
+        val before = dir.listFiles()!!.associate { it.name to it.readBytes().toList() }
+        assertEquals(50, before.size)
+        assertEquals("queue_full", c.status().get("paused"))
+        assertFalse(c.collecting())
+        c.finished(WakeClipTake(ShortArray(10), activation, now), true)
+        assertEquals(25, c.size())
+        assertEquals(before, dir.listFiles()!!.associate { it.name to it.readBytes().toList() })
+    }
+
+    @Test fun `storage pressure saves nothing`() {
+        val c = clips().apply { grant(true) }
+        val clip = take(c)
+        pressure = true
+        c.finished(clip, true)
+        assertEquals(0, c.size())
+        assertTrue(dir.list()!!.isEmpty())
+        assertEquals("storage_pressure", c.status().get("paused"))
+    }
+
+    @Test fun `the oldest clip is sent alone with the fields section 29 names`() {
+        val c = clips().apply { grant(true) }
+        queue(c, 2)
+        val frame = JSONObject(requireNotNull(c.next(7, 0, "token", "panel_assistant/report_wake_clip")))
+        assertEquals("panel_assistant/report_wake_clip", frame.getString("type"))
+        assertEquals(7, frame.getInt("id"))
+        assertEquals("token", frame.getString("session"))
+        assertEquals("%032x".format(1), frame.getString("clip"))
+        assertTrue(frame.getString("recorded_at").matches(Regex("\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z")))
+        assertEquals("okay_nabu", frame.getString("wake_word"))
+        assertEquals("Okay Nabu", frame.getString("phrase"))
+        assertEquals(0.97, frame.getDouble("score"), 0.001)
+        assertEquals(0.9, frame.getDouble("cutoff"), 0.001)
+        assertTrue(frame.getBoolean("command_followed"))
+        assertEquals(2930, frame.getInt("version_code"))
+        assertFalse(frame.has("recorded_at_ms"))
+        val wav = Base64.getDecoder().decode(frame.getString("wav"))
+        assertEquals(WakeClips.sha256(wav), frame.getString("sha256"))
+        assertArrayEquals(File(dir, "%032x.wav".format(1)).readBytes(), wav)
+        assertNull("one outstanding request", c.next(8, 0, "token", "t"))
+    }
+
+    @Test fun `a stored answer naming the clip deletes it, duplicate or not`() {
+        val c = clips().apply { grant(true) }
+        queue(c, 2)
+        assertNotNull(c.next(1, 0, "s", "t"))
+        assertTrue(c.result(1, 0, true, JSONObject().put("clip", "%032x".format(1)).put("stored", true), null))
+        assertFalse(File(dir, "%032x.wav".format(1)).exists())
+        assertEquals(now, c.status().get("last_handover"))
+        val second = JSONObject(c.next(2, 0, "s", "t")!!)
+        assertEquals("%032x".format(2), second.getString("clip"))
+        c.result(2, 0, true, JSONObject().put("clip", "%032x".format(2)).put("stored", true).put("duplicate", true), null)
+        assertEquals(0, c.size())
+        assertTrue(dir.list()!!.isEmpty())
+    }
+
+    @Test fun `a success naming another clip keeps it`() {
+        val c = clips().apply { grant(true) }
+        queue(c, 1)
+        c.next(1, 0, "s", "t")
+        c.result(1, 0, true, JSONObject().put("clip", "%032x".format(9)).put("stored", true), null)
+        assertEquals(1, c.size())
+        c.next(2, 60_000, "s", "t")
+        c.result(2, 60_000, true, JSONObject().put("clip", "%032x".format(1)), null)
+        assertEquals("not stored is not an acknowledgement", 1, c.size())
+    }
+
+    @Test fun `an invalid clip is dropped`() {
+        val c = clips().apply { grant(true) }
+        queue(c, 1)
+        c.next(1, 0, "s", "t")
+        c.result(1, 0, false, null, "wake_clip_invalid")
+        assertEquals(0, c.size())
+        assertTrue(dir.list()!!.isEmpty())
+    }
+
+    @Test fun `a refused grant keeps the clip and waits for a hello that grants again`() {
+        val c = clips().apply { grant(true) }
+        queue(c, 1)
+        c.next(1, 0, "s", "t")
+        c.result(1, 0, false, null, "wake_clips_not_granted")
+        assertEquals(1, c.size())
+        assertNull(c.next(2, 120_000, "s", "t"))
+        assertEquals("not_granted", c.status().get("paused"))
+        c.grant(true)
+        assertEquals("%032x".format(1), JSONObject(c.next(3, 120_000, "s", "t")!!).getString("clip"))
+    }
+
+    @Test fun `a failed store is kept and retried after a backoff, never in a loop`() {
+        val c = clips().apply { grant(true) }
+        queue(c, 1)
+        c.next(1, 0, "s", "t")
+        c.result(1, 0, false, null, "wake_clip_store_failed")
+        assertEquals(1, c.size())
+        assertNull(c.next(2, 500, "s", "t"))
+        assertEquals(1_000L, c.deadline())
+        val retry = JSONObject(c.next(3, 1_000, "s", "t")!!)
+        assertEquals("%032x".format(1), retry.getString("clip"))
+        c.result(3, 1_000, false, null, "wake_clip_store_failed")
+        assertNull("the backoff grows", c.next(4, 2_500, "s", "t"))
+        assertNotNull(c.next(5, 3_000, "s", "t"))
+    }
+
+    @Test fun `an unanswered request is kept and retried after the timeout and a backoff`() {
+        val c = clips().apply { grant(true) }
+        queue(c, 1)
+        c.next(1, 0, "s", "t")
+        assertEquals(WakeClips.ACK_TIMEOUT_MS, c.deadline())
+        c.expire(WakeClips.ACK_TIMEOUT_MS - 1)
+        assertNull(c.next(2, WakeClips.ACK_TIMEOUT_MS - 1, "s", "t"))
+        c.expire(WakeClips.ACK_TIMEOUT_MS)
+        assertEquals(1, c.size())
+        assertNull(c.next(3, WakeClips.ACK_TIMEOUT_MS, "s", "t"))
+        assertNotNull(c.next(4, WakeClips.ACK_TIMEOUT_MS + 1_000, "s", "t"))
+        assertFalse("a late answer to the expired request is not ours", c.result(1, 0, true, null, null))
+    }
+
+    @Test fun `without a grant nothing is sent`() {
+        val c = clips().apply { grant(true) }
+        queue(c, 1)
+        c.grant(false)
+        assertNull(c.next(1, 0, "s", "t"))
+        assertEquals("not_granted", c.status().get("paused"))
+    }
+
+    @Test fun `a restart reloads the queue in recorded order and clears partial writes`() {
+        val first = clips().apply { grant(true) }
+        queue(first, 3)
+        File(dir, "%032x.wav.tmp".format(9)).writeText("partial")
+        File(dir, "%032x.wav".format(8)).writeBytes(ByteArray(10))
+        File(dir, "%032x.json".format(7)).writeText(JSONObject().put("clip", "%032x".format(7)).toString())
+        val reloaded = clips().apply { grant(true) }
+        assertEquals(3, reloaded.size())
+        assertEquals(6, dir.list()!!.size)
+        val order = (1..3).map { id ->
+            JSONObject(reloaded.next(id.toLong(), 0, "s", "t")!!).getString("clip").also { clip ->
+                reloaded.result(id.toLong(), 0, true, JSONObject().put("clip", clip).put("stored", true), null)
+            }
+        }
+        assertEquals((1..3).map { "%032x".format(it) }, order)
+    }
+
+    @Test fun `the end time is cut to seven days and anything not positive is off`() {
+        val clock = 1_000_000L
+        assertEquals("0", ok(io.panelassistant.android.config.SettingsRegistry.validateWakeClipsUntil("-5", clock)))
+        assertEquals("0", ok(io.panelassistant.android.config.SettingsRegistry.validateWakeClipsUntil("0", clock)))
+        assertEquals("2000000", ok(io.panelassistant.android.config.SettingsRegistry.validateWakeClipsUntil("2000000", clock)))
+        assertEquals((clock + WakeClips.MAX_WINDOW_MS).toString(),
+            ok(io.panelassistant.android.config.SettingsRegistry.validateWakeClipsUntil(Long.MAX_VALUE.toString(), clock)))
+    }
+
+    private fun ok(v: io.panelassistant.android.config.Validation) = (v as io.panelassistant.android.config.Validation.Ok).normalized
+}
