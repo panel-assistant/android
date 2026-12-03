@@ -7,7 +7,6 @@ import io.panelassistant.android.i18n.AppLocale
 import io.panelassistant.android.sensors.HaCurrentUserStatus
 import io.panelassistant.android.util.HaLink
 import io.panelassistant.android.util.Json
-import io.panelassistant.android.util.localIpv4
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -58,6 +57,8 @@ internal data class HaOAuthRouteDependencies(
     },
     /** Debug builds alone may admit the opt-in pseudolocale. */
     val allowPseudoLocale: Boolean = false,
+    /** Consume a one-time token from the panel's own sign-in screen ([PanelSignInStartTokens]). */
+    val consumeStartToken: (token: String?) -> Boolean = { false },
     val claim: (state: String, panelOrigin: String) -> HaOAuthClaim,
     val exchange: suspend (attempt: HaOAuthAttempt, code: String) -> HaLink.AuthorizationCodeExchange,
     val complete: suspend (attempt: HaOAuthAttempt, tokens: HaLink.OAuthTokens) -> HaOAuthCompletion,
@@ -146,6 +147,19 @@ internal fun Route.haOAuthRoutes(dependencies: HaOAuthRouteDependencies) {
 
             get("/panel-start", kind = ManageKind.COMMAND) {
                 call.noStoreHaOAuth()
+                // Over HTTP only the panel's own sign-in screen may start here, proved by the one-time token it
+                // adds, never by the address the request comes from: a URL the panel fetches for someone else
+                // (a media URL, say) comes from loopback or the panel's own address too. Without the token the
+                // start is refused first, whatever the REST state or the rest of the request; browsers on the
+                // LAN start with POST /start.
+                val ownerAuthorized = if (call.http == null) {
+                    call.haBindingOwnerAuthorized()
+                } else if (dependencies.consumeStartToken(call.request.queryParameters[HA_OAUTH_START_TOKEN_FIELD])) {
+                    true
+                } else {
+                    call.respondText(HA_OAUTH_OWNER_REQUIRED, ContentType.Text.Plain, HttpStatusCode.Forbidden)
+                    return@get
+                }
                 val rawUrl = call.request.queryParameters["ha_url"].orEmpty()
                 val spec = requireNotNull(SettingsRegistry.spec("ha_url"))
                 val haUrl = when (val validation = SettingValue.validate(spec, rawUrl)) {
@@ -174,7 +188,7 @@ internal fun Route.haOAuthRoutes(dependencies: HaOAuthRouteDependencies) {
                         call.request.queryParameters[HA_OAUTH_PRESERVE_ENGLISH_FIELD],
                         dependencies.allowPseudoLocale,
                     ),
-                    call.haBindingOwnerAuthorized(nativePanelStart = true),
+                    ownerAuthorized,
                 )
                 if (started == null) {
                     call.respondText(HA_OAUTH_OWNER_REQUIRED, ContentType.Text.Plain, HttpStatusCode.Forbidden)
@@ -302,20 +316,17 @@ private fun HaOAuthRouteDependencies.startOAuth(
 
 private const val HA_OAUTH_OWNER_REQUIRED = "Start Home Assistant sign-in on the panel or from the Panel Assistant sidebar."
 
-private fun OpCall.haBindingOwnerAuthorized(nativePanelStart: Boolean = false): Boolean {
-    val http = http ?: return origin.canChangeHaBinding
-    val socket = http.request.local
+/** Owner authority for `POST /start`: the panel's own pages (Configure on the panel) post from loopback with a
+ *  matching Origin, which [OriginGuard] requires of every browser POST, and a fetcher cannot POST. */
+private fun OpCall.haBindingOwnerAuthorized(): Boolean {
+    if (http == null) return origin.canChangeHaBinding
     // The peer the root admitted, so the owner check and the REST gate read one address.
     val peer = origin.peerAddress ?: return false
-    return ownsHaOAuthSocket(peer, socket.localAddress, if (nativePanelStart) localIpv4() else null)
+    return ownsHaOAuthSocket(peer)
 }
 
-internal fun ownsHaOAuthSocket(peerAddress: String, listenAddress: String, nativePanelAddress: String?): Boolean {
-    val peer = RestApiGate.literal(peerAddress) ?: return false
-    if (peer.isLoopbackAddress) return true
-    // The dedicated on-panel WebView uses the panel's own LAN IPv4 for its HA consent screen.
-    return nativePanelAddress?.let(RestApiGate::literal) == peer && RestApiGate.literal(listenAddress) == peer
-}
+internal fun ownsHaOAuthSocket(peerAddress: String): Boolean =
+    RestApiGate.literal(peerAddress)?.isLoopbackAddress == true
 
 /** All fields absent means a legacy caller. Any partial/malformed request uses a complete closed
  * English Configure selection, never a partially trusted locale or destination. */

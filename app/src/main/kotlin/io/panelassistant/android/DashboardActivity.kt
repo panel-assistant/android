@@ -1885,7 +1885,7 @@ class DashboardActivity private constructor(
             override fun isCurrent(view: WebView) = rendererCurrent(generation, view)
             override fun retryLater(view: WebView, delayMs: Long) {
                 main.postDelayed({
-                    if (rendererCurrent(generation, view) && !destroyed) view.loadUrl(signIn.startUrl)
+                    if (rendererCurrent(generation, view) && !destroyed) view.loadUrl(signIn.startUrl())
                 }, delayMs)
             }
             override fun showUnreachable() = statusScreens.showBlockedAdmissionScreen(
@@ -1934,7 +1934,7 @@ class DashboardActivity private constructor(
         // The sign-in starts no dashboard load, so it must unfreeze timers an activity it replaced froze itself.
         pacer.resumeTimersIfOwner(view)
         Log.i(TAG, "on-panel sign-in opened on ${if (panelHost == PANEL_SIGN_IN_LOOPBACK_HOST) "loopback" else "the LAN address"}")
-        view.loadUrl(signIn.startUrl)
+        view.loadUrl(signIn.startUrl())
     }
 
     private fun compatibilityOwner(config: Config): DashboardV2CompatibilityOwner =
