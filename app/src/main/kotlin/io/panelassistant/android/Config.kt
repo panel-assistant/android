@@ -571,8 +571,7 @@ class Config private constructor(
      * Wake on wave is the wave gesture seen as a switch: on while this panel's wave does something. The
      * gesture map holds it; writing the switch writes this panel's own wave choice (see [stage]).
      */
-    val wakeOnWave: Boolean get() =
-        io.panelassistant.android.gesture.PanelGestureRuntime.action(this, io.panelassistant.android.gesture.PanelGestures.WAVE) != io.panelassistant.android.gesture.PanelGestures.NONE
+    val wakeOnWave: Boolean get() = io.panelassistant.android.gesture.PanelGestureRuntime.waveEnabled(this)
     val wakeOnWaveGeneration: Long get() = wakeOnWaveEpoch.get()
     fun setWakeOnWave(on: Boolean) {
         edit { stage(this, requireNotNull(SettingsRegistry.spec("wake_on_wave")), on.toString()) }
@@ -1626,7 +1625,7 @@ class Config private constructor(
             val shared = io.panelassistant.android.gesture.PanelGestures.effective(io.panelassistant.android.gesture.PanelGestures.WAVE, io.panelassistant.android.gesture.PanelGestureRuntime.fleet(this))
             val on = normalized.toBoolean()
             val choice = when {
-                on == (shared != io.panelassistant.android.gesture.PanelGestures.NONE) -> null
+                on == (shared != io.panelassistant.android.gesture.PanelGestures.NONE && shared != io.panelassistant.android.gesture.PanelGestures.IGNORE) -> null
                 on -> io.panelassistant.android.gesture.PanelGestures.WAKE
                 else -> io.panelassistant.android.gesture.PanelGestures.NONE
             }

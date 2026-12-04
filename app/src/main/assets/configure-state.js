@@ -49,6 +49,8 @@ window.ConfigurePage = {};
   cfg.gesturesRequest = 0;
   // Whether the card lists the gestures that follow All panels. Viewer-local, never sent.
   cfg.gesturesShowFollowed = false;
+  // The gesture chosen under "Set for this panel", shown with its drawing and an Add button until added.
+  cfg.gestureAdding = null;
   // The community models the panel offers for download, from the same response, and the one picked.
   cfg.voiceWakeWordDownloads = [];
   cfg.voiceWakeWordDownloadPick = "";

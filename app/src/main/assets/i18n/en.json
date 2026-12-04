@@ -3579,6 +3579,18 @@
       "softMaxChars": 29,
       "hardMaxChars": 41
     },
+    "configure.gestures.action.ignore": {
+      "text": "Nothing",
+      "sourceHash": "67e1bca0889ba21ce995cb2e05f0a0f19aad003a39ddcd8a336eaadb9c8a1b4f",
+      "surface": "configure",
+      "context": "Configure > Gestures: menu option for a gesture this panel catches and then ignores, so the dashboard does not see it.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 12,
+      "hardMaxChars": 13
+    },
     "configure.gestures.action.launcher": {
       "text": "App launcher",
       "sourceHash": "b559ca8dd4023dd67928859f91c1b68ac277c7223badb1c654db8e2fc6d0aca3",
@@ -3628,10 +3640,10 @@
       "hardMaxChars": 17
     },
     "configure.gestures.action.none": {
-      "text": "Nothing",
-      "sourceHash": "67e1bca0889ba21ce995cb2e05f0a0f19aad003a39ddcd8a336eaadb9c8a1b4f",
+      "text": "Off",
+      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
       "surface": "configure",
-      "context": "Configure > Gestures: an action a gesture can run, shown as a menu option.",
+      "context": "Configure > Gestures: menu option for a gesture this panel leaves to the dashboard (not caught, no action).",
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
@@ -3734,6 +3746,18 @@
       "frozen": [],
       "softMaxChars": 20,
       "hardMaxChars": 28
+    },
+    "configure.gestures.add": {
+      "text": "Add",
+      "sourceHash": "9fd728c66c9a256b121472dabf32a34317aed01d8427d70ec830289cf23a7cc8",
+      "surface": "configure",
+      "context": "Configure > Gestures: button under the drawing of the chosen gesture that gives it this panel's own action.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 12,
+      "hardMaxChars": 12
     },
     "configure.gestures.all_panels_value": {
       "text": "All panels: {action}.",
@@ -3922,6 +3946,18 @@
       "frozen": [],
       "softMaxChars": 52,
       "hardMaxChars": 74
+    },
+    "configure.gestures.ignore_note": {
+      "text": "Caught and ignored: the dashboard does not see it.",
+      "sourceHash": "90b55543a38e49bd8a4af4d4b7d6ce5cb5c1c5453c7a7d020e59a551cb3467af",
+      "surface": "configure",
+      "context": "Configure > Gestures: note under a gesture set to Nothing.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 66,
+      "hardMaxChars": 94
     },
     "configure.gestures.reset": {
       "text": "Reset",

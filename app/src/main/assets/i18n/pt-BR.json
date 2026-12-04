@@ -12454,8 +12454,8 @@
       "state": "machine-cross-checked"
     },
     "configure.gestures.action.none": {
-      "text": "Nothing",
-      "sourceHash": "67e1bca0889ba21ce995cb2e05f0a0f19aad003a39ddcd8a336eaadb9c8a1b4f",
+      "text": "Off",
+      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
       "state": "english-fallback"
     },
     "configure.gestures.action.back": {
@@ -12932,6 +12932,21 @@
       "text": "Salva no Home Assistant os 3 segundos antes de cada ativação para ouvir o que a disparou.",
       "sourceHash": "28b8f1170f961ef7550a367f56e2fdad3c55ccb8ac2801e27a8c4a77af24d3b4",
       "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.ignore": {
+      "text": "Nothing",
+      "sourceHash": "67e1bca0889ba21ce995cb2e05f0a0f19aad003a39ddcd8a336eaadb9c8a1b4f",
+      "state": "english-fallback"
+    },
+    "configure.gestures.add": {
+      "text": "Add",
+      "sourceHash": "9fd728c66c9a256b121472dabf32a34317aed01d8427d70ec830289cf23a7cc8",
+      "state": "english-fallback"
+    },
+    "configure.gestures.ignore_note": {
+      "text": "Caught and ignored: the dashboard does not see it.",
+      "sourceHash": "90b55543a38e49bd8a4af4d4b7d6ce5cb5c1c5453c7a7d020e59a551cb3467af",
+      "state": "english-fallback"
     }
   }
 }

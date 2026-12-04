@@ -984,6 +984,7 @@ class PaneldServer internal constructor(
                 }
             },
             commit = { accepted, admitted -> acceptedConfigTransaction().applyAccepted(accepted, admit = admitted) is ApplyAcceptedResult.Applied },
+            ownGestures = { config.gestureOverrides },
         )
 
     private fun directConfigPost() = acceptedConfigTransaction().directPost(

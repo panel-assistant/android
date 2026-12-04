@@ -1,12 +1,15 @@
 package io.panelassistant.android.panelassistant
 
 import io.panelassistant.android.HaConnectionRoute
+import io.panelassistant.android.gesture.PanelGestures
 import io.panelassistant.android.sensors.HaApiSession
+import io.panelassistant.android.util.InstallProgress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -113,28 +116,75 @@ internal object PanelAssistantManagedSettings {
     // friendly_name: renaming the panel's device in Home Assistant renames the panel.
     // ha_trusted_certificates: the certificate the bound Home Assistant serves, which Panel Assistant reads from
     // its own Core; the session is the one door that may always change it (HaTrustedCertificatesAdmission).
+    // gesture_override_clear: Reset on a panel that differs in Panel Assistant's Gestures card names one trigger,
+    // and the panel removes it from its own gesture choices, so that gesture follows All panels again.
+    const val CLEAR_GESTURE_OVERRIDE = "gesture_override_clear"
     val KEYS: Set<String> = setOf(
-        "voice_enabled", "voice_wake_words", "friendly_name",
+        "voice_enabled", "voice_wake_words", "friendly_name", CLEAR_GESTURE_OVERRIDE,
         io.panelassistant.android.security.HaServerTrust.SETTING_KEY,
     )
 
     /**
+     * A Reset turned away by another commit holding the settings store wakes when that commit lets the store go
+     * ([InstallProgress.releases]); this is only its fallback, for a refusal no release ends.
+     */
+    private const val CLEAR_FALLBACK_MS = 1_000L
+
+    /**
      * [validate] is the Configure page's own admission, returning the normalized values or null when it
      * refuses them; [commit] is the store's accepted-settings commit, returning whether it applied, and asks
-     * [admit] at its own commit boundary.
+     * [admit] at its own commit boundary, under the store's lock. [ownGestures] reads this panel's own gesture
+     * choices as stored.
      */
     suspend fun apply(
         settings: Map<String, String>,
         admit: () -> Boolean,
         validate: (Map<String, String>) -> Map<String, String>?,
         commit: suspend (Map<String, String>, () -> Boolean) -> Boolean,
+        ownGestures: () -> String = { "" },
     ): String? {
         if (settings.isEmpty() || !KEYS.containsAll(settings.keys)) return PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE
+        settings[CLEAR_GESTURE_OVERRIDE]?.let { trigger ->
+            if (settings.size != 1) return PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE
+            if (trigger !in PanelGestures.TRIGGERS) return PanelAssistantCommandProcessor.CODE_INVALID_VALUE
+            return clearGesture(trigger, admit, validate, commit, ownGestures)
+        }
         val accepted = validate(settings) ?: return PanelAssistantCommandProcessor.CODE_INVALID_VALUE
         return when {
             commit(accepted, admit) -> null
             !admit() -> PanelAssistantCommandProcessor.CODE_EXPIRED
             else -> PanelAssistantCommandProcessor.CODE_FAILED
+        }
+    }
+
+    /**
+     * Remove [trigger] from the panel's own choices. The commit goes ahead only if those choices are still the
+     * ones read, checked under the store's lock, so two Resets, or a Reset beside an edit on the panel, never
+     * write back a map that drops the other change. A commit that did not apply (the choices changed, or another
+     * commit, such as a second Reset or a Restore preview, held the store) is read and tried again, at once or as
+     * soon as the store is let go, for as long as [admit] holds: the request's own deadline and session.
+     */
+    private suspend fun clearGesture(
+        trigger: String,
+        admit: () -> Boolean,
+        validate: (Map<String, String>) -> Map<String, String>?,
+        commit: suspend (Map<String, String>, () -> Boolean) -> Boolean,
+        ownGestures: () -> String,
+    ): String? {
+        while (true) {
+            // Taken before the attempt, so a release between the refusal and the wait still wakes it.
+            val releases = InstallProgress.releases.value
+            val read = ownGestures()
+            val own = PanelGestures.fromJson(read)
+            // Already gone (perhaps another writer's doing): done, if this request is still admitted to say so.
+            if (trigger !in own) return if (admit()) null else PanelAssistantCommandProcessor.CODE_EXPIRED
+            val accepted = validate(mapOf(PanelGestures.OVERRIDES_KEY to PanelGestures.toJson(own - trigger)))
+                ?: return PanelAssistantCommandProcessor.CODE_INVALID_VALUE
+            if (commit(accepted) { admit() && ownGestures() == read }) return null
+            if (!admit()) return PanelAssistantCommandProcessor.CODE_EXPIRED
+            // The choices changed under it: read them again now. Otherwise the store was held: wait for its release.
+            if (ownGestures() != read) continue
+            kotlinx.coroutines.withTimeoutOrNull(CLEAR_FALLBACK_MS) { InstallProgress.releases.first { it != releases } }
         }
     }
 }
