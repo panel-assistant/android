@@ -602,6 +602,65 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 .linkbtn{font:inherit;color:var(--accent2);background:none;border:0;padding:0;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
 .gesture-followed{list-style:none;margin:4px 0 0;padding:0;font-size:.8rem;color:var(--dim)}
 .gesture-followed li{display:flex;justify-content:space-between;gap:10px;padding:3px 0;overflow-wrap:anywhere}
+/* component:begin */
+/* How a gesture is done (gesture-animation.js): a panel drawn in the page's own colours, a finger in the accent,
+   looping every 2.6 s; still under prefers-reduced-motion. A gesture's help shows it above the text, and Add shows
+   it beside the chosen gesture's description and the Add button (.gesture-preview, the row's full width). */
+.gx{display:block;width:100%;max-width:240px;height:auto;margin:0 0 8px}
+.gx-body{fill:var(--card-head);stroke:var(--border-strong);stroke-width:1}
+.gx-screen{fill:var(--bg)}
+.gx-tile{fill:var(--card)}
+.gx-dark .gx-screen{fill:#050607}
+.gx-band{fill:var(--accent);opacity:.18}
+.gx-trail{fill:none;stroke:var(--accent);stroke-opacity:.4;stroke-width:3;stroke-linecap:round;stroke-dasharray:1;stroke-dashoffset:0}
+.gx-tip{fill:var(--accent);fill-opacity:.4}
+.gx-finger{fill:var(--accent)}
+.gx-halo{fill:var(--accent);opacity:.25}
+.gx-ring{fill:none;stroke:var(--accent);stroke-width:2.2;stroke-linecap:round;stroke-dasharray:1;stroke-dashoffset:0}
+.gx-ripple{fill:none;stroke:var(--accent);stroke-width:1.4;opacity:0}
+.gx-times{font-size:7px;fill:var(--dim)}
+.gx-hand{fill:var(--text-soft);opacity:.85}
+.gx-sensor{fill:var(--dim)}
+.gx-glow{fill:var(--accent);opacity:0}
+.gx-trail,.gx-ring,.gx-tap,.gx-ripple,.gx-press,.gx-hand,.gx-glow,[class^="gx-m-"]{animation-duration:2.6s;animation-iteration-count:infinite;animation-timing-function:ease-in-out}
+.gx-tap,.gx-ripple,.gx-press{transform-box:fill-box;transform-origin:center}
+.gx-trail{animation-name:gx-trail}
+.gx-ring{animation-name:gx-fill}
+.gx-tap{animation-name:gx-tap}
+.gx-ripple{animation-name:gx-ripple}
+.gx-press{animation-name:gx-press}
+.gx-hand{animation-name:gx-hand}
+.gx-glow{animation-name:gx-glow}
+.gx-m-edge_top{animation-name:gx-m-edge_top}
+.gx-m-edge_left{animation-name:gx-m-edge_left}
+.gx-m-edge_right{animation-name:gx-m-edge_right}
+.gx-m-two_left{animation-name:gx-m-two_left}
+.gx-m-two_right{animation-name:gx-m-two_right}
+.gx-m-two_up{animation-name:gx-m-two_up}
+.gx-m-two_down{animation-name:gx-m-two_down}
+@keyframes gx-trail{0%,10%{stroke-dashoffset:1}62%,100%{stroke-dashoffset:0}}
+@keyframes gx-m-edge_top{0%{transform:translate(0,0);opacity:0}10%{transform:translate(0,0);opacity:1}62%{transform:translate(0,30px);opacity:1}76%,100%{transform:translate(0,30px);opacity:0}}
+@keyframes gx-m-edge_left{0%{transform:translate(0,0);opacity:0}10%{transform:translate(0,0);opacity:1}62%{transform:translate(34px,0);opacity:1}76%,100%{transform:translate(34px,0);opacity:0}}
+@keyframes gx-m-edge_right{0%{transform:translate(0,0);opacity:0}10%{transform:translate(0,0);opacity:1}62%{transform:translate(-34px,0);opacity:1}76%,100%{transform:translate(-34px,0);opacity:0}}
+@keyframes gx-m-two_left{0%{transform:translate(0,0);opacity:0}10%{transform:translate(0,0);opacity:1}62%{transform:translate(-36px,0);opacity:1}76%,100%{transform:translate(-36px,0);opacity:0}}
+@keyframes gx-m-two_right{0%{transform:translate(0,0);opacity:0}10%{transform:translate(0,0);opacity:1}62%{transform:translate(36px,0);opacity:1}76%,100%{transform:translate(36px,0);opacity:0}}
+@keyframes gx-m-two_up{0%{transform:translate(0,0);opacity:0}10%{transform:translate(0,0);opacity:1}62%{transform:translate(0,-30px);opacity:1}76%,100%{transform:translate(0,-30px);opacity:0}}
+@keyframes gx-m-two_down{0%{transform:translate(0,0);opacity:0}10%{transform:translate(0,0);opacity:1}62%{transform:translate(0,30px);opacity:1}76%,100%{transform:translate(0,30px);opacity:0}}
+@keyframes gx-tap{0%,8%{opacity:0;transform:scale(.6)}12%{opacity:1;transform:scale(1)}20%{opacity:.3}28%{opacity:1;transform:scale(1)}36%{opacity:.3}46%,100%{opacity:0;transform:scale(.8)}}
+@keyframes gx-ripple{0%,10%{opacity:0;transform:scale(.6)}14%{opacity:.8}24%{opacity:0;transform:scale(1.8)}26%{opacity:.8;transform:scale(.6)}36%,100%{opacity:0;transform:scale(1.8)}}
+@keyframes gx-press{0%{opacity:0;transform:scale(.6)}8%,70%{opacity:1;transform:scale(1)}82%,100%{opacity:0;transform:scale(1)}}
+@keyframes gx-fill{0%,10%{stroke-dashoffset:1;opacity:1}56%,70%{stroke-dashoffset:0;opacity:1}82%,100%{stroke-dashoffset:0;opacity:0}}
+@keyframes gx-hand{0%{transform:translate(-40px,0)}70%,100%{transform:translate(150px,0)}}
+@keyframes gx-glow{0%,24%{opacity:0}34%{opacity:.9}52%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.gx *{animation:none!important}.gx-hand{transform:translate(55px,0)}.gx-glow{opacity:.9}.gx-tap{opacity:1}}
+.gesture-preview{flex:1 0 100%;box-sizing:border-box;min-width:0;order:2;display:grid;grid-template-columns:132px minmax(0,1fr);gap:12px;align-items:center;margin-top:2px;padding:10px;border:1px solid var(--border);border-radius:10px}
+.gesture-preview .gx{margin:0}
+.gesture-preview p{margin:0 0 8px;font-size:.85em;color:var(--text-soft)}
+.cfg-help-body .gx{max-width:180px}
+/* A chosen gesture's name fills the Set for this panel menu, so on a phone the menu goes under the label rather than squeezing it. */
+.frow.gesture-set .flabel{min-width:min(12em,100%)}
+@media (max-width:420px){.gesture-preview{grid-template-columns:96px minmax(0,1fr)}}
+/* component:end */
 /* The Area picker wraps its native select for its HA-owned explanatory note. Constrain that wrapper,
    not only the select, otherwise a long area name can make the browser-owned popup escape its card. */
 .frow .fctl .ha-area-picker{width:min(260px,100%);min-width:0;max-width:100%}

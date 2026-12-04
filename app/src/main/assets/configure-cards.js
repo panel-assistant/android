@@ -827,16 +827,20 @@
     return groups;
   }
 
+  // Off: this panel leaves the gesture to the dashboard. Nothing: this panel catches it and does nothing.
   function gestureActionName(value) {
-    if (value === "none") return cfg.i18nText("configure.gestures.action.none", "Nothing");
+    if (value === "none") return cfg.i18nText("configure.gestures.action.none", "Off");
+    if (value === "ignore") return cfg.i18nText("configure.gestures.action.ignore", "Nothing");
     var found = null;
     gestureMenuWith(value).forEach(function (g) { g[2].forEach(function (o) { if (o[0] === value) found = o[1]; }); });
     return found || value;
   }
 
-  function gestureActionSelect(value) {
+  function gestureActionSelect(value, trigger) {
     var select = cfg.el("select", { class: "pkgsel" });
-    select.appendChild(cfg.el("option", { value: "none", text: cfg.i18nText("configure.gestures.action.none", "Nothing") }));
+    select.appendChild(cfg.el("option", { value: "none", text: gestureActionName("none") }));
+    // A wave takes no touch from the dashboard, so catching it to ignore it would be the same as Off.
+    if (trigger !== "wave" || value === "ignore") select.appendChild(cfg.el("option", { value: "ignore", text: gestureActionName("ignore") }));
     gestureMenuWith(value).forEach(function (g) {
       if (!g[2].length) return;
       var parent = g[1] ? cfg.el("optgroup", { label: g[1] }) : select;
@@ -896,41 +900,61 @@
   function gestureSetControl(f) {
     if (cfg.gesturesCatalog === null) loadGestures();
     var map = gestureOverrides(f);
-    var select = cfg.el("select", { class: "pkgsel" });
+    var select = cfg.el("select", { class: "pkgsel", id: "cfg-" + f.key + "-choose" });
     select.appendChild(cfg.el("option", { value: "", text: cfg.i18nText("configure.gestures.choose", "Choose…") }));
     gestureTriggers(map).forEach(function (t) {
       if (!Object.prototype.hasOwnProperty.call(map, t)) select.appendChild(cfg.el("option", { value: t, text: gestureTriggerName(t) }));
     });
-    select.value = "";
+    select.value = cfg.gestureAdding && !Object.prototype.hasOwnProperty.call(map, cfg.gestureAdding) ? cfg.gestureAdding : "";
+    // Choosing a gesture shows how it is done and an Add button (gestureAddPreview); only Add writes.
     select.addEventListener("change", function () {
-      var trigger = select.value;
-      if (!trigger) return;
-      select.disabled = true;
-      // All panels may have changed since the page opened: start the new choice from what it says now.
-      var request = ++cfg.gesturesRequest;
-      // Reserve the trigger: a later Add, choice or Reset moves this on, and this Add then never writes.
-      var epoch = gestureEpochs[trigger] = gestureEpoch(trigger) + 1;
-      // The new choice starts from THIS read's answer only, never the shared cache: another read may
-      // be pending or have failed meanwhile. Unread, it starts from Reload.
-      var add = function (fleet) {
-        var next = gestureOverrides(f);
-        // Only an add still waiting for its trigger writes: once the trigger has a choice (an earlier add
-        // landed, or the owner picked an action), a late answer must not overwrite it.
-        if (gestureEpoch(trigger) !== epoch || Object.prototype.hasOwnProperty.call(next, trigger)) return;
-        next[trigger] = typeof fleet === "string" && fleet && fleet !== "none" ? fleet : "reload";
-        writeGestureOverrides(f, next);
-      };
-      window.PaneldTransport.request("config.gestures").then(function (r) {
-        if (r.outcome !== "applied" || !r.result || typeof r.result !== "object") throw new Error(r.code || r.outcome);
-        if (request === cfg.gesturesRequest) cfg.gesturesCatalog = r.result;
-        var fleet = r.result.fleet && typeof r.result.fleet === "object" ? r.result.fleet[trigger] : null;
-        return fleet;
-      }).catch(function () {
-        if (request === cfg.gesturesRequest) cfg.gesturesCatalog = false;
-        return null;
-      }).then(add);
+      cfg.gestureAdding = select.value || null;
+      cfg.render();
     });
     return select;
+  }
+
+  function gestureAddPreview(f) {
+    var trigger = cfg.gestureAdding;
+    if (!trigger || Object.prototype.hasOwnProperty.call(gestureOverrides(f), trigger)) return null;
+    var add = cfg.el("button", { class: "pbtn primary", type: "button", id: "cfg-" + f.key + "-add", text: cfg.i18nText("configure.gestures.add", "Add") });
+    add.addEventListener("click", function () {
+      // Both stay disabled until the add lands (its write renders the card again).
+      add.disabled = true;
+      var menu = document.getElementById("cfg-" + f.key + "-choose");
+      if (menu) menu.disabled = true;
+      cfg.gestureAdding = null;
+      gestureAdd(f, trigger);
+    });
+    var text = cfg.el("div", {}, [cfg.el("p", { text: gestureTriggerSummary(trigger) }), add]);
+    var drawing = window.PaneldGestureAnimation ? window.PaneldGestureAnimation.svg(document, trigger, gestureTriggerName(trigger)) : null;
+    return cfg.el("div", { class: "gesture-preview", id: "cfg-" + f.key + "-preview" }, drawing ? [drawing, text] : [text]);
+  }
+
+  function gestureAdd(f, trigger) {
+    // All panels may have changed since the page opened: start the new choice from what it says now.
+    var request = ++cfg.gesturesRequest;
+    // Reserve the trigger: a later Add, choice or Reset moves this on, and this Add then never writes.
+    var epoch = gestureEpochs[trigger] = gestureEpoch(trigger) + 1;
+    // The new choice starts from THIS read's answer only, never the shared cache: another read may
+    // be pending or have failed meanwhile. Unread, it starts from Reload.
+    var add = function (fleet) {
+      var next = gestureOverrides(f);
+      // Only an add still waiting for its trigger writes: once the trigger has a choice (an earlier add
+      // landed, or the owner picked an action), a late answer must not overwrite it.
+      if (gestureEpoch(trigger) !== epoch || Object.prototype.hasOwnProperty.call(next, trigger)) return;
+      next[trigger] = typeof fleet === "string" && fleet && fleet !== "none" ? fleet : "reload";
+      writeGestureOverrides(f, next);
+    };
+    window.PaneldTransport.request("config.gestures").then(function (r) {
+      if (r.outcome !== "applied" || !r.result || typeof r.result !== "object") throw new Error(r.code || r.outcome);
+      if (request === cfg.gesturesRequest) cfg.gesturesCatalog = r.result;
+      var fleet = r.result.fleet && typeof r.result.fleet === "object" ? r.result.fleet[trigger] : null;
+      return fleet;
+    }).catch(function () {
+      if (request === cfg.gesturesRequest) cfg.gesturesCatalog = false;
+      return null;
+    }).then(add);
   }
 
   // A long action name is cut short by its menu, so the row shows it in full under the label.
@@ -969,12 +993,13 @@
     var label = node.querySelector(".flabel");
     var full = gestureFullName(value);
     if (full) label.appendChild(full);
+    if (value === "ignore") label.appendChild(cfg.el("small", { class: "fsum", text: cfg.i18nText("configure.gestures.ignore_note", "Caught and ignored: the dashboard does not see it.") }));
     label.appendChild(status);
     return node;
   }
 
   function gestureActionControl(f) {
-    var select = gestureActionSelect(f.gestureValue);
+    var select = gestureActionSelect(f.gestureValue, f.gestureTrigger);
     select.addEventListener("change", function () {
       var next = gestureOverrides(f.gestureField);
       next[f.gestureTrigger] = select.value;
@@ -994,11 +1019,14 @@
       summary: cfg.i18nText("configure.gestures.set_summary", "Choose a gesture to do something different here. Everything else follows All panels."),
       summaryLanguage: f.labelLanguage
     }));
+    setRow.classList.add("gesture-set");
     if (cfg.gesturesCatalog === false) {
       var unavailable = cfg.el("small", { class: "gesture-unavailable", text: cfg.i18nText("configure.gestures.unavailable", "The All panels gestures could not be read from this panel.") });
       var setLabel = setRow.querySelector(".flabel");
       setLabel.insertBefore(unavailable, setLabel.querySelector(".cfg-row-message"));
     }
+    var preview = gestureAddPreview(f);
+    if (preview) setRow.appendChild(preview);
     nodes.push(setRow);
     if (!gestureCatalog()) return nodes;
     var followed = triggers.filter(function (t) {

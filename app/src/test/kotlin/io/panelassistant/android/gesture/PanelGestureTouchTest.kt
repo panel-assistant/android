@@ -279,6 +279,26 @@ class PanelGestureTouchTest {
         assertEquals(PanelGestures.RELOAD, PanelGestureRuntime.action(config, PanelGestures.EDGE_TOP))
     }
 
+    @Test fun nothingCatchesTheGestureSoThePageNeverSeesItAndRunsNoAction() {
+        val config = config().applyFleet(mapOf(PanelGestures.TWO_DOWN to PanelGestures.IGNORE, PanelGestures.EDGE_LEFT to PanelGestures.IGNORE))
+        val frame = Frame(config)
+        val down = twoFingerSwipe(dy = 60f)
+        assertEquals("the container takes the stream once recognised", List(down.size - 1) { false } + true, frame.feedAll(*down.toTypedArray()))
+        assertEquals(listOf(false, true), frame.feedAll(down(5f, 300f, 1_000), move(60f, 300f, 1_040)))
+        // The top pull arms and is put away without a reload.
+        val top = config.override("{\"edge_top\":\"ignore\"}")
+        val action = PanelGestureRuntime.action(top, PanelGestures.EDGE_TOP)
+        assertTrue(topPullArms(0f, EDGE, action))
+        val refreshed = mutableListOf<String>()
+        topPullRefreshed(action, { refreshed += "light" }, { refreshed += "spinner off" }) { t, a -> PanelGestureRuntime.dispatch(t, a) }
+        assertEquals(listOf("spinner off"), refreshed)
+        assertEquals("nothing ran", emptyList<String>(), calls)
+        // Not offered for the wave, which takes no touch: there it does nothing, as Off does.
+        val wave = config().override("{\"wave\":\"ignore\"}")
+        assertEquals(PanelGestures.NONE, PanelGestureRuntime.waveAction(wave, proximityReady = true))
+        assertFalse(PanelGestureRuntime.waveEnabled(wave))
+    }
+
     private fun Config.switchWave(on: Boolean): Config = apply {
         setRaw(requireNotNull(SettingsRegistry.spec("wake_on_wave")), on.toString())
     }

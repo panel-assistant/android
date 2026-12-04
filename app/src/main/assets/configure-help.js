@@ -125,6 +125,9 @@
     document.getElementById("cfg-help-title").textContent = f.label;
     var body = document.getElementById("cfg-help-body");
     body.textContent = "";
+    // A gesture's help first shows how it is done (gesture-animation.js).
+    var drawing = f.gestureTrigger && window.PaneldGestureAnimation ? window.PaneldGestureAnimation.svg(document, f.gestureTrigger, f.label) : null;
+    if (drawing) body.appendChild(drawing);
     if (hasLongHelp(f) && f.helpLanguage) body.setAttribute("lang", f.helpLanguage); else body.removeAttribute("lang");
     if (includeHiddenSummary(f)) {
       var summary = cfg.el("p", { text: f.summary });

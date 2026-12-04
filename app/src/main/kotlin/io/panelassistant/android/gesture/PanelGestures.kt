@@ -10,7 +10,10 @@ import org.json.JSONObject
  * trigger keeps its default.
  */
 internal object PanelGestures {
+    /** Not caught: the touch is the dashboard's, as on a panel with no gestures. */
     const val NONE = "none"
+    /** Caught and ignored ("Nothing"): the panel takes the touch, so the dashboard never sees it, and does nothing. */
+    const val IGNORE = "ignore"
 
     /** The panel's own choices: a registry key holding a JSON object of trigger to action. */
     const val OVERRIDES_KEY = "gesture_overrides"
@@ -64,7 +67,7 @@ internal object PanelGestures {
     fun default(trigger: String): String = DEFAULTS[trigger] ?: NONE
 
     /** Whether [action] is one this build knows, including those it accepts and does not perform yet. */
-    fun supported(action: String): Boolean = action == NONE || action in PANEL_ACTIONS ||
+    fun supported(action: String): Boolean = action == NONE || action == IGNORE || action in PANEL_ACTIONS ||
         action in HOME_ASSISTANT_ACTIONS ||
         target(action, DASHBOARD_PREFIX, null)?.let(URL_PATH::matches) == true ||
         target(action, CAMERA_PREFIX, "camera.") != null ||
