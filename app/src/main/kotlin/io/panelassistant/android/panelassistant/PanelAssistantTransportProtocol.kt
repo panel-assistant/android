@@ -257,6 +257,13 @@ internal object PanelAssistantTransportProtocol {
      * [SUPPORT_REPORT_VERSION]. Outside the capability list, which a released integration caps at 16.
      */
     const val SUPPORT_REPORT = "support_report"
+    /**
+     * The hello field saying this panel follows Panel Assistant's central voice settings (`settings.voice` in
+     * `shared_settings.apply`), at [VOICE_CENTRAL_VERSION]. A field, not a capability: released integrations refuse
+     * a hello offering more than 16 capabilities, and this app already offers 16.
+     */
+    const val VOICE_CENTRAL = "voice_central"
+    const val VOICE_CENTRAL_VERSION = 1
     const val SUPPORT_REPORT_VERSION = 1
     const val COMMAND_UI_UPDATE = "panel_assistant/ui_update"
     const val MANAGE_BUNDLE = "bundle"
@@ -409,6 +416,8 @@ internal object PanelAssistantTransportProtocol {
         .apply { if (logs != null && CAPABILITY_LOGS in capabilities) put("logs", logs) }
         .apply { if (sharedSettings != null && CAPABILITY_MANAGEMENT in capabilities) put("shared_settings", sharedSettings) }
         .apply { if (CAPABILITY_MANAGEMENT in capabilities) put("managed_profiles", JSONObject().put("version", 1)) }
+        // Central voice settings arrive in shared_settings.apply, which only a management session receives.
+        .apply { if (CAPABILITY_MANAGEMENT in capabilities) put(VOICE_CENTRAL, VOICE_CENTRAL_VERSION) }
         .apply { if (restApiFallback && CAPABILITY_REST_API_OPTIONAL in capabilities) put("rest_api_fallback", 1) }
         .apply { if (bluetooth != null) put("bluetooth", bluetooth) }
         .apply { if (presence != null) put("presence", presence) }

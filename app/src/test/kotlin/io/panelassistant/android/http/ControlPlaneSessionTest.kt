@@ -997,6 +997,43 @@ class ControlPlaneSessionTest {
         assertEquals(sha256(byteArrayOf(8, 8, 8)), wakeWordCatalog.importedSha256("hey_pickle"))
     }
 
+    private fun removeWakeWord(id: String) = request(ControlPlaneSessionOps.WAKE_WORD_REMOVE, JSONObject().put("id", id))!!
+
+    @Test fun panelAssistantRemovesTheModelItSentAndNothingElse() {
+        assertEquals("applied", shareWakeWord(byteArrayOf(7, 7, 7), "wake-word-token-01")!!.outcome)
+        assertEquals(1, wakeWordsChanged)
+
+        val removed = removeWakeWord("hey_pickle")
+        assertEquals("applied", removed.outcome)
+        assertEquals(mapOf<String, Any?>("id" to "hey_pickle", "removed" to true), removed.body!!.fields())
+        assertEquals(listOf("okay_nabu"), wakeWordCatalog.available().map { it.id })
+        assertEquals(2, wakeWordsChanged)
+
+        // Removing it again is already done; a bundled word is never removed.
+        assertEquals(mapOf<String, Any?>("id" to "hey_pickle", "removed" to false, "reason" to "not_held"), removeWakeWord("hey_pickle").body!!.fields())
+        assertEquals(mapOf<String, Any?>("id" to "okay_nabu", "removed" to false, "reason" to "not_held"), removeWakeWord("okay_nabu").body!!.fields())
+        assertEquals(listOf("okay_nabu"), wakeWordCatalog.available().map { it.id })
+        assertEquals(2, wakeWordsChanged)
+
+        val invalid = removeWakeWord("../hey_pickle")
+        assertEquals("refused", invalid.outcome)
+        assertEquals("invalid_value", invalid.code)
+    }
+
+    @Test fun anOwnersOwnModelOfTheSameNameIsKeptByARemoval() {
+        // The owner's own import, and the owner's import over a copy Panel Assistant sent, are both the owner's.
+        wakeWordCatalog.import("hey_pickle", wakeWordManifest("Hey Pickle", "hey_pickle.tflite").toByteArray(), byteArrayOf(3, 3, 3))
+        assertEquals(mapOf<String, Any?>("id" to "hey_pickle", "removed" to false, "reason" to "kept"), removeWakeWord("hey_pickle").body!!.fields())
+        assertEquals(sha256(byteArrayOf(3, 3, 3)), wakeWordCatalog.importedSha256("hey_pickle"))
+
+        assertEquals("applied", shareWakeWord(byteArrayOf(8, 8, 8), "wake-word-token-02", replaces = listOf(sha256(byteArrayOf(3, 3, 3))))!!.outcome)
+        wakeWordCatalog.import("hey_pickle", wakeWordManifest("Hey Pickle", "hey_pickle.tflite").toByteArray(), byteArrayOf(4, 4, 4))
+        assertEquals(mapOf<String, Any?>("id" to "hey_pickle", "removed" to false, "reason" to "kept"), removeWakeWord("hey_pickle").body!!.fields())
+        assertEquals(sha256(byteArrayOf(4, 4, 4)), wakeWordCatalog.importedSha256("hey_pickle"))
+        // The mark is not a model file: a backup carries only the manifest and the model.
+        assertEquals(listOf("hey_pickle"), wakeWordCatalog.exportImported().map { it.id })
+    }
+
     @Test fun aSharedWakeWordTheEngineRefusesKeepsTheModelAlreadyHeld() {
         assertEquals("applied", shareWakeWord(byteArrayOf(7, 7, 7), "wake-word-token-01")!!.outcome)
         val refused = shareWakeWord(byteArrayOf(REJECTED_BY_ENGINE, 1), "wake-word-token-02", replaces = listOf(sha256(byteArrayOf(7, 7, 7))))!!

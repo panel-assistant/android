@@ -9,8 +9,15 @@ internal data class PanelAssistantSharedSettingsRevision(val id: String, val rev
 internal interface PanelAssistantSharedSettingsStore {
     fun applied(): PanelAssistantSharedSettingsRevision?
 
-    /** Record [applied] with the shared gesture map it carried, `{}` when it carried none, in one commit. */
-    fun record(applied: PanelAssistantSharedSettingsRevision, gestures: Map<String, String>): Boolean
+    /**
+     * Record [applied] with the shared gesture map it carried, `{}` when it carried none, and its central voice
+     * record, null when it carried none, in one commit.
+     */
+    fun record(
+        applied: PanelAssistantSharedSettingsRevision,
+        gestures: Map<String, String>,
+        voice: io.panelassistant.android.assist.CentralVoice? = null,
+    ): Boolean
 
     companion object {
         /** `device_local_` and unregistered in Config: never exported, never restored. */
@@ -18,6 +25,8 @@ internal interface PanelAssistantSharedSettingsStore {
         internal const val REVISION_PREF = "device_local_shared_settings_revision"
         /** The applied fleet gesture map as a JSON object; the built-in defaults fill what it leaves out. */
         internal const val GESTURES_PREF = "device_local_shared_settings_gestures"
+        /** The applied central voice record ([io.panelassistant.android.assist.CentralVoice.PREF]); empty when none. */
+        internal const val VOICE_PREF = io.panelassistant.android.assist.CentralVoice.PREF
 
         fun of(config: io.panelassistant.android.Config): PanelAssistantSharedSettingsStore = object : PanelAssistantSharedSettingsStore {
             override fun applied(): PanelAssistantSharedSettingsRevision? = config.synchronizedTransaction {
@@ -25,16 +34,23 @@ internal interface PanelAssistantSharedSettingsStore {
                 // A revision an older build applied without reading its gestures is offered as none, so Panel
                 // Assistant sends it again and the map it carried takes effect.
                 if (!config.prefs.contains(GESTURES_PREF)) return@synchronizedTransaction null
+                // Likewise a revision applied before this build followed central voice settings.
+                if (!config.prefs.contains(VOICE_PREF)) return@synchronizedTransaction null
                 val revision = config.prefs.getLong(REVISION_PREF, 0L)
                 if (PanelAssistantSharedSettings.valid(id, revision)) PanelAssistantSharedSettingsRevision(id, revision) else null
             }
 
-            override fun record(applied: PanelAssistantSharedSettingsRevision, gestures: Map<String, String>): Boolean =
+            override fun record(
+                applied: PanelAssistantSharedSettingsRevision,
+                gestures: Map<String, String>,
+                voice: io.panelassistant.android.assist.CentralVoice?,
+            ): Boolean =
                 config.synchronizedTransaction {
                     config.durableCommit {
                         putString(ID_PREF, applied.id)
                         putLong(REVISION_PREF, applied.revision)
                         putString(GESTURES_PREF, io.panelassistant.android.gesture.PanelGestures.toJson(gestures))
+                        putString(VOICE_PREF, voice?.toJson().orEmpty())
                     }
                 }
         }
@@ -87,6 +103,13 @@ internal object PanelAssistantSharedSettings {
         } else {
             emptyMap()
         }
+        // Central voice: a record of the wrong shape is refused; no `voice` key means Panel Assistant sets none, so
+        // the panel goes back to its own voice settings, which a record never overwrote.
+        val voice = if (settings.has("voice")) {
+            io.panelassistant.android.assist.CentralVoice.parse(settings.opt("voice")) ?: return invalid
+        } else {
+            null
+        }
         val applied = PanelAssistantSharedSettingsRevision(id, revision)
         val answer = PanelAssistantManageReply(
             PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, JSONObject().put("id", id).put("revision", revision),
@@ -98,7 +121,7 @@ internal object PanelAssistantSharedSettings {
         // The settings first, the record after: a revision is recorded only once it took effect, so a failed
         // attempt is tried again by a repeat or the next hello rather than skipped as already applied.
         if (logs != null && logsGranted && !regrant(logs)) return failed
-        if (!store.record(applied, gestures)) return failed
+        if (!store.record(applied, gestures, voice)) return failed
         return answer
     }
 }

@@ -176,6 +176,7 @@
         "id": 1,
         "type": "panel_assistant/hello",
         "did": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "voice_central": 1,
         "http_port": 8888
       }
     },

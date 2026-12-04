@@ -110,7 +110,11 @@ class WakeWordCatalog(
      * whole; a failure at any step leaves the previous model of that id untouched.
      */
     @Synchronized
-    fun import(name: String, manifest: ByteArray, model: ByteArray): ImportResult {
+    fun import(name: String, manifest: ByteArray, model: ByteArray): ImportResult = install(name, manifest, model, sent = false)
+
+    /** [import], marking the model as one Panel Assistant sent when [sent], in the same swap. */
+    @Synchronized
+    private fun install(name: String, manifest: ByteArray, model: ByteArray, sent: Boolean): ImportResult {
         val id = idFor(name) ?: return ImportResult.Refused("the wake word needs a name made of letters or digits")
         if (id in bundled.ids()) return ImportResult.Refused("\"$id\" is a bundled wake word")
         if (manifest.size > MAX_MANIFEST_BYTES) return ImportResult.Refused("the .json file is too large")
@@ -121,7 +125,9 @@ class WakeWordCatalog(
             return ImportResult.Refused(invalid.message ?: "the .json file is not a microWakeWord manifest")
         }
         unfit(config)?.let { return ImportResult.Refused(it) }
-        if (config.modelFile == "$id$JSON") return ImportResult.Refused("the model file cannot share the manifest's name")
+        if (config.modelFile == "$id$JSON" || config.modelFile == SENT_MARKER) {
+            return ImportResult.Refused("the model file cannot share the manifest's name")
+        }
         if (!File(importDir, id).isDirectory && available().size >= MAX_WAKE_WORDS) {
             return ImportResult.Refused("a panel holds at most $MAX_WAKE_WORDS wake words")
         }
@@ -136,6 +142,9 @@ class WakeWordCatalog(
             // Flushed to the disk before the swap, so a power cut after it cannot leave an empty model.
             writeSynced(File(staging, "$id$JSON"), manifest)
             writeSynced(File(staging, config.modelFile), model)
+            // Panel Assistant may remove only a model it sent; any other import of this id replaces the
+            // whole directory, so the mark goes with the copy it describes.
+            if (sent) writeSynced(File(staging, SENT_MARKER), sha256(model).toByteArray(Charsets.US_ASCII))
             val target = File(importDir, id)
             val previous = File(importDir, ".previous-$id")
             previous.deleteRecursively()
@@ -174,7 +183,35 @@ class WakeWordCatalog(
         if (id != null && held != null && held != sha256(model) && held !in replaces) {
             return ImportResult.Refused(ownImportReason(id))
         }
-        return import(name, manifest, model)
+        return install(name, manifest, model, sent = true)
+    }
+
+    /** What [removeShared] did. */
+    enum class Removal { REMOVED, NOT_HELD, KEPT }
+
+    /**
+     * Remove the imported model [id] when it is the copy Panel Assistant sent ([importShared]); a model the owner
+     * imported or downloaded here under the same id, or one sent before this panel recorded who sent it, is
+     * [Removal.KEPT]. A bundled id or one the panel does not hold is [Removal.NOT_HELD].
+     */
+    @Synchronized
+    fun removeShared(id: String): Removal {
+        if (!ID.matches(id) || id in bundled.ids()) return Removal.NOT_HELD
+        recover()
+        val dir = File(importDir, id)
+        if (!dir.isDirectory) return Removal.NOT_HELD
+        val sent = runCatching { File(dir, SENT_MARKER).readText(Charsets.US_ASCII) }.getOrNull()
+        if (sent == null || sent != importedSha256(id)) return Removal.KEPT
+        try {
+            // Set aside as a staging directory first: one a crash leaves behind is cleared by [recover].
+            val doomed = File(importDir, ".staging-$id")
+            doomed.deleteRecursively()
+            if (!dir.renameTo(doomed)) return Removal.KEPT
+            doomed.deleteRecursively()
+        } finally {
+            importGeneration.incrementAndGet()
+        }
+        return Removal.REMOVED
     }
 
     /** The models this panel may download, except any that would take a bundled wake word's id. */
@@ -355,6 +392,8 @@ class WakeWordCatalog(
             else -> null
         }
         private const val JSON = ".json"
+        /** Beside a model Panel Assistant sent: the SHA-256 of that model. Never exported with a backup. */
+        private const val SENT_MARKER = ".panel_assistant_sent"
         private const val MAX_MANIFEST_BYTES = 16 * 1024
         internal const val MAX_MODEL_BYTES = 2 * 1024 * 1024
         /** A wake-word id: a bundled model's or an imported one's directory name. */

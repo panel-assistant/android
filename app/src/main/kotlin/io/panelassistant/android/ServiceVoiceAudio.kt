@@ -100,11 +100,10 @@ internal class ServiceVoiceAudio(
      */
     private fun voiceConfiguration(): io.panelassistant.android.panelassistant.PanelAssistantVoiceConfiguration? =
         io.panelassistant.android.panelassistant.PanelAssistantVoiceConfiguration.of(
+            config(),
             if (::voice.isInitialized) voice.microphoneStatus()
             else io.panelassistant.android.audio.MicrophoneStatus(microphonePresence()),
-            io.panelassistant.android.assist.VoiceSettings.parse(config().voiceEnabled, config().voiceWakeWords, config().voicePipelines),
-            wakeWordCatalog.available(),
-            wakeWordCatalog::importedSha256,
+            wakeWordCatalog,
         )
     /** The shared microphone's capture route for status surfaces; reads the built source only, never opens one. */
     fun captureRoute(): io.panelassistant.android.audio.CaptureRouteReport? =
@@ -353,4 +352,6 @@ internal fun serviceConfigurationListener(
         // account configured now.
         if (key == "voice_wake_clips_until") wakeClipsChanged()
         if (key != null && key.startsWith("voice_") && key != "voice_wake_clips_until") voiceSettingsChanged()
+        // Panel Assistant's central voice record replaces three of them.
+        if (key == io.panelassistant.android.assist.CentralVoice.PREF) voiceSettingsChanged()
     }

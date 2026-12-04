@@ -67,6 +67,7 @@ class PanelAssistantTransportProtocolTest {
     @Test fun `hello requires schema 3 so old integrations cannot bind an installation identity`() {
         val bare = JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY))
         assertFalse(bare.has("managed_profiles"))
+        assertFalse(bare.has("voice_central"))
         assertFalse(bare.has("rest_api_fallback"))
         assertEquals(0, bare.getJSONArray("capabilities").length())
         assertEquals(0, bare.getJSONArray("channels").length())
@@ -77,6 +78,8 @@ class PanelAssistantTransportProtocolTest {
             ),
         )
         assertEquals(1, hello.getJSONObject("managed_profiles").getInt("version"))
+        // Central voice is a field beside management, never a seventeenth capability a released integration refuses.
+        assertEquals(1, hello.getInt("voice_central"))
         assertEquals(1, hello.getInt("rest_api_fallback"))
         assertEquals(5, hello.getJSONObject("protocol").getInt("min"))
         assertEquals(5, hello.getJSONObject("protocol").getInt("max"))

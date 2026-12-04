@@ -123,9 +123,12 @@ internal object PanelAssistantManagedSettings {
         admit: () -> Boolean,
         validate: (Map<String, String>) -> Map<String, String>?,
         commit: suspend (Map<String, String>, () -> Boolean) -> Boolean,
+        /** The keys of [settings] Panel Assistant's central voice record holds and this write would change. */
+        centrallyManaged: (Map<String, String>) -> List<String> = { emptyList() },
     ): String? {
         if (settings.isEmpty() || !KEYS.containsAll(settings.keys)) return PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE
         val accepted = validate(settings) ?: return PanelAssistantCommandProcessor.CODE_INVALID_VALUE
+        if (centrallyManaged(accepted).isNotEmpty()) return io.panelassistant.android.assist.CentralVoice.CODE_MANAGED_CENTRALLY
         return when {
             commit(accepted, admit) -> null
             !admit() -> PanelAssistantCommandProcessor.CODE_EXPIRED

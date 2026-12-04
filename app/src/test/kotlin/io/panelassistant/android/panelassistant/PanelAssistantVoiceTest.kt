@@ -190,6 +190,16 @@ class PanelAssistantVoiceTest {
         }
     }
 
+    @Test fun `the voice report says whether its words are Panel Assistant's central ones and which are still installing`() = runTest {
+        val own = rig(configuration = CONFIGURATION).connection.sentOfType(PanelAssistantVoice.COMMAND_VOICE_CONFIGURATION).single()
+        assertFalse(own.getBoolean("central"))
+        assertEquals(0, own.getJSONArray("missing").length())
+        val central = rig(configuration = CONFIGURATION.copy(central = true, missing = listOf("nocturna")))
+            .connection.sentOfType(PanelAssistantVoice.COMMAND_VOICE_CONFIGURATION).single()
+        assertTrue(central.getBoolean("central"))
+        assertEquals(listOf("nocturna"), central.getJSONArray("missing").toList())
+    }
+
     @Test fun `a panel with nothing to configure offers no voice`() = runTest {
         val rig = rig(configuration = null)
         val hello = JSONObject(rig.connection.sent.first())

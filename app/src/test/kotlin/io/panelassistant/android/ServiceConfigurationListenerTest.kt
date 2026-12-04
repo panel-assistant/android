@@ -45,6 +45,13 @@ class ServiceConfigurationListenerTest {
         assertEquals(1, restarts)
     }
 
+    @Test fun panelAssistantsCentralVoiceRecordRestartsVoiceLikeTheSettingsItReplaces() {
+        var restarts = 0
+        val listener = serviceConfigurationListener({ error("unexpected HOME policy change") }) { restarts++ }
+        listener.onSharedPreferenceChanged(fakePreferences().instance, io.panelassistant.android.assist.CentralVoice.PREF)
+        assertEquals(1, restarts)
+    }
+
     @Test fun aWakeClipEndTimeBindsItsConsentWithoutRestartingVoice() {
         var bound = 0
         val listener = serviceConfigurationListener({}, wakeClipsChanged = { bound++ }) {
