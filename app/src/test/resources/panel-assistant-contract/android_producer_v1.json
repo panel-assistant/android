@@ -172,6 +172,7 @@
         "support_report": {"version": 1},
         "features": ["ha_facts_panels_v1"],
         "managed_profiles": {"version": 1},
+        "renderer_central": 1,
         "rest_api_fallback": 1,
         "id": 1,
         "type": "panel_assistant/hello",

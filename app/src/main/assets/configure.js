@@ -64,6 +64,7 @@
       networkAdbManaged: ["network_adb_managed", function (v) { return v === true; }],
       networkAdbExternal: ["network_adb_external", function (v) { return v === true; }],
       rendererPending: ["renderer_pending", stalledMap],
+      rendererCentral: ["renderer_central", function (v) { return v && typeof v === "object" ? v : null; }],
     };
     var changed = false;
     Object.keys(fields).forEach(function (name) {

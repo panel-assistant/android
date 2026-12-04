@@ -409,6 +409,9 @@ internal object PanelAssistantTransportProtocol {
         .apply { if (logs != null && CAPABILITY_LOGS in capabilities) put("logs", logs) }
         .apply { if (sharedSettings != null && CAPABILITY_MANAGEMENT in capabilities) put("shared_settings", sharedSettings) }
         .apply { if (CAPABILITY_MANAGEMENT in capabilities) put("managed_profiles", JSONObject().put("version", 1)) }
+        // This panel follows the central renderer settings in `shared_settings.apply` (a field: released Panel
+        // Assistant refuses more than sixteen capabilities).
+        .apply { if (CAPABILITY_MANAGEMENT in capabilities) put("renderer_central", 1) }
         .apply { if (restApiFallback && CAPABILITY_REST_API_OPTIONAL in capabilities) put("rest_api_fallback", 1) }
         .apply { if (bluetooth != null) put("bluetooth", bluetooth) }
         .apply { if (presence != null) put("presence", presence) }

@@ -1612,6 +1612,9 @@ class Config private constructor(
         }
         if (spec.key == PresenceMode.KEY && normalized != presenceMode.wire)
             editor.putLong(AUTO_SLEEP_GENERATION_PREF, nextAutoSleepGenerationLocked())
+        // A central renderer setting changed here becomes this panel's own, or follows All panels again when set
+        // to the All panels value; the fleet's own writes carry that value, so they never mark it.
+        io.panelassistant.android.panelassistant.RendererCentral.stageOwn(this, editor, spec, normalized)
         // A written choice is the panel's whole own map, so the Wake on wave carry-over is done.
         if (spec.key == io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY) editor.putBoolean(WAVE_SWITCH_MIGRATED_PREF, true)
         if (spec.key == "wake_on_wave") {

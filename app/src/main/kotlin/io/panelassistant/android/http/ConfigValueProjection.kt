@@ -121,6 +121,7 @@ internal class ConfigValueProjection(
             "\"ha_expose\":${haExposeJson()}," +
             "\"ha_auth\":${haAuthJson()}," +
             "\"ha_area_user_override\":${config.haAreaUserOverride}," +
+            "\"renderer_central\":${io.panelassistant.android.panelassistant.RendererCentral.statusJson(config)}," +
             applyStateJson(adb) + "," +
             "\"renderer_pending\":${rendererPending?.let { jarr(it.sorted()) } ?: "null"}" +
             "}"
@@ -222,6 +223,7 @@ internal class ConfigValueProjection(
             // Registry-driven current values + per-key HA-exposure flags for the Configure form.
             "\"settings\":${settingsValuesJson(withAdb(renderedLiveValues(), adb))}," +
             "\"ha_expose\":${haExposeJson()}," +
+            "\"renderer_central\":${io.panelassistant.android.panelassistant.RendererCentral.statusJson(config)}," +
             haAreaCatalogJson()?.let { "\"ha_area_catalog\":$it," }.orEmpty() +
             applyStateJson(adb) +
             "}"

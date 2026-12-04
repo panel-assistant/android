@@ -76,6 +76,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.Route
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -975,15 +976,47 @@ class PaneldServer internal constructor(
         io.panelassistant.android.panelassistant.PanelAssistantManagedSettings.apply(
             settings,
             admit,
-            validate = { values ->
-                val raw = io.ktor.http.Parameters.build { values.forEach { (key, value) -> append(key, value) } }
-                when (val result = normalizeConfigPostParameters(raw, liveCapabilities(managementObservations.snapStaleOk().caps), config.dashboardEntityServerManaged)) {
-                    is ConfigPostParameters.Ok -> result.values.names().associateWith { result.values[it].orEmpty() }
-                    is ConfigPostParameters.Bad -> null
-                }
-            },
+            validate = ::validateManagedSettings,
             commit = { accepted, admitted -> acceptedConfigTransaction().applyAccepted(accepted, admit = admitted) is ApplyAcceptedResult.Applied },
+            clearRendererOwn = { key, admitted ->
+                val cleared = config.synchronizedTransaction {
+                    if (!admitted()) null else { io.panelassistant.android.panelassistant.RendererCentral.clearOwn(config, key); true }
+                }
+                if (cleared == null) io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_EXPIRED
+                else { reconcileRendererFleet(); null }
+            },
         )
+
+    /** The Configure page's own admission for values Panel Assistant writes; null when it refuses them. */
+    private fun validateManagedSettings(values: Map<String, String>): Map<String, String>? {
+        val raw = io.ktor.http.Parameters.build { values.forEach { (key, value) -> append(key, value) } }
+        return when (val result = normalizeConfigPostParameters(raw, liveCapabilities(managementObservations.snapStaleOk().caps), config.dashboardEntityServerManaged)) {
+            is ConfigPostParameters.Ok -> result.values.names().associateWith { result.values[it].orEmpty() }
+            is ConfigPostParameters.Bad -> null
+        }
+    }
+
+    private val rendererReconcile = kotlinx.coroutines.sync.Mutex()
+
+    /**
+     * Bring the central renderer settings this panel follows to Panel Assistant's values, one key per commit so one
+     * refusal never holds the others; each commit goes ahead only if the key is still due under the store lock (a
+     * change made here meanwhile wins). Repeatable: with nothing due it writes nothing. Returns the keys written.
+     */
+    internal suspend fun reconcileRendererFleet(): List<String> = rendererReconcile.withLock {
+        val written = ArrayList<String>()
+        for ((key, value) in io.panelassistant.android.panelassistant.RendererCentral.plan(config)) {
+            val accepted = validateManagedSettings(mapOf(key to value))
+            val result = accepted?.let {
+                acceptedConfigTransaction().applyAccepted(it) {
+                    io.panelassistant.android.panelassistant.RendererCentral.stillDue(config, key, value)
+                }
+            }
+            if (result is ApplyAcceptedResult.Applied) written += key
+            else android.util.Log.w(TAG, "central renderer value for $key not applied: ${result ?: "refused"}")
+        }
+        written
+    }
 
     private fun directConfigPost() = acceptedConfigTransaction().directPost(
         directConfigMutationLock = directConfigMutationLock,

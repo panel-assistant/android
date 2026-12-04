@@ -56,6 +56,9 @@ internal interface PanelAssistantManagement {
 
     val localAccount: PanelLocalAccountManagement? get() = null
 
+    /** The central renderer values may have changed: bring this panel to them (never blocks the caller). */
+    fun rendererFleetChanged() {}
+
     /** Where a relayed request's bodies move (section 20.5); null moves none. */
     val blobs: PanelAssistantBlobs? get() = null
 
@@ -71,8 +74,10 @@ internal interface PanelAssistantManagement {
             entityFilters: PanelAssistantEntityFilterManagement? = null,
             reclaim: suspend (String, JSONObject, HaApiSession, BackupReclaimAdmission) -> PanelAssistantManageReply? = { _, _, _, _ -> null },
             localAccount: PanelLocalAccountManagement? = null,
+            onRendererFleet: () -> Unit = {},
             serve: suspend (String, JSONObject) -> PanelAssistantManageReply? = { _, _ -> null },
         ): PanelAssistantManagement = object : PanelAssistantManagement {
+            override fun rendererFleetChanged() = onRendererFleet()
             override val localAdb = localAdb
             override val entityFilters = entityFilters
             override val localAccount = localAccount
@@ -111,7 +116,9 @@ internal data class PanelAssistantManageReply(val outcome: String, val code: Str
 internal object PanelAssistantManagedSettings {
     // voice_enabled: enabling the panel's Assist satellite entity in Home Assistant turns voice on.
     // friendly_name: renaming the panel's device in Home Assistant renames the panel.
-    val KEYS: Set<String> = setOf("voice_enabled", "voice_wake_words", "friendly_name")
+    // renderer_own_clear: Reset on a panel that differs in Panel Assistant's Built-in renderer card names one
+    // central renderer setting, and the panel follows All panels for it again (RendererCentral).
+    val KEYS: Set<String> = setOf("voice_enabled", "voice_wake_words", "friendly_name", RendererCentral.CLEAR_OWN)
 
     /**
      * [validate] is the Configure page's own admission, returning the normalized values or null when it
@@ -123,8 +130,15 @@ internal object PanelAssistantManagedSettings {
         admit: () -> Boolean,
         validate: (Map<String, String>) -> Map<String, String>?,
         commit: suspend (Map<String, String>, () -> Boolean) -> Boolean,
+        /** Remove one key from the panel's own renderer choices and follow All panels for it; null when done. */
+        clearRendererOwn: suspend (String, () -> Boolean) -> String? = { _, _ -> PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE },
     ): String? {
         if (settings.isEmpty() || !KEYS.containsAll(settings.keys)) return PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE
+        settings[RendererCentral.CLEAR_OWN]?.let { key ->
+            if (settings.size != 1) return PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE
+            if (key !in RendererCentral.KEYS) return PanelAssistantCommandProcessor.CODE_INVALID_VALUE
+            return clearRendererOwn(key, admit)
+        }
         val accepted = validate(settings) ?: return PanelAssistantCommandProcessor.CODE_INVALID_VALUE
         return when {
             commit(accepted, admit) -> null
@@ -444,6 +458,8 @@ internal class PanelAssistantManagementRequests(
                         }
                     }
                 }
+                // After the record, outside the store's lock: the panel moves to the All panels values on its own scope.
+                if (reply.outcome == PanelAssistantTransportProtocol.OUTCOME_APPLIED) management.rendererFleetChanged()
                 Answer(event.commandId, reply.outcome, reply.code, reply.result)
             }
             "backup_reclaim_inventory", "backup_reclaim_read", "backup_reclaim_preview", "backup_reclaim_commit" -> {
