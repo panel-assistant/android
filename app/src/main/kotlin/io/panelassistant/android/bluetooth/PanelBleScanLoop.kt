@@ -29,8 +29,6 @@ internal class PanelBleScanLoop<T>(
     /** Status for the current Android conditions, given whether the last start failed. */
     private val status: (startFailed: Boolean) -> PanelBleStatus,
     private val switchOn: () -> Boolean,
-    /** Runs on the worker before each decision while the switch is on, e.g. to grant permissions. */
-    private val prepare: () -> Unit,
     private val record: (T) -> Unit,
     /** Drops what the sender holds from a scan that stopped. */
     private val discard: () -> Unit,
@@ -91,7 +89,7 @@ internal class PanelBleScanLoop<T>(
     private fun reconcile(offerPermissions: (() -> Unit)? = null) {
         if (closed) return
         cancel(recheck)
-        if (switchOn()) prepare() else startFailed = false
+        if (!switchOn()) startFailed = false
         val eligibility = status(startFailed)
         val wanted = eligibility == PanelBleStatus.SCANNING
         if (wanted && current == null) start()
