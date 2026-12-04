@@ -171,6 +171,34 @@ class ManagedSettingsCommitBoundaryTest {
         }
     }
 
+    /**
+     * A Reset that arrives while another is still reconfiguring the panel (it holds the store's config claim)
+     * waits for it instead of failing, and both gestures leave the panel's own choices.
+     */
+    @Test fun aResetWaitsForAnotherStillReconfiguring() = runBlocking {
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Managed settings panel")
+            fixture.config.setRaw(requireNotNull(SettingsRegistry.spec(OWN)), """{"edge_left":"back","two_down":"launcher","wave":"wake"}""")
+            val reconfiguring = java.util.concurrent.CountDownLatch(1)
+            val release = java.util.concurrent.CountDownLatch(1)
+            val holding = transaction(fixture, renderer(), onReconfigure = {
+                reconfiguring.countDown()
+                kotlin.check(release.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            }) { _, _ -> LiveSettingRequestOutcome.APPLIED }
+            val first = async(kotlinx.coroutines.Dispatchers.Default) {
+                reset(fixture, "two_down") { accepted, admit -> holding.applyAccepted(accepted, admit = admit) is ApplyAcceptedResult.Applied }
+            }
+            kotlin.check(reconfiguring.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            // The first Reset's reconfiguration ends a moment after the second has started and been turned away.
+            val releaser = Thread { Thread.sleep(400); release.countDown() }.apply { start() }
+            val second = reset(fixture, "edge_left", realCommit(fixture))
+            releaser.join(5_000)
+            assertNull(first.await())
+            assertNull(second)
+            assertEquals("""{"wave":"wake"}""", fixture.config.gestureOverrides)
+        }
+    }
+
     private suspend fun reset(
         fixture: PaneldServerHttpFixture,
         trigger: String,

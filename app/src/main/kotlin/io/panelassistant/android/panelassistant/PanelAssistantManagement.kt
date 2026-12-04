@@ -117,8 +117,13 @@ internal object PanelAssistantManagedSettings {
     const val CLEAR_GESTURE_OVERRIDE = "gesture_override_clear"
     val KEYS: Set<String> = setOf("voice_enabled", "voice_wake_words", "friendly_name", CLEAR_GESTURE_OVERRIDE)
 
-    /** Tries at a Reset whose panel's own choices change between its read and its commit. */
-    private const val CLEAR_ATTEMPTS = 3
+    /**
+     * How long a Reset waits for the settings store: another commit, such as a second Reset still reconfiguring
+     * the panel, holds it, or changes the panel's own choices under it. Inside Panel Assistant's 10 s request
+     * deadline (`MANAGE_TIMEOUT`), so the answer still reaches it.
+     */
+    private const val CLEAR_WAIT_MS = 6_000L
+    private const val CLEAR_RETRY_MS = 100L
 
     /**
      * [validate] is the Configure page's own admission, returning the normalized values or null when it
@@ -150,7 +155,8 @@ internal object PanelAssistantManagedSettings {
     /**
      * Remove [trigger] from the panel's own choices. The commit goes ahead only if those choices are still the
      * ones read, checked under the store's lock, so two Resets, or a Reset beside an edit on the panel, never
-     * write back a map that drops the other change; a changed map is read again.
+     * write back a map that drops the other change. A commit that did not apply (the choices changed, or another
+     * commit held the store) is read and tried again until [CLEAR_WAIT_MS] has passed.
      */
     private suspend fun clearGesture(
         trigger: String,
@@ -159,7 +165,8 @@ internal object PanelAssistantManagedSettings {
         commit: suspend (Map<String, String>, () -> Boolean) -> Boolean,
         ownGestures: () -> String,
     ): String? {
-        repeat(CLEAR_ATTEMPTS) {
+        val deadline = System.nanoTime() + CLEAR_WAIT_MS * 1_000_000
+        while (true) {
             val read = ownGestures()
             val own = PanelGestures.fromJson(read)
             if (trigger !in own) return null
@@ -167,8 +174,9 @@ internal object PanelAssistantManagedSettings {
                 ?: return PanelAssistantCommandProcessor.CODE_INVALID_VALUE
             if (commit(accepted) { admit() && ownGestures() == read }) return null
             if (!admit()) return PanelAssistantCommandProcessor.CODE_EXPIRED
+            if (System.nanoTime() >= deadline) return PanelAssistantCommandProcessor.CODE_FAILED
+            kotlinx.coroutines.delay(CLEAR_RETRY_MS)
         }
-        return PanelAssistantCommandProcessor.CODE_FAILED
     }
 }
 
