@@ -164,10 +164,26 @@ class SystemCentralTest {
         apply(config, 1, system(keepOff = true))
         config.setRaw(keepOff, "true")
         assertEquals(emptySet<String>(), own(config))
+        val wasOwn = config.adbKeepOffOwn
         assertTrue(config.setAdbKeepOff(false))
         assertEquals(setOf(SystemCentral.ADB_KEEP_OFF), own(config))
         // A refused give-back puts Keep ADB off back on: the panel follows All panels again, as before.
-        assertTrue(config.setAdbKeepOff(true))
+        assertTrue(config.revertAdbKeepOff(true, wasOwn))
+        assertEquals("true", config.getRaw(keepOff))
+        assertEquals(emptySet<String>(), own(config))
+    }
+
+    /** All panels says Off while the panel, still following, has not yet taken it: an undone Off leaves it following. */
+    @Test fun `an undone write of the All panels value leaves the panel following All panels`() {
+        val config = config()
+        config.setRaw(keepOff, "true")
+        apply(config, 1, system(keepOff = true))
+        apply(config, 2, system(keepOff = false))
+        assertEquals(emptySet<String>(), own(config))
+        val wasOwn = config.adbKeepOffOwn
+        assertTrue(config.setAdbKeepOff(false))
+        assertTrue(config.revertAdbKeepOff(true, wasOwn))
+        assertEquals("true", config.getRaw(keepOff))
         assertEquals(emptySet<String>(), own(config))
     }
 

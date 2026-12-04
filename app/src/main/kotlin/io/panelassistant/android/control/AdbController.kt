@@ -685,10 +685,11 @@ internal fun completeNetworkAdbDisableTransition(
  */
 internal fun openForNetworkAdbOn(config: Config): Boolean {
     val keptOff = config.adbKeepOff
+    val wasOwn = config.adbKeepOffOwn
     if (keptOff && !config.setAdbKeepOff(false)) return false
     if (ManagedNetworkAdb.releaseForOwner()) return true
     // Refused: the lease still holds, so Keep ADB off goes back on and nothing ends the lease later.
-    if (keptOff) config.setAdbKeepOff(true)
+    if (keptOff) config.revertAdbKeepOff(true, wasOwn)
     return false
 }
 
@@ -725,13 +726,14 @@ internal fun liveOwnerDoor(config: Config, key: String, value: String): Boolean 
  */
 internal fun openForKeepAdbOffOff(config: Config): Boolean {
     if (!ManagedNetworkAdb.managed) return true
+    val wasOwn = config.adbKeepOffOwn
     if (!config.setAdbKeepOff(false)) return false
     if (ManagedNetworkAdb.releaseForOwner()) {
         // An explicit successful give-back supersedes a previous switch OFF.
         if (!config.setNetworkAdbExplicitOff(false)) Log.w("ha-paneld/adb", "Could not record the owner's ADB give-back")
         return true
     }
-    config.setAdbKeepOff(true)
+    config.revertAdbKeepOff(true, wasOwn)
     return false
 }
 

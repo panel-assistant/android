@@ -784,6 +784,27 @@ class Config private constructor(
         durableCommit { stage(this, requireNotNull(SettingsRegistry.spec("adb_keep_off")), on.toString()) }
     }
 
+    /** Whether Keep ADB off is this panel's own value against All panels; read before a [setAdbKeepOff] that may be reverted. */
+    val adbKeepOffOwn: Boolean
+        get() = io.panelassistant.android.panelassistant.SystemCentral.ADB_KEEP_OFF in
+            io.panelassistant.android.panelassistant.SystemCentral.own(prefs)
+
+    /**
+     * Undo a [setAdbKeepOff] that could not take effect: Keep ADB off goes back to [on], and whether it is this panel's
+     * own goes back to [wasOwn] ([adbKeepOffOwn] read before it). Undone rather than staged: a write of All panels' value
+     * that is reverted would otherwise mark the old value own where the panel had been following All panels.
+     */
+    fun revertAdbKeepOff(on: Boolean, wasOwn: Boolean): Boolean = synchronized(CONFIG_LOCK) {
+        val group = io.panelassistant.android.panelassistant.SystemCentral
+        durableCommit {
+            putBoolean("adb_keep_off", on)
+            if (group.fleet(prefs) != null) {
+                val own = group.own(prefs)
+                putString(group.OWN_PREF, group.ownJson(if (wasOwn) own + group.ADB_KEEP_OFF else own - group.ADB_KEEP_OFF))
+            }
+        }
+    }
+
     /** Earlier app versions could leave a managed lease behind. An outstanding give-back is eligible
      *  while no explicit Network ADB OFF supersedes it. Both migration keys are device-local. */
     internal fun adbLeaseMigrationDue(): Boolean = synchronized(CONFIG_LOCK) {

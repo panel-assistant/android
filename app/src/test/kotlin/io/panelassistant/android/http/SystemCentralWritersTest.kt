@@ -54,9 +54,14 @@ internal class SystemCentralWritersTest : PanelRuntimeRig() {
     private val authority = LiveSettingAuthority(SettingsRegistry.liveApplyKeys().toSet())
     private val posted = java.util.concurrent.CopyOnWriteArrayList<Runnable>()
     private val poster = io.panelassistant.android.NativeLocale.mainThreadPoster
+    private val retryFirst = PaneldServer.rendererRetryFirstMs
+    private val retryMax = PaneldServer.rendererRetryMaxMs
 
     @After fun tearDown() {
+        io.panelassistant.android.control.ManagedNetworkAdb.managed = false
         io.panelassistant.android.NativeLocale.mainThreadPoster = poster
+        PaneldServer.rendererRetryFirstMs = retryFirst
+        PaneldServer.rendererRetryMaxMs = retryMax
         scope.cancel()
         rigs.forEach { it.close() }
     }
@@ -171,6 +176,29 @@ internal class SystemCentralWritersTest : PanelRuntimeRig() {
         awaitTrue("Keep ADB off turned Network ADB off") { !rig.config.networkAdbEnabled }
         assertFalse("ADB is closed", listening.get())
         assertEquals("true", value(rig, SystemCentral.ADB_KEEP_OFF))
+        assertEquals(emptySet<String>(), own(rig))
+    }
+
+    /**
+     * All panels turns Keep ADB off Off while a lease holds ADB closed and cannot give it back yet: the panel waits,
+     * still following All panels, rather than putting Keep ADB off back on as its own; once nothing holds ADB it
+     * converges with no new apply.
+     */
+    @Test fun anAllPanelsOffThatCannotGiveTheLeaseBackWaitsAndNeverBecomesOwn() = runBlocking {
+        PaneldServer.rendererRetryFirstMs = 20
+        PaneldServer.rendererRetryMaxMs = 100
+        val rig = started()
+        val server = server(rig)
+        fleet(rig, 1, keepOff = true)
+        assertNull(server.applyManagedSettings(mapOf(SystemCentral.CLEAR_OWN to SystemCentral.ADB_KEEP_OFF)) { true })
+        assertEquals("true", value(rig, SystemCentral.ADB_KEEP_OFF))
+        io.panelassistant.android.control.ManagedNetworkAdb.managed = true
+        fleet(rig, 2, keepOff = false)
+        assertEquals(emptyList<String>(), server.reconcileRendererFleet())
+        assertEquals("true", value(rig, SystemCentral.ADB_KEEP_OFF))
+        assertEquals(emptySet<String>(), own(rig))
+        io.panelassistant.android.control.ManagedNetworkAdb.managed = false
+        awaitTrue("All panels Off arrives once nothing holds ADB") { value(rig, SystemCentral.ADB_KEEP_OFF) == "false" }
         assertEquals(emptySet<String>(), own(rig))
     }
 
