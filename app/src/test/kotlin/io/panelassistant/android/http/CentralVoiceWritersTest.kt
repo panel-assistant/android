@@ -57,7 +57,7 @@ class CentralVoiceWritersTest {
     }
 
     private fun holdCentral(config: Config) = assertTrue(
-        PanelAssistantSharedSettingsStore.of(config).record(PanelAssistantSharedSettingsRevision("rev", 1), emptyMap(), central),
+        PanelAssistantSharedSettingsStore.of(config).record(PanelAssistantSharedSettingsRevision("rev", 1), emptyMap(), voice = central),
     )
 
     private fun own(config: Config) = CentralVoice.KEYS.associateWith { CentralVoice.ownValue(config, it) }

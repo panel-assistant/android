@@ -29,6 +29,8 @@ import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.setHaClientId
 import io.panelassistant.android.setHaConnection
+import io.panelassistant.android.haToken
+import io.panelassistant.android.haUrl
 import io.panelassistant.android.setHaRefreshToken
 import io.panelassistant.android.setHaTokenExpiry
 import io.panelassistant.android.config.Capabilities
@@ -39,6 +41,7 @@ import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.platform.ActivityRef
 import io.panelassistant.android.platform.SystemEnv
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
+import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.util.BorrowedRendererSettings
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.panelassistant.android.util.RendererPreparationState
@@ -562,14 +565,205 @@ class ConfigBundleRoutesTest {
         }
     }
 
-    /** The production route owner over the fixture's real Config. */
+    @Test fun `an unsigned import skips a changed certificate for either peer`() {
+        val key = HaServerTrust.SETTING_KEY
+        for (peer in listOf("192.168.50.20", "127.0.0.1")) PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            assertTrue(config.setHaConnection("https://ha.example:8123", "access-token"))
+            testApplication {
+                application { mountConfigBundleRoutes(fixture, peer = { peer }) }
+                val imported = client.post("/api/v1/config/import") {
+                    header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    setBody(ConfigBundle.fromValues(mapOf(key to storedCertificate("selfB"), "dark_mode" to "false")).serialize())
+                }
+                assertEquals(imported.bodyAsText(), HttpStatusCode.OK, imported.status)
+                val body = JSONObject(imported.bodyAsText())
+                assertEquals(peer, "partial", body.getString("status"))
+                val skipped = body.getJSONArray("skipped").let { array -> (0 until array.length()).map(array::getString) }
+                assertTrue(peer, key in skipped)
+            }
+            assertFalse("the rest of the import is still written", config.darkMode)
+            assertEquals(peer, "", config.stringPref(key))
+            assertEquals("access-token", config.haToken)
+        }
+    }
+
+    @Test fun `a LAN import of only a refused certificate, or a strict one carrying it, writes nothing`() {
+        val key = io.panelassistant.android.security.HaServerTrust.SETTING_KEY
+        val selfB = javaClass.getResource("/ha-server-trust/selfB.pem")!!.readText()
+        for (query in listOf("", "?strict=1")) PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            assertTrue(config.setHaConnection("https://ha.example:8123", "access-token"))
+            val values = if (query.isEmpty()) mapOf(key to selfB) else mapOf(key to selfB, "dark_mode" to "false")
+            testApplication {
+                application { mountConfigBundleRoutes(fixture, peer = { "192.168.50.20" }) }
+                val imported = client.post("/api/v1/config/import$query") {
+                    header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    setBody(ConfigBundle.fromValues(values).serialize())
+                }
+                assertEquals(imported.bodyAsText(), HttpStatusCode.UnprocessableEntity, imported.status)
+                assertEquals("rejected", JSONObject(imported.bodyAsText()).getString("status"))
+            }
+            assertEquals(query, "", config.stringPref(key))
+            assertTrue("strict import wrote nothing", config.darkMode)
+        }
+    }
+
+    @Test fun `a strict peer import cannot change a certificate by restating the same origin`() {
+        val key = HaServerTrust.SETTING_KEY
+        val currentUrl = "https://ha.example"
+        val currentCertificate = storedCertificate("selfA")
+        for (peer in listOf("192.168.50.20", "127.0.0.1")) PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            assertTrue(config.setHaConnection(currentUrl, "access-token"))
+            config.setRaw(requireNotNull(SettingsRegistry.spec(key)), currentCertificate)
+            testApplication {
+                application { mountConfigBundleRoutes(fixture, peer = { peer }) }
+                val bundle = ConfigBundle.fromValues(mapOf(
+                    "ha_url" to "https://HA.EXAMPLE.:443/another-path",
+                    key to storedCertificate("selfB"),
+                ))
+                val imported = client.post("/api/v1/config/import?strict=1") {
+                    header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    setBody(bundle.serialize())
+                }
+                val body = imported.bodyAsText()
+                assertEquals(body, HttpStatusCode.UnprocessableEntity, imported.status)
+                val result = JSONObject(body)
+                assertEquals("rejected", result.getString("status"))
+                assertEquals(key, result.getJSONArray("skipped").getString(0))
+            }
+            assertEquals(currentUrl, config.haUrl)
+            assertEquals(currentCertificate, config.stringPref(key))
+            assertEquals("access-token", config.haToken)
+        }
+    }
+
+    @Test fun `LAN import cannot replace a certificate rotated during the import`() {
+        val key = HaServerTrust.SETTING_KEY
+        withFullReadServer { config, fixture ->
+            assertTrue(config.setHaConnection("https://ha.example:8123", "access-token"))
+            config.setHaRefreshToken("refresh-token")
+            config.setRaw(requireNotNull(SettingsRegistry.spec(key)), storedCertificate("selfA"))
+            val signIn = config.haAuthSnapshot()
+            testApplication {
+                application {
+                    mountConfigBundleRoutes(
+                        fixture,
+                        config = config,
+                        peer = { "192.168.50.20" },
+                        onSensitiveAdmission = {
+                            assertEquals(null, fixture.server.applyManagedSettings(mapOf(key to storedCertificate("selfB"))) { true })
+                            assertEquals(storedCertificate("selfB"), config.stringPref(key))
+                        },
+                    )
+                }
+                val imported = client.post("/api/v1/config/import") {
+                    header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    setBody(ConfigBundle.fromValues(mapOf(key to storedCertificate("selfA"), "friendly_name" to "Imported")).serialize())
+                }
+                assertEquals(imported.bodyAsText(), HttpStatusCode.Conflict, imported.status)
+                val body = JSONObject(imported.bodyAsText())
+                assertEquals("rejected", body.getString("status"))
+                assertEquals(key, body.getJSONArray("skipped").getString(0))
+                assertEquals(0, body.getJSONArray("applied").length())
+            }
+            assertEquals("Contract panel", config.friendlyName)
+            assertEquals(storedCertificate("selfB"), config.stringPref(key))
+            assertEquals(signIn, config.haAuthSnapshot())
+        }
+    }
+
+    @Test fun `settings revision restore retains a certificate rotated during the import from either peer`() {
+        val key = HaServerTrust.SETTING_KEY
+        for (peer in listOf("192.168.50.20", "127.0.0.1")) withFullReadServer { config, fixture ->
+            assertTrue(config.setHaConnection("https://ha.example:8123", "access-token"))
+            var restoring = false
+            testApplication {
+                application {
+                    mountConfigBundleRoutes(
+                        fixture,
+                        config = config,
+                        peer = { peer },
+                        onSensitiveAdmission = {
+                            if (restoring) {
+                                assertEquals(null, fixture.server.applyManagedSettings(mapOf(key to storedCertificate("selfB"))) { true })
+                            }
+                        },
+                    )
+                }
+                assertEquals(null, fixture.server.applyManagedSettings(mapOf(key to storedCertificate("selfA"))) { true })
+                val imported = client.post("/api/v1/config/import") {
+                    header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    setBody(ConfigBundle.fromValues(mapOf("friendly_name" to "Imported")).serialize())
+                }
+                assertEquals(imported.bodyAsText(), HttpStatusCode.OK, imported.status)
+                assertEquals(storedCertificate("selfA"), config.stringPref(key))
+                val revision = JSONArray(client.get("/api/v1/config/revisions").bodyAsText()).getJSONObject(0).getLong("id")
+
+                restoring = true
+                val restored = client.post("/api/v1/config/revisions/$revision/restore")
+                assertEquals(restored.bodyAsText(), HttpStatusCode.OK, restored.status)
+                val body = JSONObject(restored.bodyAsText())
+                val applied = body.getJSONArray("applied")
+                val skipped = body.getJSONArray("skipped")
+                assertTrue((0 until applied.length()).any { applied.getString(it) == "friendly_name" })
+                assertFalse((0 until skipped.length()).any { skipped.getString(it) == key })
+                assertEquals("Contract panel", config.friendlyName)
+                assertEquals(storedCertificate("selfB"), config.stringPref(key))
+                assertEquals("access-token", config.haToken)
+            }
+        }
+    }
+
+    @Test fun `an import that moves the panel clears a certificate delivered during the import unless the import carries its own`() {
+        val key = HaServerTrust.SETTING_KEY
+        val otherUrl = "https://other.example:8123"
+        for (newCertificate in listOf(null, storedCertificate("selfA"))) withFullReadServer { config, fixture ->
+            assertTrue(config.setHaConnection("https://ha.example:8123", "access-token"))
+            config.setHaRefreshToken("refresh-token")
+            testApplication {
+                application {
+                    mountConfigBundleRoutes(
+                        fixture,
+                        config = config,
+                        peer = { "192.168.50.20" },
+                        onSensitiveAdmission = {
+                            assertEquals(null, fixture.server.applyManagedSettings(mapOf(key to storedCertificate("selfB"))) { true })
+                        },
+                    )
+                }
+                val incoming = mutableMapOf("ha_url" to otherUrl)
+                newCertificate?.let { incoming[key] = it }
+                val imported = client.post("/api/v1/config/import") {
+                    header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    setBody(ConfigBundle.fromValues(incoming).serialize())
+                }
+                assertEquals(imported.bodyAsText(), HttpStatusCode.OK, imported.status)
+            }
+            assertEquals(newCertificate.orEmpty(), config.stringPref(key))
+            assertEquals(otherUrl, config.haUrl)
+            assertEquals("", config.haToken)
+            assertEquals("", config.haAuthSnapshot().refreshToken)
+        }
+    }
+
+    private fun storedCertificate(name: String): String = HaServerTrust.toPem(
+        HaServerTrust.parsePem(javaClass.getResource("/ha-server-trust/$name.pem")!!.readText()),
+    )
+
+    /**
+     * The production route owner over the fixture's real Config. [onSensitiveAdmission] runs where the route
+     * reads capabilities, after its certificate precheck and before the commit, so a test can land a delivery there.
+     */
     private fun Application.mountConfigBundleRoutes(
         fixture: PaneldServerHttpFixture,
         peer: () -> String = { "127.0.0.1" },
         onRenderer: (RendererPreparationCoordinator) -> Unit = {},
+        config: Config = fixture.config,
+        onSensitiveAdmission: suspend () -> Unit = {},
     ) {
         intercept(ApplicationCallPipeline.Setup) { context.mutableOriginConnectionPoint.remoteAddress = peer() }
-        val config = fixture.config
         // This fixture has no device model to name the panel from.
         config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Contract panel")
         val revisions = RevisionStore(fixture.directory)
@@ -620,7 +814,10 @@ class ConfigBundleRoutesTest {
                         values = values,
                         transaction = transaction,
                         planEntityBackup = { error("No entity state") },
-                        capabilities = { Capabilities(networkAdb = true) },
+                        capabilities = {
+                            kotlinx.coroutines.runBlocking { onSensitiveAdmission() }
+                            Capabilities(networkAdb = true)
+                        },
                     )
                 }
             }

@@ -21,7 +21,7 @@ export async function startHarness(routes, pageFixture, assetDelayMs = 0) {
   const server = createServer(async (request, response) => {
     const path = new URL(request.url, 'http://panel.test').pathname;
     if (path === '/') return response.end(pageFixture());
-    if (['/configure-state.js', '/configure-view.js', '/configure-help.js', '/configure-controls.js', '/configure-brightness.js', '/configure-auto-sleep.js', '/configure-cards.js', '/configure-render.js', '/configure.js', '/proximity-learning.js', '/install.js', '/info.js', '/power-safety.js'].includes(path)) {
+    if (['/configure-state.js', '/configure-view.js', '/configure-help.js', '/configure-controls.js', '/configure-brightness.js', '/configure-auto-sleep.js', '/gesture-animation.js', '/configure-cards.js', '/configure-render.js', '/configure.js', '/proximity-learning.js', '/install.js', '/info.js', '/power-safety.js'].includes(path)) {
       response.setHeader('content-type', 'application/javascript; charset=utf-8');
       return response.end(await readFile(join(root, path.slice(1)), 'utf8'));
     }

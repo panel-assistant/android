@@ -3579,6 +3579,18 @@
       "softMaxChars": 29,
       "hardMaxChars": 41
     },
+    "configure.gestures.action.ignore": {
+      "text": "Nothing",
+      "sourceHash": "67e1bca0889ba21ce995cb2e05f0a0f19aad003a39ddcd8a336eaadb9c8a1b4f",
+      "surface": "configure",
+      "context": "Configure > Gestures: menu option for a gesture this panel catches and then ignores, so the dashboard does not see it.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 12,
+      "hardMaxChars": 13
+    },
     "configure.gestures.action.launcher": {
       "text": "App launcher",
       "sourceHash": "b559ca8dd4023dd67928859f91c1b68ac277c7223badb1c654db8e2fc6d0aca3",
@@ -3628,10 +3640,10 @@
       "hardMaxChars": 17
     },
     "configure.gestures.action.none": {
-      "text": "Nothing",
-      "sourceHash": "67e1bca0889ba21ce995cb2e05f0a0f19aad003a39ddcd8a336eaadb9c8a1b4f",
+      "text": "Off",
+      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
       "surface": "configure",
-      "context": "Configure > Gestures: an action a gesture can run, shown as a menu option.",
+      "context": "Configure > Gestures: menu option for a gesture this panel leaves to the dashboard (not caught, no action).",
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
@@ -3735,6 +3747,18 @@
       "softMaxChars": 20,
       "hardMaxChars": 28
     },
+    "configure.gestures.add": {
+      "text": "Add",
+      "sourceHash": "9fd728c66c9a256b121472dabf32a34317aed01d8427d70ec830289cf23a7cc8",
+      "surface": "configure",
+      "context": "Configure > Gestures: button under the drawing of the chosen gesture that gives it this panel's own action.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 12,
+      "hardMaxChars": 12
+    },
     "configure.gestures.all_panels_value": {
       "text": "All panels: {action}.",
       "sourceHash": "130911b123f42b6980b0a63cebbb180eac30dd05745824e45f508b894d002e34",
@@ -3781,7 +3805,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Assist"
+      ],
       "softMaxChars": 12,
       "hardMaxChars": 12
     },
@@ -3920,6 +3946,18 @@
       "frozen": [],
       "softMaxChars": 52,
       "hardMaxChars": 74
+    },
+    "configure.gestures.ignore_note": {
+      "text": "Caught and ignored: the dashboard does not see it.",
+      "sourceHash": "90b55543a38e49bd8a4af4d4b7d6ce5cb5c1c5453c7a7d020e59a551cb3467af",
+      "surface": "configure",
+      "context": "Configure > Gestures: note under a gesture set to Nothing.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 66,
+      "hardMaxChars": 94
     },
     "configure.gestures.reset": {
       "text": "Reset",
@@ -6157,6 +6195,94 @@
       ],
       "softMaxChars": 37,
       "hardMaxChars": 53
+    },
+    "configure.renderer.central.all_panels_value": {
+      "text": "All panels: {value}.",
+      "sourceHash": "a4b98e0cd6226b1051e1099f23dfc608faf8c5ea1dcd4e2cb9c09958a1228704",
+      "surface": "configure",
+      "context": "Configure > Built-in renderer: line beside the This panel pill naming the value All panels sets; {value} is that value.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [
+        "{value}"
+      ],
+      "frozen": [],
+      "softMaxChars": 28,
+      "hardMaxChars": 39
+    },
+    "configure.renderer.central.follows": {
+      "text": "From All panels.",
+      "sourceHash": "b1e05b7f246bd5ea0eb299105fb84142eb335266849f8c5e5908b4abc1eb8008",
+      "surface": "configure",
+      "context": "Configure > Built-in renderer: small line under a setting that takes its value from All panels in Panel Assistant.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 22,
+      "hardMaxChars": 32
+    },
+    "configure.renderer.central.off": {
+      "text": "Off",
+      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
+      "surface": "configure",
+      "context": "Configure > Built-in renderer: an on/off setting's All panels value, shown as {value} in \"All panels: {value}.\" when it is off.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 12,
+      "hardMaxChars": 12
+    },
+    "configure.renderer.central.on": {
+      "text": "On",
+      "sourceHash": "130011756125313c72f2cab730db4347e2841526d236a89cb25f38789fa49229",
+      "surface": "configure",
+      "context": "Configure > Built-in renderer: an on/off setting's All panels value, shown as {value} in \"All panels: {value}.\" when it is on.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 12,
+      "hardMaxChars": 12
+    },
+    "configure.renderer.central.reset": {
+      "text": "Reset",
+      "sourceHash": "daee7606b339f3c339076fe2c9f372a3ff40c8ee896005d829c7481b64ca5303",
+      "surface": "configure",
+      "context": "Configure > Built-in renderer: link button that drops this panel's own value so the setting follows All panels again.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 12,
+      "hardMaxChars": 12
+    },
+    "configure.renderer.central.reset_label": {
+      "text": "Reset {setting} to the All panels value",
+      "sourceHash": "9f643c92e7cb7313125a807c9f3d464d1fb9985871064850ba28a8c3df53226c",
+      "surface": "configure",
+      "context": "Configure > Built-in renderer: accessible name of the Reset link; {setting} is the setting's name.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [
+        "{setting}"
+      ],
+      "frozen": [],
+      "softMaxChars": 51,
+      "hardMaxChars": 73
+    },
+    "configure.renderer.central.this_panel": {
+      "text": "This panel",
+      "sourceHash": "07b0bb2d72884e16eacd20c0500f0118952f2b0c04adfd3827b66e4286178bf4",
+      "surface": "configure",
+      "context": "Configure > Built-in renderer: pill on a setting this panel keeps its own value for instead of the All panels value.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 13,
+      "hardMaxChars": 19
     },
     "configure.renderer.clear_requested": {
       "text": "Clear requested.",
@@ -24635,18 +24761,21 @@
       "hardMaxChars": 172
     },
     "logs.management.central": {
-      "text": "Panel logs are in Panel Assistant: All panels, Logs.",
-      "sourceHash": "56e8eb721bf565c0ff0133877626db93d0db13aeea8f9f627c5b619c657197cf",
+      "text": "The live log viewer moved to Panel Assistant: update Panel Assistant to its latest version to read the logs of this panel there. Without a Panel Assistant connection, a computer with ADB access to this panel can read its full log with adb logcat, and while the panel's REST API is on, its Dashboard page can send its recent log lines to the developer for support.",
+      "sourceHash": "0844764922ff0d8297a4162fcb21ef9b62366fd33fd34c3861a838136ca861db",
       "surface": "logs",
-      "context": "Read-only page an older Panel Assistant may still embed in place of the retired on-panel Logs tab; points the owner to the central Logs tab.",
+      "context": "Read-only page at the panel's retired Logs address, opened from a browser, an older Panel Assistant's sidebar or its Repair link; must hold for every Panel Assistant version, so it names no tab.",
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Panel Assistant"
+        "Panel Assistant",
+        "ADB",
+        "adb logcat",
+        "REST API"
       ],
-      "softMaxChars": 180,
-      "hardMaxChars": 320
+      "softMaxChars": 360,
+      "hardMaxChars": 640
     },
     "oauth.callback.action.back_to_configure": {
       "text": "Back to Configure",
@@ -33082,7 +33211,9 @@
         "settings.gesture_overrides.label"
       ],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 149,
       "hardMaxChars": 211
     },
@@ -33316,6 +33447,40 @@
       ],
       "softMaxChars": 32,
       "hardMaxChars": 40
+    },
+    "settings.ha_trusted_certificates.help": {
+      "text": "The certificate Home Assistant serves, delivered by Panel Assistant. The panel trusts it for the Home Assistant address only, and only when Android's own certificate store does not.",
+      "sourceHash": "9d5c25c6fefbd41932d6aaf27a591f381adaf0c1116f28c4e2926dc9bb7ce4f3",
+      "surface": "settings",
+      "context": "Configure > Dashboard > Home Assistant certificate: supporting help for the ha_trusted_certificates setting.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.ha_trusted_certificates.label"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "Home Assistant",
+        "Panel Assistant",
+        "Android"
+      ],
+      "softMaxChars": 271,
+      "hardMaxChars": 362
+    },
+    "settings.ha_trusted_certificates.label": {
+      "text": "Home Assistant certificate",
+      "sourceHash": "2dce56e8046e60615a87712165e25844ceb9ec1fdd34901eb0b47e7b85040df2",
+      "surface": "settings",
+      "context": "Configure > Dashboard: label for the ha_trusted_certificates setting.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.ha_trusted_certificates.help"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "Home Assistant"
+      ],
+      "softMaxChars": 40,
+      "hardMaxChars": 60
     },
     "settings.ha_url.help": {
       "text": "Built-in renderer: Home Assistant base URL, e.g. http://homeassistant.local:8123. Blank disables it.",
@@ -37537,6 +37702,23 @@
       "frozen": [],
       "softMaxChars": 40,
       "hardMaxChars": 64
+    },
+    "setup.sign_in.certificate": {
+      "text": "If this browser can’t verify Home Assistant’s certificate, sign in on the panel.",
+      "sourceHash": "a6753d12d081702b787ada17475e5836baf46ffdbd644d9e9828e8836fa2b1d5",
+      "surface": "setup",
+      "context": "Setup sign-in guidance when Panel Assistant delivered a Home Assistant TLS certificate to this panel. A separate browser might not trust it.",
+      "risk": "setup",
+      "siblings": [
+        "setup.sign_in.browser.explanation",
+        "setup.sign_in.panel.explanation"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "Home Assistant"
+      ],
+      "softMaxChars": 100,
+      "hardMaxChars": 140
     },
     "setup.sign_in.lead": {
       "text": "The built-in dashboard needs permission to read your Home Assistant.",

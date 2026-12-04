@@ -26,6 +26,7 @@ import io.panelassistant.android.panelassistant.PanelAssistantRestApiFallbackKey
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.persistence.AppState
 import io.panelassistant.android.persistence.DurableVisibilityPreferences
+import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.util.DashboardTheme
 import io.panelassistant.android.util.HaLink
 import io.panelassistant.android.util.SystemProps
@@ -252,7 +253,12 @@ class Config private constructor(
     }
 
     /** Commit a synchronous mutation without publishing a SQLite-backed candidate before it is durable. */
-    internal fun durableCommit(mutation: SharedPreferences.Editor.() -> Unit): Boolean =
+    internal fun durableCommit(mutation: SharedPreferences.Editor.() -> Unit): Boolean = synchronized(CONFIG_LOCK) {
+        val staged = DurableStagingEditor().apply(mutation)
+        publishDurably { staged.writeTo(this) }
+    }
+
+    private fun publishDurably(mutation: SharedPreferences.Editor.() -> Unit): Boolean =
         (prefs as? DurableVisibilityPreferences)?.commitWithDurableVisibility(mutation)
             ?: prefs.edit().run {
                 mutation()
@@ -281,9 +287,8 @@ class Config private constructor(
             if (b != null && batchThread === Thread.currentThread()) {
                 b.block()
             } else {
-                val e = prefs.edit()
-                e.block()
-                e.apply()
+                val staged = DurableStagingEditor().apply(block)
+                prefs.edit().also(staged::writeTo).apply()
             }
         }
     }
@@ -566,8 +571,7 @@ class Config private constructor(
      * Wake on wave is the wave gesture seen as a switch: on while this panel's wave does something. The
      * gesture map holds it; writing the switch writes this panel's own wave choice (see [stage]).
      */
-    val wakeOnWave: Boolean get() =
-        io.panelassistant.android.gesture.PanelGestureRuntime.action(this, io.panelassistant.android.gesture.PanelGestures.WAVE) != io.panelassistant.android.gesture.PanelGestures.NONE
+    val wakeOnWave: Boolean get() = io.panelassistant.android.gesture.PanelGestureRuntime.waveEnabled(this)
     val wakeOnWaveGeneration: Long get() = wakeOnWaveEpoch.get()
     fun setWakeOnWave(on: Boolean) {
         edit { stage(this, requireNotNull(SettingsRegistry.spec("wake_on_wave")), on.toString()) }
@@ -1612,6 +1616,9 @@ class Config private constructor(
         }
         if (spec.key == PresenceMode.KEY && normalized != presenceMode.wire)
             editor.putLong(AUTO_SLEEP_GENERATION_PREF, nextAutoSleepGenerationLocked())
+        // A central renderer setting changed here becomes this panel's own, or follows All panels again when set
+        // to the All panels value; the fleet's own writes carry that value, so they never mark it.
+        io.panelassistant.android.panelassistant.RendererCentral.stageOwn(this, editor, spec, normalized)
         // A written choice is the panel's whole own map, so the Wake on wave carry-over is done.
         if (spec.key == io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY) editor.putBoolean(WAVE_SWITCH_MIGRATED_PREF, true)
         if (spec.key == "wake_on_wave") {
@@ -1621,7 +1628,7 @@ class Config private constructor(
             val shared = io.panelassistant.android.gesture.PanelGestures.effective(io.panelassistant.android.gesture.PanelGestures.WAVE, io.panelassistant.android.gesture.PanelGestureRuntime.fleet(this))
             val on = normalized.toBoolean()
             val choice = when {
-                on == (shared != io.panelassistant.android.gesture.PanelGestures.NONE) -> null
+                on == (shared != io.panelassistant.android.gesture.PanelGestures.NONE && shared != io.panelassistant.android.gesture.PanelGestures.IGNORE) -> null
                 on -> io.panelassistant.android.gesture.PanelGestures.WAKE
                 else -> io.panelassistant.android.gesture.PanelGestures.NONE
             }
@@ -1698,10 +1705,11 @@ class Config private constructor(
         private val keys = mutableSetOf<String>()
         private var clearsAll = false
         private var stagedHaUrl: String? = null
+        private var stagedHandoverUrl: String? = null
         var completeEntityRestore = false
 
         override fun putString(key: String, value: String?): SharedPreferences.Editor {
-            if (key == "ha_url") stagedHaUrl = value.orEmpty()
+            trackAddress(key, value)
             return add(key) { it.putString(key, value) }
         }
         override fun putStringSet(key: String, values: Set<String>?) =
@@ -1711,7 +1719,7 @@ class Config private constructor(
         override fun putFloat(key: String, value: Float) = add(key) { it.putFloat(key, value) }
         override fun putBoolean(key: String, value: Boolean) = add(key) { it.putBoolean(key, value) }
         override fun remove(key: String): SharedPreferences.Editor {
-            if (key == "ha_url") stagedHaUrl = ""
+            trackAddress(key, null)
             return add(key) { it.remove(key) }
         }
         override fun clear(): SharedPreferences.Editor = apply {
@@ -1726,11 +1734,30 @@ class Config private constructor(
                 (nextUrl.isBlank() || nextOrigin != null && nextOrigin != canonicalHaOrigin(haUrl))
             if (!completeEntityRestore && !releasesInstance && dashboardEntityServerManaged &&
                 (clearsAll || keys.any { it in LOCAL_ENTITY_FILTER_WRITE_KEYS })) return false
-            durableCommit { operations.forEach { operation -> operation(this) } }
+            publishDurably { writeTo(this) }
         }
 
         override fun apply() {
             commit()
+        }
+
+        private fun trackAddress(key: String, value: String?) {
+            when (key) {
+                "ha_url" -> stagedHaUrl = value.orEmpty()
+                "ha_url_handover" -> stagedHandoverUrl = value.orEmpty()
+            }
+        }
+
+        fun writeTo(editor: SharedPreferences.Editor) {
+            operations.forEach { it(editor) }
+            // Decide after staging, so any admitted replacement PEM in this transaction takes precedence.
+            if ((stagedHaUrl != null || stagedHandoverUrl != null) &&
+                !clearsAll && HaServerTrust.SETTING_KEY !in keys &&
+                haTrustAddressChanges(haUrl, haUrlHandover, stagedHaUrl, stagedHandoverUrl) &&
+                stringPref(HaServerTrust.SETTING_KEY).isNotBlank()
+            ) {
+                editor.remove(HaServerTrust.SETTING_KEY)
+            }
         }
 
         private fun add(key: String, operation: (SharedPreferences.Editor) -> Unit): SharedPreferences.Editor = apply {
@@ -1878,7 +1905,7 @@ class Config private constructor(
         val current = specs.associate { it.key to getRaw(it) }
         val (migrated, warnings) = Migrations.migrate(from, current)
         warnings.forEach { Log.w(TAG, "live-store migration: $it") }
-        val ed = prefs.edit()
+        val ed = DurableStagingEditor()
         for (spec in specs) {
             val next = migrated[spec.key] ?: continue
             if (next != current[spec.key]) stage(ed, spec, next)
@@ -1942,7 +1969,7 @@ class Config private constructor(
         // log success unconditionally, which would report a semantic migration as done when nothing had
         // been written. A schema-6 store that silently kept schema-5 state is exactly the condition an
         // operator needs to see in the log, so it is reported as an error and the outcome is returned.
-        val committed = ed.commit()
+        val committed = prefs.edit().also(ed::writeTo).commit()
         if (committed) {
             Log.i(TAG, "migrated live config store: schema $from -> ${SettingsRegistry.SCHEMA}")
         } else {

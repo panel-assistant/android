@@ -22,6 +22,7 @@ import io.panelassistant.android.panelassistant.PanelLocalAccountCutoverTest.Tes
 import io.panelassistant.android.persistence.BackupIdentity
 import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.persistence.SqliteStatePreferences
+import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.platform.ActivityRef
 import io.panelassistant.android.platform.SystemEnv
 import io.panelassistant.android.setHaClientId
@@ -36,7 +37,9 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
+import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
@@ -112,6 +115,38 @@ class LegacyBackupRoundTripTest {
         signInRoundTrip(managedSource = false, keepLiveSignIn = true, managedTarget = true,
             targetOrigin = "https://new-origin.test",
             warning = "The panel's managed Home Assistant sign-in was kept")
+
+    @Test fun lanRestoreKeepsCertificateAtTheRetainedManagedAddress() {
+        val key = HaServerTrust.SETTING_KEY
+        fun certificate(name: String): String = HaServerTrust.toPem(HaServerTrust.parsePem(
+            checkNotNull(javaClass.getResource("/ha-server-trust/$name.pem")).readText(),
+        ))
+        val currentCertificate = certificate("selfA")
+        val archivedCertificate = certificate("selfB")
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            seedSignIn(config, "https://current-ha.test", "live", 4_102_444_800L, managed = true)
+            config.setRaw(requireNotNull(SettingsRegistry.spec(key)), currentCertificate)
+            val currentSignIn = config.haAuthSnapshot()
+            val preferences = TransientProfilePreferences()
+            for (withCertificate in listOf(false, true)) {
+                val settings = JSONObject().put("ha_url", "https://archived-ha.test")
+                    .put("friendly_name", "Restored name")
+                if (withCertificate) settings.put(key, archivedCertificate)
+                val backup = JSONObject().put("kind", "ha-paneld-backup")
+                    .put("schema", SettingsRegistry.SCHEMA).put("config", settings)
+                val result = restore(
+                    fixture, registry(fixture, preferences), preferences, backup.toString().toByteArray(), mutableMapOf(),
+                    peerAddress = "192.168.50.20", expectPartialConfig = withCertificate,
+                )
+                assertEquals("Restored name", config.friendlyName)
+                assertEquals(currentSignIn, config.haAuthSnapshot())
+                assertTrue("The live HA address lost its trusted certificate (archive includes one: $withCertificate)",
+                    config.stringPref(key) == currentCertificate)
+                assertEquals(withCertificate, result.getJSONObject("config").getString("detail").contains(key))
+            }
+        }
+    }
 
     @Test fun sameInstallationWithoutLiveManagedAnchorPreservesLiveSignIn() =
         signInRoundTrip(managedSource = true, keepLiveSignIn = true, managedTarget = false,
@@ -256,9 +291,9 @@ class LegacyBackupRoundTripTest {
                 assertTrue(reopened.setHaConnection(http, null))
                 assertEquals(signIn.copy(url = http), reopened.haAuthSnapshot())
                 if (managed) {
-                    assertNull("Managed sign-in must have no HTTP route", HaConnectionRoutes.resolve(reopened))
+                    assertNull("Managed sign-in must have no HTTP route", HaConnectionRoutes.resolve(reopened).route)
                 } else {
-                    assertEquals(http, HaConnectionRoutes.resolve(reopened)?.url)
+                    assertEquals(http, HaConnectionRoutes.resolve(reopened).route?.url)
                 }
             } finally {
                 writer.shutdown()
@@ -403,6 +438,8 @@ class LegacyBackupRoundTripTest {
         failAfterCommit: (() -> Unit)? = null,
         expectedSkippedState: Int = 0,
         rollbackSuperseded: Boolean = false,
+        peerAddress: String? = null,
+        expectPartialConfig: Boolean = false,
     ): JSONObject {
         val failure = java.util.concurrent.atomic.AtomicReference<Throwable>()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default +
@@ -465,7 +502,12 @@ class LegacyBackupRoundTripTest {
         var operationResult = JSONObject()
         try {
             testApplication {
-                application { routing { post("/api/v1/restore") { route.handle(call.op()) } } }
+                application {
+                    if (peerAddress != null) intercept(ApplicationCallPipeline.Setup) {
+                        context.mutableOriginConnectionPoint.remoteAddress = peerAddress
+                    }
+                    routing { post("/api/v1/restore") { route.handle(call.op()) } }
+                }
                 val response = client.post("/api/v1/restore") { setBody(bytes) }
                 val body = response.bodyAsText()
                 assertEquals(body, HttpStatusCode.OK, response.status)
@@ -476,7 +518,7 @@ class LegacyBackupRoundTripTest {
                 val result = status.getJSONObject("result")
                 operationResult = result
                 if (failAfterCommit == null) {
-                    val expectedStatus = if (expectedSkippedState == 0) "succeeded" else "partial"
+                    val expectedStatus = if (expectedSkippedState > 0 || expectPartialConfig) "partial" else "succeeded"
                     assertEquals(status.toString(), expectedStatus, result.optString("status"))
                     if (expectedSkippedState > 0) {
                         val state = result.getJSONObject("state")

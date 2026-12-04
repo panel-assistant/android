@@ -276,6 +276,10 @@ class DashboardActivity private constructor(
                 if (!destroyed && ::activityConfig.isInitialized) applyRendererScreenPolicy()
             }
         }
+        // Whoever stored it (a settings page, a Panel Assistant entity, an import), the bars follow at once.
+        if (key == "dashboard_fullscreen") {
+            runOnUiThread { if (!destroyed && ::activityConfig.isInitialized) applyFullscreen() }
+        }
         // A persisted theme change has to reach whatever is on the display NOW. Without this only a
         // SYSTEM uiMode change redrew anything, so a panel switched between light and dark from its own
         // settings left an installed compatibility or recovery screen on the old palette and artwork —

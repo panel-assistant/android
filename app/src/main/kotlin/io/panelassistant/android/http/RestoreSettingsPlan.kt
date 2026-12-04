@@ -33,10 +33,17 @@ internal fun restorableSettingValue(key: String, value: String, configuredOrigin
         else -> value
     }
 
-/** Live settings the panel cannot apply because it lacks the required capability. */
+/**
+ * Live settings the panel cannot apply because it lacks the required capability. A renderer setting is
+ * only stored for the renderer to read, so it travels with the archive even where this panel hides it
+ * (Hide Android system bars on a panel with no bar), as it did before it became live.
+ */
 internal fun unavailableRestoreSettings(values: Map<String, String>, capabilities: Capabilities): List<String> =
     values.filter { (key, value) ->
-        SettingsRegistry.spec(key)?.let { it.liveApply && !it.canApplyValue(value, capabilities) } == true
+        SettingsRegistry.spec(key)?.let {
+            it.liveApply && it.renderer == io.panelassistant.android.config.RendererApply.NONE &&
+                !it.canApplyValue(value, capabilities)
+        } == true
     }.keys.toList()
 
 internal fun RestoreConfigPlan.withAvailableLiveSettings(

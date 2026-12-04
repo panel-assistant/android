@@ -42,6 +42,8 @@ class LiveSettingHandlerBindingTest {
         override fun handleHaAreaPublishOnly() = record("handleHaAreaPublishOnly")
         override fun handleDashboardTheme(option: ChannelOption) = record("handleDashboardTheme", option)
         override fun handleIdleReturn(minutes: Int) = record("handleIdleReturn", minutes)
+        override fun handleDashboardFullscreen(on: Boolean) = record("handleDashboardFullscreen", on)
+        override fun handleAutoSleepTouchDelay(seconds: Int) = record("handleAutoSleepTouchDelay", seconds)
     }
 
     /** The typed value the HTTP config route hands the dispatcher for a normalized [value]. */
@@ -124,6 +126,8 @@ class LiveSettingHandlerBindingTest {
                 expected = invocation("handleDashboardTheme", ChannelOption("ambient", "Ambient")),
             ),
             Case("dashboard_idle_return_min", "15", expected = invocation("handleIdleReturn", 15)),
+            Case("dashboard_fullscreen", "false", expected = invocation("handleDashboardFullscreen", false)),
+            Case("auto_sleep_touch_delay_seconds", "45", expected = invocation("handleAutoSleepTouchDelay", 45)),
         )
 
         assertEquals(LiveSettingEffectOwner.settingKeys, cases.mapTo(linkedSetOf()) { it.key })
@@ -174,6 +178,8 @@ class LiveSettingHandlerBindingTest {
             "auto_brightness" to "auto_brightness",
             "dashboard_theme" to "dashboard_theme",
             "dashboard_idle_return" to "dashboard_idle_return_min",
+            "dashboard_fullscreen" to "dashboard_fullscreen",
+            "auto_sleep_touch_delay" to "auto_sleep_touch_delay_seconds",
         )
 
         assertEquals(expected, externalLiveSettingOwners)

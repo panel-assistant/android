@@ -342,6 +342,7 @@ class SettingsBehaviorContractTest {
             "voice_wake_words" to "[\"hey_jarvis\"]",
             "voice_pipelines" to "{\"hey_jarvis\":\"contract-pipeline\"}",
             "gesture_overrides" to "{\"two_down\":\"launcher\"}",
+            "ha_trusted_certificates" to javaClass.getResource("/ha-server-trust/selfA.pem")!!.readText(),
         )
         keySamples[spec.key]?.let { return it }
         return when (spec.type) {

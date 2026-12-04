@@ -112,8 +112,16 @@ object InstallProgress {
     /** Release a Configure claim only when [ticket] still owns it. */
     @Synchronized
     fun finishConfigMutation(ticket: ConfigMutationTicket) {
-        if (activeConfigMutation == ticket) activeConfigMutation = null
+        if (activeConfigMutation == ticket) {
+            activeConfigMutation = null
+            claimReleases.value++
+        }
     }
+
+    private val claimReleases = kotlinx.coroutines.flow.MutableStateFlow(0L)
+
+    /** Counts each release of the process-wide claim, so a settings write turned away can wait for the next. */
+    val releases: kotlinx.coroutines.flow.StateFlow<Long> get() = claimReleases
 
     /** Keep a short filesystem commit outside any install, restore, or Configure mutation. */
     @Synchronized
@@ -179,6 +187,7 @@ object InstallProgress {
         this.presentation = presentation
         this.running = false
         this.active = null
+        claimReleases.value++
         return true
     }
 

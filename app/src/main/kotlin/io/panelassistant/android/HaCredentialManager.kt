@@ -34,7 +34,11 @@ internal object HaCredentialManager {
     /** Bound on a joiner's wait: the request itself is bounded far below this by [HaLink]'s timeouts. */
     private const val JOIN_TIMEOUT_SEC = 30L
 
-    private class Outcome(val refresh: HaLink.Refresh, val committed: Boolean)
+    private class Outcome(
+        val refresh: HaLink.Refresh,
+        val committed: Boolean,
+        val failedRoute: HaConnectionRoute? = null,
+    )
 
     private val lock = Any()
     private val inFlight = HashMap<HaAuthOwner, CompletableFuture<Outcome>>()
@@ -50,28 +54,41 @@ internal object HaCredentialManager {
         if (!stillCurrent()) return NOT_ATTEMPTED
         val snapshot = config.haAuthSnapshot()
         val owner = snapshot.stableOwner()
-        val route = HaConnectionRoutes.resolve(config, tls) ?: return DashboardAuth.Result(
-            null,
-            transientDetail = "Home Assistant connection unavailable",
-            // No route proved itself: a transport failure, whatever the credential's state.
-            transientEvidence = HaTransportEvidence.UNKNOWN,
-        )
+        val resolution = HaConnectionRoutes.resolve(config, tls)
+        val route = resolution.route ?: run {
+            if (!stillCurrent() || config.haAuthSnapshot().stableOwner() != owner) return NOT_ATTEMPTED
+            val failure = resolution.failure
+            if (failure != null &&
+                (failure.binding.owner != owner || !HaConnectionRoutes.isCurrent(config, failure.binding))
+            ) return NOT_ATTEMPTED
+            return DashboardAuth.Result(
+                null,
+                transientDetail = "Home Assistant connection unavailable",
+                transientEvidence = failure?.evidence ?: HaTransportEvidence.UNKNOWN,
+                connectionFailure = failure,
+            )
+        }
         if (route.owner != owner || !stillCurrent()) return NOT_ATTEMPTED
         val managed = HaConnectionRoutes.isManaged(config, owner)
         if (snapshot.url.isNotBlank() && snapshot.refreshToken.isNotBlank() && !managed && isRefused(owner)) {
             return DashboardAuth.Result(null, rejected = true)
         }
-        var committed = true
+        var refreshOutcome: Outcome? = null
         val result = DashboardAuth.resolve(
             snapshot.url, snapshot.accessToken, snapshot.refreshToken, snapshot.tokenExpiry, nowSec, force,
         ) { _, _ ->
-            refresh(config, snapshot, route, nowSec, managed, tls).also { committed = it.committed }.refresh
+            refresh(config, snapshot, route, nowSec, managed, tls).also { refreshOutcome = it }.refresh
         }
         // A caller whose own authority lapsed, or whose credential generation was replaced while the
         // request was in flight, is told nothing was judged; the old generation's answer is not its.
         if (!stillCurrent() || !HaConnectionRoutes.isCurrent(config, route)) return NOT_ATTEMPTED
-        if (!committed) return NOT_ATTEMPTED
-        return result.copy(route = route)
+        if (refreshOutcome?.committed == false) return NOT_ATTEMPTED
+        // Joined refreshes can have started through a different route. Use the route that sent the
+        // failed request and leave diagnostics available even if that route no longer owns recovery.
+        val failure = refreshOutcome?.failedRoute?.takeIf { result.transientDetail != null }?.let {
+            HaConnectionFailure(it, it.url, result.transientEvidence)
+        }
+        return result.copy(route = route, connectionFailure = failure)
     }
 
     /** The operator asked to try again: let the next caller put the refused credential to Home Assistant. */
@@ -133,7 +150,7 @@ internal object HaCredentialManager {
                 }
                 is HaLink.Refresh.Transient -> {
                     HaConnectionRoutes.failed(config, route)
-                    Outcome(fresh, committed = true)
+                    Outcome(fresh, committed = true, failedRoute = route)
                 }
             }
         } finally {

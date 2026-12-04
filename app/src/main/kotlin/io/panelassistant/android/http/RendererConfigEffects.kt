@@ -53,7 +53,6 @@ internal data class RendererConfigEffects(
                 dashboardChanged = changed("dashboard_package"),
                 credentialChanged = credentialChanged,
                 zoomChanged = changed("dashboard_zoom"),
-                fullscreenChanged = changed("dashboard_fullscreen"),
                 nativeKioskChanged = changed("dashboard_native_kiosk"),
                 homeChanged = homeChanged,
                 darkMode = accepted["dark_mode"]?.toBooleanStrictOrNull()
@@ -63,6 +62,8 @@ internal data class RendererConfigEffects(
                 // lever at all today, which is half of what this setting exists to fix).
                 themePolicyChanged = changed("dashboard_theme"),
                 notificationsChanged = changed(SettingsRegistry.PANEL_NOTIFICATIONS_KEY),
+                // A newly delivered Home Assistant certificate is what a renderer stuck on a TLS error waits for.
+                trustChanged = changed(io.panelassistant.android.security.HaServerTrust.SETTING_KEY),
             )
         }
 
@@ -70,7 +71,6 @@ internal data class RendererConfigEffects(
             dashboardChanged: Boolean,
             credentialChanged: Boolean,
             zoomChanged: Boolean,
-            fullscreenChanged: Boolean,
             nativeKioskChanged: Boolean = false,
             // A new home path only took effect on the next incidental reload, so editing it in the UI
             // appeared to do nothing. A change reloads the built-in renderer onto the new home now.
@@ -80,11 +80,13 @@ internal data class RendererConfigEffects(
             // in a live WebView, so a change must reach a fresh page load rather than a foregrounding.
             themePolicyChanged: Boolean = false,
             notificationsChanged: Boolean = false,
+            trustChanged: Boolean = false,
         ): RendererConfigEffects {
             // A reload on top of the renderer's own rebuild for a credential, home or theme change would load
             // the rebuilt page a second time; those are foregrounded and the renderer reconciles them.
             val reload = !dashboardChanged && (zoomChanged || darkMode != null)
-            val relaunchForOther = credentialChanged || themePolicyChanged || fullscreenChanged || nativeKioskChanged || notificationsChanged
+            val relaunchForOther = credentialChanged || trustChanged || themePolicyChanged || nativeKioskChanged ||
+                notificationsChanged
             val relaunch = !dashboardChanged && !reload && (relaunchForOther || homeChanged)
             return RendererConfigEffects(dashboardChanged, reload, relaunch, darkMode, relaunchForHomeOnly = relaunch && !relaunchForOther)
         }

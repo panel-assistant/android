@@ -10,12 +10,14 @@ internal interface PanelAssistantSharedSettingsStore {
     fun applied(): PanelAssistantSharedSettingsRevision?
 
     /**
-     * Record [applied] with the shared gesture map it carried, `{}` when it carried none, and its central voice
-     * record, null when it carried none, in one commit.
+     * Record [applied] with the shared gesture map it carried, `{}` when it carried none, its central renderer
+     * values ([RendererCentral]; null when it carried none) and its central voice record (null when it carried
+     * none), in one commit.
      */
     fun record(
         applied: PanelAssistantSharedSettingsRevision,
         gestures: Map<String, String>,
+        renderer: Map<String, String>? = null,
         voice: io.panelassistant.android.assist.CentralVoice? = null,
     ): Boolean
 
@@ -31,9 +33,10 @@ internal interface PanelAssistantSharedSettingsStore {
         fun of(config: io.panelassistant.android.Config): PanelAssistantSharedSettingsStore = object : PanelAssistantSharedSettingsStore {
             override fun applied(): PanelAssistantSharedSettingsRevision? = config.synchronizedTransaction {
                 val id = config.prefs.getString(ID_PREF, null) ?: return@synchronizedTransaction null
-                // A revision an older build applied without reading its gestures is offered as none, so Panel
-                // Assistant sends it again and the map it carried takes effect.
+                // A revision an older build applied without reading its gestures, or its renderer values, is offered
+                // as none, so Panel Assistant sends it again and what it carried takes effect.
                 if (!config.prefs.contains(GESTURES_PREF)) return@synchronizedTransaction null
+                if (!RendererCentral.recorded(config.prefs)) return@synchronizedTransaction null
                 // Likewise a revision applied before this build followed central voice settings.
                 if (!config.prefs.contains(VOICE_PREF)) return@synchronizedTransaction null
                 val revision = config.prefs.getLong(REVISION_PREF, 0L)
@@ -43,16 +46,27 @@ internal interface PanelAssistantSharedSettingsStore {
             override fun record(
                 applied: PanelAssistantSharedSettingsRevision,
                 gestures: Map<String, String>,
+                renderer: Map<String, String>?,
                 voice: io.panelassistant.android.assist.CentralVoice?,
-            ): Boolean =
-                config.synchronizedTransaction {
-                    config.durableCommit {
-                        putString(ID_PREF, applied.id)
-                        putLong(REVISION_PREF, applied.revision)
-                        putString(GESTURES_PREF, io.panelassistant.android.gesture.PanelGestures.toJson(gestures))
-                        putString(VOICE_PREF, voice?.toJson().orEmpty())
-                    }
+            ): Boolean = config.synchronizedTransaction {
+                // The first fleet values a panel takes leave every value it shows as its own, in the same commit,
+                // so a crash can never let All panels overwrite one; later values keep the own set as it is.
+                val own = when {
+                    renderer == null -> emptySet()
+                    RendererCentral.fleet(config.prefs) == null -> RendererCentral.firstOwn(
+                        renderer, { RendererCentral.current(config, it) }, { RendererCentral.available(config, it) },
+                    )
+                    else -> RendererCentral.own(config.prefs)
                 }
+                config.durableCommit {
+                    putString(ID_PREF, applied.id)
+                    putLong(REVISION_PREF, applied.revision)
+                    putString(GESTURES_PREF, io.panelassistant.android.gesture.PanelGestures.toJson(gestures))
+                    putString(RendererCentral.FLEET_PREF, RendererCentral.fleetJson(renderer))
+                    putString(RendererCentral.OWN_PREF, RendererCentral.ownJson(own))
+                    putString(VOICE_PREF, voice?.toJson().orEmpty())
+                }
+            }
         }
     }
 }
@@ -103,6 +117,12 @@ internal object PanelAssistantSharedSettings {
         } else {
             emptyMap()
         }
+        // Renderer: wrong shape refuses the whole apply; no `renderer` key means Panel Assistant keeps none.
+        val renderer = if (settings.has("renderer")) {
+            RendererCentral.parse(settings.opt("renderer")) ?: return invalid
+        } else {
+            null
+        }
         // Central voice: a record of the wrong shape is refused; no `voice` key means Panel Assistant sets none, so
         // the panel goes back to its own voice settings, which a record never overwrote.
         val voice = if (settings.has("voice")) {
@@ -121,7 +141,7 @@ internal object PanelAssistantSharedSettings {
         // The settings first, the record after: a revision is recorded only once it took effect, so a failed
         // attempt is tried again by a repeat or the next hello rather than skipped as already applied.
         if (logs != null && logsGranted && !regrant(logs)) return failed
-        if (!store.record(applied, gestures, voice)) return failed
+        if (!store.record(applied, gestures, renderer, voice)) return failed
         return answer
     }
 }

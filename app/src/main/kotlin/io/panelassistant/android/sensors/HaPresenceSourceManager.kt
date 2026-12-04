@@ -751,7 +751,7 @@ internal class HaPresenceSourceManager(
         }
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "HaPresence"
         const val MAX_HISTORY_ROWS = 100_000
         const val MAX_DETAIL_CHARS = 240

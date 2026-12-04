@@ -31,6 +31,7 @@ $proximityMount</div>
 <script src="assets/configure-controls.js"></script>
 <script src="assets/configure-brightness.js"></script>
 <script src="assets/configure-auto-sleep.js"></script>
+<script src="assets/gesture-animation.js"></script>
 <script src="assets/configure-cards.js"></script>
 <script src="assets/configure-render.js"></script>
 <script src="assets/configure-voice-tuning.js"></script>

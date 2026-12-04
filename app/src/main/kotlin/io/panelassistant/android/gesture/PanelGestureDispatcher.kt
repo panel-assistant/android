@@ -39,7 +39,8 @@ internal class PanelGestureDispatcher(
     }
 
     fun dispatch(trigger: String, action: String) {
-        if (action == PanelGestures.NONE) return
+        // Ignore was recognised and taken from the page; it runs nothing.
+        if (action == PanelGestures.NONE || action == PanelGestures.IGNORE) return
         log("gesture $trigger -> $action")
         when {
             action == "back" -> host.back()
@@ -113,10 +114,12 @@ internal object PanelGestureRuntime {
      * default). Wake on wave is that action seen as a switch. The service acts on it only while the screen is off.
      */
     fun waveAction(config: Config, proximityReady: Boolean): String =
-        if (!proximityReady) PanelGestures.NONE else action(config, PanelGestures.WAVE)
+        if (!proximityReady) PanelGestures.NONE
+        // A wave takes no touch from the dashboard, so catching it to ignore it is the same as not catching it.
+        else action(config, PanelGestures.WAVE).takeUnless { it == PanelGestures.IGNORE } ?: PanelGestures.NONE
 
     /** Whether the wave acts at all. */
-    fun waveEnabled(config: Config): Boolean = action(config, PanelGestures.WAVE) != PanelGestures.NONE
+    fun waveEnabled(config: Config): Boolean = waveAction(config, proximityReady = true) != PanelGestures.NONE
 
     private fun page(): PanelGestureDispatcher.Page? = page?.second ?: null.also { Log.i(TAG, "no dashboard for the gesture") }
     private fun service(): PanelGestureDispatcher.Service? = service ?: null.also { Log.i(TAG, "no service for the gesture") }

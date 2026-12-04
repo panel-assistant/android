@@ -9,6 +9,7 @@ import android.os.Build
 import io.panelassistant.android.storage.ProcessStartWallClock
 import androidx.appcompat.app.AppCompatDelegate
 import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
+import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.util.GuardDbProcessAdmission
 import io.panelassistant.android.util.GuardDbSentinelLoad
 
@@ -39,6 +40,11 @@ class HaPaneldApp : Application() {
         // This is earlier than ContentProvider creation. Merely finding a valid or corrupt marker
         // closes ordinary DB/service admission until onCreate reconciles the root journal.
         GuardDbProcessAdmission.prime(base)
+        // Before anything builds an SSLContext or TrustManagerFactory (the WebView included). The
+        // snapshot is read lazily at the first refused handshake, never here: no database at attach.
+        HaServerTrust.install()
+        val config by lazy { Config(this) }
+        HaServerTrust.setSource { config.haTrustBinding() }
     }
 
     override fun onCreate() {
@@ -104,4 +110,13 @@ class HaPaneldApp : Application() {
             }
         }
     }
+}
+
+/** Bind the delivered certificate to the URL from the same settings snapshot. */
+internal fun Config.haTrustBinding(): HaServerTrust.Binding {
+    val settings = prefs.all
+    return HaServerTrust.Binding(
+        settings["ha_url"] as? String ?: "",
+        settings[HaServerTrust.SETTING_KEY] as? String ?: "",
+    )
 }

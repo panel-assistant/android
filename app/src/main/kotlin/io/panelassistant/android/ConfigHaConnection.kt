@@ -6,6 +6,7 @@ import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.Validation
 import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.dashboard.HomeDashboardLaunchCache
+import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.util.HaLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +14,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.net.URI
 
 // The Home Assistant connection: address, handover, credentials and their ownership snapshots, connection
 // routes, and the cached links and launch path owned by that connection.
@@ -239,6 +241,33 @@ internal fun Config.commitHaConnectionRecord(
 internal fun haOriginChanges(previousUrl: String, posted: String?): Boolean =
     posted != null && previousUrl.isNotBlank() && posted.trimEnd('/') != previousUrl.trimEnd('/')
 
+/** Certificate ownership uses the same canonical host as the TLS clients. */
+internal fun canonicalHaTrustOrigin(raw: String): String? {
+    val origin = canonicalHaOrigin(raw) ?: return null
+    val host = HaServerTrust.hostOf(origin) ?: return null
+    val uri = URI(origin)
+    return URI(uri.scheme, null, host, uri.port, null, null, null).toString()
+}
+
+/** Trust belongs to the configured HTTP origin, or to the pending HTTPS host during setup. */
+internal fun haTrustAddressChanges(
+    previousUrl: String,
+    previousHandoverUrl: String,
+    newUrl: String?,
+    newHandoverUrl: String?,
+): Boolean {
+    if (previousUrl.isNotBlank()) {
+        if (newUrl == null) return false
+        val previousOrigin = canonicalHaTrustOrigin(previousUrl)
+        return if (previousOrigin == null) haOriginChanges(previousUrl, newUrl)
+        else previousOrigin != canonicalHaTrustOrigin(newUrl)
+    }
+    val pendingHost = HaServerTrust.httpsHostOf(previousHandoverUrl)
+    if (pendingHost == null) return !newUrl.isNullOrBlank() || !newHandoverUrl.isNullOrBlank()
+    val pendingAddress = newUrl ?: newHandoverUrl ?: return false
+    return HaServerTrust.httpsHostOf(pendingAddress) != pendingHost
+}
+
 /** The sign-in left after [incoming] moves the panel from [previousUrl] to another Home Assistant: each
  * credential [incoming] carries, and a blank for every one it does not, so the previous account's tokens never
  * reach the new address. Null when the origin does not change. The one rule for the Configure door and for
@@ -296,6 +325,8 @@ internal fun Config.forgetHaRoutes(editor: SharedPreferences.Editor) {
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.REVISION_PREF)
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.GESTURES_PREF)
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.VOICE_PREF)
+    editor.remove(io.panelassistant.android.panelassistant.RendererCentral.FLEET_PREF)
+    editor.remove(io.panelassistant.android.panelassistant.RendererCentral.OWN_PREF)
     editor.putLong(HaConnectionRoutes.EPOCH_KEY, haRouteEpoch() + 1)
 }
 

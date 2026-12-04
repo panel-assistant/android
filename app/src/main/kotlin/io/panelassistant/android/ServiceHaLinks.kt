@@ -279,6 +279,7 @@ internal class ServiceHaLinks(
                 reclaim = { op, args, authenticated, admit ->
                     server().reclaimRequest(op, args, authenticated, managementBlobs, admit)
                 },
+                onRendererFleet = { scope.launch { server().reconcileRendererFleet() } },
                 localAccount = PanelLocalAccountManagement(config, PanelLocalAccountCutover(config, onCommitted = {
                     scope.launch {
                         if (!teardownBoundary.isStopping) server().onPanelLocalAccountCommitted()

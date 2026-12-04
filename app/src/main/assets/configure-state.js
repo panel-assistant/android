@@ -11,6 +11,8 @@ window.ConfigurePage = {};
   cfg.applyStalled = {};
   // Settings the dashboard on screen does not show yet (the panel's renderer_pending), as a key set.
   cfg.rendererPending = {};
+  // Panel Assistant's central renderer settings as the panel reports them (renderer_central): null with none.
+  cfg.rendererCentral = null;
   // The panel's state as last read or pushed; the form shows it for every key it is not holding.
   cfg.panel = {};
   cfg.panelExpose = {};
@@ -52,6 +54,8 @@ window.ConfigurePage = {};
   cfg.gesturesRequest = 0;
   // Whether the card lists the gestures that follow All panels. Viewer-local, never sent.
   cfg.gesturesShowFollowed = false;
+  // The gesture chosen under "Set for this panel", shown with its drawing and an Add button until added.
+  cfg.gestureAdding = null;
   // The community models the panel offers for download, from the same response, and the one picked.
   cfg.voiceWakeWordDownloads = [];
   cfg.voiceWakeWordDownloadPick = "";

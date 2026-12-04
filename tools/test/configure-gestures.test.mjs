@@ -16,7 +16,7 @@ function fixture(view) {
     <p id="cfg-msg"></p><p id="cfg-status"></p><div id="cfg-groups"></div>
     <div id="proximity-learning-mount"></div><div id="savebar" hidden><button id="savebtn" onclick="cfgSave()"></button></div>${HELP_POPOVER}
     <script>window.CardColumnAlignment={attach:()=>()=>{}};</script>
-    ${stored}<script src="/configure-state.js"></script><script src="/configure-view.js"></script><script src="/configure-help.js"></script><script src="/configure-controls.js"></script><script src="/configure-brightness.js"></script><script src="/configure-auto-sleep.js"></script><script src="/configure-cards.js"></script><script src="/configure-render.js"></script><script src="/configure.js"></script><script src="/proximity-learning.js"></script>
+    ${stored}<script src="/configure-state.js"></script><script src="/configure-view.js"></script><script src="/configure-help.js"></script><script src="/configure-controls.js"></script><script src="/configure-brightness.js"></script><script src="/configure-auto-sleep.js"></script><script src="/gesture-animation.js"></script><script src="/configure-cards.js"></script><script src="/configure-render.js"></script><script src="/configure.js"></script><script src="/proximity-learning.js"></script>
   </body></html>`;
 }
 
@@ -81,6 +81,11 @@ async function open(t, { launcher = chromium, overrides, catalogue = CATALOGUE, 
 }
 
 const card = (page) => page.locator('[data-config-group="Gestures"]');
+// Set for this panel: choosing a gesture shows how it is done and an Add button; only Add writes.
+async function addGesture(page, trigger) {
+  await card(page).locator('#cfg-gesture_overrides-choose').selectOption(trigger);
+  await card(page).locator('#cfg-gesture_overrides-add').click();
+}
 const lastWritten = (posts) => JSON.parse(posts.at(-1).gesture_overrides);
 
 browserTest('an override is its own Configure row with the This panel pill, the All panels value and Reset', async (t) => {
@@ -99,10 +104,11 @@ browserTest('an override is its own Configure row with the This panel pill, the 
   assert.equal(await row.locator('.gesture-status').textContent(),
     'This panelAll panels: Run Bedtime: dim every light and lock the doors. Reset');
 
-  // The menu is grouped in the All panels card's order, Nothing first.
+  // The menu is grouped in the All panels card's order, after Off (left to the dashboard) and Nothing
+  // (caught and ignored).
   assert.deepEqual(await row.locator('select optgroup').evaluateAll((groups) => groups.map((g) => g.label)),
     ['Navigation', 'Dashboards', 'Screen', 'Panel', 'Cameras', 'Assist', 'Scripts', 'Automations', "This panel's area", 'Home Assistant', 'Media']);
-  assert.equal(await row.locator('select > option').first().textContent(), 'Nothing');
+  assert.deepEqual(await row.locator('select > option').allTextContents(), ['Off', 'Nothing']);
 
   // Changing the menu writes the whole map; a long target name is shown in full under the label.
   await row.locator('select').selectOption('script:script.bedtime');
@@ -123,7 +129,7 @@ browserTest('Set for this panel starts from what All panels says now, not when t
   const set = card(page).locator('#cfg-gesture_overrides');
   await assert.doesNotReject(card(page).locator('.cfg-more').waitFor());
   fleet = { ...fleet, two_left: 'previous_view' };
-  await set.locator('select').selectOption('two_left');
+  await addGesture(page, 'two_left');
   await assert.doesNotReject(card(page).locator('#cfg-gesture_overrides-two_left').waitFor());
   assert.deepEqual(lastWritten(posts), { two_left: 'previous_view' });
 });
@@ -134,7 +140,7 @@ browserTest('Set for this panel never starts from a stale All panels action when
   const set = card(page).locator('#cfg-gesture_overrides');
   await assert.doesNotReject(card(page).locator('.cfg-more').waitFor());
   now = null;
-  await set.locator('select').selectOption('two_left');
+  await addGesture(page, 'two_left');
   await assert.doesNotReject(card(page).locator('#cfg-gesture_overrides-two_left').waitFor());
   assert.deepEqual(lastWritten(posts), { two_left: 'reload' });
   await assert.doesNotReject(card(page).locator('.gesture-unavailable').waitFor());
@@ -150,15 +156,77 @@ browserTest('Set for this panel adds an override at the All panels value, or Rel
   assert.equal(offered.includes('Wave while dark'), false, 'no wave without a proximity sensor');
   assert.equal(offered.length, 13);
 
-  await set.locator('select').selectOption('two_left');
+  await addGesture(page, 'two_left');
   await assert.doesNotReject(card(page).locator('#cfg-gesture_overrides-two_left').waitFor());
   assert.deepEqual(lastWritten(posts), { two_left: 'next_view' });
   assert.equal(await card(page).locator('#cfg-gesture_overrides-two_left select').inputValue(), 'next_view');
 
-  await card(page).locator('#cfg-gesture_overrides select').selectOption('hold_top_right');
+  await addGesture(page, 'hold_top_right');
   await assert.doesNotReject(card(page).locator('#cfg-gesture_overrides-hold_top_right').waitFor());
   assert.deepEqual(lastWritten(posts), { two_left: 'next_view', hold_top_right: 'reload' });
   assert.equal(await card(page).locator('#cfg-gesture_overrides select option[value="two_left"]').count(), 0);
+});
+
+browserTest('choosing a gesture shows how it is done and an Add button, and only Add writes', async (t) => {
+  const { page, posts } = await open(t, { overrides: {} });
+  await assert.doesNotReject(card(page).locator('.cfg-more').waitFor());
+  assert.equal(await card(page).locator('.gesture-preview').count(), 0);
+  await card(page).locator('#cfg-gesture_overrides-choose').focus();
+  await card(page).locator('#cfg-gesture_overrides-choose').selectOption('two_up');
+  const preview = card(page).locator('#cfg-gesture_overrides-preview');
+  await assert.doesNotReject(preview.waitFor());
+  assert.equal(await preview.locator('svg.gx').getAttribute('aria-label'), 'Two fingers, swipe up');
+  assert.equal(await preview.locator('svg.gx .gx-m-two_up').count(), 2, 'two fingers move');
+  assert.equal(await preview.locator('p').textContent(), 'Anywhere on the dashboard.');
+  assert.equal(await card(page).locator('#cfg-gesture_overrides-choose').inputValue(), 'two_up');
+  assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), 'cfg-gesture_overrides-choose');
+  assert.equal(posts.length, 0, 'choosing writes nothing');
+
+  // Another choice replaces the preview; Choose… takes it away.
+  await card(page).locator('#cfg-gesture_overrides-choose').selectOption('hold_top_left');
+  await assert.doesNotReject(preview.locator('svg.gx .gx-press').waitFor());
+  await card(page).locator('#cfg-gesture_overrides-choose').selectOption('');
+  await assert.doesNotReject(preview.waitFor({ state: 'detached' }));
+  assert.equal(posts.length, 0);
+
+  await addGesture(page, 'two_up');
+  await assert.doesNotReject(card(page).locator('#cfg-gesture_overrides-two_up').waitFor());
+  assert.deepEqual(lastWritten(posts), { two_up: 'reload' });
+  assert.equal(await card(page).locator('.gesture-preview').count(), 0);
+  assert.equal(await card(page).locator('#cfg-gesture_overrides-choose').inputValue(), '');
+});
+
+browserTest('Off leaves a gesture to the dashboard and Nothing catches it; a wave offers no Nothing', async (t) => {
+  const { page, posts } = await open(t, { overrides: { two_down: 'ignore', wave: 'wake' },
+    catalogue: { ...CATALOGUE, proximity: true } });
+  const row = card(page).locator('#cfg-gesture_overrides-two_down');
+  await assert.doesNotReject(row.locator('.gesture-status', { hasText: 'All panels:' }).waitFor());
+  assert.equal(await row.locator('select option:checked').textContent(), 'Nothing');
+  assert.equal(await row.locator('select option[value="ignore"]').count(), 1, 'Nothing is a known action, not an unlisted target');
+  assert.equal(await row.locator('.flabel small.fsum').last().textContent(), 'Caught and ignored: the dashboard does not see it.');
+  assert.deepEqual(await card(page).locator('#cfg-gesture_overrides-wave select > option').allTextContents(), ['Off']);
+
+  const save = savedOverride(page);
+  await row.locator('select').selectOption('none');
+  await save;
+  assert.deepEqual(lastWritten(posts), { two_down: 'none', wave: 'wake' });
+  assert.equal(await card(page).locator('#cfg-gesture_overrides-two_down select').inputValue(), 'none');
+});
+
+browserTest('the i button on a gesture row shows how the gesture is done', async (t) => {
+  const { page } = await open(t, { overrides: { edge_left: 'back' } });
+  const row = card(page).locator('#cfg-gesture_overrides-edge_left');
+  await assert.doesNotReject(row.locator('.gesture-status').waitFor());
+  await row.locator('.info-btn').click();
+  const help = page.locator('#cfg-help-body');
+  await assert.doesNotReject(help.locator('svg.gx .gx-band').waitFor());
+  assert.equal(await help.locator('svg.gx').getAttribute('aria-label'), 'Left edge, swipe in');
+  assert.equal(await help.locator('svg.gx .gx-m-edge_left').count(), 1);
+  // The card's own help (Set for this panel) has no drawing.
+  await page.locator('#cfg-help-close').click();
+  await card(page).locator('#cfg-gesture_overrides .info-btn').first().click();
+  await assert.doesNotReject(page.locator('#cfg-help-title', { hasText: 'Set for this panel' }).waitFor());
+  assert.equal(await help.locator('svg').count(), 0);
 });
 
 browserTest('the cfg-more button lists the gestures that follow All panels and do something', async (t) => {
@@ -191,7 +259,7 @@ browserTest('a catalogue that cannot be read still renders the overrides with th
   assert.equal(await row.locator('.gesture-status').textContent(), 'This panelReset');
   assert.equal(await card(page).locator('#cfg-gesture_overrides-edge_left select option:checked').textContent(), 'Back');
   assert.equal(await card(page).locator('.cfg-more').count(), 0);
-  await card(page).locator('#cfg-gesture_overrides select').selectOption('two_up');
+  await addGesture(page, 'two_up');
   await assert.doesNotReject(card(page).locator('#cfg-gesture_overrides-two_up').waitFor());
   assert.deepEqual(lastWritten(posts), { edge_left: 'back', two_up: 'reload', two_down: 'script:script.goodnight' });
 });
@@ -237,7 +305,7 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
       unavailable = fails;
       const refresh = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/config/gestures');
       const save = savedOverride(page);
-      await card(page).locator('#cfg-gesture_overrides select').selectOption('two_down');
+      await addGesture(page, 'two_down');
       assert.equal((await refresh).status(), fails ? 503 : 200);
       await save;
       assert.deepEqual(lastWritten(posts), { two_down: fails ? 'reload' : 'script:script.goodnight' });
@@ -263,15 +331,15 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
     }});
     try {
       const more = card(page).locator('.cfg-more');
-      const choose = card(page).locator('#cfg-gesture_overrides select');
+      const choose = card(page).locator('#cfg-gesture_overrides-choose');
       await more.waitFor();
       armed = true;
-      await choose.selectOption('two_down');
+      await addGesture(page, 'two_down');
       await firstArrived.promise;
       assert.equal(await choose.isDisabled(), true);
       await more.click();
       await card(page).locator('.gesture-followed').waitFor();
-      await choose.selectOption('two_up');
+      await addGesture(page, 'two_up');
       await secondArrived.promise;
       const failed = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/config/gestures');
       const save = savedOverride(page).catch(() => null);
@@ -300,16 +368,16 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
       return firstResponse.promise;
     }});
     const more = card(page).locator('.cfg-more');
-    const choose = card(page).locator('#cfg-gesture_overrides select');
+    const choose = card(page).locator('#cfg-gesture_overrides-choose');
     try {
       await more.waitFor();
       armed = true;
-      await choose.selectOption('two_down');
+      await addGesture(page, 'two_down');
       await firstArrived.promise;
       await more.click();
       await card(page).locator('.gesture-followed').waitFor();
       const add = savedOverride(page);
-      await choose.selectOption('two_down');
+      await addGesture(page, 'two_down');
       await add;
       assert.deepEqual(lastWritten(posts), { two_down: 'script:script.goodnight' });
       const edit = savedOverride(page);
@@ -344,16 +412,16 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
       return firstResponse.promise;
     }});
     const more = card(page).locator('.cfg-more');
-    const choose = card(page).locator('#cfg-gesture_overrides select');
+    const choose = card(page).locator('#cfg-gesture_overrides-choose');
     try {
       await more.waitFor();
       armed = true;
-      await choose.selectOption('two_down');
+      await addGesture(page, 'two_down');
       await firstArrived.promise;
       await more.click();
       await card(page).locator('.gesture-followed').waitFor();
       const add = savedOverride(page);
-      await choose.selectOption('two_down');
+      await addGesture(page, 'two_down');
       await add;
       assert.deepEqual(lastWritten(posts), { two_down: 'script:script.goodnight' });
       const reset = savedOverride(page);
@@ -392,16 +460,16 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
       return secondResponse.promise;
     }});
     const more = card(page).locator('.cfg-more');
-    const choose = card(page).locator('#cfg-gesture_overrides select');
+    const choose = card(page).locator('#cfg-gesture_overrides-choose');
     const gestureResponse = () => page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/config/gestures');
     try {
       await more.waitFor();
       armed = true;
-      await choose.selectOption('two_down');
+      await addGesture(page, 'two_down');
       await firstArrived.promise;
       await more.click();
       await card(page).locator('.gesture-followed').waitFor();
-      await choose.selectOption('two_down');
+      await addGesture(page, 'two_down');
       await secondArrived.promise;
 
       const olderRead = gestureResponse();

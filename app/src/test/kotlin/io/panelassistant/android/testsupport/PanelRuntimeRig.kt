@@ -152,6 +152,8 @@ internal abstract class PanelRuntimeRig {
         val cpuShell: FakeRootShell,
         /** The network ADB controller the dispatcher uses (inert unless the rig was given an ADB root). */
         val adb: AdbController,
+        /** How many times the dispatcher asked the auto-sleep controller to re-read its inputs. */
+        val autoSleepInputChanges: AtomicInteger = AtomicInteger(),
     ) {
         /** The service's start order: the state core's startup step. */
         fun start() {
@@ -210,6 +212,8 @@ internal abstract class PanelRuntimeRig {
         touchSoundHardware: io.panelassistant.android.control.TouchSoundHardware? = null,
         /** Whether the panel has a proximity source; false is a profile with none. */
         hasProximity: Boolean = true,
+        hasSystemBars: Boolean = true,
+        haAreaAssigned: () -> Boolean = { true },
         /** Whether a durable (commit) write reaches storage; apply still publishes at once, as the SQLite store does. */
         commitsSucceed: () -> Boolean = { true },
         /** The SCREEN_OFF_TIMEOUT setting prevent_idle_dim writes; null keeps Android's, which is an inert stub here. */
@@ -343,6 +347,7 @@ internal abstract class PanelRuntimeRig {
         }
         val capabilities = Capabilities(
             hasProximity = hasProximity,
+            hasAndroidStatusBar = hasSystemBars,
             hasLearnedProximity = true,
             hasLight = true,
             hasTemperature = true,
@@ -360,6 +365,7 @@ internal abstract class PanelRuntimeRig {
         val storageReads = AtomicInteger()
         val updateSources = java.util.concurrent.atomic.AtomicReference(updateSources())
         val autoSleepConfigChanges = AtomicInteger()
+        val autoSleepInputChanges = AtomicInteger()
 
         val ledEffect = LedEffectController(led)
         val zigbee = ZigbeeController(fakeProfile(), FakeRootShell())
@@ -459,6 +465,8 @@ internal abstract class PanelRuntimeRig {
             goBack = navigation::back,
             kioskRecover = kioskRecover,
             onAutoSleepConfigChanged = { autoSleepConfigChanges.incrementAndGet() },
+            onAutoSleepInputsChanged = { autoSleepInputChanges.incrementAndGet() },
+            haAreaAssigned = haAreaAssigned,
             onZigbeeExplicitRetry = onZigbeeExplicitRetry,
             onBluetoothProxyChanged = onBluetoothProxyChanged,
             onExternalSettingApplied = onExternalSettingApplied,
@@ -471,7 +479,7 @@ internal abstract class PanelRuntimeRig {
         )
         return Rig(
             tmp, config, sysfs, core, commands, storage, storageReads, updateSources, autoSleepConfigChanges,
-            context.audio, metrics, screen, cpuShell, adb,
+            context.audio, metrics, screen, cpuShell, adb, autoSleepInputChanges,
         )
     }
 

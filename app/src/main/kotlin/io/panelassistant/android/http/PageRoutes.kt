@@ -186,9 +186,12 @@ internal fun Route.logsPageRoute(
     buildToken: () -> String,
 ) = ops {
     served("/logs", name = "page.logs") {
-        // Older Panel Assistant versions can still request this page over the embed transport.
+        // Older Panel Assistant versions can still request this page over the embed transport, and link a browser
+        // to it from a Repair.
         val embed = call.embedMode()
-        if (!call.origin.isUser || embed == null) {
+        // A plain browser on the stub's HTTP door (a peer with no socket connection) gets the page too.
+        val browser = embed == null && call.origin.peerAddress != null && call.origin.connection == null
+        if (!browser && (!call.origin.isUser || embed == null)) {
             return@served call.respondText("", status = HttpStatusCode.NotFound)
         }
         val strings = requestStrings(call)

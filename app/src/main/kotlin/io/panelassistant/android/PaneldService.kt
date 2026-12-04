@@ -941,6 +941,7 @@ class PaneldService internal constructor(
             refreshStorageHealth = storageHealth::refreshStorageHealthForStatus,
             manageTable = manageTable,
             door = { runCatching { runtime.current().commands }.getOrNull() },
+            republishState = { channel -> runtime.observe()?.value?.core?.reconcile(channel) },
         )
         storageHealth.subscribe(::onStorageHealthSnapshot)
         sensors.setLearnedProximityListener {
@@ -1028,6 +1029,13 @@ class PaneldService internal constructor(
         identify = { name -> panelIdentifierOwner.value.identify(name) },
         onAutoSleepConfigChanged = {
             acceptCommittedAutoSleepSetting(liveSettingAuthority) { displayPower.refreshAutoSleepPresence() }
+        },
+        onAutoSleepInputsChanged = { displayPower.refreshAutoSleepPresence() },
+        // Bounded like the presence picker's own interactive read; no answer counts as no Area.
+        haAreaAssigned = {
+            kotlinx.coroutines.runBlocking {
+                kotlinx.coroutines.withTimeoutOrNull(io.panelassistant.android.sensors.HaPresenceSourceManager.PICKER_READ_TIMEOUT_MS) { displayPower.autoSleepHttpApi().prerequisite() }
+            }?.eligible == true
         },
         manageTable = manageTable,
         onBluetoothProxyChanged = { offerPermissions -> bluetoothProxy?.refresh(offerPermissions) },
@@ -1814,6 +1822,8 @@ class PaneldService internal constructor(
             // Startup always reconciles both additions and removals from durable desired state against
             // the write-ahead overlay ownership markers. This completes work handed off by profile restart.
             server.requestTameReconcile()
+            // Finish moving to the central renderer values if the last move was cut short.
+            scope.launch { server.reconcileRendererFleet() }
             activeRuntime.core.start()
             displayPower.startAutoSleep()
             controls.startZigbeeHealth()

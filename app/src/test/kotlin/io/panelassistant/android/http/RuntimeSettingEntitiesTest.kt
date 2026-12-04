@@ -11,6 +11,9 @@ import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import io.panelassistant.android.Config
 import io.panelassistant.android.LiveSettingAuthority
+import io.panelassistant.android.autoSleep
+import io.panelassistant.android.autoSleepTouchDelaySeconds
+import io.panelassistant.android.presenceMode
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
@@ -39,8 +42,18 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
 
     private val timeout = java.util.concurrent.atomic.AtomicInteger(45_000)
 
-    private fun started(configure: (Config) -> Unit = {}): Rig = rig(
+    private fun started(
+        hasSystemBars: Boolean = true,
+        hasProximity: Boolean = true,
+        haAreaAssigned: () -> Boolean = { true },
+        commitsSucceed: () -> Boolean = { true },
+        configure: (Config) -> Unit = {},
+    ): Rig = rig(
         deviceSecure = false,
+        haAreaAssigned = haAreaAssigned,
+        commitsSucceed = commitsSucceed,
+        hasSystemBars = hasSystemBars,
+        hasProximity = hasProximity,
         screenOffTimeout = io.panelassistant.android.control.ScreenTimeoutController(
             read = timeout::get,
             write = { timeout.set(it); true },
@@ -243,5 +256,145 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
         } finally {
             broker.pending().filter { it.id !in before }.forEach { broker.deny(it.id) }
         }
+    }
+
+    /** Hide Android system bars and the touch inactivity delay (ha-integration #17, the reporter's remaining items). */
+    @Test fun panelAssistantChangesFullscreenAndTouchDelayAndSeesThemBack() {
+        val rig = started()
+        val session = Session(rig)
+        session.value("dashboard_fullscreen", true)
+        session.value("auto_sleep_touch_delay", 30)
+
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "dashboard_fullscreen", "OFF"))
+        assertEquals(false, rig.config.dashboardFullscreen)
+        session.value("dashboard_fullscreen", false)
+
+        val refreshes = rig.autoSleepInputChanges.get()
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "auto_sleep_touch_delay", "120"))
+        assertEquals(120, rig.config.autoSleepTouchDelaySeconds)
+        session.value("auto_sleep_touch_delay", 120)
+        // The running controller re-reads the delay, which replaces its deadline (AutoSleepControllerTest).
+        assertEquals(refreshes + 1, rig.autoSleepInputChanges.get())
+    }
+
+    @Test fun fullscreenAndTouchDelayChangedOnTheSettingsPageReachPanelAssistant() {
+        val rig = started()
+        val session = Session(rig)
+        val keys = setOf("dashboard_fullscreen", "auto_sleep_touch_delay_seconds")
+        val authority = LiveSettingAuthority(keys)
+        val server = routeServer(rig.config) { key, normalized ->
+            val previous = rig.config.getRaw(requireNotNull(SettingsRegistry.spec(key)))
+            authority.applyOrQueueOutcome(key, normalized, previous) { appliedKey, value, before ->
+                rig.commands.applySetting(appliedKey, value, before)
+            }
+        }
+        testApplication {
+            application {
+                routing { route("/api/v1") { with(server) { installDirectConfigPostRoute { Capabilities(hasAndroidStatusBar = true) } } } }
+            }
+            val response = client.submitForm(
+                url = "/api/v1/config",
+                formParameters = Parameters.build {
+                    append("dashboard_fullscreen", "false")
+                    append("auto_sleep_touch_delay_seconds", "45")
+                },
+            ) { accept(ContentType.Application.Json) }
+            assertEquals(response.bodyAsText(), HttpStatusCode.OK, response.status)
+        }
+        session.value("dashboard_fullscreen", false)
+        session.value("auto_sleep_touch_delay", 45)
+        assertEquals(1, rig.autoSleepInputChanges.get())
+    }
+
+    /** Hiding the bars acts only in the built-in renderer, so another dashboard app leaves the switch unavailable. */
+    @Test fun fullscreenIsUnavailableUnderAnotherDashboardApp() {
+        val rig = started { it.setDashboardPackage("com.example.dashboard") }
+        val session = Session(rig)
+        assertEquals("unavailable", session.state("dashboard_fullscreen").getString("state"))
+    }
+
+    /** A panel with no Android bar to hide has nothing for the switch to do. */
+    @Test fun fullscreenIsUnavailableWithoutSystemBars() {
+        val rig = started(hasSystemBars = false)
+        val session = Session(rig)
+        assertEquals("unavailable", session.state("dashboard_fullscreen").getString("state"))
+    }
+
+    /** Neither asks for approval on the panel, with the retired Hardened preference still stored. */
+    @Test fun fullscreenAndTouchDelayApplyWithoutApprovalUnderLegacyPreference() {
+        val rig = started { it.edit { putBoolean("device_local_hardened_security", true) } }
+        val broker = LocalApprovalBroker.instance
+        val before = broker.pending().map { it.id }.toSet()
+        try {
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "dashboard_fullscreen", "OFF"))
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "auto_sleep_touch_delay", "60"))
+            assertEquals(emptyList<String>(), broker.pending().map { it.id }.filter { it !in before })
+        } finally {
+            broker.pending().filter { it.id !in before }.forEach { broker.deny(it.id) }
+        }
+    }
+
+    /** The old auto-sleep source is the presence select (schema 18 migration); it already works both ways. */
+    @Test fun presenceIsTheAutoSleepSourceSelectBothWays() {
+        val rig = started()
+        val session = Session(rig)
+        val switchWrites = rig.autoSleepConfigChanges.get()
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "presence", "off"))
+        assertEquals(io.panelassistant.android.PresenceMode.OFF, rig.config.presenceMode)
+        session.value("presence", "off")
+        // The controller re-reads presence without settling a pending Auto-sleep switch write.
+        assertEquals(1, rig.autoSleepInputChanges.get())
+        assertEquals(switchWrites, rig.autoSleepConfigChanges.get())
+    }
+
+    /** As on Configure, the sensor modes need a proximity sensor; Off and Home Assistant device do not. */
+    @Test fun presenceRefusesSensorModesWithoutAProximitySensor() {
+        val rig = started(hasProximity = false)
+        val session = Session(rig)
+        val before = rig.config.presenceMode
+        for (mode in listOf("automatic", "manual", "hybrid")) {
+            assertTrue(mode, submitNative(rig, "presence", mode) !is PanelAssistantCommandResult.Applied)
+            assertEquals(before, rig.config.presenceMode)
+        }
+        assertEquals(0, rig.autoSleepInputChanges.get())
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "presence", "off"))
+        session.value("presence", "off")
+    }
+
+    /**
+     * Configure refuses to start following Home Assistant presence on a panel with no Area
+     * (`autoSleepRequiresHaAdmission`); Panel Assistant's Presence select and Auto-sleep switch make the same check.
+     */
+    @Test fun followingHomeAssistantPresenceNeedsAnAreaFromPanelAssistantToo() {
+        val area = java.util.concurrent.atomic.AtomicBoolean(false)
+        val rig = started(haAreaAssigned = area::get) {
+            it.setRaw(requireNotNull(SettingsRegistry.spec("presence_mode")), "off")
+            it.setRaw(requireNotNull(SettingsRegistry.spec("auto_sleep")), "true")
+        }
+        val session = Session(rig)
+        assertTrue(submitNative(rig, "presence", "home_assistant") !is PanelAssistantCommandResult.Applied)
+        assertEquals(io.panelassistant.android.PresenceMode.OFF, rig.config.presenceMode)
+        session.value("presence", "off")
+        assertEquals(0, rig.autoSleepInputChanges.get())
+
+        // Auto-sleep off, then on with Home Assistant presence chosen: the switch makes the same check.
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "auto_sleep", "OFF"))
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "presence", "home_assistant"))
+        assertTrue(submitNative(rig, "auto_sleep", "ON") !is PanelAssistantCommandResult.Applied)
+        assertEquals(false, rig.config.autoSleep)
+
+        area.set(true)
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "auto_sleep", "ON"))
+        assertEquals(true, rig.config.autoSleep)
+    }
+
+    /** A presence choice that does not reach storage is not acknowledged and does not reach the controller. */
+    @Test fun aPresenceSaveThatFailsIsNotApplied() {
+        val commits = java.util.concurrent.atomic.AtomicBoolean(true)
+        val rig = started(commitsSucceed = commits::get)
+        Session(rig)
+        commits.set(false)
+        assertTrue(submitNative(rig, "presence", "off") !is PanelAssistantCommandResult.Applied)
+        assertEquals(0, rig.autoSleepInputChanges.get())
     }
 }

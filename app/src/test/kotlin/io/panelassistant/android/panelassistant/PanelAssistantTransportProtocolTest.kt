@@ -17,6 +17,15 @@ class PanelAssistantTransportProtocolTest {
         assertTrue(PanelAssistantTransportProtocol.CAPABILITIES.size <= 16)
     }
 
+    @Test fun `the trusted-certificate feature rides the hello's one features list, outside the capability list`() {
+        fun features(hello: String) = JSONObject(hello).optJSONArray("features")?.let { (0 until it.length()).map(it::getString) }
+        val managed = PanelAssistantTransportProtocol.hello(1L, IDENTITY, PanelAssistantTransportProtocol.CAPABILITIES)
+        assertTrue("ha_trusted_certificates_v1" in features(managed).orEmpty())
+        assertFalse(JSONObject(managed).getJSONArray("capabilities").toString().contains("ha_trusted_certificates"))
+        // Released Panel Assistant bounds a code list at 16, as it does capabilities.
+        assertTrue(PanelAssistantTransportProtocol.FEATURES.size <= 16)
+    }
+
     @Test fun `entity count estimate is optional and malformed advisory data never rejects hello`() {
         fun session(value: Any?) = (PanelAssistantTransportProtocol.helloOutcome(
             accepted().apply { if (value != null) getJSONObject("result").put("expected_entity_count", value) }, 1L,
@@ -424,9 +433,19 @@ class PanelAssistantTransportProtocolTest {
         }
     }
 
-    @Test fun `hello states the roster feature`() {
+    @Test fun `hello states central renderer support exactly with management`() {
+        assertFalse(JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY)).has("renderer_central"))
+        val managed = JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY, PanelAssistantTransportProtocol.CAPABILITIES))
+        assertTrue(PanelAssistantTransportProtocol.CAPABILITY_MANAGEMENT in PanelAssistantTransportProtocol.CAPABILITIES)
+        assertEquals(1, managed.get("renderer_central"))
+    }
+
+    @Test fun `hello states the roster and trusted-certificate features`() {
         val features = JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY)).getJSONArray("features")
-        assertEquals(listOf("ha_facts_panels_v1"), (0 until features.length()).map(features::getString))
+        assertEquals(
+            listOf("ha_facts_panels_v1", "ha_trusted_certificates_v1"),
+            (0 until features.length()).map(features::getString),
+        )
     }
 
     @Test fun `managed profiles grant is read only at version 1`() {

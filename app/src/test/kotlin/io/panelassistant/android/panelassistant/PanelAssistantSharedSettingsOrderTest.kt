@@ -22,6 +22,7 @@ class PanelAssistantSharedSettingsOrderTest {
         override fun record(
             applied: PanelAssistantSharedSettingsRevision,
             gestures: Map<String, String>,
+            renderer: Map<String, String>?,
             voice: io.panelassistant.android.assist.CentralVoice?,
         ): Boolean { stored = applied; return true }
     }

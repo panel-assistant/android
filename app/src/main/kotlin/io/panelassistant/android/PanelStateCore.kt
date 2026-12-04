@@ -260,6 +260,14 @@ internal class PanelStateCore(
             if (DashboardIdleReturnPolicy.appliesTo(config.dashboardPackage)) known(config.dashboardIdleReturnMin.toString())
             else Observation.Unavailable
         }
+        // The registry's own gates: the built-in renderer, on a panel with an Android bar to hide (until the
+        // first capability probe, assume it has one, as the settings page does).
+        channel("dashboard_fullscreen") {
+            val bars = capabilities.cached()?.let { it.hasNativeNavbar || it.hasAndroidStatusBar } ?: true
+            if (bars && DashboardIdleReturnPolicy.appliesTo(config.dashboardPackage)) known(if (config.dashboardFullscreen) "ON" else "OFF")
+            else Observation.Unavailable
+        }
+        channel("auto_sleep_touch_delay") { known(config.autoSleepTouchDelaySeconds.toString()) }
 
         // A sensor with no reading says why, so Home Assistant shows it unknown rather than a stale value.
         val waiting = noReading(NoReadingReason.WAITING)
