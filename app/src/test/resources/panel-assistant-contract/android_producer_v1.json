@@ -170,7 +170,7 @@
         }],
         "contract_digest": "792876d3e8b6d20d57ec5e50a19a0c344e4407fb5134699c444cb6577dbc29bb",
         "support_report": {"version": 1},
-        "features": ["ha_facts_panels_v1"],
+        "features": ["ha_facts_panels_v1", "ha_trusted_certificates_v1"],
         "managed_profiles": {"version": 1},
         "rest_api_fallback": 1,
         "id": 1,
@@ -243,7 +243,7 @@
       }
     }
   ],
-  "sourceRevision": "3cd3dd3b0e72908fd0aafd66bc5388bf26b431a1",
+  "sourceRevision": "bc4900dd77e148f95c986016b11903af0b2ecfe8",
   "channelDescriptors": [
     {
       "entity_category": null,

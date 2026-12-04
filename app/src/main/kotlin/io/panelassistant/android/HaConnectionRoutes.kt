@@ -1,7 +1,10 @@
 package io.panelassistant.android
 
 import android.content.SharedPreferences
+import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.util.BoundedStreams
+import io.panelassistant.android.util.HaTransportEvidence
+import io.panelassistant.android.util.HaTransportFault
 import io.panelassistant.android.util.HaWebSocketClients
 import org.json.JSONArray
 import org.json.JSONObject
@@ -10,6 +13,21 @@ import java.security.MessageDigest
 
 /** Account identity is configured; a route is only a way to reach that same authenticated instance. */
 internal data class HaConnectionRoute(val owner: HaAuthOwner, val url: String, val epoch: Long)
+
+/** A failed request's actual destination and the route binding under which it was tried. */
+internal data class HaConnectionFailure(
+    val binding: HaConnectionRoute,
+    val url: String,
+    val evidence: HaTransportEvidence,
+) {
+    fun isBoundCertificateRefusal(): Boolean =
+        evidence.fault == HaTransportFault.TLS_TRUST && HaConnectionRoutes.isBoundHttpsOrigin(binding.owner, url)
+}
+
+internal data class HaConnectionResolution(
+    val route: HaConnectionRoute? = null,
+    val failure: HaConnectionFailure? = null,
+)
 
 internal data class HaConnectionAdvertisement(val instanceId: String, val userId: String, val urls: List<String>) {
     companion object {
@@ -68,6 +86,9 @@ internal object HaConnectionRoutes {
 
     internal fun httpsOrigin(raw: String): String? = normalize(raw)?.takeIf { it.startsWith("https://") }
 
+    internal fun isBoundHttpsOrigin(owner: HaAuthOwner, url: String): Boolean =
+        httpsOrigin(owner.url)?.let { it == httpsOrigin(url) } == true
+
     internal fun refreshFingerprint(refreshToken: String): String = digest(refreshToken)
 
     internal fun isManaged(config: Config, owner: HaAuthOwner): Boolean {
@@ -97,12 +118,20 @@ internal object HaConnectionRoutes {
         }
     }.getOrNull()
 
+    // An instance ID alone cannot authenticate a plaintext endpoint. A panel using a delivered
+    // certificate keeps TLS even when the integration advertises Core's original HTTP origin.
+    private fun allowsRoute(config: Config, owner: HaAuthOwner, url: String): Boolean =
+        !url.startsWith("http://") || !owner.url.startsWith("https://", ignoreCase = true) ||
+            config.stringPref(HaServerTrust.SETTING_KEY).isBlank()
+
     fun current(config: Config): HaConnectionRoute = config.synchronizedTransaction {
         val owner = config.haAuthSnapshot().stableOwner()
         val record = record(config, owner)
         val advertisement = HaConnectionAdvertisement.parse(record?.optJSONObject("connection"))
         val selected = record?.optString("selected")
-        val url = selected?.takeIf { it == owner.url || it in advertisement?.urls.orEmpty() } ?: owner.url
+        val url = selected?.takeIf {
+            it == owner.url || (it in advertisement?.urls.orEmpty() && allowsRoute(config, owner, it))
+        } ?: owner.url
         val effective = if (isManaged(config, owner)) {
             if (record == null) "" else (httpsOrigin(url) ?: httpsOrigin(owner.url)).orEmpty()
         } else url
@@ -123,7 +152,7 @@ internal object HaConnectionRoutes {
         if (url.isEmpty() || !isCurrent(config, route)) return false
         val known = HaConnectionAdvertisement.parse(record(config, route.owner)?.optJSONObject("connection"))
             ?: return !isManaged(config, route.owner)
-        return proves(url, known.instanceId, proofClient(tls)) && isCurrent(config, route)
+        return proveRoute(url, known.instanceId, proofClient(tls)).matched && isCurrent(config, route)
     }
 
     /**
@@ -213,31 +242,45 @@ internal object HaConnectionRoutes {
     }
 
     /** A bound endpoint proves its own instance before either an access or refresh token leaves. */
-    fun resolve(config: Config, tls: HaWebSocketClients.TlsTrust? = null): HaConnectionRoute? {
+    fun resolve(config: Config, tls: HaWebSocketClients.TlsTrust? = null): HaConnectionResolution {
         val route = current(config)
         val managed = isManaged(config, route.owner)
-        val stored = record(config, route.owner) ?: return route.takeUnless { managed }
-        val known = HaConnectionAdvertisement.parse(stored.optJSONObject("connection")) ?: return null
+        val stored = record(config, route.owner) ?: return HaConnectionResolution(route.takeUnless { managed })
+        val known = HaConnectionAdvertisement.parse(stored.optJSONObject("connection")) ?: return HaConnectionResolution()
         val now = System.nanoTime() / 1_000_000L
         val candidates = synchronized(selectionLock) {
             if (failureOwner != route.owner) { failureOwner = route.owner; failures.clear() }
             failures.entries.removeAll { it.value <= now }
             // A failed route yields to its peers but is never the reason nothing is tried.
             val urls = listOf(route.url, route.owner.url) + known.urls
-            (if (managed) urls.mapNotNull(::httpsOrigin) else urls).distinct().sortedBy { failures[it] ?: Long.MIN_VALUE }
+            (if (managed) urls.mapNotNull(::httpsOrigin) else urls).distinct()
+                .filter { allowsRoute(config, route.owner, it) }.sortedBy { failures[it] ?: Long.MIN_VALUE }
         }
         // Network work never holds either the configuration lock or the route bookkeeping lock.
         val client = proofClient(tls)
+        var failure: HaConnectionFailure? = null
         for (url in candidates) {
-            if (!proves(url, known.instanceId, client)) continue
-            if (!isCurrent(config, route)) return null
-            if (url == route.url) return route
+            val proof = proveRoute(url, known.instanceId, client)
+            if (!proof.matched) {
+                val tried = HaConnectionFailure(route, url, proof.evidence)
+                // Retrying peers can reorder the plan. If none connects, the bound origin's own
+                // certificate refusal is still decisive, regardless of which address ran first.
+                if (failure == null || tried.isBoundCertificateRefusal() ||
+                    (failure.evidence == HaTransportEvidence.UNKNOWN && tried.evidence != HaTransportEvidence.UNKNOWN)
+                ) failure = tried
+                continue
+            }
+            if (!isCurrent(config, route)) return HaConnectionResolution()
+            if (url == route.url) return HaConnectionResolution(route)
             android.util.Log.i(TAG, "Home Assistant route moves from ${route.url} to $url")
             stored.put("selected", url)
-            if (!config.commitHaConnectionRecord(route, stored.toString(), changedRoute = true)) return null
-            return HaConnectionRoute(route.owner, url, route.epoch + 1).takeIf { isCurrent(config, it) }
+            if (!config.commitHaConnectionRecord(route, stored.toString(), changedRoute = true)) {
+                return HaConnectionResolution()
+            }
+            val selected = HaConnectionRoute(route.owner, url, route.epoch + 1)
+            return HaConnectionResolution(selected.takeIf { isCurrent(config, it) })
         }
-        return null
+        return HaConnectionResolution(failure = failure?.takeIf { isCurrent(config, route) })
     }
 
     /** A proved identity alone does not make an endpoint usable. Actual transport failures try peers. */
@@ -268,7 +311,7 @@ internal object HaConnectionRoutes {
             if (nowMs < nextCheckMs) return null
             nextCheckMs = nowMs + CHECK_INTERVAL_MS
         }
-        val proved = proves(preferred, known.instanceId)
+        val proved = proveRoute(preferred, known.instanceId).matched
         return synchronized(selectionLock) {
             if (preferredOwner != route || !isCurrent(config, route)) return@synchronized null
             successes = if (proved) successes + 1 else 0
@@ -293,6 +336,12 @@ internal object HaConnectionRoutes {
         proofClient.newBuilder().sslSocketFactory(it.socketFactory, it.trustManager).build()
     } ?: proofClient
 
+    private data class Proof(
+        val matched: Boolean,
+        val evidence: HaTransportEvidence = HaTransportEvidence.UNKNOWN,
+        val retryable: Boolean = false,
+    )
+
     /**
      * Whether [base] answers as [instance]. A kept-alive connection the network dropped without a word (every
      * existing socket stalling while a new one is answered, ha-integration #25) times out and proves nothing
@@ -301,48 +350,54 @@ internal object HaConnectionRoutes {
      * instant, and a concurrent proof can return another stale socket to the shared pool before the retry
      * takes one.
      */
-    private fun proves(base: String, instance: String, client: okhttp3.OkHttpClient = proofClient): Boolean {
-        val normalized = normalize(base) ?: return false
-        return prove(client, normalized, instance) ?: run {
-            client.connectionPool.evictAll()
-            // The retry also waits out one lost SYN: Linux resends it after 1 s and 3 s, and a Wi-Fi panel's
-            // capture showed answers 1.3 to 2.8 s after the first SYN, past the 2 s window of a first attempt.
-            val fresh = client.newBuilder()
-                .connectionPool(okhttp3.ConnectionPool(0, 1, java.util.concurrent.TimeUnit.MILLISECONDS))
-                .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
-                .callTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
-                .build()
-            prove(fresh, normalized, instance) == true
-        }
+    private fun proveRoute(base: String, instance: String, client: okhttp3.OkHttpClient = proofClient): Proof {
+        val normalized = normalize(base) ?: return Proof(matched = false)
+        val proof = prove(client, normalized, instance)
+        if (!proof.retryable) return proof
+        client.connectionPool.evictAll()
+        // The retry also waits out one lost SYN: Linux resends it after 1 s and 3 s, and a Wi-Fi panel's
+        // capture showed answers 1.3 to 2.8 s after the first SYN, past the 2 s window of a first attempt.
+        val fresh = client.newBuilder()
+            .connectionPool(okhttp3.ConnectionPool(0, 1, java.util.concurrent.TimeUnit.MILLISECONDS))
+            .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        return prove(fresh, normalized, instance)
     }
 
-    /** Why a proof did not succeed, for the route log; every answer is logged only when it fails. */
-    private fun refused(base: String, reason: String): Boolean {
+    private fun refused(
+        base: String,
+        reason: String,
+        evidence: HaTransportEvidence = HaTransportEvidence.UNKNOWN,
+        retryable: Boolean = false,
+    ): Proof {
         android.util.Log.i(TAG, "Home Assistant route $base did not prove itself: $reason")
-        return false
+        return Proof(matched = false, evidence = evidence, retryable = retryable)
     }
 
-    /** The instance answer, or null when the request failed in transport once a connection may have been reused. */
-    private fun prove(client: okhttp3.OkHttpClient, base: String, instance: String): Boolean? = try {
+    private fun prove(client: okhttp3.OkHttpClient, base: String, instance: String): Proof = try {
         // No cookies, Authorization, supplied UUID, redirects or cached replies. This endpoint returns
         // the server's own UUID; a 401 or another instance is not credential authority.
         val request = okhttp3.Request.Builder().url("$base/api/panel_assistant/instance")
             .header("Cache-Control", "no-cache").build()
         client.newCall(request).execute().use { response ->
-            if (response.code != 200) return refused(base, "HTTP ${response.code}")
-            response.body.byteStream().use {
-                JSONObject(String(BoundedStreams.readBytes(it, 4096), Charsets.UTF_8)).opt("instance_id") == instance
-            } || refused(base, "another instance")
+            if (response.code != 200) {
+                refused(base, "HTTP ${response.code}", HaTransportFault.evidenceOfHttpStatus(response.code))
+            } else {
+                val matched = response.body.byteStream().use {
+                    JSONObject(String(BoundedStreams.readBytes(it, 4096), Charsets.UTF_8)).opt("instance_id") == instance
+                }
+                if (matched) Proof(matched = true) else refused(base, "another instance")
+            }
         }
     } catch (failure: java.net.UnknownHostException) {
-        refused(base, failure.javaClass.simpleName)
+        refused(base, failure.javaClass.simpleName, HaTransportFault.evidenceOf(failure))
     } catch (failure: java.net.ConnectException) {
-        refused(base, "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}")
+        refused(base, "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}", HaTransportFault.evidenceOf(failure))
     } catch (failure: java.io.IOException) {
-        refused(base, "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}")
-        null
+        refused(base, "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}", HaTransportFault.evidenceOf(failure), retryable = true)
     } catch (failure: Exception) {
-        refused(base, failure.javaClass.simpleName)
+        refused(base, failure.javaClass.simpleName, HaTransportFault.evidenceOf(failure))
     }
 }

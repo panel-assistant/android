@@ -10,6 +10,7 @@ import java.security.SecureRandom
 import java.security.Signature
 
 internal const val SAVED_ACCOUNT_TARGET = "/api/v1/config?saved_account=1"
+internal const val HA_CERTIFICATE_RECOVERY_TARGET = "/api/v1/config/ha-certificate-recovery"
 
 /** One-request HTTP recovery reads for a paired Panel Assistant at another address. */
 internal class RestApiProof(private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 }) {
@@ -49,14 +50,39 @@ internal class RestApiProof(private val nowMs: () -> Long = { System.nanoTime() 
         val path = target.substringBefore('?')
         if (source == null || request.method != HttpMethod.Get) return false
         if (target != SAVED_ACCOUNT_TARGET && path !in FALLBACK_READ_PATHS) return false
-        val nonce = call.request.headers.getAll("X-Panel-REST-Challenge")?.singleOrNull() ?: return false
-        val proof = call.request.headers.getAll("X-Panel-REST-Proof")?.singleOrNull() ?: return false
-        if (!NONCE.matches(nonce) || !PROOF.matches(proof) || proof.length % 2 != 0) return false
-        val key = state.fallbackKey ?: return false
-        val binding = state.binding() ?: return false
-        if (!consume(nonce, source, binding)) return false
+        val binding = verify(call, source, state, target) ?: return false
+        return currentAuthorization()?.binding() == binding
+    }
+
+    /** ADB reaches this one write on loopback. Recheck its paired binding inside the settings commit. */
+    fun certificateRecoveryAdmission(
+        call: ApplicationCall,
+        source: InetAddress,
+        body: ByteArray,
+        authorization: () -> RestApiAuthorization,
+    ): (() -> Boolean)? {
+        val request = call.request.local
+        if (!source.isLoopbackAddress || request.method != HttpMethod.Post ||
+            request.uri != HA_CERTIFICATE_RECOVERY_TARGET
+        ) return null
+        val binding = verify(call, source, authorization(), "${request.uri}\n${sha256Hex(body)}") ?: return null
+        return { authorization().binding() == binding }
+    }
+
+    private fun verify(
+        call: ApplicationCall,
+        source: InetAddress,
+        state: RestApiAuthorization,
+        target: String,
+    ): Binding? {
+        val nonce = call.request.headers.getAll("X-Panel-REST-Challenge")?.singleOrNull() ?: return null
+        val proof = call.request.headers.getAll("X-Panel-REST-Proof")?.singleOrNull() ?: return null
+        if (!NONCE.matches(nonce) || !PROOF.matches(proof) || proof.length % 2 != 0) return null
+        val key = state.fallbackKey ?: return null
+        val binding = state.binding() ?: return null
+        if (!consume(nonce, source, binding)) return null
         val bytes = ByteArray(proof.length / 2) { i -> proof.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
-        val message = "rest-api-v1\n$nonce\n${request.method.value}\n$target"
+        val message = "rest-api-v1\n$nonce\n${call.request.local.method.value}\n$target"
         val verified = try {
             Signature.getInstance("SHA256withECDSA").run {
                 initVerify(key)
@@ -66,7 +92,7 @@ internal class RestApiProof(private val nowMs: () -> Long = { System.nanoTime() 
         } catch (_: GeneralSecurityException) {
             false
         }
-        return verified && currentAuthorization()?.binding() == binding
+        return binding.takeIf { verified }
     }
 
     private fun RestApiAuthorization.binding(): Binding? =

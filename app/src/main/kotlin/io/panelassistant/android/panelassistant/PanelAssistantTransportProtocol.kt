@@ -68,6 +68,8 @@ internal data class PanelAssistantSession(
     val supportReport: Boolean = false,
     /** Panel Assistant answered the hello's `wake_clips` offer (section 29), so `report_wake_clip` may be sent. */
     val wakeClips: Boolean = false,
+    /** This paired integration can deliver a replacement Home Assistant certificate over managed ADB. */
+    val haCertificateRecovery: Boolean = false,
 ) {
     /** The session token is a bearer for this session's requests; keep it out of logs. */
     override fun toString(): String =
@@ -316,8 +318,6 @@ internal object PanelAssistantTransportProtocol {
     /** Hello feature code (not a capability): Panel Assistant may send the `panels` roster in the `ha` facts. */
     const val FEATURE_HA_FACTS_PANELS = "ha_facts_panels_v1"
 
-    /** Every hello feature this build states: one list, so a new feature joins it rather than a second `features`. */
-    val FEATURES: List<String> = listOf(FEATURE_HA_FACTS_PANELS)
 
     /**
      * Capabilities a fully wired build serves. Advertising a capability it cannot serve would leave the
@@ -342,6 +342,20 @@ internal object PanelAssistantTransportProtocol {
             CAPABILITY_NOTIFICATIONS,
             CAPABILITY_NOTIFICATION_RICH,
         )
+
+    /**
+     * The panel accepts the certificate its Home Assistant serves (`ha_trusted_certificates`) over the session's
+     * `settings` command, so Panel Assistant delivers it there instead of trying the panel's own address first.
+     */
+    const val FEATURE_HA_TRUSTED_CERTIFICATES = "ha_trusted_certificates_v1"
+
+    /**
+     * Every hello feature this build states: one list, so a new feature joins it rather than a second `features`.
+     * Not in [CAPABILITIES]: every released Panel Assistant refuses a hello listing more than [MAX_CAPABILITIES],
+     * and drops an unknown top-level hello field, so a feature here reaches a Panel Assistant that reads it and
+     * costs nothing on one that does not.
+     */
+    val FEATURES: List<String> = listOf(FEATURE_HA_FACTS_PANELS, FEATURE_HA_TRUSTED_CERTIFICATES)
 
     /**
      * The handshake contract this build implements, in canonical form. The specification's shared
@@ -594,13 +608,22 @@ internal object PanelAssistantTransportProtocol {
         } else {
             null
         }
+        val entryId = (result.opt("entry_id") as? String)?.takeIf(ENTRY_ID::matches)
+        val restApiFallbackKey = (result.opt("rest_api_fallback_key") as? String)
+            ?.takeIf { restApiFallback && CAPABILITY_REST_API_OPTIONAL in capabilities }
+            ?.takeIf(PanelAssistantRestApiFallbackKey::hasWireShape)
+        // Older integrations already grant local_adb and REST fallback. Releasing the lease also requires
+        // an explicit confirmation that the integration can use that pairing to deliver certificates.
+        val haCertificateRecovery = result.opt("ha_certificate_recovery") == true &&
+            CAPABILITY_LOCAL_ADB in capabilities && entryId != null &&
+            restApiFallbackKey?.let(PanelAssistantRestApiFallbackKey::decode) != null
         return PanelAssistantHelloOutcome.Accepted(
             PanelAssistantSession(protocol, token, capabilities, integrationVersion,
                 io.panelassistant.android.HaConnectionAdvertisement.parse(result.optJSONObject("connection")),
                 lifecycleNotice(result.optJSONObject("lifecycle")),
                 updatePolicy(result, protocol),
                 voiceStream,
-                (result.opt("entry_id") as? String)?.takeIf(ENTRY_ID::matches),
+                entryId,
                 (result.opt("expected_entity_count") as? Int)?.takeIf { it > 0 },
                 if (CAPABILITY_LOGS in capabilities) logsGrant(result.optJSONObject("logs")) else null,
                 if (CAPABILITY_LOGS in capabilities) result.optJSONObject("logs")?.let { logs ->
@@ -611,14 +634,13 @@ internal object PanelAssistantTransportProtocol {
                 result.optJSONObject("presence"),
                 result.has("presence"),
                 voiceRunPipeline = CAPABILITY_VOICE in capabilities && result.opt("voice_run_pipeline") == true,
-                restApiFallbackKey = (result.opt("rest_api_fallback_key") as? String)
-                    ?.takeIf { restApiFallback && CAPABILITY_REST_API_OPTIONAL in capabilities }
-                    ?.takeIf(PanelAssistantRestApiFallbackKey::hasWireShape),
+                restApiFallbackKey = restApiFallbackKey,
                 notificationAudio = notificationAudioOffered && CAPABILITY_NOTIFICATIONS in capabilities &&
                     CAPABILITY_NOTIFICATION_RICH in capabilities,
                 managedProfiles = result.optJSONObject("managed_profiles")?.opt("version") == 1,
                 supportReport = result.optJSONObject(SUPPORT_REPORT)?.opt("version") == SUPPORT_REPORT_VERSION,
-                wakeClips = result.opt("wake_clips") == 1),
+                wakeClips = result.opt("wake_clips") == 1,
+                haCertificateRecovery = haCertificateRecovery),
         )
     }
 

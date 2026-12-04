@@ -45,6 +45,7 @@ internal object DashboardAuth {
          *  refusal, and the panel parks on a credential screen for a credential HA never rejected. */
         val notAttempted: Boolean = false,
         val route: HaConnectionRoute? = null,
+        val connectionFailure: HaConnectionFailure? = null,
     )
 
     /** Comfortable life a cached access token must have left to be reused rather than refreshed. */

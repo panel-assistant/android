@@ -2,6 +2,7 @@ package io.panelassistant.android.http
 
 import android.util.Log
 import android.content.Context
+import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardEntityBackupState
 import io.panelassistant.android.HaAuthOwner
@@ -32,6 +33,7 @@ internal sealed interface ApplyAcceptedResult {
     data class Applied(val appliedKeys: List<String>, val pendingKeys: List<String>) : ApplyAcceptedResult
     data object Stale : ApplyAcceptedResult
     data object CommitFailed : ApplyAcceptedResult
+    data class HaCertificateRefused(val message: String) : ApplyAcceptedResult
     data class CompatibilityRefused(val message: String) : ApplyAcceptedResult
 }
 
@@ -102,7 +104,7 @@ internal class AcceptedConfigTransaction(
      *  Returns false without starting side-effects when the preference commit fails. */
 
     suspend fun applyAccepted(
-        accepted: Map<String, String>,
+        requested: Map<String, String>,
         expectedConfig: String? = null,
         expectedRevision: String? = null,
         expectedHaAuthOwner: HaAuthOwner? = null,
@@ -110,6 +112,7 @@ internal class AcceptedConfigTransaction(
         entityState: DashboardEntityBackupState? = null,
         existingOperationTicket: InstallProgress.Ticket? = null,
         haBindingOwnerAuthorized: Boolean = false,
+        importCertificateOrigin: CommandOrigin? = null,
         onDurableRevision: (String, ApplyAcceptedResult.Applied, HaAuthOwner) -> Unit = { _, _, _ -> },
         afterCommitBeforeRenderer: (RendererConfigEffects, String) -> Unit = { _, _ -> },
         afterApply: () -> Unit = {},
@@ -158,6 +161,15 @@ internal class AcceptedConfigTransaction(
                     earlyResult = ApplyAcceptedResult.Stale
                     return@synchronizedTransaction
                 }
+                val accepted = if (importCertificateOrigin != null) {
+                    // Certificate delivery over the authenticated Home Assistant session can land while this import waits.
+                    val current = HaTrustedCertificatesAdmission.Current.of(config)
+                    HaTrustedCertificatesAdmission.refusal(importCertificateOrigin, requested, current)?.let { reason ->
+                        earlyResult = ApplyAcceptedResult.HaCertificateRefused(reason)
+                        return@synchronizedTransaction
+                    }
+                    HaTrustedCertificatesAdmission.withOriginChange(requested, current)
+                } else requested
                 SettingsRegistry.automaticBrightnessBoundsError(
                     accepted, config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,
                 )?.let { reason ->
@@ -205,6 +217,7 @@ internal class AcceptedConfigTransaction(
                 }
                 committed = AcceptedCommit(
                     previous = previous,
+                    accepted = accepted,
                     live = live,
                     effects = RendererConfigEffects.between(previous.values, accepted),
                     authOwner = config.haAuthSnapshot().stableOwner(),
@@ -212,6 +225,7 @@ internal class AcceptedConfigTransaction(
             }
             earlyResult?.let { return@transaction it }
             val phase = requireNotNull(committed)
+            val accepted = phase.accepted
             revisions.snapshot(phase.previous)
             var rendererFailure: Throwable? = null
             val appliedKeys = accepted.keys.filterTo(ArrayList()) {
@@ -278,6 +292,7 @@ internal class AcceptedConfigTransaction(
 
     private data class AcceptedCommit(
         val previous: ConfigBundle,
+        val accepted: Map<String, String>,
         val live: List<Pair<String, String>>,
         val effects: RendererConfigEffects,
         val authOwner: HaAuthOwner,

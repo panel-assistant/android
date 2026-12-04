@@ -672,10 +672,12 @@ tasks.withType<Test>().configureEach {
 // Keep real platform classes in their own supported Test worker so unrelated JVM fixtures retain SDK stubs.
 afterEvaluate {
     val debugTests = tasks.named<Test>("testDebugUnitTest")
-    val callerClasses = listOf(
+    val webViewCallerClasses = listOf(
         "io.panelassistant.android.util.AndroidWebViewUpdateIoTest",
         "io.panelassistant.android.http.PaneldServerWebViewApprovalTest",
     )
+    val tlsCallerClass = "io.panelassistant.android.util.HaWebSocketClientsTlsTest"
+    val callerClasses = webViewCallerClasses + tlsCallerClass
     // Caller class and method selections run in the dependency worker, including class-name globs.
     val requestedArgs = gradle.startParameter.taskRequests.flatMap { it.args }
     val requestedTests = requestedArgs.mapIndexedNotNull { index, argument ->
@@ -686,7 +688,7 @@ afterEvaluate {
         }
     }
     val ordinaryUnitTasks = setOf(":app:testDebugUnitTest", "testDebugUnitTest", ":app:testReleaseUnitTest", "testReleaseUnitTest")
-    fun callerSelector(pattern: String): Boolean = callerClasses.any { className ->
+    fun callerSelector(pattern: String, className: String): Boolean {
         val simpleName = className.substringAfterLast('.')
         // Keep broad globs on the ordinary path: they can also select SDK-stub tests.
         val classPattern = pattern.substringBefore("$simpleName.", pattern).let {
@@ -694,20 +696,27 @@ afterEvaluate {
         }
         val namesCaller = classPattern.endsWith(simpleName)
         val regex = classPattern.split('*').joinToString(".*") { Regex.escape(it) }.toRegex()
-        namesCaller && (regex.matches(className) || regex.matches(simpleName))
+        return namesCaller && (regex.matches(className) || regex.matches(simpleName))
     }
     val singleOrdinaryTask = requestedArgs.firstOrNull() in ordinaryUnitTasks && requestedArgs.drop(1).all {
         it == "--tests" || it == "--rerun" || it in requestedTests ||
             (it.startsWith("--tests=") && it.substringAfter('=') in requestedTests)
     }
-    val callerOnlySelection = singleOrdinaryTask && requestedTests.isNotEmpty() && requestedTests.all(::callerSelector)
-    // The Gradle filter belongs to the requested Test task; dependency workers do not inherit it.
-    // Only omit the worker for exact ordinary class names. Keep it for ambiguous filters and aggregates.
+    // For exact class selectors, skip unrelated workers. Broad selectors can still match ordinary tests.
     val qualifiedTestClass = Regex("""io\.panelassistant\.android\.(?:[a-z][A-Za-z0-9_]*\.)*[A-Z][A-Za-z0-9_]*""")
-    val ordinaryOnlySelection = singleOrdinaryTask && requestedTests.isNotEmpty() && requestedTests.all {
-        qualifiedTestClass.matches(it) && it !in callerClasses
+    val selectedCallers = requestedTests.associateWith { pattern ->
+        callerClasses.filter { callerSelector(pattern, it) }
     }
+    val exactSelection = singleOrdinaryTask && requestedTests.isNotEmpty() && selectedCallers.all { (pattern, classes) ->
+        classes.isNotEmpty() || qualifiedTestClass.matches(pattern)
+    }
+    val callerOnlySelection = exactSelection && selectedCallers.values.all { it.isNotEmpty() }
+    val webViewSelections = selectedCallers.filterValues { classes -> classes.any { it in webViewCallerClasses } }.keys
+    val tlsSelections = selectedCallers.filterValues { tlsCallerClass in it }.keys
     val webViewCallerInShard = unitTestShard == null || unitTestShard.first == 1
+    val tlsCallerInShard = unitTestShard?.let { (index, count) ->
+        Math.floorMod(tlsCallerClass.replace('.', '/').hashCode(), count) == index - 1
+    } ?: true
     val webViewCallerTests = tasks.register<Test>("testWebViewCaller") {
         description = "Exercises native WebView admission and host-executable Android adapter paths."
         group = "verification"
@@ -717,15 +726,25 @@ afterEvaluate {
         useJUnit()
         // A sharded run (hapaneld.testShard) runs these two classes once, in shard 1.
         enabled = webViewCallerInShard
-        if (callerOnlySelection) {
-            requestedTests.forEach { filter.includeTestsMatching(it) }
-        } else {
-            callerClasses.forEach { filter.includeTestsMatching(it) }
-        }
+        val selections = if (exactSelection && webViewSelections.isNotEmpty()) webViewSelections else webViewCallerClasses
+        selections.forEach { filter.includeTestsMatching(it) }
+    }
+    val tlsCallerTests = tasks.register<Test>("testHaWebSocketTls") {
+        description = "Exercises Home Assistant WebSocket TLS in a fresh process."
+        group = "verification"
+        testClassesDirs = debugTests.get().testClassesDirs
+        classpath = debugTests.get().classpath
+        useJUnit()
+        enabled = tlsCallerInShard
+        val selections = if (exactSelection && tlsSelections.isNotEmpty()) tlsSelections else listOf(tlsCallerClass)
+        selections.forEach { filter.includeTestsMatching(it) }
     }
     tasks.withType<Test>().matching { it.name.endsWith("UnitTest") }.configureEach {
-        if (webViewCallerInShard && !ordinaryOnlySelection) dependsOn(webViewCallerTests)
+        if (webViewCallerInShard && (!exactSelection || webViewSelections.isNotEmpty())) dependsOn(webViewCallerTests)
+        // Ktor's first OkHttp request captures the process trust manager for all its later clients.
+        // This fixture must install its provider before that request, just as the application does.
+        if (tlsCallerInShard && (!exactSelection || tlsSelections.isNotEmpty())) dependsOn(tlsCallerTests)
         callerClasses.forEach { filter.excludeTestsMatching(it) }
-        onlyIf("Caller-only selections execute in the isolated worker") { !callerOnlySelection }
+        onlyIf("Caller-only selections execute in isolated workers") { !callerOnlySelection }
     }
 }

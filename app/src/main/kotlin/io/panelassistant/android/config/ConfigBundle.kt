@@ -1,14 +1,15 @@
 package io.panelassistant.android.config
 
 import io.panelassistant.android.HA_SIGN_IN_KEYS
+import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.util.Json
 import org.json.JSONException
 import org.json.JSONObject
 import org.json.JSONTokener
 
-/** Local settings history carries no HA login. Replaying even the URL alone can clear the active login. */
+/** Local settings history does not replay the HA address, sign-in or certificate. */
 internal fun Map<String, String>.withoutRevisionHaConnection(): Map<String, String> =
-    this - HA_SIGN_IN_KEYS - "ha_url"
+    this - HA_SIGN_IN_KEYS - "ha_url" - HaServerTrust.SETTING_KEY
 
 /**
  * A versioned, self-describing config document for export / import / revision snapshots.

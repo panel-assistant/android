@@ -118,7 +118,9 @@ enum class HaTransportFault(val wire: String) {
         /** Certificate validation lives in several classes across platforms; all of them mean trust. */
         private fun String.isCertificateType(): Boolean =
             substringAfterLast('.').let {
-                it.startsWith("CertPath") || it.startsWith("Certificate") ||
+                // The JDK's own path builder (sun.security.validator) names its refusal differently from Android's.
+                it.startsWith("CertPath") || it.startsWith("SunCertPath") || it == "ValidatorException" ||
+                    it.startsWith("Certificate") ||
                     it == "CertificateExpiredException" || it == "CertificateNotYetValidException"
             }
 

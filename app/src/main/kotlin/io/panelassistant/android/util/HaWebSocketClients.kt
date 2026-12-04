@@ -57,10 +57,7 @@ internal object HaWebSocketClients {
      */
     internal const val ROUTE_CONNECT_TIMEOUT_MS = 5_000L
 
-    /**
-     * Explicit trust material (for example a private CA). Never a verification bypass: certificate
-     * chain checks and hostname verification still run against whatever is supplied here.
-     */
+    /** Explicit trust material for callers that supply their own validated TLS context. */
     internal class TlsTrust(val socketFactory: SSLSocketFactory, val trustManager: X509TrustManager)
 
     /** DNS and socket attempts share the exact InetAddress objects supplied to OkHttp. */

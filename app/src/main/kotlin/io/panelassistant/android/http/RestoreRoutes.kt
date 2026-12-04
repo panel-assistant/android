@@ -1,7 +1,9 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.canonicalHaOrigin
+import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
+import io.panelassistant.android.canonicalHaOrigin
+import io.panelassistant.android.canonicalHaTrustOrigin
 import io.panelassistant.android.planOwnerChoices
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
@@ -511,10 +513,13 @@ internal class RestoreRoutes(
                     HttpStatusCode.ServiceUnavailable,
                 )
             }
+            val archivedHaUrl = plannedConfig.values["ha_url"]
+            val origin = call.origin
             if (dryRun) {
                 val preview = config.synchronizedTransaction {
                     configPlan.withAvailableLiveSettings(capabilities(), config.adbKeepOff)
                         .admitManagedSignIn(config)
+                        .admitCertificate(origin, archivedHaUrl)
                 }
                 requestAccepted = true
                 return call.respondText(
@@ -547,6 +552,7 @@ internal class RestoreRoutes(
                     ownerChoices = ownerChoices,
                     restorableIssues = restorableIssues,
                     stateSkipped = stateSkipped,
+                    finalizeConfig = { it.admitCertificate(origin, archivedHaUrl) },
                 )
             }
             job.invokeOnCompletion {
@@ -593,5 +599,26 @@ internal class RestoreRoutes(
         if (presentation == null) return legacyJson
         require(legacyJson.endsWith('}'))
         return legacyJson.dropLast(1) + ",\"presentation\":" + presentation.json() + "}"
+    }
+
+    /** Check the archive's certificate only once we know which HA address and sign-in will survive. */
+    private fun RestoreConfigPlan.admitCertificate(origin: CommandOrigin, archivedHaUrl: String?): RestoreConfigPlan {
+        val current = HaTrustedCertificatesAdmission.Current.of(config)
+        val key = HaTrustedCertificatesAdmission.KEY
+        val skippedAddress = archivedHaUrl != null && "ha_url" !in values &&
+            canonicalHaTrustOrigin(archivedHaUrl) != canonicalHaTrustOrigin(current.haUrl)
+        val requested = values[key]
+        val refusal = if (skippedAddress && requested != null) {
+            "skipped because the backup's Home Assistant address was not restored"
+                .takeIf { requested.trim() != current.certificates.trim() }
+        } else {
+            HaTrustedCertificatesAdmission.refusal(origin, values, current)
+        }
+        val plan = when {
+            refusal != null -> copy(values = values - key, warnings = warnings + "$key: $refusal", skipped = skipped + key)
+            skippedAddress -> copy(values = values - key)
+            else -> this
+        }
+        return plan.copy(values = HaTrustedCertificatesAdmission.withOriginChange(plan.values, current))
     }
 }

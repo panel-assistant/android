@@ -25,6 +25,7 @@ import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.Validation
+import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.Json
 import io.panelassistant.android.util.RendererPreparationCoordinator
@@ -87,16 +88,61 @@ internal class DirectConfigPost(
         // taken before the handover probe, which waits on the network: a save that lands during the
         // probe (an address typed while the handover was checking its own) must refuse this commit
         // rather than become its baseline and be overwritten.
-        val (admissionBaseline, currentHaUrl) = config.synchronizedTransaction {
-            directMutationValues() to config.haUrl
+        val (admissionBaseline, certificateBaseline) = config.synchronizedTransaction {
+            directMutationValues() to HaTrustedCertificatesAdmission.Current.of(config)
         }
+        val currentHaUrl = certificateBaseline.haUrl
         val admissionBaselineHash = io.panelassistant.android.config.ConfigHash.of(admissionBaseline)
+        val offeredHaUrl = normalizedPost["ha_url_handover"]
         // Settle a handed-over Home Assistant URL before anything else looks at `ha_url`: every
         // admission decision below reads the posted parameters, and a handover that verified is an
         // ordinary `ha_url` write from here on.
         val handoverPost = onboarding.augmentPostWithVerifiedHandover(normalizedPost, currentHaUrl)
-        val p = handoverPost.parameters
+        var p = handoverPost.parameters
+        // Judged on the rewritten parameters: on a configured panel a handover is dropped but anything posted with
+        // it is still carried, so only what this save would actually write decides.
+        val ignored = ArrayList<String>()
+        val refusal = HaTrustedCertificatesAdmission.refusal(
+            call.origin, p.names().associateWith { p[it].orEmpty() }, certificateBaseline,
+        )
+        val primaryTlsHost = HaServerTrust.httpsHostOf(offeredHaUrl)
+        val configuredHaUrl = p["ha_url"] ?: currentHaUrl
+        val effectiveHaUrl = configuredHaUrl.ifBlank { p["ha_url_handover"] ?: certificateBaseline.handoverUrl }
+        val unrelatedCertificate = !offeredHaUrl.isNullOrBlank() && HaTrustedCertificatesAdmission.KEY in p &&
+            (primaryTlsHost == null || primaryTlsHost != HaServerTrust.httpsHostOf(effectiveHaUrl))
+        if (refusal != null || unrelatedCertificate) {
+            if (refusal != null && offeredHaUrl.isNullOrBlank()) {
+                call.respondText(
+                    """{"ok":false,"error":${Json.str(HaTrustedCertificatesAdmission.REFUSAL_CODE)},"message":${Json.str(refusal)}}""",
+                    ContentType.Application.Json,
+                    HttpStatusCode.Forbidden,
+                )
+                return
+            }
+            // An explicit address can survive a failed probe, and an alternate can answer instead.
+            // Keep the supplied certificate only when its primary HTTPS host owns the final binding.
+            Log.w(TAG, "config: ignored ${HaTrustedCertificatesAdmission.KEY} from Home Assistant handover")
+            val kept = p
+            p = io.ktor.http.Parameters.build {
+                for (name in kept.names()) {
+                    if (name != HaTrustedCertificatesAdmission.KEY) kept.getAll(name).orEmpty().forEach { append(name, it) }
+                }
+            }
+            ignored += HaTrustedCertificatesAdmission.KEY
+        }
+        if (HaTrustedCertificatesAdmission.clearsOnOriginChange(
+                p.names().associateWith { p[it].orEmpty() }, certificateBaseline,
+            )
+        ) {
+            val moving = p
+            p = io.ktor.http.Parameters.build {
+                appendAll(moving)
+                append(HaTrustedCertificatesAdmission.KEY, "")
+            }
+        }
         val postedValues = p.names().associateWith { p[it].orEmpty() }
+        val writesTrustBinding = "ha_url" in postedValues || "ha_url_handover" in postedValues ||
+            HaTrustedCertificatesAdmission.KEY in postedValues
         SettingsRegistry.automaticBrightnessBoundsError(
             postedValues, config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,
         )?.let { reason ->
@@ -263,7 +309,10 @@ internal class DirectConfigPost(
                         return@synchronizedTransaction false
                     }
                     val currentValues = directMutationValues()
-                    if (io.panelassistant.android.config.ConfigHash.of(currentValues) != admissionBaselineHash ||
+                    // The effective settings hash omits the pending handover address. Compare the
+                    // complete trust binding before using admission or its derived certificate clear.
+                    if ((writesTrustBinding && HaTrustedCertificatesAdmission.Current.of(config) != certificateBaseline) ||
+                        io.panelassistant.android.config.ConfigHash.of(currentValues) != admissionBaselineHash ||
                         SettingsRegistry.automaticBrightnessBoundsError(
                             postedValues, config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,
                         ) != null
@@ -296,9 +345,11 @@ internal class DirectConfigPost(
                             p["ui_language"]?.let(NativeLocale::apply)
                         },
                     ) {
-                    // Every registered setting that changed is written once, here; the bespoke writes
-                    // below are only for keys with no spec, coupled groups and live keys.
-                    stageDirectConfigRegistryValues(config, postedValues, mutationPlan.changedKeys)
+                    // An explicitly supplied PEM also accompanies a rebind when its bytes match the old PEM.
+                    val registryKeys = if (HaTrustedCertificatesAdmission.KEY in postedValues) {
+                        mutationPlan.changedKeys + HaTrustedCertificatesAdmission.KEY
+                    } else mutationPlan.changedKeys
+                    stageDirectConfigRegistryValues(config, postedValues, registryKeys)
                     // Commit the coupled range before either live handler schedules a new evaluation.
                     p["auto_brightness_minimum_percent"]?.toInt()?.let(config::setAutoBrightnessMinimumPercent)
                     p["auto_brightness_maximum_percent"]?.toInt()?.let(config::setAutoBrightnessMaximumPercent)
@@ -481,7 +532,7 @@ internal class DirectConfigPost(
             return
         }
         if (mutationPlan.isNoOp) {
-            respondConfigMutation(call, "no-op", emptyList(), emptyList(), emptyList(), null)
+            respondConfigMutation(call, "no-op", emptyList(), emptyList(), emptyList(), null, ignored = ignored)
             return
         }
         // Ordinary preferences are named only after committed read-back matches the normalized request.
@@ -527,6 +578,7 @@ internal class DirectConfigPost(
                 liveRejected,
                 failureMessage,
                 HttpStatusCode.InternalServerError,
+                ignored,
             )
             return
         }
@@ -557,6 +609,7 @@ internal class DirectConfigPost(
             emptyList(),
             pendingMessage ?: handoverMessage ?: portMessage,
             if (livePending.isEmpty()) HttpStatusCode.OK else HttpStatusCode.Accepted,
+            ignored,
         )
         } finally {
             InstallProgress.finishConfigMutation(configMutationTicket)
@@ -609,18 +662,27 @@ internal class DirectConfigPost(
         rejected: List<String>,
         message: String?,
         httpStatus: HttpStatusCode = HttpStatusCode.OK,
+        /** Posted keys this save did not write, each refused by [HaTrustedCertificatesAdmission]. */
+        ignored: List<String> = emptyList(),
     ) {
         val resolvedMessage = message ?: when (status) {
             "no-op" -> "No settings changed."
             else -> "Settings saved."
+        }
+        // A form post (Panel Assistant's handover) gets HTML, so the header carries the same note there.
+        if (ignored.isNotEmpty()) {
+            call.response.headers.append(
+                IGNORED_HEADER, ignored.joinToString(",") { "$it=${HaTrustedCertificatesAdmission.REFUSAL_CODE}" },
+            )
         }
         val jsonResponse = configMutationWantsJson(
             call.request.headers["Accept"],
             call.request.headers["Content-Type"],
         )
         if (jsonResponse) {
+            val body = configJson(status, applied, pending, rejected, resolvedMessage)
             call.respondText(
-                configJson(status, applied, pending, rejected, resolvedMessage),
+                if (ignored.isEmpty()) body else "{" + ignoredJson(ignored) + "," + body.removePrefix("{"),
                 ContentType.Application.Json,
                 httpStatus,
             )
@@ -635,5 +697,13 @@ internal class DirectConfigPost(
 
     private companion object {
         const val TAG = "ha-paneld/http"
+
+        /** Names each posted key a save ignored, as `key=code`. */
+        const val IGNORED_HEADER = "X-ha-paneld-Ignored"
+
+        /** `"ignored":[keys],"ignored_reasons":{key:code}`: machine-readable, so Panel Assistant and logs see it. */
+        fun ignoredJson(keys: List<String>): String =
+            "\"ignored\":[${keys.joinToString(",") { Json.str(it) }}]," +
+                "\"ignored_reasons\":{${keys.joinToString(",") { "${Json.str(it)}:${Json.str(HaTrustedCertificatesAdmission.REFUSAL_CODE)}" }}}"
     }
 }
