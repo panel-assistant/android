@@ -14,6 +14,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -177,22 +178,34 @@ class ManagedSettingsCommitBoundaryTest {
      * admitted, and both gestures leave the panel's own choices.
      */
     @Test fun aResetWaitsForAnotherCommitWithinItsDeadline() = runBlocking {
-        holdTheStore(heldMs = 6_500, deadlineMs = 10_000) { second, gestures ->
+        holdTheStore(heldMs = 6_500, deadlineMs = 10_000) { second, gestures, _ ->
             assertNull(second)
             assertEquals("""{"wave":"wake"}""", gestures)
         }
     }
 
+    /**
+     * The waiting Reset wakes as the store is let go, not at its next poll, so it can use the last of its
+     * request's time (a release just before the deadline still clears the gesture).
+     */
+    @Test fun aWaitingResetWakesWhenTheStoreIsLetGo() = runBlocking {
+        holdTheStore(heldMs = 300, deadlineMs = 10_000) { second, gestures, tookMs ->
+            assertNull(second)
+            assertEquals("""{"wave":"wake"}""", gestures)
+            assertTrue("took $tookMs ms after a 300 ms hold", tookMs < 800)
+        }
+    }
+
     /** A Reset whose request deadline passes while the store is still held answers expired and changes nothing. */
     @Test fun aResetGivesUpAtItsDeadline() = runBlocking {
-        holdTheStore(heldMs = 1_500, deadlineMs = 500) { second, gestures ->
+        holdTheStore(heldMs = 1_500, deadlineMs = 500) { second, gestures, _ ->
             assertEquals(io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_EXPIRED, second)
             assertEquals("""{"edge_left":"back","wave":"wake"}""", gestures)
         }
     }
 
     /** The first Reset (two_down) holds the store in its reconfiguration for [heldMs]; a second (edge_left) runs meanwhile. */
-    private suspend fun holdTheStore(heldMs: Long, deadlineMs: Long, check: (String?, String) -> Unit) = kotlinx.coroutines.coroutineScope {
+    private suspend fun holdTheStore(heldMs: Long, deadlineMs: Long, check: (String?, String, Long) -> Unit) = kotlinx.coroutines.coroutineScope {
         PaneldServerHttpFixture().use { fixture ->
             fixture.config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Managed settings panel")
             fixture.config.setRaw(requireNotNull(SettingsRegistry.spec(OWN)), """{"edge_left":"back","two_down":"launcher","wave":"wake"}""")
@@ -209,9 +222,10 @@ class ManagedSettingsCommitBoundaryTest {
             val releaser = Thread { Thread.sleep(heldMs); release.countDown() }.apply { start() }
             val received = System.nanoTime()
             val second = reset(fixture, "edge_left", admit = { System.nanoTime() - received <= deadlineMs * 1_000_000 }, commit = realCommit(fixture))
+            val tookMs = (System.nanoTime() - received) / 1_000_000
             releaser.join(30_000)
             assertNull(first.await())
-            check(second, fixture.config.gestureOverrides)
+            check(second, fixture.config.gestureOverrides, tookMs)
         }
     }
 

@@ -3,11 +3,13 @@ package io.panelassistant.android.panelassistant
 import io.panelassistant.android.HaConnectionRoute
 import io.panelassistant.android.gesture.PanelGestures
 import io.panelassistant.android.sensors.HaApiSession
+import io.panelassistant.android.util.InstallProgress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -117,8 +119,11 @@ internal object PanelAssistantManagedSettings {
     const val CLEAR_GESTURE_OVERRIDE = "gesture_override_clear"
     val KEYS: Set<String> = setOf("voice_enabled", "voice_wake_words", "friendly_name", CLEAR_GESTURE_OVERRIDE)
 
-    /** How often a Reset tries the settings store again while another commit holds it. */
-    private const val CLEAR_RETRY_MS = 100L
+    /**
+     * A Reset turned away by another commit holding the settings store wakes when that commit lets the store go
+     * ([InstallProgress.releases]); this is only its fallback, for a refusal no release ends.
+     */
+    private const val CLEAR_FALLBACK_MS = 1_000L
 
     /**
      * [validate] is the Configure page's own admission, returning the normalized values or null when it
@@ -151,8 +156,8 @@ internal object PanelAssistantManagedSettings {
      * Remove [trigger] from the panel's own choices. The commit goes ahead only if those choices are still the
      * ones read, checked under the store's lock, so two Resets, or a Reset beside an edit on the panel, never
      * write back a map that drops the other change. A commit that did not apply (the choices changed, or another
-     * commit, such as a second Reset or a Restore preview, held the store) is read and tried again for as long as
-     * [admit] holds: the request's own deadline and session.
+     * commit, such as a second Reset or a Restore preview, held the store) is read and tried again, at once or as
+     * soon as the store is let go, for as long as [admit] holds: the request's own deadline and session.
      */
     private suspend fun clearGesture(
         trigger: String,
@@ -162,6 +167,8 @@ internal object PanelAssistantManagedSettings {
         ownGestures: () -> String,
     ): String? {
         while (true) {
+            // Taken before the attempt, so a release between the refusal and the wait still wakes it.
+            val releases = InstallProgress.releases.value
             val read = ownGestures()
             val own = PanelGestures.fromJson(read)
             if (trigger !in own) return null
@@ -169,7 +176,9 @@ internal object PanelAssistantManagedSettings {
                 ?: return PanelAssistantCommandProcessor.CODE_INVALID_VALUE
             if (commit(accepted) { admit() && ownGestures() == read }) return null
             if (!admit()) return PanelAssistantCommandProcessor.CODE_EXPIRED
-            kotlinx.coroutines.delay(CLEAR_RETRY_MS)
+            // The choices changed under it: read them again now. Otherwise the store was held: wait for its release.
+            if (ownGestures() != read) continue
+            kotlinx.coroutines.withTimeoutOrNull(CLEAR_FALLBACK_MS) { InstallProgress.releases.first { it != releases } }
         }
     }
 }
