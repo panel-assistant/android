@@ -811,7 +811,7 @@
   // pipeline picker keeps a pipeline Home Assistant no longer offers.
   function gestureMenuWith(value) {
     var groups = gestureMenuGroups();
-    var known = value === "none" || groups.some(function (g) { return g[2].some(function (o) { return o[0] === value; }); });
+    var known = value === "none" || value === "ignore" || groups.some(function (g) { return g[2].some(function (o) { return o[0] === value; }); });
     if (value && !known) {
       var kind = value.indexOf(":") > 0 ? value.slice(0, value.indexOf(":")) : "";
       var target = kind ? value.slice(kind.length + 1) : value;
@@ -1019,14 +1019,17 @@
       summary: cfg.i18nText("configure.gestures.set_summary", "Choose a gesture to do something different here. Everything else follows All panels."),
       summaryLanguage: f.labelLanguage
     }));
-    setRow.classList.add("gesture-set");
     if (cfg.gesturesCatalog === false) {
       var unavailable = cfg.el("small", { class: "gesture-unavailable", text: cfg.i18nText("configure.gestures.unavailable", "The All panels gestures could not be read from this panel.") });
       var setLabel = setRow.querySelector(".flabel");
       setLabel.insertBefore(unavailable, setLabel.querySelector(".cfg-row-message"));
     }
     var preview = gestureAddPreview(f);
-    if (preview) setRow.appendChild(preview);
+    if (preview) {
+      // The chosen gesture's name fills the menu; on a phone the menu then goes under the label (info.css).
+      setRow.classList.add("gesture-set");
+      setRow.appendChild(preview);
+    }
     nodes.push(setRow);
     if (!gestureCatalog()) return nodes;
     var followed = triggers.filter(function (t) {

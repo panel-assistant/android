@@ -202,6 +202,7 @@ browserTest('Off leaves a gesture to the dashboard and Nothing catches it; a wav
   const row = card(page).locator('#cfg-gesture_overrides-two_down');
   await assert.doesNotReject(row.locator('.gesture-status', { hasText: 'All panels:' }).waitFor());
   assert.equal(await row.locator('select option:checked').textContent(), 'Nothing');
+  assert.equal(await row.locator('select option[value="ignore"]').count(), 1, 'Nothing is a known action, not an unlisted target');
   assert.equal(await row.locator('.flabel small.fsum').last().textContent(), 'Caught and ignored: the dashboard does not see it.');
   assert.deepEqual(await card(page).locator('#cfg-gesture_overrides-wave select > option').allTextContents(), ['Off']);
 

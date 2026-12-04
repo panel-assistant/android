@@ -324,6 +324,14 @@ class PanelGestureTouchTest {
         assertEquals("{\"wave\":\"none\"}", waking.own())
         waking.switchWave(true)
         assertEquals("{}", waking.own())
+
+        // All panels: Nothing caught on the wave, which is the same as off. On is this panel's own Wake.
+        val ignoring = config(wakeOnWave = false).override("{}").applyFleet(mapOf(PanelGestures.WAVE to PanelGestures.IGNORE))
+        assertFalse(ignoring.wakeOnWave)
+        ignoring.switchWave(true)
+        assertEquals("{\"wave\":\"wake\"}", ignoring.own())
+        ignoring.switchWave(false)
+        assertEquals("{}", ignoring.own())
     }
 
     @Test fun thePanelsOwnWaveRunsAndResetFollowsAllPanels() {

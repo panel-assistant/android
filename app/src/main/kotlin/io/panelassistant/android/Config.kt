@@ -1620,7 +1620,7 @@ class Config private constructor(
             val shared = io.panelassistant.android.gesture.PanelGestures.effective(io.panelassistant.android.gesture.PanelGestures.WAVE, io.panelassistant.android.gesture.PanelGestureRuntime.fleet(this))
             val on = normalized.toBoolean()
             val choice = when {
-                on == (shared != io.panelassistant.android.gesture.PanelGestures.NONE) -> null
+                on == (shared != io.panelassistant.android.gesture.PanelGestures.NONE && shared != io.panelassistant.android.gesture.PanelGestures.IGNORE) -> null
                 on -> io.panelassistant.android.gesture.PanelGestures.WAKE
                 else -> io.panelassistant.android.gesture.PanelGestures.NONE
             }

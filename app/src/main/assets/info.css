@@ -657,7 +657,7 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 .gesture-preview .gx{margin:0}
 .gesture-preview p{margin:0 0 8px;font-size:.85em;color:var(--text-soft)}
 .cfg-help-body .gx{max-width:180px}
-/* A chosen gesture's name fills the Set for this panel menu, so on a phone the menu goes under the label rather than squeezing it. */
+/* While a gesture is chosen its name fills the Set for this panel menu, so on a phone the menu goes under the label rather than squeezing it. */
 .frow.gesture-set .flabel{min-width:min(12em,100%)}
 @media (max-width:420px){.gesture-preview{grid-template-columns:96px minmax(0,1fr)}}
 /* component:end */
