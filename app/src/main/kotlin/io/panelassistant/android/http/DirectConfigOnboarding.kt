@@ -3,6 +3,7 @@ package io.panelassistant.android.http
 import android.util.Log
 import io.panelassistant.android.Config
 import io.panelassistant.android.haUrl
+import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.util.closeBody
 import io.ktor.http.Parameters
 import kotlinx.coroutines.CancellationException
@@ -37,12 +38,18 @@ internal class DirectConfigOnboarding(private val config: Config) {
     suspend fun augmentPostWithVerifiedHandover(
         posted: Parameters,
         currentHaUrl: String = config.haUrl,
-    ): HandoverConfigPost =
-        rewritePostForHandover(posted, currentHaUrl) { offered ->
-            (withTimeoutOrNull(HaUrlHandover.PROBE_DEADLINE_MS) { verifyHandedOverHaUrl(offered) }
+    ): HandoverConfigPost {
+        val primaryHost = HaServerTrust.httpsHostOf(posted["ha_url_handover"])
+        val delivered by lazy { HaServerTrust.parsePem(posted[HaServerTrust.SETTING_KEY]) }
+        return rewritePostForHandover(posted, currentHaUrl) { offered ->
+            val snapshot = if (primaryHost != null && primaryHost == HaServerTrust.httpsHostOf(offered)) {
+                delivered.takeIf { it.isNotEmpty() }?.let { HaServerTrust.Snapshot(primaryHost, it) }
+            } else null
+            (withTimeoutOrNull(HaUrlHandover.PROBE_DEADLINE_MS) { verifyHandedOverHaUrl(offered, snapshot) }
                 ?: HaUrlHandover.Outcome.TIMEOUT)
                 .also { Log.i(TAG, "config: handed-over Home Assistant URL verification ${it.name.lowercase()}") }
         }
+    }
 
     /**
      * One bounded unauthenticated `GET {url}/auth/providers` from the panel itself.
@@ -51,14 +58,21 @@ internal class DirectConfigOnboarding(private val config: Config) {
      * no "Login attempt failed" notification. See [HaUrlHandover] for why anything else answering,
      * including a bare 200, is a failure.
      */
-    private suspend fun verifyHandedOverHaUrl(url: String): HaUrlHandover.Outcome {
+    private suspend fun verifyHandedOverHaUrl(
+        url: String,
+        trust: HaServerTrust.Snapshot?,
+    ): HaUrlHandover.Outcome {
         val probe = HaUrlHandover.probeUrl(url) ?: return HaUrlHandover.Outcome.INVALID
         val connection = runCatching { java.net.URL(probe).openConnection() as java.net.HttpURLConnection }
             .getOrElse { return HaUrlHandover.classifyFailure(it) }
         // Not a child of the caller: blocking socket I/O ignores cancellation, and closing a connection
         // mid-body can itself block while the JDK drains it, so a deadline or a preferred address
         // answering first returns at once and the connection is closed off the caller's path.
-        val io = ioScope.async { readProbe(connection) }
+        val io = ioScope.async {
+            // HttpURLConnection handshakes on this I/O thread with the as-yet uncommitted certificate.
+            if (trust != null) HaServerTrust.withSnapshot(trust) { readProbe(connection) }
+            else readProbe(connection)
+        }
         return try {
             io.await()
         } catch (cancelled: CancellationException) {

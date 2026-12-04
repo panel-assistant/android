@@ -447,9 +447,11 @@
     // Browser sign-in returns to the panel's own address, which Panel Assistant's sidebar cannot reach, and the
     // integration never signs a panel in; embedded, only the on-panel route is offered.
     var embedded = document.body.hasAttribute("data-embedded");
-    var browserRoute = embedded ? null : el("div", { class: "wiz-route recommended" }, [
+    var deliveredCertificate = journey.ha_certificate_delivered === true;
+    var browserRoute = embedded ? null : el("div", { class: deliveredCertificate ? "wiz-route" : "wiz-route recommended" }, [
       el("b", { text: i18nText("setup.sign_in.browser.title", "Sign in from this browser") }),
-      el("span", { class: "pill", text: i18nText("setup.sign_in.recommended", "recommended") }),
+      deliveredCertificate ? null : el("span", { class: "pill", text: i18nText("setup.sign_in.recommended", "recommended") }),
+      deliveredCertificate ? el("p", { text: i18nText("setup.sign_in.certificate", "If this browser can’t verify Home Assistant’s certificate, sign in on the panel.") }) : null,
       el("p", { text: i18nText("setup.sign_in.browser.explanation", "You’ll get the Home Assistant login here — sign in as whichever account you want the panel to use. You’ll leave this page and come back automatically.") }),
       el("p", { class: "muted", text: i18nText("setup.sign_in.browser.account_note", "If this browser is already signed in to Home Assistant, the panel may connect as you. To keep the panel on its own account, sign in as that account when the login appears.") }),
       el("button", { class: "wiz-primary", type: "button", text: i18nText("setup.sign_in.browser.action", "Sign in from this browser"), onclick: function (e) {

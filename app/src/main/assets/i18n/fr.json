@@ -10478,6 +10478,16 @@
       "state": "machine-cross-checked",
       "text": "Expiration du jeton d’accès HA"
     },
+    "settings.ha_trusted_certificates.help": {
+      "text": "Panel Assistant transmet le certificat présenté par Home Assistant. Le panneau lui fait confiance uniquement pour l’adresse de Home Assistant et seulement si le magasin de certificats d’Android ne lui fait pas confiance.",
+      "sourceHash": "9d5c25c6fefbd41932d6aaf27a591f381adaf0c1116f28c4e2926dc9bb7ce4f3",
+      "state": "machine-cross-checked"
+    },
+    "settings.ha_trusted_certificates.label": {
+      "text": "Certificat de Home Assistant",
+      "sourceHash": "2dce56e8046e60615a87712165e25844ceb9ec1fdd34901eb0b47e7b85040df2",
+      "state": "machine-cross-checked"
+    },
     "settings.ha_url.help": {
       "sourceHash": "40a81730fa85a59b7700f7979f11fa32decd4fb16d42f44036e4262862a47747",
       "state": "machine-cross-checked",
@@ -11701,6 +11711,11 @@
     "setup.sign_in.browser.title": {
       "text": "Se connecter depuis ce navigateur",
       "sourceHash": "2156d3d0ffec67754113b031381746b97f114d4f288f7ef1440cca95d4de94ad",
+      "state": "machine-cross-checked"
+    },
+    "setup.sign_in.certificate": {
+      "text": "Si ce navigateur ne peut pas vérifier le certificat Home Assistant, connectez-vous sur le panneau.",
+      "sourceHash": "a6753d12d081702b787ada17475e5836baf46ffdbd644d9e9828e8836fa2b1d5",
       "state": "machine-cross-checked"
     },
     "setup.sign_in.lead": {

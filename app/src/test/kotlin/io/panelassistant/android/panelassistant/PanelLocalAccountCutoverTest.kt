@@ -352,7 +352,7 @@ class PanelLocalAccountCutoverTest {
                     HaConnectionAdvertisement(INSTANCE, ADMIN_USER, listOf(peer.url)), "setup-entry"))
                 // The owner could only reach the configured proxy's foreign Core during setup.
                 configured.instance = "e".repeat(32)
-                val serving = checkNotNull(HaConnectionRoutes.resolve(config, configured.trust))
+                val serving = checkNotNull(HaConnectionRoutes.resolve(config, configured.trust).route)
                 assertEquals(peer.url, serving.url)
                 assertEquals(configured.url, serving.owner.url)
 
@@ -406,7 +406,7 @@ class PanelLocalAccountCutoverTest {
         withCutover(origin = Endpoint::httpUrl) { configured, _, config, _, reopened ->
             // A transport failure demotes the owner's HTTP address in the actual route manager.
             HaConnectionRoutes.failed(config, HaConnectionRoutes.current(config))
-            val serving = checkNotNull(HaConnectionRoutes.resolve(config, configured.trust))
+            val serving = checkNotNull(HaConnectionRoutes.resolve(config, configured.trust).route)
             assertEquals(configured.url, serving.url)
             assertEquals(configured.httpUrl, serving.owner.url)
 

@@ -69,6 +69,7 @@ internal object StubEndpoints {
         // 2. The pages, 3. health, 4. diag, 5. the door, 6. blobs; and the sign-in navigations.
         (PAGES.keys + HEALTH + DIAG + UI + BLOB + SIGN_IN).forEach { add(HttpMethod.Get to it) }
         add(HttpMethod.Put to BLOB)
+        add(HttpMethod.Post to HA_CERTIFICATE_RECOVERY_TARGET)
     }
 
     /** Step 1 of section 20.8: retired in every build, whatever the method. */

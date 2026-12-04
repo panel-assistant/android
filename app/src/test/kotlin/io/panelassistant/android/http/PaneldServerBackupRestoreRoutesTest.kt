@@ -11,8 +11,17 @@ import io.panelassistant.android.device.profile.ProfileRef
 import io.panelassistant.android.device.profile.ProfileSelection
 import io.panelassistant.android.device.profile.ProfileStatus
 
+import io.panelassistant.android.CommandOrigin
+import io.panelassistant.android.Config
+import io.panelassistant.android.HaConnectionAdvertisement
+import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.ManageReply
+import io.panelassistant.android.commitPanelLocalAccount
+import io.panelassistant.android.haAuthSnapshot
+import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.security.HaServerTrust
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 import io.ktor.client.plugins.websocket.webSocket
@@ -46,6 +55,80 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PaneldServerBackupRestoreRoutesTest {
+    @Test fun `LAN restore preview admits only settings for the retained managed sign-in`() {
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            val currentUrl = "https://current-ha.test"
+            val instance = "a".repeat(32)
+            val user = "c".repeat(32)
+            val key = HaServerTrust.SETTING_KEY
+            fun certificate(name: String): String = HaServerTrust.toPem(HaServerTrust.parsePem(
+                checkNotNull(javaClass.getResource("/ha-server-trust/$name.pem")).readText(),
+            ))
+            val currentCertificate = certificate("selfA")
+            assertTrue(config.setHaConnection(currentUrl, "initial-access"))
+            assertTrue(HaConnectionRoutes.learn(
+                config, HaConnectionRoutes.current(config),
+                HaConnectionAdvertisement(instance, "b".repeat(32), listOf(currentUrl)),
+            ))
+            assertTrue(config.commitPanelLocalAccount(
+                HaConnectionRoutes.current(config),
+                config.haAuthSnapshot().copy(accessToken = "managed-access", refreshToken = "managed-refresh"),
+                instance, user,
+            ) { true })
+            config.setRaw(requireNotNull(SettingsRegistry.spec(key)), currentCertificate)
+            val currentSignIn = config.haAuthSnapshot()
+            testApplication {
+                application {
+                    intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
+                        context.mutableOriginConnectionPoint.remoteAddress = "192.168.50.20"
+                    }
+                    fixture.mount(this)
+                }
+                for (archivedCertificate in listOf(certificate("selfB"), null)) {
+                    val archived = JSONObject().put("ha_url", "https://archived-ha.test")
+                        .put("friendly_name", "Restored name")
+                    archivedCertificate?.let { archived.put(key, it) }
+                    val backup = JSONObject().put("kind", "ha-paneld-backup")
+                        .put("schema", SettingsRegistry.SCHEMA).put("config", archived).toString()
+                    val response = client.post("/api/v1/restore?dry_run=1") { setBody(backup) }
+                    val body = response.bodyAsText()
+                    assertEquals(body, HttpStatusCode.OK, response.status)
+                    val preview = JSONObject(body)
+                    assertEquals(body, 1, preview.getInt("config_keys"))
+                    assertEquals(archivedCertificate != null, preview.getJSONArray("config_skipped").toString().contains(key))
+                    assertEquals(currentSignIn, config.haAuthSnapshot())
+                    assertTrue(config.stringPref(key) == currentCertificate)
+                }
+            }
+        }
+    }
+
+    @Test fun `a backup with the same IPv6 origin cannot replace trust through a peer restore`() {
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            val currentUrl = "https://[2001:db8::1]"
+            val key = HaServerTrust.SETTING_KEY
+            fun certificate(name: String) = HaServerTrust.toPem(HaServerTrust.parsePem(
+                checkNotNull(javaClass.getResource("/ha-server-trust/$name.pem")).readText(),
+            ))
+            val currentCertificate = certificate("selfA")
+            assertTrue(config.setHaConnection(currentUrl, "access-token"))
+            config.setRaw(requireNotNull(SettingsRegistry.spec(key)), currentCertificate)
+            testApplication {
+                application { fixture.mount(this) }
+                val backup = JSONObject().put("kind", "ha-paneld-backup").put("schema", SettingsRegistry.SCHEMA)
+                    .put("config", JSONObject().put("ha_url", "https://[2001:0db8:0:0:0:0:0:1]:443").put(key, certificate("selfB")))
+                val response = client.post("/api/v1/restore?dry_run=1") { setBody(backup.toString()) }
+                val body = response.bodyAsText()
+                assertEquals(body, HttpStatusCode.OK, response.status)
+                assertEquals(key, JSONObject(body).getJSONArray("config_skipped").getString(0))
+            }
+            assertEquals(currentUrl, config.haAuthSnapshot().url)
+            assertEquals(currentCertificate, config.stringPref(key))
+        }
+    }
+
     @Test fun `full mount requires an explicit backup request before capture`() {
         PaneldServerHttpFixture().use { fixture ->
             testApplication {

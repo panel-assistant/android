@@ -36,6 +36,10 @@ import io.panelassistant.android.device.profile.RuntimeProfileRegistry
 import io.panelassistant.android.device.profile.testProfileDocument
 import io.panelassistant.android.http.ConfigValueProjection
 import io.panelassistant.android.i18n.CatalogueLoader
+import io.panelassistant.android.security.HaServerTrust
+import io.panelassistant.android.util.BorrowedRendererSettings
+import io.panelassistant.android.util.RendererPreparationCoordinator
+import io.panelassistant.android.util.RendererPreparationState
 import java.io.File
 import java.nio.file.Files
 import org.json.JSONArray
@@ -1595,6 +1599,42 @@ class ConfigTransactionTest {
         assertEquals("client", prefs.values["ha_client_id"])
         assertEquals(125, prefs.values["dashboard_zoom"])
         assertEquals(true, prefs.values["renderer_launch_pending"])
+    }
+
+    @Test fun borrowedRendererAdoptsOnlyItsOwnHandoverCertificate() {
+        val certificate = HaServerTrust.toPem(
+            HaServerTrust.parsePem(requireNotNull(javaClass.getResource("/ha-server-trust/selfA.pem")).readText()),
+        )
+        for ((companionUrl, expectedCertificate) in listOf(
+            "https://handover.example:8123/" to certificate,
+            "https://other.example:8123/" to "",
+        )) {
+            val prefs = fakePreferences(initial = mapOf(
+                "dashboard_package" to "builtin",
+                "ha_url_handover" to "https://handover.example:8123",
+                HaServerTrust.SETTING_KEY to certificate,
+            ))
+            val config = Config(prefs.instance)
+            val borrowed = BorrowedRendererSettings(companionUrl, "access", "refresh", 1234L, "client", 125)
+            val preparation = RendererPreparationCoordinator(
+                builtinPackage = "builtin",
+                state = { RendererPreparationState(config.dashboardPackage, config.haUrl, config.rendererLaunchPending) },
+                borrow = { borrowed },
+                persist = {
+                    config.setBorrowedRendererSettings(
+                        it.url, it.accessToken, it.refreshToken, it.tokenExpiry, it.clientId, it.zoom,
+                    )
+                },
+            )
+
+            assertEquals(RendererPreparationCoordinator.Result.PREPARED, preparation.prepareIfNeeded())
+
+            val restarted = Config(prefs.instance)
+            assertEquals(companionUrl.trimEnd('/'), restarted.haUrl)
+            assertEquals(borrowed.accessToken, restarted.haToken)
+            assertEquals(borrowed.refreshToken, restarted.haRefreshToken)
+            assertEquals(companionUrl, expectedCertificate, restarted.stringPref(HaServerTrust.SETTING_KEY))
+        }
     }
 
     @Test fun failedBorrowedRendererCommitPublishesNothing() {

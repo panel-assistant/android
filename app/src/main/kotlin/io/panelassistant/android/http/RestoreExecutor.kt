@@ -75,6 +75,7 @@ internal class RestoreExecutor(
         ownerChoices: OwnerChoicesPlan = OwnerChoicesPlan(emptyMap()),
         restorableIssues: List<io.panelassistant.android.persistence.DashboardIgnoredIssue> = emptyList(),
         stateSkipped: Int = 0,
+        finalizeConfig: (RestoreConfigPlan) -> RestoreConfigPlan = { it },
     ) {
         val (before, initialRoute) = config.synchronizedTransaction {
             currentValues() to HaConnectionRoutes.current(config)
@@ -88,6 +89,7 @@ internal class RestoreExecutor(
         val admittedPlan = config.synchronizedTransaction {
             configPlan.withAvailableLiveSettings(executionCapabilities, before["adb_keep_off"] == "true")
                 .admitSignIn(config, nowEpochSec())
+                .let(finalizeConfig)
         }
         val acceptedValues = admittedPlan.values
         // Roll back sign-in only if this restore wrote it. In particular, a settings-only

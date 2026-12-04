@@ -110,6 +110,9 @@ internal class LocalAdbRuntime(
     // Only accessed under effects. STATUS does not disclose the nonce required for renewal.
     private var armedNonce: String? = null
     private var loadedCustody = false
+    @Volatile private var acceptedSession: String? = null
+    @Volatile private var sessionEndedAt: Long? = null
+    private var certificateRecoveryOpen = false
 
     init {
         if (leaseCustody != null && ownerOff() && !keepOff()) scope.launch(dispatcher) {
@@ -141,6 +144,8 @@ internal class LocalAdbRuntime(
         val (current, fresh, retainExistingLease) = RemoteDebugSecurityTransitionGate.withLock {
             val current = generation.incrementAndGet()
             this.granted = granted
+            acceptedSession = token
+            sessionEndedAt = null
             val retain = !granted && compatibleHistory && nonce.isNotEmpty()
             if (granted) compatibleHistory = true
             // A recovery an earlier session asked for is over once Panel Assistant has a new one.
@@ -163,6 +168,8 @@ internal class LocalAdbRuntime(
                     publish()
                     return@withEffects
                 }
+                // A compatible session can retry closure once the helper and network are ready.
+                certificateRecoveryOpen = false
                 val state = currentDaemon()
                 if (generation.get() == current && !keepOff()) {
                     if (state == null) leaseDiagnostics.skip("state_unavailable", "startup")
@@ -191,7 +198,9 @@ internal class LocalAdbRuntime(
                     try { withEffects {
                         leaseDiagnostics.lockWait(waitingSince)
                         if (generation.get() == current) {
-                            reconcileLocked(current, fresh, periodic = true) { leaseOperation = it }
+                            if (!certificateRecoveryOpen) {
+                                reconcileLocked(current, fresh, periodic = true) { leaseOperation = it }
+                            }
                             leaseOperation = "publish"
                             publish()
                         }
@@ -208,7 +217,8 @@ internal class LocalAdbRuntime(
     /**
      * The renewal step, under the effects queue: renew a lease that holds, or arm one the owner wants and this
      * session may arm. An interrupted upgrade give-back can retry while no newer owner choice has taken
-     * precedence. The helper refuses to arm over a recovery hold made by this session.
+     * precedence. The owner's choices and certificate recovery use separate operations in the same queue.
+     * The helper refuses to arm over a recovery hold made by this session.
      */
     private fun reconcileLocked(current: Long, fresh: String, periodic: Boolean, operation: (String) -> Unit) {
         val state = if (granted) currentDaemon() else readOwnerState()
@@ -326,7 +336,67 @@ internal class LocalAdbRuntime(
 
     /** Panel Assistant's recovery hold lasts only for the session that asked for it. */
     override fun sessionEnded(token: String) {
-        ManagedNetworkAdb.panelAssistantHold = false
+        RemoteDebugSecurityTransitionGate.withLock {
+            if (acceptedSession == token) {
+                sessionEndedAt = monotonicMs()
+                acceptedSession = null
+                ManagedNetworkAdb.panelAssistantHold = false
+            }
+        }
+    }
+
+    override fun certificateRecoveryWaitMs(): Long? {
+        val ended = sessionEndedAt ?: return null
+        if (!granted || !keepOff() || !ManagedNetworkAdb.managed) return null
+        return (CERTIFICATE_RECOVERY_AFTER_MS - (monotonicMs() - ended)).coerceAtLeast(0L)
+    }
+
+    /**
+     * Gives up a lease that is preventing certificate delivery. Renewal keeps that lease open until
+     * the owner closes it or the next compatible session arms a fresh lease.
+     */
+    override suspend fun recoverCertificate(admit: () -> Boolean) {
+        withContext(dispatcher) { withEffects {
+            val current = generation.get()
+            fun stillCurrent() = generation.get() == current && certificateRecoveryWaitMs() == 0L && admit()
+            if (!stillCurrent()) return@withEffects
+            val held = runCatching { readOwnerState() }.getOrNull() ?: return@withEffects
+            if (!held.managed || held.recoveryHold || held.securityUnverified || held.buildId != BuildConfig.HELPER_BUILD_ID) {
+                return@withEffects
+            }
+
+            var submitted = false
+            val answer = runCatching {
+                endpoint.recover(newNonce()) { write ->
+                    RemoteDebugSecurityTransitionGate.withLock {
+                        stillCurrent() && transition {
+                            if (!stillCurrent()) false else {
+                                // As in a give-back: the hold recovery leaves is not this lease's.
+                                forgetLeaseNonce()
+                                helperOpened(true)
+                                submitted = true
+                                write()
+                                true
+                            }
+                        }
+                    }
+                }
+            }.getOrNull()
+            if (!submitted) return@withEffects
+            val after = runCatching { readOwnerState() }.getOrNull()
+            val released = if (after != null) !after.managed else answer == true
+            RemoteDebugSecurityTransitionGate.withLock {
+                if (released && generation.get() == current) {
+                    sessionEndedAt = null
+                    certificateRecoveryOpen = true
+                }
+                if (after?.managed == true) runCatching { helperOpened(false) }
+            }
+            if (after != null) {
+                ManagedNetworkAdb.managed = after.managed
+                ManagedNetworkAdb.recoveryHold = after.recoveryHold
+            }
+        } }
     }
 
     /** The owner's Network ADB press, after Keep ADB off has been switched off: ADB reopens now. Only inside the
@@ -343,7 +413,10 @@ internal class LocalAdbRuntime(
     override fun reconcile() {
         check(effects.isLocked) { "the lease is armed for the owner only in an owner's turn" }
         val (current, fresh) = RemoteDebugSecurityTransitionGate.withLock { generation.get() to nonce }
-        if (fresh.isNotEmpty() && keepOff()) runCatching { reconcileLocked(current, fresh, periodic = false) {} }
+        if (fresh.isNotEmpty() && keepOff()) {
+            certificateRecoveryOpen = false
+            runCatching { reconcileLocked(current, fresh, periodic = false) {} }
+        }
         runCatching { publish() }
     }
 
@@ -586,6 +659,8 @@ internal class LocalAdbRuntime(
     }
 
     companion object {
+        const val CERTIFICATE_RECOVERY_AFTER_MS = 300_000L
+
         /** Fixed per-verb helper budgets; Panel Assistant never chooses them. HOME waits on the chooser. */
         val TYPED_COMMAND_TIMEOUT_MS: Map<String, Int> = mapOf(
             "PA_IDENTITY" to 15_000,

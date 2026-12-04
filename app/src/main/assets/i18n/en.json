@@ -33233,6 +33233,40 @@
       "softMaxChars": 32,
       "hardMaxChars": 40
     },
+    "settings.ha_trusted_certificates.help": {
+      "text": "The certificate Home Assistant serves, delivered by Panel Assistant. The panel trusts it for the Home Assistant address only, and only when Android's own certificate store does not.",
+      "sourceHash": "9d5c25c6fefbd41932d6aaf27a591f381adaf0c1116f28c4e2926dc9bb7ce4f3",
+      "surface": "settings",
+      "context": "Configure > Dashboard > Home Assistant certificate: supporting help for the ha_trusted_certificates setting.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.ha_trusted_certificates.label"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "Home Assistant",
+        "Panel Assistant",
+        "Android"
+      ],
+      "softMaxChars": 271,
+      "hardMaxChars": 362
+    },
+    "settings.ha_trusted_certificates.label": {
+      "text": "Home Assistant certificate",
+      "sourceHash": "2dce56e8046e60615a87712165e25844ceb9ec1fdd34901eb0b47e7b85040df2",
+      "surface": "settings",
+      "context": "Configure > Dashboard: label for the ha_trusted_certificates setting.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.ha_trusted_certificates.help"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "Home Assistant"
+      ],
+      "softMaxChars": 40,
+      "hardMaxChars": 60
+    },
     "settings.ha_url.help": {
       "text": "Built-in renderer: Home Assistant base URL, e.g. http://homeassistant.local:8123. Blank disables it.",
       "sourceHash": "40a81730fa85a59b7700f7979f11fa32decd4fb16d42f44036e4262862a47747",
@@ -37453,6 +37487,23 @@
       "frozen": [],
       "softMaxChars": 40,
       "hardMaxChars": 64
+    },
+    "setup.sign_in.certificate": {
+      "text": "If this browser can’t verify Home Assistant’s certificate, sign in on the panel.",
+      "sourceHash": "a6753d12d081702b787ada17475e5836baf46ffdbd644d9e9828e8836fa2b1d5",
+      "surface": "setup",
+      "context": "Setup sign-in guidance when Panel Assistant delivered a Home Assistant TLS certificate to this panel. A separate browser might not trust it.",
+      "risk": "setup",
+      "siblings": [
+        "setup.sign_in.browser.explanation",
+        "setup.sign_in.panel.explanation"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "Home Assistant"
+      ],
+      "softMaxChars": 100,
+      "hardMaxChars": 140
     },
     "setup.sign_in.lead": {
       "text": "The built-in dashboard needs permission to read your Home Assistant.",
