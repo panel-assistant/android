@@ -235,6 +235,7 @@ class SocketHttpParityMatrixTest {
             "page.entities" to "renders from the setup journey, which needs the device profile and an Android context",
             "page.info" to "renders from the setup journey, which needs the device profile and an Android context",
             "page.install" to "renders from the setup journey, which needs the device profile and an Android context",
+            "page.logs" to "served only to a plain HTTP browser; the socket refuses it by design, which PageRoutesHttpTest drives",
             "page.setup" to "renders from the setup journey, which needs the device profile and an Android context",
             "power_safety.repair" to "the fixture refuses a power-safety repair",
             "sensors" to "needs live sensor readings; the fixture's sensor reporter is allocated without them",
