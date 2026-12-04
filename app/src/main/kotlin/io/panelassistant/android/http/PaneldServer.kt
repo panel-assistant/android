@@ -1044,9 +1044,21 @@ class PaneldServer internal constructor(
         val (written, waiting) = rendererReconcile.withLock {
             val written = ArrayList<String>()
             var waiting = false
+            val groups = io.panelassistant.android.panelassistant.CentralGroup
+            // Nothing could be due even with every runtime capability present: no observation needed.
+            val anyDue = groups.ALL.any { it.plan(config, groups.ASSUMED_PRESENT).isNotEmpty() }
             // The panel's real capabilities decide which keys it offers; a fresh observation when none is cached.
-            val observed = withContext(Dispatchers.IO) { liveCapabilities(managementObservations.snapStaleOk().caps) }
-            val plan = io.panelassistant.android.panelassistant.CentralGroup.ALL.flatMap { group ->
+            // One that cannot be made now is waited for, like a refused value.
+            val observed = if (!anyDue) null else try {
+                withContext(Dispatchers.IO) { liveCapabilities(managementObservations.snapStaleOk().caps) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "central values wait for this panel's capabilities: $e")
+                waiting = true
+                null
+            }
+            val plan = if (observed == null) emptyList() else groups.ALL.flatMap { group ->
                 group.plan(config, observed).map { (key, value) -> Triple(group, key, value) }
             }
             for ((group, key, value) in plan) {

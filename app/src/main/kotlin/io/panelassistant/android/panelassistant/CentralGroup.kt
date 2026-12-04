@@ -43,6 +43,8 @@ internal open class CentralGroup(
      * from its stored value alone, so its reconcile only commits it, guarded under the store lock.
      */
     val reconcileThroughHandler: Set<String> = emptySet(),
+    /** Whether a section naming a key outside [KEYS] is refused whole, rather than the extra key ignored. */
+    private val strict: Boolean = false,
 ) {
     private fun spec(key: String): SettingSpec = requireNotNull(SettingsRegistry.spec(key)) { "unknown central key $key" }
 
@@ -52,6 +54,7 @@ internal open class CentralGroup(
      */
     fun parse(raw: Any?): Map<String, String>? {
         val json = raw as? JSONObject ?: return null
+        if (strict && json.keys().asSequence().any { it !in KEYS }) return null
         val values = LinkedHashMap<String, String>()
         for (key in KEYS) {
             val value = json.opt(key) ?: return null
@@ -103,6 +106,13 @@ internal open class CentralGroup(
         return spec.availableWhen(capabilities(config, observed))
     }
 
+    /**
+     * Whether [key] can be this panel's own: [available] with every runtime capability assumed present, so only the
+     * panel's profile (its navigation bars) decides. A runtime capability can read false for a while (root not yet
+     * reachable at a start), and a value kept then must not later be overwritten as one the panel was following.
+     */
+    fun offered(config: Config, key: String): Boolean = available(config, key, ASSUMED_PRESENT)
+
     /** The current stored value of [key], as the registry reports it. */
     fun current(config: Config, key: String): String = config.getRaw(spec(key))
 
@@ -133,7 +143,7 @@ internal open class CentralGroup(
         val fleet = fleet(config.prefs) ?: return
         val target = fleet[spec.key] ?: return
         if (normalized == config.getRaw(spec)) return
-        if (!available(config, spec.key)) return
+        if (!offered(config, spec.key)) return
         synchronized(staged) {
             staged.removeAll { it.first.get() == null }
             val index = staged.indexOfFirst { it.first.get() === editor }
@@ -208,20 +218,22 @@ internal open class CentralGroup(
         /** Every central group, in the order the panel records, reconciles and reports them. */
         val ALL: List<CentralGroup> get() = listOf(RendererCentral, SystemCentral)
 
+        /** Runtime capabilities assumed present: what [offered] and the reconcile's first look judge on. */
+        val ASSUMED_PRESENT = Capabilities(networkAdb = true)
+
         /** The group [key] belongs to; null for a setting no group holds. */
         fun of(key: String): CentralGroup? = ALL.firstOrNull { key in it.KEYS }
 
         /**
          * The capabilities availability is judged on: [observed] when the caller holds the panel's real ones, else
-         * the last the server observed ([Config.observedCapabilities], read without probing, as `Config.stage`
-         * runs under the store lock). The navigation facts come from the panel's profile either way. Before the
-         * first observation a runtime fact is not known to be missing, so it counts as present: a local write
-         * then keeps its value as the panel's own and a first record keeps every differing value. Reconcile, the
-         * only writer of All panels values, always passes the real capabilities, so nothing is written on a guess.
+         * the last the server observed ([Config.observedCapabilities], read without probing). The navigation facts
+         * come from the panel's profile either way. Before the first observation a runtime fact counts as present.
+         * Reconcile, the only writer of All panels values, always passes the real capabilities, so nothing is
+         * written on a guess; own-set upkeep uses [offered].
          */
         fun capabilities(config: Config, observed: Capabilities? = null): Capabilities {
             val known = observed ?: runCatching { config.observedCapabilities() }.getOrNull()
-            val base = known ?: Capabilities(networkAdb = true)
+            val base = known ?: ASSUMED_PRESENT
             return runCatching {
                 base.copy(hasNativeNavbar = config.hasNativeNavbar, hasAndroidStatusBar = config.hasAndroidStatusBar)
             }.getOrDefault(base)
@@ -263,6 +275,7 @@ internal object SystemCentral : CentralGroup(
     CLEAR_OWN = "system_own_clear",
     STATUS = "system_central",
     reconcileThroughHandler = setOf("adb_keep_off"),
+    strict = true,
 ) {
     const val UI_LANGUAGE = "ui_language"
     const val NOTIFICATIONS = SettingsRegistry.PANEL_NOTIFICATIONS_KEY

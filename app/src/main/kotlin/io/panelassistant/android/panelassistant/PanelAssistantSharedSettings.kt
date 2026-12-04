@@ -55,7 +55,7 @@ internal interface PanelAssistantSharedSettingsStore {
                     val own = when {
                         fleet == null -> emptySet()
                         group.fleet(config.prefs) == null -> group.firstOwn(
-                            fleet, { group.current(config, it) }, { group.available(config, it) },
+                            fleet, { group.current(config, it) }, { group.offered(config, it) },
                         )
                         else -> group.own(config.prefs)
                     }
