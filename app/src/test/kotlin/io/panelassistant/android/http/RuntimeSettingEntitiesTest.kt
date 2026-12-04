@@ -11,6 +11,7 @@ import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import io.panelassistant.android.Config
 import io.panelassistant.android.LiveSettingAuthority
+import io.panelassistant.android.autoSleep
 import io.panelassistant.android.autoSleepTouchDelaySeconds
 import io.panelassistant.android.presenceMode
 import io.panelassistant.android.config.Capabilities
@@ -41,8 +42,16 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
 
     private val timeout = java.util.concurrent.atomic.AtomicInteger(45_000)
 
-    private fun started(hasSystemBars: Boolean = true, hasProximity: Boolean = true, configure: (Config) -> Unit = {}): Rig = rig(
+    private fun started(
+        hasSystemBars: Boolean = true,
+        hasProximity: Boolean = true,
+        haAreaAssigned: () -> Boolean = { true },
+        commitsSucceed: () -> Boolean = { true },
+        configure: (Config) -> Unit = {},
+    ): Rig = rig(
         deviceSecure = false,
+        haAreaAssigned = haAreaAssigned,
+        commitsSucceed = commitsSucceed,
         hasSystemBars = hasSystemBars,
         hasProximity = hasProximity,
         screenOffTimeout = io.panelassistant.android.control.ScreenTimeoutController(
@@ -350,5 +359,42 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
         assertEquals(0, rig.autoSleepInputChanges.get())
         assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "presence", "off"))
         session.value("presence", "off")
+    }
+
+    /**
+     * Configure refuses to start following Home Assistant presence on a panel with no Area
+     * (`autoSleepRequiresHaAdmission`); Panel Assistant's Presence select and Auto-sleep switch make the same check.
+     */
+    @Test fun followingHomeAssistantPresenceNeedsAnAreaFromPanelAssistantToo() {
+        val area = java.util.concurrent.atomic.AtomicBoolean(false)
+        val rig = started(haAreaAssigned = area::get) {
+            it.setRaw(requireNotNull(SettingsRegistry.spec("presence_mode")), "off")
+            it.setRaw(requireNotNull(SettingsRegistry.spec("auto_sleep")), "true")
+        }
+        val session = Session(rig)
+        assertTrue(submitNative(rig, "presence", "home_assistant") !is PanelAssistantCommandResult.Applied)
+        assertEquals(io.panelassistant.android.PresenceMode.OFF, rig.config.presenceMode)
+        session.value("presence", "off")
+        assertEquals(0, rig.autoSleepInputChanges.get())
+
+        // Auto-sleep off, then on with Home Assistant presence chosen: the switch makes the same check.
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "auto_sleep", "OFF"))
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "presence", "home_assistant"))
+        assertTrue(submitNative(rig, "auto_sleep", "ON") !is PanelAssistantCommandResult.Applied)
+        assertEquals(false, rig.config.autoSleep)
+
+        area.set(true)
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "auto_sleep", "ON"))
+        assertEquals(true, rig.config.autoSleep)
+    }
+
+    /** A presence choice that does not reach storage is not acknowledged and does not reach the controller. */
+    @Test fun aPresenceSaveThatFailsIsNotApplied() {
+        val commits = java.util.concurrent.atomic.AtomicBoolean(true)
+        val rig = started(commitsSucceed = commits::get)
+        Session(rig)
+        commits.set(false)
+        assertTrue(submitNative(rig, "presence", "off") !is PanelAssistantCommandResult.Applied)
+        assertEquals(0, rig.autoSleepInputChanges.get())
     }
 }

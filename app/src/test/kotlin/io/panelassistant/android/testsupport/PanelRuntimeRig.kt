@@ -213,6 +213,7 @@ internal abstract class PanelRuntimeRig {
         /** Whether the panel has a proximity source; false is a profile with none. */
         hasProximity: Boolean = true,
         hasSystemBars: Boolean = true,
+        haAreaAssigned: () -> Boolean = { true },
         /** Whether a durable (commit) write reaches storage; apply still publishes at once, as the SQLite store does. */
         commitsSucceed: () -> Boolean = { true },
         /** The SCREEN_OFF_TIMEOUT setting prevent_idle_dim writes; null keeps Android's, which is an inert stub here. */
@@ -465,6 +466,7 @@ internal abstract class PanelRuntimeRig {
             kioskRecover = kioskRecover,
             onAutoSleepConfigChanged = { autoSleepConfigChanges.incrementAndGet() },
             onAutoSleepInputsChanged = { autoSleepInputChanges.incrementAndGet() },
+            haAreaAssigned = haAreaAssigned,
             onZigbeeExplicitRetry = onZigbeeExplicitRetry,
             onBluetoothProxyChanged = onBluetoothProxyChanged,
             onExternalSettingApplied = onExternalSettingApplied,

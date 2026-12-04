@@ -1030,6 +1030,12 @@ class PaneldService internal constructor(
             acceptCommittedAutoSleepSetting(liveSettingAuthority) { displayPower.refreshAutoSleepPresence() }
         },
         onAutoSleepInputsChanged = { displayPower.refreshAutoSleepPresence() },
+        // Bounded like the presence picker's own interactive read; no answer counts as no Area.
+        haAreaAssigned = {
+            kotlinx.coroutines.runBlocking {
+                kotlinx.coroutines.withTimeoutOrNull(io.panelassistant.android.sensors.HaPresenceSourceManager.PICKER_READ_TIMEOUT_MS) { displayPower.autoSleepHttpApi().prerequisite() }
+            }?.eligible == true
+        },
         manageTable = manageTable,
         onBluetoothProxyChanged = { offerPermissions -> bluetoothProxy?.refresh(offerPermissions) },
     )

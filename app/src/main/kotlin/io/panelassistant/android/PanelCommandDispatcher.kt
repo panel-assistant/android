@@ -109,6 +109,9 @@ internal class PanelCommandDispatcher(
     // Re-reads an auto-sleep input (presence mode, touch delay) into the running controller, leaving any
     // pending Auto-sleep switch write alone.
     private val onAutoSleepInputsChanged: () -> Unit = {},
+    // Whether this panel has a Home Assistant Area, the check Configure makes before auto-sleep starts
+    // following Home Assistant presence. Blocks on Home Assistant; called only for that transition.
+    private val haAreaAssigned: () -> Boolean = { false },
     // The Bluetooth proxy follows its persisted switch; told after each committed change.
     private val onBluetoothProxyChanged: (offerPermissions: Boolean) -> Unit = {},
     // The named operations the HTTP routes register (protocol section 20.3), served by [manage].
@@ -430,6 +433,7 @@ internal class PanelCommandDispatcher(
     }
 
     override fun handleAutoSleep(on: Boolean) {
+        requireHaPresenceAdmission(on, config.presenceMode.wire)
         applyAutoSleepSetting(on, config::setAutoSleep, onAutoSleepConfigChanged)
         core.reconcile("auto_sleep")
     }
@@ -441,10 +445,23 @@ internal class PanelCommandDispatcher(
             core.reconcile("presence")
             throw LiveSettingUnavailableException("presence")
         }
-        config.setRaw(spec, option.code)
+        requireHaPresenceAdmission(config.autoSleep, option.code)
+        check(config.commitRaw(spec, option.code)) { "presence mode could not be persisted" }
         onAutoSleepInputsChanged()
         core.reconcile("auto_sleep")
         core.reconcile("presence")
+    }
+
+    /** Configure's admission, for the same transition from Home Assistant: auto-sleep may start following
+     *  Home Assistant presence only on a panel with an Area (`autoSleepRequiresHaAdmission`). */
+    private fun requireHaPresenceAdmission(enabled: Boolean, source: String) {
+        if (io.panelassistant.android.http.autoSleepRequiresHaAdmission(config.autoSleep, config.presenceMode.wire, enabled, source) &&
+            !haAreaAssigned()
+        ) {
+            core.reconcile("auto_sleep")
+            core.reconcile("presence")
+            throw LiveSettingUnavailableException(if (source != config.presenceMode.wire) "presence" else "auto_sleep")
+        }
     }
 
     override fun handlePreventIdleDim(on: Boolean) {
