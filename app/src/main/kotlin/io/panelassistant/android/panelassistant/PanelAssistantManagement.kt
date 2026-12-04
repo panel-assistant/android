@@ -119,17 +119,18 @@ internal data class PanelAssistantManageReply(val outcome: String, val code: Str
 internal object PanelAssistantManagedSettings {
     // voice_enabled: enabling the panel's Assist satellite entity in Home Assistant turns voice on.
     // friendly_name: renaming the panel's device in Home Assistant renames the panel.
-    // renderer_own_clear: Reset on a panel that differs in Panel Assistant's Built-in renderer card names one
-    // central renderer setting, and the panel follows All panels for it again (RendererCentral).
+    // renderer_own_clear, system_own_clear: Reset on a panel that differs in Panel Assistant's Built-in renderer or
+    // System card names one central setting of that group, and the panel follows All panels for it again
+    // (CentralGroup).
     // ha_trusted_certificates: the certificate the bound Home Assistant serves, which Panel Assistant reads from
     // its own Core; the session is the one door that may always change it (HaTrustedCertificatesAdmission).
     // gesture_override_clear: Reset on a panel that differs in Panel Assistant's Gestures card names one trigger,
     // and the panel removes it from its own gesture choices, so that gesture follows All panels again.
     const val CLEAR_GESTURE_OVERRIDE = "gesture_override_clear"
     val KEYS: Set<String> = setOf(
-        "voice_enabled", "voice_wake_words", "friendly_name", CLEAR_GESTURE_OVERRIDE, RendererCentral.CLEAR_OWN,
+        "voice_enabled", "voice_wake_words", "friendly_name", CLEAR_GESTURE_OVERRIDE,
         io.panelassistant.android.security.HaServerTrust.SETTING_KEY,
-    )
+    ) + CentralGroup.ALL.map { it.CLEAR_OWN }
 
     /**
      * A Reset turned away by another commit holding the settings store wakes when that commit lets the store go
@@ -149,7 +150,7 @@ internal object PanelAssistantManagedSettings {
         validate: (Map<String, String>) -> Map<String, String>?,
         commit: suspend (Map<String, String>, () -> Boolean) -> Boolean,
         ownGestures: () -> String = { "" },
-        /** Remove one key from the panel's own renderer choices and follow All panels for it; null when done. */
+        /** Remove one key from the panel's own choices in its central group and follow All panels for it; null when done. */
         clearRendererOwn: suspend (String, () -> Boolean) -> String? = { _, _ -> PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE },
     ): String? {
         if (settings.isEmpty() || !KEYS.containsAll(settings.keys)) return PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE
@@ -158,9 +159,10 @@ internal object PanelAssistantManagedSettings {
             if (trigger !in PanelGestures.TRIGGERS) return PanelAssistantCommandProcessor.CODE_INVALID_VALUE
             return clearGesture(trigger, admit, validate, commit, ownGestures)
         }
-        settings[RendererCentral.CLEAR_OWN]?.let { key ->
+        for (group in CentralGroup.ALL) {
+            val key = settings[group.CLEAR_OWN] ?: continue
             if (settings.size != 1) return PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE
-            if (key !in RendererCentral.KEYS) return PanelAssistantCommandProcessor.CODE_INVALID_VALUE
+            if (key !in group.KEYS) return PanelAssistantCommandProcessor.CODE_INVALID_VALUE
             return clearRendererOwn(key, admit)
         }
         val accepted = validate(settings) ?: return PanelAssistantCommandProcessor.CODE_INVALID_VALUE

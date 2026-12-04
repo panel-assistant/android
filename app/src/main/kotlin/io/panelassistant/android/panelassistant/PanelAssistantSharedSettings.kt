@@ -13,11 +13,14 @@ internal interface PanelAssistantSharedSettingsStore {
     fun record(applied: PanelAssistantSharedSettingsRevision, gestures: Map<String, String>): Boolean
 
     /**
-     * Record [applied] with its gesture map and its central renderer values ([RendererCentral]; null when it
-     * carried none), in one commit.
+     * Record [applied] with its gesture map and the values it carried for each central group ([CentralGroup]; null
+     * for a group it carried none for), in one commit. A group [central] does not name keeps what it recorded.
      */
-    fun record(applied: PanelAssistantSharedSettingsRevision, gestures: Map<String, String>, renderer: Map<String, String>?): Boolean =
-        record(applied, gestures)
+    fun record(
+        applied: PanelAssistantSharedSettingsRevision,
+        gestures: Map<String, String>,
+        central: Map<CentralGroup, Map<String, String>?>,
+    ): Boolean = record(applied, gestures)
 
     companion object {
         /** `device_local_` and unregistered in Config: never exported, never restored. */
@@ -29,37 +32,43 @@ internal interface PanelAssistantSharedSettingsStore {
         fun of(config: io.panelassistant.android.Config): PanelAssistantSharedSettingsStore = object : PanelAssistantSharedSettingsStore {
             override fun applied(): PanelAssistantSharedSettingsRevision? = config.synchronizedTransaction {
                 val id = config.prefs.getString(ID_PREF, null) ?: return@synchronizedTransaction null
-                // A revision an older build applied without reading its gestures, or its renderer values, is offered
-                // as none, so Panel Assistant sends it again and what it carried takes effect.
+                // A revision an older build applied without reading its gestures, or one of its central groups, is
+                // offered as none, so Panel Assistant sends it again and what it carried takes effect.
                 if (!config.prefs.contains(GESTURES_PREF)) return@synchronizedTransaction null
-                if (!RendererCentral.recorded(config.prefs)) return@synchronizedTransaction null
+                if (CentralGroup.ALL.any { !it.recorded(config.prefs) }) return@synchronizedTransaction null
                 val revision = config.prefs.getLong(REVISION_PREF, 0L)
                 if (PanelAssistantSharedSettings.valid(id, revision)) PanelAssistantSharedSettingsRevision(id, revision) else null
             }
 
             override fun record(applied: PanelAssistantSharedSettingsRevision, gestures: Map<String, String>): Boolean =
-                record(applied, gestures, RendererCentral.fleet(config.prefs))
+                record(applied, gestures, emptyMap<CentralGroup, Map<String, String>?>())
 
             override fun record(
                 applied: PanelAssistantSharedSettingsRevision,
                 gestures: Map<String, String>,
-                renderer: Map<String, String>?,
+                central: Map<CentralGroup, Map<String, String>?>,
             ): Boolean = config.synchronizedTransaction {
-                // The first fleet values a panel takes leave every value it shows as its own, in the same commit,
-                // so a crash can never let All panels overwrite one; later values keep the own set as it is.
-                val own = when {
-                    renderer == null -> emptySet()
-                    RendererCentral.fleet(config.prefs) == null -> RendererCentral.firstOwn(
-                        renderer, { RendererCentral.current(config, it) }, { RendererCentral.available(config, it) },
-                    )
-                    else -> RendererCentral.own(config.prefs)
+                // The first fleet values a panel takes for a group leave every value it shows as its own, in the same
+                // commit, so a crash can never let All panels overwrite one; later values keep the own set as it is.
+                val records = CentralGroup.ALL.associateWith { group ->
+                    val fleet = if (central.containsKey(group)) central[group] else group.fleet(config.prefs)
+                    val own = when {
+                        fleet == null -> emptySet()
+                        group.fleet(config.prefs) == null -> group.firstOwn(
+                            fleet, { group.current(config, it) }, { group.available(config, it) },
+                        )
+                        else -> group.own(config.prefs)
+                    }
+                    fleet to own
                 }
                 config.durableCommit {
                     putString(ID_PREF, applied.id)
                     putLong(REVISION_PREF, applied.revision)
                     putString(GESTURES_PREF, io.panelassistant.android.gesture.PanelGestures.toJson(gestures))
-                    putString(RendererCentral.FLEET_PREF, RendererCentral.fleetJson(renderer))
-                    putString(RendererCentral.OWN_PREF, RendererCentral.ownJson(own))
+                    records.forEach { (group, record) ->
+                        putString(group.FLEET_PREF, group.fleetJson(record.first))
+                        putString(group.OWN_PREF, group.ownJson(record.second))
+                    }
                 }
             }
         }
@@ -112,11 +121,10 @@ internal object PanelAssistantSharedSettings {
         } else {
             emptyMap()
         }
-        // Renderer: wrong shape refuses the whole apply; no `renderer` key means Panel Assistant keeps none.
-        val renderer = if (settings.has("renderer")) {
-            RendererCentral.parse(settings.opt("renderer")) ?: return invalid
-        } else {
-            null
+        // Each central group: wrong shape refuses the whole apply; no section means Panel Assistant keeps none.
+        val central = LinkedHashMap<CentralGroup, Map<String, String>?>()
+        for (group in CentralGroup.ALL) {
+            central[group] = if (settings.has(group.SECTION)) group.parse(settings.opt(group.SECTION)) ?: return invalid else null
         }
         val applied = PanelAssistantSharedSettingsRevision(id, revision)
         val answer = PanelAssistantManageReply(
@@ -129,7 +137,7 @@ internal object PanelAssistantSharedSettings {
         // The settings first, the record after: a revision is recorded only once it took effect, so a failed
         // attempt is tried again by a repeat or the next hello rather than skipped as already applied.
         if (logs != null && logsGranted && !regrant(logs)) return failed
-        if (!store.record(applied, gestures, renderer)) return failed
+        if (!store.record(applied, gestures, central)) return failed
         return answer
     }
 }

@@ -15,39 +15,40 @@ import org.json.JSONObject
 import java.lang.ref.WeakReference
 
 /**
- * The central built-in renderer settings Panel Assistant keeps for every panel (`settings.renderer` in
- * `shared_settings.apply`), and this panel's own choices among them.
+ * One group of settings Panel Assistant keeps centrally for every panel (a section of `shared_settings.apply`), and
+ * this panel's own choices among them. Each group is one declaration: [RendererCentral] and [SystemCentral].
  *
- * Invariant: a panel shows its own value for a central key exactly when that key is in its own set; otherwise its
- * stored value converges to the All panels value. The four keys stay ordinary registry settings, so every reader (the
- * renderer, Configure, Home Assistant entities, backups) is unchanged; Panel Assistant's value is written through
- * them by [plan] and the server's reconcile, and the own set is kept where every write passes ([stageOwn], from
- * `Config.stage`). Both records are device-local: never exported, never restored, forgotten with the Home
+ * Invariant: a panel shows its own value for a central key exactly when that key is in its group's own set;
+ * otherwise its stored value converges to the All panels value. The keys stay ordinary registry settings, so every
+ * reader (the renderer, Configure, Home Assistant entities, backups) is unchanged; Panel Assistant's value is written
+ * through them by [plan] and the server's reconcile, and the own set is kept where every write passes ([stageOwn],
+ * from `Config.stage`). Both records are device-local: never exported, never restored, forgotten with the Home
  * Assistant binding.
  */
-internal object RendererCentral {
-    const val THEME = "dashboard_theme"
-    const val IDLE_RETURN = "dashboard_idle_return_min"
-    const val FULLSCREEN = "dashboard_fullscreen"
-    const val NATIVE_KIOSK = "dashboard_native_kiosk"
-
+internal open class CentralGroup(
+    /** The section of `shared_settings.apply` that carries the group's All panels values. */
+    val SECTION: String,
     /** The central keys, in the order every list shows them. */
-    val KEYS: List<String> = listOf(THEME, IDLE_RETURN, FULLSCREEN, NATIVE_KIOSK)
-
+    val KEYS: List<String>,
     /** The applied fleet values as a JSON object; `""` when the last apply carried none; missing before this build. */
-    const val FLEET_PREF = "device_local_shared_settings_renderer"
-
+    val FLEET_PREF: String,
     /** The central keys this panel holds its own value for, as a JSON array. */
-    const val OWN_PREF = "device_local_renderer_own"
-
-    /** The managed setting a Reset in Panel Assistant sends: its value names the key to follow All panels again. */
-    const val CLEAR_OWN = "renderer_own_clear"
-
+    val OWN_PREF: String,
+    /** The managed setting a Reset sends: its value names the key to follow All panels again. */
+    val CLEAR_OWN: String,
+    /** The hello field that says this panel follows the group, and the status block's name. */
+    val STATUS: String,
+    /**
+     * Live keys whose reconcile runs their live handler, as a managed write does. Every other live key takes effect
+     * from its stored value alone, so its reconcile only commits it, guarded under the store lock.
+     */
+    val reconcileThroughHandler: Set<String> = emptySet(),
+) {
     private fun spec(key: String): SettingSpec = requireNotNull(SettingsRegistry.spec(key)) { "unknown central key $key" }
 
     /**
-     * `settings.renderer` as sent, normalized through each setting's own validator; null when its shape is wrong.
-     * All four keys are required; a theme is a string, the idle return an integer, the switches booleans.
+     * The section as sent, normalized through each setting's own validator; null when its shape is wrong. Every key
+     * is required; an enum or text is a string, an integer an integer, a switch a boolean.
      */
     fun parse(raw: Any?): Map<String, String>? {
         val json = raw as? JSONObject ?: return null
@@ -79,7 +80,7 @@ internal object RendererCentral {
         return KEYS.mapNotNull { key -> (json.opt(key) as? String)?.let { key to it } }.toMap().takeIf { it.isNotEmpty() }
     }
 
-    /** Whether this build recorded what the last applied revision carried for the renderer (the re-offer rule). */
+    /** Whether this build recorded what the last applied revision carried for this group (the re-offer rule). */
     fun recorded(prefs: SharedPreferences): Boolean = prefs.contains(FLEET_PREF)
 
     fun own(prefs: SharedPreferences): Set<String> {
@@ -93,13 +94,13 @@ internal object RendererCentral {
 
     fun ownJson(own: Set<String>): String = JSONArray(KEYS.filter { it in own }).toString()
 
-    /** Whether this panel offers [key] at all (Hide Android system bars needs bars to hide). */
-    fun available(config: Config, key: String): Boolean {
+    /**
+     * Whether this panel offers [key] at all, judged on [observed], the panel's real capabilities, when the caller
+     * holds them; otherwise on the last ones the server observed ([capabilities]).
+     */
+    fun available(config: Config, key: String, observed: Capabilities? = null): Boolean {
         val spec = SettingsRegistry.spec(key) ?: return false
-        val caps = runCatching {
-            Capabilities(hasNativeNavbar = config.hasNativeNavbar, hasAndroidStatusBar = config.hasAndroidStatusBar)
-        }.getOrDefault(Capabilities())
-        return spec.availableWhen(caps)
+        return spec.availableWhen(capabilities(config, observed))
     }
 
     /** The current stored value of [key], as the registry reports it. */
@@ -156,8 +157,9 @@ internal object RendererCentral {
             .associateWith { fleet.getValue(it) }
     }
 
-    fun plan(config: Config): Map<String, String> = config.synchronizedTransaction {
-        plan(fleet(config.prefs), own(config.prefs), { current(config, it) }) { available(config, it) }
+    /** [plan] for this panel, judged on [observed] capabilities when the caller holds them. */
+    fun plan(config: Config, observed: Capabilities? = null): Map<String, String> = config.synchronizedTransaction {
+        plan(fleet(config.prefs), own(config.prefs), { current(config, it) }) { available(config, it, observed) }
     }
 
     /** Whether writing [value] to [key] is still what All panels asks, checked under the store lock at the commit. */
@@ -175,10 +177,11 @@ internal object RendererCentral {
     }
 
     /**
-     * What Panel Assistant and the Configure page read (`renderer_central`): the All panels values (null when none), the
-     * keys this panel holds its own value for, those it does not offer, and whether Ambient can work here.
+     * What Panel Assistant and the Configure page read ([STATUS]): the All panels values (null when none), the keys
+     * this panel holds its own value for, and those it does not offer, judged on [observed] capabilities when the
+     * caller holds them.
      */
-    fun statusJson(config: Config): JSONObject = config.synchronizedTransaction {
+    fun statusJson(config: Config, observed: Capabilities? = null): JSONObject = config.synchronizedTransaction {
         val fleet = fleet(config.prefs)
         JSONObject()
             .put("fleet", fleet?.let { values ->
@@ -194,7 +197,75 @@ internal object RendererCentral {
                 }
             } ?: JSONObject.NULL)
             .put("own", JSONArray(if (fleet == null) emptyList() else KEYS.filter { it in own(config.prefs) }))
-            .put("unavailable", JSONArray(KEYS.filterNot { available(config, it) }))
-            .put("ambient", config.autoBrightness)
+            .put("unavailable", JSONArray(KEYS.filterNot { available(config, it, observed) }))
+            .also { extraStatus(config, it) }
     }
+
+    /** Fields a group adds to its status block. */
+    protected open fun extraStatus(config: Config, status: JSONObject) {}
+
+    companion object {
+        /** Every central group, in the order the panel records, reconciles and reports them. */
+        val ALL: List<CentralGroup> get() = listOf(RendererCentral, SystemCentral)
+
+        /** The group [key] belongs to; null for a setting no group holds. */
+        fun of(key: String): CentralGroup? = ALL.firstOrNull { key in it.KEYS }
+
+        /**
+         * The capabilities availability is judged on: [observed] when the caller holds the panel's real ones, else
+         * the last the server observed ([Config.observedCapabilities], read without probing, as `Config.stage`
+         * runs under the store lock). The navigation facts come from the panel's profile either way. Before the
+         * first observation a runtime fact is not known to be missing, so it counts as present: a local write
+         * then keeps its value as the panel's own and a first record keeps every differing value. Reconcile, the
+         * only writer of All panels values, always passes the real capabilities, so nothing is written on a guess.
+         */
+        fun capabilities(config: Config, observed: Capabilities? = null): Capabilities {
+            val known = observed ?: runCatching { config.observedCapabilities() }.getOrNull()
+            val base = known ?: Capabilities(networkAdb = true)
+            return runCatching {
+                base.copy(hasNativeNavbar = config.hasNativeNavbar, hasAndroidStatusBar = config.hasAndroidStatusBar)
+            }.getOrDefault(base)
+        }
+    }
+}
+
+/** The central built-in renderer settings (`settings.renderer`, `renderer_central`). */
+internal object RendererCentral : CentralGroup(
+    SECTION = "renderer",
+    KEYS = listOf("dashboard_theme", "dashboard_idle_return_min", "dashboard_fullscreen", "dashboard_native_kiosk"),
+    FLEET_PREF = "device_local_shared_settings_renderer",
+    OWN_PREF = "device_local_renderer_own",
+    CLEAR_OWN = "renderer_own_clear",
+    STATUS = "renderer_central",
+) {
+    const val THEME = "dashboard_theme"
+    const val IDLE_RETURN = "dashboard_idle_return_min"
+    const val FULLSCREEN = "dashboard_fullscreen"
+    const val NATIVE_KIOSK = "dashboard_native_kiosk"
+
+    /** Whether Ambient can work here: false means Ambient follows Home Assistant on this panel. */
+    override fun extraStatus(config: Config, status: JSONObject) {
+        status.put("ambient", config.autoBrightness)
+    }
+}
+
+/**
+ * The central System settings (`settings.system`, `system_central`). REST API stays out: only the owner sets it,
+ * on the panel. Keep ADB off reconciles through its live handler, so an All panels On closes ADB and turns Network
+ * ADB off as the switch does; turning Network ADB on here stores Keep ADB off Off through `Config.stage`, which
+ * makes it this panel's own while All panels says On.
+ */
+internal object SystemCentral : CentralGroup(
+    SECTION = "system",
+    KEYS = listOf("ui_language", SettingsRegistry.PANEL_NOTIFICATIONS_KEY, "dashboard_network_warning", "adb_keep_off"),
+    FLEET_PREF = "device_local_shared_settings_system",
+    OWN_PREF = "device_local_system_own",
+    CLEAR_OWN = "system_own_clear",
+    STATUS = "system_central",
+    reconcileThroughHandler = setOf("adb_keep_off"),
+) {
+    const val UI_LANGUAGE = "ui_language"
+    const val NOTIFICATIONS = SettingsRegistry.PANEL_NOTIFICATIONS_KEY
+    const val NETWORK_WARNING = "dashboard_network_warning"
+    const val ADB_KEEP_OFF = "adb_keep_off"
 }

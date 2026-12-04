@@ -768,13 +768,20 @@ class Config private constructor(
         }
     }
 
+    /**
+     * The panel's real capabilities as the HTTP server last observed them, read without probing; null before its
+     * first observation. Installed by the server; central settings judge availability on it (CentralGroup).
+     */
+    @Volatile internal var observedCapabilities: () -> Capabilities? = { null }
+
     /** The owner's Keep ADB off choice: the helper's lease holds ADB off while it is on. Panel Assistant
      *  never closes ADB otherwise. Turning Network ADB on switches it off (the owner's switch always works). */
     val adbKeepOff: Boolean
         get() = boolPref("adb_keep_off")
     fun setAdbKeepOff(on: Boolean): Boolean = synchronized(CONFIG_LOCK) {
-        // Only reverts call this; the owner's own choice is stored through commitRaw, which counts it.
-        durableCommit { putBoolean("adb_keep_off", on) }
+        // Only reverts and the Network ADB exclusion call this; the owner's own choice is stored through commitRaw,
+        // which counts it. Staged like every registry write, so against an All panels value it keeps the own set.
+        durableCommit { stage(this, requireNotNull(SettingsRegistry.spec("adb_keep_off")), on.toString()) }
     }
 
     /** Earlier app versions could leave a managed lease behind. An outstanding give-back is eligible
@@ -1616,9 +1623,9 @@ class Config private constructor(
         }
         if (spec.key == PresenceMode.KEY && normalized != presenceMode.wire)
             editor.putLong(AUTO_SLEEP_GENERATION_PREF, nextAutoSleepGenerationLocked())
-        // A central renderer setting changed here becomes this panel's own, or follows All panels again when set
-        // to the All panels value; the fleet's own writes carry that value, so they never mark it.
-        io.panelassistant.android.panelassistant.RendererCentral.stageOwn(this, editor, spec, normalized)
+        // A central setting changed here becomes this panel's own, or follows All panels again when set to the All
+        // panels value; the fleet's own writes carry that value, so they never mark it.
+        io.panelassistant.android.panelassistant.CentralGroup.ALL.forEach { it.stageOwn(this, editor, spec, normalized) }
         // A written choice is the panel's whole own map, so the Wake on wave carry-over is done.
         if (spec.key == io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY) editor.putBoolean(WAVE_SWITCH_MIGRATED_PREF, true)
         if (spec.key == "wake_on_wave") {

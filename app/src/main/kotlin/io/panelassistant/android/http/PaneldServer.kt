@@ -773,6 +773,11 @@ class PaneldServer internal constructor(
         isStopping = { stopping },
     )
 
+    init {
+        // The central groups judge availability on the capabilities last observed here, read without probing.
+        config.observedCapabilities = { managementObservations.snapCache.peek()?.caps }
+    }
+
     private fun dashboardRows() = DashboardRows(
         config, appContext, profile, system, sensors, camera, autoBrightnessHttpApi,
         effectiveBrightness = { effectiveBrightness() },
@@ -986,15 +991,18 @@ class PaneldServer internal constructor(
         )
 
     /**
-     * Reset, from Panel Assistant (`renderer_own_clear`) or the Configure page: [key] leaves this panel's own set under
-     * the store lock, whatever its value, and the panel takes the All panels value. Null when done, and when [key] was
-     * not its own; `expired` when [admitted] withdrew; `failed` when the own set could not be committed.
+     * Reset, from Panel Assistant (`renderer_own_clear`, `system_own_clear`) or the Configure page: [key] leaves its
+     * central group's own set under the store lock, whatever its value, and the panel takes the All panels value. Null
+     * when done, and when [key] was not its own; `expired` when [admitted] withdrew; `failed` when the own set could
+     * not be committed.
      */
     internal suspend fun clearRendererOwn(key: String, admitted: () -> Boolean): String? {
+        val group = io.panelassistant.android.panelassistant.CentralGroup.of(key)
+            ?: return io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_INVALID_VALUE
         val refused = config.synchronizedTransaction {
             when {
                 !admitted() -> io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_EXPIRED
-                !io.panelassistant.android.panelassistant.RendererCentral.clearOwn(config, key) ->
+                !group.clearOwn(config, key) ->
                     io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_FAILED
                 else -> null
             }
@@ -1024,8 +1032,8 @@ class PaneldServer internal constructor(
     private var rendererRetries = 0
 
     /**
-     * Bring the central renderer settings this panel follows to Panel Assistant's values, one key per commit so one
-     * refusal never holds the others; each commit goes ahead only if the key is still due under the store lock (a
+     * Bring the central settings this panel follows, every group's ([io.panelassistant.android.panelassistant.CentralGroup]),
+     * to Panel Assistant's values, one key per commit so one refusal never holds the others; each commit goes ahead only if the key is still due under the store lock (a
      * change made here meanwhile wins). Repeatable: with nothing due it writes nothing. Returns the keys written.
      *
      * A value refused for now (another panel operation holds configuration admission, or the store refused the
@@ -1036,9 +1044,14 @@ class PaneldServer internal constructor(
         val (written, waiting) = rendererReconcile.withLock {
             val written = ArrayList<String>()
             var waiting = false
-            for ((key, value) in io.panelassistant.android.panelassistant.RendererCentral.plan(config)) {
+            // The panel's real capabilities decide which keys it offers; a fresh observation when none is cached.
+            val observed = withContext(Dispatchers.IO) { liveCapabilities(managementObservations.snapStaleOk().caps) }
+            val plan = io.panelassistant.android.panelassistant.CentralGroup.ALL.flatMap { group ->
+                group.plan(config, observed).map { (key, value) -> Triple(group, key, value) }
+            }
+            for ((group, key, value) in plan) {
                 val result = try {
-                    writeRendererFleetValue(key, value)
+                    writeRendererFleetValue(group, key, value)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -1047,10 +1060,10 @@ class PaneldServer internal constructor(
                 when (result) {
                     is ApplyAcceptedResult.Applied -> written += key
                     ApplyAcceptedResult.Stale -> Unit
-                    null -> android.util.Log.w(TAG, "central renderer value for $key refused by this panel's validation")
+                    null -> android.util.Log.w(TAG, "central value for $key refused by this panel's validation")
                     else -> {
                         waiting = true
-                        android.util.Log.w(TAG, "central renderer value for $key not applied yet: $result")
+                        android.util.Log.w(TAG, "central value for $key not applied yet: $result")
                     }
                 }
             }
@@ -1076,26 +1089,41 @@ class PaneldServer internal constructor(
     /**
      * Write the All panels [value] of one central [key] only while it is still due, checked under the store lock at the
      * commit, holding configuration admission as every other writer does. Null when this panel's own validation refuses
-     * it. Dashboard theme and idle return take effect from the stored value alone, as Home Assistant's commands for them
-     * do (the renderer's preference listener; the idle check reads the minutes on every tick), so they are committed
-     * here and their entity state reported again: the live-apply lane would write them after the check, unguarded.
+     * it. A setting that is not live goes through the managed write's own commit, with its effects (a changed interface
+     * language reaches the panel's pages; Panel notifications reloads the dashboard). A live key its group reconciles
+     * through its handler (Keep ADB off) goes the same way, so the live handler runs as for a managed write: On closes
+     * ADB and turns Network ADB off; an Off first passes the settings page's door, which gives a held lease back. Its
+     * check is made at that commit; the live lane then stores the same value again before the handler runs. Every
+     * other live key (dashboard theme, idle return, Hide Android system bars) takes effect from the stored value alone,
+     * as Home Assistant's commands for them do (the renderer's preference listener; the idle check reads the minutes on
+     * every tick), so it is committed here, guarded, and its entity state reported again: the live-apply lane would
+     * write it after the check, unguarded.
      */
-    private suspend fun writeRendererFleetValue(key: String, value: String): ApplyAcceptedResult? {
+    private suspend fun writeRendererFleetValue(
+        group: io.panelassistant.android.panelassistant.CentralGroup,
+        key: String,
+        value: String,
+    ): ApplyAcceptedResult? {
         val accepted = validateManagedSettings(mapOf(key to value)) ?: return null
-        if (key !in SettingsRegistry.liveApplyKeys()) {
-            return acceptedConfigTransaction().applyAccepted(accepted) {
-                io.panelassistant.android.panelassistant.RendererCentral.stillDue(config, key, value)
+        val normalized = accepted[key] ?: value
+        if (key !in SettingsRegistry.liveApplyKeys() || key in group.reconcileThroughHandler) {
+            if (key in group.reconcileThroughHandler) {
+                val opened = withContext(Dispatchers.IO) {
+                    !group.stillDue(config, key, normalized) ||
+                        io.panelassistant.android.control.liveOwnerDoor(config, key, normalized)
+                }
+                if (!opened) return ApplyAcceptedResult.CompatibilityRefused("$key: the held ADB lease was not given back")
             }
+            return acceptedConfigTransaction().applyAccepted(accepted) { group.stillDue(config, key, normalized) }
         }
         val spec = requireNotNull(SettingsRegistry.spec(key))
-        val normalized = accepted[key] ?: value
         val ticket = io.panelassistant.android.util.InstallProgress.startConfigMutation()
             ?: return ApplyAcceptedResult.CompatibilityRefused("another panel operation owns configuration admission")
         val result = try {
             withContext(Dispatchers.IO) {
                 config.synchronizedTransaction {
                     when {
-                        !io.panelassistant.android.panelassistant.RendererCentral.stillDue(config, key, normalized) -> ApplyAcceptedResult.Stale
+                        !group.stillDue(config, key, normalized) -> ApplyAcceptedResult.Stale
                         !config.commitRaw(spec, normalized) -> ApplyAcceptedResult.CommitFailed
                         else -> ApplyAcceptedResult.Applied(listOf(key), emptyList())
                     }
