@@ -610,7 +610,7 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 .gx-body{fill:var(--card-head);stroke:var(--border-strong);stroke-width:1}
 .gx-screen{fill:var(--bg)}
 .gx-tile{fill:var(--card)}
-.gx-dark .gx-screen{fill:#050607}
+.gx-dark .gx-screen{fill:var(--screenshot-frame-bg)}
 .gx-band{fill:var(--accent);opacity:.18}
 .gx-trail{fill:none;stroke:var(--accent);stroke-opacity:.4;stroke-width:3;stroke-linecap:round;stroke-dasharray:1;stroke-dashoffset:0}
 .gx-tip{fill:var(--accent);fill-opacity:.4}
