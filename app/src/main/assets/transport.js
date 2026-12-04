@@ -78,7 +78,7 @@
     "guard_db.clock": "GET guard-db/clock", "guard_db.status": "GET guard-db/status", "guard_db.evidence": "GET guard-db/evidence",
     "guard_db.arm": "POST guard-db/arm", "guard_db.stage": "POST guard-db/stage", "guard_db.discard": "POST guard-db/discard",
     "guard_db.evidence.retire": "POST guard-db/evidence/retire",
-    "ha.oauth.panel_start": "GET ha/oauth/panel-start", "ha.oauth.callback": "GET ha/oauth/callback",
+    "ha.oauth.callback": "GET ha/oauth/callback",
     "ha.oauth.start": "POST ha/oauth/start", "ha.oauth.status": "GET ha/oauth/status",
     "hand_back_home": "POST hand-back-home",
     "info": "GET info",

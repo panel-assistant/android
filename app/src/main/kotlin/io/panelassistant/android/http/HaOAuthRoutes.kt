@@ -18,7 +18,6 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
-import io.panelassistant.android.ManageKind
 import kotlinx.coroutines.CancellationException
 
 internal const val MAX_HA_OAUTH_START_BODY_BYTES = 4L * 1024L
@@ -144,58 +143,50 @@ internal fun Route.haOAuthRoutes(dependencies: HaOAuthRouteDependencies) {
                     ContentType.Application.Json,
                 )
             }
+        }
 
-            get("/panel-start", kind = ManageKind.COMMAND) {
-                call.noStoreHaOAuth()
-                // Over HTTP only the panel's own sign-in screen may start here, proved by the one-time token it
-                // adds, never by the address the request comes from: a URL the panel fetches for someone else
-                // (a media URL, say) comes from loopback or the panel's own address too. Without the token the
-                // start is refused first, whatever the REST state or the rest of the request; browsers on the
-                // LAN start with POST /start.
-                val ownerAuthorized = if (call.http == null) {
-                    call.haBindingOwnerAuthorized()
-                } else if (dependencies.consumeStartToken(call.request.queryParameters[HA_OAUTH_START_TOKEN_FIELD])) {
-                    true
-                } else {
-                    call.respondText(HA_OAUTH_OWNER_REQUIRED, ContentType.Text.Plain, HttpStatusCode.Forbidden)
-                    return@get
-                }
-                val rawUrl = call.request.queryParameters["ha_url"].orEmpty()
-                val spec = requireNotNull(SettingsRegistry.spec("ha_url"))
-                val haUrl = when (val validation = SettingValue.validate(spec, rawUrl)) {
-                    is Validation.Ok -> validation.normalized.takeIf(String::isNotBlank)
-                    is Validation.Bad -> null
-                }
-                if (haUrl == null) {
-                    call.respondText("Enter a valid Home Assistant URL first.", ContentType.Text.Plain, HttpStatusCode.BadRequest)
-                    return@get
-                }
-                val panelOrigin = panelHttpOrigin(call.request.headers[HttpHeaders.Host], dependencies.panelPort)
-                if (panelOrigin == null) {
-                    call.respondText(
-                        "Open this sign-in through the panel's local HTTP endpoint.",
-                        ContentType.Text.Plain,
-                        HttpStatusCode.BadRequest,
-                    )
-                    return@get
-                }
-                val started = dependencies.startOAuth(
-                    haUrl,
-                    panelOrigin,
-                    oauthStartSelection(
-                        call.request.queryParameters[HA_OAUTH_UI_LOCALE_FIELD],
-                        call.request.queryParameters[HA_OAUTH_RETURN_SURFACE_FIELD],
-                        call.request.queryParameters[HA_OAUTH_PRESERVE_ENGLISH_FIELD],
-                        dependencies.allowPseudoLocale,
-                    ),
-                    ownerAuthorized,
-                )
-                if (started == null) {
-                    call.respondText(HA_OAUTH_OWNER_REQUIRED, ContentType.Text.Plain, HttpStatusCode.Forbidden)
-                    return@get
-                }
-                call.respondRedirect(started.authorizationUrl)
+        get("/panel-start") {
+            call.noStoreHaOAuth()
+            // Only the panel's own sign-in screen uses this GET, with a one-time token. Browsers use POST /start.
+            if (!dependencies.consumeStartToken(call.request.queryParameters[HA_OAUTH_START_TOKEN_FIELD])) {
+                call.respondText(HA_OAUTH_OWNER_REQUIRED, ContentType.Text.Plain, HttpStatusCode.Forbidden)
+                return@get
             }
+            val rawUrl = call.request.queryParameters["ha_url"].orEmpty()
+            val spec = requireNotNull(SettingsRegistry.spec("ha_url"))
+            val haUrl = when (val validation = SettingValue.validate(spec, rawUrl)) {
+                is Validation.Ok -> validation.normalized.takeIf(String::isNotBlank)
+                is Validation.Bad -> null
+            }
+            if (haUrl == null) {
+                call.respondText("Enter a valid Home Assistant URL first.", ContentType.Text.Plain, HttpStatusCode.BadRequest)
+                return@get
+            }
+            val panelOrigin = panelHttpOrigin(call.request.headers[HttpHeaders.Host], dependencies.panelPort)
+            if (panelOrigin == null) {
+                call.respondText(
+                    "Open this sign-in through the panel's local HTTP endpoint.",
+                    ContentType.Text.Plain,
+                    HttpStatusCode.BadRequest,
+                )
+                return@get
+            }
+            val started = dependencies.startOAuth(
+                haUrl,
+                panelOrigin,
+                oauthStartSelection(
+                    call.request.queryParameters[HA_OAUTH_UI_LOCALE_FIELD],
+                    call.request.queryParameters[HA_OAUTH_RETURN_SURFACE_FIELD],
+                    call.request.queryParameters[HA_OAUTH_PRESERVE_ENGLISH_FIELD],
+                    dependencies.allowPseudoLocale,
+                ),
+                haBindingOwnerAuthorized = true,
+            )
+            if (started == null) {
+                call.respondText(HA_OAUTH_OWNER_REQUIRED, ContentType.Text.Plain, HttpStatusCode.Forbidden)
+                return@get
+            }
+            call.respondRedirect(started.authorizationUrl)
         }
 
         get("/callback") {
