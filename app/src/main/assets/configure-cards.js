@@ -515,6 +515,15 @@
   // While Panel Assistant sets the wake words, their pipelines and the stop word for every panel, the card shows
   // them read only, with the way to change them; the panel's own picker, download and import rows are not offered.
   var ALL_PANELS_SETTINGS_PATH = "/panel-assistant/all/settings";
+  // Panel Assistant's sidebar shows this page in a sandboxed frame, which may not navigate the top page. The sidebar
+  // says, in the word it posts once the page is ready, whether it opens an All panels tab on request; the request
+  // goes to that same parent, and only its answer, from the parent window itself, is believed.
+  var OPEN_ALL_TYPE = "panel-assistant-open-all";
+  var allPanelsOpener = false;
+  if (window.parent !== window) window.addEventListener("message", function (event) {
+    if (event.source === window.parent && event.data && event.data.type === "panel-assistant-moves" &&
+        Array.isArray(event.data.opens) && event.data.opens.indexOf(OPEN_ALL_TYPE) >= 0) allPanelsOpener = true;
+  });
 
   function wakeWordName(id) {
     var known = (Array.isArray(cfg.voiceWakeWordsCatalog) ? cfg.voiceWakeWordsCatalog : []).concat(cfg.voiceWakeWordDownloads || [])
@@ -533,18 +542,17 @@
     }
   }
 
-  // In Panel Assistant's sidebar the link opens its All panels Settings tab in the same page; on the panel's own
-  // page there is no Panel Assistant to open, so it is plain text.
+  // In Panel Assistant's sidebar the link asks the sidebar to open its All panels Settings tab in the same page; a
+  // sidebar that cannot gets the link's own new tab, which the sandbox allows. On the panel's own page there is no
+  // Panel Assistant to open, so it is plain text.
   function allPanelsLink() {
     var text = cfg.i18nText("configure.voice.central.change", "Change in All panels");
     if (!cfg.EMBEDDED) return cfg.el("span", { class: "voice-central-change", text: text });
-    var link = cfg.el("a", { class: "voice-central-change", href: ALL_PANELS_SETTINGS_PATH, target: "_top", text: text });
+    var link = cfg.el("a", { class: "voice-central-change", href: ALL_PANELS_SETTINGS_PATH, target: "_blank", rel: "noopener", text: text });
     link.addEventListener("click", function (event) {
-      try {
-        window.top.history.pushState(null, "", ALL_PANELS_SETTINGS_PATH);
-        window.top.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
-        event.preventDefault();
-      } catch (_) { /* the link's own navigation stands */ }
+      if (!allPanelsOpener || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      window.parent.postMessage({ type: OPEN_ALL_TYPE, tab: "settings" }, location.origin);
     });
     return link;
   }

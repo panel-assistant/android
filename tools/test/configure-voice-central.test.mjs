@@ -35,6 +35,9 @@ const SCHEMA = [
   { key: 'voice_stop_word', label: 'Stop word', group: 'Voice', type: 'BOOL', tier: 'ADVANCED', available: true },
 ];
 
+// Panel Assistant's sidebar frame sandbox (frontend/src/sidebar-panel.mjs FRAME_SANDBOX): no top navigation.
+const FRAME_SANDBOX = 'allow-scripts allow-forms allow-downloads allow-modals allow-popups allow-popups-to-escape-sandbox';
+
 const CENTRAL = { wake_words: ['okay_nabu', 'hey_jarvis', 'hey_pantry'], pipelines: { hey_jarvis: 'p-local' }, stop_word: true, missing: ['hey_pantry'] };
 
 function routes(central) {
@@ -132,15 +135,54 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
     assert.equal(await card(page).evaluate((node) => node.scrollWidth <= node.clientWidth + 1), true);
   });
 
-  browserTest(`${engine}: in Panel Assistant's sidebar the wake words link to the All panels Settings tab`, async (t) => {
-    const page = await open(t, { central: CENTRAL, embedded: true });
-    const link = card(page).locator('.voice-central-wake-words a');
+  // The page mounted as Panel Assistant's sidebar mounts it: a frame with the sidebar's own sandbox, whose parent
+  // answers only its own frame. [opens] is what the parent's ready word says it opens on request.
+  async function openInSidebar(t, opens) {
+    const parentPage = `<!doctype html><html><body><iframe id="frame" sandbox="${FRAME_SANDBOX}" style="width:1280px;height:1500px" src="/"></iframe>
+      <script>
+        const frame = document.getElementById('frame');
+        window.__moved = [];
+        window.addEventListener('location-changed', () => window.__moved.push(location.pathname));
+        frame.addEventListener('load', () => frame.contentWindow.postMessage({ type: 'panel-assistant-moves', opens: ${JSON.stringify(opens)} }, '*'));
+        window.addEventListener('message', (event) => {
+          if (event.source !== frame.contentWindow || event.data?.type !== 'panel-assistant-open-all' || event.data.tab !== 'settings') return;
+          history.pushState(null, '', '/panel-assistant/all/settings');
+          window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: false } }));
+        });
+      </script></body></html>`;
+    // The sandboxed page's origin is opaque, so its API reads are cross-origin; Panel Assistant's embed view admits them.
+    const withCors = (result) => result && { ...result, headers: { ...result.headers, 'access-control-allow-origin': '*' } };
+    const base = routes(CENTRAL);
+    const harness = await startHarnessWith(async (path, request) => (path === '/sidebar'
+      ? { headers: { 'content-type': 'text/html' }, body: parentPage } : withCors(await base(path, request))), () => fixture({ advanced: false, embedded: true }));
+    const browser = await launcher.launch({ executablePath: engine === 'Chromium' ? chrome : undefined, headless: true });
+    t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 1600 } });
+    page.setDefaultTimeout(3_000);
+    await page.goto(`${harness.url}/sidebar`, { waitUntil: 'load', timeout: 5_000 });
+    const link = page.frameLocator('#frame').locator('[data-config-group="Voice"] .voice-central-wake-words a');
     await link.waitFor();
+    return { page, link };
+  }
+
+  browserTest(`${engine}: in Panel Assistant's sidebar frame the wake words link asks the sidebar to open All panels Settings`, async (t) => {
+    const { page, link } = await openInSidebar(t, ['panel-assistant-open-all']);
     assert.equal(await link.textContent(), 'Change in All panels');
     assert.equal(await link.getAttribute('href'), '/panel-assistant/all/settings');
-    await page.evaluate(() => { window.__moved = []; window.addEventListener('location-changed', () => window.__moved.push(location.pathname)); });
     await link.click();
+    await page.waitForFunction(() => window.__moved.length > 0);
     assert.deepEqual(await page.evaluate(() => window.__moved), ['/panel-assistant/all/settings']);
+    assert.equal(new URL(page.url()).pathname, '/panel-assistant/all/settings');
+    assert.equal(page.context().pages().length, 1);
+  });
+
+  browserTest(`${engine}: a sidebar that opens no All panels tab on request gets the link's own new tab`, async (t) => {
+    const { page, link } = await openInSidebar(t, []);
+    const popup = page.context().waitForEvent('page');
+    await link.click();
+    assert.equal(new URL((await popup).url()).pathname, '/panel-assistant/all/settings');
+    assert.deepEqual(await page.evaluate(() => window.__moved), []);
+    assert.equal(new URL(page.url()).pathname, '/sidebar');
   });
 
   browserTest(`${engine}: without central settings Basic keeps the picker and the advanced view adds the import and diagnostics`, async (t) => {
