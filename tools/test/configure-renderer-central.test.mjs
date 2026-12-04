@@ -1,7 +1,7 @@
 // The Built-in renderer card while Panel Assistant sets its central values (renderer_central), in both engines at
 // phone and laptop widths. A setting that follows All panels says "From All panels."; one this panel keeps its own
-// value for shows the "This panel" pill, the All panels value and a Reset, which sends the All panels value through
-// the ordinary settings save so the panel follows All panels again. A setting outside the four, and the whole card
+// value for shows the "This panel" pill, the All panels value and a Reset, which names the setting through the
+// settings save (renderer_own_clear) so the panel follows All panels again, even when both values are equal. A setting outside the four, and the whole card
 // with no central values, show exactly what they did before; a setting the panel does not offer has no row at all.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -39,12 +39,13 @@ const SCHEMA = [
 ];
 const FLEET = { dashboard_theme: 'Light', dashboard_idle_return_min: 10, dashboard_fullscreen: true, dashboard_native_kiosk: false };
 
-// A fake panel that keeps its own set as the app does: a save of the All panels value follows again, any other
-// value becomes this panel's own.
-async function harness({ fleet = FLEET } = {}) {
+// A fake panel that keeps its own set as the app does: a save that changes a value to the All panels value follows
+// again, to any other value makes it this panel's own, and an unchanged value changes nothing; renderer_own_clear
+// drops the key from the own set and the panel takes the All panels value.
+async function harness({ fleet = FLEET, theme = 'Dark' } = {}) {
   const state = {
     settings: {
-      dashboard_package: 'builtin', dashboard_theme: 'Dark', dashboard_idle_return_min: 10,
+      dashboard_package: 'builtin', dashboard_theme: theme, dashboard_idle_return_min: 10,
       dashboard_fullscreen: false, dashboard_native_kiosk: true, dashboard_zoom: 100,
     },
     ha_expose: {}, ha_auth: { configured: false }, apply_pending: {}, apply_stalled: [], renderer_pending: [],
@@ -63,10 +64,16 @@ async function harness({ fleet = FLEET } = {}) {
       for await (const chunk of request) raw += chunk;
       const form = new URLSearchParams(raw);
       posts.push(Object.fromEntries(form));
+      const central = state.renderer_central;
       for (const [key, value] of form) {
+        if (key === 'renderer_own_clear') {
+          central.own = central.own.filter((k) => k !== value);
+          state.settings[value] = central.fleet[value];
+          continue;
+        }
         const current = state.settings[key];
+        if (String(current) === value) continue;
         state.settings[key] = typeof current === 'boolean' ? value === 'true' : typeof current === 'number' ? Number(value) : value;
-        const central = state.renderer_central;
         if (central && key in central.fleet) {
           const own = central.own.filter((k) => k !== key);
           if (String(central.fleet[key]) !== value) own.push(key);
@@ -141,17 +148,28 @@ for (const engine of engines) {
     assert.equal(await line(h.p, 'dashboard_zoom').count(), 0, 'zoom stays per panel');
   });
 
-  engineTest(`${engine.name}: Reset sends the All panels value and the row follows again`, async (t) => {
+  engineTest(`${engine.name}: Reset names the setting and the row follows All panels again`, async (t) => {
     const h = await open(engine, t);
     await h.p.locator('#cfg-dashboard_theme-central-reset').click();
     await until('one settings write', () => h.posts.length === 1);
-    assert.deepEqual(h.posts, [{ dashboard_theme: 'Light' }]);
+    assert.deepEqual(h.posts, [{ renderer_own_clear: 'dashboard_theme' }]);
     await until('the follow line', async () => await line(h.p, 'dashboard_theme').textContent() === 'From All panels.');
     assert.equal(await h.p.locator('#cfg-dashboard_theme select').inputValue(), 'Light');
 
     await h.p.locator('#cfg-dashboard_native_kiosk-central-reset').click();
     await until('the second write', () => h.posts.length === 2);
-    assert.deepEqual(h.posts[1], { dashboard_native_kiosk: 'false' });
+    assert.deepEqual(h.posts[1], { renderer_own_clear: 'dashboard_native_kiosk' });
+    await until('the kiosk follow line', async () => await line(h.p, 'dashboard_native_kiosk').textContent() === 'From All panels.');
+  });
+
+  engineTest(`${engine.name}: Reset follows All panels again when this panel's own value equals it`, async (t) => {
+    const h = await open(engine, t, { theme: 'Light' });
+    assert.match(await line(h.p, 'dashboard_theme').textContent(), /All panels: Light\./);
+    await h.p.locator('#cfg-dashboard_theme-central-reset').click();
+    await until('one settings write', () => h.posts.length === 1);
+    assert.deepEqual(h.posts, [{ renderer_own_clear: 'dashboard_theme' }]);
+    await until('the follow line', async () => await line(h.p, 'dashboard_theme').textContent() === 'From All panels.');
+    assert.deepEqual(h.state.renderer_central.own, ['dashboard_native_kiosk']);
   });
 
   engineTest(`${engine.name}: with no central values the card is today's`, async (t) => {

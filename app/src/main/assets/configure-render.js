@@ -78,8 +78,8 @@
   }
 
   // A central renderer setting while Panel Assistant sends its values: "From All panels." when this panel
-  // follows them; otherwise the "This panel" pill, the All panels value and a Reset that sets that value here,
-  // which makes the panel follow All panels again. Nothing with no central values (today's card).
+  // follows them; otherwise the "This panel" pill, the All panels value and a Reset that makes the panel follow
+  // All panels again. Nothing with no central values (today's card).
   function rendererCentralValueText(f, value) {
     if (typeof value === "boolean") return value ? cfg.i18nText("configure.renderer.central.on", "On") : cfg.i18nText("configure.renderer.central.off", "Off");
     var options = Array.isArray(f.options) ? f.options : [];
@@ -98,11 +98,7 @@
       "aria-label": cfg.i18nText("configure.renderer.central.reset_label", "Reset {setting} to the All panels value", { setting: f.label }),
       text: cfg.i18nText("configure.renderer.central.reset", "Reset")
     });
-    reset.addEventListener("click", function () {
-      cfg.values[f.key] = typeof fleetValue === "boolean" ? (fleetValue ? "true" : "false") : String(fleetValue);
-      cfg.localChange(f.key);
-      cfg.render();
-    });
+    reset.addEventListener("click", function () { cfg.resetToAllPanels(f.key); });
     return cfg.el("small", { class: "cfg-row-message renderer-central-own", id: "cfg-" + f.key + "-central" }, [
       cfg.el("span", { class: "pill dot", text: cfg.i18nText("configure.renderer.central.this_panel", "This panel") }),
       document.createTextNode(cfg.i18nText("configure.renderer.central.all_panels_value", "All panels: {value}.", { value: rendererCentralValueText(f, fleetValue) }) + " "),

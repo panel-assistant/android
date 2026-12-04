@@ -164,10 +164,13 @@ internal object RendererCentral {
     fun stillDue(config: Config, key: String, value: String): Boolean =
         fleet(config.prefs)?.get(key) == value && key !in own(config.prefs)
 
-    /** Remove [key] from the own set; returns whether it was there. Call under the store lock. */
+    /**
+     * Remove [key] from the own set. Call under the store lock. False only when the own set could not be committed;
+     * a key that was not own needs no write, so clearing it again is a success.
+     */
     fun clearOwn(config: Config, key: String): Boolean {
         val own = own(config.prefs)
-        if (key !in own) return false
+        if (key !in own) return true
         return config.durableCommit { putString(OWN_PREF, ownJson(own - key)) }
     }
 

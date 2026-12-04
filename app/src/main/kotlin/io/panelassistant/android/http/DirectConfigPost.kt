@@ -25,6 +25,7 @@ import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.Validation
+import io.panelassistant.android.panelassistant.RendererCentral
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.Json
 import io.panelassistant.android.util.RendererPreparationCoordinator
@@ -50,6 +51,8 @@ internal class DirectConfigPost(
     private val applySetting: (String, String) -> LiveSettingRequestOutcome,
     // The owner's Network ADB ON from this page, made as Home Assistant's switch makes it: one live command.
     private val pressNetworkAdbOn: (io.panelassistant.android.CommandOrigin) -> LiveSettingRequestOutcome,
+    // Reset beside "All panels: {value}.": the panel follows All panels again for one central renderer setting.
+    private val clearRendererOwn: suspend (String, () -> Boolean) -> String?,
     private val applyRendererEffects: (RendererConfigEffects) -> Unit,
     private val onEntityTargetChanged: () -> Unit,
     private val setEntityLearningEnabled: (Boolean) -> Boolean,
@@ -71,6 +74,10 @@ internal class DirectConfigPost(
         capabilityProvider: (() -> Capabilities)? = null,
     ) {
         val received = receiveBoundedConfigParameters(call) ?: return
+        if (received.contains(RendererCentral.CLEAR_OWN)) {
+            resetRendererOwn(call, received)
+            return
+        }
         // Same capability snapshot the Configure form was rendered from, so a choice the form offered is
         // the same set this admission step accepts.
         val postCaps = capabilityProvider?.invoke() ?: capabilities()
@@ -598,6 +605,25 @@ internal class DirectConfigPost(
             outcome == LiveSettingRequestOutcome.APPLIED -> applied += key
             outcome.pending -> pending += key
             else -> rejected += key
+        }
+    }
+
+    /**
+     * Configure's Reset for a central renderer setting: `renderer_own_clear=<key>`, alone. It clears the key from the
+     * panel's own set explicitly, so the panel follows All panels again even when its own value equals the All panels
+     * value (a save of an unchanged value changes nothing), then answers the config with the value it now shows.
+     */
+    private suspend fun resetRendererOwn(call: OpCall, received: io.ktor.http.Parameters) {
+        val key = received[RendererCentral.CLEAR_OWN]
+        if (received.names().size != 1 || key !in RendererCentral.KEYS) {
+            call.respondText("${RendererCentral.CLEAR_OWN}: name one central renderer setting, alone\n", status = HttpStatusCode.BadRequest)
+            return
+        }
+        when (clearRendererOwn(requireNotNull(key)) { call.origin.admitsExecution() }) {
+            null -> respondConfigMutation(call, "saved", listOf(RendererCentral.CLEAR_OWN), emptyList(), emptyList(), null)
+            io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_EXPIRED ->
+                call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
+            else -> call.respondText("configuration commit failed\n", status = HttpStatusCode.InternalServerError)
         }
     }
 

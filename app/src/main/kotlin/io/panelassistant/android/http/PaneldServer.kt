@@ -232,6 +232,8 @@ class PaneldServer internal constructor(
     internal val manageTable: io.panelassistant.android.ManageTable = io.panelassistant.android.ManageTable(),
     /** The current runtime generation's dispatcher, which the stub's pages and `/ui` door enter (section 20.7). */
     private val door: () -> io.panelassistant.android.ManageDoor? = { null },
+    /** Report one state channel's stored value to Home Assistant again, after a write made outside its command. */
+    private val republishState: (String) -> Unit = {},
     /** The bundle Panel Assistant keeps for the sidebar (protocol section 20.5): the APK's assets. */
     private val bundleAssets: UiBundleAssets = UiBundleAssets.ofApk { appContext.applicationInfo.sourceDir },
     /** Whether this panel's system font replaces Roboto, so its own WebView's pages take the bundled face. */
@@ -978,14 +980,26 @@ class PaneldServer internal constructor(
             admit,
             validate = ::validateManagedSettings,
             commit = { accepted, admitted -> acceptedConfigTransaction().applyAccepted(accepted, admit = admitted) is ApplyAcceptedResult.Applied },
-            clearRendererOwn = { key, admitted ->
-                val cleared = config.synchronizedTransaction {
-                    if (!admitted()) null else { io.panelassistant.android.panelassistant.RendererCentral.clearOwn(config, key); true }
-                }
-                if (cleared == null) io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_EXPIRED
-                else { reconcileRendererFleet(); null }
-            },
+            clearRendererOwn = ::clearRendererOwn,
         )
+
+    /**
+     * Reset, from Panel Assistant (`renderer_own_clear`) or the Configure page: [key] leaves this panel's own set under
+     * the store lock, whatever its value, and the panel takes the All panels value. Null when done, and when [key] was
+     * not its own; `expired` when [admitted] withdrew; `failed` when the own set could not be committed.
+     */
+    internal suspend fun clearRendererOwn(key: String, admitted: () -> Boolean): String? {
+        val refused = config.synchronizedTransaction {
+            when {
+                !admitted() -> io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_EXPIRED
+                !io.panelassistant.android.panelassistant.RendererCentral.clearOwn(config, key) ->
+                    io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_FAILED
+                else -> null
+            }
+        }
+        if (refused == null) reconcileRendererFleet()
+        return refused
+    }
 
     /** The Configure page's own admission for values Panel Assistant writes; null when it refuses them. */
     private fun validateManagedSettings(values: Map<String, String>): Map<String, String>? {
@@ -998,24 +1012,98 @@ class PaneldServer internal constructor(
 
     private val rendererReconcile = kotlinx.coroutines.sync.Mutex()
 
+    /** Guards [rendererRetry] and [rendererRetries]. */
+    private val rendererRetryLock = Any()
+
+    /** The one pending pass after a value that could not be written yet; null when none is waiting. */
+    private var rendererRetry: kotlinx.coroutines.Job? = null
+
+    /** Passes retried in a row without one that left nothing waiting; sets the next wait. */
+    private var rendererRetries = 0
+
     /**
      * Bring the central renderer settings this panel follows to Panel Assistant's values, one key per commit so one
      * refusal never holds the others; each commit goes ahead only if the key is still due under the store lock (a
      * change made here meanwhile wins). Repeatable: with nothing due it writes nothing. Returns the keys written.
+     *
+     * A value refused for now (another panel operation holds configuration admission, or the store refused the
+     * commit) is tried again by one background pass, so the panel still converges once that clears, with no new
+     * apply or restart. A value no longer due is not a refusal: the change made here wins.
      */
-    internal suspend fun reconcileRendererFleet(): List<String> = rendererReconcile.withLock {
-        val written = ArrayList<String>()
-        for ((key, value) in io.panelassistant.android.panelassistant.RendererCentral.plan(config)) {
-            val accepted = validateManagedSettings(mapOf(key to value))
-            val result = accepted?.let {
-                acceptedConfigTransaction().applyAccepted(it) {
-                    io.panelassistant.android.panelassistant.RendererCentral.stillDue(config, key, value)
+    internal suspend fun reconcileRendererFleet(): List<String> {
+        val (written, waiting) = rendererReconcile.withLock {
+            val written = ArrayList<String>()
+            var waiting = false
+            for ((key, value) in io.panelassistant.android.panelassistant.RendererCentral.plan(config)) {
+                val result = try {
+                    writeRendererFleetValue(key, value)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ApplyAcceptedResult.CompatibilityRefused(e.toString())
+                }
+                when (result) {
+                    is ApplyAcceptedResult.Applied -> written += key
+                    ApplyAcceptedResult.Stale -> Unit
+                    null -> android.util.Log.w(TAG, "central renderer value for $key refused by this panel's validation")
+                    else -> {
+                        waiting = true
+                        android.util.Log.w(TAG, "central renderer value for $key not applied yet: $result")
+                    }
                 }
             }
-            if (result is ApplyAcceptedResult.Applied) written += key
-            else android.util.Log.w(TAG, "central renderer value for $key not applied: ${result ?: "refused"}")
+            written to waiting
         }
-        written
+        synchronized(rendererRetryLock) {
+            if (!waiting) rendererRetries = 0
+            else if (rendererRetry?.isActive != true) {
+                // Five seconds, doubling to a minute: a Configure save holds admission for well under a second, an
+                // install or restore for minutes, and a minute bounds how long All panels waits after either ends.
+                val wait = (rendererRetryFirstMs shl rendererRetries.coerceAtMost(4)).coerceAtMost(rendererRetryMaxMs)
+                rendererRetries++
+                rendererRetry = scope.launch {
+                    kotlinx.coroutines.delay(wait)
+                    synchronized(rendererRetryLock) { rendererRetry = null }
+                    reconcileRendererFleet()
+                }
+            }
+        }
+        return written
+    }
+
+    /**
+     * Write the All panels [value] of one central [key] only while it is still due, checked under the store lock at the
+     * commit, holding configuration admission as every other writer does. Null when this panel's own validation refuses
+     * it. Dashboard theme and idle return take effect from the stored value alone, as Home Assistant's commands for them
+     * do (the renderer's preference listener; the idle check reads the minutes on every tick), so they are committed
+     * here and their entity state reported again: the live-apply lane would write them after the check, unguarded.
+     */
+    private suspend fun writeRendererFleetValue(key: String, value: String): ApplyAcceptedResult? {
+        val accepted = validateManagedSettings(mapOf(key to value)) ?: return null
+        if (key !in SettingsRegistry.liveApplyKeys()) {
+            return acceptedConfigTransaction().applyAccepted(accepted) {
+                io.panelassistant.android.panelassistant.RendererCentral.stillDue(config, key, value)
+            }
+        }
+        val spec = requireNotNull(SettingsRegistry.spec(key))
+        val normalized = accepted[key] ?: value
+        val ticket = io.panelassistant.android.util.InstallProgress.startConfigMutation()
+            ?: return ApplyAcceptedResult.CompatibilityRefused("another panel operation owns configuration admission")
+        val result = try {
+            withContext(Dispatchers.IO) {
+                config.synchronizedTransaction {
+                    when {
+                        !io.panelassistant.android.panelassistant.RendererCentral.stillDue(config, key, normalized) -> ApplyAcceptedResult.Stale
+                        !config.commitRaw(spec, normalized) -> ApplyAcceptedResult.CommitFailed
+                        else -> ApplyAcceptedResult.Applied(listOf(key), emptyList())
+                    }
+                }
+            }
+        } finally {
+            io.panelassistant.android.util.InstallProgress.finishConfigMutation(ticket)
+        }
+        if (result is ApplyAcceptedResult.Applied) republishState(io.panelassistant.android.settingConflationKey(key))
+        return result
     }
 
     private fun directConfigPost() = acceptedConfigTransaction().directPost(
@@ -1026,6 +1114,7 @@ class PaneldServer internal constructor(
         capabilities = { liveCapabilities(managementObservations.snapStaleOk().caps) },
         onHaAreaCommitted = { haArea.onHaAreaCommitted() },
         pressNetworkAdbOn = pressNetworkAdbOn ?: { applySetting("network_adb", "true") },
+        clearRendererOwn = ::clearRendererOwn,
     )
 
 
@@ -1212,6 +1301,12 @@ class PaneldServer internal constructor(
 
         internal const val MAX_PLAY_BODY_BYTES = 16L * 1024L
         internal const val MAX_CONFIG_POST_BODY_BYTES = 256L * 1024L
+
+        /** The first wait before a central renderer value refused for now is tried again; it doubles per retry. */
+        @Volatile internal var rendererRetryFirstMs = 5_000L
+
+        /** The longest wait between those retries. */
+        @Volatile internal var rendererRetryMaxMs = 60_000L
         internal const val MAX_SMALL_FORM_POST_BODY_BYTES = 16L * 1024L
         internal const val MAX_CONFIG_IMPORT_BYTES = 1L * 1024L * 1024L
         internal const val MAX_APK_UPLOAD_BYTES = 256L * 1024L * 1024L

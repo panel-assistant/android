@@ -192,8 +192,18 @@ class RendererCentralTest {
         apply(config, 1, renderer(theme = "Light"))
         assertTrue(config.synchronizedTransaction { RendererCentral.clearOwn(config, RendererCentral.THEME) })
         assertEquals(emptySet<String>(), own(config))
-        assertFalse(config.synchronizedTransaction { RendererCentral.clearOwn(config, RendererCentral.THEME) })
+        assertTrue(config.synchronizedTransaction { RendererCentral.clearOwn(config, RendererCentral.THEME) })
         assertEquals(mapOf(RendererCentral.THEME to "Light"), RendererCentral.plan(config))
+    }
+
+    @Test fun `clearing own reports a commit the store refused`() {
+        val prefs = fakePreferences()
+        val config = Config(prefs.instance)
+        config.setRaw(theme, "Dark")
+        apply(config, 1, renderer(theme = "Light"))
+        prefs.commitsSucceed.set(false)
+        assertFalse(config.synchronizedTransaction { RendererCentral.clearOwn(config, RendererCentral.THEME) })
+        assertEquals(setOf(RendererCentral.THEME), own(config))
     }
 
     @Test fun `the status block reports fleet values typed, own keys and ambient`() {
