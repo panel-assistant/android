@@ -111,6 +111,13 @@ internal class SystemCentralWritersTest : PanelRuntimeRig() {
     private fun observations(server: PaneldServer) = PaneldServer::class.java.getDeclaredField("managementObservations")
         .apply { isAccessible = true }.get(server) as ManagementObservations
 
+    /** No capability reading at all: the stopped fixture's probe then fails, as an unobservable panel does. */
+    private fun forgetSnapshot(server: PaneldServer) {
+        val cache = observations(server).snapCache
+        cache.javaClass.getDeclaredField("value").apply { isAccessible = true }.set(cache, null)
+        cache.invalidate()
+    }
+
     private fun snapshot(networkAdb: Boolean) = ManagementSnapshot(
         emptyMap(), emptyMap(), Capabilities(networkAdb = networkAdb), emptyList(),
         io.panelassistant.android.control.PrivilegedRouteObservation(directSuReady = true, helperRootReady = false),
@@ -217,6 +224,28 @@ internal class SystemCentralWritersTest : PanelRuntimeRig() {
         assertFalse("ADB is closed", listening.get())
         assertEquals("true", value(rig, SystemCentral.ADB_KEEP_OFF))
         assertEquals(emptySet<String>(), own(rig))
+    }
+
+    /**
+     * With nothing due the panel is not observed at all; with a value due and no capability reading to judge it by,
+     * the value waits and the retry applies it once the panel can be observed.
+     */
+    @Test fun aDueValueWaitsForTheCapabilityReadingAndNothingDueNeedsNone() = runBlocking {
+        PaneldServer.rendererRetryFirstMs = 20
+        PaneldServer.rendererRetryMaxMs = 100
+        val rig = started()
+        val server = server(rig)
+        fleet(rig, 1)
+        val retry = PaneldServer::class.java.getDeclaredField("rendererRetry").apply { isAccessible = true }
+        forgetSnapshot(server)
+        assertEquals(emptyList<String>(), server.reconcileRendererFleet())
+        assertNull("nothing due schedules no retry", retry.get(server))
+        fleet(rig, 2, language = "de")
+        forgetSnapshot(server)
+        assertEquals(emptyList<String>(), server.reconcileRendererFleet())
+        assertEquals("auto", value(rig, SystemCentral.UI_LANGUAGE))
+        observations(server).snapCache.set(snapshot(networkAdb = true))
+        awaitTrue("the retry applies the value once capabilities read") { value(rig, SystemCentral.UI_LANGUAGE) == "de" }
     }
 
     /**
