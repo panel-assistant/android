@@ -12699,17 +12699,17 @@
    "state": "machine-cross-checked"
   },
   "configure.gestures.show_followed": {
-   "text": "De {count} gebaren tonen die de instellingen onder ‘Alle panelen’ volgen",
+   "text": "{count} gebaren volgens ‘Alle panelen’ tonen",
    "sourceHash": "1c18c44d31286db230d45ebce831b51515228f76414dd80e3f1f64c9523d8495",
    "state": "machine-cross-checked"
   },
   "configure.gestures.show_followed_one": {
-   "text": "Het ene gebaar tonen dat de instelling onder ‘Alle panelen’ volgt",
+   "text": "1 gebaar volgens ‘Alle panelen’ tonen",
    "sourceHash": "6bd3ba4311b8eb892c8b8aa2462a9e0f10012c04acb54c32a716770cc1c3a1a8",
    "state": "machine-cross-checked"
   },
   "configure.gestures.hide_followed": {
-   "text": "Gebaren verbergen die de instellingen onder ‘Alle panelen’ volgen",
+   "text": "Gebaren volgens ‘Alle panelen’ verbergen",
    "sourceHash": "8df6a3b40a62ec8dbcedabf14170b3bd3aee8f9360ce884a60577cebb063b146",
    "state": "machine-cross-checked"
   },

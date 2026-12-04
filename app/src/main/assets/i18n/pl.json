@@ -12699,17 +12699,17 @@
    "state": "machine-cross-checked"
   },
   "configure.gestures.show_followed": {
-   "text": "Pokaż gesty korzystające z ustawień „Wszystkie panele” ({count})",
+   "text": "Pokaż gesty z „Wszystkie panele” ({count})",
    "sourceHash": "1c18c44d31286db230d45ebce831b51515228f76414dd80e3f1f64c9523d8495",
    "state": "machine-cross-checked"
   },
   "configure.gestures.show_followed_one": {
-   "text": "Pokaż 1 gest korzystający z ustawień „Wszystkie panele”",
+   "text": "Pokaż 1 gest z „Wszystkie panele”",
    "sourceHash": "6bd3ba4311b8eb892c8b8aa2462a9e0f10012c04acb54c32a716770cc1c3a1a8",
    "state": "machine-cross-checked"
   },
   "configure.gestures.hide_followed": {
-   "text": "Ukryj gesty korzystające z ustawień „Wszystkie panele”",
+   "text": "Ukryj gesty z „Wszystkie panele”",
    "sourceHash": "8df6a3b40a62ec8dbcedabf14170b3bd3aee8f9360ce884a60577cebb063b146",
    "state": "machine-cross-checked"
   },

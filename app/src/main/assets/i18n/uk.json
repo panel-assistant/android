@@ -9109,7 +9109,7 @@
    "state": "machine-cross-checked"
   },
   "settings.dashboard_package.label": {
-   "text": "Застосунок інформаційної панелі",
+   "text": "Застосунок панелі",
    "sourceHash": "e70b7822979e8c3a5f86cd4250e7fd878f8c78e14b5d46cf1ce959e1dd8d6f75",
    "state": "machine-cross-checked"
   },
@@ -12699,17 +12699,17 @@
    "state": "machine-cross-checked"
   },
   "configure.gestures.show_followed": {
-   "text": "Показати жести, що діють за налаштуваннями розділу «Усі панелі» ({count})",
+   "text": "Показати жести з «Усі панелі» ({count})",
    "sourceHash": "1c18c44d31286db230d45ebce831b51515228f76414dd80e3f1f64c9523d8495",
    "state": "machine-cross-checked"
   },
   "configure.gestures.show_followed_one": {
-   "text": "Показати 1 жест, що діє за налаштуваннями розділу «Усі панелі»",
+   "text": "Показати 1 жест з «Усі панелі»",
    "sourceHash": "6bd3ba4311b8eb892c8b8aa2462a9e0f10012c04acb54c32a716770cc1c3a1a8",
    "state": "machine-cross-checked"
   },
   "configure.gestures.hide_followed": {
-   "text": "Приховати жести, що діють за налаштуваннями розділу «Усі панелі»",
+   "text": "Приховати жести з «Усі панелі»",
    "sourceHash": "8df6a3b40a62ec8dbcedabf14170b3bd3aee8f9360ce884a60577cebb063b146",
    "state": "machine-cross-checked"
   },
