@@ -353,6 +353,26 @@ class WakeClipsTest {
         assertEquals("a later hello from the same account ends nothing", 1, ended)
     }
 
+    @Test fun `an account that opts in before its own hello records nothing under the earlier account's grant`() {
+        val c = clips().apply { grant(true, OWNER) }
+        configured = OTHER
+        until = now + 7_200_000L
+        c.consentChanged()
+        for ((label, clips) in listOf("before its hello" to c, "after a restart" to clips(consent = false))) {
+            assertNull(label, takeOrNull(clips))
+            assertFalse(label, clips.collecting())
+            val status = clips.status()
+            assertEquals(label, until, status.getLong("until"))
+            assertEquals(label, WakeClips.PAUSED_NOT_GRANTED, status.getString("paused"))
+        }
+        assertEquals(0, c.size())
+        c.grant(true, OTHER)
+        assertEquals("its own hello keeps its opt-in", 0, ended)
+        val clip = takeOrNull(c)
+        assertNotNull("and from its hello it records", clip)
+        assertEquals(OTHER, clip!!.owner)
+    }
+
     @Test fun `a hello from the same owner keeps the queue, across a restart and a withheld grant`() {
         val c = clips().apply { grant(true, OWNER) }
         queue(c, 2)

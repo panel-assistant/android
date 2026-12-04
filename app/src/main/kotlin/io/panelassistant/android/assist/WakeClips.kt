@@ -166,11 +166,14 @@ internal class WakeClips(
     /** Whether the hello offers `wake_clips`. */
     fun offered(): Boolean = microphone()
 
-    private fun windowOpen(): Boolean = granted && clock() < consentedUntil()
+    /** The grant came from the account that opted in: until that account's hello, an earlier account's grant keeps nothing. */
+    private fun grantedToConsent(): Boolean = granted && owner == consentOwner
+
+    private fun windowOpen(): Boolean = grantedToConsent() && clock() < consentedUntil()
 
     /** Why saving is paused while the window is open, or null when a clip would be kept. */
     private fun pausedReason(): String? = when {
-        !granted -> PAUSED_NOT_GRANTED
+        !grantedToConsent() -> PAUSED_NOT_GRANTED
         size() >= maxClips -> PAUSED_QUEUE_FULL
         storagePressure() -> PAUSED_STORAGE_PRESSURE
         else -> null
