@@ -371,20 +371,35 @@
     });
   }
 
+  // The wake-word list, the downloads and Panel Assistant's central record. A card with none loads them; a card
+  // that has them asks again each time it is drawn (one request at a time), because Panel Assistant may change
+  // its central record while the page is open and nothing else tells the page. An answer that changes nothing
+  // draws nothing, so a redraw never asks twice for the same state.
+  var voiceWakeWordsInFlight = false;
   function loadVoiceWakeWords() {
-    if (cfg.voiceWakeWordsCatalog !== null) return;
+    var held = cfg.voiceWakeWordsCatalog !== null;
+    if (held && voiceWakeWordsInFlight) return;
     var request = ++cfg.voiceWakeWordsRequest;
+    voiceWakeWordsInFlight = true;
     window.PaneldTransport.request("voice.wake_words").then(function (r) {
       if (r.outcome !== "applied") throw new Error(r.code || r.outcome);
       return r.result;
     }).then(function (body) {
       if (request !== cfg.voiceWakeWordsRequest) return;
-      cfg.voiceWakeWordsCatalog = (body && Array.isArray(body.wake_words)) ? body.wake_words : [];
-      cfg.voiceWakeWordDownloads = (body && Array.isArray(body.downloads)) ? body.downloads : [];
-      cfg.voiceCentral = body && body.central && Array.isArray(body.central.wake_words) ? body.central : null;
-      cfg.render();
+      voiceWakeWordsInFlight = false;
+      var catalog = (body && Array.isArray(body.wake_words)) ? body.wake_words : [];
+      var downloads = (body && Array.isArray(body.downloads)) ? body.downloads : [];
+      var central = body && body.central && Array.isArray(body.central.wake_words) ? body.central : null;
+      var before = JSON.stringify([cfg.voiceWakeWordsCatalog, cfg.voiceWakeWordDownloads || [], cfg.voiceCentral]);
+      cfg.voiceWakeWordsCatalog = catalog;
+      cfg.voiceWakeWordDownloads = downloads;
+      cfg.voiceCentral = central;
+      if (JSON.stringify([catalog, downloads, central]) !== before) cfg.render();
     }).catch(function () {
       if (request !== cfg.voiceWakeWordsRequest) return;
+      voiceWakeWordsInFlight = false;
+      // A failed refresh keeps what the card shows; only a card that had nothing says the list is unavailable.
+      if (held) return;
       cfg.voiceWakeWordsCatalog = false;
       cfg.render();
     });
@@ -600,7 +615,7 @@
   // then in the advanced view the pipeline map (central) or the download and import rows (the panel's own), then
   // the microphone tuning while voice is on.
   function voiceWakeWordsNodes(f, showAdvanced) {
-    if (cfg.voiceWakeWordsCatalog === null) loadVoiceWakeWords();
+    if (cfg.voiceWakeWordsCatalog !== false) loadVoiceWakeWords();
     var central = cfg.voiceCentral;
     var nodes = [central ? centralWakeWordsRow(central) : cfg.settingRow(f)];
     if (showAdvanced && central) nodes = nodes.concat(centralMapRows(central));
