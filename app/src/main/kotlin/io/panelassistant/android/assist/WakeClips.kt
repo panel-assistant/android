@@ -37,7 +37,7 @@ internal class WakeClipUpload(val clip: String, val path: String, val token: Str
  * [uploaded]), and the report is repeated naming that path. The queue and the grant belong to the Home Assistant owner
  * they were recorded under; an accepted hello from another owner deletes them.
  */
-internal class WakeClips(
+internal class WakeClips @JvmOverloads constructor(
     private val directory: File,
     /** The owner's end time, epoch milliseconds; 0 is off. */
     private val until: () -> Long,
@@ -53,6 +53,8 @@ internal class WakeClips(
     private val configuredOwner: () -> String? = { null },
     /** Sets the end time to 0: a hello from an account other than the one that opted in ends that opt-in. */
     private val endConsent: () -> Unit = {},
+    /** The capture clock [PcmFrame.timestampNs] is read from. */
+    private val nanoTime: () -> Long = System::nanoTime,
 ) {
     private class Entry(val id: String, val recordedAtMs: Long, val metadata: JSONObject)
     /** A report awaiting its result; [upload] is the path a confirming report (step 3) names, null for step 1. */
@@ -84,6 +86,12 @@ internal class WakeClips(
     /** Moves on every consent write and every grant: a tap's ring holds sound from one epoch only, so none heard while Off or past the end time outlives a reopening. */
     @Volatile private var consentEpoch = 0
 
+    /**
+     * The capture time of the latest consent write or grant. Frames reach the tap through a queue, so one captured
+     * before it can arrive after it; a frame is kept only if its capture began at or after this moment.
+     */
+    @Volatile private var epochStartNs = Long.MIN_VALUE
+
     init {
         load()
         owner = runCatching { grantMarker.readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
@@ -98,6 +106,7 @@ internal class WakeClips(
     @Synchronized fun consentChanged() {
         val key = configuredOwner()?.takeIf { until() > 0L }
         consentOwner = key
+        epochStartNs = nanoTime()
         consentEpoch++
         runCatching {
             if (key != null) {
@@ -130,6 +139,7 @@ internal class WakeClips(
             endConsent()
         }
         owner = ownerKey
+        epochStartNs = nanoTime()
         consentEpoch++
         remember(on)
         connected = true
@@ -205,7 +215,7 @@ internal class WakeClips(
         private var open = false
 
         override fun onFrame(frame: PcmFrame) {
-            val now = System.nanoTime()
+            val now = nanoTime()
             val epoch = consentEpoch
             // A consent or grant change is checked at the next frame, not after the cache's second.
             if (epoch != seenEpoch || checkedAtNs == Long.MIN_VALUE || now - checkedAtNs >= WINDOW_CHECK_NS) {
@@ -213,7 +223,8 @@ internal class WakeClips(
                 checkedAtNs = now
                 open = windowOpen()
             }
-            if (open) record(frame, epoch) else if (ring != null) {
+            // Judged by capture time, not delivery time: a frame queued while the window was closed stays out of it.
+            if (open && frame.timestampNs >= epochStartNs) record(frame, epoch) else if (!open && ring != null) {
                 ring = null
                 filled = 0
             }

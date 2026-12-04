@@ -23,6 +23,8 @@ class WakeClipsTest {
     private var now = 1_700_000_000_000L
     private var until = now + 3_600_000L
     private var pressure = false
+    /** The capture clock, on the same scale as the frames' timestamps. */
+    private var nanoNow = 0L
     private var ids = 0
     private lateinit var dir: File
     /** The account configured on the panel; an admitted write of [until] is its consent. */
@@ -35,7 +37,7 @@ class WakeClipsTest {
         return WakeClips(
             dir, until = { until }, versionCode = 2930, storagePressure = { pressure }, clock = { now },
             maxClips = max, sync = sync, newId = { "%032x".format(++ids) },
-            configuredOwner = { configured }, endConsent = { ended++; until = 0L },
+            configuredOwner = { configured }, endConsent = { ended++; until = 0L }, nanoTime = { nanoNow },
         ).also { if (consent) it.consentChanged() }
     }
 
@@ -349,6 +351,28 @@ class WakeClipsTest {
             val clip = requireNotNull(tap.take(activation)) { closeBy }
             assertEquals(closeBy, 5 * frame, clip.samples.size)
             assertEquals(closeBy, (20 * frame).toShort(), clip.samples.first())
+        }
+    }
+
+    @Test fun `sound captured while the window was closed but delivered after it reopens is never in a clip`() {
+        for (closeBy in listOf("off", "end time")) {
+            nanoNow = 0L
+            val c = clips().apply { grant(true, OWNER) }
+            val tap = c.tap(object : PcmConsumer { override fun onFrame(frame: PcmFrame) {} })
+            if (closeBy == "off") {
+                until = 0L
+                c.consentChanged()
+            } else {
+                now = until + 1L
+            }
+            // Frames 0–9 are captured while closed and wait in the microphone's delivery queue; the window reopens as
+            // frame 10's capture begins, and the queue then delivers one unbroken stream.
+            nanoNow = 10 * frameNs
+            optIn(c)
+            push(tap, 0, 15)
+            val clip = requireNotNull(tap.take(activation)) { closeBy }
+            assertEquals(closeBy, 5 * frame, clip.samples.size)
+            assertEquals(closeBy, (10 * frame).toShort(), clip.samples.first())
         }
     }
 

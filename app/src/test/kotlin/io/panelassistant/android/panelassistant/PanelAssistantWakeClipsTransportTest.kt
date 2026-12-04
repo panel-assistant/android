@@ -40,6 +40,7 @@ class PanelAssistantWakeClipsTransportTest {
 
     private fun clips(configured: HaAuthOwner = CREDENTIAL) = WakeClips(
         dir, until = { Long.MAX_VALUE }, versionCode = 7, sync = {}, configuredOwner = { HaConnectionRoutes.ownerKey(configured) },
+        nanoTime = { 0L },
     )
 
     /** One clip queued under [recordedFor]'s grant, left as a hello that withheld the grant would leave it. */

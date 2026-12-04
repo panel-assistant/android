@@ -70,7 +70,7 @@ class VoiceAssistantCoordinatorWakeClipsTest {
 
     private fun start() {
         dir = temporary.newFolder("wake-clips")
-        clips = WakeClips(dir, until = { Long.MAX_VALUE }, versionCode = 1, sync = {}, configuredOwner = { "owner" })
+        clips = WakeClips(dir, until = { Long.MAX_VALUE }, versionCode = 1, sync = {}, configuredOwner = { "owner" }, nanoTime = { 0L })
             .apply { consentChanged(); grant(true, "owner") }
         coordinator = VoiceAssistantCoordinator(
             scope = scope,
