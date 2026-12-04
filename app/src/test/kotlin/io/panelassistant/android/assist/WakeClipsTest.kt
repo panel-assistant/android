@@ -331,6 +331,27 @@ class WakeClipsTest {
         assertEquals(1, c.size())
     }
 
+    @Test fun `sound heard while Off or past the end time is never in a clip once the window reopens`() {
+        for (closeBy in listOf("off", "end time")) {
+            val c = clips().apply { grant(true, OWNER) }
+            val tap = c.tap(object : PcmConsumer { override fun onFrame(frame: PcmFrame) {} })
+            push(tap, 0, 10)
+            if (closeBy == "off") {
+                until = 0L
+                c.consentChanged()
+            } else {
+                now = until + 1L
+            }
+            push(tap, 10, 10)
+            assertNull(closeBy, tap.take(activation))
+            optIn(c)
+            push(tap, 20, 5)
+            val clip = requireNotNull(tap.take(activation)) { closeBy }
+            assertEquals(closeBy, 5 * frame, clip.samples.size)
+            assertEquals(closeBy, (20 * frame).toShort(), clip.samples.first())
+        }
+    }
+
     @Test fun `an end time set under one account records nothing for another, before its hello, after a restart or after it`() {
         val c = clips().apply { grant(true, OWNER) }
         assertNotNull(takeOrNull(c))

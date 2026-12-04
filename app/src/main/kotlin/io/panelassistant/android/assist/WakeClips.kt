@@ -81,6 +81,9 @@ internal class WakeClips(
     /** The owner key the end time was set under, kept in [consentMarker]; another account's end time is no consent. */
     @Volatile private var consentOwner: String? = null
 
+    /** Moves on every consent write and every grant: a tap's ring holds sound from one epoch only, so none heard while Off or past the end time outlives a reopening. */
+    @Volatile private var consentEpoch = 0
+
     init {
         load()
         owner = runCatching { grantMarker.readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
@@ -95,6 +98,7 @@ internal class WakeClips(
     @Synchronized fun consentChanged() {
         val key = configuredOwner()?.takeIf { until() > 0L }
         consentOwner = key
+        consentEpoch++
         runCatching {
             if (key != null) {
                 directory.parentFile?.mkdirs()
@@ -126,6 +130,7 @@ internal class WakeClips(
             endConsent()
         }
         owner = ownerKey
+        consentEpoch++
         remember(on)
         connected = true
         abandon()
@@ -191,6 +196,8 @@ internal class WakeClips(
         private var ring: ShortArray? = null
         /** The owner the ring's samples were heard under; audio is never carried from one owner to the next. */
         private var ringOwner: String? = null
+        private var ringEpoch = -1
+        private var seenEpoch = -1
         private var next = 0
         private var filled = 0
         private var expectedNs = Long.MIN_VALUE
@@ -199,11 +206,14 @@ internal class WakeClips(
 
         override fun onFrame(frame: PcmFrame) {
             val now = System.nanoTime()
-            if (checkedAtNs == Long.MIN_VALUE || now - checkedAtNs >= WINDOW_CHECK_NS) {
+            val epoch = consentEpoch
+            // A consent or grant change is checked at the next frame, not after the cache's second.
+            if (epoch != seenEpoch || checkedAtNs == Long.MIN_VALUE || now - checkedAtNs >= WINDOW_CHECK_NS) {
+                seenEpoch = epoch
                 checkedAtNs = now
                 open = windowOpen()
             }
-            if (open) record(frame) else if (ring != null) {
+            if (open) record(frame, epoch) else if (ring != null) {
                 ring = null
                 filled = 0
             }
@@ -227,13 +237,15 @@ internal class WakeClips(
             expectedNs = Long.MIN_VALUE
         }
 
-        private fun record(frame: PcmFrame) {
+        private fun record(frame: PcmFrame, epoch: Int) {
             val buffer = ring ?: ShortArray(RING_SAMPLES).also { ring = it; restart() }
-            // A hello from another Home Assistant owner starts the clip afresh: none of the earlier sound is theirs.
+            // A hello from another Home Assistant owner, or any consent write, starts the clip afresh: none of the
+            // earlier sound is theirs, and none heard while the window was closed is kept once it reopens.
             val heardFor = owner
-            if (heardFor != ringOwner) {
+            if (heardFor != ringOwner || epoch != ringEpoch) {
                 restart()
                 ringOwner = heardFor
+                ringEpoch = epoch
             }
             // A gap in capture time (a lease paused for a conversation) starts the clip afresh rather than splicing.
             if (expectedNs != Long.MIN_VALUE && (frame.timestampNs < expectedNs - GAP_NS || frame.timestampNs > expectedNs + GAP_NS)) restart()
@@ -249,7 +261,7 @@ internal class WakeClips(
         fun take(activation: WakeWordActivation): WakeClipTake? {
             val buffer = ring ?: return null
             val heardFor = ringOwner
-            if (filled == 0 || heardFor != owner || !collecting()) return null
+            if (filled == 0 || heardFor != owner || ringEpoch != consentEpoch || !collecting()) return null
             val out = ShortArray(filled)
             val start = (next - filled + buffer.size) % buffer.size
             for (i in 0 until filled) out[i] = buffer[(start + i) % buffer.size]
