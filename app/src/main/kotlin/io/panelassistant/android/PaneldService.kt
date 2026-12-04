@@ -1029,6 +1029,7 @@ class PaneldService internal constructor(
         onAutoSleepConfigChanged = {
             acceptCommittedAutoSleepSetting(liveSettingAuthority) { displayPower.refreshAutoSleepPresence() }
         },
+        onAutoSleepInputsChanged = { displayPower.refreshAutoSleepPresence() },
         manageTable = manageTable,
         onBluetoothProxyChanged = { offerPermissions -> bluetoothProxy?.refresh(offerPermissions) },
     )

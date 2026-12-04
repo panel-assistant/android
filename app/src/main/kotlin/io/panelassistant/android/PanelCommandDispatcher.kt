@@ -1,6 +1,7 @@
 package io.panelassistant.android
 
 import android.util.Log
+import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.ChannelOption
 import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.SettingsRegistry
@@ -105,6 +106,9 @@ internal class PanelCommandDispatcher(
     // The root helper's command line, for the button backlight.
     private val helperSend: (String) -> String? = HelperClient::send,
     private val onAutoSleepConfigChanged: (Boolean) -> Unit = {},
+    // Re-reads an auto-sleep input (presence mode, touch delay) into the running controller, leaving any
+    // pending Auto-sleep switch write alone.
+    private val onAutoSleepInputsChanged: () -> Unit = {},
     // The Bluetooth proxy follows its persisted switch; told after each committed change.
     private val onBluetoothProxyChanged: (offerPermissions: Boolean) -> Unit = {},
     // The named operations the HTTP routes register (protocol section 20.3), served by [manage].
@@ -431,8 +435,14 @@ internal class PanelCommandDispatcher(
     }
 
     override fun handlePresenceMode(option: ChannelOption) {
-        config.setRaw(requireNotNull(SettingsRegistry.spec(PresenceMode.KEY)), option.code)
-        onAutoSleepConfigChanged(config.autoSleep)
+        val spec = requireNotNull(SettingsRegistry.spec(PresenceMode.KEY))
+        // The registry's own option gate, as Configure applies it: the sensor modes need a proximity sensor.
+        if (spec.optionRequires[option.code]?.invoke(Capabilities(hasProximity = hasProximity)) == false) {
+            core.reconcile("presence")
+            throw LiveSettingUnavailableException("presence")
+        }
+        config.setRaw(spec, option.code)
+        onAutoSleepInputsChanged()
         core.reconcile("auto_sleep")
         core.reconcile("presence")
     }
@@ -848,8 +858,7 @@ internal class PanelCommandDispatcher(
         core.reconcile("dashboard_idle_return")
     }
 
-    // Both take effect from the stored value alone too: the dashboard's preference listener re-applies the
-    // system bars, and the service's preference listener reconfigures auto-sleep for a new delay.
+    // The dashboard's preference listener re-applies the system bars from the stored value.
     override fun handleDashboardFullscreen(on: Boolean) {
         check(config.commitRaw(requireNotNull(SettingsRegistry.spec("dashboard_fullscreen")), on.toString())) {
             "dashboard fullscreen could not be persisted"
@@ -861,6 +870,8 @@ internal class PanelCommandDispatcher(
         check(config.commitRaw(requireNotNull(SettingsRegistry.spec("auto_sleep_touch_delay_seconds")), seconds.toString())) {
             "touch inactivity delay could not be persisted"
         }
+        // The running deadline was armed from the old delay; the controller re-arms it from the new one.
+        onAutoSleepInputsChanged()
         core.reconcile("auto_sleep_touch_delay")
     }
 

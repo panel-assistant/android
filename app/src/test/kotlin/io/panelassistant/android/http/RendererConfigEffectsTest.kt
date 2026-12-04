@@ -14,7 +14,6 @@ class RendererConfigEffectsTest {
             dashboardChanged = true,
             credentialChanged = true,
             zoomChanged = true,
-            fullscreenChanged = true,
             darkMode = true,
         )
 
@@ -28,7 +27,6 @@ class RendererConfigEffectsTest {
             dashboardChanged = false,
             credentialChanged = false,
             zoomChanged = true,
-            fullscreenChanged = true,
             darkMode = null,
         )
 
@@ -36,17 +34,13 @@ class RendererConfigEffectsTest {
         assertFalse(effects.relaunchBuiltin)
     }
 
-    @Test fun fullscreenOnlyChangeNeedsForegroundRelaunch() {
-        val effects = RendererConfigEffects.coalesce(
-            dashboardChanged = false,
-            credentialChanged = false,
-            zoomChanged = false,
-            fullscreenChanged = true,
-            darkMode = null,
-        )
-
+    /** The dashboard applies the bars from its own preference listener once the value is stored, so a request
+     *  alone, which may still fail to commit, never relaunches or reloads it. */
+    @Test fun aFullscreenOnlyChangeNeedsNoRendererWork() {
+        val effects = RendererConfigEffects.between(mapOf("dashboard_fullscreen" to "true"), mapOf("dashboard_fullscreen" to "false"))
         assertFalse(effects.reloadBuiltin)
-        assertTrue(effects.relaunchBuiltin)
+        assertFalse(effects.relaunchBuiltin)
+        assertFalse(effects.dashboardChanged)
     }
 
     /** Only a lone home change may wait for the setup question's answer; a credential with it still relaunches. */
