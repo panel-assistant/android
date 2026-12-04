@@ -27,6 +27,8 @@ internal object ControlPlaneSessionOps {
     const val INSTALL_APK_DISCARD = "install.apk.discard"
     /** A wake-word model Panel Assistant installs on every panel: the manifest inline, the model as a blob. */
     const val WAKE_WORD_IMPORT = "voice.wake_words.import"
+    /** Remove a wake-word model Panel Assistant sent; one the owner added here is kept. */
+    const val WAKE_WORD_REMOVE = "voice.wake_words.remove"
 
     /** Null when [op] is not one of these names. */
     suspend fun request(
@@ -50,6 +52,7 @@ internal object ControlPlaneSessionOps {
         }
         RESTORE -> restore(args, routes, blobs)
         WAKE_WORD_IMPORT -> reply(importWakeWord(routes, args, blobs))
+        WAKE_WORD_REMOVE -> reply(removeWakeWord(routes, args))
         else -> null
     }
 
@@ -91,6 +94,31 @@ internal object ControlPlaneSessionOps {
         } finally {
             model.delete()
         }
+    }
+
+    /**
+     * `{"id": …}`: delete that model when Panel Assistant sent it ([io.panelassistant.android.assist.wakeword.WakeWordCatalog.removeShared]).
+     * Answers `removed` and, when nothing was deleted, why: `not_held` (nothing imported under that id, so the
+     * removal already holds) or `kept` (the owner's own model of that id stays).
+     */
+    private suspend fun removeWakeWord(routes: ControlPlaneRouteDependencies, args: JSONObject): ControlPlaneAnswer {
+        val catalog = routes.wakeWords()
+            ?: return ControlPlaneAnswer(HttpStatusCode.ServiceUnavailable, """{"error":"unavailable"}""")
+        val id = args.opt("id") as? String
+        if (id == null || !io.panelassistant.android.assist.wakeword.WakeWordCatalog.ID.matches(id)) {
+            return ControlPlaneAnswer(HttpStatusCode.BadRequest, """{"error":"invalid-request"}""")
+        }
+        val removal = withContext(Dispatchers.IO) { catalog.removeShared(id) }
+        val body = JSONObject().put("id", id)
+        when (removal) {
+            io.panelassistant.android.assist.wakeword.WakeWordCatalog.Removal.REMOVED -> {
+                routes.wakeWordsChanged()
+                body.put("removed", true)
+            }
+            io.panelassistant.android.assist.wakeword.WakeWordCatalog.Removal.NOT_HELD -> body.put("removed", false).put("reason", "not_held")
+            io.panelassistant.android.assist.wakeword.WakeWordCatalog.Removal.KEPT -> body.put("removed", false).put("reason", "kept")
+        }
+        return ControlPlaneAnswer(HttpStatusCode.OK, body.toString())
     }
 
     private suspend fun stageFromBlob(

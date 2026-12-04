@@ -151,6 +151,8 @@ internal object PanelAssistantManagedSettings {
         ownGestures: () -> String = { "" },
         /** Remove one key from the panel's own renderer choices and follow All panels for it; null when done. */
         clearRendererOwn: suspend (String, () -> Boolean) -> String? = { _, _ -> PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE },
+        /** The keys of [settings] Panel Assistant's central voice record holds and this write would change. */
+        centrallyManaged: (Map<String, String>) -> List<String> = { emptyList() },
     ): String? {
         if (settings.isEmpty() || !KEYS.containsAll(settings.keys)) return PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE
         settings[CLEAR_GESTURE_OVERRIDE]?.let { trigger ->
@@ -164,6 +166,7 @@ internal object PanelAssistantManagedSettings {
             return clearRendererOwn(key, admit)
         }
         val accepted = validate(settings) ?: return PanelAssistantCommandProcessor.CODE_INVALID_VALUE
+        if (centrallyManaged(accepted).isNotEmpty()) return io.panelassistant.android.assist.CentralVoice.CODE_MANAGED_CENTRALLY
         return when {
             commit(accepted, admit) -> null
             !admit() -> PanelAssistantCommandProcessor.CODE_EXPIRED

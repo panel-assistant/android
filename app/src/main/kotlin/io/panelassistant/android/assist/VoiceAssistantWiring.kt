@@ -237,12 +237,14 @@ internal fun voiceAssistantCoordinator(
     return VoiceAssistantCoordinator(
         scope = scope,
         settings = {
+            // Panel Assistant's central wake words, pipelines and stop word while it sets them.
+            val effective = EffectiveVoice.of(config)
             VoiceSettings.parse(
                 config.voiceEnabled,
-                config.voiceWakeWords,
-                config.voicePipelines,
+                effective.wakeWords,
+                effective.pipelines,
                 config.voiceMicGainDb,
-                config.voiceStopWord,
+                effective.stopWord,
             )
         },
         microphone = microphone,

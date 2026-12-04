@@ -157,6 +157,7 @@ internal class DirectConfigPost(
             return
         }
         if (rejectOwnerOnlySettings(call, postedValues, admissionBaseline)) return
+        if (rejectCentralVoiceSettings(call, postedValues, admissionBaseline)) return
         val requestedAutoSleepSource = p[PresenceMode.KEY] ?: config.presenceMode.wire
         val requestedAutoSleep = p["auto_sleep"]?.let(SettingValue::parseBool) ?: config.autoSleep
         val enablingAutoSleep = autoSleepRequiresHaAdmission(
@@ -643,6 +644,29 @@ internal class DirectConfigPost(
             """{"ok":false,"error":"owner-only-setting","rejected":["${changed.joinToString("\",\"")}"],"message":"${if (changed == listOf("rest_api")) "The REST API setting" else "This setting"} changes only in the panel's settings page, on the panel or from Home Assistant's sidebar."}""",
             ContentType.Application.Json,
             HttpStatusCode.Forbidden,
+        )
+        return true
+    }
+
+    /**
+     * While Panel Assistant sets the wake words, their pipelines and the stop word for every panel, a save that
+     * changes one of them is refused; one that repeats the panel's own stored value is not a change.
+     */
+    private suspend fun rejectCentralVoiceSettings(
+        call: OpCall,
+        posted: Map<String, String>,
+        admissionBaseline: Map<String, String>,
+    ): Boolean {
+        val refused = io.panelassistant.android.assist.CentralVoice.refusedKeys(config, posted) { admissionBaseline[it] }
+        if (refused.isEmpty()) return false
+        call.respondText(
+            org.json.JSONObject().put("ok", false)
+                .put("error", io.panelassistant.android.assist.CentralVoice.CODE_MANAGED_CENTRALLY)
+                .put("rejected", org.json.JSONArray(refused))
+                .put("message", io.panelassistant.android.assist.CentralVoice.MANAGED_MESSAGE)
+                .toString(),
+            ContentType.Application.Json,
+            HttpStatusCode.Conflict,
         )
         return true
     }

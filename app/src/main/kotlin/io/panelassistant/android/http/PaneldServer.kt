@@ -581,6 +581,7 @@ class PaneldServer internal constructor(
                         onWakeWordsChanged = onWakeWordsChanged,
                         voiceDiagnostics = voiceDiagnostics,
                         wakeClips = { wakeClips?.status()?.toString() },
+                        centralVoice = { io.panelassistant.android.assist.CentralVoice.of(config) },
                     )
                     // LAN ha-paneld panels for the header panel switcher — a cheap, non-blocking snapshot of
                     // the live mDNS roster (a background listener keeps it converged + fresh; see browsePeers).
@@ -760,13 +761,15 @@ class PaneldServer internal constructor(
                 appContext, profile, management, radioStatus(), storageHealth(), powerSafety(),
                 rendererAdmission(appContext, config, autoBrightnessHttpApi), camera.presentation(), termux,
                 catalogueLoader.strings(AppLocale.ENGLISH),
-                voice = voiceDiagnosticLine(
-                    config.voiceEnabled,
-                    voiceMicrophone()
-                        ?: io.panelassistant.android.audio.MicrophoneStatus(liveCapabilities(management.caps).microphone),
-                    config.voiceWakeWords, config.voicePipelines, config.voiceAudioSource,
-                    config.voiceSensitivity, config.voiceMicGainDb, config.voiceStopWord,
-                ),
+                voice = io.panelassistant.android.assist.EffectiveVoice.of(config).let { effective ->
+                    voiceDiagnosticLine(
+                        config.voiceEnabled,
+                        voiceMicrophone()
+                            ?: io.panelassistant.android.audio.MicrophoneStatus(liveCapabilities(management.caps).microphone),
+                        effective.wakeWords, effective.pipelines, config.voiceAudioSource,
+                        config.voiceSensitivity, config.voiceMicGainDb, effective.stopWord,
+                    )
+                },
             )
         },
         scope = scope,
@@ -981,6 +984,9 @@ class PaneldServer internal constructor(
             admit,
             validate = ::validateManagedSettings,
             commit = { accepted, admitted -> acceptedConfigTransaction().applyAccepted(accepted, admit = admitted) is ApplyAcceptedResult.Applied },
+            centrallyManaged = { accepted ->
+                io.panelassistant.android.assist.CentralVoice.refusedKeys(config, accepted)
+            },
             ownGestures = { config.gestureOverrides },
             clearRendererOwn = ::clearRendererOwn,
         )

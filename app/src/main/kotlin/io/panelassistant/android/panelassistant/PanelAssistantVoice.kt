@@ -34,14 +34,39 @@ internal data class PanelAssistantVoiceConfiguration(
     val pipelines: Map<String, String>,
     /** What the panel has and what its own capture check found, so Home Assistant can say why voice is quiet. */
     val microphone: MicrophoneStatus = MicrophoneStatus(MicrophonePresence.PROVEN),
+    /** Whether [active] and [pipelines] are Panel Assistant's central voice settings rather than the panel's own. */
+    val central: Boolean = false,
+    /** Central wake words this panel holds no model for yet, in the record's order. */
+    val missing: List<String> = emptyList(),
 ) {
     companion object {
+        /**
+         * What the panel reports from its settings and model catalogue: Panel Assistant's central wake words and
+         * pipelines while it sets them ([io.panelassistant.android.assist.EffectiveVoice]), else the panel's own.
+         */
+        fun of(
+            config: io.panelassistant.android.Config,
+            microphone: MicrophoneStatus,
+            catalog: io.panelassistant.android.assist.wakeword.WakeWordCatalog,
+        ): PanelAssistantVoiceConfiguration? {
+            val effective = io.panelassistant.android.assist.EffectiveVoice.of(config)
+            return of(
+                microphone,
+                VoiceSettings.parse(config.voiceEnabled, effective.wakeWords, effective.pipelines),
+                catalog.available(),
+                catalog::importedSha256,
+                central = effective.central != null,
+            )
+        }
+
         /** The configuration a panel offers, or null when it has no microphone to be a satellite with. */
         fun of(
             microphone: MicrophoneStatus,
             settings: VoiceSettings,
             models: List<MicroWakeWordModelConfig>,
             importedSha256: (String) -> String? = { null },
+            /** [settings] carries Panel Assistant's central voice settings. */
+            central: Boolean = false,
         ): PanelAssistantVoiceConfiguration? {
             if (!microphone.presence.offered) return null
             val ids = models.map { it.id }.toSet()
@@ -51,6 +76,8 @@ internal data class PanelAssistantVoiceConfiguration(
                 active = settings.wakeWords.filter { it in ids },
                 pipelines = settings.pipelines.filterKeys { it in ids },
                 microphone = microphone,
+                central = central,
+                missing = if (central) settings.wakeWords.filter { it !in ids } else emptyList(),
             )
         }
     }
@@ -215,6 +242,9 @@ internal class PanelAssistantVoice(
                     )
                     .put("active", JSONArray(current.active))
                     .put("pipelines", JSONObject(current.pipelines.filterValues { it.isNotBlank() }))
+                    // Whether these are Panel Assistant's central settings, and which central words are still installing.
+                    .put("central", current.central)
+                    .put("missing", JSONArray(current.missing))
                     .put(
                         "microphone",
                         JSONObject().put("presence", current.microphone.presence.wireValue)

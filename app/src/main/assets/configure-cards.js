@@ -371,19 +371,49 @@
     });
   }
 
+  // The wake-word list, the downloads and Panel Assistant's central record. A card with none loads them; a card
+  // that has them asks again each time it is drawn, because Panel Assistant may change its central record while
+  // the page is open and nothing else tells the page. One read runs at a time: a draw during a read marks it
+  // stale, and one more read follows when it settles, so the card always ends on a read begun after its last
+  // draw. Only the newest read issued is applied, and an answer that changes nothing draws nothing, so a redraw
+  // never asks twice for the same state.
+  var voiceWakeWordsInFlight = false, voiceWakeWordsStale = false;
   function loadVoiceWakeWords() {
-    if (cfg.voiceWakeWordsCatalog !== null) return;
+    var held = cfg.voiceWakeWordsCatalog !== null;
+    if (held && voiceWakeWordsInFlight) {
+      voiceWakeWordsStale = true;
+      return;
+    }
     var request = ++cfg.voiceWakeWordsRequest;
+    voiceWakeWordsInFlight = true;
+    voiceWakeWordsStale = false;
+    function settled() {
+      voiceWakeWordsInFlight = false;
+      if (!voiceWakeWordsStale) return;
+      voiceWakeWordsStale = false;
+      loadVoiceWakeWords();
+    }
     window.PaneldTransport.request("voice.wake_words").then(function (r) {
       if (r.outcome !== "applied") throw new Error(r.code || r.outcome);
       return r.result;
     }).then(function (body) {
       if (request !== cfg.voiceWakeWordsRequest) return;
-      cfg.voiceWakeWordsCatalog = (body && Array.isArray(body.wake_words)) ? body.wake_words : [];
-      cfg.voiceWakeWordDownloads = (body && Array.isArray(body.downloads)) ? body.downloads : [];
+      var catalog = (body && Array.isArray(body.wake_words)) ? body.wake_words : [];
+      var downloads = (body && Array.isArray(body.downloads)) ? body.downloads : [];
+      var central = body && body.central && Array.isArray(body.central.wake_words) ? body.central : null;
+      var before = JSON.stringify([cfg.voiceWakeWordsCatalog, cfg.voiceWakeWordDownloads || [], cfg.voiceCentral]);
+      cfg.voiceWakeWordsCatalog = catalog;
+      cfg.voiceWakeWordDownloads = downloads;
+      cfg.voiceCentral = central;
+      if (JSON.stringify([catalog, downloads, central]) === before) return settled();
+      // The redraw asks again itself, a read begun after this draw.
+      voiceWakeWordsInFlight = voiceWakeWordsStale = false;
       cfg.render();
     }).catch(function () {
       if (request !== cfg.voiceWakeWordsRequest) return;
+      settled();
+      // A failed refresh keeps what the card shows; only a card that had nothing says the list is unavailable.
+      if (held) return;
       cfg.voiceWakeWordsCatalog = false;
       cfg.render();
     });
@@ -508,6 +538,108 @@
       cfg.voiceWakeWordImportStatus = cfg.i18nText("configure.voice.import_failed", "Import failed: {reason}", { reason: "" });
       cfg.render();
     });
+  }
+
+  // ----- Central voice settings and the Voice card's wake-word rows -----
+  // While Panel Assistant sets the wake words, their pipelines and the stop word for every panel, the card shows
+  // them read only, with the way to change them; the panel's own picker, download and import rows are not offered.
+  var ALL_PANELS_SETTINGS_PATH = "/panel-assistant/all/settings";
+  // Panel Assistant's sidebar shows this page in a sandboxed frame, which may not navigate the top page. The sidebar
+  // says, in the word it posts once the page is ready, whether it opens an All panels tab on request; the request
+  // goes to that same parent, and only its answer, from the parent window itself, is believed.
+  var OPEN_ALL_TYPE = "panel-assistant-open-all";
+  var allPanelsOpener = false;
+  if (window.parent !== window) window.addEventListener("message", function (event) {
+    if (event.source === window.parent && event.data && event.data.type === "panel-assistant-moves" &&
+        Array.isArray(event.data.opens) && event.data.opens.indexOf(OPEN_ALL_TYPE) >= 0) allPanelsOpener = true;
+  });
+
+  function wakeWordName(id) {
+    var known = (Array.isArray(cfg.voiceWakeWordsCatalog) ? cfg.voiceWakeWordsCatalog : []).concat(cfg.voiceWakeWordDownloads || [])
+      .filter(function (w) { return w && w.id === id && w.wake_word; })[0];
+    if (known) return String(known.wake_word);
+    var words = String(id).split("_").filter(Boolean);
+    return words.map(function (w) { return w.charAt(0).toUpperCase() + w.slice(1); }).join(" ");
+  }
+
+  function wakeWordList(ids) {
+    var names = ids.map(wakeWordName);
+    try {
+      return new Intl.ListFormat(document.documentElement.lang || undefined, { type: "conjunction" }).format(names);
+    } catch (_) {
+      return names.join(", ");
+    }
+  }
+
+  // In Panel Assistant's sidebar the link asks the sidebar to open its All panels Settings tab in the same page; a
+  // sidebar that cannot gets the link's own new tab, which the sandbox allows. On the panel's own page there is no
+  // Panel Assistant to open, so it is plain text.
+  function allPanelsLink() {
+    var text = cfg.i18nText("configure.voice.central.change", "Change in All panels");
+    if (!cfg.EMBEDDED) return cfg.el("span", { class: "voice-central-change", text: text });
+    var link = cfg.el("a", { class: "voice-central-change", href: ALL_PANELS_SETTINGS_PATH, target: "_blank", rel: "noopener", text: text });
+    link.addEventListener("click", function (event) {
+      if (!allPanelsOpener || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      window.parent.postMessage({ type: OPEN_ALL_TYPE, tab: "settings" }, location.origin);
+    });
+    return link;
+  }
+
+  function centralWakeWordsRow(central) {
+    return cfg.el("div", { class: "frow voice-central-wake-words" }, [
+      cfg.el("div", { class: "flabel" }, [
+        cfg.el("span", { text: cfg.i18nText("configure.voice.central.wake_words", "Wake words") }),
+        cfg.el("small", {}, [
+          cfg.el("span", { class: "voice-central-names", text: wakeWordList(central.wake_words) + ". " }),
+          cfg.el("span", { class: "fsum", text: cfg.i18nText("configure.voice.central.chosen", "Chosen for every panel.") + " " }),
+          allPanelsLink(),
+        ]),
+      ]),
+    ]);
+  }
+
+  function centralValueRow(label, value, className) {
+    return cfg.el("div", { class: "frow " + className }, [
+      cfg.el("div", { class: "flabel" }, [cfg.el("span", { text: label })]),
+      cfg.el("div", { class: "fctl" }, [cfg.el("span", { class: "muted", text: value })]),
+    ]);
+  }
+
+  // Which pipeline each central wake word starts, and the stop word, read only.
+  function centralMapRows(central) {
+    if (cfg.voicePipelinesCatalog === null) loadVoicePipelines();
+    var catalog = Array.isArray(cfg.voicePipelinesCatalog) ? cfg.voicePipelinesCatalog : [];
+    var rows = central.wake_words.map(function (id) {
+      var pipelineId = central.pipelines && typeof central.pipelines[id] === "string" ? central.pipelines[id] : "";
+      var pipeline = catalog.filter(function (p) { return p && p.id === pipelineId; })[0];
+      var value = !pipelineId ? cfg.i18nText("configure.voice.preferred_pipeline", "Preferred pipeline")
+        : pipeline && pipeline.name ? String(pipeline.name) : pipelineId;
+      return centralValueRow(wakeWordName(id), value, "voice-central-pipeline");
+    });
+    rows.push(centralValueRow(
+      cfg.i18nText("configure.voice.central.stop_word", "Stop word"),
+      central.stop_word ? cfg.i18nText("configure.voice.central.on", "On") : cfg.i18nText("configure.voice.central.off", "Off"),
+      "voice-central-stop-word"
+    ));
+    return rows;
+  }
+
+  // The Voice card's wake-word part, in order: the wake words (the picker, or Panel Assistant's words read only),
+  // then in the advanced view the pipeline map (central) or the download and import rows (the panel's own), then
+  // the microphone tuning while voice is on.
+  function voiceWakeWordsNodes(f, showAdvanced) {
+    if (cfg.voiceWakeWordsCatalog !== false) loadVoiceWakeWords();
+    var central = cfg.voiceCentral;
+    var nodes = [central ? centralWakeWordsRow(central) : cfg.settingRow(f)];
+    if (showAdvanced && central) nodes = nodes.concat(centralMapRows(central));
+    if (showAdvanced && !central && Array.isArray(cfg.voiceWakeWordsCatalog)) {
+      var download = voiceWakeWordDownloadRow();
+      if (download) nodes.push(download);
+      nodes.push(voiceWakeWordImportRow());
+    }
+    if (cfg.values.voice_enabled === "true" && cfg.voiceTuningNodes) nodes = nodes.concat(cfg.voiceTuningNodes(showAdvanced));
+    return nodes;
   }
 
   // ----- Wake clips (protocol section 29) -----
@@ -1141,6 +1273,7 @@
   cfg.loadVoicePipelines = loadVoicePipelines;
   cfg.loadVoiceWakeWords = loadVoiceWakeWords;
   cfg.voiceWakeWordImportRow = voiceWakeWordImportRow;
+  cfg.voiceWakeWordsNodes = voiceWakeWordsNodes;
   cfg.voiceWakeClipsControl = voiceWakeClipsControl;
   cfg.voiceWakeClipsNotes = voiceWakeClipsNotes;
   cfg.voiceWakeClipsBlock = voiceWakeClipsBlock;

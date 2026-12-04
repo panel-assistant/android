@@ -45,6 +45,9 @@ window.ConfigurePage = {};
   cfg.voiceWakeWordsCatalog = null;
   cfg.voiceWakeWordsRequest = 0;
   cfg.voiceWakeWordImportStatus = "";
+  // Panel Assistant's central voice record from the same response: {wake_words, pipelines, stop_word, missing},
+  // or null while the panel uses its own wake words, pipelines and stop word.
+  cfg.voiceCentral = null;
   // The gesture catalogue for the gesture_overrides card (GET config/gestures): the triggers, the All panels
   // actions and Home Assistant's targets. Same null / false / object convention as the pipeline catalogue.
   cfg.gesturesCatalog = null;

@@ -9,6 +9,8 @@ import io.ktor.http.HttpStatusCode
  */
 internal fun wakeWordsResponse(
     catalog: io.panelassistant.android.assist.wakeword.WakeWordCatalog,
+    /** Panel Assistant's central voice record, shown read-only on the Voice card; null when the panel uses its own. */
+    central: io.panelassistant.android.assist.CentralVoice? = null,
 ): Pair<HttpStatusCode, String> {
     val words = catalog.available().joinToString(",") { config ->
         "{\"id\":${Json.str(config.id)},\"wake_word\":${Json.str(config.wakeWord)}," +
@@ -20,8 +22,19 @@ internal fun wakeWordsResponse(
             "\"license_url\":${Json.str(entry.licenseUrl)},\"source\":${Json.str(entry.source)}," +
             "\"bytes\":${entry.modelBytes},\"installed\":${catalog.holds(entry)}}"
     }
-    return HttpStatusCode.OK to "{\"wake_words\":[$words],\"downloads\":[$downloads]}"
+    val centralJson = central?.let { voice ->
+        val held = catalog.available().map { it.id }.toSet()
+        ",\"central\":" + org.json.JSONObject(voice.toJson()).put("missing", org.json.JSONArray(voice.wakeWords.filter { it !in held })).toString()
+    }.orEmpty()
+    // No central record: the field is left out, as the list was before.
+    return HttpStatusCode.OK to "{\"wake_words\":[$words],\"downloads\":[$downloads]$centralJson}"
 }
+
+/** The refusal of a panel's own wake-word download or import while Panel Assistant sets the wake words. */
+internal fun wakeWordsManagedCentrally(): String = org.json.JSONObject()
+    .put("error", io.panelassistant.android.assist.CentralVoice.CODE_MANAGED_CENTRALLY)
+    .put("message", io.panelassistant.android.assist.CentralVoice.MANAGED_MESSAGE)
+    .toString()
 
 /**
  * `POST /api/v1/voice/wake-words`: import one user-trained microWakeWord model from

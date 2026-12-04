@@ -29,6 +29,8 @@ internal fun Route.voiceRoutes(
         io.panelassistant.android.assist.VoiceDiagnosticsControl.NONE,
     /** Wake clip status as JSON for the Voice card, or null on a panel that keeps none. */
     wakeClips: () -> String? = { null },
+    /** Panel Assistant's central voice record, or null while the panel uses its own voice settings. */
+    centralVoice: () -> io.panelassistant.android.assist.CentralVoice? = { null },
 ) {
     // Home Assistant Assist pipelines for the Configure voice_pipelines picker, through the
     // injected directory rather than talking to Home Assistant here.
@@ -120,13 +122,18 @@ internal fun Route.voiceRoutes(
             call.respondText("{\"error\":\"unavailable\"}", ContentType.Application.Json, HttpStatusCode.ServiceUnavailable)
             return@get
         }
-        val (status, body) = withContext(Dispatchers.IO) { wakeWordsResponse(catalog) }
+        val (status, body) = withContext(Dispatchers.IO) { wakeWordsResponse(catalog, centralVoice()) }
         call.respondText(body, ContentType.Application.Json, status)
     }
     post("/voice/wake-words", name = "voice.wake_words.set") {
         val catalog = wakeWords
         if (catalog == null || !hasMicrophone()) {
             call.respondText("{\"error\":\"unavailable\"}", ContentType.Application.Json, HttpStatusCode.ServiceUnavailable)
+            return@post
+        }
+        // Panel Assistant installs the wake words every panel uses while it sets them; a panel adds none of its own.
+        if (centralVoice() != null) {
+            call.respondText(wakeWordsManagedCentrally(), ContentType.Application.Json, HttpStatusCode.Conflict)
             return@post
         }
         val received = java.io.ByteArrayOutputStream()
