@@ -29,6 +29,8 @@ class BaseRelativeUrlContractTest {
         "notifications.js" to setOf("/"),
         // RTSP stream path appended to the page host, not a panel HTTP URL.
         "configure-help.js" to setOf("/live"),
+        // Panel Assistant's All panels route in Home Assistant, opened in the top window, not a panel URL.
+        "configure-cards.js" to setOf("/panel-assistant/all/settings"),
     )
 
     private val scriptLiteral = Regex("""(?<![\w\\])(["'`])(/(?:[A-Za-z_?#][^"'`\s]*)?)\1""")
