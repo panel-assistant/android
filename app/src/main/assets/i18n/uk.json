@@ -9794,7 +9794,7 @@
    "state": "machine-cross-checked"
   },
   "settings.watchdog_enabled.label": {
-   "text": "Сторожовий таймер застосунку",
+   "text": "Сторожовий таймер",
    "sourceHash": "b26bc7ffa70ab7160d62be62a315160fdf6e8e5b2c000e081cc9fcfd1b17c00d",
    "state": "machine-cross-checked"
   },
