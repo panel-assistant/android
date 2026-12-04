@@ -86,14 +86,17 @@ class SystemCentralTest {
         assertEquals("applied", apply(config(), 1, system(language = "de")).outcome)
     }
 
-    @Test fun `a key outside the four is never applied, the REST API included`() {
-        val config = config()
-        assertEquals("applied", apply(config, 1, system().put("rest_api", true).put("network_adb", true)).outcome)
-        assertEquals("false", config.getRaw(requireNotNull(SettingsRegistry.spec("rest_api"))))
-        assertEquals(SystemCentral.KEYS.toSet(), JSONObject(config.prefs.getString(SystemCentral.FLEET_PREF, null)!!).keys().asSequence().toSet())
-        assertFalse("rest_api" in CentralGroup.ALL.flatMap { it.KEYS })
+    @Test fun `a system section naming any other key is refused whole, the REST API included`() {
+        for (extra in listOf("rest_api", "network_adb", "cpu_governor")) {
+            val config = config()
+            assertEquals(extra, PanelAssistantCommandProcessor.CODE_INVALID_VALUE, apply(config, 1, system().put(extra, true)).code)
+            assertFalse(SystemCentral.recorded(config.prefs))
+            assertEquals("false", config.getRaw(requireNotNull(SettingsRegistry.spec("rest_api"))))
+        }
         assertNull(CentralGroup.of("rest_api"))
         assertNull(CentralGroup.of("network_adb"))
+        // The renderer section keeps ignoring a key it does not know, as before.
+        assertEquals("applied", apply(config(), 1, null, renderer().put("dashboard_zoom", 100)).outcome)
     }
 
     @Test fun `a revision recorded by a build that read renderer but not system is offered as none`() {
@@ -132,19 +135,24 @@ class SystemCentralTest {
         assertNotNull(SystemCentral.fleet(config.prefs))
     }
 
-    @Test fun `Keep ADB off is judged on the panel's real capabilities`() {
-        // The server observed a panel with no way to control ADB.
+    @Test fun `Keep ADB off is offered and reconciled on the panel's real capabilities, but kept whatever they read`() {
+        // The server observed a panel with no way to control ADB (perhaps root was not reachable yet).
         val config = config(networkAdb = false)
         assertFalse(SystemCentral.available(config, SystemCentral.ADB_KEEP_OFF))
         config.setRaw(keepOff, "true")
         apply(config, 1, system())
-        assertFalse(SystemCentral.ADB_KEEP_OFF in own(config))
-        apply(config, 2, system(keepOff = false, language = "de"))
+        // The owner's lock-down is this panel's own: a capability that reads true later never undoes it.
+        assertEquals(setOf(SystemCentral.ADB_KEEP_OFF), own(config))
+        assertEquals(emptyMap<String, String>(), SystemCentral.plan(config, Capabilities(networkAdb = true)))
+        apply(config, 2, system(keepOff = true, language = "de"))
+        config.setRaw(keepOff, "false")
+        // Following again needs a Reset; a following key is reconciled only where the panel offers it.
+        assertTrue(config.synchronizedTransaction { SystemCentral.clearOwn(config, SystemCentral.ADB_KEEP_OFF) })
         assertEquals(mapOf(SystemCentral.UI_LANGUAGE to "de"), SystemCentral.plan(config))
         assertEquals(listOf(SystemCentral.ADB_KEEP_OFF),
             SystemCentral.statusJson(config).getJSONArray("unavailable").let { a -> (0 until a.length()).map(a::getString) })
         // Capabilities a caller holds decide over the last observation: the server's reconcile passes its own.
-        assertEquals(mapOf(SystemCentral.UI_LANGUAGE to "de", SystemCentral.ADB_KEEP_OFF to "false"),
+        assertEquals(mapOf(SystemCentral.UI_LANGUAGE to "de", SystemCentral.ADB_KEEP_OFF to "true"),
             SystemCentral.plan(config, Capabilities(networkAdb = true)))
         assertEquals(0, SystemCentral.statusJson(config, Capabilities(networkAdb = true)).getJSONArray("unavailable").length())
     }

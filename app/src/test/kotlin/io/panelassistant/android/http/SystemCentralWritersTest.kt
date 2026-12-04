@@ -164,6 +164,46 @@ internal class SystemCentralWritersTest : PanelRuntimeRig() {
         assertEquals(emptyList<String>(), launches)
     }
 
+    @Test fun onlyPanelNotificationsReloadsTheDashboard() = runBlocking {
+        val rig = started()
+        rig.config.setRaw(requireNotNull(SettingsRegistry.spec("dashboard_package")), SystemController.BUILTIN_DASHBOARD)
+        val server = server(rig)
+        fleet(rig, 1)
+        launches.clear()
+        fleet(rig, 2, language = "de", warning = false)
+        assertEquals(listOf(SystemCentral.UI_LANGUAGE, SystemCentral.NETWORK_WARNING), server.reconcileRendererFleet())
+        assertEquals("the language and the network warning take effect without a reload", emptyList<String>(), launches)
+        fleet(rig, 3, language = "de", warning = false, notifications = true)
+        assertEquals(listOf(SystemCentral.NOTIFICATIONS), server.reconcileRendererFleet())
+        assertTrue("Panel notifications reloads the dashboard: $launches", launches.isNotEmpty())
+    }
+
+    /** An imported Keep ADB off is this panel's own, as any local write is, and a later reconcile leaves it alone. */
+    @Test fun anImportedKeepAdbOffIsThisPanelsOwn() = runBlocking {
+        val rig = started()
+        val server = server(rig)
+        fleet(rig, 1, keepOff = true)
+        assertNull(server.applyManagedSettings(mapOf(SystemCentral.CLEAR_OWN to SystemCentral.ADB_KEEP_OFF)) { true })
+        assertEquals("true", value(rig, SystemCentral.ADB_KEEP_OFF))
+        // A write invalidates the hardware snapshot; the stopped fixture cannot probe, so give it back.
+        val hardware = snapshot(networkAdb = true)
+        testApplication {
+            application { routing { route("/api/v1") { with(server) { installConfigBundleRoutes() } } } }
+            observations(server).snapCache.set(hardware)
+            val imported = client.post("/api/v1/config/import") {
+                header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                setBody(ConfigBundle.fromValues(mapOf(SystemCentral.ADB_KEEP_OFF to "false")).serialize())
+            }
+            assertEquals(imported.bodyAsText(), HttpStatusCode.OK, imported.status)
+            awaitTrue("the imported Keep ADB off Off is stored") { value(rig, SystemCentral.ADB_KEEP_OFF) == "false" }
+            assertEquals(setOf(SystemCentral.ADB_KEEP_OFF), own(rig))
+            // A later reconcile leaves the imported value alone.
+            observations(server).snapCache.set(hardware)
+            assertEquals(emptyList<String>(), server.reconcileRendererFleet())
+            assertEquals("false", value(rig, SystemCentral.ADB_KEEP_OFF))
+        }
+    }
+
     @Test fun allPanelsKeepAdbOffOnClosesAdbThroughItsLiveHandler() = runBlocking {
         val rig = started()
         val server = server(rig)
