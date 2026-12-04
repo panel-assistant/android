@@ -1,6 +1,7 @@
 package io.panelassistant.android.panelassistant
 
 import io.panelassistant.android.HaConnectionRoute
+import io.panelassistant.android.gesture.PanelGestures
 import io.panelassistant.android.sensors.HaApiSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -111,7 +112,9 @@ internal data class PanelAssistantManageReply(val outcome: String, val code: Str
 internal object PanelAssistantManagedSettings {
     // voice_enabled: enabling the panel's Assist satellite entity in Home Assistant turns voice on.
     // friendly_name: renaming the panel's device in Home Assistant renames the panel.
-    val KEYS: Set<String> = setOf("voice_enabled", "voice_wake_words", "friendly_name")
+    // gesture_overrides: Reset on a panel that differs in Panel Assistant's Gestures card writes back this
+    // panel's own choices without that gesture, so it follows All panels again.
+    val KEYS: Set<String> = setOf("voice_enabled", "voice_wake_words", "friendly_name", PanelGestures.OVERRIDES_KEY)
 
     /**
      * [validate] is the Configure page's own admission, returning the normalized values or null when it

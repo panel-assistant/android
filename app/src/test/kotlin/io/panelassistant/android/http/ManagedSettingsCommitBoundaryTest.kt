@@ -116,6 +116,31 @@ class ManagedSettingsCommitBoundaryTest {
         }
     }
 
+    /**
+     * Reset on a panel that differs, in Panel Assistant's Gestures card, writes this panel's own choices back
+     * without that gesture, through the Configure page's own validation and the store's commit.
+     */
+    @Test fun panelAssistantResetsOneOfThePanelsOwnGestures() = runBlocking {
+        PaneldServerHttpFixture().use { fixture ->
+            val key = io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY
+            fixture.config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Managed settings panel")
+            fixture.config.setRaw(requireNotNull(SettingsRegistry.spec(key)), """{"two_down":"launcher","wave":"wake"}""")
+            val transaction = transaction(fixture, renderer()) { _, _ -> LiveSettingRequestOutcome.APPLIED }
+            val code = PanelAssistantManagedSettings.apply(
+                mapOf(key to """{"wave":"wake"}"""),
+                admit = { true },
+                validate = { values ->
+                    val raw = io.ktor.http.Parameters.build { values.forEach { (key, value) -> append(key, value) } }
+                    (normalizeConfigPostParameters(raw, io.panelassistant.android.config.Capabilities()) as? ConfigPostParameters.Ok)
+                        ?.values?.let { ok -> ok.names().associateWith { ok[it].orEmpty() } }
+                },
+                commit = { accepted, admit -> transaction.applyAccepted(accepted, admit = admit) is ApplyAcceptedResult.Applied },
+            )
+            assertNull(code)
+            assertEquals("""{"wave":"wake"}""", fixture.config.gestureOverrides)
+        }
+    }
+
     private fun renderer() = RendererPreparationCoordinator(
         builtinPackage = "builtin",
         state = { RendererPreparationState("builtin", "") },
