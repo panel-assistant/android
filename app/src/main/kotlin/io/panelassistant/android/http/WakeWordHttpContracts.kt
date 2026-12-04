@@ -24,9 +24,10 @@ internal fun wakeWordsResponse(
     }
     val centralJson = central?.let { voice ->
         val held = catalog.available().map { it.id }.toSet()
-        org.json.JSONObject(voice.toJson()).put("missing", org.json.JSONArray(voice.wakeWords.filter { it !in held })).toString()
-    } ?: "null"
-    return HttpStatusCode.OK to "{\"wake_words\":[$words],\"downloads\":[$downloads],\"central\":$centralJson}"
+        ",\"central\":" + org.json.JSONObject(voice.toJson()).put("missing", org.json.JSONArray(voice.wakeWords.filter { it !in held })).toString()
+    }.orEmpty()
+    // No central record: the field is left out, as the list was before.
+    return HttpStatusCode.OK to "{\"wake_words\":[$words],\"downloads\":[$downloads]$centralJson}"
 }
 
 /** The refusal of a panel's own wake-word download or import while Panel Assistant sets the wake words. */
