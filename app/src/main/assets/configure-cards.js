@@ -372,21 +372,32 @@
   }
 
   // The wake-word list, the downloads and Panel Assistant's central record. A card with none loads them; a card
-  // that has them asks again each time it is drawn (one request at a time), because Panel Assistant may change
-  // its central record while the page is open and nothing else tells the page. An answer that changes nothing
-  // draws nothing, so a redraw never asks twice for the same state.
-  var voiceWakeWordsInFlight = false;
+  // that has them asks again each time it is drawn, because Panel Assistant may change its central record while
+  // the page is open and nothing else tells the page. One read runs at a time: a draw during a read marks it
+  // stale, and one more read follows when it settles, so the card always ends on a read begun after its last
+  // draw. Only the newest read issued is applied, and an answer that changes nothing draws nothing, so a redraw
+  // never asks twice for the same state.
+  var voiceWakeWordsInFlight = false, voiceWakeWordsStale = false;
   function loadVoiceWakeWords() {
     var held = cfg.voiceWakeWordsCatalog !== null;
-    if (held && voiceWakeWordsInFlight) return;
+    if (held && voiceWakeWordsInFlight) {
+      voiceWakeWordsStale = true;
+      return;
+    }
     var request = ++cfg.voiceWakeWordsRequest;
     voiceWakeWordsInFlight = true;
+    voiceWakeWordsStale = false;
+    function settled() {
+      voiceWakeWordsInFlight = false;
+      if (!voiceWakeWordsStale) return;
+      voiceWakeWordsStale = false;
+      loadVoiceWakeWords();
+    }
     window.PaneldTransport.request("voice.wake_words").then(function (r) {
       if (r.outcome !== "applied") throw new Error(r.code || r.outcome);
       return r.result;
     }).then(function (body) {
       if (request !== cfg.voiceWakeWordsRequest) return;
-      voiceWakeWordsInFlight = false;
       var catalog = (body && Array.isArray(body.wake_words)) ? body.wake_words : [];
       var downloads = (body && Array.isArray(body.downloads)) ? body.downloads : [];
       var central = body && body.central && Array.isArray(body.central.wake_words) ? body.central : null;
@@ -394,10 +405,13 @@
       cfg.voiceWakeWordsCatalog = catalog;
       cfg.voiceWakeWordDownloads = downloads;
       cfg.voiceCentral = central;
-      if (JSON.stringify([catalog, downloads, central]) !== before) cfg.render();
+      if (JSON.stringify([catalog, downloads, central]) === before) return settled();
+      // The redraw asks again itself, a read begun after this draw.
+      voiceWakeWordsInFlight = voiceWakeWordsStale = false;
+      cfg.render();
     }).catch(function () {
       if (request !== cfg.voiceWakeWordsRequest) return;
-      voiceWakeWordsInFlight = false;
+      settled();
       // A failed refresh keeps what the card shows; only a card that had nothing says the list is unavailable.
       if (held) return;
       cfg.voiceWakeWordsCatalog = false;

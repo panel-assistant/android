@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright-core';
 import { i18nBridge } from './fixtures/i18n-bridge.mjs';
-import { browserTest, chrome, json, startHarness as startHarnessWith } from './fixtures/browser-harness.mjs';
+import { browserTest, chrome, deferred, json, startHarness as startHarnessWith } from './fixtures/browser-harness.mjs';
 
 const HELP_POPOVER = '<div id="cfg-help" class="cfg-help" popover="manual"><div class="cfg-help-head"><b id="cfg-help-title"></b><button id="cfg-help-close" type="button">x</button></div><div id="cfg-help-body" class="cfg-help-body"></div><div class="cfg-help-foot"><a id="cfg-help-more"></a></div></div>';
 const SCRIPTS = ['configure-state.js', 'configure-view.js', 'configure-help.js', 'configure-controls.js', 'configure-brightness.js', 'configure-auto-sleep.js', 'configure-cards.js', 'configure-render.js', 'configure-voice-tuning.js', 'configure.js'];
@@ -40,14 +40,17 @@ const FRAME_SANDBOX = 'allow-scripts allow-forms allow-downloads allow-modals al
 
 const CENTRAL = { wake_words: ['okay_nabu', 'hey_jarvis', 'hey_pantry'], pipelines: { hey_jarvis: 'p-local' }, stop_word: true, missing: ['hey_pantry'] };
 
-// [central] is the record itself, or a function giving the one Panel Assistant holds at the time of the request.
-function routes(central) {
+// [central] is the record itself, or a function giving the one Panel Assistant holds at the time of the request;
+// [hold], when given, is awaited after a wake-word read has taken its snapshot and before it answers.
+function routes(central, hold) {
   return async (path) => {
     if (path === '/api/v1/config/schema') return json(SCHEMA);
     if (path === '/api/v1/config') {
       return json({ settings: { voice_enabled: 'true', voice_wake_words: '["alexa"]', voice_pipelines: '{}', voice_stop_word: 'false', voice_sensitivity: 'normal', voice_mic_gain_db: '0', voice_audio_source: 'voice_recognition', voice_capture_rate: 'auto', voice_capture_channels: 'auto', voice_capture_downmix: 'auto' }, ha_expose: {}, ha_auth: {} });
     }
     if (path === '/api/v1/voice/wake-words') {
+      const snapshot = typeof central === 'function' ? central() : central;
+      if (hold) await hold();
       return json({
         wake_words: [
           { id: 'okay_nabu', wake_word: 'Okay Nabu', imported: false },
@@ -55,7 +58,7 @@ function routes(central) {
           { id: 'alexa', wake_word: 'Alexa', imported: false },
         ],
         downloads: [{ id: 'nocturna', wake_word: 'Nocturna', author: 'MorningstarOwl', license: 'Apache-2.0', license_url: 'https://example.test/LICENSE', source: 'x', bytes: 1, installed: false }],
-        central: typeof central === 'function' ? central() : central,
+        central: snapshot,
       });
     }
     if (path === '/api/v1/voice/pipelines') return json({ pipelines: [{ id: 'p-local', name: 'Local voice' }] });
@@ -138,7 +141,7 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
 
   // The page mounted as Panel Assistant's sidebar mounts it: a frame with the sidebar's own sandbox, whose parent
   // answers only its own frame. [opens] is what the parent's ready word says it opens on request.
-  async function openInSidebar(t, opens, central = CENTRAL) {
+  async function openInSidebar(t, opens, central = CENTRAL, hold = undefined) {
     const parentPage = `<!doctype html><html><body><iframe id="frame" sandbox="${FRAME_SANDBOX}" style="width:1280px;height:1500px" src="/"></iframe>
       <script>
         const frame = document.getElementById('frame');
@@ -153,7 +156,7 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
       </script></body></html>`;
     // The sandboxed page's origin is opaque, so its API reads are cross-origin; Panel Assistant's embed view admits them.
     const withCors = (result) => result && { ...result, headers: { ...result.headers, 'access-control-allow-origin': '*' } };
-    const base = routes(central);
+    const base = routes(central, hold);
     const harness = await startHarnessWith(async (path, request) => (path === '/sidebar'
       ? { headers: { 'content-type': 'text/html' }, body: parentPage } : withCors(await base(path, request))), () => fixture({ advanced: false, embedded: true }));
     const browser = await launcher.launch({ executablePath: engine === 'Chromium' ? chrome : undefined, headless: true });
@@ -205,6 +208,42 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
     await page.frames()[1].evaluate(() => window.cfgTab(false));
     await frame.locator('[data-config-group="Voice"] .voice-wake-word-row').first().waitFor();
     assert.equal(await frame.locator('[data-config-group="Voice"] .voice-central-wake-words').count(), 0);
+  });
+
+  browserTest(`${engine}: a draw during an older wake-word read is followed by a read of the newer state`, async (t) => {
+    let held = CENTRAL, reads = 0, gate = null, snapshotTaken = null;
+    const hold = async () => {
+      reads++;
+      if (!gate) return;
+      const release = gate;
+      gate = null;
+      snapshotTaken.resolve();
+      await release.promise;
+    };
+    const { page } = await openInSidebar(t, [], () => held, hold);
+    const frame = page.frameLocator('#frame');
+    const inner = page.frames()[1];
+    // Advanced, warm: the central pipeline rows are drawn from a settled read.
+    await inner.evaluate(() => window.cfgTab(true));
+    await frame.locator('[data-config-group="Voice"] .voice-central-stop-word').waitFor();
+    await page.waitForTimeout(300);
+
+    // Basic draws and reads; that read takes the old record and waits.
+    const oldRead = deferred();
+    gate = oldRead;
+    snapshotTaken = deferred();
+    await inner.evaluate(() => window.cfgTab(false));
+    await snapshotTaken.promise;
+    // Panel Assistant changes the record, then Advanced is revealed while the old read is still out.
+    held = { wake_words: ['alexa'], pipelines: {}, stop_word: false, missing: [] };
+    await inner.evaluate(() => window.cfgTab(true));
+    const before = reads;
+    oldRead.resolve();
+
+    await frame.locator('[data-config-group="Voice"] .voice-central-names', { hasText: 'Alexa. ' }).waitFor();
+    assert.ok(reads > before, 'a read follows the one the draw overlapped');
+    assert.deepEqual(await frame.locator('[data-config-group="Voice"] .voice-central-pipeline').evaluateAll((rows) =>
+      rows.map((row) => row.querySelector('.flabel').textContent.trim())), ['Alexa']);
   });
 
   browserTest(`${engine}: without central settings Basic keeps the picker and the advanced view adds the import and diagnostics`, async (t) => {
