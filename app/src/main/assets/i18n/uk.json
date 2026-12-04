@@ -1603,6 +1603,11 @@
    "sourceHash": "e71a13459ccdcc885ea1f141d67fe1a6a6fd78e70d584abdf05324561b2b4309",
    "state": "machine-cross-checked"
   },
+  "configure.system.central.adb_keep_off_network_adb": {
+   "text": "Set when Network ADB was turned on.",
+   "sourceHash": "b6f031194f9d2c73b5758693b57c566772a5576cca4ea5963138332e569f7857",
+   "state": "english-fallback"
+  },
   "configure.tab.advanced": {
    "text": "Розширені",
    "sourceHash": "9f088dbebd6c3c70a5ddbc2c943b11e4ca9acea5757b0b4f2b32479f0dbb747e",
