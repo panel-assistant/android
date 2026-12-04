@@ -123,10 +123,9 @@ internal fun Route.profilesPageRoute(
     managementSession: () -> PanelAssistantSession?,
 ) = ops {
     served("/profiles", name = "page.profiles") {
-        // Older Panel Assistant versions still embed this page, or link a browser to it from a Repair; only a
-        // relayed user may ask for the embedded form.
+        // Older Panel Assistant versions can still request this page over the embed transport.
         val embed = call.embedMode()
-        if (embed != null && !call.origin.isUser) {
+        if (!call.origin.isUser || embed == null) {
             return@served call.respondText("", status = HttpStatusCode.NotFound)
         }
         val strings = requestStrings(call)
@@ -187,10 +186,12 @@ internal fun Route.logsPageRoute(
     buildToken: () -> String,
 ) = ops {
     served("/logs", name = "page.logs") {
-        // Older Panel Assistant versions still embed this page, or link a browser to it from a Repair; only a
-        // relayed user may ask for the embedded form.
+        // Older Panel Assistant versions can still request this page over the embed transport, and link a browser
+        // to it from a Repair.
         val embed = call.embedMode()
-        if (embed != null && !call.origin.isUser) {
+        // A plain browser on the stub's HTTP door (a peer with no socket connection) gets the page too.
+        val browser = embed == null && call.origin.peerAddress != null && call.origin.connection == null
+        if (!browser && (!call.origin.isUser || embed == null)) {
             return@served call.respondText("", status = HttpStatusCode.NotFound)
         }
         val strings = requestStrings(call)

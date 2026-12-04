@@ -100,15 +100,15 @@ class PageRoutesHttpTest {
         }
     }
 
-    @Test fun `local UI socket cannot request the legacy embedded Logs page`() {
-        PaneldServerHttpFixture().use { fixture ->
+    @Test fun `local UI socket cannot request the Logs page, embedded or plain`() {
+        for (args in listOf("""{"embed":"v=1;lang=en"}""", """{"lang":"en"}""")) PaneldServerHttpFixture().use { fixture ->
             fixture.enablePages()
             testApplication {
                 application { fixture.mount(this) }
                 createClient { install(WebSockets) }.webSocket("/ui", request = {
                     header(HttpHeaders.Host, "localhost")
                 }) {
-                    send(Frame.Text("""{"kind":"manage","command_id":"logs-page","op":"page.logs","args":{"embed":"v=1;lang=en"}}"""))
+                    send(Frame.Text("""{"kind":"manage","command_id":"logs-page","op":"page.logs","args":$args}"""))
                     val reply = withTimeout(5_000) {
                         var frame: JSONObject
                         do {
@@ -119,6 +119,28 @@ class PageRoutesHttpTest {
                     assertEquals("unknown_command", reply.optString("code"))
                     assertFalse(reply.optString("result").contains("logs-management"))
                 }
+            }
+        }
+    }
+
+    @Test fun `relayed callers get the Logs and Profiles pages only as an embedded user`() {
+        val user = io.panelassistant.android.CommandOrigin.user("0123456789abcdef0123456789abcdef").withConnection("relay-1")
+        val cases = listOf(
+            Triple("page.logs", JSONObject(), user),
+            Triple("page.logs", JSONObject().put("embed", "v=1;lang=en"), io.panelassistant.android.CommandOrigin.panelAssistant()),
+            Triple("page.profiles", JSONObject(), user),
+            Triple("page.profiles", JSONObject().put("embed", "v=1;lang=en"), io.panelassistant.android.CommandOrigin.panelAssistant()),
+        )
+        for ((op, args, origin) in cases) PaneldServerHttpFixture().use { fixture ->
+            fixture.enablePages()
+            testApplication {
+                application { fixture.mount(this) }
+                startApplication()
+                val answer = java.util.concurrent.LinkedBlockingQueue<io.panelassistant.android.ManageReply>()
+                fixture.door.manage(java.util.UUID.randomUUID().toString(), op, args, origin) { answer.put(it) }
+                val reply = requireNotNull(answer.poll(20, java.util.concurrent.TimeUnit.SECONDS))
+                assertEquals("$op $args", 404, reply.status)
+                assertFalse(reply.result.toString().contains("logs-management"))
             }
         }
     }
@@ -372,6 +394,6 @@ class PageRoutesHttpTest {
     }
 
     private companion object {
-        const val LOGS_MOVED = "The live log viewer moved to Panel Assistant: update Panel Assistant to its latest version to read the logs of this panel there. Without a Panel Assistant connection, a computer with ADB access to this panel can read its full log with adb logcat."
+        const val LOGS_MOVED = "The live log viewer moved to Panel Assistant: update Panel Assistant to its latest version to read the logs of this panel there. Without a Panel Assistant connection, Send to the developer on this panel's Dashboard page sends its recent log lines for support, and a computer with ADB access to this panel can read its full log with adb logcat."
     }
 }

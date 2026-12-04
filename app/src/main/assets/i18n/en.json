@@ -24549,8 +24549,8 @@
       "hardMaxChars": 172
     },
     "logs.management.central": {
-      "text": "The live log viewer moved to Panel Assistant: update Panel Assistant to its latest version to read the logs of this panel there. Without a Panel Assistant connection, a computer with ADB access to this panel can read its full log with adb logcat.",
-      "sourceHash": "fa1c02eecab340f1957807075b0d6272e8c8834c5d6b69f4719ddd32152e2d39",
+      "text": "The live log viewer moved to Panel Assistant: update Panel Assistant to its latest version to read the logs of this panel there. Without a Panel Assistant connection, Send to the developer on this panel's Dashboard page sends its recent log lines for support, and a computer with ADB access to this panel can read its full log with adb logcat.",
+      "sourceHash": "f9359c070320a286cb437833c736254fc7ca9205855207ad3f3eec7bb29c6758",
       "surface": "logs",
       "context": "Read-only page at the panel's retired Logs address, opened from a browser, an older Panel Assistant's sidebar or its Repair link; must hold for every Panel Assistant version, so it names no tab.",
       "risk": "ordinary",
@@ -24559,10 +24559,11 @@
       "frozen": [
         "Panel Assistant",
         "ADB",
-        "adb logcat"
+        "adb logcat",
+        "Send to the developer"
       ],
-      "softMaxChars": 180,
-      "hardMaxChars": 320
+      "softMaxChars": 360,
+      "hardMaxChars": 640
     },
     "oauth.callback.action.back_to_configure": {
       "text": "Back to Configure",
