@@ -6581,6 +6581,18 @@
       "softMaxChars": 28,
       "hardMaxChars": 56
     },
+    "configure.system.central.adb_keep_off_network_adb": {
+      "text": "Set when Network ADB was turned on.",
+      "sourceHash": "b6f031194f9d2c73b5758693b57c566772a5576cca4ea5963138332e569f7857",
+      "surface": "configure",
+      "context": "Configure > System: added after \"All panels: On.\" on Keep ADB off when this panel keeps its own Off because Network ADB was turned on here.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 45,
+      "hardMaxChars": 63
+    },
     "configure.tab.advanced": {
       "text": "Advanced",
       "sourceHash": "9f088dbebd6c3c70a5ddbc2c943b11e4ca9acea5757b0b4f2b32479f0dbb747e",
