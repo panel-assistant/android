@@ -64,6 +64,7 @@
       networkAdbManaged: ["network_adb_managed", function (v) { return v === true; }],
       networkAdbExternal: ["network_adb_external", function (v) { return v === true; }],
       rendererPending: ["renderer_pending", stalledMap],
+      rendererCentral: ["renderer_central", function (v) { return v && typeof v === "object" ? v : null; }],
     };
     var changed = false;
     Object.keys(fields).forEach(function (name) {
@@ -323,6 +324,21 @@
       return;
     }
     send(key, false);
+  };
+
+  // Reset beside "All panels: {value}.": the panel drops its own value for [key] and follows All panels again. It
+  // names the key rather than sending the All panels value, which changes nothing when the two are already equal.
+  cfg.resetToAllPanels = function (key) {
+    showRowMessage(key, "");
+    window.PaneldTransport.request("settings", { renderer_own_clear: key }).then(function (reply) {
+      var body = reply && reply.result && typeof reply.result === "object" ? reply.result : {};
+      if (reply.outcome === "applied") { adopt(body); return; }
+      showRowMessage(key, refusal(reply, body));
+      renderWhenIdle();
+    }, function () {
+      showRowMessage(key, cfg.i18nText("configure.error.network", "Failed (network)"));
+      renderWhenIdle();
+    });
   };
 
   // A value the page proposes but has not sent (the discovered Home Assistant address): held like a local

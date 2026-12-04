@@ -59,6 +59,9 @@ internal interface PanelAssistantManagement {
 
     val localAccount: PanelLocalAccountManagement? get() = null
 
+    /** The central renderer values may have changed: bring this panel to them (never blocks the caller). */
+    fun rendererFleetChanged() {}
+
     /** Where a relayed request's bodies move (section 20.5); null moves none. */
     val blobs: PanelAssistantBlobs? get() = null
 
@@ -74,8 +77,10 @@ internal interface PanelAssistantManagement {
             entityFilters: PanelAssistantEntityFilterManagement? = null,
             reclaim: suspend (String, JSONObject, HaApiSession, BackupReclaimAdmission) -> PanelAssistantManageReply? = { _, _, _, _ -> null },
             localAccount: PanelLocalAccountManagement? = null,
+            onRendererFleet: () -> Unit = {},
             serve: suspend (String, JSONObject) -> PanelAssistantManageReply? = { _, _ -> null },
         ): PanelAssistantManagement = object : PanelAssistantManagement {
+            override fun rendererFleetChanged() = onRendererFleet()
             override val localAdb = localAdb
             override val entityFilters = entityFilters
             override val localAccount = localAccount
@@ -114,13 +119,15 @@ internal data class PanelAssistantManageReply(val outcome: String, val code: Str
 internal object PanelAssistantManagedSettings {
     // voice_enabled: enabling the panel's Assist satellite entity in Home Assistant turns voice on.
     // friendly_name: renaming the panel's device in Home Assistant renames the panel.
+    // renderer_own_clear: Reset on a panel that differs in Panel Assistant's Built-in renderer card names one
+    // central renderer setting, and the panel follows All panels for it again (RendererCentral).
     // ha_trusted_certificates: the certificate the bound Home Assistant serves, which Panel Assistant reads from
     // its own Core; the session is the one door that may always change it (HaTrustedCertificatesAdmission).
     // gesture_override_clear: Reset on a panel that differs in Panel Assistant's Gestures card names one trigger,
     // and the panel removes it from its own gesture choices, so that gesture follows All panels again.
     const val CLEAR_GESTURE_OVERRIDE = "gesture_override_clear"
     val KEYS: Set<String> = setOf(
-        "voice_enabled", "voice_wake_words", "friendly_name", CLEAR_GESTURE_OVERRIDE,
+        "voice_enabled", "voice_wake_words", "friendly_name", CLEAR_GESTURE_OVERRIDE, RendererCentral.CLEAR_OWN,
         io.panelassistant.android.security.HaServerTrust.SETTING_KEY,
     )
 
@@ -142,12 +149,19 @@ internal object PanelAssistantManagedSettings {
         validate: (Map<String, String>) -> Map<String, String>?,
         commit: suspend (Map<String, String>, () -> Boolean) -> Boolean,
         ownGestures: () -> String = { "" },
+        /** Remove one key from the panel's own renderer choices and follow All panels for it; null when done. */
+        clearRendererOwn: suspend (String, () -> Boolean) -> String? = { _, _ -> PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE },
     ): String? {
         if (settings.isEmpty() || !KEYS.containsAll(settings.keys)) return PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE
         settings[CLEAR_GESTURE_OVERRIDE]?.let { trigger ->
             if (settings.size != 1) return PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE
             if (trigger !in PanelGestures.TRIGGERS) return PanelAssistantCommandProcessor.CODE_INVALID_VALUE
             return clearGesture(trigger, admit, validate, commit, ownGestures)
+        }
+        settings[RendererCentral.CLEAR_OWN]?.let { key ->
+            if (settings.size != 1) return PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE
+            if (key !in RendererCentral.KEYS) return PanelAssistantCommandProcessor.CODE_INVALID_VALUE
+            return clearRendererOwn(key, admit)
         }
         val accepted = validate(settings) ?: return PanelAssistantCommandProcessor.CODE_INVALID_VALUE
         return when {
@@ -499,6 +513,8 @@ internal class PanelAssistantManagementRequests(
                         }
                     }
                 }
+                // After the record, outside the store's lock: the panel moves to the All panels values on its own scope.
+                if (reply.outcome == PanelAssistantTransportProtocol.OUTCOME_APPLIED) management.rendererFleetChanged()
                 Answer(event.commandId, reply.outcome, reply.code, reply.result)
             }
             "backup_reclaim_inventory", "backup_reclaim_read", "backup_reclaim_preview", "backup_reclaim_commit" -> {

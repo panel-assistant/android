@@ -430,6 +430,13 @@ class PanelAssistantTransportProtocolTest {
         }
     }
 
+    @Test fun `hello states central renderer support exactly with management`() {
+        assertFalse(JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY)).has("renderer_central"))
+        val managed = JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY, PanelAssistantTransportProtocol.CAPABILITIES))
+        assertTrue(PanelAssistantTransportProtocol.CAPABILITY_MANAGEMENT in PanelAssistantTransportProtocol.CAPABILITIES)
+        assertEquals(1, managed.get("renderer_central"))
+    }
+
     @Test fun `hello states the roster and trusted-certificate features`() {
         val features = JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY)).getJSONArray("features")
         assertEquals(

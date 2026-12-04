@@ -73,6 +73,9 @@ internal class AcceptedConfigTransaction(
         capabilities: () -> Capabilities,
         onHaAreaCommitted: () -> Unit,
         pressNetworkAdbOn: (io.panelassistant.android.CommandOrigin) -> LiveSettingRequestOutcome = { applySetting("network_adb", "true") },
+        clearRendererOwn: suspend (String, () -> Boolean) -> String? = { _, _ ->
+            io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE
+        },
     ): DirectConfigPost = DirectConfigPost(
         config = config,
         revisions = revisions,
@@ -86,6 +89,7 @@ internal class AcceptedConfigTransaction(
         revisionValues = { values.revisionValues() },
         applySetting = applySetting,
         pressNetworkAdbOn = pressNetworkAdbOn,
+        clearRendererOwn = clearRendererOwn,
         applyRendererEffects = ::applyRendererEffects,
         onEntityTargetChanged = onEntityTargetChanged,
         setEntityLearningEnabled = setEntityLearningEnabled,
