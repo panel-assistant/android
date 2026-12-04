@@ -434,6 +434,7 @@ internal class PanelCommandDispatcher(
         config.setRaw(requireNotNull(SettingsRegistry.spec(PresenceMode.KEY)), option.code)
         onAutoSleepConfigChanged(config.autoSleep)
         core.reconcile("auto_sleep")
+        core.reconcile("presence")
     }
 
     override fun handlePreventIdleDim(on: Boolean) {
@@ -847,6 +848,22 @@ internal class PanelCommandDispatcher(
         core.reconcile("dashboard_idle_return")
     }
 
+    // Both take effect from the stored value alone too: the dashboard's preference listener re-applies the
+    // system bars, and the service's preference listener reconfigures auto-sleep for a new delay.
+    override fun handleDashboardFullscreen(on: Boolean) {
+        check(config.commitRaw(requireNotNull(SettingsRegistry.spec("dashboard_fullscreen")), on.toString())) {
+            "dashboard fullscreen could not be persisted"
+        }
+        core.reconcile("dashboard_fullscreen")
+    }
+
+    override fun handleAutoSleepTouchDelay(seconds: Int) {
+        check(config.commitRaw(requireNotNull(SettingsRegistry.spec("auto_sleep_touch_delay_seconds")), seconds.toString())) {
+            "touch inactivity delay could not be persisted"
+        }
+        core.reconcile("auto_sleep_touch_delay")
+    }
+
     private fun handleNavigate(target: String) {
         // Local navigation only: strip any scheme + host so an external URL can't be pushed (the HA
         // Companion opens a disorienting in-app WebView for those). We keep just the path.
@@ -1036,14 +1053,16 @@ internal class PanelCommandDispatcher(
     companion object {
         private const val TAG = "ha-paneld/commands"
         private const val MAX_DYNAMIC_COMMAND_INDEX = 64
-        /** Channels whose commands conflate: the newest value for a channel is the one that runs. */
+        /** Channels whose commands conflate: the newest value for a channel is the one that runs. Every
+         *  registry live-setting channel is one, from its one definition, so a new one cannot be described
+         *  to Panel Assistant and still be refused here as unknown (as `presence` was). */
         private val STATE_CHANNELS = setOf(
             "cpu_governor", "network_adb", "screen", "led", "navigate", "volume", "home_dashboard",
             "buttons", "navbar", "wake_on_wave", "auto_sleep", "touch_sound", "watchdog", "kiosk_lock",
             "silence_boot_chime", "prevent_idle_dim", "zigbee_router", "auto_brightness",
             "camera_enabled", "dashboard_theme", "dashboard_idle_return", "screen_off_timeout",
             "bluetooth_proxy",
-        )
+        ) + externalLiveSettingOwners.keys
         /** Channels whose commands never conflate. */
         private val ACTION_CHANNELS = setOf("reload", "identify", "reboot", "android_settings", "launcher", "dashboard", "back", "recents")
 

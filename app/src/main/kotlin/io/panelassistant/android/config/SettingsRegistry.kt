@@ -409,8 +409,15 @@ object SettingsRegistry {
             tier = Tier.BASIC, summary = "Seconds without a touch before the screen goes off.",
             label = "Touch inactivity delay (seconds)", default = "30", min = 5.0, max = 86_400.0,
             step = 1.0, scope = Scope.DEVICE,
+            liveApply = true,
             help = "When Presence is Off, or Home Assistant device has no usable device, switch the screen fully off after this many seconds without a touch.",
-        ),
+        ).let { spec ->
+            spec.copy(ha = haEntity("number", "auto_sleep_touch_delay") {
+                range(requireNotNull(spec.min).toInt(), requireNotNull(spec.max).toInt(), 1)
+                unit("s")
+                entityCategory("config")
+            })
+        },
         SettingSpec(
             key = "auto_sleep", type = SettingType.BOOL, group = "Behaviour",
             tier = Tier.BASIC, summary = "Turn the screen off when nobody is around or after inactivity.",
@@ -751,7 +758,11 @@ object SettingsRegistry {
             tier = Tier.ADVANCED, summary = "Hide Android's status and navigation bars behind the dashboard.",
             label = "Hide Android system bars", default = "true", scope = Scope.PORTABLE,
             availableWhen = { it.hasNativeNavbar || it.hasAndroidStatusBar },
+            liveApply = true,
             help = "Built-in renderer only. Hides Android's status and navigation bars while the dashboard is in front; swipe from an edge to reveal them temporarily.\n\nIt does not lock the panel or hide Home Assistant navigation.",
+            ha = haEntity("switch", "dashboard_fullscreen") {
+                entityCategory("config")
+            },
         ),
         SettingSpec(
             key = "dashboard_native_kiosk", type = SettingType.BOOL, group = "Dashboard",

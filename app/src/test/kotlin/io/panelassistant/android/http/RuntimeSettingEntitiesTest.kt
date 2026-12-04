@@ -11,6 +11,8 @@ import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import io.panelassistant.android.Config
 import io.panelassistant.android.LiveSettingAuthority
+import io.panelassistant.android.autoSleepTouchDelaySeconds
+import io.panelassistant.android.presenceMode
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
@@ -39,8 +41,9 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
 
     private val timeout = java.util.concurrent.atomic.AtomicInteger(45_000)
 
-    private fun started(configure: (Config) -> Unit = {}): Rig = rig(
+    private fun started(hasSystemBars: Boolean = true, configure: (Config) -> Unit = {}): Rig = rig(
         deviceSecure = false,
+        hasSystemBars = hasSystemBars,
         screenOffTimeout = io.panelassistant.android.control.ScreenTimeoutController(
             read = timeout::get,
             write = { timeout.set(it); true },
@@ -243,5 +246,86 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
         } finally {
             broker.pending().filter { it.id !in before }.forEach { broker.deny(it.id) }
         }
+    }
+
+    /** Hide Android system bars and the touch inactivity delay (ha-integration #17, the reporter's remaining items). */
+    @Test fun panelAssistantChangesFullscreenAndTouchDelayAndSeesThemBack() {
+        val rig = started()
+        val session = Session(rig)
+        session.value("dashboard_fullscreen", true)
+        session.value("auto_sleep_touch_delay", 30)
+
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "dashboard_fullscreen", "OFF"))
+        assertEquals(false, rig.config.dashboardFullscreen)
+        session.value("dashboard_fullscreen", false)
+
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "auto_sleep_touch_delay", "120"))
+        assertEquals(120, rig.config.autoSleepTouchDelaySeconds)
+        session.value("auto_sleep_touch_delay", 120)
+    }
+
+    @Test fun fullscreenAndTouchDelayChangedOnTheSettingsPageReachPanelAssistant() {
+        val rig = started()
+        val session = Session(rig)
+        val keys = setOf("dashboard_fullscreen", "auto_sleep_touch_delay_seconds")
+        val authority = LiveSettingAuthority(keys)
+        val server = routeServer(rig.config) { key, normalized ->
+            val previous = rig.config.getRaw(requireNotNull(SettingsRegistry.spec(key)))
+            authority.applyOrQueueOutcome(key, normalized, previous) { appliedKey, value, before ->
+                rig.commands.applySetting(appliedKey, value, before)
+            }
+        }
+        testApplication {
+            application {
+                routing { route("/api/v1") { with(server) { installDirectConfigPostRoute { Capabilities(hasAndroidStatusBar = true) } } } }
+            }
+            val response = client.submitForm(
+                url = "/api/v1/config",
+                formParameters = Parameters.build {
+                    append("dashboard_fullscreen", "false")
+                    append("auto_sleep_touch_delay_seconds", "45")
+                },
+            ) { accept(ContentType.Application.Json) }
+            assertEquals(response.bodyAsText(), HttpStatusCode.OK, response.status)
+        }
+        session.value("dashboard_fullscreen", false)
+        session.value("auto_sleep_touch_delay", 45)
+    }
+
+    /** Hiding the bars acts only in the built-in renderer, so another dashboard app leaves the switch unavailable. */
+    @Test fun fullscreenIsUnavailableUnderAnotherDashboardApp() {
+        val rig = started { it.setDashboardPackage("com.example.dashboard") }
+        val session = Session(rig)
+        assertEquals("unavailable", session.state("dashboard_fullscreen").getString("state"))
+    }
+
+    /** A panel with no Android bar to hide has nothing for the switch to do. */
+    @Test fun fullscreenIsUnavailableWithoutSystemBars() {
+        val rig = started(hasSystemBars = false)
+        val session = Session(rig)
+        assertEquals("unavailable", session.state("dashboard_fullscreen").getString("state"))
+    }
+
+    /** Neither asks for approval on the panel, with the retired Hardened preference still stored. */
+    @Test fun fullscreenAndTouchDelayApplyWithoutApprovalUnderLegacyPreference() {
+        val rig = started { it.edit { putBoolean("device_local_hardened_security", true) } }
+        val broker = LocalApprovalBroker.instance
+        val before = broker.pending().map { it.id }.toSet()
+        try {
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "dashboard_fullscreen", "OFF"))
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "auto_sleep_touch_delay", "60"))
+            assertEquals(emptyList<String>(), broker.pending().map { it.id }.filter { it !in before })
+        } finally {
+            broker.pending().filter { it.id !in before }.forEach { broker.deny(it.id) }
+        }
+    }
+
+    /** The old auto-sleep source is the presence select (schema 18 migration); it already works both ways. */
+    @Test fun presenceIsTheAutoSleepSourceSelectBothWays() {
+        val rig = started()
+        val session = Session(rig)
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "presence", "off"))
+        assertEquals(io.panelassistant.android.PresenceMode.OFF, rig.config.presenceMode)
+        session.value("presence", "off")
     }
 }

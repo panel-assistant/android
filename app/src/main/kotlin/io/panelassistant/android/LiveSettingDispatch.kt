@@ -41,6 +41,8 @@ internal enum class LiveSettingEffectOwner(val settingKey: String) {
     HA_AREA_PUBLISH_ONLY("ha_area"),
     DASHBOARD_THEME("dashboard_theme"),
     IDLE_RETURN("dashboard_idle_return_min"),
+    DASHBOARD_FULLSCREEN("dashboard_fullscreen"),
+    AUTO_SLEEP_TOUCH_DELAY("auto_sleep_touch_delay_seconds"),
     ;
 
     companion object {
@@ -79,6 +81,8 @@ internal val externalLiveSettingOwners: Map<String, String> = linkedMapOf(
     "auto_brightness" to "auto_brightness",
     "dashboard_theme" to "dashboard_theme",
     "dashboard_idle_return" to "dashboard_idle_return_min",
+    "dashboard_fullscreen" to "dashboard_fullscreen",
+    "auto_sleep_touch_delay" to "auto_sleep_touch_delay_seconds",
 )
 
 /**
@@ -138,6 +142,8 @@ internal interface LiveSettingHandlers {
     fun handleHaAreaPublishOnly()
     fun handleDashboardTheme(option: ChannelOption)
     fun handleIdleReturn(minutes: Int)
+    fun handleDashboardFullscreen(on: Boolean)
+    fun handleAutoSleepTouchDelay(seconds: Int)
 }
 
 /** [this] as the kind [T] the [target] takes; any other kind is refused as an invalid value. */
@@ -210,6 +216,8 @@ internal fun dispatchLiveSetting(
         LiveSettingEffectOwner.HA_AREA_PUBLISH_ONLY -> handlers.handleHaAreaPublishOnly()
         LiveSettingEffectOwner.DASHBOARD_THEME -> handlers.handleDashboardTheme(option())
         LiveSettingEffectOwner.IDLE_RETURN -> handlers.handleIdleReturn(integer())
+        LiveSettingEffectOwner.DASHBOARD_FULLSCREEN -> handlers.handleDashboardFullscreen(on())
+        LiveSettingEffectOwner.AUTO_SLEEP_TOUCH_DELAY -> handlers.handleAutoSleepTouchDelay(integer())
     }
 }
 
