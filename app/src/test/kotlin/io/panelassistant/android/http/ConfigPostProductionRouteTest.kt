@@ -283,7 +283,7 @@ class ConfigPostProductionRouteTest {
         }
     }
 
-    @Test fun `English REST API help explains availability after removing the panel`() =
+    @Test fun `English REST API help distinguishes removal after account sign-in and managed setup`() =
         withFullReadServer { _, fixture ->
             testApplication {
                 application { fixture.mount(this) }
@@ -296,11 +296,13 @@ class ConfigPostProductionRouteTest {
                 val help = rest.getString("help")
                 assertTrue(
                     help.contains(
-                        "Removing the panel from Panel Assistant turns the API back on until you set the panel up again."
+                        "If you signed in with your own Home Assistant account and Panel Assistant verified the connection, " +
+                            "removing the panel from Panel Assistant can turn the API back on until you set the panel up again."
                     ),
                     help,
                 )
                 assertTrue(help.contains("This setting still shows Off."), help)
+                assertTrue(help.contains("With managed setup, the API stays off after removal."), help)
             }
         }
 

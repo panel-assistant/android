@@ -34150,8 +34150,8 @@
       "hardMaxChars": 90
     },
     "settings.rest_api.help": {
-      "text": "**What it is:** the panel's HTTP API, which your own scripts and tools can call on port 8888. Panel Assistant does not need it: it manages the panel over its own connection to Home Assistant.\n\n**When it is off:** it stays available while Panel Assistant sets the panel up, and switches off once Panel Assistant 1.1 or later manages the panel. Removing the panel from Panel Assistant turns the API back on until you set the panel up again. This setting still shows Off.\n\n**Turning it on:** anyone on your network can then call it, with no password.",
-      "sourceHash": "f9bf347b6ab56d7e7e9a6db4568239af07382d58edfcad79f6774736bac2e207",
+      "text": "**What it is:** the panel's HTTP API, which your own scripts and tools can call on port 8888. Panel Assistant does not need it: it manages the panel over its own connection to Home Assistant.\n\n**When it is off:** it stays available while Panel Assistant sets the panel up, and switches off once Panel Assistant 1.1 or later manages the panel. If you signed in with your own Home Assistant account and Panel Assistant verified the connection, removing the panel from Panel Assistant can turn the API back on until you set the panel up again. This setting still shows Off. With managed setup, the API stays off after removal.\n\n**Turning it on:** anyone on your network can then call it, with no password.",
+      "sourceHash": "d7571eaa6b84a52fa9acb9dc3ba419bcdc04cce622b5d08c671e5bd08557ec44",
       "surface": "settings",
       "context": "Configure > System > REST API: supporting help for the rest_api setting; three short paragraphs with bold lead-ins (what it is, when it is off, turning it on). Keep the Markdown bold markers.",
       "risk": "consequential",

@@ -934,7 +934,7 @@ object SettingsRegistry {
             tier = Tier.ADVANCED, summary = "The panel's HTTP API for your own scripts. Panel Assistant does not need it.",
             label = "REST API", default = "false", scope = Scope.DEVICE,
             help = "**What it is:** the panel's HTTP API, which your own scripts and tools can call on port 8888. Panel Assistant does not need it: it manages the panel over its own connection to Home Assistant.\n\n" +
-                "**When it is off:** it stays available while Panel Assistant sets the panel up, and switches off once Panel Assistant 1.1 or later manages the panel. Removing the panel from Panel Assistant turns the API back on until you set the panel up again. This setting still shows Off.\n\n" +
+                "**When it is off:** it stays available while Panel Assistant sets the panel up, and switches off once Panel Assistant 1.1 or later manages the panel. If you signed in with your own Home Assistant account and Panel Assistant verified the connection, removing the panel from Panel Assistant can turn the API back on until you set the panel up again. This setting still shows Off. With managed setup, the API stays off after removal.\n\n" +
                 "**Turning it on:** anyone on your network can then call it, with no password.",
         ),
         SettingSpec(
