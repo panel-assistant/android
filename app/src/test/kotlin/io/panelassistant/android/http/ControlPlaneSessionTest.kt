@@ -991,8 +991,15 @@ class ControlPlaneSessionTest {
         assertEquals("invalid_value", refused.code)
         assertEquals(sha256(owners), wakeWordCatalog.importedSha256("hey_pickle"))
 
-        // Panel Assistant names the copy it sent before, so its newer model replaces that one.
-        val replaced = shareWakeWord(byteArrayOf(8, 8, 8), "wake-word-token-02", replaces = listOf(sha256(owners)))!!
+        // Naming the owner's bytes as an earlier copy does not make them Panel Assistant's to replace.
+        val named = shareWakeWord(byteArrayOf(8, 8, 8), "wake-word-token-02", replaces = listOf(sha256(owners)))!!
+        assertEquals("refused", named.outcome)
+        assertEquals(sha256(owners), wakeWordCatalog.importedSha256("hey_pickle"))
+
+        // A copy Panel Assistant itself sent is replaced when it names it.
+        java.io.File(wakeWordDir, "hey_pickle").deleteRecursively()
+        assertEquals("applied", shareWakeWord(byteArrayOf(7, 7, 7), "wake-word-token-03")!!.outcome)
+        val replaced = shareWakeWord(byteArrayOf(8, 8, 8), "wake-word-token-04", replaces = listOf(sha256(byteArrayOf(7, 7, 7))))!!
         assertEquals("applied", replaced.outcome)
         assertEquals(sha256(byteArrayOf(8, 8, 8)), wakeWordCatalog.importedSha256("hey_pickle"))
     }
@@ -1026,7 +1033,9 @@ class ControlPlaneSessionTest {
         assertEquals(mapOf<String, Any?>("id" to "hey_pickle", "removed" to false, "reason" to "kept"), removeWakeWord("hey_pickle").body!!.fields())
         assertEquals(sha256(byteArrayOf(3, 3, 3)), wakeWordCatalog.importedSha256("hey_pickle"))
 
-        assertEquals("applied", shareWakeWord(byteArrayOf(8, 8, 8), "wake-word-token-02", replaces = listOf(sha256(byteArrayOf(3, 3, 3))))!!.outcome)
+        assertEquals("refused", shareWakeWord(byteArrayOf(8, 8, 8), "wake-word-token-02", replaces = listOf(sha256(byteArrayOf(3, 3, 3))))!!.outcome)
+        java.io.File(wakeWordDir, "hey_pickle").deleteRecursively()
+        assertEquals("applied", shareWakeWord(byteArrayOf(8, 8, 8), "wake-word-token-03")!!.outcome)
         wakeWordCatalog.import("hey_pickle", wakeWordManifest("Hey Pickle", "hey_pickle.tflite").toByteArray(), byteArrayOf(4, 4, 4))
         assertEquals(mapOf<String, Any?>("id" to "hey_pickle", "removed" to false, "reason" to "kept"), removeWakeWord("hey_pickle").body!!.fields())
         assertEquals(sha256(byteArrayOf(4, 4, 4)), wakeWordCatalog.importedSha256("hey_pickle"))

@@ -172,19 +172,31 @@ class WakeWordCatalog(
     }.getOrNull()
 
     /**
-     * [import] a model Panel Assistant sends to every panel. A model this panel holds under the same id is
-     * replaced only when it is one of [replaces] (an earlier copy Panel Assistant sent) or already this one,
-     * so a model the owner imported here is never overwritten; checked under the same lock as the swap.
+     * [import] a model Panel Assistant sends to every panel. Only a model Panel Assistant itself installed here
+     * (its sent mark matches the bytes held) may be replaced, and only by itself or a copy listed in [replaces].
+     * A model the owner imported or downloaded under the same id stays the owner's whatever its bytes: when they
+     * are the very bytes sent it is answered as installed but left unmarked, so removing the central definition
+     * later never deletes it. Checked under the same lock as the swap.
      */
     @Synchronized
     fun importShared(name: String, manifest: ByteArray, model: ByteArray, replaces: Set<String>): ImportResult {
         val id = idFor(name)
         val held = id?.let(::importedSha256)
-        if (id != null && held != null && held != sha256(model) && held !in replaces) {
-            return ImportResult.Refused(ownImportReason(id))
+        if (id != null && held != null) {
+            val incoming = sha256(model)
+            if (sentMark(id) != held) {
+                if (held != incoming) return ImportResult.Refused(ownImportReason(id))
+                return runCatching { ImportResult.Imported(importedConfig(id)) }
+                    .getOrElse { ImportResult.Refused(ownImportReason(id)) }
+            }
+            if (held != incoming && held !in replaces) return ImportResult.Refused(ownImportReason(id))
         }
         return install(name, manifest, model, sent = true)
     }
+
+    /** The SHA-256 Panel Assistant recorded when it installed the model held under [id]; null when it did not. */
+    private fun sentMark(id: String): String? =
+        runCatching { File(File(importDir, id), SENT_MARKER).readText(Charsets.US_ASCII) }.getOrNull()
 
     /** What [removeShared] did. */
     enum class Removal { REMOVED, NOT_HELD, KEPT }
@@ -200,7 +212,7 @@ class WakeWordCatalog(
         recover()
         val dir = File(importDir, id)
         if (!dir.isDirectory) return Removal.NOT_HELD
-        val sent = runCatching { File(dir, SENT_MARKER).readText(Charsets.US_ASCII) }.getOrNull()
+        val sent = sentMark(id)
         if (sent == null || sent != importedSha256(id)) return Removal.KEPT
         try {
             // Set aside as a staging directory first: one a crash leaves behind is cleared by [recover].
