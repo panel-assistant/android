@@ -196,6 +196,28 @@ class ManagedSettingsCommitBoundaryTest {
         }
     }
 
+    /**
+     * A Reset whose deadline passes while another writer clears the same gesture answers expired, not applied:
+     * Panel Assistant still hears its answer, and must not report a success its request was too late for.
+     */
+    @Test fun aResetTooLateForAGestureAnotherClearedAnswersExpired() = runBlocking {
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Managed settings panel")
+            fixture.config.setRaw(requireNotNull(SettingsRegistry.spec(OWN)), """{"edge_left":"back","wave":"wake"}""")
+            // Another writer holds the config claim, clears edge_left itself, and lets go after this Reset's deadline.
+            val claim = requireNotNull(io.panelassistant.android.util.InstallProgress.startConfigMutation())
+            val other = Thread {
+                Thread.sleep(800)
+                fixture.config.setRaw(requireNotNull(SettingsRegistry.spec(OWN)), """{"wave":"wake"}""")
+                io.panelassistant.android.util.InstallProgress.finishConfigMutation(claim)
+            }.apply { start() }
+            val received = System.nanoTime()
+            val code = reset(fixture, "edge_left", admit = { System.nanoTime() - received <= 500L * 1_000_000 }, commit = realCommit(fixture))
+            other.join(5_000)
+            assertEquals(io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_EXPIRED, code)
+        }
+    }
+
     /** A Reset whose request deadline passes while the store is still held answers expired and changes nothing. */
     @Test fun aResetGivesUpAtItsDeadline() = runBlocking {
         holdTheStore(heldMs = 1_500, deadlineMs = 500) { second, gestures, _ ->

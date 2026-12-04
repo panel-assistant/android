@@ -171,7 +171,8 @@ internal object PanelAssistantManagedSettings {
             val releases = InstallProgress.releases.value
             val read = ownGestures()
             val own = PanelGestures.fromJson(read)
-            if (trigger !in own) return null
+            // Already gone (perhaps another writer's doing): done, if this request is still admitted to say so.
+            if (trigger !in own) return if (admit()) null else PanelAssistantCommandProcessor.CODE_EXPIRED
             val accepted = validate(mapOf(PanelGestures.OVERRIDES_KEY to PanelGestures.toJson(own - trigger)))
                 ?: return PanelAssistantCommandProcessor.CODE_INVALID_VALUE
             if (commit(accepted) { admit() && ownGestures() == read }) return null
