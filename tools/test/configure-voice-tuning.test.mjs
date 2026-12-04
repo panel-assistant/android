@@ -1,4 +1,4 @@
-// The Voice card's microphone tuning, in both engines: the owner's diagnostics (level, wake-word test, the last
+// The Voice card's microphone tuning, in both engines, in the Advanced view that shows the diagnostics: the owner's diagnostics (level, wake-word test, the last
 // command and what Assist made of it) and the wizard that measures the room, suggests the gain and sensitivity,
 // saves them through the ordinary settings, and puts back what it changed when cancelled.
 import assert from 'node:assert/strict';
@@ -20,6 +20,7 @@ const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><link r
   <div id="cfg-msg" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
   <div id="cfg-help" class="cfg-help" popover="manual"><div class="cfg-help-head"><b id="cfg-help-title"></b><button id="cfg-help-close" type="button">x</button></div><div id="cfg-help-body" class="cfg-help-body"></div><div class="cfg-help-foot"><a id="cfg-help-more"></a></div></div>
   <script>window.CardColumnAlignment={attach:()=>()=>{}};</script>
+  <script>try{localStorage.getItem('ha-paneld.configure.view.v1')||localStorage.setItem('ha-paneld.configure.view.v1','{"advanced":true}')}catch(e){}</script>
   ${SCRIPTS.map((s) => `<script src="${s}"></script>`).join('')}
 </body></html>`;
 

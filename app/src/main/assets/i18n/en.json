@@ -6621,6 +6621,80 @@
       "softMaxChars": 70,
       "hardMaxChars": 110
     },
+    "configure.voice.central.change": {
+      "text": "Change in All panels",
+      "sourceHash": "e5ff31f994a1ccd1d116b4f8dee2374e0057ed27d1dc08591d5d30d4c24e0dbf",
+      "surface": "configure",
+      "context": "Configure page, Voice card, while Panel Assistant sets the wake words, their pipelines and the stop word for every panel. Render as text, not HTML. Link (in the Panel Assistant sidebar) or plain text naming where to change the wake words: the All panels page's Settings tab.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [
+        "All panels"
+      ],
+      "softMaxChars": 26,
+      "hardMaxChars": 36
+    },
+    "configure.voice.central.chosen": {
+      "text": "Chosen for every panel.",
+      "sourceHash": "f8ddbf6c0cc20b83948b891d7b023703a8dd6979155a87802c6e7374e8afa4d8",
+      "surface": "configure",
+      "context": "Configure page, Voice card, while Panel Assistant sets the wake words, their pipelines and the stop word for every panel. Render as text, not HTML. Description after the list of wake words: they are chosen once for all panels, not on this panel.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 29,
+      "hardMaxChars": 41
+    },
+    "configure.voice.central.off": {
+      "text": "Off",
+      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
+      "surface": "configure",
+      "context": "Configure page, Voice card, while Panel Assistant sets the wake words, their pipelines and the stop word for every panel. Render as text, not HTML. Read-only value of the Stop word row: it is turned off.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 12,
+      "hardMaxChars": 20
+    },
+    "configure.voice.central.on": {
+      "text": "On",
+      "sourceHash": "130011756125313c72f2cab730db4347e2841526d236a89cb25f38789fa49229",
+      "surface": "configure",
+      "context": "Configure page, Voice card, while Panel Assistant sets the wake words, their pipelines and the stop word for every panel. Render as text, not HTML. Read-only value of the Stop word row: it is turned on.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 12,
+      "hardMaxChars": 20
+    },
+    "configure.voice.central.stop_word": {
+      "text": "Stop word",
+      "sourceHash": "bb8f307d8c38b68b8aa9279862f49272db3c3033bab7a5ab9aa8ce310c8dffcd",
+      "surface": "configure",
+      "context": "Configure page, Voice card, while Panel Assistant sets the wake words, their pipelines and the stop word for every panel. Render as text, not HTML. Label of the read-only row saying whether saying \"stop\" ends a reply; same meaning as the Stop word setting.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 12,
+      "hardMaxChars": 20
+    },
+    "configure.voice.central.wake_words": {
+      "text": "Wake words",
+      "sourceHash": "f5f0563199a5b4036385d27a248bbd762d55e3ce50e2ece6c2f15d903d1f9b31",
+      "surface": "configure",
+      "context": "Configure page, Voice card, while Panel Assistant sets the wake words, their pipelines and the stop word for every panel. Render as text, not HTML. Label of the read-only row naming the wake words every panel listens for.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 13,
+      "hardMaxChars": 20
+    },
     "configure.voice.configure_wake_word_first": {
       "text": "Configure a wake word above first.",
       "sourceHash": "29db9e0656abb9d76014f07d2f3faac2ece244b4b3e8c217ae984de03ab4aff8",
@@ -6982,6 +7056,18 @@
       "frozen": [],
       "softMaxChars": 54,
       "hardMaxChars": 79
+    },
+    "configure.voice.tuning.intro": {
+      "text": "Four short steps set the gain and wake sensitivity for this room.",
+      "sourceHash": "1df7f963b24f71d9f6347a911d242630e7fd46f613552bdd4c99257d8c7f034d",
+      "surface": "configure",
+      "context": "Configure page, Voice card, microphone tuning (shown while voice is on). Render as text, not HTML. Description of the row whose button starts the guided microphone tuning wizard.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 84,
+      "hardMaxChars": 117
     },
     "configure.voice.tuning.last_heard": {
       "text": "Assist heard: {text}",
@@ -7596,10 +7682,10 @@
       "hardMaxChars": 161
     },
     "configure.voice.tuning.title": {
-      "text": "Microphone tuning",
-      "sourceHash": "638873145d7801932a520590c4fbb735bb9c1c46d330fa43ca8e960aa90522b4",
+      "text": "Microphone",
+      "sourceHash": "186352a881d0550e2da1f74e5c317770702bc2a0f9c3da69a10e27c14a217bac",
       "surface": "configure",
-      "context": "Configure page, Voice card, microphone tuning (shown while voice is on). Render as text, not HTML. Heading of the microphone tuning and diagnostics section.",
+      "context": "Configure page, Voice card, microphone tuning (shown while voice is on). Render as text, not HTML. Label of the row whose button starts the guided microphone tuning.",
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],

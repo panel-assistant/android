@@ -77,6 +77,8 @@
   }
 
   function shouldRenderRow(f) {
+    // Panel Assistant's pipelines and stop word are shown read only beside its wake words (configure-cards.js).
+    if ((f.key === "voice_pipelines" || f.key === "voice_stop_word") && cfg.voiceCentral) return false;
     if ((f.key === "auto_brightness_minimum_percent" || f.key === "auto_brightness_maximum_percent" || f.key === "auto_brightness_response_percent") && cfg.values.auto_brightness !== "true") return false;
     // The touch delay applies to presence Off, and to Home Assistant device as its fallback.
     if (f.key === "auto_sleep_touch_delay_seconds" && cfg.values.presence_mode !== "off" &&
@@ -335,7 +337,15 @@
       card.setAttribute("data-config-group", g);
       card.setAttribute("data-layout-key", configLayoutKey(g) + (revealed ? ".adv" : ""));
       if (g === "Auto-sleep") card.setAttribute("data-render-signature", nextAutoSleepSignature);
+      // The parts of a card that are not settings rows follow the view: shown in Advanced or once revealed.
+      var showAdvanced = !terms.length && (cfg.advanced || revealed);
+      var wakeWordsShown = visibleFields.some(function (f) { return f.picker === "voice_wake_words"; });
       visibleFields.forEach(function (f) {
+        // The Voice card's wake words, with their pipelines or the download and import rows, and the tuning.
+        if (f.picker === "voice_wake_words") {
+          cfg.voiceWakeWordsNodes(f, showAdvanced).forEach(function (node) { card.appendChild(node); });
+          return;
+        }
         // The Gestures card is one setting shown as one Configure row per gesture this panel overrides,
         // then the setting's own row and the gestures that follow All panels (configure-cards.js).
         if (f.picker === "gesture_overrides") {
@@ -356,13 +366,10 @@
           var quiet = cfg.voiceMicrophoneNode();
           if (quiet) card.appendChild(quiet);
           cfg.voiceWakeClipsNotes().forEach(function (note) { card.appendChild(note); });
-          // The owner's tuning and diagnostics, while voice is on (configure-voice-tuning.js).
-          if (cfg.values.voice_enabled === "true" && cfg.voiceTuningNode) card.appendChild(cfg.voiceTuningNode());
-        }
-        if (f.picker === "voice_wake_words" && Array.isArray(cfg.voiceWakeWordsCatalog)) {
-          var download = cfg.voiceWakeWordDownloadRow();
-          if (download) card.appendChild(download);
-          card.appendChild(cfg.voiceWakeWordImportRow());
+          // The tuning follows the wake words; without them in view it follows the switch.
+          if (!wakeWordsShown && cfg.values.voice_enabled === "true" && cfg.voiceTuningNodes) {
+            cfg.voiceTuningNodes(showAdvanced).forEach(function (node) { card.appendChild(node); });
+          }
         }
         if (f.key === "voice_wake_clips_until") {
           var untilNode = cfg.voiceWakeClipsUntilNode();
