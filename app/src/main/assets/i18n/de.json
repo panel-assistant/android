@@ -7944,8 +7944,8 @@
       "text": "der Fortschritt wird unten unter „Verwaltete Komponenten“ angezeigt."
     },
     "logs.management.central": {
-      "text": "The live log viewer moved to Panel Assistant: update Panel Assistant to its latest version to read the logs of this panel there. Without a Panel Assistant connection, Send to the developer on this panel's Dashboard page sends its recent log lines for support, and a computer with ADB access to this panel can read its full log with adb logcat.",
-      "sourceHash": "f9359c070320a286cb437833c736254fc7ca9205855207ad3f3eec7bb29c6758",
+      "text": "The live log viewer moved to Panel Assistant: update Panel Assistant to its latest version to read the logs of this panel there. Without a Panel Assistant connection, a computer with ADB access to this panel can read its full log with adb logcat, and while the panel's REST API is on, its Dashboard page can send its recent log lines to the developer for support.",
+      "sourceHash": "0844764922ff0d8297a4162fcb21ef9b62366fd33fd34c3861a838136ca861db",
       "state": "english-fallback"
     },
     "oauth.callback.action.back_to_configure": {

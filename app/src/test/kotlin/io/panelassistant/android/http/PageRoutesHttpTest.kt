@@ -394,6 +394,6 @@ class PageRoutesHttpTest {
     }
 
     private companion object {
-        const val LOGS_MOVED = "The live log viewer moved to Panel Assistant: update Panel Assistant to its latest version to read the logs of this panel there. Without a Panel Assistant connection, Send to the developer on this panel's Dashboard page sends its recent log lines for support, and a computer with ADB access to this panel can read its full log with adb logcat."
+        const val LOGS_MOVED = "The live log viewer moved to Panel Assistant: update Panel Assistant to its latest version to read the logs of this panel there. Without a Panel Assistant connection, a computer with ADB access to this panel can read its full log with adb logcat, and while the panel's REST API is on, its Dashboard page can send its recent log lines to the developer for support."
     }
 }
