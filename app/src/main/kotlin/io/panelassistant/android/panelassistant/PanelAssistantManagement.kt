@@ -112,28 +112,63 @@ internal data class PanelAssistantManageReply(val outcome: String, val code: Str
 internal object PanelAssistantManagedSettings {
     // voice_enabled: enabling the panel's Assist satellite entity in Home Assistant turns voice on.
     // friendly_name: renaming the panel's device in Home Assistant renames the panel.
-    // gesture_overrides: Reset on a panel that differs in Panel Assistant's Gestures card writes back this
-    // panel's own choices without that gesture, so it follows All panels again.
-    val KEYS: Set<String> = setOf("voice_enabled", "voice_wake_words", "friendly_name", PanelGestures.OVERRIDES_KEY)
+    // gesture_override_clear: Reset on a panel that differs in Panel Assistant's Gestures card names one trigger,
+    // and the panel removes it from its own gesture choices, so that gesture follows All panels again.
+    const val CLEAR_GESTURE_OVERRIDE = "gesture_override_clear"
+    val KEYS: Set<String> = setOf("voice_enabled", "voice_wake_words", "friendly_name", CLEAR_GESTURE_OVERRIDE)
+
+    /** Tries at a Reset whose panel's own choices change between its read and its commit. */
+    private const val CLEAR_ATTEMPTS = 3
 
     /**
      * [validate] is the Configure page's own admission, returning the normalized values or null when it
      * refuses them; [commit] is the store's accepted-settings commit, returning whether it applied, and asks
-     * [admit] at its own commit boundary.
+     * [admit] at its own commit boundary, under the store's lock. [ownGestures] reads this panel's own gesture
+     * choices as stored.
      */
     suspend fun apply(
         settings: Map<String, String>,
         admit: () -> Boolean,
         validate: (Map<String, String>) -> Map<String, String>?,
         commit: suspend (Map<String, String>, () -> Boolean) -> Boolean,
+        ownGestures: () -> String = { "" },
     ): String? {
         if (settings.isEmpty() || !KEYS.containsAll(settings.keys)) return PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE
+        settings[CLEAR_GESTURE_OVERRIDE]?.let { trigger ->
+            if (settings.size != 1) return PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE
+            if (trigger !in PanelGestures.TRIGGERS) return PanelAssistantCommandProcessor.CODE_INVALID_VALUE
+            return clearGesture(trigger, admit, validate, commit, ownGestures)
+        }
         val accepted = validate(settings) ?: return PanelAssistantCommandProcessor.CODE_INVALID_VALUE
         return when {
             commit(accepted, admit) -> null
             !admit() -> PanelAssistantCommandProcessor.CODE_EXPIRED
             else -> PanelAssistantCommandProcessor.CODE_FAILED
         }
+    }
+
+    /**
+     * Remove [trigger] from the panel's own choices. The commit goes ahead only if those choices are still the
+     * ones read, checked under the store's lock, so two Resets, or a Reset beside an edit on the panel, never
+     * write back a map that drops the other change; a changed map is read again.
+     */
+    private suspend fun clearGesture(
+        trigger: String,
+        admit: () -> Boolean,
+        validate: (Map<String, String>) -> Map<String, String>?,
+        commit: suspend (Map<String, String>, () -> Boolean) -> Boolean,
+        ownGestures: () -> String,
+    ): String? {
+        repeat(CLEAR_ATTEMPTS) {
+            val read = ownGestures()
+            val own = PanelGestures.fromJson(read)
+            if (trigger !in own) return null
+            val accepted = validate(mapOf(PanelGestures.OVERRIDES_KEY to PanelGestures.toJson(own - trigger)))
+                ?: return PanelAssistantCommandProcessor.CODE_INVALID_VALUE
+            if (commit(accepted) { admit() && ownGestures() == read }) return null
+            if (!admit()) return PanelAssistantCommandProcessor.CODE_EXPIRED
+        }
+        return PanelAssistantCommandProcessor.CODE_FAILED
     }
 }
 

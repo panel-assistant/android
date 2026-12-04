@@ -20,6 +20,8 @@ import java.util.concurrent.TimeUnit
 
 /** A settings write that queued behind another settings commit is admitted again at the commit itself. */
 class ManagedSettingsCommitBoundaryTest {
+    private val OWN = io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY
+
     @Test fun aWriteWhoseSessionEndedWhileQueuedCommitsNothing() = runBlocking {
         check(sessionEndsWhileQueued = true)
     }
@@ -117,28 +119,79 @@ class ManagedSettingsCommitBoundaryTest {
     }
 
     /**
-     * Reset on a panel that differs, in Panel Assistant's Gestures card, writes this panel's own choices back
-     * without that gesture, through the Configure page's own validation and the store's commit.
+     * Reset on a panel that differs, in Panel Assistant's Gestures card, names one gesture, and the panel removes
+     * it from its own choices through the Configure page's own validation and the store's commit.
      */
     @Test fun panelAssistantResetsOneOfThePanelsOwnGestures() = runBlocking {
         PaneldServerHttpFixture().use { fixture ->
-            val key = io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY
             fixture.config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Managed settings panel")
-            fixture.config.setRaw(requireNotNull(SettingsRegistry.spec(key)), """{"two_down":"launcher","wave":"wake"}""")
-            val transaction = transaction(fixture, renderer()) { _, _ -> LiveSettingRequestOutcome.APPLIED }
-            val code = PanelAssistantManagedSettings.apply(
-                mapOf(key to """{"wave":"wake"}"""),
-                admit = { true },
-                validate = { values ->
-                    val raw = io.ktor.http.Parameters.build { values.forEach { (key, value) -> append(key, value) } }
-                    (normalizeConfigPostParameters(raw, io.panelassistant.android.config.Capabilities()) as? ConfigPostParameters.Ok)
-                        ?.values?.let { ok -> ok.names().associateWith { ok[it].orEmpty() } }
-                },
-                commit = { accepted, admit -> transaction.applyAccepted(accepted, admit = admit) is ApplyAcceptedResult.Applied },
+            fixture.config.setRaw(requireNotNull(SettingsRegistry.spec(OWN)), """{"two_down":"launcher","wave":"wake"}""")
+            val commit = realCommit(fixture)
+            assertNull(reset(fixture, "two_down", commit))
+            assertEquals("""{"wave":"wake"}""", fixture.config.gestureOverrides)
+            // The whole map is not Panel Assistant's to write: only a named gesture's removal.
+            assertEquals(
+                io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE,
+                PanelAssistantManagedSettings.apply(mapOf(OWN to "{}"), admit = { true }, validate = ::validate, commit = commit),
             )
-            assertNull(code)
             assertEquals("""{"wave":"wake"}""", fixture.config.gestureOverrides)
         }
+    }
+
+    /** Two Resets that overlap on one panel both take effect: the later commit never writes back the earlier's gesture. */
+    @Test fun overlappingResetsBothRemoveTheirGesture() = runBlocking {
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Managed settings panel")
+            fixture.config.setRaw(requireNotNull(SettingsRegistry.spec(OWN)), """{"edge_left":"back","two_down":"launcher","wave":"wake"}""")
+            val commit = realCommit(fixture)
+            var overlapped = false
+            // The second Reset lands after the first has read the panel's choices and before its commit.
+            val first = reset(fixture, "two_down") { accepted, admit ->
+                if (!overlapped) { overlapped = true; assertNull(reset(fixture, "edge_left", commit)) }
+                commit(accepted, admit)
+            }
+            assertNull(first)
+            assertEquals("""{"wave":"wake"}""", fixture.config.gestureOverrides)
+        }
+    }
+
+    /** A choice made on the panel while a Reset is on its way survives it. */
+    @Test fun aResetKeepsAChoiceMadeOnThePanelMeanwhile() = runBlocking {
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Managed settings panel")
+            fixture.config.setRaw(requireNotNull(SettingsRegistry.spec(OWN)), """{"two_down":"launcher"}""")
+            val commit = realCommit(fixture)
+            var edited = false
+            val code = reset(fixture, "two_down") { accepted, admit ->
+                if (!edited) { edited = true; fixture.config.setRaw(requireNotNull(SettingsRegistry.spec(OWN)), """{"two_down":"launcher","two_up":"settings"}""") }
+                commit(accepted, admit)
+            }
+            assertNull(code)
+            assertEquals("""{"two_up":"settings"}""", fixture.config.gestureOverrides)
+        }
+    }
+
+    private suspend fun reset(
+        fixture: PaneldServerHttpFixture,
+        trigger: String,
+        commit: suspend (Map<String, String>, () -> Boolean) -> Boolean,
+    ): String? = PanelAssistantManagedSettings.apply(
+        mapOf(PanelAssistantManagedSettings.CLEAR_GESTURE_OVERRIDE to trigger),
+        admit = { true },
+        validate = ::validate,
+        commit = commit,
+        ownGestures = { fixture.config.gestureOverrides },
+    )
+
+    private fun realCommit(fixture: PaneldServerHttpFixture): suspend (Map<String, String>, () -> Boolean) -> Boolean {
+        val transaction = transaction(fixture, renderer()) { _, _ -> LiveSettingRequestOutcome.APPLIED }
+        return { accepted, admit -> transaction.applyAccepted(accepted, admit = admit) is ApplyAcceptedResult.Applied }
+    }
+
+    private fun validate(values: Map<String, String>): Map<String, String>? {
+        val raw = io.ktor.http.Parameters.build { values.forEach { (key, value) -> append(key, value) } }
+        return (normalizeConfigPostParameters(raw, io.panelassistant.android.config.Capabilities()) as? ConfigPostParameters.Ok)
+            ?.values?.let { ok -> ok.names().associateWith { ok[it].orEmpty() } }
     }
 
     private fun renderer() = RendererPreparationCoordinator(
