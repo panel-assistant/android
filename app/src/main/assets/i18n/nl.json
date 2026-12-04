@@ -12304,9 +12304,9 @@
    "state": "machine-cross-checked"
   },
   "settings.rest_api.help": {
-   "text": "**Wat is dit?** De HTTP-API van het paneel. Je kunt deze via poort 8888 aanroepen met je eigen scripts en hulpmiddelen. Panel Assistant heeft deze niet nodig. Het beheert het paneel via zijn eigen verbinding met Home Assistant.\n\n**Wat gebeurt er als de optie uitstaat?** De interface blijft beschikbaar terwijl Panel Assistant het paneel instelt. De interface wordt uitgeschakeld zodra Panel Assistant 1.1 of hoger het paneel beheert.\n\n**Wat gebeurt er als je de optie aanzet?** Iedereen op je netwerk kan de interface dan zonder wachtwoord aanroepen.",
-   "sourceHash": "60b612de0b7098198d8a6241f1e55172069eafa328d42ed5886079b0ec6ffb00",
-   "state": "machine-cross-checked"
+   "text": "**What it is:** the panel's HTTP API, which your own scripts and tools can call on port 8888. Panel Assistant does not need it: it manages the panel over its own connection to Home Assistant.\n\n**When it is off:** it stays available while Panel Assistant sets the panel up, and switches off once Panel Assistant 1.1 or later manages the panel. Removing the panel from Panel Assistant turns the API back on until you set the panel up again. This setting still shows Off.\n\n**Turning it on:** anyone on your network can then call it, with no password.",
+   "sourceHash": "f9bf347b6ab56d7e7e9a6db4568239af07382d58edfcad79f6774736bac2e207",
+   "state": "english-fallback"
   },
   "settings.rest_api.label": {
    "text": "REST API",

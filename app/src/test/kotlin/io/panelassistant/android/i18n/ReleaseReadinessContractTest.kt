@@ -35,6 +35,7 @@ internal fun gesturesPendingTranslation(key: String): Boolean =
 /** English records the REST API setting added; the translation pass that reviews them removes this set. */
 internal val REST_API_PENDING_TRANSLATION = setOf(
     "settings.rest_api.label",
+    "settings.rest_api.help",
     // The API Explorer's network note, reworded when REST became off by default.
     "api.intro.network",
 )
