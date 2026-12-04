@@ -151,7 +151,9 @@ internal fun archivedManagedSignIn(
     if (manifest.has("ha_sign_in")) {
         val signIn = manifest.optJSONObject("ha_sign_in")
         val hash = signIn?.opt("managed_refresh_hash") as? String
-        require(hash != null && hash == expected) { "invalid HA sign-in metadata" }
+        require(hash != null && hash.length == 64 && hash.all { it in '0'..'9' || it in 'a'..'f' } &&
+            (expected == null || hash == expected)
+        ) { "invalid HA sign-in metadata" }
         return ArchivedManagedSignIn(hash, signIn.opt("instance_id") as? String, signIn.opt("user_id") as? String)
     }
     if (expected == null) return null
@@ -179,8 +181,7 @@ internal fun RestoreConfigPlan.admitManagedSignIn(config: Config): RestoreConfig
         val origin = HaConnectionRoutes.httpsOrigin(values["ha_url"].orEmpty())
         if (live == null || origin == null || origin != HaConnectionRoutes.httpsOrigin(owner.url) ||
             live.instanceId != managedSignIn.instanceId || live.userId != managedSignIn.userId ||
-            managedHash != managedSignIn.refreshHash ||
-            archivedRefresh.isEmpty() || HaConnectionRoutes.refreshFingerprint(archivedRefresh) != managedSignIn.refreshHash
+            managedHash != managedSignIn.refreshHash
         ) return withoutArchivedManagedSignIn()
         // The original grant is already installed. Keep its live cache, client and learned route.
         return copy(values = values - HA_SIGN_IN_KEYS - "ha_url")
