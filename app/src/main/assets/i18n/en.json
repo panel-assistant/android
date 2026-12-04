@@ -24549,15 +24549,17 @@
       "hardMaxChars": 172
     },
     "logs.management.central": {
-      "text": "Panel logs are in Panel Assistant: All panels, Logs.",
-      "sourceHash": "56e8eb721bf565c0ff0133877626db93d0db13aeea8f9f627c5b619c657197cf",
+      "text": "The live log viewer moved to Panel Assistant: update Panel Assistant to its latest version to read the logs of this panel there. Without a Panel Assistant connection, a computer with ADB access to this panel can read its full log with adb logcat.",
+      "sourceHash": "fa1c02eecab340f1957807075b0d6272e8c8834c5d6b69f4719ddd32152e2d39",
       "surface": "logs",
-      "context": "Read-only page an older Panel Assistant may still embed in place of the retired on-panel Logs tab; points the owner to the central Logs tab.",
+      "context": "Read-only page at the panel's retired Logs address, opened from a browser, an older Panel Assistant's sidebar or its Repair link; must hold for every Panel Assistant version, so it names no tab.",
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Panel Assistant"
+        "Panel Assistant",
+        "ADB",
+        "adb logcat"
       ],
       "softMaxChars": 180,
       "hardMaxChars": 320

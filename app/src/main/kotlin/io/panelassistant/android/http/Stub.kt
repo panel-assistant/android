@@ -49,7 +49,7 @@ internal object StubEndpoints {
     /** The rendered pages and the `page.<name>` each one answers. */
     val PAGES: Map<String, String> = linkedMapOf(
         "/" to "info", "/configure" to "configure", "/setup" to "setup",
-        "/install" to "install", "/entities" to "entities",
+        "/install" to "install", "/entities" to "entities", "/logs" to "logs",
     )
     val HEALTH = listOf("/health", "/api/v1/health")
     val DIAG = listOf("/diag", "/api/v1/diag")

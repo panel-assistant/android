@@ -59,7 +59,7 @@ class PageRoutesHttpTest {
         }
     }
 
-    @Test fun `retired logs viewer is no longer served to a browser`() {
+    @Test fun `a browser opening the panel's logs address gets the moved-viewer page`() {
         PaneldServerHttpFixture().use { fixture ->
             fixture.enablePages()
             testApplication {
@@ -68,8 +68,11 @@ class PageRoutesHttpTest {
                     header(HttpHeaders.Cookie, "wiz_escape=1")
                     header(HttpHeaders.Accept, "text/html")
                 }
-                assertEquals(HttpStatusCode.NotFound, response.status)
-                assertFalse(response.bodyAsText().contains("id=\"lg-out\""))
+                assertEquals(HttpStatusCode.OK, response.status)
+                val html = response.bodyAsText()
+                assertTrue(html, html.contains(LOGS_MOVED))
+                assertFalse("no Panel Assistant version has to own a named tab", html.contains("All panels, Logs"))
+                assertFalse(html.contains("id=\"lg-out\""))
             }
         }
     }
@@ -88,7 +91,7 @@ class PageRoutesHttpTest {
                 val reply = requireNotNull(answer.poll(20, java.util.concurrent.TimeUnit.SECONDS))
                 assertEquals(reply.toString(), "applied", reply.outcome)
                 val html = reply.result as String
-                assertTrue(html, html.contains("<p id=\"logs-management\">Panel logs are in Panel Assistant: All panels, Logs.</p>"))
+                assertTrue(html, html.contains("<p id=\"logs-management\">$LOGS_MOVED</p>"))
                 assertTrue(Regex("<body[^>]*data-ui-relay").containsMatchIn(html))
                 assertFalse("the pointer carries no navigation", html.contains("class=\"nav\""))
                 assertFalse(html.contains("id=\"lg-out\""))
@@ -366,5 +369,9 @@ class PageRoutesHttpTest {
                 assertEquals(HttpStatusCode.Forbidden, refusedApi.status)
             }
         }
+    }
+
+    private companion object {
+        const val LOGS_MOVED = "The live log viewer moved to Panel Assistant: update Panel Assistant to its latest version to read the logs of this panel there. Without a Panel Assistant connection, a computer with ADB access to this panel can read its full log with adb logcat."
     }
 }
