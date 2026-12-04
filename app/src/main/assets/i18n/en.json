@@ -3781,7 +3781,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Assist"
+      ],
       "softMaxChars": 12,
       "hardMaxChars": 12
     },
@@ -24559,7 +24561,8 @@
       "frozen": [
         "Panel Assistant",
         "ADB",
-        "adb logcat"
+        "adb logcat",
+        "REST API"
       ],
       "softMaxChars": 360,
       "hardMaxChars": 640
@@ -32998,7 +33001,9 @@
         "settings.gesture_overrides.label"
       ],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 149,
       "hardMaxChars": 211
     },
