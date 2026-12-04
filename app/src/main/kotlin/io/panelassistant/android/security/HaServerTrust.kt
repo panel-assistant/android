@@ -259,7 +259,7 @@ object HaServerTrust {
         fun isSameTrustConfiguration(hostname1: String?, hostname2: String?): Boolean {
             val snap = snapshot()
             return snap.hasAnchorsFor(hostname1) == snap.hasAnchorsFor(hostname2) &&
-                (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                (Build.VERSION.SDK_INT < Build.VERSION_CODES.P ||
                     platformHostAware.isSameTrustConfiguration(hostname1, hostname2))
         }
 
