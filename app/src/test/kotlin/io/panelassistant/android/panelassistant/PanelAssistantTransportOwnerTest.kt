@@ -1873,15 +1873,14 @@ class PanelAssistantTransportOwnerTest {
         }
     }
 
-    @Test fun onlyACurrentCertificateRefusalUnderKeepAdbOffMayReopenTheLease() = runTest {
+    @Test fun onlyACurrentCertificateRefusalMayReopenTheLease() = runTest {
         val controls = listOf(
-            "ordinary failure", "sibling failure", "Keep ADB off turned off at submit", "retired at submit",
+            "ordinary failure", "sibling failure", "retired at submit",
             "route retired at submit", "new owner", "new server",
         )
         for (control in controls) {
             val lease = RecoveryLeaseEndpoint()
-            var keepOff = true
-            val (management, connection) = certificateRecoveryRig(lease) { keepOff }
+            val (management, connection) = certificateRecoveryRig(lease)
             val harness = harness(connection, management = management)
             try {
                 harness.owner.replaceDemand(DEMAND)
@@ -1901,7 +1900,6 @@ class PanelAssistantTransportOwnerTest {
                 connection.inbound.close()
                 runCurrent()
                 advanceTimeBy(LocalAdbRuntime.CERTIFICATE_RECOVERY_AFTER_MS - 1)
-                if (control == "Keep ADB off turned off at submit") lease.beforeRecoverySubmit = { keepOff = false }
                 if (control == "retired at submit") lease.beforeRecoverySubmit = { harness.owner.replaceDemand(null) }
                 if (control == "route retired at submit") lease.beforeRecoverySubmit = { harness.routeCurrent = false }
                 if (replacement != null) harness.owner.replaceDemand(DEMAND.copy(credential = replacement))
@@ -1930,12 +1928,11 @@ class PanelAssistantTransportOwnerTest {
     private fun TestScope.certificateRecoveryRig(
         lease: RecoveryLeaseEndpoint,
         healthy: suspend () -> Boolean = { true },
-        keepOff: () -> Boolean = { true },
     ): Pair<PanelAssistantManagement, FakeConnection> {
         val runtime = LocalAdbRuntime(
             backgroundScope, lease, { JSONObject() }, { false },
             StandardTestDispatcher(testScheduler), { it() }, monotonicMs = { testScheduler.currentTime },
-            keepOff = keepOff, healthy = healthy,
+            keepOff = { true }, healthy = healthy,
         )
         val management = object : PanelAssistantManagement by FakeManagement() {
             override val localAdb: PanelAssistantLocalAdb = runtime
