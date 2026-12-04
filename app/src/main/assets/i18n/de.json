@@ -12949,39 +12949,39 @@
       "state": "machine-cross-checked"
     },
     "configure.renderer.central.follows": {
-      "text": "From All panels.",
+      "text": "Aus „Alle Panels“.",
       "sourceHash": "b1e05b7f246bd5ea0eb299105fb84142eb335266849f8c5e5908b4abc1eb8008",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.renderer.central.this_panel": {
-      "text": "This panel",
+      "text": "Dieses Panel",
       "sourceHash": "07b0bb2d72884e16eacd20c0500f0118952f2b0c04adfd3827b66e4286178bf4",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.renderer.central.all_panels_value": {
-      "text": "All panels: {value}.",
+      "text": "Alle Panels: {value}.",
       "sourceHash": "a4b98e0cd6226b1051e1099f23dfc608faf8c5ea1dcd4e2cb9c09958a1228704",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.renderer.central.reset": {
-      "text": "Reset",
+      "text": "Zurücksetzen",
       "sourceHash": "daee7606b339f3c339076fe2c9f372a3ff40c8ee896005d829c7481b64ca5303",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.renderer.central.reset_label": {
-      "text": "Reset {setting} to the All panels value",
+      "text": "{setting} auf den Wert unter „Alle Panels“ zurücksetzen",
       "sourceHash": "9f643c92e7cb7313125a807c9f3d464d1fb9985871064850ba28a8c3df53226c",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.renderer.central.on": {
-      "text": "On",
+      "text": "Ein",
       "sourceHash": "130011756125313c72f2cab730db4347e2841526d236a89cb25f38789fa49229",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.renderer.central.off": {
-      "text": "Off",
+      "text": "Aus",
       "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     }
   }
 }
