@@ -371,8 +371,6 @@ internal class LocalAdbRuntime(
                     RemoteDebugSecurityTransitionGate.withLock {
                         stillCurrent() && transition {
                             if (!stillCurrent()) false else {
-                                // As in a give-back: the hold recovery leaves is not this lease's.
-                                forgetLeaseNonce()
                                 helperOpened(true)
                                 submitted = true
                                 write()
