@@ -283,6 +283,29 @@ class ConfigPostProductionRouteTest {
         }
     }
 
+    @Test fun `English REST API help distinguishes removal after account sign-in and managed setup`() =
+        withFullReadServer { _, fixture ->
+            testApplication {
+                application { fixture.mount(this) }
+                val response = client.get("/api/v1/config/schema?lang=en")
+                assertEquals(HttpStatusCode.OK, response.status)
+                val entries = JSONArray(response.bodyAsText())
+                val rest = (0 until entries.length()).map(entries::getJSONObject)
+                    .single { it.getString("key") == "rest_api" }
+                assertEquals("en", rest.getString("helpLanguage"))
+                val help = rest.getString("help")
+                assertTrue(
+                    help.contains(
+                        "If you signed in with your own Home Assistant account and Panel Assistant verified the connection, " +
+                            "removing the panel from Panel Assistant can turn the API back on until you set the panel up again."
+                    ),
+                    help,
+                )
+                assertTrue(help.contains("This setting still shows Off."), help)
+                assertTrue(help.contains("With managed setup, the API stays off after removal."), help)
+            }
+        }
+
     @Test fun `configure schema offers the expose pip only where hiding changes what Home Assistant receives`() =
         withFullReadServer { _, fixture ->
             testApplication {
