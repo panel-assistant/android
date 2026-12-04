@@ -7944,9 +7944,9 @@
       "text": "l’avanzamento viene mostrato in Componenti gestiti qui sotto."
     },
     "logs.management.central": {
-      "text": "Trovi i registri del pannello in Panel Assistant, in «Tutti i pannelli» → «Registri».",
-      "sourceHash": "56e8eb721bf565c0ff0133877626db93d0db13aeea8f9f627c5b619c657197cf",
-      "state": "machine-cross-checked"
+      "text": "The live log viewer moved to Panel Assistant: update Panel Assistant to its latest version to read the logs of this panel there. Without a Panel Assistant connection, a computer with ADB access to this panel can read its full log with adb logcat.",
+      "sourceHash": "fa1c02eecab340f1957807075b0d6272e8c8834c5d6b69f4719ddd32152e2d39",
+      "state": "english-fallback"
     },
     "oauth.callback.action.back_to_configure": {
       "sourceHash": "a0f4256308c84cf409a7cb89b9e26df1dfd97c0ca01d8ecca683942416b7d2d3",

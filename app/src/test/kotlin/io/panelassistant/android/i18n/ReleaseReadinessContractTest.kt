@@ -21,6 +21,8 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
             // The Configure Gestures card has explicit English fallback records pending its translation pass.
             gesturesPendingTranslation(key) ||
             WAKE_CLIPS_PENDING_TRANSLATION.any(key::startsWith) ||
+            // The retired Logs page's version-neutral text, pending its translation pass.
+            key == "logs.management.central" ||
             EarlyAccessReviewHold.holds(locale, key, translated)
 }
 
