@@ -127,7 +127,7 @@ class ManagedSettingsCommitBoundaryTest {
             fixture.config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Managed settings panel")
             fixture.config.setRaw(requireNotNull(SettingsRegistry.spec(OWN)), """{"two_down":"launcher","wave":"wake"}""")
             val commit = realCommit(fixture)
-            assertNull(reset(fixture, "two_down", commit))
+            assertNull(reset(fixture, "two_down", commit = commit))
             assertEquals("""{"wave":"wake"}""", fixture.config.gestureOverrides)
             // The whole map is not Panel Assistant's to write: only a named gesture's removal.
             assertEquals(
@@ -147,7 +147,7 @@ class ManagedSettingsCommitBoundaryTest {
             var overlapped = false
             // The second Reset lands after the first has read the panel's choices and before its commit.
             val first = reset(fixture, "two_down") { accepted, admit ->
-                if (!overlapped) { overlapped = true; assertNull(reset(fixture, "edge_left", commit)) }
+                if (!overlapped) { overlapped = true; assertNull(reset(fixture, "edge_left", commit = commit)) }
                 commit(accepted, admit)
             }
             assertNull(first)
@@ -172,40 +172,57 @@ class ManagedSettingsCommitBoundaryTest {
     }
 
     /**
-     * A Reset that arrives while another is still reconfiguring the panel (it holds the store's config claim)
-     * waits for it instead of failing, and both gestures leave the panel's own choices.
+     * A Reset that arrives while another commit holds the store's config claim (here a Reset still reconfiguring
+     * the panel; a Restore preview holds it through its upload) waits for it for as long as its own request is
+     * admitted, and both gestures leave the panel's own choices.
      */
-    @Test fun aResetWaitsForAnotherStillReconfiguring() = runBlocking {
+    @Test fun aResetWaitsForAnotherCommitWithinItsDeadline() = runBlocking {
+        holdTheStore(heldMs = 6_500, deadlineMs = 10_000) { second, gestures ->
+            assertNull(second)
+            assertEquals("""{"wave":"wake"}""", gestures)
+        }
+    }
+
+    /** A Reset whose request deadline passes while the store is still held answers expired and changes nothing. */
+    @Test fun aResetGivesUpAtItsDeadline() = runBlocking {
+        holdTheStore(heldMs = 1_500, deadlineMs = 500) { second, gestures ->
+            assertEquals(io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_EXPIRED, second)
+            assertEquals("""{"edge_left":"back","wave":"wake"}""", gestures)
+        }
+    }
+
+    /** The first Reset (two_down) holds the store in its reconfiguration for [heldMs]; a second (edge_left) runs meanwhile. */
+    private suspend fun holdTheStore(heldMs: Long, deadlineMs: Long, check: (String?, String) -> Unit) = kotlinx.coroutines.coroutineScope {
         PaneldServerHttpFixture().use { fixture ->
             fixture.config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Managed settings panel")
             fixture.config.setRaw(requireNotNull(SettingsRegistry.spec(OWN)), """{"edge_left":"back","two_down":"launcher","wave":"wake"}""")
-            val reconfiguring = java.util.concurrent.CountDownLatch(1)
-            val release = java.util.concurrent.CountDownLatch(1)
+            val reconfiguring = CountDownLatch(1)
+            val release = CountDownLatch(1)
             val holding = transaction(fixture, renderer(), onReconfigure = {
                 reconfiguring.countDown()
-                kotlin.check(release.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                kotlin.check(release.await(30, TimeUnit.SECONDS))
             }) { _, _ -> LiveSettingRequestOutcome.APPLIED }
-            val first = async(kotlinx.coroutines.Dispatchers.Default) {
+            val first = async(Dispatchers.Default) {
                 reset(fixture, "two_down") { accepted, admit -> holding.applyAccepted(accepted, admit = admit) is ApplyAcceptedResult.Applied }
             }
-            kotlin.check(reconfiguring.await(10, java.util.concurrent.TimeUnit.SECONDS))
-            // The first Reset's reconfiguration ends a moment after the second has started and been turned away.
-            val releaser = Thread { Thread.sleep(400); release.countDown() }.apply { start() }
-            val second = reset(fixture, "edge_left", realCommit(fixture))
-            releaser.join(5_000)
+            kotlin.check(reconfiguring.await(10, TimeUnit.SECONDS))
+            val releaser = Thread { Thread.sleep(heldMs); release.countDown() }.apply { start() }
+            val received = System.nanoTime()
+            val second = reset(fixture, "edge_left", admit = { System.nanoTime() - received <= deadlineMs * 1_000_000 }, commit = realCommit(fixture))
+            releaser.join(30_000)
             assertNull(first.await())
-            assertNull(second)
-            assertEquals("""{"wave":"wake"}""", fixture.config.gestureOverrides)
+            check(second, fixture.config.gestureOverrides)
         }
     }
 
     private suspend fun reset(
         fixture: PaneldServerHttpFixture,
         trigger: String,
+        admit: () -> Boolean = { true },
         commit: suspend (Map<String, String>, () -> Boolean) -> Boolean,
     ): String? = PanelAssistantManagedSettings.apply(
         mapOf(PanelAssistantManagedSettings.CLEAR_GESTURE_OVERRIDE to trigger),
-        admit = { true },
+        admit = admit,
         validate = ::validate,
         commit = commit,
         ownGestures = { fixture.config.gestureOverrides },
