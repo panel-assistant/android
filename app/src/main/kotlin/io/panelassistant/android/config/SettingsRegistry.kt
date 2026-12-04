@@ -237,6 +237,12 @@ object SettingsRegistry {
     /** `voice_pipelines`: a JSON object mapping a wake-word id to a pipeline id (blank = the Home
      *  Assistant preferred pipeline). Re-serializes with sorted keys so the persisted value is stable
      *  regardless of the request's key order. */
+    /** Epoch milliseconds, 0 off; a later time is cut to 7 days from now, as a browser's clock may run ahead. */
+    internal fun validateWakeClipsUntil(raw: String, now: Long = System.currentTimeMillis()): Validation {
+        val until = raw.toLongOrNull() ?: return Validation.Bad("voice_wake_clips_until: expected an integer")
+        return Validation.Ok(if (until <= 0L) "0" else minOf(until, now + io.panelassistant.android.assist.WakeClips.MAX_WINDOW_MS).toString())
+    }
+
     private fun validateVoicePipelines(raw: String): Validation {
         val obj = try {
             JSONObject(raw)
@@ -1019,6 +1025,19 @@ object SettingsRegistry {
             label = "Stop word", default = "true", scope = Scope.DEVICE,
             availableWhen = { it.microphone.offered },
         ),
+        // Wake clips (protocol section 29): an end time, never a switch, so collection always stops by itself.
+        SettingSpec(
+            key = "voice_wake_clips_until", type = SettingType.LONG, group = "Voice", picker = "voice_wake_clips",
+            tier = Tier.ADVANCED, summary = "Saves the 3 seconds before each wake in Home Assistant, to hear what set it off.",
+            label = "Keep wake clips", default = "0", scope = Scope.DEVICE,
+            help = "Saves the 3 seconds of sound before each wake that starts a conversation and sends it to Home " +
+                "Assistant, so you can hear what set it off. Home Assistant deletes each clip 30 days after it was " +
+                "recorded.\n\nCollection stops by itself after at most 7 days. The panel holds at most " +
+                "${io.panelassistant.android.assist.WakeClips.MAX_CLIPS} clips while Home Assistant cannot take them, " +
+                "and saves nothing more until they are collected.",
+            availableWhen = { it.microphone.offered && it.wakeClips },
+            validate = ::validateWakeClipsUntil,
+        ),
         // ---- Sensors -----------------------------------------------------------------------------
         // Live panel readings. These rows carry no editable value; the Configure pip controls whether
         // each reading's existing entity is reported to Home Assistant. Screen and volume deliberately
@@ -1287,7 +1306,7 @@ object SettingsRegistry {
      * sidebar. A LAN HTTP client, Panel Assistant and a profile cannot set them, and an import, restore or rollback
      * leaves them as they are.
      */
-    val ownerOnlyKeys: Set<String> = setOf("rest_api")
+    val ownerOnlyKeys: Set<String> = setOf("rest_api", "voice_wake_clips_until")
 
     /** User-controlled registry values whose public writer is the specialized Entities API rather than
      * the generic `/config` form. The behavioural contract exercises those owners separately. */

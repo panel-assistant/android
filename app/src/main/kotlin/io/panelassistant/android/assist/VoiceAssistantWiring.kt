@@ -231,6 +231,7 @@ internal fun voiceAssistantCoordinator(
     voice: PanelAssistantVoice,
     log: (String) -> Unit,
     source: () -> MicrophoneSource,
+    wakeClips: WakeClips? = null,
 ): VoiceAssistantCoordinator {
     val runner = satelliteTurnRunner(voice, log)
     return VoiceAssistantCoordinator(
@@ -257,5 +258,6 @@ internal fun voiceAssistantCoordinator(
         stopWordModel = { StopWordModel.load(context) },
         log = log,
         supportsPipelineSelection = voice::supportsPipelineSelection,
+        wakeClips = wakeClips,
     ).also { VoiceAttention.prepare(context) }
 }

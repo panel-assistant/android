@@ -239,6 +239,10 @@ internal class PanelAssistantTransportOwner(
     /** The current session's Home Assistant refused the hello `entry_removed`: its Panel Assistant removed this panel. */
     private val onEntryRemoved: (io.panelassistant.android.sensors.HaApiSession, String?) -> Unit = { _, _ -> },
     private val logs: PanelAssistantLogs? = null,
+    /** Wake clips to hand over (section 29); null makes no `wake_clips` offer. */
+    private val wakeClips: io.panelassistant.android.assist.WakeClips? = null,
+    /** Moves each wake clip's WAV to the upload slot Panel Assistant opens for it, on the session's own credential. */
+    private val blobs: PanelAssistantBlobs = PanelAssistantBlobs(auth),
     private val notifications: PanelNotificationSink? = null,
     private val notificationAudio: PanelNotificationAudioSink? = null,
     private val notificationAudioAllowed: () -> Boolean = { true },
@@ -586,6 +590,9 @@ internal class PanelAssistantTransportOwner(
                                         }
                                     }
                                     logs?.open(outcome.session.logs.orEmpty(), outcome.session.logsStream)
+                                    // Keyed like learned records: an access-token refresh keeps the queue, another account or
+                                    // Home Assistant deletes it.
+                                    wakeClips?.grant(outcome.session.wakeClips, io.panelassistant.android.HaConnectionRoutes.ownerKey(demand.credential))
                                     requests?.open(outcome.session.token, presenceOffer)
                                     bluetooth?.open(outcome.session.bluetooth)
                                     reporting?.open(
@@ -605,6 +612,7 @@ internal class PanelAssistantTransportOwner(
                                     closeFilterGrant()
                                     publish(run, PanelAssistantTransportStatus(PanelAssistantTransportPhase.WAITING, attempt))
                                     logs?.disconnect()
+                                    wakeClips?.disconnect()
                                     bluetooth?.disconnect()
                                     requests?.close()
                                     speaking?.close()
@@ -775,6 +783,7 @@ internal class PanelAssistantTransportOwner(
             sharedSettingsOffer, bluetoothOffer, presenceOffer,
             restApiFallback = offerRestFallback, notificationAudio = notificationAudioOffered,
             readdSetupProof = offeredReaddProof, screenAccess = screenAccessNow(),
+            wakeClips = wakeClips?.offered() == true,
         )
         connection.send(hello())
         val deadline = monotonicMillis() + helloTimeoutMs
@@ -880,8 +889,22 @@ internal class PanelAssistantTransportOwner(
             }
         }
         val reportAnswers = HashMap<Long, CompletableDeferred<String?>>()
+        val clipBlobs = blobs.forSession(authenticated) { generation.get() == run }
+        // On the owner's scope, off the session loop: a PUT blocked in I/O must never hold the session's teardown.
+        val uploadClip: (io.panelassistant.android.assist.WakeClipUpload) -> Unit = { put ->
+            scope.launch(workerDispatcher) {
+                val ok = try {
+                    clipBlobs.upload(put.token, put.bytes, io.panelassistant.android.assist.WakeClips.CONTENT_TYPE) != null
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    false
+                }
+                wakeClips?.uploaded(put, ok, monotonicMillis())
+            }
+        }
         try {
-            sessionLoop(run, connection, session, reporting, filtering, loading, commanding, managing, frames, speaking, streaming, notifying, helloId, reportAnswers)
+            sessionLoop(run, connection, session, reporting, filtering, loading, commanding, managing, frames, speaking, streaming, notifying, helloId, reportAnswers, uploadClip)
         } finally {
             // A report handed over without an answer may or may not have been stored; the owner sees an error.
             reportAnswers.values.forEach { it.complete(null) }
@@ -911,6 +934,7 @@ internal class PanelAssistantTransportOwner(
         helloId: Long,
         // Support reports handed to Panel Assistant on this session, by request id; the caller fails the rest.
         reportAnswers: HashMap<Long, CompletableDeferred<String?>>,
+        uploadClip: (io.panelassistant.android.assist.WakeClipUpload) -> Unit,
     ): String {
         var nextMessageId = helloId + 1
         // Ids of command_result requests awaiting their result, kept apart from report_state results.
@@ -954,6 +978,7 @@ internal class PanelAssistantTransportOwner(
             if (bluetooth?.expire(now) == true) {
                 throw PanelAssistantProtocolException("Bluetooth batch was not acknowledged")
             }
+            wakeClips?.expire(now)
             if (queued == null) {
                 val notice = restart.get()
                 if (notice != null && now >= notice.expiresAtMs) notice.acknowledged.complete(false)
@@ -1051,8 +1076,15 @@ internal class PanelAssistantTransportOwner(
                     nextMessageId++
                     continue
                 }
+                wakeClips?.takeUpload()?.let(uploadClip)
+                val clip = wakeClips?.next(nextMessageId, now, session.token, PanelAssistantTransportProtocol.COMMAND_REPORT_WAKE_CLIP)
+                if (clip != null) {
+                    send(clip)
+                    nextMessageId++
+                    continue
+                }
             }
-            val due = listOfNotNull(pongDeadline ?: nextPingAt, reporting?.nextDeadline(now), filtering?.nextDeadline(now), loading?.nextDeadline(), commanding?.nextDeadline(now), logs?.deadline(), bluetooth?.deadline(now)).min()
+            val due = listOfNotNull(pongDeadline ?: nextPingAt, reporting?.nextDeadline(now), filtering?.nextDeadline(now), loading?.nextDeadline(), commanding?.nextDeadline(now), logs?.deadline(), bluetooth?.deadline(now), wakeClips?.deadline()).min()
             val text = queued ?: select<String?> {
                 frames.onReceive { it }
                 reporting?.wake?.onReceive { null }
@@ -1066,6 +1098,7 @@ internal class PanelAssistantTransportOwner(
                 speaking?.wake?.onReceive { null }
                 streaming?.wake?.onReceive { null }
                 logs?.wake?.onReceive { null }
+                wakeClips?.wake?.onReceive { null }
                 bluetooth?.wake?.onReceive { null }
                 requests?.wake?.onReceive { null }
                 onTimeout((due - now).coerceAtLeast(0L)) { null }
@@ -1145,6 +1178,16 @@ internal class PanelAssistantTransportOwner(
                     return PanelAssistantTransportProtocol.CODE_SESSION_UNKNOWN
                 }
                 if (result is PanelAssistantReportResult.Failed) log("native transport report_ble refused: ${result.code}")
+                continue
+            }
+            if (frame.optString("type") == "result" && id != null && wakeClips?.result(
+                    id, monotonicMillis(), frame.opt("success") == true, frame.optJSONObject("result"),
+                    frame.optJSONObject("error")?.opt("code") as? String,
+                ) == true
+            ) {
+                if (frame.optJSONObject("error")?.opt("code") == PanelAssistantTransportProtocol.CODE_SESSION_UNKNOWN) {
+                    return PanelAssistantTransportProtocol.CODE_SESSION_UNKNOWN
+                }
                 continue
             }
             if (frame.optString("type") == "result" && id != null && logs?.result(id, frame.opt("success") == true, frame.optJSONObject("result")) == true) {

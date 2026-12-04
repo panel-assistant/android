@@ -178,6 +178,7 @@ internal class ServiceHaLinks(
     retryPendingAdbReplacement: () -> Unit,
     panelAssistantLogs: PanelAssistantLogs? = null,
     panelAssistantBluetooth: io.panelassistant.android.panelassistant.PanelAssistantBluetooth? = null,
+    wakeClips: io.panelassistant.android.assist.WakeClips? = null,
     /** Disabled by default. An injected factory creates one fresh owner using the socket clock. */
     filterLoadFactory: ((() -> Long) -> PanelAssistantFilterLoadOwner)? = null,
     /** Explicit source-only assembly. Normal service construction supplies no runtime. */
@@ -297,6 +298,8 @@ internal class ServiceHaLinks(
             voice = panelAssistantVoice,
             voiceStream = voiceStream,
             logs = panelAssistantLogs,
+            wakeClips = wakeClips,
+            blobs = managementBlobs,
             bluetooth = panelAssistantBluetooth,
             requests = panelAssistantRequests,
             notifications = PanelNotificationRuntime,

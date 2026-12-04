@@ -251,12 +251,15 @@ class VoiceAssistantCoordinator internal constructor(
     /** Wall-clock milliseconds, for when the last command ended. */
     private val clock: () -> Long = System::currentTimeMillis,
     private val supportsPipelineSelection: () -> Boolean = { false },
+    /** Keeps the sound of each wake that starts a conversation, while the owner collects wake clips. */
+    private val wakeClips: WakeClips? = null,
 ) : AutoCloseable, VoiceDiagnosticsControl, PageMicrophoneYield {
 
     private val lock = Any()
     private var armed = false
     private var engine: WakeWordEngine? = null
     private var wakeLease: MicLease? = null
+    private var clipTap: WakeClips.Tap? = null
     private var runJob: Job? = null
     private class AnnouncementRequest(val announcement: VoiceAnnouncement) {
         val stopped = AtomicBoolean(false)
@@ -532,12 +535,15 @@ class VoiceAssistantCoordinator internal constructor(
     /** A hit from the listener armed at [generation]; refused once that listener has been replaced. */
     private fun onActivation(generation: Long, activation: WakeWordActivation) {
         // The owner is testing the wake word: count the hit instead of starting a run for it.
-        val swallowed = synchronized(lock) {
+        val (swallowed, tap) = synchronized(lock) {
             val test = wakeTest
             if (test != null && generation == engineGeneration) test.fired += 1
-            test != null
+            (test != null) to clipTap.takeIf { generation == engineGeneration }
         }
-        if (!swallowed) beginRun(activation, settings(), generation)
+        if (swallowed) return
+        // Taken here, on the capture thread inside the hit's frame, and kept only if the hit starts a run.
+        val clip = tap?.take(activation)
+        beginRun(activation, settings(), generation, clip = clip)
     }
 
     /** A media player announcement Panel Assistant streams: played like a satellite announcement, wake word paused. */
@@ -610,6 +616,7 @@ class VoiceAssistantCoordinator internal constructor(
         generation: Long?,
         request: AnnouncementRequest? = null,
         pipelineId: String? = null,
+        clip: WakeClipTake? = null,
     ): RunAdmission {
         // Playing an announcement needs no microphone; listening afterwards does, and an announcement
         // still plays where the microphone has not proven itself.
@@ -646,6 +653,7 @@ class VoiceAssistantCoordinator internal constructor(
             // Even if Stop cancels before dispatch, the admitted run must release its seat and report.
             runJob = scope.launch(start = CoroutineStart.ATOMIC) {
                 var failed = false
+                var commandFollowed = false
                 var stop: StopWord? = null
                 val stopped = request?.stopped ?: AtomicBoolean(false)
                 try {
@@ -676,7 +684,9 @@ class VoiceAssistantCoordinator internal constructor(
                     if (listens && mic != null) {
                         // An announcement stopped as it ended must not go on to listen.
                         coroutineContext.ensureActive()
-                        failed = !converse(mic, activation, current, speaker, stop?.listener, pipelineId)
+                        failed = !converse(mic, activation, current, speaker, stop?.listener, pipelineId) { turn ->
+                            if (!turn.heard.isNullOrBlank()) commandFollowed = true
+                        }
                     }
                 } finally {
                     try {
@@ -685,7 +695,11 @@ class VoiceAssistantCoordinator internal constructor(
                         try {
                             if (request != null) finishActiveAnnouncement(request, retire = true)
                         } finally {
-                            finishRun(failed)
+                            try {
+                                if (clip != null) wakeClips?.finished(clip, commandFollowed)
+                            } finally {
+                                finishRun(failed)
+                            }
                         }
                     }
                 }
@@ -774,6 +788,8 @@ class VoiceAssistantCoordinator internal constructor(
         speaker: AssistPlayback,
         stop: StopWordListener?,
         pipelineId: String?,
+        /** Hears the first turn's record, the one the wake word started. */
+        onFirstTurn: (VoiceTurnRecord) -> Unit = {},
     ): Boolean {
         var request = VoiceTurnRequest(
             activation?.modelId, heardAtNs = activation?.heardAtNs ?: 0L, pipelineId = pipelineId,
@@ -800,7 +816,10 @@ class VoiceAssistantCoordinator internal constructor(
                 playback = speaker,
                 onReply = { text -> stop?.reply(text) },
             )
-            outcome.turn?.let { record(request, activation, it) }
+            outcome.turn?.let {
+                if (turns == 0) onFirstTurn(it)
+                record(request, activation, it)
+            }
             val error = outcome.error
             if (error != null) return error.silent
             turns += 1
@@ -1011,7 +1030,9 @@ class VoiceAssistantCoordinator internal constructor(
         engine = built
         // A test running while the owner tries another setting follows the listener that replaced it.
         wakeTest?.let { built.listenToScores(it) }
-        wakeLease = mic.lease(MicPurpose.WAKE_WORD, consumer = built)
+        val tap = wakeClips?.tap(built)
+        clipTap = tap
+        wakeLease = mic.lease(MicPurpose.WAKE_WORD, consumer = tap ?: built)
         state.set(VoiceState.IDLE)
     }
 
@@ -1021,6 +1042,7 @@ class VoiceAssistantCoordinator internal constructor(
         engineGeneration += 1
         wakeLease?.close()
         wakeLease = null
+        clipTap = null
         engine?.close()
         engine = null
         if (runJob == null && checkJob == null && levelLease == null) releaseForegroundLocked()

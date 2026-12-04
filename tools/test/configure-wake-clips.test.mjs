@@ -1,0 +1,152 @@
+// Keep wake clips on the panel's own Configure page: a menu of end times, the status lines at the top of the
+// Voice card while clips are kept (and why saving is paused), the queue on this panel and no clip list.
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import test from 'node:test';
+import { chromium, webkit } from 'playwright-core';
+import { i18nBridge } from './fixtures/i18n-bridge.mjs';
+import { chrome, json, startHarness as startHarnessWith } from './fixtures/browser-harness.mjs';
+
+// In the sidebar the clip ops go to Panel Assistant, which answers them itself; the stub records them.
+const RELAY_STUB = (stored) => `<script>window.wakeClipOps=[];window.played=[];(function(){var real=window.PaneldTransport.request;
+  var RealAudio=window.Audio;window.Audio=function(src){window.played.push(src);return new RealAudio(src);};
+  var clips=[];for(var n=0;n<${stored};n++)clips.push({clip:("0000000000000000000000000000000"+n.toString(16)).slice(-32),recorded_at:new Date(Date.UTC(2026,11,3,14,n)).toISOString(),wake_word:"okay_nabu",phrase:"Okay Nabu",score:0.97,cutoff:0.9,command_followed:n%2===0});
+  window.PaneldTransport.request=function(op,args){
+    if(op.indexOf("voice.wake_clips.")!==0)return real.apply(this,arguments);
+    window.wakeClipOps.push([op,JSON.stringify(args||{})]);
+    var r={};
+    if(op==="voice.wake_clips.list")r={count:clips.length,bytes:clips.length*96044,clips:clips.slice().reverse().slice(0,(args&&args.limit)||50)};
+    if(op==="voice.wake_clips.get")r={clip:args.clip,url:"/api/panel_assistant/wake_clips/e/"+args.clip+"?authSig=x"};
+    if(op==="voice.wake_clips.delete")r={deleted:1};
+    if(op==="voice.wake_clips.download")r={url:"#download"};
+    return Promise.resolve({outcome:"applied",result:r});
+  };})();</script>`;
+
+function fixture(embedded = false, clipCount = 7) {
+  const stored = `<script>try{localStorage.setItem('ha-paneld.configure.view.v1',${JSON.stringify(JSON.stringify({ advanced: true }))})}catch(e){}</script>`;
+  return () => `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/info.css">${i18nBridge({ locale: 'en', strings: {} })}</head><body>
+    ${embedded ? '<script>document.body.setAttribute("data-embedded","")</script>' + RELAY_STUB(clipCount) : ''}
+    <button id="tab-basic"></button><button id="tab-adv"></button>
+    <p id="cfg-msg"></p><p id="cfg-status"></p><div id="cfg-groups"></div>
+    <div id="proximity-learning-mount"></div><div id="savebar" hidden><button id="savebtn"></button></div>
+    <script>window.CardColumnAlignment={attach:()=>()=>{}};</script>
+    ${stored}<script src="/configure-state.js"></script><script src="/configure-view.js"></script><script src="/configure-help.js"></script><script src="/configure-controls.js"></script><script src="/configure-brightness.js"></script><script src="/configure-auto-sleep.js"></script><script src="/configure-cards.js"></script><script src="/configure-render.js"></script><script src="/configure.js"></script><script src="/proximity-learning.js"></script>
+  </body></html>`;
+}
+
+const SCHEMA = [
+  { key: 'voice_enabled', type: 'BOOL', group: 'Voice', tier: 'BASIC', available: true, label: 'Voice assistant', summary: 'Listen.' },
+  { key: 'voice_wake_clips_until', type: 'LONG', group: 'Voice', tier: 'ADVANCED', available: true, picker: 'voice_wake_clips',
+    label: 'Keep wake clips', summary: 'Saves the 3 seconds before each wake in Home Assistant, to hear what set it off.' },
+];
+
+async function body(request) {
+  const chunks = [];
+  for await (const chunk of request) chunks.push(chunk);
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function open(t, { until, clips, embedded = false, stored = 7, launcher = chromium }) {
+  const posts = [];
+  const relayed = [];
+  const harness = await startHarnessWith(async (path, request) => {
+    if (path === '/api/v1/config/schema') return json(SCHEMA);
+    if (path === '/api/v1/config') {
+      if (request.method === 'POST') {
+        const text = await body(request);
+        posts.push(text.trim().startsWith('{') ? JSON.parse(text) : Object.fromEntries(new URLSearchParams(text)));
+        return json({});
+      }
+      return json({ settings: { voice_enabled: 'true', voice_wake_clips_until: String(until) }, ha_expose: {}, ha_auth: {} });
+    }
+    if (path === '/api/v1/voice/microphone') return json({ presence: 'proven', check: 'not_run', detail: null, muted: false, wake_clips: clips });
+    if (path.startsWith('/api/v1/voice/wake_clips')) { relayed.push(path); return json({ error: 'unknown' }, 404); }
+    if (path === '/api/v1/apps') return json({ apps: [] });
+    if (path === '/api/v1/radio' || path === '/api/v1/proximity') return json({ present: false });
+    if (path === '/health') return { body: 'ok cfg=test' };
+  }, fixture(embedded, stored));
+  const browser = await launcher.launch(launcher === chromium ? { executablePath: chrome, headless: true } : { headless: true });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(3_000);
+  t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+  await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
+  await page.locator('#cfg-voice_wake_clips_until').waitFor();
+  return { page, posts, relayed };
+}
+
+const voice = (page) => page.locator('[data-config-group="Voice"]');
+const options = (page) => page.locator('#cfg-voice_wake_clips_until select option').allTextContents();
+
+const engines = [
+  { name: 'chromium', type: chromium, available: existsSync(chrome) },
+  { name: 'webkit', type: webkit, available: existsSync(webkit.executablePath()) },
+];
+
+for (const engine of engines) {
+  const engineTest = engine.available ? test : test.skip;
+  engineTest(`${engine.name}: while off the menu offers the three windows and the card says nothing`, async (t) => {
+    const { page, posts } = await open(t, { launcher: engine.type, until: 0, clips: { available: true, until: 0, collecting: false, queued: 0, max: 25, paused: null, last_handover: null } });
+    assert.deepEqual(await options(page), ['Off', 'For 1 hour', 'For 1 day', 'For 7 days']);
+    assert.equal(await voice(page).getByText(/Keeping the sound/).count(), 0);
+    const before = Date.now();
+    await page.locator('#cfg-voice_wake_clips_until select').selectOption('1d');
+    await page.waitForFunction(() => true);
+    const until = await (async () => {
+      for (let i = 0; i < 30 && !posts.length; i++) await page.waitForTimeout(100);
+      return Number(posts.at(-1)?.voice_wake_clips_until);
+    })();
+    assert.ok(until >= before + 86_400_000 && until <= Date.now() + 86_400_000, `one day from now, got ${until}`);
+  });
+
+  engineTest(`${engine.name}: while on the card says until when, why saving is paused, and leaves the clips to Panel Assistant`, async (t) => {
+    const until = Date.now() + 3_600_000;
+    const { page, posts, relayed } = await open(t, { launcher: engine.type, until, clips: { available: true, until, collecting: false, queued: 25, max: 25, paused: 'queue_full', last_handover: null } });
+    assert.deepEqual(await options(page), ['On', 'Stop now', 'For 1 hour from now', 'For 1 day from now', 'For 7 days from now']);
+    await voice(page).getByText(/Keeping the sound of each wake until/).waitFor();
+    await voice(page).getByText('25 clips are waiting on this panel, the most it holds, so saving is paused until Home Assistant collects them.').waitFor();
+    await page.locator('#cfg-voice_wake_clips_until').getByText(/^On until /).waitFor();
+    await voice(page).getByText(/25 waiting on this panel\. Play, download or delete clips on this panel's Configure page in Panel Assistant\./).waitFor();
+    assert.equal(await voice(page).getByRole('button', { name: 'Play' }).count(), 0, 'the panel plays no household audio');
+    assert.deepEqual(relayed, [], 'the panel never asks for clips');
+    await voice(page).getByRole('button', { name: 'Stop', exact: true }).click();
+    for (let i = 0; i < 30 && !posts.length; i++) await page.waitForTimeout(100);
+    assert.equal(posts.at(-1)?.voice_wake_clips_until, '0');
+  });
+
+  engineTest(`${engine.name}: in Panel Assistant the newest five clips play and delete, and Delete all asks first`, async (t) => {
+    const { page, relayed } = await open(t, { launcher: engine.type, embedded: true, until: 0, clips: { available: true, until: 0, collecting: false, queued: 0, max: 25, paused: null, last_handover: null } });
+    const ops = () => page.evaluate(() => window.wakeClipOps);
+    await voice(page).getByText('7 in Home Assistant').waitFor();
+    assert.equal(await voice(page).getByRole('button', { name: 'Play' }).count(), 5);
+    await voice(page).getByRole('button', { name: 'Show 2 older clips' }).waitFor();
+    assert.equal(await voice(page).getByText(/waiting on this panel/).count(), 0);
+    await voice(page).getByRole('button', { name: 'Delete', exact: true }).first().click();
+    await page.waitForFunction(() => window.wakeClipOps.some(([op]) => op === 'voice.wake_clips.delete'));
+    assert.deepEqual((await ops()).find(([op]) => op === 'voice.wake_clips.delete'), ['voice.wake_clips.delete', JSON.stringify({ clips: ['00000000000000000000000000000006'] })], 'one clip, no question');
+    let asked = 0;
+    page.on('dialog', (dialog) => { asked += 1; dialog.accept(); });
+    await voice(page).getByRole('button', { name: 'Delete all' }).click();
+    await page.waitForFunction(() => window.wakeClipOps.some(([, args]) => args === '{"all":true}'));
+    assert.equal(asked, 1);
+    await voice(page).getByRole('button', { name: 'Play' }).first().click();
+    await page.waitForFunction(() => window.wakeClipOps.some(([op]) => op === 'voice.wake_clips.get'));
+    await page.waitForFunction(() => window.played.length > 0);
+    assert.deepEqual(await page.evaluate(() => window.played), ['/api/panel_assistant/wake_clips/e/00000000000000000000000000000006?authSig=x'], 'plays the signed link Panel Assistant returned');
+    await voice(page).getByRole('button', { name: 'Download all' }).click();
+    await page.waitForFunction(() => window.wakeClipOps.some(([op]) => op === 'voice.wake_clips.download'));
+    assert.deepEqual(relayed, [], 'no clip op reaches the panel');
+  });
+
+  engineTest(`${engine.name}: Show older clips offers only what the next read adds, up to the 50 a read returns`, async (t) => {
+    const { page } = await open(t, { launcher: engine.type, embedded: true, stored: 70, until: 0, clips: { available: true, until: 0, collecting: false, queued: 0, max: 25, paused: null, last_handover: null } });
+    const plays = () => voice(page).getByRole('button', { name: 'Play' }).count();
+    await voice(page).getByText('70 in Home Assistant').waitFor();
+    for (const [shown, offered] of [[5, 20], [25, 20], [45, 5]]) {
+      await page.waitForFunction((n) => document.querySelectorAll('[data-config-group="Voice"] button').length && [...document.querySelectorAll('[data-config-group="Voice"] button')].filter((b) => b.textContent === 'Play').length === n, shown);
+      assert.equal(await plays(), shown);
+      await voice(page).getByRole('button', { name: `Show ${offered} older clips` }).click();
+    }
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-config-group="Voice"] button')].filter((b) => b.textContent === 'Play').length === 50);
+    assert.equal(await voice(page).getByRole('button', { name: /older clips/ }).count(), 0, 'nothing more a read can return');
+  });
+}

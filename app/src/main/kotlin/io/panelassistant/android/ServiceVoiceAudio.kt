@@ -55,6 +55,23 @@ internal class ServiceVoiceAudio(
             log = { Log.i(TAG, it) },
         )
     }
+    /** Wake clips waiting for Panel Assistant (protocol section 29), kept outside every backup. */
+    val wakeClips by lazy {
+        io.panelassistant.android.assist.WakeClips(
+            java.io.File(service.noBackupFilesDir, "wake-clips"),
+            until = { config().voiceWakeClipsUntil },
+            versionCode = BuildConfig.VERSION_CODE,
+            storagePressure = {
+                io.panelassistant.android.storage.StorageHealthRuntime.snapshot().pressureSeverity.let {
+                    it == io.panelassistant.android.storage.StorageHealthSeverity.WARNING ||
+                        it == io.panelassistant.android.storage.StorageHealthSeverity.CRITICAL
+                }
+            },
+            microphone = { microphonePresence().offered },
+            configuredOwner = { io.panelassistant.android.HaConnectionRoutes.ownerKey(config()) },
+            endConsent = { config().edit { putLong("voice_wake_clips_until", 0L) } },
+        )
+    }
     lateinit var media: io.panelassistant.android.media.PanelMediaPlayer
         private set
     lateinit var voice: io.panelassistant.android.assist.VoiceAssistantCoordinator
@@ -68,7 +85,7 @@ internal class ServiceVoiceAudio(
     // One coalesced restart per burst of voice_* changes: a bundle import writes every key in turn and
     // must not rearm the listener once per key.
     @Volatile private var voiceRestart: kotlinx.coroutines.Job? = null
-    private val voicePrefsListener = serviceConfigurationListener(reconfigure) {
+    private val voicePrefsListener = serviceConfigurationListener(reconfigure, wakeClipsChanged = { wakeClips.consentChanged() }) {
         voiceRestart?.cancel()
         voiceRestart = scope.launch {
             kotlinx.coroutines.delay(VOICE_SETTINGS_COALESCE_MS)
@@ -225,6 +242,7 @@ internal class ServiceVoiceAudio(
             ),
             voice = panelAssistantVoice,
             log = { Log.i(TAG, it) },
+            wakeClips = wakeClips,
         )
         // A dashboard page may record when the owner's setting allows it and the panel has a microphone;
         // the wake word steps aside while it does.
@@ -324,11 +342,15 @@ internal class ServiceVoiceAudio(
 /** The service's existing configuration subscription also resumes ownership after first setup. */
 internal fun serviceConfigurationListener(
     reconfigure: (Set<String>) -> Unit,
+    wakeClipsChanged: () -> Unit = {},
     voiceSettingsChanged: () -> Unit,
 ): android.content.SharedPreferences.OnSharedPreferenceChangeListener =
     android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == HaConnectionRoutes.EPOCH_KEY || key == SETUP_EVER_COMPLETED_PREF || key == PANEL_NOTIFICATIONS_KEY) {
             reconfigure(setOf(key))
         }
-        if (key != null && key.startsWith("voice_")) voiceSettingsChanged()
+        // Wake clips read their end time as frames arrive; changing it never rearms the listener, but binds it to the
+        // account configured now.
+        if (key == "voice_wake_clips_until") wakeClipsChanged()
+        if (key != null && key.startsWith("voice_") && key != "voice_wake_clips_until") voiceSettingsChanged()
     }

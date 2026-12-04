@@ -510,6 +510,179 @@
     });
   }
 
+  // ----- Wake clips (protocol section 29) -----
+  // The setting is an end time. Its status rides on the microphone family the Voice card already watches; the
+  // clips themselves live in Home Assistant, so only the sidebar's embedded page lists, plays or deletes them,
+  // through ops Panel Assistant answers itself.
+  var WAKE_CLIP_SPANS = { "1h": 3600000, "1d": 86400000, "7d": 604800000 };
+  var wakeClipList = null, wakeClipLoading = false, wakeClipShown = 5;
+
+  function wakeClipStatus() { return voiceMicrophone && voiceMicrophone.wake_clips ? voiceMicrophone.wake_clips : null; }
+  function wakeClipsUntil() { var until = Number(cfg.values.voice_wake_clips_until) || 0; return until > Date.now() ? until : 0; }
+  function wakeClipTime(ms) {
+    return new Date(ms).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  }
+  function setWakeClipsUntil(value) {
+    cfg.values.voice_wake_clips_until = String(value);
+    cfg.localChange("voice_wake_clips_until");
+    cfg.render();
+  }
+
+  function voiceWakeClipsControl(f) {
+    var on = wakeClipsUntil() > 0;
+    var options = on ? [
+      ["on", cfg.i18nText("configure.voice.wake_clips.on", "On")],
+      ["off", cfg.i18nText("configure.voice.wake_clips.stop", "Stop now")],
+      ["1h", cfg.i18nText("configure.voice.wake_clips.hour_from_now", "For 1 hour from now")],
+      ["1d", cfg.i18nText("configure.voice.wake_clips.day_from_now", "For 1 day from now")],
+      ["7d", cfg.i18nText("configure.voice.wake_clips.week_from_now", "For 7 days from now")]
+    ] : [
+      ["off", cfg.i18nText("configure.voice.wake_clips.off", "Off")],
+      ["1h", cfg.i18nText("configure.voice.wake_clips.hour", "For 1 hour")],
+      ["1d", cfg.i18nText("configure.voice.wake_clips.day", "For 1 day")],
+      ["7d", cfg.i18nText("configure.voice.wake_clips.week", "For 7 days")]
+    ];
+    var select = cfg.el("select");
+    options.forEach(function (o) { select.appendChild(cfg.el("option", { value: o[0], text: o[1] })); });
+    select.value = on ? "on" : "off";
+    select.addEventListener("change", function () {
+      if (select.value === "off") setWakeClipsUntil(0);
+      else if (WAKE_CLIP_SPANS[select.value]) setWakeClipsUntil(Date.now() + WAKE_CLIP_SPANS[select.value]);
+    });
+    return select;
+  }
+
+  // The lines at the top of the Voice card, in every view, while clips are being kept.
+  function voiceWakeClipsNotes() {
+    var until = wakeClipsUntil(), status = wakeClipStatus();
+    if (!until) return [];
+    var stop = cfg.el("button", { type: "button", class: "pbtn", text: cfg.i18nText("configure.voice.wake_clips.stop_link", "Stop") });
+    stop.addEventListener("click", function () { setWakeClipsUntil(0); });
+    var notes = [cfg.el("div", { class: "camera-unavailable", role: "status" }, [
+      cfg.el("span", { text: cfg.i18nText("configure.voice.wake_clips.keeping", "Keeping the sound of each wake until {time}.", { time: wakeClipTime(until) }) + " " }),
+      stop
+    ])];
+    var paused = status && status.paused, text = null;
+    if (paused === "queue_full") {
+      text = cfg.i18nText("configure.voice.wake_clips.paused_full", "{count} clips are waiting on this panel, the most it holds, so saving is paused until Home Assistant collects them.", { count: String(status.queued) });
+      if (status.last_handover) text += " " + cfg.i18nText("configure.voice.wake_clips.last_handover", "Home Assistant last collected a clip {time}.", { time: wakeClipTime(status.last_handover) });
+    } else if (paused === "storage_pressure") {
+      text = cfg.i18nText("configure.voice.wake_clips.paused_storage", "Saving is paused while the panel is short of storage.");
+    } else if (paused === "not_granted") {
+      text = cfg.i18nText("configure.voice.wake_clips.paused_not_granted", "Saving is paused until Panel Assistant is connected and accepts wake clips.");
+    }
+    if (text) notes.push(cfg.el("div", { class: "camera-unavailable", role: "status", text: text }));
+    return notes;
+  }
+
+  function loadWakeClips() {
+    if (wakeClipLoading) return;
+    wakeClipLoading = true;
+    // Panel Assistant pages at most 50 clips a read.
+    window.PaneldTransport.request("voice.wake_clips.list", { limit: Math.min(wakeClipShown, 50) }).then(function (r) {
+      var body = r.result && typeof r.result === "object" ? r.result : null;
+      wakeClipList = r.outcome === "applied" && body && Array.isArray(body.clips) ? body : { refused: true, clips: [] };
+    }).catch(function () {
+      wakeClipList = { refused: true, clips: [] };
+    }).then(function () {
+      wakeClipLoading = false;
+      cfg.render();
+    });
+  }
+
+  function wakeClipAction(op, args) {
+    return window.PaneldTransport.request(op, args).then(function (r) {
+      if (r.outcome !== "applied") throw new Error(r.code || r.outcome);
+      return r.result && typeof r.result === "object" ? r.result : {};
+    });
+  }
+
+  function refreshWakeClips() { wakeClipList = null; loadWakeClips(); }
+
+  function playWakeClip(id, button) {
+    button.disabled = true;
+    // Panel Assistant answers with a short-lived signed link, so the audio never rides a logged WebSocket frame.
+    wakeClipAction("voice.wake_clips.get", { clip: id }).then(function (body) {
+      if (!body.url) { button.disabled = false; return; }
+      var audio = new Audio(String(body.url));
+      audio.onended = audio.onerror = function () { button.disabled = false; };
+      return audio.play();
+    }).catch(function () { button.disabled = false; });
+  }
+
+  // Under the Keep wake clips row: the clip list in Panel Assistant, the queue on the panel's own page.
+  function voiceWakeClipsBlock() {
+    var status = wakeClipStatus();
+    if (!cfg.EMBEDDED) {
+      var parts = [];
+      if (status && status.queued > 0) parts.push(cfg.i18nText("configure.voice.wake_clips.waiting", "{count} waiting on this panel.", { count: String(status.queued) }));
+      parts.push(cfg.i18nText("configure.voice.wake_clips.in_panel_assistant", "Play, download or delete clips on this panel's Configure page in Panel Assistant."));
+      return cfg.el("div", { class: "frow adv" }, [cfg.el("div", { class: "flabel" }, [cfg.el("small", { class: "fsum", text: parts.join(" ") })])]);
+    }
+    if (!wakeClipList) { loadWakeClips(); return null; }
+    if (wakeClipList.refused) return null;
+    var clips = wakeClipList.clips, count = Number(wakeClipList.count) || clips.length;
+    var box = cfg.el("div", { class: "frow adv voice-wake-clips" });
+    var list = cfg.el("div", { class: "flabel" }, [
+      cfg.el("span", { text: cfg.i18nText("configure.voice.wake_clips.title", "Wake clips") }),
+      cfg.el("small", { class: "fsum", text: count ? cfg.i18nText("configure.voice.wake_clips.count", "{count} in Home Assistant", { count: String(count) })
+        : cfg.i18nText("configure.voice.wake_clips.empty", "No clips yet. A clip is saved each time the panel wakes.") })
+    ]);
+    box.appendChild(list);
+    clips.slice(0, wakeClipShown).forEach(function (c) {
+      var play = cfg.el("button", { type: "button", class: "pbtn", text: cfg.i18nText("configure.voice.wake_clips.play", "Play") });
+      play.addEventListener("click", function () { playWakeClip(c.clip, play); });
+      var del = cfg.el("button", { type: "button", class: "pbtn", text: cfg.i18nText("configure.voice.wake_clips.delete", "Delete") });
+      del.addEventListener("click", function () {
+        del.disabled = true;
+        wakeClipAction("voice.wake_clips.delete", { clips: [c.clip] }).then(refreshWakeClips, function () { del.disabled = false; });
+      });
+      var detail = String(c.phrase || c.wake_word || "") + " · " + cfg.i18nText("configure.voice.wake_clips.score", "score {score}, needed {cutoff}", {
+        score: Number(c.score || 0).toFixed(2), cutoff: Number(c.cutoff || 0).toFixed(2)
+      }) + " · " + (c.command_followed ? cfg.i18nText("configure.voice.wake_clips.command", "a command followed")
+        : cfg.i18nText("configure.voice.wake_clips.no_command", "nothing was said after it"));
+      // Compact: Play and Delete stay beside the clip at phone width, as in the approved design.
+      list.appendChild(cfg.el("div", { class: "frow frow-compact" }, [
+        cfg.el("div", { class: "flabel" }, [cfg.el("span", { text: wakeClipTime(Date.parse(c.recorded_at)) }), cfg.el("small", { class: "fsum", text: detail })]),
+        cfg.el("div", { class: "fctl" }, [play, del])
+      ]));
+    });
+    // As many as the next read adds: at most 20 more, and never past the 50 a read returns.
+    var older = Math.min(count - wakeClipShown, 20, 50 - wakeClipShown);
+    if (older > 0) {
+      var more = cfg.el("button", { type: "button", class: "cfg-more", text: cfg.i18nText("configure.voice.wake_clips.more", "Show {count} older clips", { count: String(older) }) });
+      more.addEventListener("click", function () { wakeClipShown += older; refreshWakeClips(); });
+      list.appendChild(more);
+    }
+    if (count) {
+      var download = cfg.el("button", { type: "button", class: "pbtn", text: cfg.i18nText("configure.voice.wake_clips.download", "Download all") });
+      download.addEventListener("click", function () {
+        // A link click rather than window.open, which Safari blocks once the request has been awaited.
+        wakeClipAction("voice.wake_clips.download", {}).then(function (body) {
+          if (!body.url) return;
+          var link = cfg.el("a", { href: String(body.url), download: "wake-clips.zip" });
+          document.body.appendChild(link); link.click(); link.remove();
+        });
+      });
+      var deleteAll = cfg.el("button", { type: "button", class: "pbtn", text: cfg.i18nText("configure.voice.wake_clips.delete_all", "Delete all") });
+      deleteAll.addEventListener("click", function () {
+        if (!window.confirm(cfg.i18nText("configure.voice.wake_clips.delete_all_confirm", "Delete all {count} wake clips of this panel from Home Assistant?", { count: String(count) }))) return;
+        wakeClipAction("voice.wake_clips.delete", { all: true }).then(refreshWakeClips, refreshWakeClips);
+      });
+      list.appendChild(cfg.el("div", { class: "frow frow-action" }, [
+        cfg.el("div", { class: "flabel" }, [cfg.el("small", { class: "fsum", text: cfg.i18nText("configure.voice.wake_clips.download_help", "Each clip is the sound the wake word detector heard, before any gain. Downloads are WAV files with a list of times, wake words and scores.") })]),
+        cfg.el("div", { class: "fctl" }, [download, deleteAll])
+      ]));
+    }
+    return box;
+  }
+
+  // The end time under the row's label while clips are being kept.
+  function voiceWakeClipsUntilNode() {
+    var until = wakeClipsUntil();
+    return until ? cfg.el("small", { text: cfg.i18nText("configure.voice.wake_clips.on_until", "On until {time}", { time: wakeClipTime(until) }) }) : null;
+  }
+
   // ----- Gestures: this panel's own action for a gesture (gesture_overrides) -----
   // Panel Assistant sends every panel the All panels gesture map; this card holds only this panel's
   // exceptions. Each exception is its own Configure row (label, description, one native menu), the
@@ -937,6 +1110,10 @@
   cfg.loadVoicePipelines = loadVoicePipelines;
   cfg.loadVoiceWakeWords = loadVoiceWakeWords;
   cfg.voiceWakeWordImportRow = voiceWakeWordImportRow;
+  cfg.voiceWakeClipsControl = voiceWakeClipsControl;
+  cfg.voiceWakeClipsNotes = voiceWakeClipsNotes;
+  cfg.voiceWakeClipsBlock = voiceWakeClipsBlock;
+  cfg.voiceWakeClipsUntilNode = voiceWakeClipsUntilNode;
   cfg.voiceWakeWordDownloadRow = voiceWakeWordDownloadRow;
   cfg.loadRadio = loadRadio;
   cfg.loadGestures = loadGestures;

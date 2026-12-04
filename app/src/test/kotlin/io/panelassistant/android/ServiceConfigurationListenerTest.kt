@@ -44,4 +44,15 @@ class ServiceConfigurationListenerTest {
         listener.onSharedPreferenceChanged(fakePreferences().instance, "voice_enabled")
         assertEquals(1, restarts)
     }
+
+    @Test fun aWakeClipEndTimeBindsItsConsentWithoutRestartingVoice() {
+        var bound = 0
+        val listener = serviceConfigurationListener({}, wakeClipsChanged = { bound++ }) {
+            error("unexpected voice restart")
+        }
+        listener.onSharedPreferenceChanged(fakePreferences().instance, "voice_wake_clips_until")
+        assertEquals(1, bound)
+        listener.onSharedPreferenceChanged(fakePreferences().instance, HaConnectionRoutes.EPOCH_KEY)
+        assertEquals("a change of account binds nothing", 1, bound)
+    }
 }

@@ -214,6 +214,8 @@ class PaneldServer internal constructor(
     // The microphone and its capture check as the voice coordinator holds them; null reports the
     // capability alone, with no check run.
     private val voiceMicrophone: () -> io.panelassistant.android.audio.MicrophoneStatus? = { null },
+    // Wake clips (protocol section 29): their grant makes the setting available, their status rides on voice.microphone.
+    private val wakeClips: io.panelassistant.android.assist.WakeClips? = null,
     // The wake words this panel holds, bundled and imported, for the Configure wake-word picker; null
     // answers 503. [onWakeWordsChanged] rearms the listener and tells Home Assistant after an import.
     private val wakeWords: io.panelassistant.android.assist.wakeword.WakeWordCatalog? = null,
@@ -574,6 +576,7 @@ class PaneldServer internal constructor(
                         wakeWords = wakeWords,
                         onWakeWordsChanged = onWakeWordsChanged,
                         voiceDiagnostics = voiceDiagnostics,
+                        wakeClips = { wakeClips?.status()?.toString() },
                     )
                     // LAN ha-paneld panels for the header panel switcher — a cheap, non-blocking snapshot of
                     // the live mDNS roster (a background listener keeps it converged + fresh; see browsePeers).
@@ -837,6 +840,7 @@ class PaneldServer internal constructor(
             hasProximity = sensors.hasProximity(),
             hasLearnedProximity = sensors.hasLearnedProximity(),
             hasRangedProximity = sensors.hasRangedProximity(),
+            wakeClips = wakeClips?.isGranted == true,
         )
 
 
