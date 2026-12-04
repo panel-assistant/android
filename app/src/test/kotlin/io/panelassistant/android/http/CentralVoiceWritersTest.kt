@@ -34,6 +34,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -206,7 +207,7 @@ class CentralVoiceWritersTest {
                 setBody(body)
             }
 
-            assertEquals("null", JSONObject(client.get("/api/v1/voice/wake-words").bodyAsText()).get("central").toString())
+            assertFalse(JSONObject(client.get("/api/v1/voice/wake-words").bodyAsText()).has("central"))
             record = central
             for (body in listOf(import, """{"download":"hey_pickle"}""")) {
                 val refused = post(body)
