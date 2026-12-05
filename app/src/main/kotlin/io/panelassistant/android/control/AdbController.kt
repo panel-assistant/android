@@ -686,10 +686,15 @@ internal fun completeNetworkAdbDisableTransition(
 internal fun openForNetworkAdbOn(config: Config): Boolean {
     val keptOff = config.adbKeepOff
     val wasOwn = config.adbKeepOffOwn
-    if (keptOff && !config.setAdbKeepOff(false)) return false
+    if (keptOff) {
+        if (!config.setAdbKeepOff(false)) return false
+    } else if (!config.claimAdbKeepOffOff()) {
+        // Already Off here, but an All panels On not yet reconciled would close ADB again: this Off is the panel's own.
+        return false
+    }
     if (ManagedNetworkAdb.releaseForOwner()) return true
-    // Refused: the lease still holds, so Keep ADB off goes back on and nothing ends the lease later.
-    if (keptOff) config.revertAdbKeepOff(true, wasOwn)
+    // Refused: the lease still holds, so Keep ADB off goes back as it was and nothing ends the lease later.
+    if (keptOff || config.adbKeepOffOwn != wasOwn) config.revertAdbKeepOff(keptOff, wasOwn)
     return false
 }
 

@@ -784,6 +784,20 @@ class Config private constructor(
         durableCommit { stage(this, requireNotNull(SettingsRegistry.spec("adb_keep_off")), on.toString()) }
     }
 
+    /**
+     * The owner's Network ADB On while Keep ADB off is already Off: record that Off as this panel's own whenever an
+     * All panels record says otherwise, so a pending All panels On cannot close ADB after it. Only this path claims a
+     * value it does not change; every other writer keeps the rule that an unchanged value marks nothing.
+     */
+    fun claimAdbKeepOffOff(): Boolean = synchronized(CONFIG_LOCK) {
+        val group = io.panelassistant.android.panelassistant.SystemCentral
+        val key = group.ADB_KEEP_OFF
+        val target = group.fleet(prefs)?.get(key) ?: return@synchronized true
+        val own = group.own(prefs)
+        if (adbKeepOff || target == "false" || key in own || !group.offered(this, key)) return@synchronized true
+        durableCommit { putString(group.OWN_PREF, group.ownJson(own + key)) }
+    }
+
     /** Whether Keep ADB off is this panel's own value against All panels; read before a [setAdbKeepOff] that may be reverted. */
     val adbKeepOffOwn: Boolean
         get() = io.panelassistant.android.panelassistant.SystemCentral.ADB_KEEP_OFF in

@@ -1120,10 +1120,21 @@ class PaneldServer internal constructor(
         val normalized = accepted[key] ?: value
         if (key !in SettingsRegistry.liveApplyKeys() || key in group.reconcileThroughHandler) {
             if (key in group.reconcileThroughHandler) {
-                val opened = withContext(Dispatchers.IO) {
-                    !group.stillDue(config, key, normalized) ||
+                // The door has side effects (it writes the value, gives the lease back, clears an explicit Off): it runs
+                // only while this reconcile owns configuration admission and the value is still due. Either refused,
+                // nothing happens here and the retry tries again.
+                val ticket = io.panelassistant.android.util.InstallProgress.startConfigMutation()
+                    ?: return ApplyAcceptedResult.CompatibilityRefused("another panel operation owns configuration admission")
+                val opened = try {
+                    withContext(Dispatchers.IO) {
+                        if (!config.synchronizedTransaction { group.stillDue(config, key, normalized) }) {
+                            return@withContext null
+                        }
                         io.panelassistant.android.control.liveOwnerDoor(config, key, normalized)
-                }
+                    }
+                } finally {
+                    io.panelassistant.android.util.InstallProgress.finishConfigMutation(ticket)
+                } ?: return ApplyAcceptedResult.Stale
                 if (!opened) return ApplyAcceptedResult.CompatibilityRefused("$key: the held ADB lease was not given back")
             }
             return acceptedConfigTransaction().applyAccepted(accepted) { group.stillDue(config, key, normalized) }

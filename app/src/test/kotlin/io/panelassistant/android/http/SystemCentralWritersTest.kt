@@ -20,6 +20,7 @@ import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.control.FakeRootShell
+import io.panelassistant.android.control.ManagedNetworkAdb
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.platform.ActivityRef
 import io.panelassistant.android.platform.SystemEnv
@@ -31,6 +32,7 @@ import io.panelassistant.android.panelassistant.SystemCentral
 import io.panelassistant.android.pressNetworkAdbOn
 import io.panelassistant.android.requestLiveSetting
 import io.panelassistant.android.testsupport.PanelRuntimeRig
+import io.panelassistant.android.util.InstallProgress
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -269,6 +271,58 @@ internal class SystemCentralWritersTest : PanelRuntimeRig() {
         io.panelassistant.android.control.ManagedNetworkAdb.managed = false
         awaitTrue("All panels Off arrives once nothing holds ADB") { value(rig, SystemCentral.ADB_KEEP_OFF) == "false" }
         assertEquals(emptySet<String>(), own(rig))
+    }
+
+    @Test fun networkAdbOnWinsBeforeTheFleetOnReconciles() = runBlocking {
+        val rig = started()
+        val server = server(rig)
+        fleet(rig, 1)
+        fleet(rig, 2, keepOff = true)
+        assertEquals("false", value(rig, SystemCentral.ADB_KEEP_OFF))
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "ON"))
+        assertTrue(rig.config.networkAdbEnabled)
+        val ownAfterOn = own(rig)
+        val reconciled = server.reconcileRendererFleet()
+        assertEquals(
+            Triple(setOf(SystemCentral.ADB_KEEP_OFF), emptyList<String>(), "false"),
+            Triple(ownAfterOn, reconciled, value(rig, SystemCentral.ADB_KEEP_OFF)),
+        )
+        assertTrue(rig.config.networkAdbEnabled)
+    }
+
+    @Test fun fleetOffWaitsForConfigAdmissionBeforeGivingTheLeaseBack() = runBlocking {
+        val rig = started()
+        val server = server(rig)
+        fleet(rig, 1, keepOff = true)
+        assertNull(server.applyManagedSettings(mapOf(SystemCentral.CLEAR_OWN to SystemCentral.ADB_KEEP_OFF)) { true })
+        observations(server).snapCache.set(snapshot(networkAdb = true))
+        val priorOwner = ManagedNetworkAdb.owner
+        var releases = 0
+        val restore = requireNotNull(InstallProgress.start("Restore"))
+        try {
+            ManagedNetworkAdb.owner = object : ManagedNetworkAdb.Owner {
+                override fun release(): Boolean {
+                    releases++
+                    ManagedNetworkAdb.managed = false
+                    return true
+                }
+
+                override fun reconcile() = Unit
+                override fun <T> turn(refuseIfLate: Boolean, waiting: T, press: () -> T): T = press()
+            }
+            ManagedNetworkAdb.managed = true
+            fleet(rig, 2, keepOff = false)
+            val reconciled = server.reconcileRendererFleet()
+            assertEquals(
+                Triple(emptyList<String>(), "true", 0),
+                Triple(reconciled, value(rig, SystemCentral.ADB_KEEP_OFF), releases),
+            )
+        } finally {
+            scope.cancel()
+            ManagedNetworkAdb.owner = priorOwner
+            ManagedNetworkAdb.managed = false
+            InstallProgress.finish(restore, "test complete")
+        }
     }
 
     @Test fun networkAdbOnMakesKeepAdbOffThisPanelsOwnAndAResetClosesAdbAgain() = runBlocking {
