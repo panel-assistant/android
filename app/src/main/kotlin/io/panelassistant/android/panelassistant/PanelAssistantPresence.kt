@@ -403,8 +403,14 @@ internal class PanelAssistantSessionRequests(
     ) {
         /** The request (without `held`) Panel Assistant holds for this session, as text: the hello's, or the last acknowledged. */
         var stated: String? = null
-        /** A restatement sent or queued and not yet answered. */
+        /** A restatement sent or queued and not yet answered; a stop restates a null key, so [pending] says one exists. */
         var restating: String? = null
+        var pending = false
+
+        fun clearPending() {
+            restating = null
+            pending = false
+        }
     }
 
     private val presence = Restatement(offer, PanelAssistantTransportProtocol.COMMAND_PRESENCE, "presence", onRestated)
@@ -433,7 +439,7 @@ internal class PanelAssistantSessionRequests(
             token = session
             presence.stated = requestKey(offered)
             lights.stated = requestKey(lightsOffered)
-            restatements.forEach { it.restating = null }
+            restatements.forEach { it.clearPending() }
         }
         restate()
         wake.trySend(Unit)
@@ -445,7 +451,7 @@ internal class PanelAssistantSessionRequests(
             token = null
             restatements.forEach {
                 it.stated = null
-                it.restating = null
+                it.clearPending()
             }
             queue.removeAll { it is Pending.Restate }
             inflight.values.toList().also { inflight.clear() }
@@ -461,8 +467,9 @@ internal class PanelAssistantSessionRequests(
             val key = requestKey(next)
             synchronized(lock) {
                 val current = token ?: return
-                if (key == (restatement.restating ?: restatement.stated)) return@forEach
+                if (key == if (restatement.pending) restatement.restating else restatement.stated) return@forEach
                 restatement.restating = key
+                restatement.pending = true
                 queue.removeAll { it is Pending.Restate && it.restatement === restatement }
                 queue.addLast(Pending.Restate(restatement, current, next))
                 queued = true
@@ -506,7 +513,7 @@ internal class PanelAssistantSessionRequests(
                     val key = requestKey(pending.offer)
                     if (token == pending.token) {
                         if (code == null) restatement.stated = key
-                        if (restatement.restating == key) restatement.restating = null
+                        if (restatement.pending && restatement.restating == key) restatement.clearPending()
                     }
                 }
                 runCatching { restatement.onRestated(pending.token, pending.offer, code) }
