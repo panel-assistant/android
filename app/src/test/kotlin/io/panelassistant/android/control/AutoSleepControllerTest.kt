@@ -1441,7 +1441,7 @@ class AutoSleepControllerTest {
         }
     }
 
-    @Test fun `an unavailable light never counts and a reconnect to on is no wake, in every mode`() = runTest {
+    @Test fun `an unavailable light never counts and unavailable to on is no wake, in every mode`() = runTest {
         lightModes.forEach { mode ->
             val h = virtualHarness(source = mode.source, roomLights = true)
             try {
@@ -1449,8 +1449,9 @@ class AutoSleepControllerTest {
                 h.lit(edges = 0)
                 h.at(HOUR)
                 assertFalse(h.screen.isIntendedOff())
-                h.lit(edges = 0, live = false)
-                assertTrue("$mode: a lost stream leaves the light unavailable, not present", h.screen.isIntendedOff())
+                h.lights(mapOf(LAMP to null), 0)
+                h.settle()
+                assertTrue("$mode: a light Home Assistant reports unavailable stops counting", h.screen.isIntendedOff())
                 assertEquals(1, h.status().getJSONObject("room_lights").getInt("unavailable"))
                 h.lit(edges = 0)
                 assertTrue("$mode: unavailable to on is not an edge", h.screen.isIntendedOff())
@@ -1464,6 +1465,28 @@ class AutoSleepControllerTest {
                 u.at(HOUR)
                 assertTrue("$mode: an unknown light never holds", u.screen.isIntendedOff())
             } finally { u.closeWithVirtualTime(::runCurrent) }
+        }
+    }
+
+    @Test fun `a lost light stream is no light change, and the hydration after it decides, in every mode`() = runTest {
+        lightModes.forEach { mode ->
+            val h = virtualHarness(source = mode.source, roomLights = true)
+            try {
+                ready(h, mode)
+                h.lit(edges = 0)
+                h.at(HOUR)
+                h.lit(edges = 0, live = false)
+                h.at(2 * HOUR)
+                assertFalse("$mode: a stream blip never sleeps a lit room", h.screen.isIntendedOff())
+                h.lit(edges = 0)
+                h.at(3 * HOUR)
+                assertFalse("$mode: hydration still on keeps holding", h.screen.isIntendedOff())
+                assertFalse("$mode: no sleep call", h.screenChanges.contains(false))
+
+                h.lit(edges = 0, live = false)
+                h.dark(edges = 0)
+                assertTrue("$mode: hydration off releases as a normal off", h.screen.isIntendedOff())
+            } finally { h.closeWithVirtualTime(::runCurrent) }
         }
     }
 

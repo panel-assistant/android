@@ -1077,14 +1077,16 @@ internal class AutoSleepController private constructor(
     /**
      * The counted lights, from [next] or (null) the last snapshot under the current configuration. They count only
      * while Auto sleep and Room lights count as presence are on, in every Presence mode; a stream that is not live
-     * leaves each one unavailable. A light's observed off-to-on, counted by the stream, wakes the screen.
+     * keeps each one's last known state, and only Home Assistant reporting a light unavailable stops it counting.
+     * A light's observed off-to-on, counted by the stream, wakes the screen.
      */
     private fun applyLights(next: HaRoomLightSnapshot?) {
         next?.let { latestLights = it }
         val snapshot = latestLights
         val counting = configured.enabled && configured.roomLights && snapshot != null
-        val states = if (!counting) emptyMap() else snapshot!!.sourceIds.associateWith { id ->
-            if (!snapshot.live) AutoSleepSourceState.UNAVAILABLE else when (snapshot.states[id]) {
+        // A lost stream is no light change: each light keeps its last known state until the hydration on return.
+        val states = if (!counting) emptyMap() else if (!snapshot!!.live) roomLightStates else snapshot.sourceIds.associateWith { id ->
+            when (snapshot.states[id]) {
                 HaLightValue.ON -> AutoSleepSourceState.ON
                 HaLightValue.OFF -> AutoSleepSourceState.OFF
                 else -> AutoSleepSourceState.UNAVAILABLE
