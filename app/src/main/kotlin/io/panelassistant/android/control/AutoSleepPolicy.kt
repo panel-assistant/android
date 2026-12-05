@@ -13,6 +13,8 @@ internal enum class AutoSleepReason {
     SOURCE_LOSS_WAKE,
     PROXIMITY_ACTIVITY,
     LEASE_EXPIRED,
+    /** Only a counted room light that is on holds the screen; it carries no lease and never wakes by itself. */
+    ROOM_LIGHT_ON,
 }
 internal data class AutoSleepPolicyConfig(
     val learnedLeaseMs: Long = MIN_AUTO_SLEEP_LEASE_MS,
@@ -40,6 +42,13 @@ internal sealed class AutoSleepEvent(open val atMs: Long) {
     data class AutomaticSleepRecorded(override val atMs: Long) : AutoSleepEvent(atMs)
     data class LearnedLeaseChanged(override val atMs: Long, val learnedLeaseMs: Long) : AutoSleepEvent(atMs)
     data class TimeAdvanced(override val atMs: Long) : AutoSleepEvent(atMs)
+
+    /**
+     * The counted room lights now (empty when none count). A light holds the screen while it is on and carries no
+     * lease: its off ends its hold at once. Lights are not presence sources: they never start, clear or extend a
+     * lease, never count as unavailable sources and never reach learning.
+     */
+    data class LightsChanged(override val atMs: Long, val lights: Map<String, AutoSleepSourceState>) : AutoSleepEvent(atMs)
 }
 internal data class AutoSleepDecision(
     val atMs: Long,
@@ -63,6 +72,10 @@ internal data class AutoSleepPolicyState(
     val activityMarker: AutoSleepActivityMarker? = null,
     val lastEventAtMs: Long? = null,
     val startsAsleep: Boolean = false,
+    /** Counted room lights; see [AutoSleepEvent.LightsChanged]. */
+    val lights: Map<String, AutoSleepSourceState> = emptyMap(),
+    /** The last light going off is what would let the screen sleep; that sleep is not evidence about the lease. */
+    val sleepFollowsLight: Boolean = false,
 )
 internal data class AutoSleepTransition(val state: AutoSleepPolicyState, val decision: AutoSleepDecision)
 /** Pure policy authority: the returned state is the complete memory of the next reduction. */
@@ -81,16 +94,33 @@ internal object AutoSleepPolicyReducer {
         require(event.atMs >= 0L) { "Auto-sleep event time must be non-negative" }
         val current = previous.copy(lastEventAtMs = maxOf(event.atMs, previous.lastEventAtMs ?: 0L))
         val next = when (event) {
-            is AutoSleepEvent.SourcesHydrated -> sources(current, event.states, event.feed, event.activityMarker)
-            is AutoSleepEvent.Touch -> touch(current, event.wokeOwnedAutomaticSleep)
-            is AutoSleepEvent.ScreenWoken -> extend(current, current.effectiveLeaseMs(), event.reason)
+            is AutoSleepEvent.SourcesHydrated ->
+                sources(current, event.states, event.feed, event.activityMarker).copy(sleepFollowsLight = false)
+            is AutoSleepEvent.Touch -> touch(current.copy(sleepFollowsLight = false), event.wokeOwnedAutomaticSleep)
+            is AutoSleepEvent.ScreenWoken ->
+                extend(current.copy(sleepFollowsLight = false), current.effectiveLeaseMs(), event.reason)
             is AutoSleepEvent.QualifiedProximity -> if (current.proximityExtensionMs == 0L) current else {
-                extend(current, current.proximityExtensionMs, AutoSleepReason.PROXIMITY_ACTIVITY)
+                extend(current.copy(sleepFollowsLight = false), current.proximityExtensionMs, AutoSleepReason.PROXIMITY_ACTIVITY)
             }
             is AutoSleepEvent.AutomaticSleepRecorded ->
                 if (decision(current).output == AutoSleepOutput.ALLOW_SLEEP) {
-                    current.copy(lastAutomaticSleepMs = current.lastEventAtMs)
+                    // A sleep the last light's off allowed is not a lease expiry, so a prompt touch after it is no
+                    // correction of the learned lease.
+                    current.copy(
+                        lastAutomaticSleepMs = if (current.sleepFollowsLight) null else current.lastEventAtMs,
+                        sleepFollowsLight = false,
+                    )
                 } else current
+            is AutoSleepEvent.LightsChanged -> {
+                val wasLit = current.lights.values.any { it == AutoSleepSourceState.ON }
+                val lit = event.lights.values.any { it == AutoSleepSourceState.ON }
+                val next = current.copy(lights = event.lights.toMap())
+                when {
+                    lit -> next.copy(sleepFollowsLight = false)
+                    wasLit -> next.copy(sleepFollowsLight = decision(next).output == AutoSleepOutput.ALLOW_SLEEP)
+                    else -> next
+                }
+            }
             is AutoSleepEvent.LearnedLeaseChanged -> current.copy(
                 learnedLeaseMs = event.learnedLeaseMs.coerceIn(MIN_AUTO_SLEEP_LEASE_MS, MAX_AUTO_SLEEP_LEASE_MS),
             )
@@ -189,6 +219,8 @@ internal object AutoSleepPolicyReducer {
                 if (unavailable > 0) AutoSleepReason.PARTIAL_SOURCE_LOSS else state.leaseReason,
                 state.awakeUntilMs,
             )
+            state.lights.values.any { it == AutoSleepSourceState.ON } ->
+                Triple(AutoSleepOutput.HOLD_AWAKE, AutoSleepReason.ROOM_LIGHT_ON, null)
             else -> Triple(AutoSleepOutput.ALLOW_SLEEP, AutoSleepReason.LEASE_EXPIRED, null)
         }
         return AutoSleepDecision(

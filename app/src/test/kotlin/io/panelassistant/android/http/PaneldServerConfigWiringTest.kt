@@ -13,7 +13,7 @@ class PaneldServerConfigWiringTest {
             "auto_brightness", "auto_brightness_ha_entity", "auto_brightness_minimum_percent", "auto_brightness_maximum_percent",
             "adb_keep_off", "auto_brightness_response_percent", "auto_sleep", "auto_sleep_touch_delay_seconds", "bluetooth_proxy",
             "cpu_governor", "dashboard_fullscreen", "dashboard_idle_return_min", "dashboard_theme", "ha_area", "home_dashboard", "kiosk_lock",
-            "navbar_mode", "network_adb", "presence_mode", "prevent_idle_dim", "silence_boot_chime",
+            "navbar_mode", "network_adb", "presence_mode", "prevent_idle_dim", "room_lights_presence", "silence_boot_chime",
             "touch_sound", "voice_enabled", "wake_on_wave", "watchdog_enabled",
             "zigbee_router",
         )

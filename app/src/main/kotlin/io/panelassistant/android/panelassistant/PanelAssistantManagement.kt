@@ -49,7 +49,7 @@ internal interface PanelAssistantManagement {
 
     /**
      * Store the Home Assistant facts a push on session [session] states (`ha_area.refresh`, `ha_facts.update`,
-     * `presence.update`);
+     * `presence.update`, `lights.update`);
      * [admit] is asked inside the commit. Returns the sections stored, empty when refused.
      */
     fun storeHaFacts(op: String, args: JSONObject, session: String, admit: () -> Boolean): Set<String> = emptySet()
@@ -312,9 +312,14 @@ internal class PanelAssistantManagementRequests(
             0L
         }
         // A presence result belongs to the request current when it arrived, in frame order with restatements.
-        val stamped = if (event.op == PanelAssistantTransportProtocol.MANAGE_PRESENCE_UPDATE) {
+        val stamp = when (event.op) {
+            PanelAssistantTransportProtocol.MANAGE_PRESENCE_UPDATE -> PanelAssistantPresenceStore.requestStamp()
+            PanelAssistantTransportProtocol.MANAGE_LIGHTS_UPDATE -> PanelAssistantLightsStore.requestStamp()
+            else -> null
+        }
+        val stamped = if (stamp != null) {
             event.copy(args = JSONObject((event.args ?: JSONObject()).toString())
-                .put(PanelAssistantPresenceStore.STAMP, PanelAssistantPresenceStore.requestStamp()))
+                .put(PanelAssistantStatedStore.STAMP, stamp))
         } else event
         scope.launch {
             val answer = try {
@@ -497,7 +502,7 @@ internal class PanelAssistantManagementRequests(
             }
             // Facts belong to the session that states them: a push from an ended or replaced session stores nothing.
             PanelAssistantTransportProtocol.MANAGE_HA_AREA_REFRESH, PanelAssistantTransportProtocol.MANAGE_HA_FACTS_UPDATE,
-            PanelAssistantTransportProtocol.MANAGE_PRESENCE_UPDATE -> {
+            PanelAssistantTransportProtocol.MANAGE_PRESENCE_UPDATE, PanelAssistantTransportProtocol.MANAGE_LIGHTS_UPDATE -> {
                 val admit = { !closed && monotonicMillis() - receivedAt <= deadline }
                 val stored = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     management.storeHaFacts(event.op, event.args ?: JSONObject(), session.token, admit)

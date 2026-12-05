@@ -106,6 +106,24 @@ internal fun interface HaPresenceFeedObserver {
     fun onSnapshot(snapshot: HaPresenceFeedSnapshot)
 }
 
+/**
+ * The counted room lights on the shared stream. [onEdges] counts every off-to-on change observed live, after
+ * hydration, over the owner's lifetime: it only grows, so coalesced snapshots never lose an edge, and hydration,
+ * a reconnect or an unavailable-to-on change never adds one.
+ */
+internal data class HaRoomLightSnapshot(
+    val generation: Long = 0L,
+    val sourceIds: Set<String> = emptySet(),
+    val states: Map<String, HaPresenceValue> = emptyMap(),
+    /** The stream is hydrated and live; otherwise every light counts as unavailable. */
+    val live: Boolean = false,
+    val onEdges: Long = 0L,
+)
+
+internal fun interface HaRoomLightObserver {
+    fun onSnapshot(snapshot: HaRoomLightSnapshot)
+}
+
 internal sealed interface HaExactSocketMessage {
     data class State(val entityId: String, val json: JSONObject) : HaExactSocketMessage {
         constructor(json: JSONObject) : this(json.optString("entity_id"), json)
@@ -262,10 +280,12 @@ internal class HaExactEntityStreamOwner(
         val presence: Set<String>,
         val haLink: HaAuthOwner? = null,
         val routeEpoch: Long = 0L,
+        val lights: Set<String> = emptySet(),
     ) {
         val union: Set<String> = buildSet {
             ambient?.let(::add)
             addAll(presence)
+            addAll(lights)
         }
         val active: Boolean get() = union.isNotEmpty()
     }
@@ -299,6 +319,17 @@ internal class HaExactEntityStreamOwner(
             val snapshot: HaPresenceFeedSnapshot,
         ) : PendingCallback
 
+        data class Lights(
+            val run: Long,
+            val target: HaRoomLightObserver,
+            val snapshot: HaRoomLightSnapshot,
+        ) : PendingCallback
+
+        data class FinalLights(
+            val target: HaRoomLightObserver,
+            val snapshot: HaRoomLightSnapshot,
+        ) : PendingCallback
+
     }
 
     private val generation = AtomicLong()
@@ -309,6 +340,7 @@ internal class HaExactEntityStreamOwner(
     @Volatile private var stopped = false
     @Volatile private var ambientObserver: HaExactEntityStreamObserver? = null
     @Volatile private var presenceObserver: HaPresenceFeedObserver? = null
+    @Volatile private var lightObserver: HaRoomLightObserver? = null
     @Volatile private var networkPathObserver: HaNetworkPathObserver? = null
 
     /** The layer-3 echo probe, when one is bound. Nothing in the stream depends on it existing. */
@@ -323,6 +355,11 @@ internal class HaExactEntityStreamOwner(
     private val presenceObservedAt = linkedMapOf<String, Long>()
     private var activitySequence = 0L
     private var lastActivity: HaPresenceActivityMarker? = null
+    private val lightStates = linkedMapOf<String, HaPresenceValue>()
+    private val lightObservedAt = linkedMapOf<String, Long>()
+    /** Set once the stream is live after hydration and its buffered frames; only then can a light make an edge. */
+    private var lightsLive = false
+    private var lightOnEdges = 0L
 
     fun bindAmbient(next: HaExactEntityStreamObserver) {
         synchronized(lock) {
@@ -353,6 +390,30 @@ internal class HaExactEntityStreamOwner(
         synchronized(lock) {
             if (presenceObserver === expected) presenceObserver = null
         }
+    }
+
+    fun bindLights(next: HaRoomLightObserver) {
+        var snapshot: HaRoomLightSnapshot? = null
+        synchronized(lock) {
+            check(!stopped) { "exact entity stream owner is closed" }
+            check(lightObserver == null || lightObserver === next) { "room-light observer is already bound" }
+            lightObserver = next
+            snapshot = lightSnapshotLocked(generation.get())
+        }
+        snapshot?.let { safeCallback { next.onSnapshot(it) } }
+    }
+
+    fun unbindLights(expected: HaRoomLightObserver) {
+        synchronized(lock) {
+            if (lightObserver === expected) lightObserver = null
+        }
+    }
+
+    /** The counted room lights: a second demand set on the same socket, beside presence and ambient light. */
+    fun replaceLightSources(nextEntityIds: Set<String>) {
+        if (synchronized(lock) { stopped }) return
+        val normalized = nextEntityIds.mapTo(sortedSetOf()) { it.trim().lowercase(Locale.ROOT).also(::validateEntityId) }
+        replaceRequest { it.copy(lights = normalized) }
     }
 
     /**
@@ -436,6 +497,7 @@ internal class HaExactEntityStreamOwner(
             request = next
             run = generation.incrementAndGet()
             resetPresenceLocked(next.presence)
+            resetLightsLocked(next.lights)
             if (next.active) sourceJob = scope.launch { runSource(run, next) }
         }
         // Demand on or off is what makes the path verdict reportable; a change of union or watch
@@ -452,6 +514,7 @@ internal class HaExactEntityStreamOwner(
             HaExactEntityStreamStatus(phase = HaExactEntityStreamPhase.DISABLED),
         )
         if (next.presence.isEmpty()) publishPresenceStatus(run, HaExactEntityStreamPhase.DISABLED)
+        publishLights(run)
     }
 
     override fun close() {
@@ -483,8 +546,12 @@ internal class HaExactEntityStreamOwner(
                     HaPresenceFeedSnapshot(phase = HaExactEntityStreamPhase.STOPPED),
                 ))
             }
+            lightObserver?.let {
+                callbackQueue.addLast(PendingCallback.FinalLights(it, HaRoomLightSnapshot(onEdges = lightOnEdges)))
+            }
             ambientObserver = null
             presenceObserver = null
+            lightObserver = null
             if (!drainingCallbacks && callbackQueue.isNotEmpty()) {
                 drainingCallbacks = true
                 drain = true
@@ -660,6 +727,7 @@ internal class HaExactEntityStreamOwner(
             HaPresenceValue.UNAVAILABLE
         }
         val bufferedActivities = linkedMapOf<String, BufferedActivity>()
+        val bufferedLights = linkedMapOf<String, HaExactSocketMessage>()
         val messages = Channel<HaExactSocketMessage>(STREAM_BUFFER_CAPACITY)
         val reader = launch(workerDispatcher) {
             while (isActive) messages.send(connection.receive())
@@ -720,6 +788,7 @@ internal class HaExactEntityStreamOwner(
                                 if (bufferedAmbient.size == STREAM_BUFFER_CAPACITY) bufferedAmbient.removeFirst()
                                 bufferedAmbient.addLast(message)
                             }
+                            if (entityId in expected.lights && entityId !in expected.presence) bufferedLights[entityId] = message
                         }
                     }
                 }
@@ -748,6 +817,10 @@ internal class HaExactEntityStreamOwner(
                 )
             }
             if (bufferedPresence.isNotEmpty()) publishBufferedPresence(run, expected)
+            // Frames that arrived while hydrating are applied before the stream is live, so none is an edge.
+            bufferedLights.values.forEach { message ->
+                applyMessage(run, expected, message, initial = false, publishPresence = false, recordActivity = false)
+            }
             onLive()
             publishTransportStatus(run, expected, HaExactEntityStreamPhase.LIVE)
 
@@ -911,6 +984,13 @@ internal class HaExactEntityStreamOwner(
             ))
         }
         if (expected.presence.isNotEmpty()) publishPresenceStatus(run, phase, detail, attempt)
+        if (expected.lights.isNotEmpty()) {
+            synchronized(lock) {
+                if (stopped || generation.get() != run || request != expected) return
+                lightsLive = phase == HaExactEntityStreamPhase.LIVE
+            }
+            publishLights(run)
+        }
     }
 
     private fun publishAmbientStatus(run: Long, next: HaExactEntityStreamStatus) {
@@ -998,6 +1078,24 @@ internal class HaExactEntityStreamOwner(
                     }
                 }
             }
+            if (update.entityId in expected.lights) {
+                val nextValue = when (update) {
+                    is HaExactEntityUpdate.State -> HaPresenceProtocol.value(update.json.optString("state"))
+                    is HaExactEntityUpdate.Missing -> HaPresenceValue.UNAVAILABLE
+                }
+                val observed = (update as? HaExactEntityUpdate.State)?.json?.let(::observedAtEpochMs)
+                val previousObserved = lightObservedAt[update.entityId]
+                if (observed == null || previousObserved == null || observed >= previousObserved) {
+                    val previous = lightStates[update.entityId]
+                    lightStates[update.entityId] = nextValue
+                    if (observed != null) lightObservedAt[update.entityId] = observed
+                    // Only an off-to-on change seen live is an edge: never hydration, a reconnect or unavailable-to-on.
+                    if (lightsLive && !update.initial && previous == HaPresenceValue.OFF && nextValue == HaPresenceValue.ON) {
+                        lightOnEdges++
+                    }
+                    if (lightsLive) drain = enqueueLightsLocked(run) || drain
+                }
+            }
             if (!drainingCallbacks && callbackQueue.isNotEmpty()) {
                 drainingCallbacks = true
                 drain = true
@@ -1005,6 +1103,42 @@ internal class HaExactEntityStreamOwner(
         }
         if (drain) drainCallbacks()
     }
+
+    private fun publishLights(run: Long) {
+        var drain = false
+        synchronized(lock) {
+            if (stopped || generation.get() != run) return
+            drain = enqueueLightsLocked(run)
+        }
+        if (drain) drainCallbacks()
+    }
+
+    private fun resetLightsLocked(sourceIds: Set<String>) {
+        lightsLive = false
+        lightStates.clear()
+        sourceIds.forEach { lightStates[it] = HaPresenceValue.UNAVAILABLE }
+        lightObservedAt.clear()
+    }
+
+    private fun enqueueLightsLocked(run: Long): Boolean {
+        val target = lightObserver ?: return false
+        val snapshot = lightSnapshotLocked(run)
+        callbackQueue.removeAll { it is PendingCallback.Lights && it.run == run && it.target === target }
+        callbackQueue.addLast(PendingCallback.Lights(run, target, snapshot))
+        if (!drainingCallbacks) {
+            drainingCallbacks = true
+            return true
+        }
+        return false
+    }
+
+    private fun lightSnapshotLocked(run: Long) = HaRoomLightSnapshot(
+        generation = run,
+        sourceIds = request.lights.toSet(),
+        states = lightStates.toMap(),
+        live = lightsLive,
+        onEdges = lightOnEdges,
+    )
 
     private fun recordBufferedActivity(
         run: Long,
@@ -1097,6 +1231,10 @@ internal class HaExactEntityStreamOwner(
                             is PendingCallback.Presence -> candidate.takeIf {
                                 !stopped && generation.get() == it.run && presenceObserver === it.target
                             }
+                            is PendingCallback.FinalLights -> candidate
+                            is PendingCallback.Lights -> candidate.takeIf {
+                                !stopped && generation.get() == it.run && lightObserver === it.target
+                            }
                         }
                     }
                     if (accepted == null) drainingCallbacks = false
@@ -1108,6 +1246,8 @@ internal class HaExactEntityStreamOwner(
                     is PendingCallback.AmbientStatus -> safeCallback { next.target.onStatus(next.status) }
                     is PendingCallback.AmbientUpdate -> safeCallback { next.target.onUpdate(next.update) }
                     is PendingCallback.Presence -> safeCallback { next.target.onSnapshot(next.snapshot) }
+                    is PendingCallback.Lights -> safeCallback { next.target.onSnapshot(next.snapshot) }
+                    is PendingCallback.FinalLights -> safeCallback { next.target.onSnapshot(next.snapshot) }
                 }
             }
         } catch (error: Error) {

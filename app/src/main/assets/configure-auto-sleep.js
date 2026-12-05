@@ -29,7 +29,8 @@
       touch_activity: cfg.i18nText("configure.auto_sleep.value.touch_activity", "Touch activity"),
       source_loss_wake: cfg.i18nText("configure.auto_sleep.value.source_loss_wake", "Woken on source loss"),
       proximity_activity: cfg.i18nText("configure.auto_sleep.value.proximity_activity", "Proximity activity"),
-      lease_expired: cfg.i18nText("configure.auto_sleep.value.lease_expired", "Lease expired")
+      lease_expired: cfg.i18nText("configure.auto_sleep.value.lease_expired", "Lease expired"),
+      room_light_on: cfg.i18nText("configure.auto_sleep.value.room_light_on", "Room light on")
     };
     return labels[token] || token.replace(/_/g, " ").replace(/^./, function (c) { return c.toUpperCase(); });
   }
@@ -361,6 +362,153 @@
       cfg.autoSleepPresenceSourcesError = cfg.i18nText("configure.auto_sleep.sensors_save_failed", "Could not save the sensor choice.");
       rerenderPresenceSources();
     });
+  }
+
+  // Room lights that count as presence: the Area's lights with a Count toggle each, or the lights the owner
+  // chose, in the same list and pop-up menu as the presence sensors. A status line says why no light counts.
+  function roomLightsNode() {
+    var box = cfg.el("div", { id: "auto-sleep-lights", class: "auto-sleep-chosen" });
+    renderRoomLights(box);
+    if (!cfg.autoSleepRoomLights && !cfg.autoSleepRoomLightsLoading) loadRoomLights();
+    return box;
+  }
+
+  function rerenderRoomLights() {
+    var box = document.getElementById("auto-sleep-lights");
+    if (box) renderRoomLights(box);
+  }
+
+  function invalidateRoomLights() {
+    cfg.autoSleepRoomLights = null;
+    cfg.autoSleepRoomLightsError = "";
+    // A list already on the page follows at once; a fresh one loads when it is drawn.
+    if (document.getElementById("auto-sleep-lights") && !cfg.autoSleepRoomLightsLoading) loadRoomLights();
+  }
+
+  function loadRoomLights() {
+    cfg.autoSleepRoomLightsLoading = true;
+    window.PaneldTransport.request("auto_sleep.light_sources").then(function (reply) {
+      if (reply.outcome !== "applied") throw new Error(String(reply.code || reply.outcome));
+      cfg.autoSleepRoomLights = reply.result;
+      cfg.autoSleepRoomLightsError = "";
+    }).catch(function () {
+      cfg.autoSleepRoomLightsError = cfg.i18nText("configure.auto_sleep.lights_unavailable", "The light list is unavailable.");
+    }).then(function () {
+      cfg.autoSleepRoomLightsLoading = false;
+      rerenderRoomLights();
+    });
+  }
+
+  function saveRoomLights(op, body) {
+    if (cfg.autoSleepRoomLightsSaving) return;
+    cfg.autoSleepRoomLightsSaving = true;
+    cfg.autoSleepRoomLightsError = "";
+    rerenderRoomLights();
+    window.PaneldTransport.request(op, body).then(function (reply) {
+      if (reply.outcome !== "applied") throw new Error(String(reply.code || reply.outcome));
+      cfg.autoSleepRoomLightsSaving = false;
+      invalidateRoomLights();
+      loadRoomLights();
+    }).catch(function () {
+      cfg.autoSleepRoomLightsSaving = false;
+      cfg.autoSleepRoomLightsError = cfg.i18nText("configure.auto_sleep.lights_save_failed", "Could not save the light choice.");
+      rerenderRoomLights();
+    });
+  }
+
+  function roomLightsStatus(data) {
+    var lights = Array.isArray(data.lights) ? data.lights : [];
+    var counted = lights.filter(function (row) { return row.included; });
+    switch (data.phase) {
+      case "pending": return cfg.i18nText("configure.auto_sleep.lights_pending", "Waiting for Panel Assistant to list this panel’s lights…");
+      case "unsupported": return cfg.i18nText("configure.auto_sleep.lights_too_old", "Update Panel Assistant to count room lights.");
+      case "no_area": return cfg.i18nText("configure.auto_sleep.lights_no_area", "This panel has no Area, so no light counts. Set its Area or choose lights.");
+      case "no_lights": return data.mode === "chosen" ? "" : cfg.i18nText("configure.auto_sleep.lights_none_in_area", "No lights found in this panel’s Area. Choose lights instead.");
+      case "counting":
+        if (counted.length && counted.every(function (row) { return row.state === "unavailable"; })) {
+          return cfg.i18nText("configure.auto_sleep.lights_all_unavailable", "Every counted light is unavailable, so lights add nothing now.");
+        }
+        return "";
+      default: return "";
+    }
+  }
+
+  function renderRoomLights(box) {
+    box.textContent = "";
+    var data = cfg.autoSleepRoomLights;
+    box.appendChild(cfg.el("strong", { text: cfg.i18nText("configure.auto_sleep.lights_heading", "Counted lights") }));
+    if (cfg.autoSleepRoomLightsError) box.appendChild(cfg.el("div", { class: "autobright-message", role: "status", text: cfg.autoSleepRoomLightsError }));
+    if (!data) {
+      if (!cfg.autoSleepRoomLightsError) box.appendChild(cfg.el("div", { class: "autobright-message", text: cfg.i18nText("configure.auto_sleep.lights_loading", "Loading lights…") }));
+      return;
+    }
+    var busy = !!cfg.autoSleepRoomLightsSaving;
+    var noArea = cfg.i18nText("configure.auto_sleep.sensors_no_area", "No area");
+    var status = roomLightsStatus(data);
+    if (status) box.appendChild(cfg.el("div", { class: "autobright-message", role: "status", text: status }));
+    var chosen = Array.isArray(data.chosen) ? data.chosen : [];
+    var chosenIds = chosen.map(function (row) { return row.entity_id; });
+    var list = cfg.el("ul", { class: "auto-sleep-chosen-list" });
+    if (chosen.length) {
+      box.appendChild(cfg.el("div", { class: "hint", text: cfg.i18nText("configure.auto_sleep.lights_chosen", "Only the lights you chose are counted.") }));
+      chosen.forEach(function (row) {
+        var detail = row.missing
+          ? cfg.i18nText("configure.auto_sleep.sensors_missing", "Not found in Home Assistant")
+          : (row.area_name || noArea);
+        var remove = cfg.el("button", { type: "button", text: cfg.i18nText("configure.auto_sleep.sensors_remove", "Remove"),
+          "aria-label": cfg.i18nText("configure.auto_sleep.sensors_remove_label", "Remove {name}", { name: row.name || row.entity_id }) });
+        remove.disabled = busy;
+        remove.onclick = function () {
+          saveRoomLights("auto_sleep.light_sources.choose", { entity_ids: chosenIds.filter(function (id) { return id !== row.entity_id; }) });
+        };
+        list.appendChild(cfg.el("li", {}, [cfg.el("span", { text: (row.name || row.entity_id) + " · " + detail }), remove]));
+      });
+      box.appendChild(list);
+    } else if (Array.isArray(data.lights) && data.lights.length) {
+      box.appendChild(cfg.el("div", { class: "hint", text: cfg.i18nText("configure.auto_sleep.lights_area", "The lights in this panel’s Area are counted.") }));
+      data.lights.forEach(function (row) {
+        var name = row.name || row.entity_id;
+        var state = !row.included ? cfg.i18nText("configure.auto_sleep.lights_not_counted", "Not counted")
+          : row.state === "on" ? cfg.i18nText("configure.auto_sleep.lights_state_on", "On")
+          : row.state === "off" ? cfg.i18nText("configure.auto_sleep.lights_state_off", "Off")
+          : cfg.i18nText("configure.state.unavailable", "Unavailable");
+        var toggle = cfg.el("button", { type: "button", text: cfg.i18nText("configure.auto_sleep.lights_count", "Count"),
+          "aria-pressed": row.included ? "true" : "false",
+          "aria-label": cfg.i18nText("configure.auto_sleep.lights_count_label", "Count {name}", { name: name }) });
+        toggle.disabled = busy;
+        toggle.onclick = function () {
+          saveRoomLights("auto_sleep.light_sources.include", { entity_id: row.entity_id, included: !row.included });
+        };
+        list.appendChild(cfg.el("li", {}, [cfg.el("span", { text: name + " · " + state }), toggle]));
+      });
+      box.appendChild(list);
+    }
+    var candidates = (Array.isArray(data.candidates) ? data.candidates : []).filter(function (row) {
+      return chosenIds.indexOf(row.entity_id) < 0;
+    });
+    if (data.candidates_available) {
+      var select = cfg.el("select", { "aria-label": cfg.i18nText("configure.auto_sleep.lights_add", "Choose a light") });
+      select.appendChild(cfg.el("option", { value: "", text: cfg.i18nText("configure.auto_sleep.lights_add_placeholder", "Choose a light…") }));
+      var groups = {};
+      var order = [];
+      candidates.forEach(function (row) {
+        var area = row.area_name || noArea;
+        if (!groups[area]) { groups[area] = cfg.el("optgroup", { label: area }); order.push(area); }
+        groups[area].appendChild(cfg.el("option", { value: row.entity_id, text: row.name || row.entity_id }));
+      });
+      order.forEach(function (area) { select.appendChild(groups[area]); });
+      select.disabled = busy || !candidates.length || chosenIds.length >= 16;
+      select.addEventListener("change", function () {
+        if (select.value) saveRoomLights("auto_sleep.light_sources.choose", { entity_ids: chosenIds.concat([select.value]) });
+      });
+      box.appendChild(select);
+    }
+    if (chosen.length) {
+      var area = cfg.el("button", { type: "button", text: cfg.i18nText("configure.auto_sleep.lights_area_button", "Back to the Area’s lights") });
+      area.disabled = busy;
+      area.onclick = function () { saveRoomLights("auto_sleep.light_sources.choose", { entity_ids: [] }); };
+      box.appendChild(area);
+    }
   }
 
   function renderPresenceSources(box) {
@@ -929,6 +1077,8 @@
   cfg.loadAutoSleepPrerequisite = loadAutoSleepPrerequisite;
   cfg.scheduleAutoSleepPrerequisite = scheduleAutoSleepPrerequisite;
   cfg.autoSleepPanel = autoSleepPanel;
+  cfg.roomLightsNode = roomLightsNode;
+  cfg.invalidateRoomLights = invalidateRoomLights;
   cfg.updateAutoSleepSummary = updateAutoSleepSummary;
   cfg.updateAutoSleepHistory = updateAutoSleepHistory;
   cfg.invalidateAutoSleepData = invalidateAutoSleepData;

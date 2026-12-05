@@ -8,6 +8,7 @@ import android.provider.Settings
 import android.util.Log
 import io.panelassistant.android.control.AutoBrightnessController
 import io.panelassistant.android.control.AutoSleepController
+import io.panelassistant.android.control.AutoSleepRoomLightsHandle
 import io.panelassistant.android.control.BrightnessController
 import io.panelassistant.android.control.BrightnessPreferenceOrigin
 import io.panelassistant.android.control.BrightnessSettingObserver
@@ -318,8 +319,21 @@ internal class ServiceDisplay(
                     onRequestChanged = { haLinks().panelAssistantRequests.restate() },
                 ).also { presenceSourceManager = it }
             },
+            roomLightsFactory = { offerLights ->
+                io.panelassistant.android.sensors.HaRoomLightSources(
+                    config = config(),
+                    streamOwner = haLinks().haExactEntityStream,
+                    onSnapshot = { offerLights(it) },
+                    onRequestChanged = { haLinks().panelAssistantRequests.restate() },
+                ).also { roomLightSources = it }.let { owner ->
+                    AutoSleepRoomLightsHandle(refresh = owner::refresh, close = owner::close)
+                }
+            },
         )
     }
+
+    /** The live room-light owner, for the Auto-sleep page's lights routes. */
+    @Volatile private var roomLightSources: io.panelassistant.android.sensors.HaRoomLightSources? = null
 
     /** The live source manager, for the owner's presence-sensor picker routes. */
     @Volatile private var presenceSourceManager: io.panelassistant.android.sensors.HaPresenceSourceManager? = null
@@ -416,6 +430,33 @@ internal class ServiceDisplay(
                 ?: io.panelassistant.android.sensors.HaPresenceSourceUpdate.UNAVAILABLE
         override fun noteAreaChanged() {
             refreshAutoSleepPresence()
+        }
+        override suspend fun lightSourcesJson(): String {
+            val owner = roomLightSources
+            val selection = owner?.selection()
+            val candidates = if (selection == null || selection.phase == io.panelassistant.android.sensors.HaRoomLightsPhase.OFF) null
+            else kotlinx.coroutines.withTimeoutOrNull(io.panelassistant.android.sensors.HaPresenceSourceManager.PICKER_READ_TIMEOUT_MS) {
+                runCatching {
+                    val answer = haLinks().panelAssistantRequests.read(
+                        io.panelassistant.android.panelassistant.PanelAssistantHaReads.LIGHT_SOURCES, org.json.JSONObject(),
+                        io.panelassistant.android.sensors.HaPresenceSourceManager.PICKER_READ_TIMEOUT_MS,
+                    )
+                    io.panelassistant.android.sensors.lightPickerRows(answer)
+                }.getOrNull()
+            }
+            return io.panelassistant.android.http.roomLightsJson(
+                selection, config().presenceLightSources(), owner?.liveStates().orEmpty(), candidates,
+            )
+        }
+        override fun setLightSources(entityIds: List<String>): io.panelassistant.android.sensors.HaPresenceSourceUpdate {
+            if (!config().setPresenceLightSources(entityIds)) return io.panelassistant.android.sensors.HaPresenceSourceUpdate.COMMIT_FAILED
+            refreshAutoSleepPresence()
+            return io.panelassistant.android.sensors.HaPresenceSourceUpdate.UPDATED
+        }
+        override fun setLightIncluded(entityId: String, included: Boolean): io.panelassistant.android.sensors.HaPresenceSourceUpdate {
+            val owner = roomLightSources ?: return io.panelassistant.android.sensors.HaPresenceSourceUpdate.UNAVAILABLE
+            return if (owner.setIncluded(config(), entityId, included)) io.panelassistant.android.sensors.HaPresenceSourceUpdate.UPDATED
+            else io.panelassistant.android.sensors.HaPresenceSourceUpdate.STALE
         }
     }
 

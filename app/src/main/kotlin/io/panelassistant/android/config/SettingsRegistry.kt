@@ -455,6 +455,16 @@ object SettingsRegistry {
                 entityCategory("config")
             },
         ),
+        SettingSpec(
+            key = "room_lights_presence", type = SettingType.BOOL, group = "Behaviour",
+            tier = Tier.BASIC, summary = "Keep the screen on while a light in this room is on.",
+            label = "Room lights count as presence", default = "false", scope = Scope.DEVICE,
+            liveApply = true,
+            help = "While Auto-sleep is on, a counted light that is on counts as someone being there, in every Presence mode. A counted light turning on wakes the screen; when every counted light is off and nothing else sees anyone, the screen goes off, but not within the touch delay of the last touch. Counted lights are the lights in this panel’s Area, or the lights you choose. Has no effect while Auto-sleep is off.",
+            ha = haEntity("switch", "room_lights_presence") {
+                entityCategory("config")
+            },
+        ),
         // This panel's own gesture choices, over the map Panel Assistant gives every panel. Each entry is a
         // trigger and action of the shared gesture contract; a trigger left out follows All panels.
         SettingSpec(

@@ -8,6 +8,9 @@ import io.panelassistant.android.autoSleep
 import io.panelassistant.android.PresenceMode
 import io.panelassistant.android.presenceMode
 import io.panelassistant.android.autoSleepTouchDelaySeconds
+import io.panelassistant.android.roomLightsPresence
+import io.panelassistant.android.sensors.HaPresenceValue as HaLightValue
+import io.panelassistant.android.sensors.HaRoomLightSnapshot
 import io.panelassistant.android.haUrl
 import io.panelassistant.android.AutoSleepActivitySnapshot
 import io.panelassistant.android.sensors.HaPresenceAggregate
@@ -66,7 +69,16 @@ internal data class AutoSleepRuntimeConfig(
     val haArea: String = "",
     val source: String = "home_assistant",
     val touchDelaySeconds: Int = 30,
+    /** Room lights count as presence; takes effect only while [enabled]. */
+    val roomLights: Boolean = false,
 )
+
+/** The room-light owner Auto sleep drives: it follows the configuration on every refresh and is closed with it. */
+internal data class AutoSleepRoomLightsHandle(val refresh: () -> Unit = {}, val close: () -> Unit = {}) {
+    companion object {
+        val NONE = AutoSleepRoomLightsHandle()
+    }
+}
 
 internal interface AutoSleepLearning {
     fun learnedLease(partition: String, baseLeaseMs: Long): AutoSleepLearnedLease
@@ -100,9 +112,10 @@ internal class AutoSleepController private constructor(
     private val epochMillis: () -> Long,
     private val workerDispatcher: CoroutineDispatcher,
     sourceManagerFactory: ((HaPresenceAggregate) -> Boolean) -> AutoSleepManagerHandle,
+    roomLightsFactory: ((HaRoomLightSnapshot) -> Boolean) -> AutoSleepRoomLightsHandle,
 ) {
     private enum class Slot {
-        CONFIGURE, RESTORED, AGGREGATE, TOUCH, TAP_WAKE, PROXIMITY, SCREEN_WAKE, DEADLINE, PRESENCE_GAP,
+        CONFIGURE, RESTORED, AGGREGATE, LIGHTS, TOUCH, TAP_WAKE, PROXIMITY, SCREEN_WAKE, DEADLINE, PRESENCE_GAP,
         TERMINAL,
     }
     private enum class Admission { OPEN, CLOSING, CLOSED }
@@ -127,13 +140,14 @@ internal class AutoSleepController private constructor(
         epochMillis: () -> Long = System::currentTimeMillis,
         workerDispatcher: CoroutineDispatcher = Dispatchers.Default,
         sourceManagerFactory: (((HaPresenceAggregate) -> Boolean) -> HaPresenceSourceManager),
+        roomLightsFactory: ((HaRoomLightSnapshot) -> Boolean) -> AutoSleepRoomLightsHandle = { AutoSleepRoomLightsHandle.NONE },
     ) : this(
         scope = scope,
         screen = screen,
         configuration = {
             AutoSleepRuntimeConfig(
                 config.autoSleep, config.haUrl, config.haArea, autoSleepSourceFor(config.presenceMode),
-                config.autoSleepTouchDelaySeconds,
+                config.autoSleepTouchDelaySeconds, config.roomLightsPresence,
             )
         },
         learning = StoredAutoSleepLearning(context),
@@ -153,6 +167,7 @@ internal class AutoSleepController private constructor(
                 )
             }
         },
+        roomLightsFactory = roomLightsFactory,
     )
 
     internal constructor(
@@ -169,9 +184,10 @@ internal class AutoSleepController private constructor(
         workerDispatcher: CoroutineDispatcher = Dispatchers.Default,
         sourceManagerFactory: ((HaPresenceAggregate) -> Boolean) -> AutoSleepManagerHandle,
         @Suppress("UNUSED_PARAMETER") testing: Unit = Unit,
+        roomLightsFactory: ((HaRoomLightSnapshot) -> Boolean) -> AutoSleepRoomLightsHandle = { AutoSleepRoomLightsHandle.NONE },
     ) : this(
         scope, screen, configuration, learning, subscribeToTouches, onScreenChanged, onProjectionChanged, onNoArea,
-        elapsedRealtime, epochMillis, workerDispatcher, sourceManagerFactory,
+        elapsedRealtime, epochMillis, workerDispatcher, sourceManagerFactory, roomLightsFactory,
     )
 
     private val ingressLock = Any()
@@ -180,6 +196,7 @@ internal class AutoSleepController private constructor(
     private val slots = arrayOfNulls<Entry>(Slot.entries.size)
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val manager = sourceManagerFactory(::offerAggregate)
+    private val roomLights = roomLightsFactory(::noteRoomLights)
     private val worker = scope.launch(workerDispatcher) { runOwner() }
     private val historyFlightLock = Any()
     private val historyFlights = mutableMapOf<HistoryFlightKey, CompletableDeferred<String>>()
@@ -222,6 +239,14 @@ internal class AutoSleepController private constructor(
     private var presenceGapToken = 0L
     /** Set by [wakeOwnedScreen] so the wake it causes is not booked as a touch. */
     private var ownWakePending = false
+    /** The last room-light snapshot from the stream; null before the first. */
+    private var latestLights: HaRoomLightSnapshot? = null
+    /** The counted lights as the policy holds them; empty while they do not count. */
+    @Volatile private var roomLightStates: Map<String, AutoSleepSourceState> = emptyMap()
+    /** The stream's edge count already seen; -1 until the first snapshot sets the baseline. */
+    private var seenLightEdges = -1L
+    /** Set when a light's off-to-on woke the screen: that wake holds by the light, so it grants no lease. */
+    private var lightWakePending = false
 
     fun start(): Boolean {
         adoptionPending.set(true)
@@ -246,6 +271,11 @@ internal class AutoSleepController private constructor(
             .put("area_name", current.areaName)
             .put("manual_suppression", current.manualSuppression)
             .put("detail", current.detail)
+            .put("room_lights", roomLightStates.let { lights ->
+                JSONObject().put("count", lights.size)
+                    .put("on", lights.values.count { it == AutoSleepSourceState.ON })
+                    .put("unavailable", lights.values.count { it == AutoSleepSourceState.UNAVAILABLE })
+            })
             .toString()
     }
 
@@ -446,6 +476,12 @@ internal class AutoSleepController private constructor(
 
     fun noteScreenWoken(): Boolean = admit(Slot.SCREEN_WAKE, ScreenWake(elapsedRealtime()))
 
+    /** The counted room lights on the stream; latest wins, and its edge count keeps every off-to-on. */
+    fun noteRoomLights(snapshot: HaRoomLightSnapshot): Boolean = admit(Slot.LIGHTS, snapshot)
+
+    /** The counted lights as Auto sleep holds them now. */
+    internal fun roomLightStatesForTest(): Map<String, AutoSleepSourceState> = roomLightStates
+
     /** Exact proof emitted only by the screen epoch that a physical tap actually woke. */
     fun noteTapWake(epoch: AutomaticOffEpoch): Boolean =
         admit(Slot.TAP_WAKE, TapWake(elapsedRealtime(), epoch))
@@ -481,6 +517,8 @@ internal class AutoSleepController private constructor(
             touchSubscription = null
             runCatching(manager.close)
                 .onFailure { Log.w(TAG, "presence manager close failed", it) }
+            runCatching(roomLights.close)
+                .onFailure { Log.w(TAG, "room-light owner close failed", it) }
             synchronized(ingressLock) {
                 putLocked(Slot.TERMINAL, Unit)
                 wake.trySend(Unit)
@@ -560,6 +598,7 @@ internal class AutoSleepController private constructor(
                 configureLatest()
             }
             Slot.AGGREGATE -> applyAggregate(entry.value as HaPresenceAggregate)
+            Slot.LIGHTS -> applyLights(entry.value as HaRoomLightSnapshot)
             Slot.TOUCH -> applyTouch(entry.value as Touch)
             Slot.TAP_WAKE -> applyTapWake(entry.value as TapWake)
             Slot.PROXIMITY -> applyProximity(entry.value as Proximity)
@@ -568,7 +607,9 @@ internal class AutoSleepController private constructor(
             Slot.SCREEN_WAKE -> {
                 val reason = if (ownWakePending) AutoSleepReason.SOURCE_LOSS_WAKE else AutoSleepReason.TOUCH_ACTIVITY
                 ownWakePending = false
-                reduce(AutoSleepEvent.ScreenWoken((entry.value as ScreenWake).atMs, reason), actuate = false)
+                // A light's own wake is held by the light alone: no lease, so its off can end the hold at once.
+                if (lightWakePending) lightWakePending = false
+                else reduce(AutoSleepEvent.ScreenWoken((entry.value as ScreenWake).atMs, reason), actuate = false)
             }
             Slot.DEADLINE -> (entry.value as Deadline).let { deadline ->
                 if (deadline.token == deadlineToken) reduce(AutoSleepEvent.TimeAdvanced(deadline.atMs))
@@ -652,13 +693,15 @@ internal class AutoSleepController private constructor(
             controllerEpoch = next.epoch,
             preferredAreaName = next.value.haArea,
         ))
+        runCatching(roomLights.refresh).onFailure { Log.w(TAG, "room-light refresh failed", it) }
+        applyLights(null)
         if (next.value.enabled && usesTouchInactivity) {
             installTouchInactivity(next.epoch)
         } else if (next.value.enabled && usesPanelPresence) {
             partition = "panel_proximity|v1"
             val learned = learning.learnedLease(partition, MIN_AUTO_SLEEP_LEASE_MS)
             if (policy == null) {
-                policy = AutoSleepPolicyReducer.initial(
+                policy = newPolicy(
                     setOf(LOCAL_SOURCE), AutoSleepPolicyConfig(learnedLeaseMs = learned.leaseMs),
                 )
                 applyPanelPresence(null, eventTime())
@@ -675,7 +718,7 @@ internal class AutoSleepController private constructor(
     private fun installTouchInactivity(epoch: Long) {
         partition = "touch_inactivity"
         if (policy == null) {
-            policy = AutoSleepPolicyReducer.initial(
+            policy = newPolicy(
                 setOf(LOCAL_SOURCE), AutoSleepPolicyConfig(
                     fixedLeaseMs = configured.touchDelaySeconds.coerceIn(5, 86_400) * 1_000L,
                     qualifiedProximityExtensionMs = 0L,
@@ -770,7 +813,7 @@ internal class AutoSleepController private constructor(
                 append("|v1")
             }
             val learned = learning.learnedLease(partition, next.learnedLeaseMs)
-            policy = AutoSleepPolicyReducer.initial(
+            policy = newPolicy(
                 states.keys, AutoSleepPolicyConfig(learnedLeaseMs = learned.leaseMs, startsAsleep = startsAsleep),
             )
             decision = null
@@ -982,7 +1025,9 @@ internal class AutoSleepController private constructor(
                     onScreenChanged(false)
                 }
             }
-            next.output != AutoSleepOutput.ALLOW_SLEEP && screen.isIntendedOff() && !usesPanelPresence -> {
+            // A hold by room lights alone never wakes: only a light's observed off-to-on does ([wakeForLight]).
+            next.output != AutoSleepOutput.ALLOW_SLEEP && next.reason != AutoSleepReason.ROOM_LIGHT_ON &&
+                screen.isIntendedOff() && !usesPanelPresence -> {
                 val epoch = automaticEpoch
                 if (epoch == null) {
                     val generation = rearmOffGeneration
@@ -1022,6 +1067,64 @@ internal class AutoSleepController private constructor(
                 suppressionSawAllOff = false
                 rearmOffGeneration = null
             }
+        }
+    }
+
+    /** A new policy starts from the lights as they are: that is hydration, never an edge. */
+    private fun newPolicy(sourceIds: Set<String>, config: AutoSleepPolicyConfig): AutoSleepPolicyState =
+        AutoSleepPolicyReducer.initial(sourceIds, config).copy(lights = roomLightStates)
+
+    /**
+     * The counted lights, from [next] or (null) the last snapshot under the current configuration. They count only
+     * while Auto sleep and Room lights count as presence are on, in every Presence mode; a stream that is not live
+     * leaves each one unavailable. A light's observed off-to-on, counted by the stream, wakes the screen.
+     */
+    private fun applyLights(next: HaRoomLightSnapshot?) {
+        next?.let { latestLights = it }
+        val snapshot = latestLights
+        val counting = configured.enabled && configured.roomLights && snapshot != null
+        val states = if (!counting) emptyMap() else snapshot!!.sourceIds.associateWith { id ->
+            if (!snapshot.live) AutoSleepSourceState.UNAVAILABLE else when (snapshot.states[id]) {
+                HaLightValue.ON -> AutoSleepSourceState.ON
+                HaLightValue.OFF -> AutoSleepSourceState.OFF
+                else -> AutoSleepSourceState.UNAVAILABLE
+            }
+        }
+        val edge = next != null && seenLightEdges >= 0L && next.onEdges > seenLightEdges
+        if (next != null) seenLightEdges = next.onEdges
+        val wasLit = roomLightStates.values.any { it == AutoSleepSourceState.ON }
+        val lit = states.values.any { it == AutoSleepSourceState.ON }
+        if (states != roomLightStates) {
+            roomLightStates = states
+            if (policy != null) reduce(AutoSleepEvent.LightsChanged(eventTime(), states), actuate = wasLit != lit)
+        }
+        if (edge && counting && snapshot!!.live && lit) wakeForLight()
+    }
+
+    /**
+     * A counted light turned on: the room is occupied again, as a Home Assistant activity edge is. It wakes the
+     * screen whoever put it to sleep, the owner included; the next touch or the next light edge is the owner's way
+     * back from a manual off that a light then left alone.
+     */
+    private fun wakeForLight() {
+        if (admission != Admission.OPEN || !configured.enabled || !screen.isIntendedOff()) return
+        val epoch = automaticEpoch
+        val admit = { configured.enabled && admission == Admission.OPEN }
+        val result = if (epoch != null) screen.wakeAutomaticallyIfOwned(epoch, admit) else {
+            val generation = screen.currentOffGeneration() ?: return
+            screen.wakeIfStillDark(generation, admit)
+        }
+        when (result) {
+            WakeOutcome.WOKEN -> {
+                automaticEpoch = null
+                rearmOffGeneration = null
+                manualSuppression = false
+                suppressionSawAllOff = false
+                lightWakePending = true
+                onScreenChanged(true)
+            }
+            WakeOutcome.STALE_GENERATION, WakeOutcome.ALREADY_ON -> if (epoch != null) automaticEpoch = null
+            WakeOutcome.ACTUATION_FAILED -> Unit
         }
     }
 

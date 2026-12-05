@@ -173,6 +173,8 @@ class PaneldServiceStartupTest {
         assertTrue(configOwnerRefreshPlan(setOf("panel_id")).autoSleep)
         assertTrue(configOwnerRefreshPlan(setOf("presence_mode")).autoSleep)
         assertTrue(configOwnerRefreshPlan(setOf("auto_sleep_touch_delay_seconds")).autoSleep)
+        assertTrue(configOwnerRefreshPlan(setOf("room_lights_presence")).autoSleep)
+        assertTrue(configOwnerRefreshPlan(setOf("presence_light_sources_v1")).autoSleep)
         assertTrue(configOwnerRefreshPlan(setOf("dashboard_package")).rendererTarget)
         assertEquals(
             ConfigOwnerRefreshPlan(false, false, false, false, false, false, false, true),

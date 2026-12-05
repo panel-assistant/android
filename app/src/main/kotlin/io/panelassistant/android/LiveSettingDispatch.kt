@@ -43,6 +43,7 @@ internal enum class LiveSettingEffectOwner(val settingKey: String) {
     IDLE_RETURN("dashboard_idle_return_min"),
     DASHBOARD_FULLSCREEN("dashboard_fullscreen"),
     AUTO_SLEEP_TOUCH_DELAY("auto_sleep_touch_delay_seconds"),
+    ROOM_LIGHTS_PRESENCE(ROOM_LIGHTS_PRESENCE_KEY),
     ;
 
     companion object {
@@ -83,6 +84,7 @@ internal val externalLiveSettingOwners: Map<String, String> = linkedMapOf(
     "dashboard_idle_return" to "dashboard_idle_return_min",
     "dashboard_fullscreen" to "dashboard_fullscreen",
     "auto_sleep_touch_delay" to "auto_sleep_touch_delay_seconds",
+    "room_lights_presence" to ROOM_LIGHTS_PRESENCE_KEY,
 )
 
 /**
@@ -144,6 +146,7 @@ internal interface LiveSettingHandlers {
     fun handleIdleReturn(minutes: Int)
     fun handleDashboardFullscreen(on: Boolean)
     fun handleAutoSleepTouchDelay(seconds: Int)
+    fun handleRoomLightsPresence(on: Boolean)
 }
 
 /** [this] as the kind [T] the [target] takes; any other kind is refused as an invalid value. */
@@ -218,6 +221,7 @@ internal fun dispatchLiveSetting(
         LiveSettingEffectOwner.IDLE_RETURN -> handlers.handleIdleReturn(integer())
         LiveSettingEffectOwner.DASHBOARD_FULLSCREEN -> handlers.handleDashboardFullscreen(on())
         LiveSettingEffectOwner.AUTO_SLEEP_TOUCH_DELAY -> handlers.handleAutoSleepTouchDelay(integer())
+        LiveSettingEffectOwner.ROOM_LIGHTS_PRESENCE -> handlers.handleRoomLightsPresence(on())
     }
 }
 

@@ -328,6 +328,101 @@
       "sourceHash": "4d8fa2ee7835714feea3cc80f75f7b012694800508fd59de772e5d8d57e4b289",
       "state": "machine-cross-checked"
     },
+    "configure.auto_sleep.lights_add": {
+      "text": "Choose a light",
+      "sourceHash": "f0d3c61974a16865c0764bf6602ce3474fd20d9b915aea87748a536ad4e6f35f",
+      "state": "english-fallback"
+    },
+    "configure.auto_sleep.lights_add_placeholder": {
+      "text": "Choose a light…",
+      "sourceHash": "f0e8d28f64d3b76b6ceb2a2850b1e584d6c92652974ee9f2602cc8ce78b742ae",
+      "state": "english-fallback"
+    },
+    "configure.auto_sleep.lights_all_unavailable": {
+      "text": "Every counted light is unavailable, so lights add nothing now.",
+      "sourceHash": "142c20ea0a559fae5ba0f111ec2596fcb282cac756d54285c1aebdf272ee46b5",
+      "state": "english-fallback"
+    },
+    "configure.auto_sleep.lights_area": {
+      "text": "The lights in this panel’s Area are counted.",
+      "sourceHash": "0e866b306fdf02dd6b30da089d852585cf554f0766361f0badb3fd4cf2809871",
+      "state": "english-fallback"
+    },
+    "configure.auto_sleep.lights_area_button": {
+      "text": "Back to the Area’s lights",
+      "sourceHash": "3df419ba6141feffc1eb6fd6cdc0bfabf69058bf685a79e2888b9a65939cf127",
+      "state": "english-fallback"
+    },
+    "configure.auto_sleep.lights_chosen": {
+      "text": "Only the lights you chose are counted.",
+      "sourceHash": "76a589d440c5a7456ea9960d1e816753bad81cd6b8e3d57752c6e88c3c040a3d",
+      "state": "english-fallback"
+    },
+    "configure.auto_sleep.lights_count": {
+      "text": "Count",
+      "sourceHash": "37bac4952becf21ac5838d3c9ba82811bc421c857571e89634dcbe346681d54c",
+      "state": "english-fallback"
+    },
+    "configure.auto_sleep.lights_count_label": {
+      "text": "Count {name}",
+      "sourceHash": "adeb753d407d087babbc3e4727e68e9d2ebe53e8929da48049922b2bf8a180bd",
+      "state": "english-fallback"
+    },
+    "configure.auto_sleep.lights_heading": {
+      "text": "Counted lights",
+      "sourceHash": "f689c6d61c4e558c2e5f529a916b28ade934b719bcf719b258f667f6792fa7d1",
+      "state": "english-fallback"
+    },
+    "configure.auto_sleep.lights_loading": {
+      "text": "Loading lights…",
+      "sourceHash": "bf9f1e653b3cff132cf64c9a280a4d30630fd64eabdfefee4a40d57b79ea48a5",
+      "state": "english-fallback"
+    },
+    "configure.auto_sleep.lights_no_area": {
+      "text": "This panel has no Area, so no light counts. Set its Area or choose lights.",
+      "sourceHash": "8c31b149c0cd158a4ededfb477f0d77e62c89ebf93c26c9114d0f8eecdd74393",
+      "state": "english-fallback"
+    },
+    "configure.auto_sleep.lights_none_in_area": {
+      "text": "No lights found in this panel’s Area. Choose lights instead.",
+      "sourceHash": "7163877124482df56540b6e9754c7c4aa873b56ebe73cad039bda1fb789115a0",
+      "state": "english-fallback"
+    },
+    "configure.auto_sleep.lights_not_counted": {
+      "text": "Not counted",
+      "sourceHash": "31110ef91ad7af6525ba28d272dc5788bdddd86a33564691d0011b35d142313e",
+      "state": "english-fallback"
+    },
+    "configure.auto_sleep.lights_pending": {
+      "text": "Waiting for Panel Assistant to list this panel’s lights…",
+      "sourceHash": "c0f7fb001bcce83e986132a9ef8163e5dde4dc5c4f0674362764fc3e69cbe114",
+      "state": "english-fallback"
+    },
+    "configure.auto_sleep.lights_save_failed": {
+      "text": "Could not save the light choice.",
+      "sourceHash": "600acc2fdf74ee096a49df2d22e52b39327827d6a4fbb6807d292c2049cefd59",
+      "state": "english-fallback"
+    },
+    "configure.auto_sleep.lights_state_off": {
+      "text": "Off",
+      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
+      "state": "english-fallback"
+    },
+    "configure.auto_sleep.lights_state_on": {
+      "text": "On",
+      "sourceHash": "130011756125313c72f2cab730db4347e2841526d236a89cb25f38789fa49229",
+      "state": "english-fallback"
+    },
+    "configure.auto_sleep.lights_too_old": {
+      "text": "Update Panel Assistant to count room lights.",
+      "sourceHash": "e9ed4751d90c286537e7649f39d00616d4eb3ca745ce610f7f822a8cbb10be94",
+      "state": "english-fallback"
+    },
+    "configure.auto_sleep.lights_unavailable": {
+      "text": "The light list is unavailable.",
+      "sourceHash": "2448e57ae17def04f264299853b5f2550b51a5aca1507e4b82e44535145511aa",
+      "state": "english-fallback"
+    },
     "configure.auto_sleep.manual_override": {
       "text": "Manuelle Übersteuerung: {state}",
       "sourceHash": "4bc8faafa960b63173114d6ddc443e477303a41f4e648438e74c819aec55edb1",
@@ -612,6 +707,11 @@
       "text": "Verbindung wird erneuert",
       "sourceHash": "afb118fcb16c3727d83bb343ea009c7367ed3c0e6de14a5dcdb3fff5bab6edf5",
       "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.value.room_light_on": {
+      "text": "Room light on",
+      "sourceHash": "83f67bebf559c038f491a3e0b5be97d4c2cab7813351dd10408c8d2ae0a7fce7",
+      "state": "english-fallback"
     },
     "configure.auto_sleep.value.source_active": {
       "text": "Quelle aktiv",
@@ -10732,6 +10832,21 @@
       "text": "Raumluftfeuchtigkeit vom Klimasensor.",
       "sourceHash": "bbd12dbcdf9562005a6f6db920aef531ee0cdf0286244dec929a88e66f6a678d",
       "state": "machine-cross-checked"
+    },
+    "settings.room_lights_presence.help": {
+      "text": "While Auto-sleep is on, a counted light that is on counts as someone being there, in every Presence mode. A counted light turning on wakes the screen; when every counted light is off and nothing else sees anyone, the screen goes off, but not within the touch delay of the last touch. Counted lights are the lights in this panel’s Area, or the lights you choose. Has no effect while Auto-sleep is off.",
+      "sourceHash": "c8c975a6c3ff233aa7cb3c755b0e5d1d825d93c7d4a389e74ea3102736f04bd9",
+      "state": "english-fallback"
+    },
+    "settings.room_lights_presence.label": {
+      "text": "Room lights count as presence",
+      "sourceHash": "b09a1b6939c7389c6e5169275f8229056cd85f305a340a17f0d5d69f7ae0f3af",
+      "state": "english-fallback"
+    },
+    "settings.room_lights_presence.summary": {
+      "text": "Keep the screen on while a light in this room is on.",
+      "sourceHash": "57cae22f285702e68ee655da4fc8c6d9ae56ae706ccc1204d72c63eff3957b3a",
+      "state": "english-fallback"
     },
     "settings.room_temp.help": {
       "sourceHash": "2a8c03beb176b893b0247b5d18d1686427c619d12d605beebf824c1e8fbcb79c",

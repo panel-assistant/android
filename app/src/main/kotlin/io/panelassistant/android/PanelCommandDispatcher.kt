@@ -892,6 +892,15 @@ internal class PanelCommandDispatcher(
         core.reconcile("auto_sleep_touch_delay")
     }
 
+    override fun handleRoomLightsPresence(on: Boolean) {
+        check(config.commitRaw(requireNotNull(SettingsRegistry.spec(ROOM_LIGHTS_PRESENCE_KEY)), on.toString())) {
+            "room lights presence could not be persisted"
+        }
+        // The lights offer, its stream demand and the policy's light sources follow the switch.
+        onAutoSleepInputsChanged()
+        core.reconcile("room_lights_presence")
+    }
+
     private fun handleNavigate(target: String) {
         // Local navigation only: strip any scheme + host so an external URL can't be pushed (the HA
         // Companion opens a disorienting in-app WebView for those). We keep just the path.

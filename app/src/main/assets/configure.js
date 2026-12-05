@@ -105,6 +105,7 @@
       cfg.loadAutoBrightnessData(true);
     }
     if (any(["auto_sleep", "presence_mode"]) && !haChanged) cfg.invalidateAutoSleepData(false);
+    if ((haChanged || any(["auto_sleep", "room_lights_presence", "ha_area"])) && cfg.invalidateRoomLights) cfg.invalidateRoomLights();
     if ((haChanged || any(["auto_sleep", "presence_mode"])) && cfg.values.auto_sleep === "true") setTimeout(cfg.loadAutoSleepData, 0);
     if (haChanged) {
       cfg.scheduleAutoSleepPrerequisite();

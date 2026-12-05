@@ -726,6 +726,23 @@
         "responses": { "200": { "description": "Choice saved and source rediscovery started" }, "400": { "description": "Malformed request" }, "409": { "description": "Auto-sleep runtime unavailable" }, "500": { "description": "Durable state commit failed" } }
       }
     },
+    "/api/v1/auto-sleep/light-sources": {
+      "get": { "summary": "List the room lights that count as presence for auto-sleep", "description": "Returns why no light counts (phase off, pending, unsupported, no_area, no_lights or counting), the mode (area or chosen), the Area name, the lights Panel Assistant lists for this panel with whether each counts and its live state, the owner's chosen lights, missing chosen ids and, when Panel Assistant can list them, every light the owner may choose. An older Panel Assistant is the unsupported phase, never an error. Browser requests must pass same-origin Fetch Metadata admission; headerless LAN automation remains supported.", "tags": ["display"],
+        "responses": { "200": { "description": "phase, mode, area_name, lights (entity_id, name, area_name, included, state on/off/unavailable/excluded), chosen (entity_id, name, area_name, missing), missing, candidates_available and candidates (entity_id, name, area_name)" }, "403": { "description": "Cross-origin or unverifiable browser request refused" } }
+      }
+    },
+    "/api/v1/auto-sleep/light-sources/choose": {
+      "post": { "summary": "Choose the room lights that count as presence", "description": "Persists an ordered list of light entity ids from any area. Any choice replaces the lights in the panel's Area; an empty list returns to them.", "tags": ["display"],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["entity_ids"], "properties": { "entity_ids": { "type": "array", "maxItems": 16, "items": { "type": "string", "pattern": "^light\\.[a-z0-9_]+$" } } } } } } },
+        "responses": { "200": { "description": "Choice saved and restated to Panel Assistant" }, "400": { "description": "Malformed request" }, "409": { "description": "Auto-sleep runtime unavailable" }, "500": { "description": "Durable state commit failed" } }
+      }
+    },
+    "/api/v1/auto-sleep/light-sources/include": {
+      "post": { "summary": "Count or stop counting one of the Area's lights", "description": "Persists an idempotent inclusion decision for one light Panel Assistant lists in the panel's Area, in the same exclusion memory as the Area's presence sensors.", "tags": ["display"],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["entity_id", "included"], "properties": { "entity_id": { "type": "string", "pattern": "^light\\.[a-z0-9_]+$" }, "included": { "type": "boolean" } } } } } },
+        "responses": { "200": { "description": "Inclusion saved" }, "400": { "description": "Malformed request" }, "409": { "description": "Not one of the Area's lights, or chosen lights are in use" }, "500": { "description": "Durable state commit failed" } }
+      }
+    },
     "/api/v1/auto-brightness/history": {
       "get": { "summary": "Seven-day ambient-light learning projection", "description": "Returns bounded aggregate lux buckets and the learned expected pattern. A sensitivity override previews proposed brightness without changing config. Browser requests must pass same-origin Fetch Metadata admission; headerless LAN automation remains supported.", "tags": ["display"],
         "parameters": [

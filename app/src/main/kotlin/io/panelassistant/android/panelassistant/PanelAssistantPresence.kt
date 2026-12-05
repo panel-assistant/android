@@ -129,7 +129,6 @@ internal sealed interface PanelAssistantPresenceStated {
 internal object PanelAssistantPresenceStore {
     /** `device_local_` and unregistered in Config: never exported, never restored. */
     internal const val PREF = "device_local_pa_presence"
-    private const val VERSION = 1
 
     /** The inputs the panel states; exclusions stay on the panel and are never sent. */
     data class Request(val area: String?, val sources: List<String>) {
@@ -145,30 +144,27 @@ internal object PanelAssistantPresenceStore {
         }
     }
 
-    private val listeners = CopyOnWriteArraySet<() -> Unit>()
-    private val lock = Any()
-
-    /** The session whose hello was stored; only its pushes change the result. Never persisted. */
-    @Volatile private var statedSession: String? = null
-
-    /** The request that session last stated and Panel Assistant acknowledged. */
-    @Volatile private var sessionRequest: Request? = null
-
-    /** Moves with every change of [sessionRequest]; a push carries the value current when it arrived. */
-    @Volatile private var requestEpoch = 0L
+    private val store = PanelAssistantStatedStore(
+        payloadKey = "presence",
+        parse = PanelAssistantPresenceResult::parse,
+        chosen = PanelAssistantPresenceResult::chosen,
+        currentRequest = ::request,
+        readRecord = Config::panelAssistantPresenceRecord,
+        commitRecord = Config::commitPanelAssistantPresence,
+    )
 
     /** The `args` key a push's arrival stamp travels under; panel-local, never on the wire. */
-    const val STAMP = "_panel_request_epoch"
+    const val STAMP = PanelAssistantStatedStore.STAMP
 
     /**
      * Taken when a push arrives on the session, in frame order with the acknowledgements: a push Panel Assistant
      * sent for a request the panel has since restated carries an older stamp and is not stored for the new one.
      */
-    fun requestStamp(): Long = requestEpoch
+    fun requestStamp(): Long = store.requestStamp()
 
-    fun addListener(listener: () -> Unit) { listeners += listener }
+    fun addListener(listener: () -> Unit) = store.addListener(listener)
 
-    fun removeListener(listener: () -> Unit) { listeners -= listener }
+    fun removeListener(listener: () -> Unit) = store.removeListener(listener)
 
     /** The request this panel makes now; null when Auto sleep does not use Home Assistant presence. */
     fun request(config: Config): Request? {
@@ -177,41 +173,113 @@ internal object PanelAssistantPresenceStore {
     }
 
     /** The hello's `presence` offer; `held` names the stored result only when it answers this same request. */
-    fun offer(config: Config): JSONObject? {
-        val request = request(config) ?: return null
-        val held = (stated(config, request) as? PanelAssistantPresenceStated.Held)?.result?.digest
-        return request.json().put("version", VERSION).put("held", held ?: JSONObject.NULL)
-    }
+    fun offer(config: Config): JSONObject? = store.offer(config) { it.digest }
 
     /** What is held for [request] (default: the current one) by this account. */
-    fun stated(config: Config, request: Request? = request(config)): PanelAssistantPresenceStated {
-        request ?: return PanelAssistantPresenceStated.Pending
-        val record = record(config) ?: return PanelAssistantPresenceStated.Pending
-        if (Request.of(record.optJSONObject("request")) != request) return PanelAssistantPresenceStated.Pending
-        if (record.optBoolean("unsupported")) return PanelAssistantPresenceStated.Unsupported
-        return PanelAssistantPresenceResult.parse(record.optJSONObject("result"))
-            ?.let(PanelAssistantPresenceStated::Held) ?: PanelAssistantPresenceStated.Pending
-    }
+    fun stated(config: Config, request: Request? = request(config)): PanelAssistantPresenceStated =
+        when (val stated = store.stated(config, request)) {
+            PanelAssistantStated.Pending -> PanelAssistantPresenceStated.Pending
+            PanelAssistantStated.Unsupported -> PanelAssistantPresenceStated.Unsupported
+            is PanelAssistantStated.Held -> PanelAssistantPresenceStated.Held(stated.result)
+        }
 
     /**
      * An accepted hello on session [token]: it binds the session whether or not it made an offer. With an offer, a
      * reply without `presence` is a Panel Assistant that serves none; a full result replaces the stored one; a reply
      * that names the held digest, or only that the result is being worked out, keeps what is held for that request.
      */
+    fun hello(config: Config, token: String, offered: JSONObject?, reply: JSONObject?, replied: Boolean) =
+        store.hello(config, token, offered, reply, replied)
+
+    /**
+     * Panel Assistant answered a restated request on session [token]: acknowledged (`code` null), or refused. A
+     * Panel Assistant that does not know the command serves no presence.
+     */
+    fun restated(config: Config, token: String, offered: JSONObject?, code: String?) =
+        store.restated(config, token, offered, code)
+
+    /**
+     * A `presence.update` push on session [token]: stored only for the session whose hello was stored, for the
+     * request it last stated when the push arrived ([requestStamp]), while [admit] holds, and only when the
+     * result's mode answers that request.
+     */
+    fun push(config: Config, args: JSONObject, token: String, admit: () -> Boolean): Boolean =
+        store.push(config, args, token, admit)
+}
+
+/** What Panel Assistant has stated for one of the panel's requests (presence or lights). */
+internal sealed interface PanelAssistantStated<out R> {
+    /** Nothing yet for this request: the hello or the push is still to come. */
+    data object Pending : PanelAssistantStated<Nothing>
+
+    /** The connected Panel Assistant serves none of this kind: no result will come. */
+    data object Unsupported : PanelAssistantStated<Nothing>
+
+    data class Held<R>(val result: R) : PanelAssistantStated<R>
+}
+
+/**
+ * One request the panel states in its hello and restates on its session, and the last result Panel Assistant stated
+ * for it, kept per account in a device-local record. Presence (section 28) and lights share this one definition:
+ * a hello replaces the record; a push merges only from the session whose hello was stored, for the request that
+ * session last stated, and only when the result's mode answers that request.
+ */
+internal class PanelAssistantStatedStore<R : Any>(
+    /** The push `args` key that carries the result. */
+    private val payloadKey: String,
+    private val parse: (JSONObject?) -> R?,
+    /** The result answers a chosen-sources request rather than an Area one. */
+    private val chosen: (R) -> Boolean,
+    private val currentRequest: (Config) -> PanelAssistantPresenceStore.Request?,
+    private val readRecord: (Config) -> String,
+    private val commitRecord: (Config, String) -> Boolean,
+) {
+    private val listeners = CopyOnWriteArraySet<() -> Unit>()
+    private val lock = Any()
+
+    /** The session whose hello was stored; only its pushes change the result. Never persisted. */
+    @Volatile private var statedSession: String? = null
+
+    /** The request that session last stated and Panel Assistant acknowledged. */
+    @Volatile private var sessionRequest: PanelAssistantPresenceStore.Request? = null
+
+    /** Moves with every change of [sessionRequest]; a push carries the value current when it arrived. */
+    @Volatile private var requestEpoch = 0L
+
+    fun requestStamp(): Long = requestEpoch
+
+    fun addListener(listener: () -> Unit) { listeners += listener }
+
+    fun removeListener(listener: () -> Unit) { listeners -= listener }
+
+    fun offer(config: Config, digest: (R) -> String): JSONObject? {
+        val request = currentRequest(config) ?: return null
+        val held = (stated(config, request) as? PanelAssistantStated.Held)?.result?.let(digest)
+        return request.json().put("version", VERSION).put("held", held ?: JSONObject.NULL)
+    }
+
+    fun stated(config: Config, request: PanelAssistantPresenceStore.Request? = currentRequest(config)): PanelAssistantStated<R> {
+        request ?: return PanelAssistantStated.Pending
+        val record = record(config) ?: return PanelAssistantStated.Pending
+        if (PanelAssistantPresenceStore.Request.of(record.optJSONObject("request")) != request) return PanelAssistantStated.Pending
+        if (record.optBoolean("unsupported")) return PanelAssistantStated.Unsupported
+        return parse(record.optJSONObject("result"))?.let { PanelAssistantStated.Held(it) } ?: PanelAssistantStated.Pending
+    }
+
     fun hello(config: Config, token: String, offered: JSONObject?, reply: JSONObject?, replied: Boolean) {
-        val request = Request.of(offered)
+        val request = PanelAssistantPresenceStore.Request.of(offered)
         synchronized(lock) {
             statedSession = token
             sessionRequest = request
             requestEpoch++
         }
         request ?: return
-        val result = PanelAssistantPresenceResult.parse(reply)
+        val result = parse(reply)
         val changed = synchronized(lock) {
             when {
                 !replied || reply == null -> commit(config, request, null, unsupported = true)
                 result != null -> commit(config, request, reply, unsupported = false)
-                stated(config, request) is PanelAssistantPresenceStated.Held -> {
+                stated(config, request) is PanelAssistantStated.Held -> {
                     val record = record(config)
                     commit(config, request, record?.optJSONObject("result"), unsupported = false)
                 }
@@ -221,12 +289,8 @@ internal object PanelAssistantPresenceStore {
         if (changed) notifyListeners()
     }
 
-    /**
-     * Panel Assistant answered a restated request on session [token]: acknowledged (`code` null), or refused. A
-     * Panel Assistant that does not know the command serves no presence.
-     */
     fun restated(config: Config, token: String, offered: JSONObject?, code: String?) {
-        val request = Request.of(offered)
+        val request = PanelAssistantPresenceStore.Request.of(offered)
         val changed = synchronized(lock) {
             if (token != statedSession) return
             if (code == null) {
@@ -240,20 +304,15 @@ internal object PanelAssistantPresenceStore {
         if (changed) notifyListeners()
     }
 
-    /**
-     * A `presence.update` push on session [token]: stored only for the session whose hello was stored, for the
-     * request it last stated when the push arrived ([requestStamp]), while [admit] holds, and only when the
-     * result's mode answers that request.
-     */
     fun push(config: Config, args: JSONObject, token: String, admit: () -> Boolean): Boolean {
-        val json = args.optJSONObject("presence") ?: return false
-        val result = PanelAssistantPresenceResult.parse(json) ?: return false
+        val json = args.optJSONObject(payloadKey) ?: return false
+        val result = parse(json) ?: return false
         val stored = synchronized(lock) {
             val request = sessionRequest
             if (token != statedSession || request == null || args.optLong(STAMP, -1L) != requestEpoch || !admit()) {
                 return@synchronized false
             }
-            if (result.chosen != request.sources.isNotEmpty()) return@synchronized false
+            if (chosen(result) != request.sources.isNotEmpty()) return@synchronized false
             commit(config, request, json, unsupported = false)
             true
         }
@@ -262,23 +321,30 @@ internal object PanelAssistantPresenceStore {
     }
 
     private fun record(config: Config): JSONObject? = runCatching {
-        JSONObject(config.panelAssistantPresenceRecord())
+        JSONObject(readRecord(config))
     }.getOrNull()?.takeIf { it.optString("owner") == HaConnectionRoutes.ownerKey(config) }
 
     /** Caller holds [lock]; true when the stored record changed. */
-    private fun commit(config: Config, request: Request, result: JSONObject?, unsupported: Boolean): Boolean {
+    private fun commit(config: Config, request: PanelAssistantPresenceStore.Request, result: JSONObject?, unsupported: Boolean): Boolean {
         val record = JSONObject()
             .put("owner", HaConnectionRoutes.ownerKey(config))
             .put("request", request.json())
             .put("result", result ?: JSONObject.NULL)
             .put("unsupported", unsupported)
             .toString()
-        if (record == config.panelAssistantPresenceRecord()) return false
-        return config.commitPanelAssistantPresence(record)
+        if (record == readRecord(config)) return false
+        return commitRecord(config, record)
     }
 
     private fun notifyListeners() {
         listeners.forEach { listener -> runCatching { listener() } }
+    }
+
+    companion object {
+        private const val VERSION = 1
+
+        /** The `args` key a push's arrival stamp travels under; panel-local, never on the wire. */
+        const val STAMP = "_panel_request_epoch"
     }
 }
 
@@ -298,6 +364,7 @@ internal interface PanelAssistantHaReads {
         const val PRESENCE_HISTORY = "presence_history"
         const val LUX_SOURCES = "lux_sources"
         const val LUX_HISTORY = "lux_history"
+        const val LIGHT_SOURCES = "light_sources"
         const val CODE_NO_SESSION = "session_unavailable"
         const val CODE_TIMEOUT = "timeout"
         const val CODE_SESSION_CLOSED = "session_closed"
@@ -312,40 +379,61 @@ internal interface PanelAssistantHaReads {
 }
 
 /**
- * The panel's own requests on its Panel Assistant session: `panel_assistant/presence` restating its presence
- * request, and `panel_assistant/ha_read`. A read made while no session is open fails at once, or, when it asks to,
- * waits for the next one within its timeout; one sent on a session that ends fails. The transport owner is the only sender: it takes each frame
- * with [next] and hands every result frame to [result].
+ * The panel's own requests on its Panel Assistant session: `panel_assistant/presence` and `panel_assistant/lights`
+ * restating its presence and lights requests, and `panel_assistant/ha_read`. A read made while no session is open
+ * fails at once, or, when it asks to, waits for the next one within its timeout; one sent on a session that ends
+ * fails. The transport owner is the only sender: it takes each frame with [next] and hands every result frame to
+ * [result].
  */
 internal class PanelAssistantSessionRequests(
     private val offer: () -> JSONObject?,
-    private val onRestated: (token: String, offered: JSONObject?, code: String?) -> Unit = { _, _, _ -> },
+    /** The lights offer; restated on its own command, beside presence and never inside it. */
+    lightsOffer: () -> JSONObject? = { null },
+    onLightsRestated: (token: String, offered: JSONObject?, code: String?) -> Unit = { _, _, _ -> },
+    onRestated: (token: String, offered: JSONObject?, code: String?) -> Unit = { _, _, _ -> },
 ) : PanelAssistantHaReads {
     val wake = Channel<Unit>(Channel.CONFLATED)
 
+    /** One restated request: its offer, the command and field it travels in, and who hears the answer. */
+    private class Restatement(
+        val offer: () -> JSONObject?,
+        val command: String,
+        val field: String,
+        val onRestated: (token: String, offered: JSONObject?, code: String?) -> Unit,
+    ) {
+        /** The request (without `held`) Panel Assistant holds for this session, as text: the hello's, or the last acknowledged. */
+        var stated: String? = null
+        /** A restatement sent or queued and not yet answered. */
+        var restating: String? = null
+    }
+
+    private val presence = Restatement(offer, PanelAssistantTransportProtocol.COMMAND_PRESENCE, "presence", onRestated)
+    private val lights = Restatement(lightsOffer, PanelAssistantTransportProtocol.COMMAND_LIGHTS, "lights", onLightsRestated)
+    private val restatements = listOf(presence, lights)
+
     private sealed interface Pending {
         class Read(val kind: String, val args: JSONObject, val answer: CompletableDeferred<JSONObject>) : Pending
-        class Restate(val token: String, val offer: JSONObject?) : Pending
+        class Restate(val restatement: Restatement, val token: String, val offer: JSONObject?) : Pending
     }
 
     private val lock = Any()
     private var token: String? = null
-    /** The request (without `held`) Panel Assistant holds for this session, as text: the hello's, or the last acknowledged. */
-    private var stated: String? = null
-    /** A restatement sent or queued and not yet answered. */
-    private var restating: String? = null
     private val queue = ArrayDeque<Pending>()
     private val inflight = HashMap<Long, Pending>()
 
-    /** The offer for a hello; never fails the hello. */
+    /** The presence offer for a hello; never fails the hello. */
     fun helloOffer(): JSONObject? = runCatching(offer).getOrNull()
 
-    /** A hello carrying [offered] was accepted as session [session]. */
-    fun open(session: String, offered: JSONObject?) {
+    /** The lights offer for a hello; never fails the hello. */
+    fun helloLightsOffer(): JSONObject? = runCatching(lights.offer).getOrNull()
+
+    /** A hello carrying [offered] (presence) and [lightsOffered] was accepted as session [session]. */
+    fun open(session: String, offered: JSONObject?, lightsOffered: JSONObject? = null) {
         synchronized(lock) {
             token = session
-            stated = requestKey(offered)
-            restating = null
+            presence.stated = requestKey(offered)
+            lights.stated = requestKey(lightsOffered)
+            restatements.forEach { it.restating = null }
         }
         restate()
         wake.trySend(Unit)
@@ -355,26 +443,32 @@ internal class PanelAssistantSessionRequests(
     fun close() {
         val failed = synchronized(lock) {
             token = null
-            stated = null
-            restating = null
+            restatements.forEach {
+                it.stated = null
+                it.restating = null
+            }
             queue.removeAll { it is Pending.Restate }
             inflight.values.toList().also { inflight.clear() }
         }
         failed.forEach { if (it is Pending.Read) it.answer.completeExceptionally(PanelAssistantReadException(PanelAssistantHaReads.CODE_SESSION_CLOSED)) }
     }
 
-    /** The owner's presence inputs may have changed: state them on the open session when they differ. */
+    /** The owner's presence or lights inputs may have changed: state each on the open session when it differs. */
     fun restate() {
-        val next = runCatching(offer).getOrNull()
-        val key = requestKey(next)
-        synchronized(lock) {
-            val current = token ?: return
-            if (key == (restating ?: stated)) return
-            restating = key
-            queue.removeAll { it is Pending.Restate }
-            queue.addLast(Pending.Restate(current, next))
+        var queued = false
+        restatements.forEach { restatement ->
+            val next = runCatching(restatement.offer).getOrNull()
+            val key = requestKey(next)
+            synchronized(lock) {
+                val current = token ?: return
+                if (key == (restatement.restating ?: restatement.stated)) return@forEach
+                restatement.restating = key
+                queue.removeAll { it is Pending.Restate && it.restatement === restatement }
+                queue.addLast(Pending.Restate(restatement, current, next))
+                queued = true
+            }
         }
-        wake.trySend(Unit)
+        if (queued) wake.trySend(Unit)
     }
 
     /** The next request frame to send as message [id] on session [session], or null. */
@@ -387,8 +481,8 @@ internal class PanelAssistantSessionRequests(
                 .put("id", id).put("type", PanelAssistantTransportProtocol.COMMAND_HA_READ)
                 .put("session", session).put("kind", pending.kind)
             is Pending.Restate -> JSONObject()
-                .put("id", id).put("type", PanelAssistantTransportProtocol.COMMAND_PRESENCE)
-                .put("session", session).put("presence", pending.offer ?: JSONObject.NULL)
+                .put("id", id).put("type", pending.restatement.command)
+                .put("session", session).put(pending.restatement.field, pending.offer ?: JSONObject.NULL)
         }.toString()
     }
 
@@ -406,15 +500,16 @@ internal class PanelAssistantSessionRequests(
                 pending.answer.completeExceptionally(PanelAssistantReadException(code))
             }
             is Pending.Restate -> {
+                val restatement = pending.restatement
                 // Held only once acknowledged; a refusal leaves it unstated, so the next change states it again.
                 synchronized(lock) {
                     val key = requestKey(pending.offer)
                     if (token == pending.token) {
-                        if (code == null) stated = key
-                        if (restating == key) restating = null
+                        if (code == null) restatement.stated = key
+                        if (restatement.restating == key) restatement.restating = null
                     }
                 }
-                runCatching { onRestated(pending.token, pending.offer, code) }
+                runCatching { restatement.onRestated(pending.token, pending.offer, code) }
             }
         }
         return true
