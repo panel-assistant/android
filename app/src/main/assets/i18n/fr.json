@@ -1959,9 +1959,9 @@
       "state": "machine-cross-checked"
     },
     "configure.system.central.adb_keep_off_network_adb": {
-      "text": "Set when Network ADB was turned on.",
+      "text": "Défini lors de l’activation d’ADB réseau.",
       "sourceHash": "b6f031194f9d2c73b5758693b57c566772a5576cca4ea5963138332e569f7857",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.tab.advanced": {
       "text": "Avancé",
@@ -2016,6 +2016,36 @@
     "configure.validation.whole_range": {
       "text": "{label} doit être un nombre entier compris entre {min} et {max}.",
       "sourceHash": "f50400f2dd16ee35194f64bbdd54ea514a8d29ac8ff70edfa9af83e7df2b8ec3",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.change": {
+      "text": "Modifier dans « All panels »",
+      "sourceHash": "e5ff31f994a1ccd1d116b4f8dee2374e0057ed27d1dc08591d5d30d4c24e0dbf",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.chosen": {
+      "text": "Choisis pour tous les panneaux.",
+      "sourceHash": "f8ddbf6c0cc20b83948b891d7b023703a8dd6979155a87802c6e7374e8afa4d8",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.off": {
+      "text": "Désactivé",
+      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.on": {
+      "text": "Activé",
+      "sourceHash": "130011756125313c72f2cab730db4347e2841526d236a89cb25f38789fa49229",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.stop_word": {
+      "text": "Mot d’arrêt",
+      "sourceHash": "bb8f307d8c38b68b8aa9279862f49272db3c3033bab7a5ab9aa8ce310c8dffcd",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.wake_words": {
+      "text": "Mots d’activation",
+      "sourceHash": "f5f0563199a5b4036385d27a248bbd762d55e3ce50e2ece6c2f15d903d1f9b31",
       "state": "machine-cross-checked"
     },
     "configure.voice.configure_wake_word_first": {
@@ -2146,6 +2176,11 @@
     "configure.voice.tuning.cancelled": {
       "text": "Annulé. Les réglages sont comme avant.",
       "sourceHash": "a9d6b965359b47a782f9cbbfdc34fb1f3e47b8d5a42963250b12a6463c1d6bc8",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.tuning.intro": {
+      "text": "Réglez le gain et la sensibilité au mot d’activation pour cette pièce en quatre étapes rapides.",
+      "sourceHash": "1df7f963b24f71d9f6347a911d242630e7fd46f613552bdd4c99257d8c7f034d",
       "state": "machine-cross-checked"
     },
     "configure.voice.tuning.last_heard": {
@@ -2384,8 +2419,8 @@
       "state": "machine-cross-checked"
     },
     "configure.voice.tuning.title": {
-      "text": "Réglage du microphone",
-      "sourceHash": "638873145d7801932a520590c4fbb735bb9c1c46d330fa43ca8e960aa90522b4",
+      "text": "Micro",
+      "sourceHash": "186352a881d0550e2da1f74e5c317770702bc2a0f9c3da69a10e27c14a217bac",
       "state": "machine-cross-checked"
     },
     "configure.voice.tuning.wake_done": {
@@ -12309,9 +12344,9 @@
       "state": "machine-cross-checked"
     },
     "settings.rest_api.help": {
-      "text": "**What it is:** the panel's HTTP API, which your own scripts and tools can call on port 8888. Panel Assistant does not need it: it manages the panel over its own connection to Home Assistant.\n\n**When it is off:** it stays available while Panel Assistant sets the panel up, and switches off once Panel Assistant 1.1 or later manages the panel. If you signed in with your own Home Assistant account and Panel Assistant verified the connection, removing the panel from Panel Assistant can turn the API back on until you set the panel up again. This setting still shows Off. With managed setup, the API stays off after removal.\n\n**Turning it on:** anyone on your network can then call it, with no password.",
+      "text": "**De quoi s’agit-il ?** De l’API HTTP du panneau pour vos scripts et outils (port 8888). Panel Assistant s’en passe et gère le panneau via sa propre connexion à Home Assistant.\n\n**Option désactivée :** Elle reste disponible pendant la configuration avec Panel Assistant et se coupe dès que Panel Assistant 1.1 ou ultérieur gère le panneau. Si vous vous êtes connecté avec votre propre compte Home Assistant et que Panel Assistant a vérifié la connexion, retirer le panneau de Panel Assistant peut réactiver l’API jusqu’à la prochaine configuration. L’option affiche toujours « Désactivé ». En configuration gérée, l’API reste désactivée après le retrait.\n\n**Si vous l’activez :** Toute personne sur votre réseau peut l’appeler sans mot de passe.",
       "sourceHash": "d7571eaa6b84a52fa9acb9dc3ba419bcdc04cce622b5d08c671e5bd08557ec44",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.rest_api.label": {
       "text": "REST API",

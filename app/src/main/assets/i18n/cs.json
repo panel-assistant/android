@@ -1964,9 +1964,9 @@
       "state": "machine-cross-checked"
     },
     "configure.system.central.adb_keep_off_network_adb": {
-      "text": "Set when Network ADB was turned on.",
+      "text": "Nastaveno při zapnutí Síťového ADB.",
       "sourceHash": "b6f031194f9d2c73b5758693b57c566772a5576cca4ea5963138332e569f7857",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.tab.advanced": {
       "text": "Pokročilé",
@@ -2016,6 +2016,36 @@
     "configure.validation.range": {
       "text": "{label} musí být v rozmezí {min} a {max}.",
       "sourceHash": "054c9181365746dd56b7fd3565f1e9a019456a996732f3d0caff9184baa22585",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.change": {
+      "text": "Změnit v sekci All panels",
+      "sourceHash": "e5ff31f994a1ccd1d116b4f8dee2374e0057ed27d1dc08591d5d30d4c24e0dbf",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.chosen": {
+      "text": "Vybráno pro všechny panely.",
+      "sourceHash": "f8ddbf6c0cc20b83948b891d7b023703a8dd6979155a87802c6e7374e8afa4d8",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.off": {
+      "text": "Vypnuto",
+      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.on": {
+      "text": "Zapnuto",
+      "sourceHash": "130011756125313c72f2cab730db4347e2841526d236a89cb25f38789fa49229",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.stop_word": {
+      "text": "Zastavovací slovo",
+      "sourceHash": "bb8f307d8c38b68b8aa9279862f49272db3c3033bab7a5ab9aa8ce310c8dffcd",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.wake_words": {
+      "text": "Aktivační slova",
+      "sourceHash": "f5f0563199a5b4036385d27a248bbd762d55e3ce50e2ece6c2f15d903d1f9b31",
       "state": "machine-cross-checked"
     },
     "configure.voice.configure_wake_word_first": {
@@ -2126,6 +2156,11 @@
     "configure.voice.tuning.cancelled": {
       "text": "Zrušeno. Nastavení jsou jako předtím.",
       "sourceHash": "a9d6b965359b47a782f9cbbfdc34fb1f3e47b8d5a42963250b12a6463c1d6bc8",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.tuning.intro": {
+      "text": "Ve čtyřech krátkých krocích nastavíte pro tuto místnost zesílení a citlivost na aktivační slovo.",
+      "sourceHash": "1df7f963b24f71d9f6347a911d242630e7fd46f613552bdd4c99257d8c7f034d",
       "state": "machine-cross-checked"
     },
     "configure.voice.tuning.last_heard": {
@@ -2364,8 +2399,8 @@
       "state": "machine-cross-checked"
     },
     "configure.voice.tuning.title": {
-      "text": "Ladění mikrofonu",
-      "sourceHash": "638873145d7801932a520590c4fbb735bb9c1c46d330fa43ca8e960aa90522b4",
+      "text": "Mikrofon",
+      "sourceHash": "186352a881d0550e2da1f74e5c317770702bc2a0f9c3da69a10e27c14a217bac",
       "state": "machine-cross-checked"
     },
     "configure.voice.tuning.wake_done": {
@@ -12309,9 +12344,9 @@
       "state": "machine-cross-checked"
     },
     "settings.rest_api.help": {
-      "text": "**What it is:** the panel's HTTP API, which your own scripts and tools can call on port 8888. Panel Assistant does not need it: it manages the panel over its own connection to Home Assistant.\n\n**When it is off:** it stays available while Panel Assistant sets the panel up, and switches off once Panel Assistant 1.1 or later manages the panel. If you signed in with your own Home Assistant account and Panel Assistant verified the connection, removing the panel from Panel Assistant can turn the API back on until you set the panel up again. This setting still shows Off. With managed setup, the API stays off after removal.\n\n**Turning it on:** anyone on your network can then call it, with no password.",
+      "text": "**Co je to?** HTTP API panelu, které můžete volat z vlastních skriptů a nástrojů na portu 8888. Panel Assistant toto rozhraní nepotřebuje. Panel spravuje přes vlastní připojení k Home Assistant.\n\n**Co se děje, když je volba vypnutá?** Rozhraní zůstává dostupné po dobu, kdy Panel Assistant panel nastavuje. Vypne se, jakmile správu panelu převezme Panel Assistant ve verzi 1.1 nebo novější. Pokud jste se přihlásili vlastním účtem Home Assistant a Panel Assistant ověřil připojení, může se API po odebrání panelu z Panel Assistant znovu zapnout až do dalšího nastavení panelu. Volba se dál zobrazuje jako vypnutá. Při spravovaném nastavení zůstane API po odebrání vypnuté.\n\n**Co se stane po zapnutí?** Rozhraní pak může bez hesla volat kdokoli ve vaší síti.",
       "sourceHash": "d7571eaa6b84a52fa9acb9dc3ba419bcdc04cce622b5d08c671e5bd08557ec44",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.rest_api.label": {
       "text": "REST API",
