@@ -407,6 +407,54 @@ class CutStepTest(unittest.TestCase):
         self.assertNotIn("SETUP", out)
 
 
+class NewStepTest(unittest.TestCase):
+    """One run of a step just added or renamed, usually a cold one, must not fail the weekly check on its own."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.budget = Path(self.dir.name) / "budget.json"
+        self.budget.write_text(json.dumps({"sample_size": 10, "budgets": {"CI": 400}, "setup_step": RULE}))
+
+    def _weekly(self, steps_by_run):
+        def jobs(run_id):
+            return [_job("API 27", *(_step(name, seconds) for name, seconds in steps_by_run[run_id]))]
+
+        return _weekly_over_http(self.budget, lambda url, _attempt: _github(url, jobs, runs=len(steps_by_run)))
+
+    def test_the_first_cold_run_of_a_renamed_step_does_not_fail(self):
+        # The emulator job's install step was renamed with a new cache key: its first run downloads.
+        runs = [[("Install the emulator image", 25)]] + [[("Install build SDK, NDK, and emulator image", 1)]] * 9
+        result, out, _sleeps, _attempts = self._weekly(runs)
+        self.assertEqual(result, 0, out)
+        self.assertNotIn("SETUP", out)
+
+    def test_a_new_step_slow_in_both_of_its_runs_fails(self):
+        runs = [[("Install the emulator image", 25)]] * 2 + [[("Install build SDK, NDK, and emulator image", 1)]] * 8
+        result, out, _sleeps, _attempts = self._weekly(runs)
+        self.assertEqual(result, 1, out)
+        self.assertIn("SETUP    CI / API 27 / Install the emulator image: median 25s > 10s per step (10 runs)", out)
+
+    def test_a_new_step_warm_on_its_second_run_passes(self):
+        runs = [[("Install the emulator image", 1)], [("Install the emulator image", 25)]]
+        runs += [[("Install build SDK, NDK, and emulator image", 1)]] * 8
+        result, out, _sleeps, _attempts = self._weekly(runs)
+        self.assertEqual(result, 0, out)
+
+    def test_a_push_still_warns_on_its_own_slow_new_step(self):
+        created = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def fetch(url, _token):
+            if "/jobs" in url:
+                return {"jobs": [_job("API 27", _step("Install the emulator image", 25))]}
+            return {"created_at": created}
+
+        env = {"GITHUB_TOKEN": "t", "GITHUB_RUN_ID": "99", "GITHUB_WORKFLOW": "CI"}
+        result, out = _main(["--this-run", "--repository", "example/repo", "--budget-file", str(self.budget)], fetch, env)
+        self.assertEqual(result, 0)
+        self.assertIn("::warning title=CI budget::Set-up step 'Install the emulator image' in job 'API 27' took 25s", out)
+
+
 # Project rule: no CI job runs longer than ten minutes. A job's timeout-minutes
 # is what fails it at ten, on GitHub and on the private CI alike (its runner enforces it too). A job
 # listed here does no work of its own, and the reason says what bounds it instead.
