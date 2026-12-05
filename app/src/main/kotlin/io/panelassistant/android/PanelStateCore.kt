@@ -17,6 +17,8 @@ import io.panelassistant.android.control.RelayController
 import io.panelassistant.android.control.ScreenController
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.control.VolumeController
+import io.panelassistant.android.sensors.AndroidBatteryTelemetry
+import io.panelassistant.android.sensors.BatteryTelemetry
 import io.panelassistant.android.control.WifiDiagnosticDemand
 import io.panelassistant.android.control.WifiDiagnosticSnapshot
 import io.panelassistant.android.control.WifiOutageCounts
@@ -112,6 +114,7 @@ internal class PanelStateCore(
     // Learned proximity once it is settled; null while the calibration is still loading or has closed, so a
     // transient false is never stated to Home Assistant as a panel without the sensor.
     private val learnedProximityState: () -> Boolean? = { null },
+    private val battery: AndroidBatteryTelemetry? = null,
     private val usbDebugging: () -> Observation.Reportable = { Observation.Unavailable },
 ) {
     private val lifecycle = RetirableMutationGate()
@@ -173,6 +176,9 @@ internal class PanelStateCore(
         fun channel(key: String, observe: () -> Observation) = c.register(StateConverger.Channel(key, observe))
 
         channel("diag_usb_debugging", usbDebugging)
+        for (key in BatteryTelemetry.channels) channel(key) {
+            battery?.snapshot?.value(key)?.let(known) ?: noReading(NoReadingReason.NOT_READABLE)
+        }
 
         channel("storage_health") {
             val health = storageHealth()
@@ -346,6 +352,7 @@ internal class PanelStateCore(
         "camera_enabled" -> hasCamera()
         "proximity", "proximity_level" -> learnedProximity
         "illuminance" -> lightChannel()
+        in BatteryTelemetry.channels -> battery?.present
         "led" -> if (led.confirmedAbsent) false else null
         SoftwareUpdates.stateChannelKey(SoftwareComponent.COMPANION) ->
             softwareUpdateInputs(SoftwareComponent.COMPANION)
@@ -424,6 +431,11 @@ internal class PanelStateCore(
      */
     fun start() {
         lifecycle.runIfOpen(Unit) {
+            runCatching {
+                battery?.start {
+                    dispatchStateWork { BatteryTelemetry.channels.forEach { reconcile(it) } }
+                }
+            }.onFailure { Log.w(TAG, "battery broadcast registration failed", it) }
             // The local pass reports later volume and governor changes against the values the panel starts with.
             runCatching {
                 lastPublishedVolume = volume.getPercent()
@@ -891,6 +903,8 @@ internal class PanelStateCore(
         // route surface here within one tick.
         runCatching { reconcileSoftwareUpdatesNow() }
 
+        battery?.pollCurrent()
+
         // Architectural safety net: audit every registered state channel from its declared authority.
         runCatching { converger.reconcileAll() }
     }
@@ -954,6 +968,7 @@ internal class PanelStateCore(
         val lifecycleDrained = lifecycle.awaitDrained(deadline)
         val stateDrained = converger.closeAndDrain(deadline)
         val haLinkDrained = haLinkResolutionThread.get().interruptAndJoin(deadline)
+        battery?.stop()
         buttonSubscription?.close()
         buttonSubscription = null
         val drained = lifecycleDrained && stateDrained && haLinkDrained
@@ -973,7 +988,7 @@ internal class PanelStateCore(
          * first reading, because its answer can settle absent seconds after a hello, and describing it first would end that
          * session and create then remove its entity on every start.
          */
-        private val PROVEN_ONLY_CHANNELS = setOf("illuminance")
+        private val PROVEN_ONLY_CHANNELS = setOf("illuminance") + BatteryTelemetry.channels
         private const val HA_LINK_TTL_MS = 6 * 3_600_000L // re-resolve the "Open in HA" link at most every 6h
         private const val SCREEN_DRIFT = 2   // reconcile threshold (0-255 scale) — ignore rounding jitter
         private const val SETTLE_BAND = 6    // "still moving" if the value shifted more than this since last tick

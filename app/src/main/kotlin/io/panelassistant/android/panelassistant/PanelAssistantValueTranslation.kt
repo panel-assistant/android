@@ -17,7 +17,7 @@ internal sealed interface PanelAssistantWireValue {
  * observation for the native transport and counts it.
  */
 internal object PanelAssistantValueTranslation {
-    /** Every non-text platform uses a literal `unknown` for a value the panel cannot currently read. */
+    /** Legacy sentinel for a value the panel cannot currently read. */
     private const val UNKNOWN = "unknown"
     /** The platforms Home Assistant shows as unknown with a reason; elsewhere no reading stays unavailable. */
     private val SENSOR_PLATFORMS = setOf("sensor", "binary_sensor")
@@ -43,7 +43,9 @@ internal object PanelAssistantValueTranslation {
             } else PanelAssistantWireValue.Unavailable
             is StateConverger.Observation.Known -> observation.payload
         }
-        if (descriptor.kind != PanelAssistantValueKind.TEXT && (payload == UNKNOWN || payload.isEmpty())) {
+        if (descriptor.kind != PanelAssistantValueKind.TEXT &&
+            (payload.isEmpty() || payload == UNKNOWN && descriptor.code(payload) == null)
+        ) {
             return PanelAssistantWireValue.Unavailable
         }
         val value: Any = when (descriptor.kind) {
