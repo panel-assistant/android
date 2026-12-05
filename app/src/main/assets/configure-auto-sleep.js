@@ -382,21 +382,51 @@
     cfg.autoSleepRoomLights = null;
     cfg.autoSleepRoomLightsError = "";
     // A list already on the page follows at once; a fresh one loads when it is drawn.
-    if (document.getElementById("auto-sleep-lights") && !cfg.autoSleepRoomLightsLoading) loadRoomLights();
+    if (document.getElementById("auto-sleep-lights")) loadRoomLights();
   }
 
+  // One read at a time: a read asked for while one is in flight runs after it, and the newer answer wins.
   function loadRoomLights() {
+    if (cfg.autoSleepRoomLightsLoading) { cfg.autoSleepRoomLightsReread = true; return; }
     cfg.autoSleepRoomLightsLoading = true;
+    cfg.autoSleepRoomLightsReread = false;
     window.PaneldTransport.request("auto_sleep.light_sources").then(function (reply) {
       if (reply.outcome !== "applied") throw new Error(String(reply.code || reply.outcome));
+      if (cfg.autoSleepRoomLightsReread) return;
       cfg.autoSleepRoomLights = reply.result;
       cfg.autoSleepRoomLightsError = "";
     }).catch(function () {
+      if (cfg.autoSleepRoomLightsReread) return;
       cfg.autoSleepRoomLightsError = cfg.i18nText("configure.auto_sleep.lights_unavailable", "The light list is unavailable.");
     }).then(function () {
       cfg.autoSleepRoomLightsLoading = false;
+      if (cfg.autoSleepRoomLightsReread) { loadRoomLights(); return; }
       rerenderRoomLights();
+      scheduleRoomLightsRefresh();
     });
+  }
+
+  // A list still waiting for Panel Assistant or the light stream is read again on the page's readiness backoff
+  // (1 s, +0.5 s a time, at most 5 s); a settled list owns no timer.
+  function roomLightsSettling(data) {
+    return !!data && (data.phase === "pending" || (Array.isArray(data.lights) && data.lights.some(function (row) {
+      return row.included && row.state === "unavailable";
+    })));
+  }
+
+  function scheduleRoomLightsRefresh() {
+    if (cfg.autoSleepRoomLightsTimer) clearTimeout(cfg.autoSleepRoomLightsTimer);
+    cfg.autoSleepRoomLightsTimer = null;
+    if (!roomLightsSettling(cfg.autoSleepRoomLights) || !document.getElementById("auto-sleep-lights")) {
+      cfg.autoSleepRoomLightsDelayMs = 1000;
+      return;
+    }
+    var delay = cfg.autoSleepRoomLightsDelayMs || 1000;
+    cfg.autoSleepRoomLightsDelayMs = Math.min(5000, delay + 500);
+    cfg.autoSleepRoomLightsTimer = setTimeout(function () {
+      cfg.autoSleepRoomLightsTimer = null;
+      if (document.getElementById("auto-sleep-lights")) loadRoomLights();
+    }, delay);
   }
 
   function saveRoomLights(op, body) {
@@ -408,7 +438,6 @@
       if (reply.outcome !== "applied") throw new Error(String(reply.code || reply.outcome));
       cfg.autoSleepRoomLightsSaving = false;
       invalidateRoomLights();
-      loadRoomLights();
     }).catch(function () {
       cfg.autoSleepRoomLightsSaving = false;
       cfg.autoSleepRoomLightsError = cfg.i18nText("configure.auto_sleep.lights_save_failed", "Could not save the light choice.");
@@ -489,7 +518,7 @@
     if (data.candidates_available) {
       var select = cfg.el("select", { "aria-label": cfg.i18nText("configure.auto_sleep.lights_add", "Choose a light") });
       select.appendChild(cfg.el("option", { value: "", text: cfg.i18nText("configure.auto_sleep.lights_add_placeholder", "Choose a light…") }));
-      var groups = {};
+      var groups = Object.create(null);
       var order = [];
       candidates.forEach(function (row) {
         var area = row.area_name || noArea;
