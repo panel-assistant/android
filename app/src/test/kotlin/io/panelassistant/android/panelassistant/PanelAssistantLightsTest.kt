@@ -54,6 +54,21 @@ class PanelAssistantLightsTest {
         assertEquals(listOf("light.desk"), rows.lights.map { it.entityId })
     }
 
+    @Test fun `a result past the 1,024-row cap is no result, so its digest is never held`() {
+        fun rows(count: Int) = JSONArray().apply {
+            repeat(count) { put(JSONObject().put("entity_id", "light.l$it").put("name", "L$it").put("area_name", "Kitchen").put("available", true)) }
+        }
+        val base = JSONObject(fixtureText())
+        assertEquals(1_024, PanelAssistantLightsResult.parse(JSONObject(base.toString()).put("lights", rows(1_024)))!!.lights.size)
+        assertNull(PanelAssistantLightsResult.parse(JSONObject(base.toString()).put("lights", rows(1_025))))
+
+        val config = config(PresenceMode.OFF, area = "Cellar")
+        val offer = PanelAssistantLightsStore.offer(config)
+        PanelAssistantLightsStore.hello(config, "s1", offer, JSONObject(base.toString()).put("lights", rows(1_025)), replied = true)
+        assertTrue(PanelAssistantLightsStore.stated(config) !is PanelAssistantStated.Held)
+        assertTrue(PanelAssistantLightsStore.offer(config)!!.isNull("held"))
+    }
+
     // -- the offer ----------------------------------------------------------------------------------------------
 
     @Test fun `the lights offer goes out in every Presence mode while Auto sleep and the switch are both on`() {

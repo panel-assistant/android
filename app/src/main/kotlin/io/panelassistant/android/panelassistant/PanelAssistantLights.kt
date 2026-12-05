@@ -40,7 +40,11 @@ internal data class PanelAssistantLightsResult(
         private const val MAX_LIGHTS = 1_024
         private const val MAX_TEXT = 256
 
-        /** A well-formed result, or null; a malformed light row is left out rather than costing the result. */
+        /**
+         * A well-formed result, or null; a malformed light row is left out rather than costing the result. Panel
+         * Assistant caps the rows at [MAX_LIGHTS] (§30.2); a result past the cap is refused whole, never held truncated
+         * under a digest that names every row.
+         */
         fun parse(json: JSONObject?): PanelAssistantLightsResult? {
             if (json == null) return null
             val digest = (json.opt("digest") as? String)?.takeIf(DIGEST::matches) ?: return null
@@ -52,9 +56,9 @@ internal data class PanelAssistantLightsResult(
             }
             val areaId = area?.let { (it.opt("id") as? String)?.trim()?.lowercase(Locale.ROOT)?.takeIf(String::isNotEmpty) ?: return null }
             val areaName = area?.let { text(it.opt("name")) ?: areaId }
-            val rows = json.optJSONArray("lights") ?: return null
+            val rows = json.optJSONArray("lights")?.takeIf { it.length() <= MAX_LIGHTS } ?: return null
             val lights = ArrayList<PanelAssistantLight>()
-            for (index in 0 until minOf(rows.length(), MAX_LIGHTS)) {
+            for (index in 0 until rows.length()) {
                 val row = rows.optJSONObject(index) ?: continue
                 val entityId = (row.opt("entity_id") as? String)?.trim()?.lowercase(Locale.ROOT)?.takeIf(ENTITY::matches) ?: continue
                 lights += PanelAssistantLight(
@@ -64,8 +68,10 @@ internal data class PanelAssistantLightsResult(
                     available = row.opt("available") == true,
                 )
             }
-            val missing = json.optJSONArray("missing")?.let { list ->
-                (0 until minOf(list.length(), MAX_LIGHTS)).mapNotNull { (list.opt(it) as? String)?.takeIf(ENTITY::matches) }
+            val missingRows = json.optJSONArray("missing")
+            if (missingRows != null && missingRows.length() > MAX_LIGHTS) return null
+            val missing = missingRows?.let { list ->
+                (0 until list.length()).mapNotNull { (list.opt(it) as? String)?.takeIf(ENTITY::matches) }
             }.orEmpty()
             val failure = when (val raw = json.opt("failure")) {
                 null, JSONObject.NULL -> null
