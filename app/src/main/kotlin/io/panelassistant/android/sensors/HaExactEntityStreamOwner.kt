@@ -118,6 +118,8 @@ internal data class HaRoomLightSnapshot(
     /** The stream is hydrated and live; otherwise every light counts as unavailable. */
     val live: Boolean = false,
     val onEdges: Long = 0L,
+    /** [io.panelassistant.android.control.PanelEventOrder] when the latest edge was observed; 0 before any. */
+    val lastEdgeOrder: Long = 0L,
 )
 
 internal fun interface HaRoomLightObserver {
@@ -360,6 +362,7 @@ internal class HaExactEntityStreamOwner(
     /** Set once the stream is live after hydration and its buffered frames; only then can a light make an edge. */
     private var lightsLive = false
     private var lightOnEdges = 0L
+    private var lastLightEdgeOrder = 0L
 
     fun bindAmbient(next: HaExactEntityStreamObserver) {
         synchronized(lock) {
@@ -547,7 +550,7 @@ internal class HaExactEntityStreamOwner(
                 ))
             }
             lightObserver?.let {
-                callbackQueue.addLast(PendingCallback.FinalLights(it, HaRoomLightSnapshot(onEdges = lightOnEdges)))
+                callbackQueue.addLast(PendingCallback.FinalLights(it, HaRoomLightSnapshot(onEdges = lightOnEdges, lastEdgeOrder = lastLightEdgeOrder)))
             }
             ambientObserver = null
             presenceObserver = null
@@ -1092,6 +1095,7 @@ internal class HaExactEntityStreamOwner(
                     // Only an off-to-on change seen live is an edge: never hydration, a reconnect or unavailable-to-on.
                     if (lightsLive && !update.initial && previous == HaPresenceValue.OFF && nextValue == HaPresenceValue.ON) {
                         lightOnEdges++
+                        lastLightEdgeOrder = io.panelassistant.android.control.PanelEventOrder.next()
                     }
                     if (lightsLive) drain = enqueueLightsLocked(run) || drain
                 }
@@ -1138,6 +1142,7 @@ internal class HaExactEntityStreamOwner(
         states = lightStates.toMap(),
         live = lightsLive,
         onEdges = lightOnEdges,
+        lastEdgeOrder = lastLightEdgeOrder,
     )
 
     private fun recordBufferedActivity(

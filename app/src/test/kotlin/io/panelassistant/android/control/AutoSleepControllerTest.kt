@@ -1571,6 +1571,106 @@ class AutoSleepControllerTest {
         }
     }
 
+    @Test fun `through the real stream, only an edge observed after the owner's off wakes it, however it is delivered`() = runTest {
+        lightModes.forEach { mode ->
+            val h = virtualHarness(source = mode.source, roomLights = true)
+            val connection = LightConnection()
+            val stream = io.panelassistant.android.sensors.HaExactEntityStreamOwner(
+                scope = backgroundScope,
+                auth = io.panelassistant.android.sensors.HaApiSessionProvider {
+                    io.panelassistant.android.sensors.HaApiSession("https://ha.example", "token", owner = LIGHT_OWNER)
+                },
+                transport = LightTransport(connection, lightState("off")),
+                workerDispatcher = StandardTestDispatcher(testScheduler),
+            )
+            // The stream's deliveries wait here, so a test decides when Auto sleep hears them.
+            val held = mutableListOf<HaRoomLightSnapshot>()
+            stream.bindLights { held += it }
+            fun release(last: Boolean = false) {
+                val out = if (last) listOfNotNull(held.lastOrNull()) else held.toList()
+                held.clear()
+                out.forEach(h::deliver)
+                h.settle()
+            }
+            try {
+                ready(h, mode)
+                stream.replaceLightSources(setOf(LAMP))
+                repeat(3) { runCurrent() }
+                release()
+                assertTrue(h.status().getJSONObject("room_lights").getInt("count") == 1)
+
+                // Observed before the owner's off, delivered after it: stays dark.
+                connection.send(LAMP, "on"); runCurrent()
+                assertEquals(SleepOutcome.APPLIED, h.screen.sleep())
+                release()
+                assertTrue("$mode: an edge observed before the owner's off never reverses it", h.screen.isIntendedOff())
+
+                // Coalesced: off then on observed after the owner's off, only the last delivered: wakes.
+                connection.send(LAMP, "off"); connection.send(LAMP, "on"); runCurrent()
+                release(last = true)
+                assertFalse("$mode: a coalesced edge after the owner's off wakes", h.screen.isIntendedOff())
+
+                // Split: a fresh off then on, each delivered on its own, after a new owner's off: wakes.
+                assertEquals(SleepOutcome.APPLIED, h.screen.sleep())
+                h.settle()
+                connection.send(LAMP, "off"); runCurrent(); release()
+                assertTrue(h.screen.isIntendedOff())
+                connection.send(LAMP, "on"); runCurrent(); release()
+                assertFalse("$mode: a split edge after the owner's off wakes", h.screen.isIntendedOff())
+            } finally {
+                stream.close()
+                h.closeWithVirtualTime(::runCurrent)
+            }
+        }
+    }
+
+    @Test fun `through the real stream, an initial on from hydration leaves the owner's off dark`() = runTest {
+        val h = virtualHarness(source = "touch", roomLights = true)
+        val stream = io.panelassistant.android.sensors.HaExactEntityStreamOwner(
+            scope = backgroundScope,
+            auth = io.panelassistant.android.sensors.HaApiSessionProvider {
+                io.panelassistant.android.sensors.HaApiSession("https://ha.example", "token", owner = LIGHT_OWNER)
+            },
+            transport = LightTransport(LightConnection(), lightState("on")),
+            workerDispatcher = StandardTestDispatcher(testScheduler),
+        )
+        stream.bindLights { h.deliver(it) }
+        try {
+            ready(h, PresenceModeSources.TOUCH)
+            assertEquals(SleepOutcome.APPLIED, h.screen.sleep())
+            h.settle()
+            stream.replaceLightSources(setOf(LAMP))
+            repeat(3) { runCurrent() }
+            assertEquals(1, h.status().getJSONObject("room_lights").getInt("on"))
+            assertTrue("hydration is no edge", h.screen.isIntendedOff())
+        } finally {
+            stream.close()
+            h.closeWithVirtualTime(::runCurrent)
+        }
+    }
+
+    private class LightConnection : io.panelassistant.android.sensors.HaExactEntityConnection {
+        val messages = kotlinx.coroutines.channels.Channel<io.panelassistant.android.sensors.HaExactSocketMessage>(
+            kotlinx.coroutines.channels.Channel.UNLIMITED,
+        )
+        private var observedAt = 2_000L
+        fun send(entityId: String, state: String) {
+            observedAt += 1_000L
+            messages.trySend(io.panelassistant.android.sensors.HaExactSocketMessage.State(entityId, lightState(state, observedAt)))
+        }
+        override suspend fun receive() = messages.receive()
+        override suspend fun ping(id: Int) { messages.send(io.panelassistant.android.sensors.HaExactSocketMessage.Pong(id)) }
+        override suspend fun close() { messages.close() }
+    }
+
+    private class LightTransport(
+        private val connection: LightConnection,
+        private val hydration: JSONObject,
+    ) : io.panelassistant.android.sensors.HaExactEntityStreamTransport {
+        override suspend fun subscribe(baseUrl: String, accessToken: String, entityIds: Set<String>) = connection
+        override suspend fun state(baseUrl: String, accessToken: String, entityId: String) = hydration
+    }
+
     @Test fun `turning the switch on while a light is lit is no wake, and holds from then on, in every mode`() = runTest {
         lightModes.forEach { mode ->
             val h = virtualHarness(source = mode.source, roomLights = false)
@@ -1757,11 +1857,20 @@ class AutoSleepControllerTest {
 
         fun offer(value: HaPresenceAggregate): Boolean = aggregateOffer(value)
 
-        /** A room-light snapshot as the stream hands it over; [edges] is its monotonic count of live off-to-on. */
-        fun lights(states: Map<String, HaPresenceValue?>, edges: Long, live: Boolean = true): Boolean = lightsOffer(
-            HaRoomLightSnapshot(lightGeneration.incrementAndGet(), states.keys,
-                states.filterValues { it != null }.mapValues { it.value!! }, live, edges),
-        )
+        /**
+         * A room-light snapshot as the stream hands it over; [edges] is its monotonic count of live off-to-on, and a
+         * new edge is observed now, as the stream stamps it.
+         */
+        fun lights(states: Map<String, HaPresenceValue?>, edges: Long, live: Boolean = true): Boolean {
+            if (edges > lastEdges) { lastEdges = edges; lastEdgeOrder = PanelEventOrder.next() }
+            return lightsOffer(HaRoomLightSnapshot(lightGeneration.incrementAndGet(), states.keys,
+                states.filterValues { it != null }.mapValues { it.value!! }, live, edges, lastEdgeOrder))
+        }
+        private var lastEdges = 0L
+        private var lastEdgeOrder = 0L
+
+        /** Hands Auto sleep a snapshot exactly as a stream produced it. */
+        fun deliver(snapshot: HaRoomLightSnapshot): Boolean = lightsOffer(snapshot)
 
         fun setRoomLights(on: Boolean) {
             roomLightsState.set(on)
@@ -1852,6 +1961,12 @@ class AutoSleepControllerTest {
         private const val HOUR = 60L * MINUTE
         private const val LAMP = "light.kitchen_ceiling"
         private const val DESK = "light.desk"
+        private val LIGHT_OWNER = io.panelassistant.android.HaAuthOwner("https://ha.example", "refresh", "client", "")
+
+        private fun lightState(state: String, observedAt: Long = 1_000L) = JSONObject()
+            .put("entity_id", LAMP).put("state", state)
+            .put("last_updated", java.time.Instant.ofEpochMilli(observedAt).toString())
+            .put("attributes", JSONObject())
 
         private fun aggregate(
             request: HaPresenceRequest,

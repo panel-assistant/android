@@ -481,25 +481,8 @@ internal class AutoSleepController private constructor(
     fun noteRoomLights(snapshot: HaRoomLightSnapshot): Boolean {
         // The edge baseline is the first snapshot admitted, not the first drained: coalescing must not swallow an edge.
         lightEdgeBaseline.compareAndSet(-1L, snapshot.onEdges)
-        // Stamp the dark this snapshot was admitted under and the edges admitted before that dark began, so an edge
-        // older than a later screen-off never reverses it.
-        val stamped = synchronized(lightAdmissionLock) {
-            val dark = screen.currentOffGeneration() ?: 0L
-            if (dark != admittedDark) {
-                admittedDark = dark
-                edgesBeforeDark = admittedEdges
-            }
-            admittedEdges = snapshot.onEdges
-            LightAdmission(snapshot, dark, edgesBeforeDark)
-        }
-        return admit(Slot.LIGHTS, stamped)
+        return admit(Slot.LIGHTS, snapshot)
     }
-
-    private class LightAdmission(val snapshot: HaRoomLightSnapshot, val darkGeneration: Long, val edgesBeforeDark: Long)
-    private val lightAdmissionLock = Any()
-    private var admittedDark = 0L
-    private var admittedEdges = -1L
-    private var edgesBeforeDark = -1L
 
     /** The counted lights as Auto sleep holds them now. */
     internal fun roomLightStatesForTest(): Map<String, AutoSleepSourceState> = roomLightStates
@@ -620,7 +603,7 @@ internal class AutoSleepController private constructor(
                 configureLatest()
             }
             Slot.AGGREGATE -> applyAggregate(entry.value as HaPresenceAggregate)
-            Slot.LIGHTS -> (entry.value as LightAdmission).let { applyLights(it.snapshot, it) }
+            Slot.LIGHTS -> applyLights(entry.value as HaRoomLightSnapshot)
             Slot.TOUCH -> applyTouch(entry.value as Touch)
             Slot.TAP_WAKE -> applyTapWake(entry.value as TapWake)
             Slot.PROXIMITY -> applyProximity(entry.value as Proximity)
@@ -1102,7 +1085,7 @@ internal class AutoSleepController private constructor(
      * keeps each one's last known state, and only Home Assistant reporting a light unavailable stops it counting.
      * A light's observed off-to-on, counted by the stream, wakes the screen.
      */
-    private fun applyLights(next: HaRoomLightSnapshot?, admitted: LightAdmission? = null) {
+    private fun applyLights(next: HaRoomLightSnapshot?) {
         next?.let { latestLights = it }
         val snapshot = latestLights
         val counting = configured.enabled && configured.roomLights && snapshot != null
@@ -1125,9 +1108,9 @@ internal class AutoSleepController private constructor(
             roomLightStates = states
             if (policy != null) reduce(AutoSleepEvent.LightsChanged(eventTime(), states), actuate = wasLit != lit)
         }
-        // Only an edge admitted under the current dark, and newer than that dark, may wake it.
-        val fresh = admitted != null && admitted.darkGeneration != 0L && next!!.onEdges > admitted.edgesBeforeDark
-        if (edge && fresh && counting && snapshot!!.live && lit) wakeForLight(admitted!!.darkGeneration)
+        // Only an edge the stream observed after the current screen-off may wake it, however late it is delivered.
+        val dark = screen.currentDark()
+        if (edge && dark != null && next!!.lastEdgeOrder > dark.second && counting && snapshot!!.live && lit) wakeForLight(dark.first)
     }
 
     /**
