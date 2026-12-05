@@ -28,7 +28,7 @@ internal interface PanelAssistantSharedSettingsStore {
         internal const val REVISION_PREF = "device_local_shared_settings_revision"
         /** The applied fleet gesture map as a JSON object; the built-in defaults fill what it leaves out. */
         internal const val GESTURES_PREF = "device_local_shared_settings_gestures"
-        internal const val VOICE_PREF = "device_local_shared_settings_voice"
+        internal const val VOICE_PREF = CentralVoice.PREF
 
         fun of(config: io.panelassistant.android.Config): PanelAssistantSharedSettingsStore = object : PanelAssistantSharedSettingsStore {
             override fun applied(): PanelAssistantSharedSettingsRevision? = config.synchronizedTransaction {
