@@ -245,6 +245,7 @@ internal class AutoSleepController private constructor(
     @Volatile private var roomLightStates: Map<String, AutoSleepSourceState> = emptyMap()
     /** The stream's edge count already seen; -1 until the first snapshot sets the baseline. */
     private var seenLightEdges = -1L
+    private val lightEdgeBaseline = java.util.concurrent.atomic.AtomicLong(-1L)
     /** Set when a light's off-to-on woke the screen: that wake holds by the light, so it grants no lease. */
     private var lightWakePending = false
 
@@ -477,7 +478,11 @@ internal class AutoSleepController private constructor(
     fun noteScreenWoken(): Boolean = admit(Slot.SCREEN_WAKE, ScreenWake(elapsedRealtime()))
 
     /** The counted room lights on the stream; latest wins, and its edge count keeps every off-to-on. */
-    fun noteRoomLights(snapshot: HaRoomLightSnapshot): Boolean = admit(Slot.LIGHTS, snapshot)
+    fun noteRoomLights(snapshot: HaRoomLightSnapshot): Boolean {
+        // The edge baseline is the first snapshot admitted, not the first drained: coalescing must not swallow an edge.
+        lightEdgeBaseline.compareAndSet(-1L, snapshot.onEdges)
+        return admit(Slot.LIGHTS, snapshot)
+    }
 
     /** The counted lights as Auto sleep holds them now. */
     internal fun roomLightStatesForTest(): Map<String, AutoSleepSourceState> = roomLightStates
@@ -1094,6 +1099,7 @@ internal class AutoSleepController private constructor(
                 else -> AutoSleepSourceState.UNAVAILABLE
             }
         }
+        if (seenLightEdges < 0L) seenLightEdges = lightEdgeBaseline.get()
         val edge = next != null && seenLightEdges >= 0L && next.onEdges > seenLightEdges
         if (next != null) seenLightEdges = next.onEdges
         val wasLit = roomLightStates.values.any { it == AutoSleepSourceState.ON }

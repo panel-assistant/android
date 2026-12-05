@@ -1526,6 +1526,31 @@ class AutoSleepControllerTest {
         }
     }
 
+    @Test fun `a light's first live on wakes even when it reaches the controller with its off in one read, in every mode`() = runTest {
+        lightModes.forEach { mode ->
+            val h = virtualHarness(source = mode.source, roomLights = true)
+            try {
+                ready(h, mode)
+                h.screen.sleep()
+                h.settle()
+                // Off then on, both queued before the controller reads its first snapshot: one live edge.
+                h.lights(mapOf(LAMP to HaPresenceValue.OFF), 0)
+                h.lights(mapOf(LAMP to HaPresenceValue.ON), 1)
+                h.settle()
+                assertFalse("$mode: the coalesced off-to-on wakes", h.screen.isIntendedOff())
+            } finally { h.closeWithVirtualTime(::runCurrent) }
+
+            val hydrated = virtualHarness(source = mode.source, roomLights = true)
+            try {
+                ready(hydrated, mode)
+                hydrated.screen.sleep()
+                hydrated.settle()
+                hydrated.lit(edges = 0)
+                assertTrue("$mode: hydration on alone stays dark", hydrated.screen.isIntendedOff())
+            } finally { hydrated.closeWithVirtualTime(::runCurrent) }
+        }
+    }
+
     @Test fun `turning the switch on while a light is lit is no wake, and holds from then on, in every mode`() = runTest {
         lightModes.forEach { mode ->
             val h = virtualHarness(source = mode.source, roomLights = false)
