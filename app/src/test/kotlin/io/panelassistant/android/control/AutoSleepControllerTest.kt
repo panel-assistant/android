@@ -1507,6 +1507,25 @@ class AutoSleepControllerTest {
         }
     }
 
+    @Test fun `the owner's off over a light's sleep still wakes on the next light on, in every mode`() = runTest {
+        lightModes.forEach { mode ->
+            val h = virtualHarness(source = mode.source, roomLights = true)
+            try {
+                ready(h, mode)
+                h.lit(edges = 0)
+                h.at(HOUR)
+                h.dark(edges = 0)
+                assertTrue(h.screen.isIntendedOff())
+                assertEquals(SleepOutcome.APPLIED, h.screen.sleep())
+                h.settle()
+                h.at(HOUR + MINUTE)
+                assertTrue("$mode: the owner's off stays off", h.screen.isIntendedOff())
+                h.lit(edges = 1)
+                assertFalse("$mode: the first light on wakes the owner's off", h.screen.isIntendedOff())
+            } finally { h.closeWithVirtualTime(::runCurrent) }
+        }
+    }
+
     @Test fun `turning the switch on while a light is lit is no wake, and holds from then on, in every mode`() = runTest {
         lightModes.forEach { mode ->
             val h = virtualHarness(source = mode.source, roomLights = false)

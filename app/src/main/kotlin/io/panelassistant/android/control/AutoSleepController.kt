@@ -1114,9 +1114,12 @@ internal class AutoSleepController private constructor(
         if (admission != Admission.OPEN || !configured.enabled || !screen.isIntendedOff()) return
         val epoch = automaticEpoch
         val admit = { configured.enabled && admission == Admission.OPEN }
-        val result = if (epoch != null) screen.wakeAutomaticallyIfOwned(epoch, admit) else {
+        // An owner's off that replaced the automatic one leaves its epoch stale: wake against the current dark instead.
+        var result = epoch?.let { screen.wakeAutomaticallyIfOwned(it, admit) }
+        if (result == null || result == WakeOutcome.STALE_GENERATION) {
+            if (epoch != null) automaticEpoch = null
             val generation = screen.currentOffGeneration() ?: return
-            screen.wakeIfStillDark(generation, admit)
+            result = screen.wakeIfStillDark(generation, admit)
         }
         when (result) {
             WakeOutcome.WOKEN -> {
