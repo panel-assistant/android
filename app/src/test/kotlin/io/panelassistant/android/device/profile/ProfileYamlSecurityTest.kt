@@ -88,6 +88,17 @@ class ProfileYamlSecurityTest {
         }
     }
 
+    @Test fun `profile defaults cannot opt the owner into Bluetooth proxying`() {
+        val document = testProfileDocument().copy(settingDefaults = mapOf("bluetooth_proxy" to true))
+        val parsed = ProfileYaml.parse(ProfileYaml.serialize(document))
+        assertTrue(parsed.issues.toString(), parsed.issues.isEmpty())
+
+        val issues = ProfileValidator.validate(requireNotNull(parsed.document), "1.0.0", bundled = false)
+        assertTrue(issues.toString(), issues.any {
+            it.severity == ProfileIssueSeverity.ERROR && it.path == "setting_defaults.bluetooth_proxy"
+        })
+    }
+
     @Test fun `profile setting defaults require a key value mapping`() {
         for (section in listOf("[]", "85", "null", "true")) {
             val raw = ProfileYaml.serialize(testProfileDocument()) + "\nsetting_defaults: $section\n"

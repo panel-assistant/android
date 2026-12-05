@@ -39,22 +39,18 @@ internal class PanelBluetoothProxy private constructor(
     private val context: Context,
     private val config: Config,
     private val canSu: Boolean,
+    private val readBluetoothAddress: () -> String?,
 ) {
     @Volatile private var onStatusChanged: () -> Unit = {}
     private val thread = HandlerThread("ha-paneld/bluetooth").apply { start() }
     private val handler = Handler(thread.looper)
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    private var grantAttempted = false // worker only
 
     val sender = PanelAssistantBluetooth(
         elapsedNanos = SystemClock::elapsedRealtimeNanos,
         source = { prefs.getString(KEY_SOURCE, null) },
         onGrant = { granted ->
-            // A new session is a fresh chance for a root grant or source read that failed before.
-            if (granted) handler.post {
-                grantAttempted = false
-                resolveSource()
-            }
+            if (granted) handler.post(::resolveSource)
             loop.grantChanged(granted)
         },
     )
@@ -98,7 +94,6 @@ internal class PanelBluetoothProxy private constructor(
         radio = radio,
         status = { failed -> PanelBleWire.status(conditions(failed)) },
         switchOn = { config.bluetoothProxy },
-        prepare = { if (canSu && !grantAttempted && !permissionsHeld(context)) grantPermissions() },
         record = { r -> sender.record(r.device?.address, r.rssi, r.scanRecord?.bytes, r.timestampNanos) },
         discard = { sender.discard() },
         publish = { runCatching { onStatusChanged() } },
@@ -137,17 +132,8 @@ internal class PanelBluetoothProxy private constructor(
     /** The panel's real Bluetooth address, read once through the existing root route and kept. */
     private fun resolveSource() {
         if (prefs.contains(KEY_SOURCE) || !canSu) return
-        val read = runCatching { Su.runOutput("settings get secure bluetooth_address") }.getOrNull()
+        val read = runCatching(readBluetoothAddress).getOrNull()
         PanelBleWire.address(read)?.let { prefs.edit().putString(KEY_SOURCE, it).apply() }
-    }
-
-    /** Grant the scan permissions through the existing root route, once per session. */
-    private fun grantPermissions() {
-        grantAttempted = true
-        scanPermissions().filterNot { held(context, it) }.forEach { permission ->
-            runCatching { Su.run("pm grant ${context.packageName} $permission") }
-        }
-        Log.i(TAG, "location permission ${if (permissionsHeld(context)) "granted through root" else "still missing"}")
     }
 
     private val receiver = object : BroadcastReceiver() {
@@ -200,6 +186,7 @@ internal class PanelBluetoothProxy private constructor(
         private fun held(context: Context, permission: String) =
             context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
+        // Android Settings owns these permissions, including on panels with a root route.
         private fun permissionsHeld(context: Context): Boolean = scanPermissions().all { held(context, it) }
 
         /** Fine location, background location on 10+ for off-screen scans, and Bluetooth scan on 12+. */
@@ -222,9 +209,15 @@ internal class PanelBluetoothProxy private constructor(
         }
 
         /** The proxy for a panel with BLE hardware, else null: no channel, no hello offer. */
-        fun create(context: Context, config: Config, canSu: Boolean): PanelBluetoothProxy? {
+        fun create(
+            context: Context,
+            config: Config,
+            canSu: Boolean,
+            readBluetoothAddress: () -> String? = { Su.runOutput("settings get secure bluetooth_address") },
+        ): PanelBluetoothProxy? {
             if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) return null
-            return PanelBluetoothProxy(context.applicationContext, config, canSu).also { it.register() }
+            return PanelBluetoothProxy(context.applicationContext, config, canSu, readBluetoothAddress)
+                .also { it.register() }
         }
     }
 }

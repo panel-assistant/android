@@ -1524,7 +1524,7 @@ class RuntimeProfileRegistry internal constructor(
         }
         // While both generations occupy disk, only an eligible same-ID file may yield its
         // place in the bounded catalogue. Other profiles remain visible to inventory and backup.
-        catalog.reload(reclaimable) { referencedRevisions() + listOfNotNull(incoming) }
+        catalog.reload(reclaimable, incoming) { referencedRevisions() }
     }
 
     private fun supersededImports(incoming: ProfileRef): List<File> {

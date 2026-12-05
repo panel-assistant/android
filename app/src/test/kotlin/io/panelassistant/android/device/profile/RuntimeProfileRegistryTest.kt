@@ -1,12 +1,13 @@
 package io.panelassistant.android.device.profile
 
-import io.panelassistant.android.testsupport.scratchDirectory
-
+import io.panelassistant.android.Config
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.device.LedMechanism
 import io.panelassistant.android.device.ProvisioningIntent
 import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.device.SuForm
+import io.panelassistant.android.fakePreferences
+import io.panelassistant.android.testsupport.scratchDirectory
 import java.io.File
 import java.nio.file.Files
 import org.junit.After
@@ -712,6 +713,38 @@ class RuntimeProfileRegistryTest {
 
             assertEquals(id, ProfileSelection.Auto, registry.status().selection)
             assertEquals(id, "generic", registry.resolveForStartup().summary.ref.id)
+        }
+    }
+
+    @Test fun `startup and catalog hydration preserve installed pins with an obsolete Bluetooth default`() {
+        for (obsoleteDefault in listOf(false, true)) {
+            val document = testProfileDocument(facts = facts)
+            val raw = ProfileYaml.serialize(document.copy(
+                platform = document.platform.copy(hasRecents = false),
+                settingDefaults = mapOf("bluetooth_proxy" to obsoleteDefault, "dashboard_zoom" to 125),
+            ))
+            val ref = restore(raw)
+            preferences.put(
+                "selection" to "${ref.id}@${ref.revision}",
+                "activation_phase" to ProfileActivationPhase.ACTIVE.name,
+            )
+            val registry = registry(mapOf("generic.yaml" to genericYaml()))
+
+            val resolved = registry.resolveForStartup()
+            assertEquals(obsoleteDefault.toString(), ref, resolved.summary.ref)
+            assertFalse(resolved.profile.hasRecents)
+            assertEquals(mapOf("dashboard_zoom" to "125"), resolved.profile.settingDefaults)
+            val config = Config(fakePreferences().instance).apply { attachProfile(resolved.profile) }
+            assertFalse(config.bluetoothProxy)
+            assertEquals(ProfileSelection.Pinned(ref), registry.status().selection)
+            assertTrue(registry.list().single { it.ref == ref }.compatible)
+            assertEquals(raw, registry.exportProfile(ref))
+            assertEquals(raw, importedFile(ref).readText())
+
+            val preview = registry.preview(raw)
+            assertFalse(preview.compatible)
+            assertNull(preview.previewToken)
+            assertTrue(preview.issues.any { it.path == "setting_defaults.bluetooth_proxy" })
         }
     }
 

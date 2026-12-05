@@ -50,7 +50,6 @@ class PanelBleScanLoopTest {
                 }
             },
             switchOn = { switchOn },
-            prepare = {},
             record = { recorded += it },
             discard = { discards++ },
             publish = {},

@@ -1,5 +1,6 @@
 package io.panelassistant.android.bluetooth
 
+import android.Manifest
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -91,9 +92,9 @@ internal class PanelBluetoothProxyTest : PanelRuntimeRig() {
         }
     }
 
-    @Test fun `the panel admin shortcut can be tapped after a background launch was blocked`() {
+    @Test fun `the panel admin shortcut can be tapped on a rooted panel after a background launch was blocked`() {
         val settings = Config(fakePreferences(mapOf("bluetooth_proxy" to true)).instance)
-        withProxy(settings) { proxy, android ->
+        withProxy(settings, rooted = true) { proxy, android ->
             android.activityVisible = false
             proxy.refresh(offerPermissions = true)
             advance(0)
@@ -111,11 +112,76 @@ internal class PanelBluetoothProxyTest : PanelRuntimeRig() {
         }
     }
 
-    private fun withProxy(settings: Config, test: (PanelBluetoothProxy, PanelContext) -> Unit) {
+    @Test fun `first rooted enable preserves a prior Settings denial and offers that Settings path`() {
+        val settings = Config(fakePreferences().instance)
         val android = PanelContext()
+        android.held += Manifest.permission.ACCESS_FINE_LOCATION
+        android.held -= Manifest.permission.ACCESS_FINE_LOCATION
+        withProxy(settings, android, rooted = true) { proxy, _ ->
+            proxy.sender.open(true)
+            advance(0)
+
+            check(settings.commitBluetoothProxy(true))
+            proxy.refresh(offerPermissions = true)
+            advance(0)
+
+            assertTrue(android.held.isEmpty())
+            assertEquals(PanelBleStatus.PERMISSION_NEEDED, proxy.status())
+            assertEquals(1, android.settingsOpens)
+
+            android.held += Manifest.permission.ACCESS_FINE_LOCATION
+            advance(5_001)
+            assertFalse(PanelBluetoothProxy.needsPermissionSettings(android, settings))
+
+            android.held -= Manifest.permission.ACCESS_FINE_LOCATION
+            proxy.sender.disconnect()
+            proxy.sender.open(true)
+            advance(0)
+            assertTrue(android.held.isEmpty())
+            assertEquals(PanelBleStatus.PERMISSION_NEEDED, proxy.status())
+            assertEquals(1, android.settingsOpens)
+        }
+    }
+
+    @Test fun `a Settings grant survives startup with stale proxy ownership history`() {
+        val settings = Config(fakePreferences().instance)
+        val permission = Manifest.permission.ACCESS_FINE_LOCATION
+        val android = PanelContext(mapOf("permission/$permission" to "app_granted"))
+        android.held += permission
+        withProxy(settings, android, rooted = true) { proxy, _ ->
+            advance(0)
+            assertTrue(permission in android.held)
+            check(settings.commitBluetoothProxy(true))
+            proxy.refresh()
+            proxy.sender.open(true)
+            advance(0)
+            proxy.sender.disconnect()
+            advance(0)
+            assertTrue(permission in android.held)
+        }
+        assertTrue(permission in android.held)
+    }
+
+    @Test fun `the rooted Bluetooth hello still includes the hardware address`() {
+        val settings = Config(fakePreferences().instance)
+        val android = PanelContext().apply { bluetoothAddress = "aa:bb:cc:dd:ee:ff" }
+        withProxy(settings, android, rooted = true) { proxy, _ ->
+            advance(0)
+            assertEquals("AA:BB:CC:DD:EE:FF", proxy.sender.hello().optString("source"))
+        }
+    }
+
+    private fun withProxy(
+        settings: Config,
+        android: PanelContext = PanelContext(),
+        rooted: Boolean = false,
+        test: (PanelBluetoothProxy, PanelContext) -> Unit,
+    ) {
         SystemClock.beginSensorTest()
         try {
-            val proxy = requireNotNull(PanelBluetoothProxy.create(android, settings, canSu = false))
+            val proxy = requireNotNull(PanelBluetoothProxy.create(
+                android, settings, canSu = rooted, readBluetoothAddress = { android.bluetoothAddress },
+            ))
             try { test(proxy, android) } finally {
                 proxy.close()
                 advance(0)
@@ -127,8 +193,8 @@ internal class PanelBluetoothProxyTest : PanelRuntimeRig() {
 
     private fun advance(millis: Long) = SystemClock.advanceSensorTest(millis)
 
-    private class PanelContext : ContextWrapper(null) {
-        private val prefs = fakePreferences().instance
+    private class PanelContext(initialPrefs: Map<String, Any?> = emptyMap()) : ContextWrapper(null) {
+        private val prefs = fakePreferences(initialPrefs).instance
         // The SDK mock constructor throws. Allocate the same test stub used by other caller tests.
         private val features = Unsafe::class.java.getDeclaredField("theUnsafe").run {
             isAccessible = true
@@ -138,6 +204,8 @@ internal class PanelBluetoothProxyTest : PanelRuntimeRig() {
             private set
         var activityVisible = true
         var permissionsGranted = false
+        val held = mutableSetOf<String>()
+        var bluetoothAddress: String? = null
 
         override fun getApplicationContext(): Context = this
         override fun getPackageManager(): PackageManager = features
@@ -145,7 +213,8 @@ internal class PanelBluetoothProxyTest : PanelRuntimeRig() {
         override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = prefs
         override fun getSystemService(name: String): Any? = null
         override fun checkSelfPermission(permission: String): Int =
-            if (permissionsGranted) PackageManager.PERMISSION_GRANTED else PackageManager.PERMISSION_DENIED
+            if (permissionsGranted || permission in held) PackageManager.PERMISSION_GRANTED
+            else PackageManager.PERMISSION_DENIED
 
         override fun startActivity(intent: Intent?) {
             if (activityVisible) settingsOpens++

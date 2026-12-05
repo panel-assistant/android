@@ -163,15 +163,31 @@ internal class ProfileCatalog(
             expectedRef = expected,
             rollbackOnly = rollbackOnly,
             importedAtEpochMs = if (origin == ProfileOrigin.IMPORTED) importedAt(file) else null,
+            ignoreObsoleteBluetoothDefault = true,
         )
     }
 
-    fun reload(reclaimable: Set<ProfileRef> = emptySet(), protectedRefs: () -> Set<ProfileRef>) = loadCatalog(markHydrated = true) { loaded, issues ->
+    fun reload(
+        reclaimable: Set<ProfileRef>,
+        incoming: ProfileRef?,
+        referencedRefs: () -> Set<ProfileRef>,
+    ) = loadCatalog(markHydrated = true) { loaded, issues ->
+        val referenced = referencedRefs()
+        val protected = referenced + listOfNotNull(incoming)
         store.rollbackFiles().forEach { file ->
             val expected = store.expectedRef(file) ?: return@forEach
             if (expected in loaded) return@forEach
             val raw = runCatching { store.readCatalogFile(file) }.getOrNull() ?: return@forEach
-            loadEntry(raw, ProfileOrigin.BUNDLED, file.path, loaded, issues, expectedRef = expected, rollbackOnly = true)
+            loadEntry(
+                raw,
+                ProfileOrigin.BUNDLED,
+                file.path,
+                loaded,
+                issues,
+                expectedRef = expected,
+                rollbackOnly = true,
+                ignoreObsoleteBluetoothDefault = expected in referenced,
+            )
         }
         val importedFiles = store.importedFiles()
         importedDiskCount = importedFiles.size
@@ -180,7 +196,6 @@ internal class ProfileCatalog(
             if (Long.MAX_VALUE - total < length) Long.MAX_VALUE else total + length
         }
         importedDiskCountById = importedFiles.groupingBy { it.parentFile?.name.orEmpty() }.eachCount()
-        val protected = protectedRefs()
         val orderedFiles = importedFiles.sortedWith(
             compareBy<File> { file -> store.expectedRef(file) !in protected }
                 .thenBy { file -> reclaimable.isNotEmpty() && store.expectedRef(file) in reclaimable }
@@ -215,7 +230,16 @@ internal class ProfileCatalog(
                 issues += profileIssue(ProfileIssueSeverity.ERROR, "catalog[${file.path}]", "Could not read imported profile.", "imported-profile-read-failed")
                 return@forEach
             }
-            loadEntry(raw, ProfileOrigin.IMPORTED, file.path, loaded, issues, expectedRef = expected, importedAtEpochMs = importedAt(file))
+            loadEntry(
+                raw,
+                ProfileOrigin.IMPORTED,
+                file.path,
+                loaded,
+                issues,
+                expectedRef = expected,
+                importedAtEpochMs = importedAt(file),
+                ignoreObsoleteBluetoothDefault = expected in referenced,
+            )
         }
     }
 
@@ -228,9 +252,15 @@ internal class ProfileCatalog(
         expectedRef: ProfileRef? = null,
         rollbackOnly: Boolean = false,
         importedAtEpochMs: Long? = null,
+        ignoreObsoleteBluetoothDefault: Boolean = false,
     ) {
         val parsed = measuredParse(raw)
-        val document = parsed.document
+        val document = parsed.document?.let {
+            // Resolve an already referenced revision with current defaults, preserving its original bytes and hash.
+            if (ignoreObsoleteBluetoothDefault && "bluetooth_proxy" in it.settingDefaults) {
+                it.copy(settingDefaults = it.settingDefaults - "bluetooth_proxy")
+            } else it
+        }
         val validation = document?.let { measuredValidate(it, bundled = origin == ProfileOrigin.BUNDLED) }.orEmpty()
         val allIssues = parsed.issues + validation
         val computedRef = document?.let { ProfileRef(it.id, parsed.contentSha256) }
