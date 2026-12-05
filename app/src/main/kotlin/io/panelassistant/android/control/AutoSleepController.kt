@@ -196,7 +196,6 @@ internal class AutoSleepController private constructor(
     private val slots = arrayOfNulls<Entry>(Slot.entries.size)
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val manager = sourceManagerFactory(::offerAggregate)
-    private val roomLights = roomLightsFactory(::noteRoomLights)
     private val worker = scope.launch(workerDispatcher) { runOwner() }
     private val historyFlightLock = Any()
     private val historyFlights = mutableMapOf<HistoryFlightKey, CompletableDeferred<String>>()
@@ -248,6 +247,9 @@ internal class AutoSleepController private constructor(
     private val lightEdgeBaseline = java.util.concurrent.atomic.AtomicLong(-1L)
     /** Set when a light's off-to-on woke the screen: that wake holds by the light, so it grants no lease. */
     private var lightWakePending = false
+    // Last of the fields: the room-light owner answers its binding at once, inside this construction, so every
+    // field [noteRoomLights] and the admission path read must already be initialised.
+    private val roomLights = roomLightsFactory(::noteRoomLights)
 
     fun start(): Boolean {
         adoptionPending.set(true)

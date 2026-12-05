@@ -1671,6 +1671,18 @@ class AutoSleepControllerTest {
         override suspend fun state(baseUrl: String, accessToken: String, entityId: String) = hydration
     }
 
+    @Test fun `the room-light owner's answer during construction is taken, and its edge count is the baseline`() = runTest {
+        val h = virtualHarness(source = "touch", roomLights = true, lightsBindAtOnce = true)
+        try {
+            ready(h, PresenceModeSources.TOUCH)
+            assertEquals(SleepOutcome.APPLIED, h.screen.sleep())
+            h.settle()
+            h.dark(edges = 0)
+            h.lit(edges = 1)
+            assertFalse("the first live edge after startup wakes", h.screen.isIntendedOff())
+        } finally { h.closeWithVirtualTime(::runCurrent) }
+    }
+
     @Test fun `turning the switch on while a light is lit is no wake, and holds from then on, in every mode`() = runTest {
         lightModes.forEach { mode ->
             val h = virtualHarness(source = mode.source, roomLights = false)
@@ -1748,9 +1760,10 @@ class AutoSleepControllerTest {
         inheritedDark: Boolean = false,
         wakeTapAvailable: Boolean = true,
         roomLights: Boolean = false,
+        lightsBindAtOnce: Boolean = false,
     ) = Harness(this, StandardTestDispatcher(testScheduler), enabled = enabled, source = source,
         onNoArea = onNoArea, drive = { runCurrent() }, inheritedDark = inheritedDark,
-        wakeTapAvailable = wakeTapAvailable, roomLights = roomLights)
+        wakeTapAvailable = wakeTapAvailable, roomLights = roomLights, lightsBindAtOnce = lightsBindAtOnce)
 
     private class Harness(
         scopeOverride: CoroutineScope? = null,
@@ -1768,6 +1781,8 @@ class AutoSleepControllerTest {
         inheritedDark: Boolean = false,
         trackBacklightPower: Boolean = inheritedDark,
         roomLights: Boolean = false,
+        /** The room-light owner answers its binding at once, as the real one does, inside the controller's construction. */
+        lightsBindAtOnce: Boolean = false,
     ) : AutoCloseable {
         val now = AtomicLong()
         val wallNow = AtomicLong()
@@ -1826,6 +1841,7 @@ class AutoSleepControllerTest {
             },
             roomLightsFactory = { offer ->
                 lightsOffer = offer
+                if (lightsBindAtOnce) check(offer(HaRoomLightSnapshot())) { "the startup snapshot was refused" }
                 AutoSleepRoomLightsHandle(refresh = { roomLightRefreshes.incrementAndGet() })
             },
         )
