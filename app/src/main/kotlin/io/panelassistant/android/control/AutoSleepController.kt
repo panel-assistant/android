@@ -1084,8 +1084,10 @@ internal class AutoSleepController private constructor(
         next?.let { latestLights = it }
         val snapshot = latestLights
         val counting = configured.enabled && configured.roomLights && snapshot != null
-        // A lost stream is no light change: each light keeps its last known state until the hydration on return.
-        val states = if (!counting) emptyMap() else if (!snapshot!!.live) roomLightStates else snapshot.sourceIds.associateWith { id ->
+        // A lost stream is no light change: each light still counted keeps its last known state until the hydration
+        // on return; a light no longer counted is dropped at once.
+        val states = if (!counting) emptyMap() else if (!snapshot!!.live) roomLightStates.filterKeys(snapshot.sourceIds::contains)
+            else snapshot.sourceIds.associateWith { id ->
             when (snapshot.states[id]) {
                 HaLightValue.ON -> AutoSleepSourceState.ON
                 HaLightValue.OFF -> AutoSleepSourceState.OFF

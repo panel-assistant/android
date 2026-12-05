@@ -1490,6 +1490,23 @@ class AutoSleepControllerTest {
         }
     }
 
+    @Test fun `a light no longer counted ends its hold at once, even before the stream is live again, in every mode`() = runTest {
+        lightModes.forEach { mode ->
+            val h = virtualHarness(source = mode.source, roomLights = true)
+            try {
+                ready(h, mode)
+                h.lit(edges = 0)
+                h.at(HOUR)
+                assertFalse(h.screen.isIntendedOff())
+                // Excluding the last lit light empties the demand: the stream answers with no lights, not live.
+                h.lights(emptyMap(), 0, live = false)
+                h.settle()
+                assertTrue("$mode: an excluded light holds nothing", h.screen.isIntendedOff())
+                assertEquals(0, h.status().getJSONObject("room_lights").getInt("count"))
+            } finally { h.closeWithVirtualTime(::runCurrent) }
+        }
+    }
+
     @Test fun `turning the switch on while a light is lit is no wake, and holds from then on, in every mode`() = runTest {
         lightModes.forEach { mode ->
             val h = virtualHarness(source = mode.source, roomLights = false)

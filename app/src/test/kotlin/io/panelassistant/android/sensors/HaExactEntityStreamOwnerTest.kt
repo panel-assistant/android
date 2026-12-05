@@ -327,6 +327,13 @@ class HaExactEntityStreamOwnerTest {
         assertEquals(1, restated)
         assertEquals(mapOf("light.ceiling" to "on"), sources.liveStates())
 
+        // Excluding the last counted light empties the demand: Auto sleep hears no lights at once, before any socket.
+        stated = result("area", "kitchen", "light.lamp")
+        statedChanged()
+        runCurrent()
+        assertEquals(emptySet<String>(), snapshots.last().sourceIds)
+        assertFalse(snapshots.last().live)
+
         sources.close()
         owner.close()
     }
