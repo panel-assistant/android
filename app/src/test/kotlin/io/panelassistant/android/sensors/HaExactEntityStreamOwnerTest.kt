@@ -193,6 +193,45 @@ class HaExactEntityStreamOwnerTest {
         owner.close()
     }
 
+    @Test fun `a room light counts an edge only for an off-to-on seen live, never hydration, buffering or unavailable`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val connection = FakeConnection()
+        val hydration = CompletableDeferred<JSONObject?>()
+        val transport = FakeTransport(connection).apply { states[LIGHT] = hydration }
+        val snapshots = mutableListOf<HaRoomLightSnapshot>()
+        val owner = HaExactEntityStreamOwner(
+            scope = this,
+            auth = HaApiSessionProvider { HaApiSession("https://ha.example", "token", owner = OWNER) },
+            transport = transport,
+            workerDispatcher = dispatcher,
+        )
+        owner.bindLights { snapshots += it }
+
+        owner.replaceLightSources(setOf(LIGHT))
+        repeat(2) { runCurrent() }
+        // Frames buffered while hydrating are not seen live.
+        connection.messages.send(HaExactSocketMessage.State(LIGHT, presenceState("off", 2_000L, LIGHT)))
+        connection.messages.send(HaExactSocketMessage.State(LIGHT, presenceState("on", 3_000L, LIGHT)))
+        runCurrent()
+        hydration.complete(presenceState("on", 1_000L, LIGHT))
+        runCurrent()
+        assertTrue(snapshots.last().live)
+        assertEquals(HaPresenceValue.ON, snapshots.last().states[LIGHT])
+        assertEquals(0L, snapshots.last().onEdges)
+
+        connection.messages.send(HaExactSocketMessage.State(LIGHT, presenceState("off", 4_000L, LIGHT)))
+        connection.messages.send(HaExactSocketMessage.State(LIGHT, presenceState("on", 5_000L, LIGHT)))
+        runCurrent()
+        assertEquals(1L, snapshots.last().onEdges)
+
+        connection.messages.send(HaExactSocketMessage.State(LIGHT, presenceState("unavailable", 6_000L, LIGHT)))
+        connection.messages.send(HaExactSocketMessage.State(LIGHT, presenceState("on", 7_000L, LIGHT)))
+        runCurrent()
+        assertEquals(HaPresenceValue.ON, snapshots.last().states[LIGHT])
+        assertEquals("unavailable to on is no edge", 1L, snapshots.last().onEdges)
+        owner.close()
+    }
+
     @Test fun `compressed union projection returns every entity changed in one event`() {
         val projection = HaCompressedEntityProjection(setOf(ENTITY_A, PRESENCE))
         val event = JSONObject().put("a", JSONObject()
@@ -711,6 +750,7 @@ class HaExactEntityStreamOwnerTest {
         const val ENTITY_B = "sensor.hall_illuminance"
         const val PRESENCE = "binary_sensor.room_motion"
         const val PRESENCE_B = "binary_sensor.hall_motion"
+        const val LIGHT = "light.kitchen_ceiling"
         val OWNER = HaAuthOwner("https://ha.example", "refresh", "client", "")
         fun state(entityId: String, value: String) = JSONObject()
             .put("entity_id", entityId)

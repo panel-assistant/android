@@ -118,4 +118,70 @@ class AutoSleepRoutesTest {
             assertEquals(text, response.bodyAsText())
         }
     }
+
+    @Test fun `room light routes validate light ids, report outcomes and list what counts`() = testApplication {
+        var chosen: List<String>? = null
+        var toggled: String? = null
+        var outcome = HaPresenceSourceUpdate.UPDATED
+        val selection = io.panelassistant.android.sensors.HaRoomLightSelection(
+            io.panelassistant.android.sensors.HaRoomLightsPhase.COUNTING,
+            io.panelassistant.android.panelassistant.PanelAssistantLightsResult(
+                "0".repeat(32), "kitchen", "Kitchen", "area",
+                listOf(
+                    io.panelassistant.android.panelassistant.PanelAssistantLight("light.ceiling", "Ceiling", "Kitchen", true),
+                    io.panelassistant.android.panelassistant.PanelAssistantLight("light.lamp", "Lamp", "Kitchen", false),
+                ),
+                emptyList(), null,
+            ),
+        ).let { it.copy(listed = it.result!!.lights, counted = it.result!!.lights.take(1), excluded = setOf("light.lamp")) }
+        val api = object : AutoSleepHttpApi {
+            override fun statusJson() = "{}"
+            override suspend fun historyJson(hours: Int) = "{}"
+            override suspend fun prerequisite() = HaPanelAreaPrerequisite(HaPanelAreaPrerequisitePhase.ASSIGNED, "Kitchen", "ok")
+            override fun setSourceIncluded(areaKey: String, sourceKey: String, included: Boolean) = HaPresenceSourceUpdate.UPDATED
+            override fun noteAreaChanged() = Unit
+            override suspend fun lightSourcesJson() = roomLightsJson(selection, emptyList(), mapOf("light.ceiling" to "on"),
+                listOf(RoomLightPickerRow("light.hall", "Hall", "Hall")))
+            override fun setLightSources(entityIds: List<String>): HaPresenceSourceUpdate { chosen = entityIds; return outcome }
+            override fun setLightIncluded(entityId: String, included: Boolean): HaPresenceSourceUpdate {
+                toggled = "$entityId/$included"
+                return outcome
+            }
+        }
+        application {
+            paneldRoot({ emptySet() }, { false }, { "/setup" }) {
+                route("/api/v1") { autoSleepRoutes(api, { true }, { call, _ -> JSONObject(call.http!!.receiveText()) }) }
+            }
+        }
+        suspend fun post(path: String, body: String) = client.post("/api/v1/auto-sleep/light-sources/$path") {
+            header(HttpHeaders.ContentType, "application/json")
+            setBody(body)
+        }
+
+        val listed = JSONObject(client.get("/api/v1/auto-sleep/light-sources").bodyAsText())
+        assertEquals("counting", listed.getString("phase"))
+        assertEquals("area", listed.getString("mode"))
+        assertEquals("Kitchen", listed.getString("area_name"))
+        val rows = listed.getJSONArray("lights")
+        assertEquals("on", rows.getJSONObject(0).getString("state"))
+        assertEquals(true, rows.getJSONObject(0).getBoolean("included"))
+        assertEquals(false, rows.getJSONObject(1).getBoolean("included"))
+        assertEquals(true, listed.getBoolean("candidates_available"))
+        assertEquals("light.hall", listed.getJSONArray("candidates").getJSONObject(0).getString("entity_id"))
+
+        assertEquals(HttpStatusCode.BadRequest, post("choose", """{"entity_ids":["binary_sensor.motion"]}""").status)
+        assertEquals(HttpStatusCode.BadRequest, post("choose", """{"entity_ids":[${(0..16).joinToString(",") { "\"light.l$it\"" }}]}""").status)
+        assertEquals(null, chosen)
+        assertEquals("""{"ok":true,"mode":"chosen"}""", post("choose", """{"entity_ids":["light.hall"]}""").bodyAsText())
+        assertEquals(listOf("light.hall"), chosen)
+        assertEquals("""{"ok":true,"mode":"area"}""", post("choose", """{"entity_ids":[]}""").bodyAsText())
+
+        assertEquals(HttpStatusCode.BadRequest, post("include", """{"entity_id":"switch.lamp","included":true}""").status)
+        assertEquals(null, toggled)
+        assertEquals("""{"ok":true,"included":true}""", post("include", """{"entity_id":"light.lamp","included":true}""").bodyAsText())
+        assertEquals("light.lamp/true", toggled)
+        outcome = HaPresenceSourceUpdate.STALE
+        assertEquals(HttpStatusCode.Conflict, post("include", """{"entity_id":"light.other","included":true}""").status)
+    }
+
 }

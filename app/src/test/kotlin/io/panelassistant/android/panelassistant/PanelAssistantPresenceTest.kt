@@ -281,6 +281,36 @@ class PanelAssistantPresenceTest {
         owner.close()
     }
 
+    @Test fun `lights are restated on their own command, never inside presence, and answered on their own channel`() = runTest {
+        val presence = JSONObject().put("area", "Hall").put("sources", JSONArray()).put("version", 1).put("held", JSONObject.NULL)
+        var lights: JSONObject? = JSONObject().put("area", "Hall").put("sources", JSONArray()).put("version", 1).put("held", JSONObject.NULL)
+        val presenceAnswers = mutableListOf<String?>()
+        val lightsAnswers = mutableListOf<String?>()
+        val requests = PanelAssistantSessionRequests(
+            offer = { presence },
+            lightsOffer = { lights },
+            onLightsRestated = { _, offered, code -> lightsAnswers += offered?.getJSONArray("sources")?.optString(0) ?: code },
+        ) { _, offered, _ -> presenceAnswers += offered?.optString("area") }
+        val connection = FakeConnection()
+        val owner = owner(connection, requests)
+        owner.replaceDemand(DEMAND)
+        runCurrent()
+        val hello = connection.sent.map(::JSONObject).first { it.getString("type") == "panel_assistant/hello" }
+        assertEquals("Hall", hello.getJSONObject("lights").getString("area"))
+
+        lights = JSONObject(lights.toString()).put("sources", JSONArray().put("light.desk"))
+        requests.restate()
+        runCurrent()
+        val sent = connection.sent.map(::JSONObject)
+        assertTrue("presence is unchanged", sent.none { it.getString("type") == "panel_assistant/presence" })
+        val restated = sent.single { it.getString("type") == "panel_assistant/lights" }
+        assertEquals("light.desk", restated.getJSONObject("lights").getJSONArray("sources").getString(0))
+        assertFalse(restated.has("presence"))
+        assertEquals(listOf<String?>("light.desk"), lightsAnswers)
+        assertTrue(presenceAnswers.isEmpty())
+        owner.close()
+    }
+
     // -- through the callers ------------------------------------------------------------------------------------
 
     @Test fun `a presence update push is applied through the management session and the service's dispatch`() {
@@ -487,6 +517,7 @@ class PanelAssistantPresenceTest {
                     JSONObject().put("id", id).put("type", "result").put("success", false)
                         .put("error", JSONObject().put("code", refusePresence).put("message", "x")).toString(),
                 ) else ok(JSONObject())
+                "panel_assistant/lights" -> ok(JSONObject())
                 "ping" -> inbound.trySend(JSONObject().put("id", id).put("type", "pong").toString())
             }
         }
