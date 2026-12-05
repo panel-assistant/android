@@ -65,6 +65,7 @@
       networkAdbExternal: ["network_adb_external", function (v) { return v === true; }],
       rendererPending: ["renderer_pending", stalledMap],
       rendererCentral: ["renderer_central", function (v) { return v && typeof v === "object" ? v : null; }],
+      systemCentral: ["system_central", function (v) { return v && typeof v === "object" ? v : null; }],
     };
     var changed = false;
     Object.keys(fields).forEach(function (name) {
@@ -328,9 +329,11 @@
 
   // Reset beside "All panels: {value}.": the panel drops its own value for [key] and follows All panels again. It
   // names the key rather than sending the All panels value, which changes nothing when the two are already equal.
-  cfg.resetToAllPanels = function (key) {
+  cfg.resetToAllPanels = function (key, clear) {
     showRowMessage(key, "");
-    window.PaneldTransport.request("settings", { renderer_own_clear: key }).then(function (reply) {
+    var args = {};
+    args[clear || "renderer_own_clear"] = key;
+    window.PaneldTransport.request("settings", args).then(function (reply) {
       var body = reply && reply.result && typeof reply.result === "object" ? reply.result : {};
       if (reply.outcome === "applied") { adopt(body); return; }
       showRowMessage(key, refusal(reply, body));

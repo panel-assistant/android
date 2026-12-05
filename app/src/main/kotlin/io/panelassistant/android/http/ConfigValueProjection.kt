@@ -38,6 +38,15 @@ internal class ConfigValueProjection(
     private val networkAdbPersisted: (managed: Boolean) -> Boolean =
         { managed -> io.panelassistant.android.control.networkAdbPersisted(config, managed) },
 ) {
+    /**
+     * Every central group's status block (`renderer_central`, `system_central`), each followed by a comma, judged on
+     * the capabilities the server last observed.
+     */
+    private fun centralStatusJson(): String =
+        io.panelassistant.android.panelassistant.CentralGroup.ALL.joinToString("") { group ->
+            "\"${group.STATUS}\":${group.statusJson(config)},"
+        }
+
     fun liveValues(): Map<String, String> = configLiveValues()
 
     /** A setting's effective current value: controller-sourced live state where it exists, identity
@@ -121,7 +130,7 @@ internal class ConfigValueProjection(
             "\"ha_expose\":${haExposeJson()}," +
             "\"ha_auth\":${haAuthJson()}," +
             "\"ha_area_user_override\":${config.haAreaUserOverride}," +
-            "\"renderer_central\":${io.panelassistant.android.panelassistant.RendererCentral.statusJson(config)}," +
+            centralStatusJson() +
             applyStateJson(adb) + "," +
             "\"renderer_pending\":${rendererPending?.let { jarr(it.sorted()) } ?: "null"}" +
             "}"
@@ -223,7 +232,7 @@ internal class ConfigValueProjection(
             // Registry-driven current values + per-key HA-exposure flags for the Configure form.
             "\"settings\":${settingsValuesJson(withAdb(renderedLiveValues(), adb))}," +
             "\"ha_expose\":${haExposeJson()}," +
-            "\"renderer_central\":${io.panelassistant.android.panelassistant.RendererCentral.statusJson(config)}," +
+            centralStatusJson() +
             haAreaCatalogJson()?.let { "\"ha_area_catalog\":$it," }.orEmpty() +
             applyStateJson(adb) +
             "}"

@@ -56,7 +56,7 @@
       : cfg.rendererPending[f.key] === true ?
         cfg.el("small", { class: "renderer-pending-status", text: cfg.i18nText("configure.renderer.pending", "Saved; not on the dashboard yet.") }) : null,
       cfg.rowMessages[f.key] ? cfg.el("small", { class: "cfg-row-message", text: cfg.rowMessages[f.key] }) : null,
-      rendererCentralLine(f),
+      centralLine(f),
     ]);
     // Read-only rows (diagnostic sensors) have no editable value — just the expose-to-HA pip.
     var valueControl = f.readOnly ? null : cfg.control(f);
@@ -77,31 +77,44 @@
     }, [label, ctl]);
   }
 
-  // A central renderer setting while Panel Assistant sends its values: "From All panels." when this panel
-  // follows them; otherwise the "This panel" pill, the All panels value and a Reset that makes the panel follow
-  // All panels again. Nothing with no central values (today's card).
-  function rendererCentralValueText(f, value) {
+  // A central setting (Built-in renderer, System) while Panel Assistant sends its group's values: "From All panels."
+  // when this panel follows them; otherwise the "This panel" pill, the All panels value and a Reset that makes the
+  // panel follow All panels again. Nothing with no central values (today's card).
+  function centralValueText(f, value) {
     if (typeof value === "boolean") return value ? cfg.i18nText("configure.renderer.central.on", "On") : cfg.i18nText("configure.renderer.central.off", "Off");
     var options = Array.isArray(f.options) ? f.options : [];
     var index = options.indexOf(String(value));
     return index >= 0 && cfg.localizedEnumOption ? cfg.localizedEnumOption(f, options[index], index) : String(value);
   }
-  function rendererCentralLine(f) {
-    var central = cfg.rendererCentral;
-    var fleet = central && central.fleet;
-    if (!fleet || !Object.prototype.hasOwnProperty.call(fleet, f.key)) return null;
+  function centralGroupOf(key) {
+    var groups = cfg.CENTRAL_GROUPS || [];
+    for (var i = 0; i < groups.length; i++) {
+      var central = cfg[groups[i].state];
+      if (central && central.fleet && Object.prototype.hasOwnProperty.call(central.fleet, key)) return { group: groups[i], central: central };
+    }
+    return null;
+  }
+  function centralLine(f) {
+    var found = centralGroupOf(f.key);
+    if (!found) return null;
+    var central = found.central;
     var own = Array.isArray(central.own) && central.own.indexOf(f.key) >= 0;
     if (!own) return cfg.el("small", { class: "renderer-central-follow", id: "cfg-" + f.key + "-central", text: cfg.i18nText("configure.renderer.central.follows", "From All panels.") });
-    var fleetValue = fleet[f.key];
+    var fleetValue = central.fleet[f.key];
     var reset = cfg.el("button", {
       class: "linkbtn", type: "button", id: "cfg-" + f.key + "-central-reset",
       "aria-label": cfg.i18nText("configure.renderer.central.reset_label", "Reset {setting} to the All panels value", { setting: f.label }),
       text: cfg.i18nText("configure.renderer.central.reset", "Reset")
     });
-    reset.addEventListener("click", function () { cfg.resetToAllPanels(f.key); });
+    reset.addEventListener("click", function () { cfg.resetToAllPanels(f.key, found.group.clear); });
+    var text = cfg.i18nText("configure.renderer.central.all_panels_value", "All panels: {value}.", { value: centralValueText(f, fleetValue) });
+    // Turning Network ADB on gives Keep ADB off this panel's own Off while All panels keeps it On.
+    if (f.key === "adb_keep_off" && fleetValue === true && cfg.values.adb_keep_off !== "true" && cfg.values.network_adb === "true") {
+      text += " " + cfg.i18nText("configure.system.central.adb_keep_off_network_adb", "Set when Network ADB was turned on.");
+    }
     return cfg.el("small", { class: "cfg-row-message renderer-central-own", id: "cfg-" + f.key + "-central" }, [
       cfg.el("span", { class: "pill dot", text: cfg.i18nText("configure.renderer.central.this_panel", "This panel") }),
-      document.createTextNode(cfg.i18nText("configure.renderer.central.all_panels_value", "All panels: {value}.", { value: rendererCentralValueText(f, fleetValue) }) + " "),
+      document.createTextNode(text + " "),
       reset
     ]);
   }

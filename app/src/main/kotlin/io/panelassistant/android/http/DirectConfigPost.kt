@@ -26,7 +26,7 @@ import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.Validation
 import io.panelassistant.android.security.HaServerTrust
-import io.panelassistant.android.panelassistant.RendererCentral
+import io.panelassistant.android.panelassistant.CentralGroup
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.Json
 import io.panelassistant.android.util.RendererPreparationCoordinator
@@ -75,8 +75,8 @@ internal class DirectConfigPost(
         capabilityProvider: (() -> Capabilities)? = null,
     ) {
         val received = receiveBoundedConfigParameters(call) ?: return
-        if (received.contains(RendererCentral.CLEAR_OWN)) {
-            resetRendererOwn(call, received)
+        CentralGroup.ALL.firstOrNull { received.contains(it.CLEAR_OWN) }?.let { group ->
+            resetCentralOwn(call, received, group)
             return
         }
         // Same capability snapshot the Configure form was rendered from, so a choice the form offered is
@@ -686,18 +686,19 @@ internal class DirectConfigPost(
     }
 
     /**
-     * Configure's Reset for a central renderer setting: `renderer_own_clear=<key>`, alone. It clears the key from the
-     * panel's own set explicitly, so the panel follows All panels again even when its own value equals the All panels
-     * value (a save of an unchanged value changes nothing), then answers the config with the value it now shows.
+     * Configure's Reset for a central setting: `<group>_own_clear=<key>` (`renderer_own_clear`, `system_own_clear`),
+     * alone. It clears the key from the panel's own set explicitly, so the panel follows All panels again even when its
+     * own value equals the All panels value (a save of an unchanged value changes nothing), then answers the config
+     * with the value it now shows.
      */
-    private suspend fun resetRendererOwn(call: OpCall, received: io.ktor.http.Parameters) {
-        val key = received[RendererCentral.CLEAR_OWN]
-        if (received.names().size != 1 || key !in RendererCentral.KEYS) {
-            call.respondText("${RendererCentral.CLEAR_OWN}: name one central renderer setting, alone\n", status = HttpStatusCode.BadRequest)
+    private suspend fun resetCentralOwn(call: OpCall, received: io.ktor.http.Parameters, group: CentralGroup) {
+        val key = received[group.CLEAR_OWN]
+        if (received.names().size != 1 || key !in group.KEYS) {
+            call.respondText("${group.CLEAR_OWN}: name one central ${group.SECTION} setting, alone\n", status = HttpStatusCode.BadRequest)
             return
         }
         when (clearRendererOwn(requireNotNull(key)) { call.origin.admitsExecution() }) {
-            null -> respondConfigMutation(call, "saved", listOf(RendererCentral.CLEAR_OWN), emptyList(), emptyList(), null)
+            null -> respondConfigMutation(call, "saved", listOf(group.CLEAR_OWN), emptyList(), emptyList(), null)
             io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_EXPIRED ->
                 call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
             else -> call.respondText("configuration commit failed\n", status = HttpStatusCode.InternalServerError)

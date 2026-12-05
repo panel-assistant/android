@@ -1933,6 +1933,11 @@
       "state": "machine-cross-checked",
       "text": "正在加载设置…"
     },
+    "configure.system.central.adb_keep_off_network_adb": {
+      "text": "Set when Network ADB was turned on.",
+      "sourceHash": "b6f031194f9d2c73b5758693b57c566772a5576cca4ea5963138332e569f7857",
+      "state": "english-fallback"
+    },
     "configure.tab.advanced": {
       "sourceHash": "9f088dbebd6c3c70a5ddbc2c943b11e4ca9acea5757b0b4f2b32479f0dbb747e",
       "state": "machine-cross-checked",

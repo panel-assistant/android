@@ -25,6 +25,8 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
             key == "logs.management.central" ||
             // The Built-in renderer card's All panels lines; the translation pass that reviews them removes this.
             key.startsWith(RENDERER_CENTRAL_PENDING_TRANSLATION) ||
+            // The System card's Keep ADB off note; the translation pass that reviews it removes this.
+            key.startsWith(SYSTEM_CENTRAL_PENDING_TRANSLATION) ||
             EarlyAccessReviewHold.holds(locale, key, translated)
 }
 
@@ -43,6 +45,8 @@ internal val REST_API_PENDING_TRANSLATION = setOf(
 private val WAKE_CLIPS_PENDING_TRANSLATION = listOf("configure.voice.wake_clips.", "settings.voice_wake_clips_until.")
 /** English records the Built-in renderer card's All panels lines added; the translation pass removes this. */
 private const val RENDERER_CENTRAL_PENDING_TRANSLATION = "configure.renderer.central."
+/** English records the System card's All panels lines added; the translation pass removes this. */
+private const val SYSTEM_CENTRAL_PENDING_TRANSLATION = "configure.system.central."
 
 class ReleaseReadinessContractTest {
     // Source-text reason: loads the shipped i18n catalogues as input data.
