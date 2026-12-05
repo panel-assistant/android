@@ -259,6 +259,13 @@ internal object PanelAssistantTransportProtocol {
      * [SUPPORT_REPORT_VERSION]. Outside the capability list, which a released integration caps at 16.
      */
     const val SUPPORT_REPORT = "support_report"
+    /**
+     * The hello field saying this panel follows Panel Assistant's central voice settings (`settings.voice` in
+     * `shared_settings.apply`), at [VOICE_CENTRAL_VERSION]. A field, not a capability: released integrations refuse
+     * a hello offering more than 16 capabilities, and this app already offers 16.
+     */
+    const val VOICE_CENTRAL = "voice_central"
+    const val VOICE_CENTRAL_VERSION = 1
     const val SUPPORT_REPORT_VERSION = 1
     const val COMMAND_UI_UPDATE = "panel_assistant/ui_update"
     const val MANAGE_BUNDLE = "bundle"
