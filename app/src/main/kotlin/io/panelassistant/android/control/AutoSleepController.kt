@@ -481,8 +481,25 @@ internal class AutoSleepController private constructor(
     fun noteRoomLights(snapshot: HaRoomLightSnapshot): Boolean {
         // The edge baseline is the first snapshot admitted, not the first drained: coalescing must not swallow an edge.
         lightEdgeBaseline.compareAndSet(-1L, snapshot.onEdges)
-        return admit(Slot.LIGHTS, snapshot)
+        // Stamp the dark this snapshot was admitted under and the edges admitted before that dark began, so an edge
+        // older than a later screen-off never reverses it.
+        val stamped = synchronized(lightAdmissionLock) {
+            val dark = screen.currentOffGeneration() ?: 0L
+            if (dark != admittedDark) {
+                admittedDark = dark
+                edgesBeforeDark = admittedEdges
+            }
+            admittedEdges = snapshot.onEdges
+            LightAdmission(snapshot, dark, edgesBeforeDark)
+        }
+        return admit(Slot.LIGHTS, stamped)
     }
+
+    private class LightAdmission(val snapshot: HaRoomLightSnapshot, val darkGeneration: Long, val edgesBeforeDark: Long)
+    private val lightAdmissionLock = Any()
+    private var admittedDark = 0L
+    private var admittedEdges = -1L
+    private var edgesBeforeDark = -1L
 
     /** The counted lights as Auto sleep holds them now. */
     internal fun roomLightStatesForTest(): Map<String, AutoSleepSourceState> = roomLightStates
@@ -603,7 +620,7 @@ internal class AutoSleepController private constructor(
                 configureLatest()
             }
             Slot.AGGREGATE -> applyAggregate(entry.value as HaPresenceAggregate)
-            Slot.LIGHTS -> applyLights(entry.value as HaRoomLightSnapshot)
+            Slot.LIGHTS -> (entry.value as LightAdmission).let { applyLights(it.snapshot, it) }
             Slot.TOUCH -> applyTouch(entry.value as Touch)
             Slot.TAP_WAKE -> applyTapWake(entry.value as TapWake)
             Slot.PROXIMITY -> applyProximity(entry.value as Proximity)
@@ -1085,7 +1102,7 @@ internal class AutoSleepController private constructor(
      * keeps each one's last known state, and only Home Assistant reporting a light unavailable stops it counting.
      * A light's observed off-to-on, counted by the stream, wakes the screen.
      */
-    private fun applyLights(next: HaRoomLightSnapshot?) {
+    private fun applyLights(next: HaRoomLightSnapshot?, admitted: LightAdmission? = null) {
         next?.let { latestLights = it }
         val snapshot = latestLights
         val counting = configured.enabled && configured.roomLights && snapshot != null
@@ -1108,7 +1125,9 @@ internal class AutoSleepController private constructor(
             roomLightStates = states
             if (policy != null) reduce(AutoSleepEvent.LightsChanged(eventTime(), states), actuate = wasLit != lit)
         }
-        if (edge && counting && snapshot!!.live && lit) wakeForLight()
+        // Only an edge admitted under the current dark, and newer than that dark, may wake it.
+        val fresh = admitted != null && admitted.darkGeneration != 0L && next!!.onEdges > admitted.edgesBeforeDark
+        if (edge && fresh && counting && snapshot!!.live && lit) wakeForLight(admitted!!.darkGeneration)
     }
 
     /**
@@ -1116,7 +1135,7 @@ internal class AutoSleepController private constructor(
      * screen whoever put it to sleep, the owner included; the next touch or the next light edge is the owner's way
      * back from a manual off that a light then left alone.
      */
-    private fun wakeForLight() {
+    private fun wakeForLight(darkGeneration: Long) {
         if (admission != Admission.OPEN || !configured.enabled || !screen.isIntendedOff()) return
         val epoch = automaticEpoch
         val admit = { configured.enabled && admission == Admission.OPEN }
@@ -1124,8 +1143,7 @@ internal class AutoSleepController private constructor(
         var result = epoch?.let { screen.wakeAutomaticallyIfOwned(it, admit) }
         if (result == null || result == WakeOutcome.STALE_GENERATION) {
             if (epoch != null) automaticEpoch = null
-            val generation = screen.currentOffGeneration() ?: return
-            result = screen.wakeIfStillDark(generation, admit)
+            result = screen.wakeIfStillDark(darkGeneration, admit)
         }
         when (result) {
             WakeOutcome.WOKEN -> {

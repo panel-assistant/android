@@ -1551,6 +1551,26 @@ class AutoSleepControllerTest {
         }
     }
 
+    @Test fun `a light edge older than the owner's screen-off never reverses it, a fresh one does, in every mode`() = runTest {
+        lightModes.forEach { mode ->
+            val h = virtualHarness(source = mode.source, roomLights = true)
+            try {
+                ready(h, mode)
+                h.dark(edges = 0)
+                assertFalse(h.screen.isIntendedOff())
+                // The edge is admitted while the screen is awake, then the owner turns it off before the controller reads it.
+                h.lights(mapOf(LAMP to HaPresenceValue.ON), 1)
+                assertEquals(SleepOutcome.APPLIED, h.screen.sleep())
+                h.settle()
+                assertTrue("$mode: an older edge never reverses the owner's off", h.screen.isIntendedOff())
+
+                h.dark(edges = 1)
+                h.lit(edges = 2)
+                assertFalse("$mode: a fresh off-to-on after the owner's off wakes", h.screen.isIntendedOff())
+            } finally { h.closeWithVirtualTime(::runCurrent) }
+        }
+    }
+
     @Test fun `turning the switch on while a light is lit is no wake, and holds from then on, in every mode`() = runTest {
         lightModes.forEach { mode ->
             val h = virtualHarness(source = mode.source, roomLights = false)
