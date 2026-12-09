@@ -533,6 +533,7 @@ class MicrophoneFanOut(
         /** Generation of the last frame queued; 0 until this lease has taken one. */
         private var queuedGeneration = 0L
         private var pendingReset = false
+        private var pendingResume = false
 
         @Volatile private var paused = false
         @Volatile private var closed = false
@@ -580,6 +581,7 @@ class MicrophoneFanOut(
                     var frame: PcmFrame? = null
                     var drops = 0
                     var reset = false
+                    var resumed = false
                     synchronized(queueLock) {
                         while (running && queue.isEmpty()) {
                             try {
@@ -595,10 +597,13 @@ class MicrophoneFanOut(
                             pendingDrops = 0
                             reset = pendingReset
                             pendingReset = false
+                            resumed = pendingResume
+                            pendingResume = false
                         }
                     }
                     val next = frame ?: return
-                    if (reset) report("onReset") { consumer.onReset() }
+                    // A new capture generation restarts everything, so it covers a resume as well.
+                    if (reset) report("onReset") { consumer.onReset() } else if (resumed) report("onResumed") { consumer.onResumed() }
                     if (drops > 0) report("onDropped") { consumer.onDropped(drops) }
                     // Copy on this thread, so the consumer may keep the array it is handed.
                     val owned = PcmFrame(next.samples.copyOf(), next.sampleRate, next.timestampNs)
@@ -617,7 +622,7 @@ class MicrophoneFanOut(
                 publishLocked()
             }
             // Paused means "not queued", not "dropped": the gap is the holder's own doing, so it is
-            // deliberately not reported through onDropped.
+            // deliberately not reported through onDropped. The consumer hears of it on resume instead.
             synchronized(queueLock) {
                 queue.clear()
                 pendingDrops = 0
@@ -628,6 +633,8 @@ class MicrophoneFanOut(
             if (closed) return
             synchronized(lock) {
                 if (closed || !paused) return
+                // Before the lease takes frames again, so its first frame after the pause brings onResumed.
+                synchronized(queueLock) { pendingResume = true }
                 paused = false
                 ensureCaptureStartedLocked()
                 publishLocked()

@@ -126,6 +126,22 @@ class WakeWordDetector(
         }
     }
 
+    /**
+     * The lease was paused for a turn. Each scorer's streaming state still holds what it heard before the
+     * pause, often the phrase that started the turn, and would fire again on it within five inferences of
+     * the first frame after the turn: the loop owners saw after a reply or a "could not be understood".
+     * Reset each scorer and clear its window. No warm-up follows: measured on all four bundled models, a
+     * reset scorer's window mean stays below 0.03 on silence and noise, while a warm-up would miss a phrase
+     * said as the reply ends. The cooldown keeps running in capture time from the hit.
+     */
+    override fun onResumed() {
+        for (slot in slots) {
+            slot.model.scorer.reset()
+            slot.clearWindow()
+            slot.approachPeak = 0f
+        }
+    }
+
     /** A gap in the stream invalidates every model's streaming context; start each afresh. */
     override fun onDropped(count: Int) {
         for (slot in slots) {

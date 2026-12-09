@@ -178,6 +178,37 @@ class MicrophoneFanOutTest {
         lease.close()
     }
 
+    /**
+     * A wake-word scorer keeps streaming state from before a pause; the first frame after the pause has to
+     * come with word that it is stale, or the scorer fires again on the phrase that started the turn.
+     */
+    @Test
+    fun resumeTellsTheConsumerOnceBeforeItsFirstFrameAfterThePause() {
+        val device = FakeCaptureDevice()
+        val fan = fanOut(device)
+        val events = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val consumer = object : PcmConsumer {
+            override fun onFrame(frame: PcmFrame) { events += "frame ${frame.samples[0] / 1_000}" }
+            override fun onDropped(count: Int) { events += "dropped $count" }
+            override fun onReset() { events += "reset" }
+            override fun onResumed() { events += "resumed" }
+        }
+        val lease = fan.lease(MicPurpose.WAKE_WORD, consumer = consumer, queueFrames = 64)
+        awaitTrue("the first lease opens the device") { device.openCount.get() == 1 }
+        device.offerFrames(2)
+        awaitTrue("frames arrive while the lease is active") { events.size == 2 }
+
+        lease.pause()
+        device.offerFrames(2, from = 2)
+        awaitTrue("capture keeps reading while the lease is paused") { device.framesRead == 4 }
+        lease.resume()
+        device.offerFrames(2, from = 4)
+        awaitTrue("delivery restarts on resume") { events.count { it.startsWith("frame") } == 4 }
+
+        assertEquals(listOf("frame 0", "frame 1", "resumed", "frame 4", "frame 5"), events.toList())
+        lease.close()
+    }
+
     // ---- (e) holder ordering ---------------------------------------------------------------------
 
     @Test
