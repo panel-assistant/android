@@ -394,6 +394,55 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
         }
     }
 
+    @Test fun anOffAfterTheBootReadsTheSettingRunsAfterTheBootsAdmission() {
+        val prefs = RouterReads(proxy(ConcurrentHashMap()))
+        val bootThread = AtomicReference<Thread?>()
+        val armed = AtomicBoolean(false)
+        val paused = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        // The boot's one read of the setting comes after its gateway read: hold the boot right there.
+        prefs.onRouterRead = {
+            if (Thread.currentThread() === bootThread.get() && armed.getAndSet(false)) {
+                paused.countDown()
+                resume.await(20, TimeUnit.SECONDS)
+            }
+        }
+        val rig = rig(sharedConfig = Config(prefs))
+        val held = HeldFirstOn()
+        val executor = Executors.newFixedThreadPool(2)
+        rig.install(held.panel)
+        try {
+            rig.start()
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "ON"))
+            assertTrue(held.entered.await(20, TimeUnit.SECONDS), "the ON run is held in its role switch")
+            // The boot reads a stopped gateway while the setting is ON, so it queues an ON.
+            held.panel.wire.replies["ZIGBEESTATE"] = zigbeeStateWire(files = setOf("run.sh", "zgateway", "mosquitto"), running = false)
+            val boot = executor.submit {
+                bootThread.set(Thread.currentThread())
+                rig.core.ensureCapabilityChannels(Capabilities(zigbeePresent = true))
+                armed.set(true)
+                rig.commands.reconcileZigbeeBoot()
+            }
+            assertTrue(paused.await(20, TimeUnit.SECONDS), "the boot read the setting ON")
+            held.panel.wire.replies["ZIGBEESTATE"] = zigbeeStateWire(files = setOf("run.sh", "zgateway", "mosquitto"), running = true)
+            val off = executor.submit<PanelAssistantCommandResult> { submitNative(rig, "zigbee_router", "OFF") }
+            // An OFF that nothing orders after the boot's admission persists within this second.
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
+            while (rig.config.zigbeeRouterEnabled && System.nanoTime() < deadline) Thread.sleep(10)
+            resume.countDown()
+            boot.get(20, TimeUnit.SECONDS)
+            assertEquals(PanelAssistantCommandResult.Applied, off.get(20, TimeUnit.SECONDS))
+            held.release.countDown()
+            assertTrue(awaitCondition { held.panel.contained() }, "the owner's OFF replaced the boot's ON")
+            assertFalse(rig.config.zigbeeRouterEnabled)
+        } finally {
+            resume.countDown()
+            held.release.countDown()
+            executor.shutdownNow()
+            rig.close()
+        }
+    }
+
     @Test fun aJoinQueuedBeforeContainmentNeverSearches() {
         val rig = rig()
         val held = HeldFirstOn()
