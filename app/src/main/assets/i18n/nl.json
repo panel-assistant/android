@@ -329,99 +329,99 @@
    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.lights_add": {
-    "text": "Choose a light",
+    "text": "Kies een lamp",
     "sourceHash": "f0d3c61974a16865c0764bf6602ce3474fd20d9b915aea87748a536ad4e6f35f",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.lights_add_placeholder": {
-    "text": "Choose a light…",
+    "text": "Kies een lamp…",
     "sourceHash": "f0e8d28f64d3b76b6ceb2a2850b1e584d6c92652974ee9f2602cc8ce78b742ae",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.lights_all_unavailable": {
-    "text": "Every counted light is unavailable, so lights add nothing now.",
+    "text": "Alle meetellende lampen zijn onbeschikbaar, dus lampen dragen nu niet bij aan aanwezigheid.",
     "sourceHash": "142c20ea0a559fae5ba0f111ec2596fcb282cac756d54285c1aebdf272ee46b5",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.lights_area": {
-    "text": "The lights in this panel’s Area are counted.",
+    "text": "De lampen in de ruimte van dit paneel tellen mee.",
     "sourceHash": "0e866b306fdf02dd6b30da089d852585cf554f0766361f0badb3fd4cf2809871",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.lights_area_button": {
-    "text": "Back to the Area’s lights",
+    "text": "Terug naar de lampen in de ruimte",
     "sourceHash": "3df419ba6141feffc1eb6fd6cdc0bfabf69058bf685a79e2888b9a65939cf127",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.lights_chosen": {
-    "text": "Only the lights you chose are counted.",
+    "text": "Alleen de lampen die je hebt gekozen tellen mee.",
     "sourceHash": "76a589d440c5a7456ea9960d1e816753bad81cd6b8e3d57752c6e88c3c040a3d",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.lights_count": {
-    "text": "Count",
+    "text": "Meetellen",
     "sourceHash": "37bac4952becf21ac5838d3c9ba82811bc421c857571e89634dcbe346681d54c",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.lights_count_label": {
-    "text": "Count {name}",
+    "text": "{name} meetellen",
     "sourceHash": "adeb753d407d087babbc3e4727e68e9d2ebe53e8929da48049922b2bf8a180bd",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.lights_heading": {
-    "text": "Counted lights",
+    "text": "Meetellende lampen",
     "sourceHash": "f689c6d61c4e558c2e5f529a916b28ade934b719bcf719b258f667f6792fa7d1",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.lights_loading": {
-    "text": "Loading lights…",
+    "text": "Lampen worden geladen…",
     "sourceHash": "bf9f1e653b3cff132cf64c9a280a4d30630fd64eabdfefee4a40d57b79ea48a5",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.lights_no_area": {
-    "text": "This panel has no Area, so no light counts. Set its Area or choose lights.",
+    "text": "Dit paneel heeft geen ruimte, dus er tellen geen lampen mee. Wijs een ruimte toe of kies lampen.",
     "sourceHash": "8c31b149c0cd158a4ededfb477f0d77e62c89ebf93c26c9114d0f8eecdd74393",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.lights_none_in_area": {
-    "text": "No lights found in this panel’s Area. Choose lights instead.",
+    "text": "Geen lampen gevonden in de ruimte van dit paneel. Kies zelf lampen.",
     "sourceHash": "7163877124482df56540b6e9754c7c4aa873b56ebe73cad039bda1fb789115a0",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.lights_not_counted": {
-    "text": "Not counted",
+    "text": "Telt niet mee",
     "sourceHash": "31110ef91ad7af6525ba28d272dc5788bdddd86a33564691d0011b35d142313e",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.lights_pending": {
-    "text": "Waiting for Panel Assistant to list this panel’s lights…",
+    "text": "Wachten tot Panel Assistant de lampen voor dit paneel doorgeeft…",
     "sourceHash": "c0f7fb001bcce83e986132a9ef8163e5dde4dc5c4f0674362764fc3e69cbe114",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.lights_save_failed": {
-    "text": "Could not save the light choice.",
+    "text": "De lampkeuze kon niet worden opgeslagen.",
     "sourceHash": "600acc2fdf74ee096a49df2d22e52b39327827d6a4fbb6807d292c2049cefd59",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.lights_state_off": {
-    "text": "Off",
+    "text": "Uit",
     "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.lights_state_on": {
-    "text": "On",
+    "text": "Aan",
     "sourceHash": "130011756125313c72f2cab730db4347e2841526d236a89cb25f38789fa49229",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.lights_too_old": {
-    "text": "Update Panel Assistant to count room lights.",
+    "text": "Werk Panel Assistant bij om lampen in de ruimte mee te tellen.",
     "sourceHash": "e9ed4751d90c286537e7649f39d00616d4eb3ca745ce610f7f822a8cbb10be94",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.lights_unavailable": {
-    "text": "The light list is unavailable.",
+    "text": "De lijst met lampen is niet beschikbaar.",
     "sourceHash": "2448e57ae17def04f264299853b5f2550b51a5aca1507e4b82e44535145511aa",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.manual_override": {
    "text": "Handmatige overschrijving: {state}",
@@ -689,9 +689,9 @@
    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.value.room_light_on": {
-    "text": "Room light on",
+    "text": "Lamp in de ruimte aan",
     "sourceHash": "83f67bebf559c038f491a3e0b5be97d4c2cab7813351dd10408c8d2ae0a7fce7",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.value.source_active": {
    "text": "Bron actief",
@@ -9724,19 +9724,19 @@
    "state": "machine-cross-checked"
   },
   "settings.room_lights_presence.help": {
-    "text": "While Auto-sleep is on, a counted light that is on counts as someone being there, in every Presence mode. A counted light turning on wakes the screen; when every counted light is off and nothing else sees anyone, the screen goes off, but not within the touch delay of the last touch. Counted lights are the lights in this panel’s Area, or the lights you choose. Has no effect while Auto-sleep is off.",
+    "text": "Als de automatische slaapstand aanstaat, geldt een meetellende lamp die aanstaat in elke aanwezigheidsmodus als teken dat er iemand is. Gaat een meetellende lamp aan, dan gaat het scherm aan. Zijn alle meetellende lampen uit en merkt geen andere bron iemand op, dan gaat het scherm uit zodra de wachttijd sinds de laatste aanraking is verstreken. De lampen in de ruimte van dit paneel of de lampen die je kiest tellen mee. Deze instelling heeft geen effect als de automatische slaapstand uitstaat.",
     "sourceHash": "c8c975a6c3ff233aa7cb3c755b0e5d1d825d93c7d4a389e74ea3102736f04bd9",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "settings.room_lights_presence.label": {
-    "text": "Room lights count as presence",
+    "text": "Kamerlampen tellen mee als aanwezigheid",
     "sourceHash": "b09a1b6939c7389c6e5169275f8229056cd85f305a340a17f0d5d69f7ae0f3af",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "settings.room_lights_presence.summary": {
-    "text": "Keep the screen on while a light in this room is on.",
+    "text": "Houd het scherm aan zolang er een lamp brandt in deze ruimte.",
     "sourceHash": "57cae22f285702e68ee655da4fc8c6d9ae56ae706ccc1204d72c63eff3957b3a",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "settings.room_temp.help": {
    "text": "Kamertemperatuur afkomstig van de door het paneel ondersteunde klimaatsensor (kalibratie-offset toegepast).",
