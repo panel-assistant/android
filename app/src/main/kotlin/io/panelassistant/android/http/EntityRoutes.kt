@@ -2,6 +2,7 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.dashboardEntityServerManaged
 import io.panelassistant.android.BuildConfig
+import android.util.Log
 import io.panelassistant.android.Config
 import io.panelassistant.android.commitDashboardManualEntityFilter
 import io.panelassistant.android.dashboard.EntityEditAwaitingIdentification
@@ -16,6 +17,7 @@ import io.ktor.server.routing.post
 import io.panelassistant.android.dashboardEntityFilterEnabled
 import io.panelassistant.android.dashboardEntityFilterIds
 import io.panelassistant.android.setDashboardEntityFilter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -30,20 +32,26 @@ internal class EntityRoutes(
             // Experimental built-in-renderer entity filter. The exact ids are accepted at runtime
             // but never echoed, logged, or included in config exports; status is count+hash.
             get("/dashboard/entity-filter") {
-                call.respondText(entityFilterStatusJson(), ContentType.Application.Json)
+                val body = call.learner { entityFilterStatusJson() } ?: return@get
+                call.respondText(body, ContentType.Application.Json)
             }
             get("/dashboard/entities") {
-                call.respondText(
+                val query = call.request.queryParameters
+                val body = call.learner {
                     entityLearning.entitiesJson(
-                        call.request.queryParameters["q"].orEmpty(),
-                        call.request.queryParameters["filter"] ?: "active",
-                        call.request.queryParameters["limit"]?.toIntOrNull() ?: 100,
-                        call.request.queryParameters["offset"]?.toIntOrNull() ?: 0,
-                        call.request.queryParameters["sort"] ?: "entity_id",
-                        call.request.queryParameters["dir"] ?: "asc",
-                    ),
-                    ContentType.Application.Json,
-                )
+                        query["q"].orEmpty(),
+                        query["filter"] ?: "active",
+                        query["limit"]?.toIntOrNull() ?: 100,
+                        query["offset"]?.toIntOrNull() ?: 0,
+                        query["sort"] ?: "entity_id",
+                        query["dir"] ?: "asc",
+                    )
+                } ?: return@get
+                call.respondText(body, ContentType.Application.Json)
+            }
+            get("/dashboard/entities/sync") {
+                val body = call.learner { entityLearning.statusJson() } ?: return@get
+                call.respondText(body, ContentType.Application.Json)
             }
             get("/dashboard/entities/evidence") {
                 val query = call.request.queryParameters
@@ -62,9 +70,9 @@ internal class EntityRoutes(
                 }
                 call.respondText(response, ContentType.Application.Json)
             }
-            get("/dashboard/entities/sync") { call.respondText(entityLearning.statusJson(), ContentType.Application.Json) }
             get("/dashboard/entities/issues") {
-                call.respondText(entityLearning.issuesJson(), ContentType.Application.Json)
+                val body = call.learner { entityLearning.issuesJson() } ?: return@get
+                call.respondText(body, ContentType.Application.Json)
             }
             get("/dashboard/entities/export") {
                 call.response.headers.append("Content-Disposition", "attachment; filename=ha-paneld-entities.json")
@@ -89,9 +97,10 @@ internal class EntityRoutes(
                 call.respondText(response, ContentType.Application.Json)
             }
             localPost("/dashboard/entities/sync", name = "dashboard.entities.sync.set") {
-                if (entityLearning.syncNow("manual")) {
-                    call.respondText(entityLearning.statusJson(), ContentType.Application.Json, HttpStatusCode.Accepted)
-                } else call.respondText("synchronization already running\n", status = HttpStatusCode.Conflict)
+                val started = call.learner { entityLearning.syncNow("manual") } ?: return@localPost
+                if (!started) return@localPost call.respondText("synchronization already running\n", status = HttpStatusCode.Conflict)
+                val body = call.learner { entityLearning.statusJson() } ?: return@localPost
+                call.respondText(body, ContentType.Application.Json, HttpStatusCode.Accepted)
             }
             localPost("/dashboard/entities/activate") {
                 val obj = receiveEntityAdminJson(call, allowBlank = true) ?: return@localPost
@@ -198,11 +207,13 @@ internal class EntityRoutes(
             }
         if (update.mode == "automatic") {
             val requested = update.enabled ?: true
-            if (!entityLearning.setEnabled(requested)) {
+            val enabled = call.learner { entityLearning.setEnabled(requested) } ?: return
+            if (!enabled) {
                 call.respondText("configuration commit failed\n", status = HttpStatusCode.InternalServerError)
                 return
             }
-            call.respondText(entityFilterStatusJson(), ContentType.Application.Json)
+            val status = call.learner { entityFilterStatusJson() } ?: return
+            call.respondText(status, ContentType.Application.Json)
             return
         }
         val ids = update.entityIds ?: config.dashboardEntityFilterIds
@@ -226,7 +237,33 @@ internal class EntityRoutes(
             call.respondText("configuration commit failed\n", status = HttpStatusCode.InternalServerError)
             return
         }
-        call.respondText(entityFilterStatusJson(), ContentType.Application.Json)
         onFilterChanged()
+        val status = call.learner { entityFilterStatusJson() } ?: return
+        call.respondText(status, ContentType.Application.Json)
+    }
+
+    /**
+     * [read]'s value, or null once the learner's failure has been answered. The learner opens its
+     * catalogue and binds its target lazily, on the request thread, so a throw there reached the page
+     * as a bare 500 with no body: an empty status, empty lists and "Scan failed to start." with
+     * nothing to say why. The answer names the failure, and the log keeps its stack.
+     */
+    private suspend fun <T> OpCall.learner(read: () -> T): T? = try {
+        read()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Log.w(TAG, "entity learning request failed", error)
+        respondText(learnerFailureJson(error), ContentType.Application.Json, HttpStatusCode.InternalServerError)
+        null
+    }
+
+    private companion object {
+        const val TAG = "EntityRoutes"
     }
 }
+
+internal fun learnerFailureJson(error: Throwable): String = JSONObject()
+    .put("error", "entity_learning_failed")
+    .put("message", "Entity learning failed: ${error.javaClass.simpleName}: ${error.message ?: "no detail"}")
+    .toString()

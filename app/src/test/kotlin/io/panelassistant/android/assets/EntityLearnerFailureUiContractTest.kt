@@ -1,0 +1,19 @@
+package io.panelassistant.android.assets
+
+import io.panelassistant.android.testsupport.Node
+import io.panelassistant.android.testsupport.TestSources
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EntityLearnerFailureUiContractTest {
+    @Test fun `learner failure message reaches the status, list and scan result`() {
+        val fixture = TestSources.appFile("src/test/js/entity-learner-failure-test.mjs")
+        // Source-text reason: executes the shipped entities.js in a node behaviour fixture.
+        val asset = TestSources.appFile("src/main/assets/entities.js")
+        val (code, output) = Node.run(fixture.absolutePath, asset.absolutePath)
+
+        assertEquals(output, 0, code)
+        assertTrue(output, output.contains("entity learner failure cases passed"))
+    }
+}
