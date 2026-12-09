@@ -1600,9 +1600,12 @@ class VoiceAssistantCoordinatorTest {
 
         var turnsSeen = 0
 
+        /** The wake phrase, as long as the model's window: enough for one hit on a listener that is not warming up. */
+        fun sayPhrase() = say(phrase, wake.slidingWindowSize)
+
         /** Wakes the panel with the phrase, as a person or a false positive would, and returns the turn it starts. */
         fun wake(): ScriptedRunner {
-            say(phrase, wake.slidingWindowSize)
+            sayPhrase()
             return awaitRunner(turnsSeen).also { turnsSeen += 1 }
         }
 
@@ -1673,15 +1676,18 @@ class VoiceAssistantCoordinatorTest {
 
     /** Clearing what the listener held must not make it deaf: the phrase said as a reply ends still wakes it. */
     @Test
-    fun `the phrase said as a reply ends starts the next turn`() {
-        ListenerRig().use { rig ->
-            rig.c.start()
-            rig.hearSilence(WakeWordDetector.DEFAULT_WARMUP_INFERENCES + 20)
-            rig.end(rig.wake(), TurnEnding.ANSWERED)
-            rig.wake().release.complete(AssistOutcome())
-            awaitRunFinished(rig.c)
-            assertEquals(2, runners.size)
-        }
+    fun `the phrase said as a reply ends starts the next turn`() = ListenerRig().use { phraseAsReplyEnds(it) }
+
+    private fun phraseAsReplyEnds(rig: ListenerRig) {
+        rig.c.start()
+        rig.hearSilence(WakeWordDetector.DEFAULT_WARMUP_INFERENCES + 20)
+        rig.end(rig.wake(), TurnEnding.ANSWERED)
+        // The first frames after the turn: a warm-up on resume would swallow them.
+        rig.sayPhrase()
+        settleUntil { runners.size > 1 }
+        assertEquals("the phrase said as the reply ends starts the next turn", 2, runners.size)
+        awaitRunner(1).release.complete(AssistOutcome())
+        awaitRunFinished(rig.c)
     }
 
     /**
