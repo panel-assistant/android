@@ -61,6 +61,11 @@ hardware:
     mechanism: none
     transfer: identity
   screen_off: brightness-zero
+  # Android drives the node from its brightness setting, as on the first generation: an owner's Gen2 dims
+  # smoothly from a setting-only write, and an extra node write after it flickered (android #231).
+  backlight:
+    transfer: identity
+    route: setting
   # An owner's two Gen2 86 units (Sonoff firmware 4.6.0 and 4.7.0) passed the panel's own voice check.
   microphone: true
   has_button_backlight: false

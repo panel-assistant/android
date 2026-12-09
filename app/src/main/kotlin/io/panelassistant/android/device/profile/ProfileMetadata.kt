@@ -121,7 +121,7 @@ object ProfileMetadata {
             field("hardware.led.points", "integer[][]", false, "Control points for transfer points: [request, hardware] pairs from [0, 0] to [255, 255]."),
             field("hardware.led.floor", "integer", false, "Hardware level, 0 through 127, that the lowest non-zero channel value lands on; not with points."),
             field("hardware.backlight.transfer", "enum", false, "Backlight transfer curve from Home Assistant brightness to the backlight.", CURVE_NAMES),
-            field("hardware.backlight.route", "enum", false, "Where a declared curve is applied: setting (the firmware pushes Android's brightness setting to the node) or node (ha-paneld is the node's only writer).", BACKLIGHT_ROUTES.toList()),
+            field("hardware.backlight.route", "enum", false, "Where a declared curve is applied: setting (the firmware pushes Android's brightness setting to the node, so ha-paneld leaves a changed level to it) or node (ha-paneld is the node's only writer).", BACKLIGHT_ROUTES.toList()),
             field("hardware.backlight.gamma", "number", false, "Power-law exponent for transfer gamma, 0.2 through 5.0."),
             field("hardware.backlight.points", "integer[][]", false, "Control points for transfer points: [request, hardware] pairs from [0, 0] to [255, 255]."),
             field("hardware.backlight.floor", "integer", false, "Hardware level, 0 through 127, that the lowest non-zero brightness lands on; not with points."),
