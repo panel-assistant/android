@@ -1638,10 +1638,12 @@ class EntityLearningManager(
             effectGeneration.incrementAndGet()
             promotionJob?.cancel()
             promotionJob = null
-            unknownReadRefreshJob?.cancel()
-            unknownReadRefreshJob = null
             // A cancelled wait looked for nothing; the next read of those ids may ask again.
-            unknownReadRefresh.forget()
+            unknownReadRefreshJob?.takeIf { it.isActive }?.let { pending ->
+                pending.cancel()
+                unknownReadRefresh.forget()
+            }
+            unknownReadRefreshJob = null
             if (cancelSync) {
                 syncJob = supersedeEntityLearningSync(syncJob) { syncRerunReason = null }
                 probeJob?.cancel()
