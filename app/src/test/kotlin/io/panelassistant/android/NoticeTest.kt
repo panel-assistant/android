@@ -177,6 +177,44 @@ class NoticeTest {
         assertEquals(2, networkWaitNotice(network(), 1_000, 20_000, true).step)
     }
 
+    /** Nothing holds an address: what Android 11 shows an app while Wi-Fi is on but has not joined anything
+     *  (no interface listed at all), and what Android 8.1 shows (wlan0 listed and up). */
+    private fun noAddress(radio: WifiRadio, associated: Boolean = false, listed: Boolean = false) = StartupNetworkSnapshot(
+        interfacePresent = listed, linkUp = listed, addressAssigned = false, defaultNetwork = false,
+        wifiRadio = radio, wifiAssociated = associated,
+    )
+
+    @Test
+    fun theStageLineSaysWhatTheWifiRadioIsWaitingFor() {
+        for (listed in listOf(false, true)) {
+            assertEquals(R.string.network_wifi_off, startupNetworkStage(noAddress(WifiRadio.OFF, listed = listed)))
+            assertEquals(R.string.network_starting_android, startupNetworkStage(noAddress(WifiRadio.STARTING, listed = listed)))
+            assertEquals(
+                "an enabled radio that has joined nothing is looking for a network it knows, not starting services",
+                R.string.network_waiting_known_wifi,
+                startupNetworkStage(noAddress(WifiRadio.ON, listed = listed)),
+            )
+            assertEquals(R.string.network_waiting_address, startupNetworkStage(noAddress(WifiRadio.ON, associated = true, listed = listed)))
+        }
+    }
+
+    @Test
+    fun anEthernetCableOrAnAddressTakesTheStageFromTheWifiRadio() {
+        val cabled = noAddress(WifiRadio.OFF, listed = true).copy(ethernetLinkUp = true)
+        assertEquals(R.string.network_waiting_address, startupNetworkStage(cabled))
+        val addressed = network(default = false).copy(wifiRadio = WifiRadio.OFF)
+        assertEquals(R.string.network_preparing_connection, startupNetworkStage(addressed))
+        assertEquals(R.string.network_opening_ha, startupNetworkStage(network().copy(wifiRadio = WifiRadio.ON, wifiAssociated = true)))
+    }
+
+    @Test
+    fun withoutWifiTheInterfacesDecideAsBefore() {
+        val none = StartupNetworkSnapshot(interfacePresent = false, linkUp = false, addressAssigned = false, defaultNetwork = false)
+        assertEquals(R.string.network_starting_android, startupNetworkStage(none))
+        assertEquals(R.string.network_waiting_link, startupNetworkStage(network(link = false, address = false)))
+        assertEquals(R.string.network_waiting_address, startupNetworkStage(network(address = false)))
+    }
+
     @Test
     fun theHeroCountsDownToTheUsualWaitThenCountsUp() {
         val early = networkWaitNotice(network(address = false), 7_000, 20_000, learned = true)

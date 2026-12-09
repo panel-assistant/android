@@ -1255,6 +1255,16 @@ class DashboardActivity private constructor(
         // Ignore only the registration callback when the activity started online. If it started without
         // a default network, its first onAvailable is the boot-time Wi-Fi arrival and must recover now.
         if (networkRecovery?.onAvailable() != true) return
+        if (statusScreens.networkSettingsOpen && !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+            // Joined from the waiting screen's network settings: come back over them, since a panel with
+            // its navigation bar turned off has no Back to leave them by.
+            statusScreens.networkSettingsClosed()
+            Log.i(TAG, "network arrived while network settings were open — returning to the dashboard")
+            runCatching {
+                startActivity(Intent(this, DashboardActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+            }.onFailure { Log.w(TAG, "could not return to the dashboard over network settings", it) }
+        }
         if (signInShownForUrl != null) {
             // The physical sign-in view has no V2 bus document or handshake. Let its ordinary browser
             // connection recover; routing it through dashboard reload/watchdog machinery can erase a
@@ -1588,6 +1598,7 @@ class DashboardActivity private constructor(
     override fun onResume() {
         super.onResume()
         if (maintenanceFence.stop(this)) return
+        statusScreens.networkSettingsClosed()
         if (resumeOwnsAdmissionVisibility(android.os.Build.VERSION.SDK_INT)) dashboardIsTopResumed = true
         if (!::activityConfig.isInitialized) return
         NativeLocale.apply(activityConfig.uiLanguage)
