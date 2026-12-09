@@ -16,4 +16,14 @@ class EntityLearnerFailureUiContractTest {
         assertEquals(output, 0, code)
         assertTrue(output, output.contains("entity learner failure cases passed"))
     }
+
+    @Test fun `a refused panel socket is not reopened faster than the transport backoff`() {
+        val fixture = TestSources.appFile("src/test/js/entity-socket-outage-test.mjs")
+        // Source-text reason: executes the shipped entities.js in a node behaviour fixture.
+        val asset = TestSources.appFile("src/main/assets/entities.js")
+        val (code, output) = Node.run(fixture.absolutePath, asset.absolutePath)
+
+        assertEquals(output, 0, code)
+        assertTrue(output, output.contains("entity socket outage cases passed"))
+    }
 }
