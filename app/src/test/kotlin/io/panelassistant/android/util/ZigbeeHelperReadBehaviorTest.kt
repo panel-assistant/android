@@ -156,12 +156,15 @@ internal class ZigbeeReadFixture : HelperCommandTransport {
     var version = "HELPER version=1.8.0 proto=1.8"
     var missing = false
     var afterVersion: (() -> Unit)? = null
-    val replies = mutableMapOf<String, ByteArray?>()
+    /** Synchronized, so a test may change a reply while a runtime thread opens a session. */
+    val replies: MutableMap<String, ByteArray?> = java.util.Collections.synchronizedMap(mutableMapOf())
     val bytes = mutableListOf<Triple<Int, String, Long>>()
     val bootstraps = mutableListOf<Pair<Int, String>>()
     val rawCommands = mutableListOf<String>()
     /** Runs on the caller's thread as each daemon command is sent, so a test can hold that caller. */
     var onSend: (String) -> Unit = {}
+    /** Runs on the caller's thread as each read is sent, after its session took its replies. */
+    var onRead: (String) -> Unit = {}
     var opened = 0
     var closed = 0
     val client = IdentityAdmittingHelperClient(this)
@@ -169,7 +172,7 @@ internal class ZigbeeReadFixture : HelperCommandTransport {
         if (missing) return null
         val session = ++opened
         val identity = version
-        val snapshot = replies.toMap()
+        val snapshot = synchronized(replies) { replies.toMap() }
         return object : HelperCommandSession {
             override fun bootstrap(command: String, deadline: MonotonicDeadline): HelperBootstrapReply {
                 bootstraps += session to command
@@ -178,6 +181,7 @@ internal class ZigbeeReadFixture : HelperCommandTransport {
             }
             override fun sendBytes(cmd: String, maxBytes: Long): ByteArray? {
                 bytes += Triple(session, cmd, maxBytes)
+                onRead(cmd)
                 return snapshot[cmd]
             }
             override fun send(cmd: String): String? { rawCommands += cmd; onSend(cmd); return null }
