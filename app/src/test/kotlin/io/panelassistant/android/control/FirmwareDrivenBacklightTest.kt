@@ -5,7 +5,9 @@ import io.panelassistant.android.device.BacklightRoute
 import io.panelassistant.android.device.profile.BundledProfileFixtures
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.Timeout
 
 /**
  * android #231: on a panel whose firmware drives the backlight node from Android's brightness setting, a
@@ -19,19 +21,25 @@ import org.junit.Test
  */
 class FirmwareDrivenBacklightTest {
 
+    // A wake that never confirms retries rather than returning; bound it so it fails as a test.
+    @get:Rule val timeout: Timeout = Timeout.seconds(60)
+
     /** A panel with a root helper over a 0..255 node and an Android that drives the node from the setting.
-     *  [moves] lists every movement of the node and who started it. Android's ramp to a changed setting is
-     *  one movement; a helper write is always its own, because on the panel it lands while that ramp is
-     *  still running, even when it names the ramp's final value. */
+     *  [moves] lists every movement of the node and who started it. Android's ramp to a changed target is
+     *  one movement and runs after the write returns, so the node reaches it only at [settle]; a helper
+     *  write is its own movement and lands at once, which on the panel is while that ramp is running. */
     private class Panel(start: Int = 200, private val androidMinimum: Int = 10) {
         var node = start
             private set
         val moves = mutableListOf<String>()
         private val replies = mutableMapOf<String, String>()
+        private var androidTarget = maxOf(start, androidMinimum)
+        private var ramp: Int? = null
 
-        fun move(by: String, level: Int) {
-            node = level
-            moves += "$by:$level"
+        /** Android's running ramp reaches its target. */
+        fun settle() {
+            ramp?.let { node = it }
+            ramp = null
         }
 
         /** The firmware dims the node behind Android's back; the setting keeps its value. */
@@ -40,8 +48,13 @@ class FirmwareDrivenBacklightTest {
         val setting = object : BrightnessSetting {
             var value: Int? = start
             override fun write(value: Int): Boolean {
-                // Android moves the node only when the setting changes, and never below its own minimum.
-                if (value != this.value) move("android", maxOf(value, androidMinimum))
+                // Android ramps the node only when its target changes, and never below its own minimum.
+                val target = maxOf(value, androidMinimum)
+                if (target != androidTarget) {
+                    androidTarget = target
+                    ramp = target
+                    moves += "android:$target"
+                }
                 this.value = value
                 return true
             }
@@ -52,7 +65,7 @@ class FirmwareDrivenBacklightTest {
             when {
                 cmd == "BLREAD" -> replies[cmd] = "$node 255"
                 cmd.startsWith("BLSET ") -> {
-                    cmd.removePrefix("BLSET ").toIntOrNull()?.let { move("helper", it) }
+                    cmd.removePrefix("BLSET ").toIntOrNull()?.let { node = it; moves += "helper:$it" }
                     replies[cmd] = "OK"
                 }
             }
@@ -64,8 +77,8 @@ class FirmwareDrivenBacklightTest {
         return BrightnessController(object : ContextWrapper(null) {}, panel.daemon, BacklightScale.forProfile(profile), panel.setting)
     }
 
-    /** One Home Assistant `light.turn_on` with a brightness, on a lit panel. */
-    private fun turnOn(screen: ScreenController, brightness: BrightnessController, level: Int) {
+    /** One Home Assistant `light.turn_on` with a brightness, then Android's ramp runs to its end. */
+    private fun turnOn(panel: Panel, screen: ScreenController, brightness: BrightnessController, level: Int) {
         val command = ScreenCommandPolicy.parse(io.panelassistant.android.panelassistant.CommandValue.Light(true, level))
         val delivered = ScreenCommandPolicy.executeOn(
             command,
@@ -75,7 +88,8 @@ class FirmwareDrivenBacklightTest {
             noteLevel = screen::noteLevel,
             publish = {},
         )
-        assertTrue(delivered)
+        assertTrue("the screen command was delivered", delivered)
+        panel.settle()
     }
 
     private fun screenFor(profileId: String, panel: Panel, brightness: BrightnessController, power: FakeScreenPower = FakeScreenPower()) =
@@ -89,7 +103,7 @@ class FirmwareDrivenBacklightTest {
         val panel = Panel(start = 255)
         val brightness = brightnessFor("nspanel-pro-gen2", panel)
         val screen = screenFor("nspanel-pro-gen2", panel, brightness)
-        for (level in listOf(30, 255, 30)) turnOn(screen, brightness, level)
+        for (level in listOf(30, 255, 30)) turnOn(panel, screen, brightness, level)
         assertEquals(listOf("android:30", "android:255", "android:30"), panel.moves)
         assertEquals("the reported level follows the command", 30, brightness.getCommanded())
     }
@@ -105,8 +119,8 @@ class FirmwareDrivenBacklightTest {
             val panel = Panel(start = 255)
             val brightness = brightnessFor(id, panel)
             val screen = screenFor(id, panel, brightness)
-            turnOn(screen, brightness, 30)
-            turnOn(screen, brightness, 255)
+            turnOn(panel, screen, brightness, 30)
+            turnOn(panel, screen, brightness, 255)
             assertTrue("$id: ${panel.moves}", panel.moves.none { it.startsWith("helper:") })
             assertEquals("$id: ${panel.moves}", 2, panel.moves.size)
         }
@@ -133,9 +147,9 @@ class FirmwareDrivenBacklightTest {
         val panel = Panel(start = 255)
         val brightness = brightnessFor("nspanel-pro-gen2", panel)
         val screen = screenFor("nspanel-pro-gen2", panel, brightness)
-        turnOn(screen, brightness, 200)
+        turnOn(panel, screen, brightness, 200)
         panel.firmwareDim(5)
-        turnOn(screen, brightness, 200)
+        turnOn(panel, screen, brightness, 200)
         assertEquals(listOf("android:200", "helper:200"), panel.moves)
         assertEquals(200, panel.node)
     }
@@ -149,14 +163,34 @@ class FirmwareDrivenBacklightTest {
 
         assertEquals(SleepOutcome.APPLIED, screen.sleep())
         assertEquals(0, panel.node)
-        // Kept dark: maintainBrightnessZeroOff's re-assertion of an unchanged 0 still writes the node.
-        panel.firmwareDim(10)
+        // Android's ramp then settles on its minimum; maintainBrightnessZeroOff's re-assertion of an unchanged
+        // 0 still writes the node.
+        panel.settle()
+        assertEquals(10, panel.node)
+        brightness.setBrightnessRaw(0)
+        assertEquals(0, panel.node)
+
+        // The wake reads the node back before Android's ramp has moved it, so leaving 0 writes the node once;
+        // the brightness that follows is a change between lit levels and is Android's.
+        panel.moves.clear()
+        turnOn(panel, screen, brightness, 180)
+        assertEquals(listOf("android:200", "helper:200", "android:180"), panel.moves)
+        assertEquals(180, panel.node)
+    }
+
+    @Test fun gen2WakesFromZeroAtAndroidsMinimumWhereNoRampStarts() {
+        val panel = Panel(start = 10)
+        val brightness = brightnessFor("nspanel-pro-gen2", panel)
+        val screen = screenFor("nspanel-pro-gen2", panel, brightness)
+        assertEquals(SleepOutcome.APPLIED, screen.sleep())
+        panel.settle()
         brightness.setBrightnessRaw(0)
         assertEquals(0, panel.node)
 
         panel.moves.clear()
-        turnOn(screen, brightness, 180)
-        assertTrue("the wake is Android's alone: ${panel.moves}", panel.moves.none { it.startsWith("helper:") })
-        assertEquals(180, panel.node)
+        turnOn(panel, screen, brightness, 10)
+        // The wake's write, then the command's own write of the same, unchanged level: no ramp to fight.
+        assertEquals(listOf("helper:10", "helper:10"), panel.moves)
+        assertEquals(10, panel.node)
     }
 }

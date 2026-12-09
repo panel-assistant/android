@@ -154,9 +154,11 @@ class BrightnessController internal constructor(
             scale.recordOwned(level, v)
             writeAttribution.record(v, SystemClock.elapsedRealtime())
         }
-        // Where the firmware drives the node from the setting, a changed non-zero value is its to apply: a
-        // node write would jump ahead of Android's ramp and the ramp would pull it back (android #231).
-        if (settingWritten && v > 0 && settingBefore != v && scale.firmwareDrivesNode) {
+        // Where the firmware drives the node from the setting, a change between two lit values is its to
+        // apply: a node write would jump ahead of Android's ramp and the ramp would pull it back (android
+        // #231). Leaving 0 is a wake, which reads the node back at once to confirm it, before any ramp has
+        // started (and none starts at Android's minimum), so that one still writes the node.
+        if (settingWritten && v > 0 && (settingBefore ?: 0) > 0 && settingBefore != v && scale.firmwareDrivesNode) {
             effective.invalidate()
             return true
         }

@@ -69,9 +69,10 @@ class BrightnessControllerCurveTest {
             brightness.setBrightness(level)
             val curved = perceptual.toHardware(level)
             assertEquals("setting for $level", curved, setting.value)
-            // The firmware pushes a changed setting to the node, so ha-paneld writes the node only when the
-            // setting stayed put (15 lands on the floor like 10), linearly so it agrees with that push.
-            val expected = if (before == curved) listOf(curved) else emptyList()
+            // The firmware pushes a change between lit settings to the node, so ha-paneld writes the node only
+            // for the first write out of an unset setting and when the setting stayed put (15 lands on the
+            // floor like 10), linearly so it agrees with that push.
+            val expected = if (before == null || before == curved) listOf(curved) else emptyList()
             assertEquals("node writes for $level", expected, nodeWrites(helper))
             assertEquals("read-back of $level", level, brightness.getCommanded())
             assertTrue(brightness.consumeOwnedSettingChange(curved))
