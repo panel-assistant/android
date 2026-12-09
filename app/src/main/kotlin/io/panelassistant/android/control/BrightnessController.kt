@@ -111,10 +111,15 @@ class BrightnessController internal constructor(
     private val setting: BrightnessSetting = SystemBrightnessSetting(context),
     // The SCREEN_OFF_TIMEOUT boundary prevent_idle_dim writes; a seam so a JVM test can refuse the write.
     private val screenTimeout: ScreenTimeoutController = systemScreenTimeout(context),
+    // Android's lowest brightness setting; read only for a profile whose firmware drives the node.
+    private val androidMinimumSource: () -> Int = ::androidBrightnessSettingMinimum,
 ) : Backlight {
     constructor(context: Context) : this(context, HelperClient, BacklightScale.IDENTITY)
 
     private val hardwareWriter = BrightnessHardwareWriter(daemon, scale.nodeCurve)
+    private val androidMinimum by lazy {
+        androidMinimumSource().also { Log.i(TAG, "Android's brightness setting minimum: $it") }
+    }
     @Volatile private var loggedNoHardwareRoute = false
     private val successfulWrites = BacklightWriteTracker()
     private val writeSequencer = BrightnessWriteSequencer(
@@ -156,13 +161,15 @@ class BrightnessController internal constructor(
             scale.recordOwned(level, v)
             writeAttribution.record(v, SystemClock.elapsedRealtime())
         }
-        // Where the firmware drives the node from the setting, a change between two lit values on a lit node
-        // is its to apply: a node write would jump ahead of Android's ramp and the ramp would pull it back
-        // (android #231). A dark node, or a setting leaving 0, is a wake, which reads the node back at once
-        // to confirm it, before any ramp has reached it (and none starts at Android's minimum), so that
-        // one still writes the node.
-        val litBefore = (settingBefore ?: 0) > 0 && (nodeBefore?.actual ?: 0) > 0
-        if (settingWritten && v > 0 && litBefore && settingBefore != v && scale.firmwareDrivesNode) {
+        // Where the firmware drives the node from the setting, a change that moves Android's target on a lit
+        // node is its to apply: a node write would jump ahead of Android's ramp and the ramp would pull it
+        // back (android #231). Android targets the setting clamped to its own minimum, so a change within that
+        // floor starts no ramp. A dark node, or a setting leaving 0, is a wake, which reads the node back at
+        // once to confirm it, before any ramp has reached it, so that one still writes the node too.
+        val leaveToFirmware = scale.firmwareDrivesNode && settingWritten && v > 0 &&
+            settingBefore != null && settingBefore > 0 && (nodeBefore?.actual ?: 0) > 0 &&
+            maxOf(settingBefore, androidMinimum) != maxOf(v, androidMinimum)
+        if (leaveToFirmware) {
             effective.invalidate()
             return true
         }
@@ -391,3 +398,21 @@ private fun systemScreenTimeout(context: Context) = ScreenTimeoutController(
         )
     },
 )
+
+/**
+ * Android's lowest brightness setting on the 0..255 scale, from the framework's own configuration: the float
+ * form where the platform sets it (mapped as Android maps it, 1 + 254 f), else the integer one. Android never
+ * drives the node below it. 255 when neither can be read, which makes every write also go to the node.
+ */
+internal fun androidBrightnessSettingMinimum(): Int = runCatching {
+    val res = android.content.res.Resources.getSystem()
+    val floatId = if (android.os.Build.VERSION.SDK_INT >= 29) {
+        res.getIdentifier("config_screenBrightnessSettingMinimumFloat", "dimen", "android")
+    } else {
+        0
+    }
+    val fromFloat = floatId.takeIf { it != 0 }?.let { res.getFloat(it) }?.takeIf { it in 0f..1f }
+        ?.let { Math.round(1f + 254f * it) }
+    fromFloat ?: res.getIdentifier("config_screenBrightnessSettingMinimum", "integer", "android")
+        .takeIf { it != 0 }?.let(res::getInteger)
+}.getOrNull()?.takeIf { it in 1..255 } ?: 255
