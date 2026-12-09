@@ -102,6 +102,29 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
         }
     }
 
+    @Test fun aJoinKeepsThroughALaterSwitchOnQueuedBehindIt() {
+        val rig = rig()
+        val held = HeldFirstOn()
+        rig.install(held.panel)
+        try {
+            rig.start()
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "ON"))
+            assertTrue(held.entered.await(20, TimeUnit.SECONDS), "the first ON run is held in its role switch")
+            // A switch or boot ON that replaces the pending join must not erase it.
+            assertTrue(rig.commands.requestZigbeeJoin())
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "ON"))
+            held.release.countDown()
+            assertTrue(awaitCondition { held.root.searches() >= 1 }, "the join survived the later ON")
+            // The barrier: a second request searches once more, so the first join was served exactly once.
+            assertTrue(rig.commands.requestZigbeeJoin())
+            assertTrue(awaitCondition { held.root.searches() >= 2 })
+            assertEquals(2, held.root.searches())
+        } finally {
+            held.release.countDown()
+            rig.close()
+        }
+    }
+
     @Test fun aJoinAcceptedWhileAnOffRunsIsServedOnceByTheNextOn() {
         val rig = rig()
         val root = FakeRootShell()
