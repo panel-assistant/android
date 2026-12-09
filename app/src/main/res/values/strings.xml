@@ -97,6 +97,9 @@
     <string name="elapsed_usually">%1$d s elapsed · usually %2$d s</string>
     <string name="elapsed_learning">%1$d s elapsed · learning this panel’s timing</string>
     <string name="network_starting_android">Starting Android network services</string>
+    <string name="network_wifi_off">Wi-Fi is turned off</string>
+    <string name="network_waiting_known_wifi">Waiting for a known Wi-Fi network</string>
+    <string name="network_settings">Network settings</string>
     <string name="network_waiting_link">Waiting for a network link</string>
     <string name="network_waiting_address">Network link connected\nWaiting for a network address</string>
     <string name="network_preparing_connection">Network address received\nPreparing the connection</string>

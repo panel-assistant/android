@@ -271,8 +271,16 @@ internal class DashboardStatusScreens(
         val hero = notice.hero("")
         val stage = notice.line(localizedStartupNetworkStage(startupNetworkSnapshot()))
         val track = notice.track(NETWORK_STEPS.map(activity::getString), 1_000)
+        // The way out when no network comes: a panel can have its navigation bar turned off, and then this
+        // button is the only route to Android's network settings.
+        val actions = notice.actions(
+            notice.action(activity.getString(R.string.network_settings), primary = true) { openNetworkSettings() },
+            notice.action(activity.getString(R.string.configure)) {
+                activity.startActivity(Intent(activity, ConfigActivity::class.java).putExtra("path", "/configure"))
+            },
+        )
         val status = notice.footer("")
-        surface.setBody(activity.getString(NETWORK_STEPS[0]), hero, stage, track.view, status)
+        surface.setBody(activity.getString(NETWORK_STEPS[0]), hero, stage, track.view, actions, status)
         showStatusSurface(surface) { showWaitingForNetwork() }
         waitingStatus = status
         waitingStage = stage
@@ -288,6 +296,22 @@ internal class DashboardStatusScreens(
         Log.i(TAG, "no default network at startup — waiting before creating WebView")
     }
 
+    /** Set when the waiting screen's button opened Android's network settings, until this activity is back
+     *  in front: the network arriving meanwhile brings the dashboard back over the settings page. */
+    var networkSettingsOpen = false
+        private set
+
+    fun networkSettingsClosed() { networkSettingsOpen = false }
+
+    private fun openNetworkSettings() {
+        // Turning the radio on can block on root, so it runs off the main thread; the page opens at once
+        // either way, and shows the radio's switch where no route here could turn it on.
+        scope.launch(addressReader) { NetworkSettingsRoute.turnWifiOn(activity) }
+        val opened = NetworkSettingsRoute.open(activity)
+        networkSettingsOpen = opened != null
+        Log.i(TAG, "network settings from the waiting screen: ${opened ?: "no settings page would start"}")
+    }
+
     /** Suspend only the visible clock; network recovery and its elapsed origin keep running. */
     fun screenChanged(awake: Boolean) {
         if (waitingStatus == null) return
@@ -301,6 +325,7 @@ internal class DashboardStatusScreens(
         val waitMs = (SystemClock.elapsedRealtime() - waitingStartedAt).coerceAtLeast(0L)
         if (waitingStartedAt > 0L) Config(activity).setLastNetworkWaitMs(waitMs)
         waitingStartedAt = 0L
+        loggedStage = 0
         if (waitingStatus != null) cancelWaiting(waitingTick)
         waitingStatus = null
         waitingStage = null
@@ -318,12 +343,12 @@ internal class DashboardStatusScreens(
         val candidates = interfaces.filter {
             it.name.startsWith("eth") || it.name.startsWith("en") || it.name.startsWith("wlan")
         }
-        val linkUp = candidates.any { iface ->
-            val carrier = if (iface.name.startsWith("eth") || iface.name.startsWith("en")) {
+        val carriers = candidates.associateWith { iface ->
+            if (iface.name.startsWith("eth") || iface.name.startsWith("en")) {
                 runCatching { File("/sys/class/net/${iface.name}/carrier").readText().trim() == "1" }.getOrNull()
             } else null
-            carrier ?: runCatching { iface.isUp }.getOrDefault(false)
         }
+        val linkUp = candidates.any { iface -> carriers[iface] ?: runCatching { iface.isUp }.getOrDefault(false) }
         val addressAssigned = candidates.any { iface ->
             Collections.list(iface.inetAddresses).any { address ->
                 !address.isAnyLocalAddress && !address.isLoopbackAddress && !address.isLinkLocalAddress
@@ -334,18 +359,23 @@ internal class DashboardStatusScreens(
             linkUp = linkUp,
             addressAssigned = addressAssigned,
             defaultNetwork = host.activeNetworkPresent(),
-        )
+            ethernetLinkUp = carriers.values.any { it == true },
+            wifiRadio = NetworkSettingsRoute.wifiRadio(activity),
+            wifiAssociated = NetworkSettingsRoute.wifiAssociated(activity),
+        ).also { snapshot ->
+            val stage = startupNetworkStage(snapshot)
+            if (stage != loggedStage) {
+                loggedStage = stage
+                Log.i(TAG, "network wait: ${activity.resources.getResourceEntryName(stage)} " +
+                    "(interfaces=${interfaces.map { it.name }}, $snapshot)")
+            }
+        }
     }
 
-    private fun localizedStartupNetworkStage(snapshot: StartupNetworkSnapshot): String = activity.getString(
-        when {
-            !snapshot.interfacePresent -> R.string.network_starting_android
-            !snapshot.linkUp -> R.string.network_waiting_link
-            !snapshot.addressAssigned -> R.string.network_waiting_address
-            !snapshot.defaultNetwork -> R.string.network_preparing_connection
-            else -> R.string.network_opening_ha
-        },
-    )
+    private var loggedStage = 0
+
+    private fun localizedStartupNetworkStage(snapshot: StartupNetworkSnapshot): String =
+        activity.getString(startupNetworkStage(snapshot))
 
     /** A blocked admission screen. [outcome] is not defaulted: every blocked screen must say what the
      *  panel learned, and [admissionRetryClass] — not this call site — decides whether that recovers on

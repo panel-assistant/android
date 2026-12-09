@@ -851,7 +851,37 @@ internal data class StartupNetworkSnapshot(
     val linkUp: Boolean,
     val addressAssigned: Boolean,
     val defaultNetwork: Boolean,
+    /** An Ethernet interface reports carrier. */
+    val ethernetLinkUp: Boolean = false,
+    val wifiRadio: WifiRadio = WifiRadio.ABSENT,
+    /** The Wi-Fi radio has associated with an access point (it found a network it knows). */
+    val wifiAssociated: Boolean = false,
 )
+
+/** The Wi-Fi radio as [android.net.wifi.WifiManager.getWifiState] reports it; ABSENT when there is no Wi-Fi. */
+internal enum class WifiRadio { ABSENT, OFF, STARTING, ON }
+
+/**
+ * The line under the waiting-for-network hero. While nothing holds an address and no Ethernet cable has
+ * carrier, the Wi-Fi radio's own state says what the panel is waiting for. The interface list cannot: from
+ * Android 11 an app targeting API 30 or later sees only interfaces that hold an address, so an enabled but
+ * unassociated `wlan0` is invisible to it, and before Android 11 the same `wlan0` is listed as up.
+ */
+@androidx.annotation.StringRes
+internal fun startupNetworkStage(snapshot: StartupNetworkSnapshot): Int {
+    val wifiDecides = !snapshot.addressAssigned && !snapshot.ethernetLinkUp
+    return when {
+        wifiDecides && snapshot.wifiRadio == WifiRadio.OFF -> R.string.network_wifi_off
+        wifiDecides && snapshot.wifiRadio == WifiRadio.STARTING -> R.string.network_starting_android
+        wifiDecides && snapshot.wifiRadio == WifiRadio.ON && !snapshot.wifiAssociated -> R.string.network_waiting_known_wifi
+        wifiDecides && snapshot.wifiRadio == WifiRadio.ON -> R.string.network_waiting_address
+        !snapshot.interfacePresent -> R.string.network_starting_android
+        !snapshot.linkUp -> R.string.network_waiting_link
+        !snapshot.addressAssigned -> R.string.network_waiting_address
+        !snapshot.defaultNetwork -> R.string.network_preparing_connection
+        else -> R.string.network_opening_ha
+    }
+}
 
 /**
  * How long to wait before the next entity-bootstrap watchdog resync.

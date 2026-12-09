@@ -68,8 +68,10 @@ internal class StatusSurface(
         )
     }
 
-    /** The view to hand to `setContentView`. */
-    val root: FrameLayout = FrameLayout(activity).apply {
+    /** The view to hand to `setContentView`. It reveals the navbar on a bottom-edge swipe, as the dashboard's
+     *  root does: while this app is in front the navbar's overlay strip is withdrawn, so without it a status
+     *  screen (the wait for a network above all) had no swipe-up navbar. */
+    val root: FrameLayout = StatusSwipeFrame(activity).apply {
         setBackgroundColor(android.graphics.Color.parseColor(statusPalette(dark).background))
         addView(scroll, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
     }
@@ -106,5 +108,44 @@ internal class StatusSurface(
             storedDark = config.darkMode,
             sdkInt = android.os.Build.VERSION.SDK_INT,
         )
+    }
+}
+
+/**
+ * The status screen's root: [BottomSwipeDetector] on the same terms as under the dashboard WebView, so a
+ * bottom-edge swipe-up reveals the navbar while navbar mode is Swipe reveal. A gesture that does not qualify
+ * is never intercepted, so the screen's buttons and scrolling are untouched.
+ */
+private class StatusSwipeFrame(context: android.content.Context) : FrameLayout(context) {
+    private val density = resources.displayMetrics.density
+    private val detector = io.panelassistant.android.control.BottomSwipeDetector(
+        bandPx = io.panelassistant.android.control.BottomSwipeDetector.BAND_DP * density,
+        minTravelPx = io.panelassistant.android.control.BottomSwipeDetector.MIN_TRAVEL_DP * density,
+    )
+    private var stolen = false
+
+    override fun onInterceptTouchEvent(ev: android.view.MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                stolen = false
+                detector.onDown(ev.x, ev.y, height, io.panelassistant.android.control.BuiltinDashboard.navbarSwipeEnabled)
+            }
+            android.view.MotionEvent.ACTION_POINTER_DOWN -> detector.abort()
+            android.view.MotionEvent.ACTION_MOVE -> if (detector.onMove(ev.x, ev.y)) {
+                stolen = true
+                io.panelassistant.android.control.BuiltinDashboard.requestNavbarReveal()
+                return true
+            }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> detector.abort()
+        }
+        return false
+    }
+
+    override fun onTouchEvent(ev: android.view.MotionEvent): Boolean = stolen
+
+    /** The ScrollView asks not to be intercepted once it scrolls; an edge swipe being tracked still wins. */
+    override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
+        if (disallowIntercept && detector.tracking) return
+        super.requestDisallowInterceptTouchEvent(disallowIntercept)
     }
 }

@@ -19,6 +19,8 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- JmDNS multicast advertise requires holding a WifiManager.MulticastLock. -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- The waiting-for-network screen turns an off Wi-Fi radio on (Android 9 and earlier). -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- Auto-start the listener after a panel reboot. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
