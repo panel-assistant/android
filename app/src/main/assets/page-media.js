@@ -25,22 +25,35 @@
   var cloneTrack = window.MediaStreamTrack.prototype.clone;
   var cloneStream = window.MediaStream && window.MediaStream.prototype.clone;
   var AUDIO_ONLY_AFTER = { NotAllowedError: true, NotFoundError: true, NotReadableError: true };
+  // Weakly where the engine can, so a stream the page drops without stopping it is not kept alive here.
+  var ref = typeof window.WeakRef === 'function'
+    ? function (track) { return new window.WeakRef(track); }
+    : function (track) { return { deref: function () { return track; } }; };
   var held = [];
+  // Same-origin frames below this one. window.frames leaves out frames inside a shadow root, which is
+  // where Home Assistant keeps a card's iframe, so each frame registers itself with the top frame.
+  var followers = [];
   var muted = false;
   try {
     var top = window.top && window.top !== window ? window.top.__panelMicrophone : null;
-    if (top) muted = top.muted();
-    else if (window.__panelMicrophoneState) muted = window.__panelMicrophoneState.muted() === true;
+    if (top) {
+      muted = top.muted();
+      top.follow(window);
+    } else if (window.__panelMicrophoneState) muted = window.__panelMicrophoneState.muted() === true;
   } catch (e) {}
+
+  function entryOf(track) {
+    for (var i = 0; i < held.length; i++) if (held[i].ref.deref() === track) return held[i];
+    return null;
+  }
 
   function apply(track, wanted) {
     enabled.set.call(track, wanted && !muted);
   }
 
   function hold(track, wanted) {
-    if (!track || track.kind !== 'audio') return track;
-    for (var i = 0; i < held.length; i++) if (held[i].track === track) return track;
-    var entry = { track: track, wanted: wanted === undefined ? enabled.get.call(track) : !!wanted };
+    if (!track || track.kind !== 'audio' || entryOf(track)) return track;
+    var entry = { ref: ref(track), wanted: wanted === undefined ? enabled.get.call(track) : !!wanted };
     held.push(entry);
     Object.defineProperty(track, 'enabled', {
       configurable: true,
@@ -61,8 +74,8 @@
   }
 
   function wantedOf(track) {
-    for (var i = 0; i < held.length; i++) if (held[i].track === track) return held[i].wanted;
-    return undefined;
+    var entry = entryOf(track);
+    return entry ? entry.wanted : undefined;
   }
 
   devices.getUserMedia = function (constraints) {
@@ -103,11 +116,19 @@
       muted: function () { return muted; },
       setMuted: function (value) {
         muted = value === true;
-        held = held.filter(function (entry) { return entry.track.readyState !== 'ended'; });
-        held.forEach(function (entry) { apply(entry.track, entry.wanted); });
-        for (var i = 0; i < window.frames.length; i++) {
-          try { if (window.frames[i].__panelMicrophone) window.frames[i].__panelMicrophone.setMuted(muted); } catch (e) {}
-        }
+        held = held.filter(function (entry) {
+          var track = entry.ref.deref();
+          return !!track && track.readyState !== 'ended';
+        });
+        held.forEach(function (entry) { apply(entry.ref.deref(), entry.wanted); });
+        followers = followers.filter(function (frame) { return !frame.closed; });
+        followers.forEach(function (frame) {
+          try { if (frame.__panelMicrophone) frame.__panelMicrophone.setMuted(muted); } catch (e) {}
+        });
+      },
+      // A same-origin frame below this one asks to follow its mute.
+      follow: function (frame) {
+        if (followers.indexOf(frame) < 0) followers.push(frame);
       },
     }),
   });
