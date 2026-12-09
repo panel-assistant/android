@@ -47,6 +47,7 @@ import io.panelassistant.android.util.RetirableMutationGate
 import io.panelassistant.android.util.submit
 import java.util.WeakHashMap
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
@@ -164,6 +165,9 @@ internal class PanelCommandDispatcher(
     private val zigbeeActuation = ZigbeeActuationCoordinators.forController(zigbee)
     private val zigbeeLease = zigbeeActuation.activate()
     private val zigbeeWorker = LatestDispatcher.singleSlot<Boolean>("zigbee-state", ::reconcileZigbeeDesired)
+    // An explicit Request join rides beside the desired-state slot, not in it: a later boot or switch
+    // submission replaces the slot's value and must not erase the join, nor ever create one.
+    private val zigbeeJoinRequested = AtomicBoolean(false)
 
     init {
         // A Zigbee gateway first seen live by a local pass gets the boot reconcile a connect once gave it.
@@ -618,7 +622,10 @@ internal class PanelCommandDispatcher(
     fun requestZigbeeJoin(): Boolean {
         if (!lifecycle.isOpen() || !config.zigbeeRouterConfigured || !config.zigbeeRouterEnabled) return false
         onZigbeeExplicitRetry()
-        return admitZigbee(true) != LatestDispatcher.Admission.CLOSED
+        zigbeeJoinRequested.set(true)
+        if (admitZigbee(true) != LatestDispatcher.Admission.CLOSED) return true
+        zigbeeJoinRequested.set(false)
+        return false
     }
 
     // Boot/connect RECONCILE for the Zigbee router. Vendor firmware boot-starts the NSPanel Pro gateway
@@ -652,8 +659,10 @@ internal class PanelCommandDispatcher(
         FeatureCosts.registry.setBacklog(FeatureCostOperation.ZIGBEE_RECONCILE, 0)
         val cost = FeatureCosts.registry.span(FeatureCostOperation.ZIGBEE_RECONCILE).work(units = 1)
         try {
+            // Every run consumes the join: one that an OFF replaced is dropped, never left for a later ON.
+            val join = zigbeeJoinRequested.getAndSet(false) && desired
             val execution = zigbeeActuation.executeIfCurrent(zigbeeLease) {
-                val reconciled = zigbee.reconcile(desired)
+                val reconciled = zigbee.reconcile(desired, requestJoin = join)
                 if (desired && reconciled) for (i in 0 until 18) {
                     // A newer runtime generation or command is already authoritative. Stop waiting and
                     // release the shared actuator so its latest desired state can run after this one.

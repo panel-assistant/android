@@ -118,6 +118,59 @@ class ZigbeeControllerTest {
         assertNoZigbeeRootReads(root)
     }
 
+    private fun publish(topic: String, payload: String) =
+        "export LD_LIBRARY_PATH=$dir; $dir/mosquitto_pub -h 127.0.0.1 -p 1883 -i hapaneld_zp -t $topic -m '$payload'"
+    private val search = publish("zigbee/system/pair", """{"pair":true}""")
+    private val repeater = publish("zigbee/system/network-role/switch", """{"role":"Repeater"}""")
+
+    @Test fun aFourXJoinRequestAsksTheGatewayToSearchOnce() {
+        val daemon = GatewayDaemon(state(fourXFiles, running = true), "Repeater")
+        val root = FakeRootShell()
+        assertTrue(ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon).reconcile(true, requestJoin = true))
+        assertEquals(listOf(search), root.ran)
+        assertNoZigbeeRootReads(root)
+    }
+
+    @Test fun aFourXJoinRequestSetsRepeaterBeforeTheSearch() {
+        val daemon = GatewayDaemon(state(fourXFiles, running = true), "Coordinator")
+        val root = FakeRootShell()
+        assertTrue(ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon).reconcile(true, requestJoin = true))
+        assertEquals(listOf(repeater, search), root.ran)
+    }
+
+    @Test fun aFourXReconcileWithoutAJoinRequestNeverSearches() {
+        val daemon = GatewayDaemon(state(fourXFiles, running = true), "Repeater")
+        val root = FakeRootShell()
+        val controller = ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon)
+        assertTrue(controller.reconcile(true))
+        assertTrue(controller.enable())
+        assertTrue(root.ran.isEmpty())
+    }
+
+    @Test fun otherLayoutsKeepTheRoleOnlyJoin() {
+        for (files in listOf(managedZigbeeFiles, nativeFiles)) {
+            val daemon = GatewayDaemon(state(files, running = true), "Coordinator")
+            val root = FakeRootShell()
+            assertTrue(ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon).reconcile(true, requestJoin = true))
+            assertEquals(listOf(repeater), root.ran)
+        }
+    }
+
+    @Test fun aJoinRequestTheBrokerRefusesIsAFailedReconcile() {
+        val daemon = GatewayDaemon(state(fourXFiles, running = true), "Repeater")
+        val root = FakeRootShell(runResult = false)
+        assertFalse(ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon).reconcile(true, requestJoin = true))
+        assertEquals(listOf(search), root.ran)
+    }
+
+    @Test fun anOffReconcileIgnoresAJoinRequest() {
+        val daemon = GatewayDaemon(state(fourXFiles, running = true), "Repeater")
+        val root = FakeRootShell()
+        assertTrue(ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon).reconcile(false, requestJoin = true))
+        assertTrue(root.ran.isEmpty())
+        assertEquals(listOf("ZIGBEECONTAIN"), daemon.effects.sent)
+    }
+
     @Test fun guardStartupInFlightNeverSpawnsASecondSupervisor() {
         val daemon = GatewayDaemon(state(nativeFiles, guard = true))
         val root = FakeRootShell()

@@ -45,6 +45,8 @@ internal data class ZigbeeObservation(
  * zgateway is controlled over a LOCAL anonymous mosquitto broker on `127.0.0.1:1883`:
  *   - role status:  `zigbee/system/network-role/information`  →  `{"role":"Repeater"|"Coordinator"}`
  *   - role switch:  `zigbee/system/network-role/switch`        ←  `{"role":"Repeater"}`
+ *   - network search: `zigbee/system/pair`                       ←  `{"pair":true}` (vendor-native 4.x; the role
+ *     switch alone never makes that gateway look for a network, so a join request sends this as well)
  * Process control needs root through [Su] or the bundled helper.
  */
 class ZigbeeController(
@@ -82,9 +84,9 @@ class ZigbeeController(
      * NSPPT-managed: `run_guard_process.sh`. Vendor-native: launch `guard_process.sh` DETACHED (it's a
      * while-true watchdog — must not block the su call). Then best-effort nudge the role to Repeater.
      */
-    fun enable(): Boolean = state()?.let(::enable) ?: false
+    fun enable(): Boolean = state()?.let { enable(it, requestJoin = false) } ?: false
 
-    private fun enable(state: HelperZigbeeState): Boolean {
+    private fun enable(state: HelperZigbeeState, requestJoin: Boolean): Boolean {
         val dir = dir ?: return false
         val layout = ZigbeeGatewayLayout.fromFiles(state.files)
         if (layout == ZigbeeGatewayLayout.UNKNOWN) return false
@@ -104,6 +106,9 @@ class ZigbeeController(
             val r = role()
             if (!r.equals(ROLE_REPEATER, ignoreCase = true)) setRole(ROLE_REPEATER)
         }
+        // Stock 4.x firmware only searches for a coordinator's network when asked to; the owner has
+        // opened permit join for this request, so ask once, and only for an explicit join.
+        if (requestJoin && layout == ZigbeeGatewayLayout.VENDOR_4X) return publish(TOPIC_PAIR, PAIR_START)
         return ok
     }
 
@@ -140,13 +145,14 @@ class ZigbeeController(
      * Drive the gateway to [desiredOn], whoever started it. Vendor firmware boot-starts the gateway
      * independently, so persisting an explicit "off" means actively stopping it; "on" starts it if down.
      * Caller gates this on the user having EXPLICITLY configured the switch — we must never disable a
-     * vendor-started gateway a user relies on just because our default is off.
+     * vendor-started gateway a user relies on just because our default is off. [requestJoin] is the
+     * owner's explicit Request join; it never comes from a boot or switch reconcile.
      */
-    fun reconcile(desiredOn: Boolean): Boolean {
+    fun reconcile(desiredOn: Boolean, requestJoin: Boolean = false): Boolean {
         val state = state() ?: return false
         if (ZigbeeGatewayLayout.fromFiles(state.files) == ZigbeeGatewayLayout.UNKNOWN) return false
         return when {
-            desiredOn -> enable(state)
+            desiredOn -> enable(state, requestJoin)
             state.running || state.guardRunning -> disable(state)
             else -> true
         }
@@ -155,15 +161,20 @@ class ZigbeeController(
     /** Publish a role switch to the local broker. Allowlist the role so an arbitrary string can never
      *  be interpolated into the shell command. */
     private fun setRole(role: String) {
-        val dir = dir ?: return
         val r = when (role.lowercase()) {
             "coordinator" -> "Coordinator"
             "repeater" -> "Repeater"
             else -> return
         }
-        root.run(
+        publish(TOPIC_ROLE_SWITCH, "{\"role\":\"$r\"}")
+    }
+
+    /** One message to the gateway's local broker. Topics and payloads are this file's constants only. */
+    private fun publish(topic: String, payload: String): Boolean {
+        val dir = dir ?: return false
+        return root.run(
             "export LD_LIBRARY_PATH=$dir; $dir/mosquitto_pub -h 127.0.0.1 -p 1883 -i hapaneld_zp " +
-                "-t zigbee/system/network-role/switch -m '{\"role\":\"$r\"}'",
+                "-t $topic -m '$payload'",
         )
     }
 
@@ -178,6 +189,9 @@ class ZigbeeController(
         )
         private val UNKNOWN_OBSERVATION = ABSENT_OBSERVATION.copy(probeSucceeded = false)
         private const val ROLE_REPEATER = "Repeater"
+        private const val TOPIC_ROLE_SWITCH = "zigbee/system/network-role/switch"
+        private const val TOPIC_PAIR = "zigbee/system/pair"
+        private const val PAIR_START = "{\"pair\":true}"
 
         internal fun observation(state: HelperZigbeeState, role: String? = null): ZigbeeObservation {
             val layout = ZigbeeGatewayLayout.fromFiles(state.files)
