@@ -72,7 +72,14 @@ internal class EntityRoutes(
             post("/dashboard/entities/sync", name = "dashboard.entities.sync.set") {
                 val started = call.learner { entityLearning.syncNow("manual") } ?: return@post
                 if (!started) return@post call.respondText("synchronization already running\n", status = HttpStatusCode.Conflict)
-                val body = call.learner { entityLearning.statusJson() } ?: return@post
+                // The scan is running: a status that cannot be read says so without calling the scan failed.
+                val body = try {
+                    entityLearning.statusJson()
+                } catch (error: Throwable) {
+                    if (!learnerFailureIsAnswerable(error)) throw error
+                    Log.w(TAG, "entity status after a started scan failed", error)
+                    learnerFailureJson(error)
+                }
                 call.respondText(body, ContentType.Application.Json, HttpStatusCode.Accepted)
             }
             post("/dashboard/entities/activate") {
@@ -218,9 +225,8 @@ internal class EntityRoutes(
      */
     private suspend fun <T> OpCall.learner(read: () -> T): T? = try {
         read()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (error: Exception) {
+    } catch (error: Throwable) {
+        if (!learnerFailureIsAnswerable(error)) throw error
         Log.w(TAG, "entity learning request failed", error)
         respondText(learnerFailureJson(error), ContentType.Application.Json, HttpStatusCode.InternalServerError)
         null
@@ -230,6 +236,13 @@ internal class EntityRoutes(
         const val TAG = "EntityRoutes"
     }
 }
+
+/**
+ * A learner failure the route answers: anything but cancellation and the virtual machine's own failures. Its
+ * lazy setup can also fail with a linkage or initializer error, which must not leave a bare 500 either.
+ */
+internal fun learnerFailureIsAnswerable(error: Throwable): Boolean =
+    error !is CancellationException && error !is VirtualMachineError
 
 internal fun learnerFailureJson(error: Throwable): String = JSONObject()
     .put("error", "entity_learning_failed")
