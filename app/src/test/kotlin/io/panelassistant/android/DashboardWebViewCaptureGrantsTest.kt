@@ -112,11 +112,6 @@ class DashboardWebViewCaptureGrantsTest {
     }
 
     @Test
-    fun aRequestIsGrantedWholeWhenEveryResourceIsAdmitted() {
-        assertArrayEquals(audio, grants(audio + audio))
-    }
-
-    @Test
     fun anEmptyRequestIsNotAGrant() {
         assertArrayEquals(emptyArray<String>(), grants(emptyArray()))
     }

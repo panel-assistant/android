@@ -1,0 +1,133 @@
+package io.panelassistant.android
+
+import android.media.ScriptedAudioManager
+import android.net.DashboardPageOrigin
+import android.net.Uri
+import android.os.Handler
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import io.panelassistant.android.DashboardRendererRig.Companion.SIGNED_IN
+import io.panelassistant.android.audio.MicrophoneAdmission
+import io.panelassistant.android.audio.PageMicrophoneYield
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Test
+
+/**
+ * A dashboard page's permission request, answered by the activity's own WebChromeClient.
+ *
+ * The WebView cannot grant part of a request: `PermissionRequest.grant` with fewer resources than were
+ * asked for denies the whole request. So a page that asks for the camera and the microphone together is
+ * refused at once, and the wake word is never paused for it; a Home Assistant page that asks for the
+ * microphone alone goes to the page microphone, which pauses the wake word and grants what was asked.
+ *
+ * Every refusal is followed by a control on the same panel that changes only the one input the refusal
+ * turns on and is granted, so a refusal here cannot come from a broken fixture.
+ */
+class DashboardPagePermissionCallerTest {
+    private val listening = RecordingListening()
+    private var captureAllowed = true
+    private val rig = DashboardRendererRig(SIGNED_IN + ("ha_url" to HOME_ASSISTANT))
+    private val client: WebChromeClient by lazy {
+        DashboardActivity::class.java.getDeclaredMethod("dashboardChromeClient", java.lang.Long.TYPE)
+            .apply { isAccessible = true }
+            .invoke(rig.activity, rig.get("rendererGeneration")) as WebChromeClient
+    }
+
+    @Before fun wire() {
+        MicrophoneAdmission.reset()
+        MicrophoneAdmission.yieldToPagesWith(listening)
+        MicrophoneAdmission.allowWebViewCaptureWhen { captureAllowed }
+        // The activity makes its page microphone from getSystemService(AudioManager), which an allocated
+        // activity answers with null on the plain JVM; this is the same class over an audio manager that
+        // reports no active recordings, so the microphone is seen free as soon as the wake word lets go.
+        rig.set("pageMicrophoneOwner", DashboardPageMicrophone(rig.get("main") as Handler, ScriptedAudioManager()))
+        assertEquals("fixture: the panel's Home Assistant address", HOME_ASSISTANT, rig.config.haEffectiveUrl)
+    }
+
+    @After fun release() {
+        MicrophoneAdmission.reset()
+        rig.close()
+    }
+
+    @Test fun aHomeAssistantPageAskingForTheMicrophoneIsGrantedOnceTheWakeWordStepsAside() {
+        val page = RecordingRequest(HOME_ASSISTANT_PAGE, AUDIO)
+
+        client.onPermissionRequest(page)
+
+        assertEquals("the wake word was asked to step aside", 1, listening.yields)
+        assertEquals("granted exactly what the page asked for", listOf("grant [$AUDIO]"), page.answers)
+    }
+
+    @Test fun aRequestForTheCameraAndTheMicrophoneIsRefusedAtOnceWithoutPausingTheWakeWord() {
+        val call = RecordingRequest(HOME_ASSISTANT_PAGE, AUDIO, VIDEO)
+
+        client.onPermissionRequest(call)
+
+        assertEquals("the call is refused whole", listOf("deny"), call.answers)
+        assertEquals("the wake word was not paused for a request that cannot be granted", 0, listening.yields)
+
+        // The page asking again for the microphone alone, as its own script does, is granted.
+        val retry = RecordingRequest(HOME_ASSISTANT_PAGE, AUDIO)
+        client.onPermissionRequest(retry)
+        assertEquals(listOf("grant [$AUDIO]"), retry.answers)
+        assertEquals(1, listening.yields)
+    }
+
+    @Test fun anotherSiteAskingForTheMicrophoneIsRefusedWithoutPausingTheWakeWord() {
+        val stranger = RecordingRequest(OTHER_SITE_PAGE, AUDIO)
+
+        client.onPermissionRequest(stranger)
+
+        assertEquals(listOf("deny"), stranger.answers)
+        assertEquals(0, listening.yields)
+
+        // The same request from Home Assistant is granted.
+        val page = RecordingRequest(HOME_ASSISTANT_PAGE, AUDIO)
+        client.onPermissionRequest(page)
+        assertEquals(listOf("grant [$AUDIO]"), page.answers)
+        assertEquals(1, listening.yields)
+    }
+
+    @Test fun theOwnersDashboardMicrophoneSettingOffRefusesWithoutPausingTheWakeWord() {
+        captureAllowed = false
+        val page = RecordingRequest(HOME_ASSISTANT_PAGE, AUDIO)
+
+        client.onPermissionRequest(page)
+
+        assertEquals(listOf("deny"), page.answers)
+        assertEquals(0, listening.yields)
+
+        // The owner turns the setting back on: the page's next request is granted.
+        captureAllowed = true
+        val again = RecordingRequest(HOME_ASSISTANT_PAGE, AUDIO)
+        client.onPermissionRequest(again)
+        assertEquals(listOf("grant [$AUDIO]"), again.answers)
+        assertEquals(1, listening.yields)
+    }
+
+    /** The panel's wake word, which always agrees to step aside and counts how often it was asked. */
+    private class RecordingListening : PageMicrophoneYield {
+        var yields = 0
+        override fun yieldToPage(): Boolean { yields++; return true }
+        override fun resumeAfterPage() = Unit
+    }
+
+    /** A page's request, recording how the dashboard answered it. */
+    private class RecordingRequest(private val from: Uri, private vararg val asked: String) : PermissionRequest() {
+        val answers = mutableListOf<String>()
+        override fun getOrigin(): Uri = from
+        override fun getResources(): Array<String> = arrayOf(*asked)
+        override fun grant(resources: Array<String>) { answers += "grant ${resources.toList()}" }
+        override fun deny() { answers += "deny" }
+    }
+
+    private companion object {
+        const val HOME_ASSISTANT = "https://ha.example"
+        val AUDIO: String = PermissionRequest.RESOURCE_AUDIO_CAPTURE
+        val VIDEO: String = PermissionRequest.RESOURCE_VIDEO_CAPTURE
+        val HOME_ASSISTANT_PAGE: Uri = DashboardPageOrigin("https://ha.example/")
+        val OTHER_SITE_PAGE: Uri = DashboardPageOrigin("https://other.example/")
+    }
+}
