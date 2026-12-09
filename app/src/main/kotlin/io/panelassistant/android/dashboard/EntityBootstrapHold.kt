@@ -52,7 +52,8 @@ internal fun periodicMaintenanceAction(
  * Bounds come from the learner's existing constants: an id is looked for again only after [recheckMs]
  * (the hourly maintenance check), so a card naming an entity that does not exist costs one sync an hour;
  * syncs this starts are at least [spacingMs] apart (the promotion budget's two per ten minutes); and
- * each waits [debounceMs] (the promotion debounce) so one page load's reads make one sync.
+ * each waits [debounceMs] (the promotion debounce) so one page load's reads make one sync. Times are
+ * monotonic (elapsed realtime), so a wall-clock step cannot stretch a wait.
  */
 internal class UnknownEntityReadRefresh(
     private val recheckMs: Long,
@@ -73,6 +74,9 @@ internal class UnknownEntityReadRefresh(
     }
 
     @Synchronized fun started(now: Long) { lastSyncAt = now }
+
+    /** The target or policy changed before a pending sync ran: nothing was looked for. */
+    @Synchronized fun forget() { lookedFor.clear() }
 }
 
 /** Why the renderer is held, for the status surface and the person reading it off-panel. */

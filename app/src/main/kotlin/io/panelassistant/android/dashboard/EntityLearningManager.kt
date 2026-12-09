@@ -2,6 +2,7 @@ package io.panelassistant.android.dashboard
 
 import android.content.Context
 import android.os.CancellationSignal
+import android.os.SystemClock
 import android.util.Log
 import io.panelassistant.android.Config
 import io.panelassistant.android.LegacyEntityAddPolicy
@@ -115,7 +116,7 @@ class EntityLearningManager(
         recheckMs = HOURLY_CHECK_MS,
         spacingMs = PROMOTION_WINDOW_MS / MAX_PROMOTIONS,
         debounceMs = PROMOTION_DEBOUNCE_MS,
-        capacity = MAX_TELEMETRY_IDS,
+        capacity = EntityLearningProtocol.MAX_OBSERVER_MISSING_IDS,
     )
     @Volatile private var unknownReadRefreshJob: Job? = null
     private val telemetryStoreGate = EntityTelemetryStoreGate()
@@ -1064,11 +1065,15 @@ class EntityLearningManager(
     private fun queueUnknownReadRefresh(ids: Set<String>) {
         synchronized(this) {
             if (closed || config.legacyAutoSelectionHeld || config.dashboardEntityServerManaged) return
-            val wait = unknownReadRefresh.admit(ids, System.currentTimeMillis()) ?: return
+            val wait = unknownReadRefresh.admit(ids, SystemClock.elapsedRealtime()) ?: return
             unknownReadRefreshJob?.cancel()
             unknownReadRefreshJob = scope.launch {
                 delay(wait)
-                unknownReadRefresh.started(System.currentTimeMillis())
+                // A close or target change that lands after the delay must not start a sync.
+                synchronized(this@EntityLearningManager) {
+                    if (closed || !isActive) return@launch
+                    unknownReadRefresh.started(SystemClock.elapsedRealtime())
+                }
                 syncNow("unknown-entity-read")
             }
         }
@@ -1635,6 +1640,8 @@ class EntityLearningManager(
             promotionJob = null
             unknownReadRefreshJob?.cancel()
             unknownReadRefreshJob = null
+            // A cancelled wait looked for nothing; the next read of those ids may ask again.
+            unknownReadRefresh.forget()
             if (cancelSync) {
                 syncJob = supersedeEntityLearningSync(syncJob) { syncRerunReason = null }
                 probeJob?.cancel()

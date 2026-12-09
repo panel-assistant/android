@@ -38,6 +38,13 @@ class UnknownEntityReadRefreshTest {
         assertEquals("the oldest id was evicted, so it may be looked for again", DEBOUNCE, policy.admit(setOf("calendar.a"), 30))
     }
 
+    @Test fun aWaitCancelledByATargetChangeLeavesItsIdsToBeLookedForAgain() {
+        val policy = refresh()
+        policy.admit(setOf("calendar.one"), 0)
+        policy.forget()
+        assertEquals(DEBOUNCE, policy.admit(setOf("calendar.one"), 1_000))
+    }
+
     private companion object {
         const val HOUR = 3_600_000L
         const val SPACING = 300_000L
