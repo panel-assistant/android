@@ -1,0 +1,126 @@
+package io.panelassistant.android.dashboard
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/**
+ * When a card reads an entity the catalogue does not hold, one catalogue sync looks for it.
+ *
+ * Runtime promotion only adds entities the last sync saw, and the daily sync never runs while the screen
+ * stays awake, so an entity created after setup (a new integration's calendar, android #229) stayed
+ * "not found" on a wall tablet indefinitely. A read of an unknown id now schedules a sync instead.
+ *
+ * Bounds come from the learner's existing constants: an id is looked for again only after [recheckMs]
+ * (the hourly maintenance check), so a card naming an entity that does not exist costs one sync an hour;
+ * syncs this starts are at least [spacingMs] apart (the promotion budget's two per ten minutes); and
+ * each waits [debounceMs] (the promotion debounce) so one page load's reads make one sync. Times are
+ * monotonic (elapsed realtime), so a wall-clock step cannot stretch a wait.
+ *
+ * A card may read an id only once (a computed id on a quiet dashboard), so the ids a sync was started
+ * for are kept until a sync launched after them succeeds, then replayed as reads: the ones it found get
+ * the access evidence runtime promotion needs without waiting for the card to read them again.
+ */
+internal class UnknownEntityReadRefresh(
+    private val recheckMs: Long,
+    private val spacingMs: Long,
+    private val debounceMs: Long,
+    private val capacity: Int,
+) {
+    private class Replay(val generation: Long, val afterLaunch: Long, val ids: Set<String>)
+
+    private val lookedFor = LinkedHashMap<String, Long>()
+    private val waiting = LinkedHashSet<String>()
+    private val replays = ArrayDeque<Replay>()
+    private var lastSyncAt: Long? = null
+
+    /** The wait before the sync these reads need, or null when each id was looked for within [recheckMs]. */
+    @Synchronized fun admit(ids: Collection<String>, now: Long): Long? {
+        val fresh = ids.filter { id -> lookedFor[id]?.let { now - it >= recheckMs } ?: true }
+        if (fresh.isEmpty()) return null
+        for (id in fresh) { lookedFor.remove(id); lookedFor[id] = now; waiting.remove(id); waiting.add(id) }
+        while (lookedFor.size > capacity) lookedFor.remove(lookedFor.keys.first())
+        while (waiting.size > capacity) waiting.remove(waiting.first())
+        return maxOf(debounceMs, (lastSyncAt ?: Long.MIN_VALUE / 2) + spacingMs - now)
+    }
+
+    /** A sync for the waiting ids is being requested; [launchesBefore] is the sync count before it. */
+    @Synchronized fun started(now: Long, generation: Long, launchesBefore: Long) {
+        lastSyncAt = now
+        if (waiting.isNotEmpty()) replays.addLast(Replay(generation, launchesBefore, waiting.toSet()))
+        waiting.clear()
+        while (replays.sumOf { it.ids.size } > capacity) replays.removeFirst()
+    }
+
+    /** Ids to replay now that sync number [launch] succeeded for [generation]; each is returned once. */
+    @Synchronized fun replayAfter(launch: Long, generation: Long): Set<String> {
+        val due = LinkedHashSet<String>()
+        replays.removeAll { replay ->
+            when {
+                replay.generation != generation -> true
+                replay.afterLaunch < launch -> { due += replay.ids; true }
+                else -> false
+            }
+        }
+        return due
+    }
+
+    /** The target or policy changed before a pending sync ran: nothing was looked for. */
+    @Synchronized fun forget() { lookedFor.clear(); waiting.clear(); replays.clear() }
+}
+
+/**
+ * The lookup's timing and checks, apart from the manager so they run under a test clock and dispatcher.
+ *
+ * [current] answers whether a lookup armed for a generation may still run: the manager is open, the
+ * generation is the live one and the panel filters locally. Every decision is taken under [lock] (the
+ * manager's monitor): arming, and at the deadline the check together with [startSync], so a close or
+ * target change cannot land between them. A pending wait keeps its deadline; reports that arrive during
+ * it join the sync it starts. A lookup armed for a target that has since changed starts no sync, and the
+ * ids it held may be looked for again.
+ */
+internal class UnknownEntityReadLookup(
+    private val policy: UnknownEntityReadRefresh,
+    private val scope: CoroutineScope,
+    private val lock: Any,
+    private val clock: () -> Long,
+    private val current: (generation: Long) -> Boolean,
+    private val launches: () -> Long,
+    private val startSync: () -> Unit,
+) {
+    private var pending: Job? = null
+    private var pendingGeneration: Long? = null
+
+    /** A card read [ids] the catalogue lacks, in a batch admitted for [generation]. */
+    fun onUnknownReads(ids: Set<String>, generation: Long) = synchronized(lock) {
+        if (!current(generation)) return@synchronized
+        if (pendingGeneration != generation) {
+            pending?.cancel()
+            pending = null
+            policy.forget()
+            pendingGeneration = generation
+        }
+        val wait = policy.admit(ids, clock()) ?: return@synchronized
+        if (pending?.isActive == true) return@synchronized
+        pending = scope.launch {
+            delay(wait)
+            synchronized(lock) {
+                if (!isActive) return@launch
+                pending = null
+                if (!current(generation)) {
+                    policy.forget()
+                    return@launch
+                }
+                policy.started(clock(), generation, launches())
+                startSync()
+            }
+        }
+    }
+
+    /** The ids to replay now that sync number [launch], admitted for [generation], succeeded. */
+    fun replayAfter(launch: Long, generation: Long): Set<String> = synchronized(lock) {
+        if (!current(generation)) emptySet() else policy.replayAfter(launch, generation)
+    }
+}

@@ -112,13 +112,25 @@ class EntityLearningManager(
     @Volatile private var dynamicExpressionsJson = "[]"
     private var promotionWindowStart = 0L
     private var promotionsInWindow = 0
-    private val unknownReadRefresh = UnknownEntityReadRefresh(
-        recheckMs = HOURLY_CHECK_MS,
-        spacingMs = PROMOTION_WINDOW_MS / MAX_PROMOTIONS,
-        debounceMs = PROMOTION_DEBOUNCE_MS,
-        capacity = EntityLearningProtocol.MAX_OBSERVER_MISSING_IDS,
+    /** Catalogue syncs launched so far; the unknown-read replay waits for one launched after its reads. */
+    private var syncLaunches = 0L
+    private val unknownReads = UnknownEntityReadLookup(
+        UnknownEntityReadRefresh(
+            recheckMs = HOURLY_CHECK_MS,
+            spacingMs = PROMOTION_WINDOW_MS / MAX_PROMOTIONS,
+            debounceMs = PROMOTION_DEBOUNCE_MS,
+            capacity = EntityLearningProtocol.MAX_OBSERVER_MISSING_IDS,
+        ),
+        scope = scope,
+        lock = this,
+        clock = SystemClock::elapsedRealtime,
+        current = { generation ->
+            !closed && generation == effectGeneration.get() &&
+                !config.legacyAutoSelectionHeld && !config.dashboardEntityServerManaged
+        },
+        launches = { syncLaunches },
+        startSync = { syncNow("unknown-entity-read") },
     )
-    @Volatile private var unknownReadRefreshJob: Job? = null
     private val telemetryStoreGate = EntityTelemetryStoreGate()
     // Entity access/metric telemetry has one bounded owner and drain worker.
     private val telemetryPipeline = EntityTelemetryPipeline(
@@ -297,8 +309,6 @@ class EntityLearningManager(
             effectGeneration.incrementAndGet()
             promotionJob?.cancel()
             promotionJob = null
-            unknownReadRefreshJob?.cancel()
-            unknownReadRefreshJob = null
             syncJob = supersedeEntityLearningSync(syncJob) { syncRerunReason = null }
             probeJob?.cancel()
             probeJob = null
@@ -536,6 +546,7 @@ class EntityLearningManager(
             return@synchronized false
         }
         val requestGeneration = effectGeneration.get()
+        val launch = ++syncLaunches
         // Lifecycle forensics: this sync has died silently twice on hardware (no scan, no commit, no
         // log). Every launch and outcome names itself, at INFO, so the next death is attributable.
         Log.i(TAG, "entity catalog sync launched ($reason)")
@@ -543,7 +554,10 @@ class EntityLearningManager(
             syncMutex.withLock {
                 val fallbackInstance = instance(); val fallbackPath = dashboardPath()
                 runCatching { withEntityLearningDeadline(SYNC_TIMEOUT_MS) { synchronize() } }
-                    .onSuccess { Log.i(TAG, "entity catalog sync completed ($reason)") }
+                    .onSuccess {
+                        Log.i(TAG, "entity catalog sync completed ($reason)")
+                        replayUnknownReads(launch, requestGeneration)
+                    }
                     .onFailure {
                         if (it is CancellationException && it !is TimeoutCancellationException) return@onFailure
                         Log.w(TAG, "entity catalog sync failed ($reason): ${it.message}")
@@ -1052,7 +1066,7 @@ class EntityLearningManager(
                 if (unknownMissing.isNotEmpty() && config.dashboardEntityLearningApplied &&
                     (config.dashboardEntityAutoRuntime || config.dashboardEntityAutoStatic)
                 ) {
-                    queueUnknownReadRefresh(unknownMissing)
+                    unknownReads.onUnknownReads(unknownMissing, batch.target.generation)
                 }
             },
         )
@@ -1061,22 +1075,10 @@ class EntityLearningManager(
         }
     }
 
-    /** A card read ids the catalogue lacks: sync once so an entity created since the last sync can join. */
-    private fun queueUnknownReadRefresh(ids: Set<String>) {
-        synchronized(this) {
-            if (closed || config.legacyAutoSelectionHeld || config.dashboardEntityServerManaged) return
-            val wait = unknownReadRefresh.admit(ids, SystemClock.elapsedRealtime()) ?: return
-            unknownReadRefreshJob?.cancel()
-            unknownReadRefreshJob = scope.launch {
-                delay(wait)
-                // A close or target change that lands after the delay must not start a sync.
-                synchronized(this@EntityLearningManager) {
-                    if (closed || !isActive) return@launch
-                    unknownReadRefresh.started(SystemClock.elapsedRealtime())
-                }
-                syncNow("unknown-entity-read")
-            }
-        }
+    /** Replay the reads a successful sync was started for, so an id it found gets its access evidence. */
+    private fun replayUnknownReads(launch: Long, generation: Long) {
+        val ids = unknownReads.replayAfter(launch, generation)
+        if (ids.isNotEmpty()) admitTelemetry(missing = ids)
     }
 
     private fun queuePromotion(snapshot: EntityLearningPromotionSnapshot) {
@@ -1638,12 +1640,6 @@ class EntityLearningManager(
             effectGeneration.incrementAndGet()
             promotionJob?.cancel()
             promotionJob = null
-            // A cancelled wait looked for nothing; the next read of those ids may ask again.
-            unknownReadRefreshJob?.takeIf { it.isActive }?.let { pending ->
-                pending.cancel()
-                unknownReadRefresh.forget()
-            }
-            unknownReadRefreshJob = null
             if (cancelSync) {
                 syncJob = supersedeEntityLearningSync(syncJob) { syncRerunReason = null }
                 probeJob?.cancel()

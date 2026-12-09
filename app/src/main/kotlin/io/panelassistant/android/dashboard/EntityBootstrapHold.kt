@@ -42,43 +42,6 @@ internal fun periodicMaintenanceAction(
     else -> PeriodicMaintenanceAction.SYNC
 }
 
-/**
- * When a card reads an entity the catalogue does not hold, one catalogue sync looks for it.
- *
- * Runtime promotion only adds entities the last sync saw, and the daily sync never runs while the screen
- * stays awake, so an entity created after setup (a new integration's calendar, android #229) stayed
- * "not found" on a wall tablet indefinitely. A read of an unknown id now schedules a sync instead.
- *
- * Bounds come from the learner's existing constants: an id is looked for again only after [recheckMs]
- * (the hourly maintenance check), so a card naming an entity that does not exist costs one sync an hour;
- * syncs this starts are at least [spacingMs] apart (the promotion budget's two per ten minutes); and
- * each waits [debounceMs] (the promotion debounce) so one page load's reads make one sync. Times are
- * monotonic (elapsed realtime), so a wall-clock step cannot stretch a wait.
- */
-internal class UnknownEntityReadRefresh(
-    private val recheckMs: Long,
-    private val spacingMs: Long,
-    private val debounceMs: Long,
-    private val capacity: Int,
-) {
-    private val lookedFor = LinkedHashMap<String, Long>()
-    private var lastSyncAt: Long? = null
-
-    /** The wait before the sync these reads need, or null when each id was looked for within [recheckMs]. */
-    @Synchronized fun admit(ids: Collection<String>, now: Long): Long? {
-        val fresh = ids.filter { id -> lookedFor[id]?.let { now - it >= recheckMs } ?: true }
-        if (fresh.isEmpty()) return null
-        for (id in fresh) { lookedFor.remove(id); lookedFor[id] = now }
-        while (lookedFor.size > capacity) lookedFor.remove(lookedFor.keys.first())
-        return maxOf(debounceMs, (lastSyncAt ?: Long.MIN_VALUE / 2) + spacingMs - now)
-    }
-
-    @Synchronized fun started(now: Long) { lastSyncAt = now }
-
-    /** The target or policy changed before a pending sync ran: nothing was looked for. */
-    @Synchronized fun forget() { lookedFor.clear() }
-}
-
 /** Why the renderer is held, for the status surface and the person reading it off-panel. */
 enum class EntityBootstrapHoldReason(val wireName: String) {
     /** The scan answered and a flagged rule awaits a person's decision; catalogue resync is suspended. */
