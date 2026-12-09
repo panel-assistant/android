@@ -1,5 +1,7 @@
 package io.panelassistant.android
 
+import android.content.SharedPreferences
+import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.control.FakeRootShell
 import io.panelassistant.android.control.ZigbeeController
 import io.panelassistant.android.control.fakeProfile
@@ -9,9 +11,12 @@ import io.panelassistant.android.util.LatestDispatcher
 import io.panelassistant.android.util.ZigbeeReadFixture
 import io.panelassistant.android.util.zigbeeRoleWire
 import io.panelassistant.android.util.zigbeeStateWire
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -218,6 +223,196 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
             assertEquals(1, root.searches())
         } finally {
             release.countDown()
+            rig.close()
+        }
+    }
+
+    private fun FourXPanel.contained() = "ZIGBEECONTAIN" in ArrayList(wire.rawCommands)
+
+    @Test fun anOffPersistedWhileAJoinPreparesRefusesTheJoin() {
+        val retryEntered = CountDownLatch(1)
+        val resumeRetry = CountDownLatch(1)
+        val pauseNextRetry = AtomicBoolean(false)
+        val rig = rig(onZigbeeExplicitRetry = {
+            if (pauseNextRetry.getAndSet(false)) {
+                retryEntered.countDown()
+                check(resumeRetry.await(20, TimeUnit.SECONDS))
+            }
+        })
+        val held = HeldFirstOn()
+        val executor = Executors.newSingleThreadExecutor()
+        rig.install(held.panel)
+        try {
+            rig.start()
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "ON"))
+            assertTrue(held.entered.await(20, TimeUnit.SECONDS), "the first ON run is held in its role switch")
+            // The join passed its first check and is in its retry when the owner switches the router OFF.
+            pauseNextRetry.set(true)
+            val join = executor.submit<Boolean> { rig.commands.requestZigbeeJoin() }
+            assertTrue(retryEntered.await(20, TimeUnit.SECONDS))
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "OFF"))
+            assertFalse(rig.config.zigbeeRouterEnabled)
+            resumeRetry.countDown()
+            val accepted = join.get(20, TimeUnit.SECONDS)
+            held.release.countDown()
+            assertTrue(awaitCondition { held.root.searches() != 0 || held.panel.contained() })
+            assertEquals(
+                Triple(false, true, 0),
+                Triple(accepted, held.panel.contained(), held.root.searches()),
+                "join admission, OFF containment, searches",
+            )
+        } finally {
+            resumeRetry.countDown()
+            held.release.countDown()
+            executor.shutdownNow()
+            rig.close()
+        }
+    }
+
+    /** Preferences that report each read of the router setting, on the reading thread. */
+    private class RouterReads(private val base: SharedPreferences) : SharedPreferences by base {
+        @Volatile var onRouterRead: () -> Unit = {}
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean =
+            base.getBoolean(key, defValue).also { if (key == "zigbee_router") onRouterRead() }
+    }
+
+    @Test fun anOffDuringAJoinsAdmissionRunsAfterTheJoin() {
+        val prefs = RouterReads(proxy(ConcurrentHashMap()))
+        val joinThread = AtomicReference<Thread?>()
+        val armed = AtomicBoolean(false)
+        val paused = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        // After its retry, the join's next read of the setting is its admission check: hold the join there.
+        prefs.onRouterRead = {
+            if (Thread.currentThread() === joinThread.get() && armed.getAndSet(false)) {
+                paused.countDown()
+                resume.await(20, TimeUnit.SECONDS)
+            }
+        }
+        val rig = rig(sharedConfig = Config(prefs), onZigbeeExplicitRetry = {
+            if (Thread.currentThread() === joinThread.get()) armed.set(true)
+        })
+        val held = HeldFirstOn()
+        val executor = Executors.newFixedThreadPool(2)
+        rig.install(held.panel)
+        try {
+            rig.start()
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "ON"))
+            assertTrue(held.entered.await(20, TimeUnit.SECONDS), "the first ON run is held in its role switch")
+            val join = executor.submit<Boolean> { joinThread.set(Thread.currentThread()); rig.commands.requestZigbeeJoin() }
+            assertTrue(paused.await(20, TimeUnit.SECONDS), "the join read the setting ON for its admission")
+            val off = executor.submit<PanelAssistantCommandResult> { submitNative(rig, "zigbee_router", "OFF") }
+            // An OFF that nothing orders after the join persists within this second.
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
+            while (rig.config.zigbeeRouterEnabled && System.nanoTime() < deadline) Thread.sleep(10)
+            resume.countDown()
+            assertTrue(join.get(20, TimeUnit.SECONDS), "the join was admitted before the OFF")
+            assertEquals(PanelAssistantCommandResult.Applied, off.get(20, TimeUnit.SECONDS))
+            held.release.countDown()
+            assertTrue(awaitCondition { held.root.searches() != 0 || held.panel.contained() })
+            assertEquals(Pair(true, 0), Pair(held.panel.contained(), held.root.searches()), "the later OFF replaced the join")
+        } finally {
+            resume.countDown()
+            held.release.countDown()
+            executor.shutdownNow()
+            rig.close()
+        }
+    }
+
+    /** Runs the boot reconcile on its own thread, held in its gateway read until [release]. */
+    private class HeldBootRead(panel: FourXPanel, private val rig: Rig) {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        private val thread = AtomicReference<Thread?>()
+        private val executor = Executors.newSingleThreadExecutor()
+        init {
+            panel.wire.onRead = { cmd ->
+                if (cmd == "ZIGBEESTATE" && Thread.currentThread() === thread.get()) {
+                    entered.countDown()
+                    release.await(20, TimeUnit.SECONDS)
+                }
+            }
+        }
+        fun start() = executor.submit {
+            thread.set(Thread.currentThread())
+            rig.core.ensureCapabilityChannels(Capabilities(zigbeePresent = true))
+            rig.commands.reconcileZigbeeBoot()
+        }
+        fun close() { release.countDown(); executor.shutdownNow() }
+    }
+
+    @Test fun aBootReadThatAJoinOvertakesNeverCancelsTheJoin() {
+        val rig = rig()
+        val held = HeldFirstOn()
+        rig.install(held.panel)
+        val boot = HeldBootRead(held.panel, rig)
+        try {
+            rig.start()
+            rig.config.setZigbeeRouterEnabled(false) // the owner's OFF; the gateway still reads running
+            val bootRun = boot.start()
+            assertTrue(boot.entered.await(20, TimeUnit.SECONDS), "the boot reconcile is reading the gateway")
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "ON"))
+            assertTrue(held.entered.await(20, TimeUnit.SECONDS), "the ON run is held in its role switch")
+            assertTrue(rig.commands.requestZigbeeJoin())
+            boot.release.countDown()
+            bootRun.get(20, TimeUnit.SECONDS)
+            held.release.countDown()
+            assertTrue(awaitCondition { held.root.searches() != 0 || held.panel.contained() })
+            assertEquals(Pair(false, 1), Pair(held.panel.contained(), held.root.searches()), "the boot's earlier OFF never ran")
+            assertTrue(rig.config.zigbeeRouterEnabled)
+        } finally {
+            boot.close()
+            held.release.countDown()
+            rig.close()
+        }
+    }
+
+    @Test fun aBootReadThatAnOffOvertakesNeverRestartsTheRouter() {
+        val rig = rig()
+        val held = HeldFirstOn()
+        rig.install(held.panel)
+        val boot = HeldBootRead(held.panel, rig)
+        try {
+            rig.start()
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "ON"))
+            assertTrue(held.entered.await(20, TimeUnit.SECONDS), "the ON run is held in its role switch")
+            // The boot reads a stopped gateway while the setting is ON, so it would queue an ON.
+            held.panel.wire.replies["ZIGBEESTATE"] = zigbeeStateWire(files = setOf("run.sh", "zgateway", "mosquitto"), running = false)
+            val bootRun = boot.start()
+            assertTrue(boot.entered.await(20, TimeUnit.SECONDS), "the boot reconcile is reading the gateway")
+            held.panel.wire.replies["ZIGBEESTATE"] = zigbeeStateWire(files = setOf("run.sh", "zgateway", "mosquitto"), running = true)
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "OFF"))
+            boot.release.countDown()
+            bootRun.get(20, TimeUnit.SECONDS)
+            held.release.countDown()
+            assertTrue(awaitCondition { held.panel.contained() }, "the owner's OFF ran after the held ON")
+            assertFalse(rig.config.zigbeeRouterEnabled)
+        } finally {
+            boot.close()
+            held.release.countDown()
+            rig.close()
+        }
+    }
+
+    @Test fun aJoinQueuedBeforeContainmentNeverSearches() {
+        val rig = rig()
+        val held = HeldFirstOn()
+        rig.install(held.panel)
+        try {
+            rig.start()
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "ON"))
+            assertTrue(held.entered.await(20, TimeUnit.SECONDS), "the first ON run is held in its role switch")
+            assertTrue(rig.commands.requestZigbeeJoin())
+            // Health containment persists OFF directly; it queues nothing behind the join.
+            rig.config.setZigbeeRouterEnabled(false)
+            held.release.countDown()
+            assertTrue(awaitCondition { held.root.commands().count { roleSwitch in it } >= 2 }, "the queued join ran")
+            // The barrier: an OFF queued now runs after the join's run, which recorded any search it made.
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "OFF"))
+            assertTrue(awaitCondition { held.panel.contained() })
+            assertEquals(0, held.root.searches(), "a join that waited past containment never searched")
+        } finally {
+            held.release.countDown()
             rig.close()
         }
     }
