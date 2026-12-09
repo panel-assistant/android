@@ -1114,7 +1114,9 @@ class DashboardActivity : AppCompatActivity() {
         // Ignore only the registration callback when the activity started online. If it started without
         // a default network, its first onAvailable is the boot-time Wi-Fi arrival and must recover now.
         if (networkRecovery?.onAvailable() != true) return
-        if (statusScreens.networkSettingsOpen && !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+        // Not gated on this activity being stopped: a network that arrives between the tap and onPause must
+        // still bring the dashboard back over the settings page about to open.
+        if (statusScreens.networkSettingsOpen) {
             // Joined from the waiting screen's network settings: come back over them, since a panel with
             // its navigation bar turned off has no Back to leave them by.
             statusScreens.networkSettingsClosed()

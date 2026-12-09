@@ -851,7 +851,7 @@ internal data class StartupNetworkSnapshot(
     val linkUp: Boolean,
     val addressAssigned: Boolean,
     val defaultNetwork: Boolean,
-    /** An Ethernet interface reports carrier. */
+    /** An Ethernet interface's operational state is up: a cable is the panel's route. */
     val ethernetLinkUp: Boolean = false,
     val wifiRadio: WifiRadio = WifiRadio.ABSENT,
     /** The Wi-Fi radio has associated with an access point (it found a network it knows). */

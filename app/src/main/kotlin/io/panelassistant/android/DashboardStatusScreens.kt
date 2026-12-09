@@ -349,6 +349,13 @@ internal class DashboardStatusScreens(
             } else null
         }
         val linkUp = candidates.any { iface -> carriers[iface] ?: runCatching { iface.isUp }.getOrDefault(false) }
+        // Ethernet from sysfs as well, since from Android 11 an eth0 without an address is not listed, just as an
+        // unassociated wlan0 is not. Operational state, not carrier: the Sonoff NSPanels carry an internal eth0
+        // with carrier 1 and state "unknown" that is never their route; a cabled panel reads "up".
+        val ethernetUp = (runCatching { File("/sys/class/net").list()?.toList() }.getOrNull().orEmpty() + candidates.map { it.name })
+            .filter { it.startsWith("eth") || it.startsWith("en") }
+            .distinct()
+            .any { name -> runCatching { File("/sys/class/net/$name/operstate").readText().trim() == "up" }.getOrDefault(false) }
         val addressAssigned = candidates.any { iface ->
             Collections.list(iface.inetAddresses).any { address ->
                 !address.isAnyLocalAddress && !address.isLoopbackAddress && !address.isLinkLocalAddress
@@ -359,7 +366,7 @@ internal class DashboardStatusScreens(
             linkUp = linkUp,
             addressAssigned = addressAssigned,
             defaultNetwork = host.activeNetworkPresent(),
-            ethernetLinkUp = carriers.values.any { it == true },
+            ethernetLinkUp = ethernetUp,
             wifiRadio = NetworkSettingsRoute.wifiRadio(activity),
             wifiAssociated = NetworkSettingsRoute.wifiAssociated(activity),
         ).also { snapshot ->
