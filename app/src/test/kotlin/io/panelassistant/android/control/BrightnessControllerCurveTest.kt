@@ -48,7 +48,7 @@ class BrightnessControllerCurveTest {
     private fun helper() = Helper()
 
     private fun controller(curve: TransferCurve, route: BacklightRoute, setting: BrightnessSetting, helper: Helper, store: MemoryStore = MemoryStore()) =
-        BrightnessController(object : ContextWrapper(null) {}, helper.daemon, BacklightScale(curve, route, store), setting)
+        BrightnessController(object : ContextWrapper(null) {}, helper.daemon, BacklightScale(curve, route, store), setting, androidMinimumSource = { 10 })
 
     private fun nodeWrites(helper: Helper) = helper.nodeWrites
 

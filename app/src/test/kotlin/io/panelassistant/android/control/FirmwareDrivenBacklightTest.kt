@@ -28,7 +28,7 @@ class FirmwareDrivenBacklightTest {
      *  [moves] lists every movement of the node and who started it. Android's ramp to a changed target is
      *  one movement and runs after the write returns, so the node reaches it only at [settle]; a helper
      *  write is its own movement and lands at once, which on the panel is while that ramp is running. */
-    private class Panel(start: Int = 200, private val androidMinimum: Int = 10) {
+    private class Panel(start: Int = 200, val androidMinimum: Int = 10) {
         var node = start
             private set
         val moves = mutableListOf<String>()
@@ -74,7 +74,10 @@ class FirmwareDrivenBacklightTest {
 
     private fun brightnessFor(profileId: String, panel: Panel): BrightnessController {
         val profile = BundledProfileFixtures.bundledById.getValue(profileId).profile()
-        return BrightnessController(object : ContextWrapper(null) {}, panel.daemon, BacklightScale.forProfile(profile), panel.setting)
+        return BrightnessController(
+            object : ContextWrapper(null) {}, panel.daemon, BacklightScale.forProfile(profile), panel.setting,
+            androidMinimumSource = { panel.androidMinimum },
+        )
     }
 
     /** One Home Assistant `light.turn_on` with a brightness, then Android's ramp runs to its end. */
@@ -190,6 +193,32 @@ class FirmwareDrivenBacklightTest {
         assertTrue("the wake wrote the dark node: ${panel.moves}", panel.moves.any { it.startsWith("helper:") })
         assertEquals("android:180", panel.moves.last())
         assertEquals(180, panel.node)
+    }
+
+    @Test fun aChangeWithinAndroidsMinimumStillWritesTheNode() {
+        // A raw setting of 1 and a lit node at 5, then a command of 10: Android already targets its minimum
+        // of 10 for both settings, so it starts no ramp and only the node write can move the node.
+        val panel = Panel(start = 1)
+        val brightness = brightnessFor("nspanel-pro-gen2", panel)
+        val screen = screenFor("nspanel-pro-gen2", panel, brightness)
+        panel.firmwareDim(5)
+        turnOn(panel, screen, brightness, 10)
+        assertEquals(listOf("helper:10"), panel.moves)
+        assertEquals(10, panel.node)
+        // From there, a change that moves Android's target is Android's again.
+        turnOn(panel, screen, brightness, 40)
+        assertEquals(listOf("helper:10", "android:40"), panel.moves)
+    }
+
+    @Test fun anUnreadableAndroidMinimumWritesTheNodeAsBefore() {
+        val panel = Panel(start = 200)
+        val brightness = BrightnessController(
+            object : ContextWrapper(null) {}, panel.daemon,
+            BacklightScale.forProfile(BundledProfileFixtures.bundledById.getValue("nspanel-pro-gen2").profile()), panel.setting,
+            androidMinimumSource = { 255 },
+        )
+        brightness.setBrightness(100)
+        assertEquals(listOf("android:100", "helper:100"), panel.moves)
     }
 
     @Test fun gen2WakesFromZeroAtAndroidsMinimumWhereNoRampStarts() {
