@@ -160,6 +160,8 @@ internal class ZigbeeReadFixture : HelperCommandTransport {
     val bytes = mutableListOf<Triple<Int, String, Long>>()
     val bootstraps = mutableListOf<Pair<Int, String>>()
     val rawCommands = mutableListOf<String>()
+    /** Runs on the caller's thread as each daemon command is sent, so a test can hold that caller. */
+    var onSend: (String) -> Unit = {}
     var opened = 0
     var closed = 0
     val client = IdentityAdmittingHelperClient(this)
@@ -178,7 +180,7 @@ internal class ZigbeeReadFixture : HelperCommandTransport {
                 bytes += Triple(session, cmd, maxBytes)
                 return snapshot[cmd]
             }
-            override fun send(cmd: String): String? { rawCommands += cmd; return null }
+            override fun send(cmd: String): String? { rawCommands += cmd; onSend(cmd); return null }
             override fun sendLong(cmd: String, timeoutMs: Long) = DaemonLongResult.NotSubmitted
             override fun sendFile(cmd: String, source: File, timeoutMs: Long) = DaemonStreamResult.NotSubmitted
             override fun readLogcatLine(): String? = null

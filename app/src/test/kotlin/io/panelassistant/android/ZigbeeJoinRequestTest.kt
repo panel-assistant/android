@@ -5,6 +5,7 @@ import io.panelassistant.android.control.ZigbeeController
 import io.panelassistant.android.control.fakeProfile
 import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
 import io.panelassistant.android.testsupport.PanelRuntimeRig
+import io.panelassistant.android.util.LatestDispatcher
 import io.panelassistant.android.util.ZigbeeReadFixture
 import io.panelassistant.android.util.zigbeeRoleWire
 import io.panelassistant.android.util.zigbeeStateWire
@@ -12,6 +13,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.junit.Test
 
@@ -57,7 +59,100 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
             assertEquals(1, root.searches())
             assertEquals("${"export LD_LIBRARY_PATH=$dir; $dir/mosquitto_pub -h 127.0.0.1 -p 1883 -i hapaneld_zp "}$search",
                 root.commands().single { search in it })
+            assertEquals(1, ArrayList(root.singleAttempts).count { search in it }, "the search took the path that never replays")
         } finally { rig.close() }
+    }
+
+    /** A panel whose first ON run is held in its role switch, so later submissions queue behind it. */
+    private class HeldFirstOn {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        private val holdFirstRoleSwitch = AtomicBoolean(true)
+        val root = FakeRootShell(onRun = { cmd ->
+            if ("-t zigbee/system/network-role/switch" in cmd && holdFirstRoleSwitch.getAndSet(false)) {
+                entered.countDown()
+                release.await(20, TimeUnit.SECONDS)
+            }
+        })
+        // The role reads Coordinator, so every ON run publishes a role switch.
+        val panel = FourXPanel(root, "Coordinator")
+    }
+
+    @Test fun aJoinCancelledByAnOffNeverSearchesEvenWhenALaterOnReplacesThatOff() {
+        val rig = rig()
+        val held = HeldFirstOn()
+        rig.install(held.panel)
+        try {
+            rig.start()
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "ON"))
+            assertTrue(held.entered.await(20, TimeUnit.SECONDS), "the first ON run is held in its role switch")
+            // Join, OFF and ON all queue in the one pending slot before the held run ends: the OFF never runs.
+            assertTrue(rig.commands.requestZigbeeJoin())
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "OFF"))
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "ON"))
+            held.release.countDown()
+            assertTrue(awaitCondition { held.root.commands().count { roleSwitch in it } >= 2 }, "the final ON ran")
+            // A fresh request is the barrier: once its search is published every earlier run has finished.
+            assertTrue(rig.commands.requestZigbeeJoin())
+            assertTrue(awaitCondition { held.root.searches() >= 1 })
+            assertEquals(1, held.root.searches(), "only the fresh request searched; the cancelled join did not")
+        } finally {
+            held.release.countDown()
+            rig.close()
+        }
+    }
+
+    @Test fun aJoinAcceptedWhileAnOffRunsIsServedOnceByTheNextOn() {
+        val rig = rig()
+        val root = FakeRootShell()
+        val panel = FourXPanel(root, "Repeater")
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val holdContain = AtomicBoolean(true)
+        panel.wire.onSend = { cmd ->
+            if (cmd == "ZIGBEECONTAIN" && holdContain.getAndSet(false)) {
+                entered.countDown()
+                release.await(20, TimeUnit.SECONDS)
+            }
+        }
+        rig.install(panel)
+        try {
+            rig.start()
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "OFF"))
+            assertTrue(entered.await(20, TimeUnit.SECONDS), "the OFF run is held in its containment")
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "ON"))
+            assertTrue(rig.commands.requestZigbeeJoin())
+            release.countDown()
+            assertTrue(awaitCondition { root.searches() >= 1 }, "the join reached the gateway after the OFF")
+            // The barrier: a second request searches once more, so the first join was served exactly once.
+            assertTrue(rig.commands.requestZigbeeJoin())
+            assertTrue(awaitCondition { root.searches() >= 2 })
+            assertEquals(2, root.searches())
+        } finally {
+            release.countDown()
+            rig.close()
+        }
+    }
+
+    @Test fun aJoinTheClosedWorkerRefusesNeverSearchesFromTheRunningOn() {
+        val rig = rig()
+        val held = HeldFirstOn()
+        rig.install(held.panel)
+        try {
+            rig.start()
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "ON"))
+            assertTrue(held.entered.await(20, TimeUnit.SECONDS), "the first ON run is held in its role switch")
+            val worker = rig.commands.javaClass.getDeclaredField("zigbeeWorker").apply { isAccessible = true }
+                .get(rig.commands) as LatestDispatcher<*, *>
+            worker.close() // polite: the held run is allowed to finish
+            assertFalse(rig.commands.requestZigbeeJoin(), "a closed worker refuses the join")
+            held.release.countDown()
+            assertTrue(worker.awaitTermination(20_000), "the held ON run finished")
+            assertEquals(0, held.root.searches(), "the running ON never took the refused join")
+        } finally {
+            held.release.countDown()
+            rig.close()
+        }
     }
 
     @Test fun aJoinReplacedByOffIsDroppedNotCarriedToTheNextOn() {

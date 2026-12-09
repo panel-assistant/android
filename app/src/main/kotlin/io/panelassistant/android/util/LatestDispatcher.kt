@@ -26,6 +26,9 @@ import java.util.concurrent.TimeUnit
  *    wakeup (the omission that made the old ConflatedWorker unsafe to await).
  *  - Non-fatal consumer exceptions are contained at the worker boundary and sent to [onFailure],
  *    which must not throw. Fatal JVM errors still escape. Pending latest work then continues.
+ *  - [coalesce] builds the value that replaces a pending one, under the lock, from the replaced value
+ *    and the new one. It defaults to the new value; it must be pure and prompt. A running item is no
+ *    longer pending, so it is never coalesced.
  */
 internal class LatestDispatcher<K : Any, V : Any>(
     threadName: String,
@@ -35,6 +38,7 @@ internal class LatestDispatcher<K : Any, V : Any>(
     private val onFailure: (Exception) -> Unit = { failure ->
         Log.e(TAG, "$threadName consumer failed", failure)
     },
+    private val coalesce: (V, V) -> V = { _, next -> next },
 ) : AutoCloseable {
     enum class Admission { ACCEPTED, COALESCED, REJECTED, CLOSED }
 
@@ -54,9 +58,10 @@ internal class LatestDispatcher<K : Any, V : Any>(
                 closed -> { discardKey = key; discardValue = value; Admission.CLOSED }
                 !pending.containsKey(key) && pending.size >= maxPendingKeys -> Admission.REJECTED
                 else -> {
-                    val existed = pending.containsKey(key)
-                    if (existed) { discardKey = key; discardValue = pending.remove(key) } // replaced; move to tail
-                    pending[key] = value
+                    val replaced = pending.remove(key) // replaced; move to tail
+                    val existed = replaced != null
+                    if (existed) { discardKey = key; discardValue = replaced }
+                    pending[key] = if (replaced != null) coalesce(replaced, value) else value
                     startWorkerIfNeededLocked()
                     lock.notifyAll()
                     if (existed) Admission.COALESCED else Admission.ACCEPTED
@@ -192,8 +197,9 @@ internal class LatestDispatcher<K : Any, V : Any>(
             onFailure: (Exception) -> Unit = { failure ->
                 Log.e(TAG, "$threadName consumer failed", failure)
             },
+            coalesce: (V, V) -> V = { _, next -> next },
         ): LatestDispatcher<Unit, V> =
-            LatestDispatcher(threadName, 1, { _, v -> consume(v) }, { _, v -> onDiscard(v) }, onFailure)
+            LatestDispatcher(threadName, 1, { _, v -> consume(v) }, { _, v -> onDiscard(v) }, onFailure, coalesce)
     }
 }
 

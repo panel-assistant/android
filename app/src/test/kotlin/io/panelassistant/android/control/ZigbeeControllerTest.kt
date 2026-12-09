@@ -138,6 +138,14 @@ class ZigbeeControllerTest {
         assertEquals(listOf(repeater, search), root.ran)
     }
 
+    @Test fun theSearchTakesTheSingleAttemptPathThatNeverReplays() {
+        val daemon = GatewayDaemon(state(fourXFiles, running = true), "Coordinator")
+        val root = FakeRootShell()
+        assertTrue(ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon).reconcile(true, requestJoin = true))
+        // run() can replay a command whose completion it missed; the search must reach the broker once.
+        assertEquals(listOf(search), root.singleAttempts)
+    }
+
     @Test fun aFourXReconcileWithoutAJoinRequestNeverSearches() {
         val daemon = GatewayDaemon(state(fourXFiles, running = true), "Repeater")
         val root = FakeRootShell()

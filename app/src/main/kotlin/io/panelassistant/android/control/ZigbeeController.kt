@@ -107,8 +107,11 @@ class ZigbeeController(
             if (!r.equals(ROLE_REPEATER, ignoreCase = true)) setRole(ROLE_REPEATER)
         }
         // Stock 4.x firmware only searches for a coordinator's network when asked to; the owner has
-        // opened permit join for this request, so ask once, and only for an explicit join.
-        if (requestJoin && layout == ZigbeeGatewayLayout.VENDOR_4X) return publish(TOPIC_PAIR, PAIR_START)
+        // opened permit join for this request, so ask once, and only for an explicit join. The single
+        // attempt never replays the publish after an ambiguous completion, as run() may.
+        if (requestJoin && layout == ZigbeeGatewayLayout.VENDOR_4X) {
+            return root.runSingleAttempt(publishCommand(dir, TOPIC_PAIR, PAIR_START))
+        }
         return ok
     }
 
@@ -166,17 +169,14 @@ class ZigbeeController(
             "repeater" -> "Repeater"
             else -> return
         }
-        publish(TOPIC_ROLE_SWITCH, "{\"role\":\"$r\"}")
+        val dir = dir ?: return
+        root.run(publishCommand(dir, TOPIC_ROLE_SWITCH, "{\"role\":\"$r\"}"))
     }
 
     /** One message to the gateway's local broker. Topics and payloads are this file's constants only. */
-    private fun publish(topic: String, payload: String): Boolean {
-        val dir = dir ?: return false
-        return root.run(
-            "export LD_LIBRARY_PATH=$dir; $dir/mosquitto_pub -h 127.0.0.1 -p 1883 -i hapaneld_zp " +
-                "-t $topic -m '$payload'",
-        )
-    }
+    private fun publishCommand(dir: String, topic: String, payload: String): String =
+        "export LD_LIBRARY_PATH=$dir; $dir/mosquitto_pub -h 127.0.0.1 -p 1883 -i hapaneld_zp " +
+            "-t $topic -m '$payload'"
 
     companion object {
         private val ABSENT_OBSERVATION = ZigbeeObservation(

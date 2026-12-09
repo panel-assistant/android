@@ -72,12 +72,15 @@ class FakeRootShell(
     private val suLaunchable: Boolean = true,
 ) : RootShell {
     val ran = mutableListOf<String>()
+    /** The subset of [ran] sent through [runSingleAttempt], the path that never replays a command. */
+    val singleAttempts = mutableListOf<String>()
     val outputRan = mutableListOf<String>()
     val isolatedOutputRan = mutableListOf<String>()
     var availabilityChecks = 0
         private set
     override fun available(): Boolean { availabilityChecks++; return available }
     override fun run(cmd: String): Boolean { ran += cmd; onRun(cmd); return runResult }
+    override fun runSingleAttempt(cmd: String, timeoutMs: Long): Boolean { singleAttempts += cmd; return run(cmd) }
     override fun runClassified(cmd: String): RootRunOutcome = when {
         run(cmd) -> RootRunOutcome.RAN_OK
         !suLaunchable -> RootRunOutcome.NO_LAUNCH
