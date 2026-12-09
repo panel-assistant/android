@@ -203,8 +203,12 @@ class NoticeTest {
         val cabled = noAddress(WifiRadio.OFF, listed = true).copy(ethernetLinkUp = true)
         assertEquals(R.string.network_waiting_address, startupNetworkStage(cabled))
         val unlistedCable = noAddress(WifiRadio.OFF).copy(ethernetLinkUp = true)
-        assertEquals("a cable that is up but not yet listed is the route, not the radio",
-            R.string.network_starting_android, startupNetworkStage(unlistedCable))
+        assertEquals("a cable that is up is waiting for an address, listed or not",
+            R.string.network_waiting_address, startupNetworkStage(unlistedCable))
+        val listedWithoutLink = StartupNetworkSnapshot(interfacePresent = true, linkUp = false,
+            addressAssigned = false, defaultNetwork = false, ethernetLinkUp = true)
+        assertEquals("the cable's own state outranks a stale interface flag",
+            R.string.network_waiting_address, startupNetworkStage(listedWithoutLink))
         val addressed = network(default = false).copy(wifiRadio = WifiRadio.OFF)
         assertEquals(R.string.network_preparing_connection, startupNetworkStage(addressed))
         assertEquals(R.string.network_opening_ha, startupNetworkStage(network().copy(wifiRadio = WifiRadio.ON, wifiAssociated = true)))

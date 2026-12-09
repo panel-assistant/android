@@ -2,8 +2,11 @@ package io.panelassistant.android
 
 import android.net.wifi.WifiManager
 import android.provider.Settings
+import io.panelassistant.android.control.AppState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NetworkSettingsRouteTest {
@@ -49,5 +52,23 @@ class NetworkSettingsRouteTest {
         for (radio in listOf(WifiRadio.ON, WifiRadio.STARTING, WifiRadio.ABSENT)) {
             assertEquals(NetworkSettingsRoute.TurnOn.NOT_NEEDED, route(radio, 27) { true })
         }
+    }
+
+    @Test
+    fun aLockedKioskLeavesTheSettingsPageUpUntilTheVisitEnds() {
+        var kioskReclaimsDuringStart = true
+        val opened = NetworkSettingsRoute.visit { kioskReclaimsDuringStart = shouldKioskReturnToDashboard(AppState.BG, KioskAdminUi.isVisible()) }
+        assertEquals(Settings.ACTION_WIFI_SETTINGS, opened)
+        assertFalse("the owner is published before the page starts", kioskReclaimsDuringStart)
+        assertTrue(NetworkSettingsRoute.visiting)
+        assertFalse("the user can stay in settings to join", shouldKioskReturnToDashboard(AppState.BG, KioskAdminUi.isVisible()))
+
+        NetworkSettingsRoute.visitEnded()
+        assertFalse(NetworkSettingsRoute.visiting)
+        assertTrue("once the visit ends the lock holds again", shouldKioskReturnToDashboard(AppState.BG, KioskAdminUi.isVisible()))
+
+        assertNull(NetworkSettingsRoute.visit { throw SecurityException("kiosk owner refused") })
+        assertFalse("a page that never opened leaves no exemption behind", NetworkSettingsRoute.visiting)
+        assertTrue(shouldKioskReturnToDashboard(AppState.BG, KioskAdminUi.isVisible()))
     }
 }

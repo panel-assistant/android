@@ -298,17 +298,15 @@ internal class DashboardStatusScreens(
 
     /** Set when the waiting screen's button opened Android's network settings, until this activity is back
      *  in front: the network arriving meanwhile brings the dashboard back over the settings page. */
-    var networkSettingsOpen = false
-        private set
+    val networkSettingsOpen: Boolean get() = NetworkSettingsRoute.visiting
 
-    fun networkSettingsClosed() { networkSettingsOpen = false }
+    fun networkSettingsClosed() { if (NetworkSettingsRoute.visiting) NetworkSettingsRoute.visitEnded() }
 
     private fun openNetworkSettings() {
         // Turning the radio on can block on root, so it runs off the main thread; the page opens at once
         // either way, and shows the radio's switch where no route here could turn it on.
         scope.launch(addressReader) { NetworkSettingsRoute.turnWifiOn(activity) }
         val opened = NetworkSettingsRoute.open(activity)
-        networkSettingsOpen = opened != null
         Log.i(TAG, "network settings from the waiting screen: ${opened ?: "no settings page would start"}")
     }
 

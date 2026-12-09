@@ -29,7 +29,27 @@ internal object NetworkSettingsRoute {
     }
 
     /** Opened from [activity], in its own task, so Back and the page's Up arrow return to it. */
-    fun open(activity: Activity): String? = open { action -> activity.startActivity(Intent(action)) }
+    fun open(activity: Activity): String? = visit { action -> activity.startActivity(Intent(action)) }
+
+    private val kioskOwner = Any()
+
+    /** True from a visit's start until [visitEnded]: the dashboard came back, or the network did. */
+    @Volatile var visiting = false
+        private set
+
+    /** Open the page for the user to join a network. A locked kiosk pulls the dashboard back over any
+     *  other app within one poll, so the page counts as an administration surface for the visit. The
+     *  owner is published before the start, as the Portal rename's is, so no poll lands in the gap. */
+    fun visit(start: (String) -> Unit): String? {
+        visiting = true
+        KioskAdminUi.setVisible(kioskOwner, true)
+        return open(start).also { if (it == null) visitEnded() }
+    }
+
+    fun visitEnded() {
+        visiting = false
+        KioskAdminUi.setVisible(kioskOwner, false)
+    }
 
     fun wifiRadio(context: Context): WifiRadio {
         val wifi = wifiManager(context) ?: return WifiRadio.ABSENT
