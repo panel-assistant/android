@@ -15,7 +15,8 @@ import kotlinx.coroutines.launch
  * announces, and calls [onChange] when it differs. Before Android 9 there is no announcement, and the
  * read reaches the audio HAL, which on the Sonoff panels does not implement the mute query and logs a
  * warning per read (2026-10-05), so it is never polled; those panels have no mute control to follow.
- * Portal's protected hardware privacy events supplement Android when [portalPrivacy] is enabled.
+ * Portal's protected hardware privacy events supplement Android when [portalPrivacy] is enabled, and
+ * the owner's own mute, [ownerMuted], is read before either; [refresh] reads again when it changes.
  * Only an [offered] microphone is ever reported muted.
  */
 internal class MicrophoneMuteWatch(
@@ -23,22 +24,24 @@ internal class MicrophoneMuteWatch(
     offered: () -> Boolean,
     onChange: (muted: Boolean, initial: Boolean) -> Unit,
     private val portalPrivacy: () -> Boolean = { false },
+    ownerMuted: () -> Boolean = { false },
 ) : AutoCloseable {
     private val observation = PortalMicrophonePrivacy(
         offered = offered,
         androidMuted = { context.getSystemService(AudioManager::class.java)?.isMicrophoneMute == true },
+        ownerMuted = ownerMuted,
         publish = onChange,
     )
     val mute get() = observation.mute
     private var receiver: BroadcastReceiver? = null
     private var privacyReceiver: BroadcastReceiver? = null
-    private var started = false
+    private var started: CoroutineScope? = null
     private var closed = false
 
     @Synchronized
     fun start(scope: CoroutineScope) {
-        if (closed || started) return
-        started = true
+        if (closed || started != null) return
+        started = scope
         if (portalPrivacy()) {
             val listener = object : BroadcastReceiver() {
                 override fun onReceive(context: Context?, intent: Intent?) {
@@ -80,6 +83,17 @@ internal class MicrophoneMuteWatch(
             }
         }.onSuccess { receiver = listener }
             .onFailure { Log.w("ha-paneld/voice", "microphone mute changes could not be followed", it) }
+    }
+
+    /**
+     * Read the mute again, as for a change Android announces, and report it if it differs: for a change
+     * Android does not announce, such as the owner's own mute. The read runs on [start]'s scope, never on
+     * the caller's thread; before [start], whose first reading this would pre-empt, it does nothing.
+     */
+    @Synchronized
+    fun refresh() {
+        if (closed) return
+        started?.launch { observation.refresh() }
     }
 
     /** Unregister; nothing is reported afterwards, and a later [start] does nothing. */

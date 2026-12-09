@@ -49,8 +49,11 @@ class VoiceAssistantCoordinatorTest {
     private var foregroundAccepts = true
     private var settings = VoiceSettings(enabled = true, wakeWords = listOf("okay_nabu"), pipelines = mapOf("hey_jarvis" to "pipe-2"))
     private var presence = MicrophonePresence.PROVEN
+    /** Android's mute: the hardware key, or Portal's privacy switch. */
     private var muted = false
     private var muteReader: io.panelassistant.android.audio.MicrophoneMute? = null
+    /** The owner's own microphone mute, the setting; the service reads it into [muted] as well. */
+    private var ownerMute = false
     private var statusChanges = 0
 
     private class FakeEngine(val onActivation: (WakeWordActivation) -> Unit) : WakeWordEngine {
@@ -206,7 +209,8 @@ class VoiceAssistantCoordinatorTest {
         attention = { wakeWordId -> cues += wakeWordId to state.current(); conversation.begin() },
         onMicrophoneStatus = { statusChanges += 1 },
         checkTimeoutMs = checkTimeoutMs,
-        muted = { muteReader?.muted ?: muted },
+        muted = { ownerMute || (muteReader?.muted ?: muted) },
+        ownerMuted = { ownerMute },
         levelLeaseMs = levelLeaseMs,
         wakeTestMs = wakeTestMs,
         clock = { 1_700_000_000_000L },
@@ -710,6 +714,304 @@ class VoiceAssistantCoordinatorTest {
             VoiceAttention.muteShown = null
             VoiceAttention.microphoneMuted(false, announce = false)
         }
+    }
+
+    // ---- the owner's microphone mute: the panel's own capture closes and stays closed -----------------
+    // Invariant: while the owner's mute is on, the coordinator holds no microphone lease and no turn listens;
+    // a reply already being spoken finishes; muting is never a verdict on the microphone. Android's mute alone
+    // keeps the wake word armed.
+
+    @Test
+    fun `nothing opens the microphone while the owner has muted it`() {
+        ownerMute = true
+        val c = coordinator(on = parkedScope())
+        c.start()
+        drainParked()
+        assertTrue("starting muted opens nothing", mic.leases.isEmpty())
+        assertTrue("and claims nothing", foregroundCalls.isEmpty())
+        assertEquals(VoiceState.IDLE, state.current())
+        assertEquals(MicrophoneStatus(MicrophonePresence.PROVEN, muted = true), c.microphoneStatus())
+        val triggers = mapOf<String, () -> Unit>(
+            "a settings change" to { c.start() },
+            "a foreground retry" to { c.retryStart() },
+            "a page coming and going" to { assertTrue(c.yieldToPage()); c.resumeAfterPage() },
+            "Android's mute coming and going" to { muted = true; c.microphoneMuteChanged(); muted = false; c.microphoneMuteChanged() },
+            "the owner's mute reported again" to { c.microphoneMuteChanged() },
+        )
+        for ((name, trigger) in triggers) {
+            trigger()
+            drainParked()
+            assertTrue("$name must not open the microphone", mic.leases.isEmpty())
+        }
+        assertEquals(VoiceTestTrigger.Result.Unavailable(VoiceAssistantCoordinator.MUTED_REASON), c.trigger())
+        assertEquals(VoiceAssistantCoordinator.MUTED_REASON, c.diagnosticsAction("level", "tab-1"))
+
+        // A settings change while an announcement plays is applied as it ends, and arms nothing either.
+        sounding = CompletableDeferred()
+        val done = CompletableDeferred<Boolean>()
+        c.announce(VoiceAnnouncement("question.mp3", null, listenAfter = true) { done.complete(it) })
+        drainParked()
+        assertTrue(c.running)
+        c.start()
+        sounding?.complete(Unit)
+        drainParked()
+        assertTrue(done.isCompleted)
+        assertFalse(c.running)
+        assertEquals(listOf("question.mp3"), played)
+        assertTrue("no turn listens after it", runners.isEmpty())
+        assertTrue(mic.leases.isEmpty())
+        assertTrue(foregroundCalls.isEmpty())
+    }
+
+    @Test
+    fun `the owner's mute disarms the wake word and lets the microphone go, and unmuting arms it again`() {
+        val c = coordinator()
+        c.start()
+        assertEquals(listOf(MicPurpose.WAKE_WORD), heldLeases())
+        ownerMute = true
+        c.microphoneMuteChanged()
+        // The service reports a change of the setting and of the combined reading; both may arrive.
+        c.microphoneMuteChanged()
+        assertEquals(emptyList<MicPurpose>(), heldLeases())
+        assertTrue(engines.single().closed)
+        assertFalse(c.listening)
+        assertEquals(listOf(true, false), foregroundCalls)
+        assertEquals(VoiceState.IDLE, state.current())
+        assertEquals(MicrophoneStatus(MicrophonePresence.PROVEN, muted = true), c.microphoneStatus())
+        assertEquals(VoiceTestTrigger.Result.Unavailable(VoiceAssistantCoordinator.MUTED_REASON), c.trigger())
+
+        ownerMute = false
+        c.microphoneMuteChanged()
+        c.microphoneMuteChanged()
+        settleUntil { c.listening }
+        assertEquals(listOf(MicPurpose.WAKE_WORD), heldLeases())
+        assertEquals("a proven microphone is never checked", 0, mic.leases.count { it.purpose == MicPurpose.CALIBRATION })
+        assertEquals(2, engines.size)
+        assertEquals(MicrophoneStatus(MicrophonePresence.PROVEN), c.microphoneStatus())
+    }
+
+    @Test
+    fun `the owner's mute disarms a wake word Android's mute had left armed, and unmuting leaves it Android's`() {
+        muted = true
+        val c = coordinator()
+        c.start()
+        assertEquals("Android's mute keeps the wake word armed", listOf(MicPurpose.WAKE_WORD), heldLeases())
+        ownerMute = true
+        c.microphoneMuteChanged()
+        assertEquals(emptyList<MicPurpose>(), heldLeases())
+        ownerMute = false
+        c.microphoneMuteChanged()
+        settleUntil { c.listening }
+        assertEquals("Android's mute alone, as before", listOf(MicPurpose.WAKE_WORD), heldLeases())
+        assertEquals(MicrophoneStatus(MicrophonePresence.PROVEN, muted = true), c.microphoneStatus())
+    }
+
+    @Test
+    fun `the owner's mute abandons a check in progress, which is no verdict on the microphone`() {
+        presence = MicrophonePresence.UNPROVEN
+        // Long enough that only abandoning the check, not its own timeout, can close its lease in time.
+        checkTimeoutMs = 10_000
+        val seen = CopyOnWriteArrayList<VoiceState>()
+        state.setChangeListener { seen += state.current() }
+        val c = coordinator()
+        c.start()
+        assertEquals(listOf(MicPurpose.CALIBRATION), heldLeases())
+        assertEquals(MicrophoneCheck.RUNNING, c.microphoneStatus().check)
+        ownerMute = true
+        c.microphoneMuteChanged()
+        settleUntil { heldLeases().isEmpty() && foregroundCalls.lastOrNull() == false }
+        assertEquals("the check lets the microphone go", emptyList<MicPurpose>(), heldLeases())
+        assertEquals(listOf(true, false), foregroundCalls)
+        assertEquals(MicrophoneStatus(MicrophonePresence.UNPROVEN, muted = true), c.microphoneStatus())
+        assertEquals(VoiceState.IDLE, state.current())
+        assertFalse("muting is not an error", VoiceState.ERROR in seen)
+
+        ownerMute = false
+        c.microphoneMuteChanged()
+        settleUntil { heldLeases().isNotEmpty() }
+        assertEquals(
+            "the microphone is checked afresh, not judged by the mute",
+            MicrophoneStatus(MicrophonePresence.UNPROVEN, MicrophoneCheck.RUNNING),
+            c.microphoneStatus(),
+        )
+        assertEquals(2, mic.leases.count { it.purpose == MicPurpose.CALIBRATION })
+        mic.speakForCheck(live = true)
+        settleUntil { c.listening }
+        assertEquals(MicrophoneStatus(MicrophonePresence.UNPROVEN, MicrophoneCheck.PASSED), c.microphoneStatus())
+        assertFalse(VoiceState.ERROR in seen)
+    }
+
+    @Test
+    fun `unmuting after a passed check arms again without checking the microphone again`() {
+        presence = MicrophonePresence.UNPROVEN
+        val c = coordinator()
+        c.start()
+        mic.speakForCheck(live = true)
+        settleUntil { c.listening }
+        assertEquals(MicrophoneCheck.PASSED, c.microphoneStatus().check)
+        ownerMute = true
+        c.microphoneMuteChanged()
+        assertEquals(emptyList<MicPurpose>(), heldLeases())
+        ownerMute = false
+        c.microphoneMuteChanged()
+        settleUntil { c.listening }
+        assertEquals(listOf(MicPurpose.WAKE_WORD), heldLeases())
+        assertEquals("the passed check stands", 1, mic.leases.count { it.purpose == MicPurpose.CALIBRATION })
+        assertEquals(MicrophoneStatus(MicrophonePresence.UNPROVEN, MicrophoneCheck.PASSED), c.microphoneStatus())
+    }
+
+    @Test
+    fun `the owner's mute ends the level meter`() {
+        val c = coordinator()
+        c.start()
+        assertNull(c.diagnosticsAction("level", "tab-1"))
+        val meter = mic.leases.last()
+        assertEquals(MicPurpose.CALIBRATION, meter.purpose)
+        ownerMute = true
+        c.microphoneMuteChanged()
+        assertTrue(meter.closed)
+        assertNull(c.diagnostics().level)
+        assertNull(c.diagnostics().session)
+        assertEquals("this tuning session has ended", c.diagnosticsAction("heartbeat", "tab-1"))
+        assertEquals(VoiceAssistantCoordinator.MUTED_REASON, c.diagnosticsAction("level", "tab-1"))
+        assertEquals(emptyList<MicPurpose>(), heldLeases())
+        assertEquals(listOf(true, false), foregroundCalls)
+    }
+
+    @Test
+    fun `a turn still listening is cancelled by the owner's mute`() {
+        val c = coordinator()
+        c.start()
+        engines.single().onActivation(WakeWordActivation("okay_nabu", "okay nabu"))
+        val runner = awaitRunner(0)
+        assertEquals(VoiceState.LISTENING, state.current())
+        assertEquals(listOf(MicPurpose.WAKE_WORD, MicPurpose.ASSIST), heldLeases())
+        ownerMute = true
+        c.microphoneMuteChanged()
+        awaitRunFinished(c)
+        assertTrue(runner.finished.isCompleted)
+        assertFalse("the turn never got an answer", runner.release.isCompleted)
+        assertEquals(VoiceState.IDLE, state.current())
+        assertEquals(emptyList<MicPurpose>(), heldLeases())
+        assertEquals(listOf(true, false), foregroundCalls)
+        assertEquals(1, runners.size)
+    }
+
+    @Test
+    fun `a reply being spoken when the owner mutes finishes, and no turn follows it`() {
+        val requests = CopyOnWriteArrayList<VoiceTurnRequest>()
+        val replied = CompletableDeferred<Boolean>()
+        val runner = object : AssistRunner {
+            override suspend fun run(
+                request: VoiceTurnRequest,
+                attachAudio: (PcmConsumer) -> AutoCloseable,
+                playback: AssistPlayback,
+                onReply: (String) -> Unit,
+            ): AssistOutcome {
+                requests += request
+                attachAudio(object : PcmConsumer {
+                    override fun onFrame(frame: PcmFrame) {}
+                }).close()
+                try {
+                    playback.play("reply.mp3")
+                    replied.complete(true)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    replied.complete(false)
+                    throw cancelled
+                }
+                return AssistOutcome(continueConversation = true)
+            }
+        }
+        sounding = CompletableDeferred()
+        val c = coordinator(runner = { runner })
+        c.start()
+        engines.single().onActivation(WakeWordActivation("okay_nabu", "okay nabu"))
+        settleUntil { "reply.mp3" in played }
+        assertEquals(VoiceState.RESPONDING, state.current())
+        ownerMute = true
+        c.microphoneMuteChanged()
+        assertNull("the reply is not cut off", runBlocking { withTimeoutOrNull(300) { replied.await() } })
+        sounding?.complete(Unit)
+        assertTrue("the reply plays to its end", runBlocking { withTimeout(2_000) { replied.await() } })
+        awaitRunFinished(c)
+        assertEquals("no turn follows the reply", 1, requests.size)
+        assertEquals("nothing cues a listen that does not come", 1, cues.size)
+        assertEquals(VoiceState.IDLE, state.current())
+        assertEquals(emptyList<MicPurpose>(), heldLeases())
+        assertEquals(false, foregroundCalls.last())
+    }
+
+    @Test
+    fun `an announcement asking to listen plays but does not listen while the owner has muted`() {
+        ownerMute = true
+        val c = coordinator()
+        c.start()
+        val done = CompletableDeferred<Boolean>()
+        c.announce(VoiceAnnouncement("question.mp3", null, listenAfter = true) { done.complete(it) })
+        assertFalse(runBlocking { withTimeout(2_000) { done.await() } })
+        awaitRunFinished(c)
+        assertEquals(listOf("question.mp3"), played)
+        assertTrue("no turn opens the microphone", runners.isEmpty())
+        assertTrue(mic.leases.isEmpty())
+        assertTrue(foregroundCalls.isEmpty())
+        assertEquals(VoiceState.IDLE, state.current())
+    }
+
+    @Test
+    fun `a wake word heard as the owner mutes starts no turn`() {
+        val c = coordinator()
+        c.start()
+        val engine = engines.single()
+        // Muted, and the hit lands before the mute is reported.
+        ownerMute = true
+        engine.onActivation(WakeWordActivation("okay_nabu", "okay nabu"))
+        assertFalse(c.running)
+        assertTrue(runners.isEmpty())
+        assertTrue(mic.leases.none { it.purpose == MicPurpose.ASSIST })
+    }
+
+    @Test
+    fun `Android's mute alone keeps the wake word armed and a listening turn running, as before`() {
+        val c = coordinator()
+        c.start()
+        muted = true
+        c.microphoneMuteChanged()
+        assertEquals(listOf(MicPurpose.WAKE_WORD), mic.activeLeases.map { it.purpose })
+        assertFalse(engines.single().closed)
+        engines.single().onActivation(WakeWordActivation("okay_nabu", "okay nabu"))
+        val runner = awaitRunner(0)
+        c.microphoneMuteChanged()
+        assertNull("Android's mute does not cancel the turn", runBlocking { withTimeoutOrNull(300) { runner.finished.await() } })
+        assertEquals(listOf(MicPurpose.WAKE_WORD, MicPurpose.ASSIST), heldLeases())
+        runner.release.complete(AssistOutcome())
+        awaitRunFinished(c)
+        c.announce(VoiceAnnouncement("question.mp3", null, listenAfter = true) {})
+        awaitRunner(1).release.complete(AssistOutcome())
+        awaitRunFinished(c)
+        muted = false
+        c.microphoneMuteChanged()
+        assertEquals("the same listener hears again", 1, engines.size)
+        assertEquals(listOf(MicPurpose.WAKE_WORD), mic.activeLeases.map { it.purpose })
+    }
+
+    @Test
+    fun `the owner's mute reaches the shared microphone built now, and nothing before one is built`() {
+        var holds = 0
+        val shared = ConfiguredMicrophoneSource(
+            audioSource = { "mic" },
+            build = { _ ->
+                object : MicrophoneSource by FakeMicrophoneSource() {
+                    override fun holdChanged() { holds += 1 }
+                }
+            },
+            scope = scope,
+            onFree = {},
+        )
+        shared.holdChanged()
+        assertEquals(0, holds)
+        shared.get()
+        shared.holdChanged()
+        assertEquals(1, holds)
     }
 
     @Test

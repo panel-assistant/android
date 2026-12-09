@@ -33,6 +33,8 @@ interface MicrophoneSource {
     /** Observable capture state for status surfaces and tests. */
     val state: StateFlow<MicState>
 
+    fun holdChanged() {}
+
     companion object {
         const val SAMPLE_RATE_HZ = 16_000
         const val CHANNELS = 1

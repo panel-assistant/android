@@ -88,6 +88,31 @@ class PortalMicrophonePrivacyTest {
         assertEquals(listOf(false to true, true to false, false to false), published)
     }
 
+    @Test fun `the owner's mute is read first and publishes muted without reading Android's mute`() {
+        var reads = 0
+        var owner = true
+        val published = mutableListOf<Pair<Boolean, Boolean>>()
+        val privacy = PortalMicrophonePrivacy({ true }, { reads++; false }, ownerMuted = { owner }) { muted, initial ->
+            published += muted to initial
+        }
+        privacy.refresh()
+        privacy.observe(0.toByte()) // Hardware OFF does not clear the owner's mute.
+        privacy.refresh()
+        assertEquals(listOf(true to true), published)
+        assertEquals("a muted panel never asks the audio HAL", 0, reads)
+        owner = false
+        privacy.refresh()
+        assertEquals(listOf(true to true, false to false), published)
+        assertEquals(1, reads)
+    }
+
+    @Test fun `the owner's mute on an absent microphone is never reported`() {
+        val published = mutableListOf<Boolean>()
+        val privacy = PortalMicrophonePrivacy({ false }, { false }, ownerMuted = { true }) { muted, _ -> published += muted }
+        privacy.refresh()
+        assertEquals(listOf(false), published)
+    }
+
     @Test fun `queued observations and refreshes publish nothing after close`() {
         val published = mutableListOf<Boolean>()
         val privacy = PortalMicrophonePrivacy({ true }, { false }) { muted, _ -> published += muted }

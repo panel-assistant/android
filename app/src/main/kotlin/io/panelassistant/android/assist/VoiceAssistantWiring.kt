@@ -161,6 +161,11 @@ internal class ConfiguredMicrophoneSource(
         return built
     }
 
+    /** The owner's microphone mute changed: the source built now applies it; one built later reads it as it is built. */
+    fun holdChanged() {
+        synchronized(this) { current }?.holdChanged()
+    }
+
     /** The current source's route report, or null before the first source is built. */
     @Synchronized
     override fun captureRoute(): CaptureRouteReport? = (current as? CaptureRouteReporting)?.captureRoute()
@@ -238,6 +243,7 @@ internal fun voiceAssistantCoordinator(
     audio: AudioPlaybackCoordinator,
     microphone: () -> io.panelassistant.android.audio.MicrophonePresence,
     onMicrophoneStatus: () -> Unit,
+    /** The owner's mute or Android's. */
     muted: () -> Boolean,
     foregroundMicrophone: (Boolean) -> Boolean,
     state: VoiceStateAuthority,
@@ -246,6 +252,8 @@ internal fun voiceAssistantCoordinator(
     log: (String) -> Unit,
     source: () -> MicrophoneSource,
     wakeClips: WakeClips? = null,
+    /** The owner's mute alone, which closes the panel's capture. */
+    ownerMuted: () -> Boolean = { false },
 ): VoiceAssistantCoordinator {
     val runner = satelliteTurnRunner(voice, log)
     return VoiceAssistantCoordinator(
@@ -271,6 +279,7 @@ internal fun voiceAssistantCoordinator(
         attention = VoiceAttention::cue,
         onMicrophoneStatus = onMicrophoneStatus,
         muted = muted,
+        ownerMuted = ownerMuted,
         stopWordModel = { StopWordModel.load(context) },
         log = log,
         supportsPipelineSelection = voice::supportsPipelineSelection,

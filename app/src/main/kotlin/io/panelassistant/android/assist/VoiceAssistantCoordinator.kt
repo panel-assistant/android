@@ -238,6 +238,9 @@ internal data class VoiceAnnouncement(
  * only when it passes; a failed check leaves the setting on and the panel reporting `error` with the
  * reason in [microphoneStatus], and runs again when voice is turned off and on, when the audio source
  * changes, or at the next start of the service.
+ *
+ * Owner mute: while [ownerMuted] holds, nothing here takes a microphone lease. Announcements still play,
+ * but no turn listens after them, and muting is never a verdict on the microphone; see [microphoneMuteChanged].
  */
 class VoiceAssistantCoordinator internal constructor(
     private val scope: CoroutineScope,
@@ -257,8 +260,16 @@ class VoiceAssistantCoordinator internal constructor(
     /** Told whenever [microphoneStatus] changes, so Home Assistant and Configure can say why. */
     private val onMicrophoneStatus: () -> Unit = {},
     private val checkTimeoutMs: Long = MicrophoneSelfCheck.TIMEOUT_MS,
-    /** Android reports the microphone muted; [microphoneMuteChanged] is called when it changes. */
+    /**
+     * The microphone is muted, by the owner's setting or by Android; [microphoneMuteChanged] is called when
+     * either changes.
+     */
     private val muted: () -> Boolean = { false },
+    /**
+     * The owner's own microphone mute, part of [muted]. Unlike Android's, it closes the panel's capture: the
+     * wake word is disarmed and nothing here listens until it is turned off.
+     */
+    private val ownerMuted: () -> Boolean = { false },
     /** A fresh stop-word model for one run, or null where none can run. */
     private val stopWordModel: () -> LoadedWakeWordModel? = { null },
     private val log: (String) -> Unit = {},
@@ -317,6 +328,10 @@ class VoiceAssistantCoordinator internal constructor(
     private var pageHolds = 0
     private val pageHeld: Boolean get() = pageHolds > 0
 
+    // The owner's mute has kept the listener down, so turning it off must arm again. Android's mute never
+    // disarms, which is how its changes are told apart from the owner's.
+    private var ownerMuteHeld = false
+
     // The owner's diagnostics: one browser session at a time owns the level meter and the wake-word test.
     private var diagnosticsSession: String? = null
     private var levelMeter: VoiceLevelMeter? = null
@@ -356,11 +371,42 @@ class VoiceAssistantCoordinator internal constructor(
     }
 
     /**
-     * The mute changed. Muting abandons an unproven microphone's check and any failed verdict, which
-     * would only have measured the mute; unmuting checks it again, so voice listens once it passes.
+     * The mute changed, the owner's or Android's; safe to call more than once for one change.
+     *
+     * The owner's mute closes the panel's own capture and keeps it closed: the level meter ends, a check in
+     * progress is abandoned (a passed one stands), the wake word is disarmed, and a turn still listening is
+     * cancelled, while a reply already being spoken finishes and no turn follows it. Turning it off arms
+     * again, without checking a microphone whose check passed.
+     *
+     * Android's mute leaves the wake word armed, to hear again on unmute. It abandons an unproven
+     * microphone's check and any failed verdict, which would only have measured the mute; unmuting checks
+     * it again, so voice listens once it passes.
      */
     fun microphoneMuteChanged() {
         if (closed.get()) return
+        if (ownerMuted()) {
+            val listeningRun = synchronized(lock) {
+                ownerMuteHeld = true
+                endDiagnosticsLocked()
+                // Disarmed before the check is abandoned, so the cancelled check's own cleanup, which closes
+                // its lease, is what lets the foreground claim go.
+                disarmLocked()
+                if (check != MicrophoneCheck.PASSED) abandonCheckLocked()
+                if (armed && runJob == null) state.set(VoiceState.IDLE)
+                // A turn sets LISTENING under this lock, so a turn starting now is either seen here or refused.
+                runJob?.takeIf { state.current() == VoiceState.LISTENING }
+            }
+            listeningRun?.cancel()
+            return
+        }
+        val rearm = synchronized(lock) {
+            ownerMuteHeld.also { ownerMuteHeld = false } && armed
+        }
+        if (rearm) {
+            // Arming loads the wake-word model, so it runs on the coordinator's scope, never on the caller's thread.
+            scope.launch { if (!closed.get()) start() }
+            return
+        }
         val recheck = synchronized(lock) {
             if (!armed || microphone() != MicrophonePresence.UNPROVEN) {
                 false
@@ -660,8 +706,9 @@ class VoiceAssistantCoordinator internal constructor(
                 return RunAdmission.NOT_ELIGIBLE
             }
             if (listens && !current.enabled) return RunAdmission.NOT_ELIGIBLE
-            if (pageHeld) {
-                // A page is recording: an announcement still plays, but nothing here listens.
+            if (pageHeld || ownerMuted()) {
+                // A page is recording, or the owner has muted the microphone: an announcement still plays,
+                // but nothing here listens.
                 if (announcement == null) return RunAdmission.NOT_ELIGIBLE
                 listens = false
             }
@@ -688,7 +735,8 @@ class VoiceAssistantCoordinator internal constructor(
                 try {
                     withContext(NonCancellable) { registered.await() }
                     coroutineContext.ensureActive()
-                    stop = if (hearsStop && mic != null) stopWord(mic, coroutineContext.job, stopped) else null
+                    // Not taken once the owner has muted; one taken before stays for the reply, its capture held shut.
+                    stop = if (hearsStop && mic != null && !ownerMuted()) stopWord(mic, coroutineContext.job, stopped) else null
                     val speaker = stop?.let { heardBy(it.listener) } ?: playback
                     if (request != null) {
                         val accepted = request.announcement
@@ -855,9 +903,16 @@ class VoiceAssistantCoordinator internal constructor(
         )
         var turns = 0
         while (true) {
+            // The owner's mute ends the conversation before its next turn, and before the cue, which would
+            // promise a listen that does not come.
+            if (ownerMuted()) return true
             // Cued first, so the listening tint that the state change raises already has this pipeline's colour.
             attention(request.wakeWordId ?: current.wakeWords.firstOrNull())
-            state.set(VoiceState.LISTENING)
+            synchronized(lock) {
+                // Again with the phase, which a mute arriving now reads to cancel a listening turn.
+                if (ownerMuted()) return true
+                state.set(VoiceState.LISTENING)
+            }
             val outcome = runnerFactory().run(
                 request,
                 // Closing the attachment is the panel's own signal that it has stopped listening and is
@@ -1054,6 +1109,12 @@ class VoiceAssistantCoordinator internal constructor(
     private fun armEngineLocked(current: VoiceSettings) {
         if (pageHeld) {
             // The page's release calls start() again, which arms from the settings then current.
+            state.set(VoiceState.IDLE)
+            return
+        }
+        if (ownerMuted()) {
+            // Nothing opens the microphone while the owner has muted it; unmuting arms from the settings then current.
+            ownerMuteHeld = true
             state.set(VoiceState.IDLE)
             return
         }
