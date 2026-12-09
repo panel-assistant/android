@@ -16,9 +16,13 @@ internal class BrightnessHardwareWriter(
     private val daemon: Daemon,
     private val transfer: TransferCurve = TransferCurve.Identity,
 ) {
-    fun write(level: Int): BrightnessWriteRoute {
+    /** The node as the helper reads it, or null when no helper answers. */
+    fun read(): BacklightReading? = parseBacklightReading(daemon.send("BLREAD"))
+
+    /** Write [level]; [reading] is the node's state when the caller has just read it. */
+    fun write(level: Int, reading: BacklightReading? = read()): BrightnessWriteRoute {
         val commanded = level.coerceIn(0, 255)
-        val reading = parseBacklightReading(daemon.send("BLREAD")) ?: return BrightnessWriteRoute.NONE
+        if (reading == null) return BrightnessWriteRoute.NONE
         val hardware = transfer.toHardware(commanded, reading.maximum)
         return if (daemon.send("BLSET $hardware") == "OK") {
             BrightnessWriteRoute.HELPER

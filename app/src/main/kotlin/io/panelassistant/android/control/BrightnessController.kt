@@ -142,7 +142,9 @@ class BrightnessController internal constructor(
 
     private fun applyBrightnessUnserialized(level: Int): Boolean {
         val v = scale.settingFor(level)
+        // Read before the write: once Android has the new value its ramp may already have moved the node.
         val settingBefore = if (scale.firmwareDrivesNode) setting.read() else null
+        val nodeBefore = if (scale.firmwareDrivesNode) hardwareWriter.read() else null
         val settingWritten = try {
             setting.write(v).also { written -> if (written) Log.d(TAG, "brightness setting -> $v (level $level)") }
         } catch (e: SecurityException) {
@@ -154,11 +156,13 @@ class BrightnessController internal constructor(
             scale.recordOwned(level, v)
             writeAttribution.record(v, SystemClock.elapsedRealtime())
         }
-        // Where the firmware drives the node from the setting, a change between two lit values is its to
-        // apply: a node write would jump ahead of Android's ramp and the ramp would pull it back (android
-        // #231). Leaving 0 is a wake, which reads the node back at once to confirm it, before any ramp has
-        // started (and none starts at Android's minimum), so that one still writes the node.
-        if (settingWritten && v > 0 && (settingBefore ?: 0) > 0 && settingBefore != v && scale.firmwareDrivesNode) {
+        // Where the firmware drives the node from the setting, a change between two lit values on a lit node
+        // is its to apply: a node write would jump ahead of Android's ramp and the ramp would pull it back
+        // (android #231). A dark node, or a setting leaving 0, is a wake, which reads the node back at once
+        // to confirm it, before any ramp has reached it (and none starts at Android's minimum), so that
+        // one still writes the node.
+        val litBefore = (settingBefore ?: 0) > 0 && (nodeBefore?.actual ?: 0) > 0
+        if (settingWritten && v > 0 && litBefore && settingBefore != v && scale.firmwareDrivesNode) {
             effective.invalidate()
             return true
         }
@@ -166,7 +170,7 @@ class BrightnessController internal constructor(
         // only when the setting changes and never to 0. Only through the helper: these writes repeat on every
         // ramp step, so su is never used for them. Without a helper the Android setting is the actuator; say
         // so once.
-        val hardwareRoute = hardwareWriter.write(v)
+        val hardwareRoute = if (scale.firmwareDrivesNode) hardwareWriter.write(v, nodeBefore) else hardwareWriter.write(v)
         when (hardwareRoute) {
             BrightnessWriteRoute.HELPER -> Log.d(TAG, "hardware brightness -> $v (helper)")
             BrightnessWriteRoute.NONE -> if (!loggedNoHardwareRoute) {
