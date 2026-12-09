@@ -48,7 +48,8 @@ internal class BacklightScale(
      * ramps the node to the new value (measured 2026-12-09 on an NSPanel 86, a TPA10 and a WF1589T, a ramp of
      * about 1.3 s ending on the setting). Android moves the node only when the setting changes and never below
      * its own minimum, so ha-paneld still writes the node for an unchanged value (to undo a firmware dim), for
-     * 0 (the brightness-zero off) and for the wake out of 0. For a change between two lit values its node write would jump ahead of the ramp and the
+     * 0 (the brightness-zero off) and for a wake (a dark node, or a setting leaving 0). For a change between two lit
+     * values on a lit node its node write would jump ahead of the ramp and the
      * ramp would pull it back, a visible flicker (android #231), so [BrightnessController] leaves it out.
      */
     val firmwareDrivesNode: Boolean = route == BacklightRoute.SETTING

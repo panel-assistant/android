@@ -178,6 +178,20 @@ class FirmwareDrivenBacklightTest {
         assertEquals(180, panel.node)
     }
 
+    @Test fun gen2ExplicitOnRelightsADarkNodeWhoseSettingIsStillLit() {
+        // Something outside the app darkened the node and left the setting at 200. The ON wakes through the
+        // brightness fallback, whose level is a change between lit settings; the node is dark, so the wake
+        // must write it to be confirmed.
+        val panel = Panel(start = 200)
+        val brightness = brightnessFor("nspanel-pro-gen2", panel)
+        val screen = screenFor("nspanel-pro-gen2", panel, brightness)
+        panel.firmwareDim(0)
+        turnOn(panel, screen, brightness, 180)
+        assertTrue("the wake wrote the dark node: ${panel.moves}", panel.moves.any { it.startsWith("helper:") })
+        assertEquals("android:180", panel.moves.last())
+        assertEquals(180, panel.node)
+    }
+
     @Test fun gen2WakesFromZeroAtAndroidsMinimumWhereNoRampStarts() {
         val panel = Panel(start = 10)
         val brightness = brightnessFor("nspanel-pro-gen2", panel)

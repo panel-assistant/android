@@ -31,12 +31,17 @@ class BrightnessControllerCurveTest {
     }
 
     private val perceptual = TransferCurve.Gamma(2.2, floor = 10 / 255.0)
-    /** A root helper over a 0..255 node that accepts every write; [nodeWrites] is what reached the node. */
+    /** A root helper over a lit 0..255 node that accepts every write; [nodeWrites] is what reached the node,
+     *  and BLREAD reports the last of them. */
     private class Helper {
         val nodeWrites = mutableListOf<Int>()
-        private val replies = mutableMapOf("BLREAD" to "0 255")
+        private val replies = mutableMapOf("BLREAD" to "255 255")
         val daemon = FakeDaemon(replies, onSend = { cmd ->
-            cmd.removePrefix("BLSET ").takeIf { it != cmd }?.toIntOrNull()?.let { nodeWrites += it; replies[cmd] = "OK" }
+            cmd.removePrefix("BLSET ").takeIf { it != cmd }?.toIntOrNull()?.let {
+                nodeWrites += it
+                replies[cmd] = "OK"
+                replies["BLREAD"] = "$it 255"
+            }
         })
     }
 
