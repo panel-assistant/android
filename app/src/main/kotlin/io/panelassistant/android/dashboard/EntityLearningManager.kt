@@ -97,6 +97,13 @@ class EntityLearningManager(
     @Volatile private var dynamicExpressionsJson = "[]"
     private var promotionWindowStart = 0L
     private var promotionsInWindow = 0
+    private val unknownReadRefresh = UnknownEntityReadRefresh(
+        recheckMs = HOURLY_CHECK_MS,
+        spacingMs = PROMOTION_WINDOW_MS / MAX_PROMOTIONS,
+        debounceMs = PROMOTION_DEBOUNCE_MS,
+        capacity = MAX_TELEMETRY_IDS,
+    )
+    @Volatile private var unknownReadRefreshJob: Job? = null
     private val telemetryStoreGate = EntityTelemetryStoreGate()
     // Entity access/metric telemetry has one bounded owner and drain worker.
     private val telemetryPipeline = EntityTelemetryPipeline(
@@ -257,6 +264,8 @@ class EntityLearningManager(
             effectGeneration.incrementAndGet()
             promotionJob?.cancel()
             promotionJob = null
+            unknownReadRefreshJob?.cancel()
+            unknownReadRefreshJob = null
             syncJob = supersedeEntityLearningSync(syncJob) { syncRerunReason = null }
             probeJob?.cancel()
             probeJob = null
@@ -918,10 +927,30 @@ class EntityLearningManager(
                     runCatching { capturePromotionSnapshot(batch.target.instance, batch.target.path) }
                         .getOrNull()?.let(::queuePromotion)
                 }
+                val unknownMissing = batch.missing - known
+                if (unknownMissing.isNotEmpty() && config.dashboardEntityLearningApplied &&
+                    (config.dashboardEntityAutoRuntime || config.dashboardEntityAutoStatic)
+                ) {
+                    queueUnknownReadRefresh(unknownMissing)
+                }
             },
         )
         if (!admitted) {
             FeatureCosts.registry.recordDropped(FeatureCostOperation.ENTITY_TELEMETRY_FLUSH, batch.uniqueIds.toLong())
+        }
+    }
+
+    /** A card read ids the catalogue lacks: sync once so an entity created since the last sync can join. */
+    private fun queueUnknownReadRefresh(ids: Set<String>) {
+        synchronized(this) {
+            if (closed) return
+            val wait = unknownReadRefresh.admit(ids, System.currentTimeMillis()) ?: return
+            unknownReadRefreshJob?.cancel()
+            unknownReadRefreshJob = scope.launch {
+                delay(wait)
+                unknownReadRefresh.started(System.currentTimeMillis())
+                syncNow("unknown-entity-read")
+            }
         }
     }
 
@@ -1441,6 +1470,8 @@ class EntityLearningManager(
             effectGeneration.incrementAndGet()
             promotionJob?.cancel()
             promotionJob = null
+            unknownReadRefreshJob?.cancel()
+            unknownReadRefreshJob = null
             if (cancelSync) {
                 syncJob = supersedeEntityLearningSync(syncJob) { syncRerunReason = null }
                 probeJob?.cancel()
