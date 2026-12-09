@@ -33,6 +33,12 @@ interface MicrophoneSource {
     /** Observable capture state for status surfaces and tests. */
     val state: StateFlow<MicState>
 
+    /**
+     * Re-reads the owner's microphone mute the source was built with and applies it now. Held: capture
+     * closes without waiting for its thread, nothing still queued is delivered, and every lease stays valid
+     * but is fed nothing. Released: capture starts again at once for the leases still held, each reset as
+     * after any restart. Harmless when nothing changed; a source without a mute ignores it.
+     */
     fun holdChanged() {}
 
     companion object {
@@ -117,8 +123,11 @@ sealed class MicState {
     /** No lease is held; the hardware is closed. */
     object Closed : MicState()
 
-    /** The hardware is open for the listed holders, highest priority first. */
-    data class Open(val holders: List<MicHolder>) : MicState()
+    /**
+     * Leases are held, listed highest priority first. Normally the hardware is open for them; [held] means the
+     * owner's microphone mute keeps it closed, and the holders wait, inactive, until the mute is released.
+     */
+    data class Open(val holders: List<MicHolder>, val held: Boolean = false) : MicState()
 
     /** The hardware could not be opened or failed mid-capture; leases remain and may recover. */
     data class Error(val reason: String, val holders: List<MicHolder>) : MicState()

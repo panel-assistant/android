@@ -30,10 +30,14 @@ private const val TAG = "ha-paneld/mic"
  * discard and the platform echo canceller. Whatever it chooses, every consumer receives the contract's
  * 16 kHz mono 16-bit stream: a route other than that is converted by [ConvertingCaptureDevice] before
  * the fan-out, and the default route is handed over unconverted, exactly as before routes existed.
+ *
+ * [held] is the owner's microphone mute, read by the fan-out wherever capture could start and for every frame;
+ * [holdChanged] applies a change to it at once.
  */
 class AndroidMicrophoneSource(
     context: Context,
     private val route: CaptureRoute = CaptureRoute(),
+    held: () -> Boolean = { false },
 ) : MicrophoneSource, MicrophoneSourceLifecycle, CaptureRouteReporting {
 
     private val applicationContext = context.applicationContext
@@ -48,9 +52,12 @@ class AndroidMicrophoneSource(
             log = { Log.w(TAG, it) },
         ),
         logger = { message, error -> if (error != null) Log.w(TAG, message, error) else Log.i(TAG, message) },
+        held = held,
     )
 
     override val state: StateFlow<MicState> get() = fanOut.state
+
+    override fun holdChanged() = fanOut.holdChanged()
 
     override fun lease(
         purpose: MicPurpose,
