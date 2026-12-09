@@ -862,8 +862,8 @@ internal data class StartupNetworkSnapshot(
 internal enum class WifiRadio { ABSENT, OFF, STARTING, ON }
 
 /**
- * The line under the waiting-for-network hero. While nothing holds an address and no Ethernet cable has
- * carrier, the Wi-Fi radio's own state says what the panel is waiting for. The interface list cannot: from
+ * The line under the waiting-for-network hero. While nothing holds an address and no Ethernet cable is
+ * up, the Wi-Fi radio's own state says what the panel is waiting for. The interface list cannot: from
  * Android 11 an app targeting API 30 or later sees only interfaces that hold an address, so an enabled but
  * unassociated `wlan0` is invisible to it, and before Android 11 the same `wlan0` is listed as up.
  */
@@ -875,8 +875,10 @@ internal fun startupNetworkStage(snapshot: StartupNetworkSnapshot): Int {
         wifiDecides && snapshot.wifiRadio == WifiRadio.STARTING -> R.string.network_starting_android
         wifiDecides && snapshot.wifiRadio == WifiRadio.ON && !snapshot.wifiAssociated -> R.string.network_waiting_known_wifi
         wifiDecides && snapshot.wifiRadio == WifiRadio.ON -> R.string.network_waiting_address
-        !snapshot.interfacePresent -> R.string.network_starting_android
-        !snapshot.linkUp -> R.string.network_waiting_link
+        // A cable whose operational state is up is a present, linked interface, listed or not: the
+        // interface list hides it until it holds an address, as it hides `wlan0`.
+        !snapshot.interfacePresent && !snapshot.ethernetLinkUp -> R.string.network_starting_android
+        !snapshot.linkUp && !snapshot.ethernetLinkUp -> R.string.network_waiting_link
         !snapshot.addressAssigned -> R.string.network_waiting_address
         !snapshot.defaultNetwork -> R.string.network_preparing_connection
         else -> R.string.network_opening_ha
