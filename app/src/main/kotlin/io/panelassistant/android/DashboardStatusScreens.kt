@@ -366,7 +366,8 @@ internal class DashboardStatusScreens(
             val stage = startupNetworkStage(snapshot)
             if (stage != loggedStage) {
                 loggedStage = stage
-                Log.i(TAG, "network wait: ${activity.resources.getResourceEntryName(stage)} " +
+                val name = runCatching { activity.resources.getResourceEntryName(stage) }.getOrNull() ?: stage
+                Log.i(TAG, "network wait: $name " +
                     "(interfaces=${interfaces.map { it.name }}, $snapshot)")
             }
         }

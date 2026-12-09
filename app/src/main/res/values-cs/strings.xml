@@ -90,6 +90,9 @@
     <string name="elapsed_usually">Uplynulo %1$d s · obvykle %2$d s</string>
     <string name="elapsed_learning">Uplynulo %1$d s · učení časování tohoto panelu</string>
     <string name="network_starting_android">Spouštění síťových služeb Android</string>
+    <string name="network_wifi_off">Wi-Fi is turned off</string>
+    <string name="network_waiting_known_wifi">Waiting for a known Wi-Fi network</string>
+    <string name="network_settings">Network settings</string>
     <string name="network_waiting_link">Čeká se na připojení k síti</string>
     <string name="network_waiting_address">Síťová linka je aktivní\nČekání na síťovou adresu</string>
     <string name="network_preparing_connection">Přijatá síťová adresa\nPříprava připojení</string>
