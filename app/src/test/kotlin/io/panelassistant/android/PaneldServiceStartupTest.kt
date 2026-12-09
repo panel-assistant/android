@@ -155,7 +155,7 @@ class PaneldServiceStartupTest {
     @Test fun unrelatedConfigChangesDoNotRefreshAutoSleepOrOtherLiveOwners() {
         listOf(emptySet(), setOf("touch_sound"), setOf("ha_expose_touch_sound")).forEach { keys ->
             assertEquals(
-                ConfigOwnerRefreshPlan(false, false, false, false, false, false, false, false),
+                ConfigOwnerRefreshPlan(false, false, false, false, false, false, false, false, false),
                 configOwnerRefreshPlan(keys),
             )
         }
@@ -163,11 +163,11 @@ class PaneldServiceStartupTest {
 
     @Test fun configOwnerRefreshesAreExplicitlyKeyed() {
         assertEquals(
-            ConfigOwnerRefreshPlan(true, true, false, true, true, false, true, false),
+            ConfigOwnerRefreshPlan(true, true, false, true, true, false, true, false, false),
             configOwnerRefreshPlan(setOf("ha_url")),
         )
         assertEquals(
-            ConfigOwnerRefreshPlan(false, false, true, false, false, false, false, false),
+            ConfigOwnerRefreshPlan(false, false, true, false, false, false, false, false, false),
             configOwnerRefreshPlan(setOf("keep_awake")),
         )
         assertTrue(configOwnerRefreshPlan(setOf("panel_id")).autoSleep)
@@ -177,8 +177,12 @@ class PaneldServiceStartupTest {
         assertTrue(configOwnerRefreshPlan(setOf("presence_light_sources_v1")).autoSleep)
         assertTrue(configOwnerRefreshPlan(setOf("dashboard_package")).rendererTarget)
         assertEquals(
-            ConfigOwnerRefreshPlan(false, false, false, false, false, false, false, true),
+            ConfigOwnerRefreshPlan(false, false, false, false, false, false, false, true, false),
             configOwnerRefreshPlan(setOf("friendly_name")),
+        )
+        assertEquals(
+            ConfigOwnerRefreshPlan(false, false, false, false, false, false, false, false, true),
+            configOwnerRefreshPlan(setOf("microphone_mute")),
         )
     }
 

@@ -694,6 +694,8 @@ class Config private constructor(
     /** When wake clip collection ends, epoch milliseconds; 0 is off. */
     val voiceWakeClipsUntil: Long get() = longPref("voice_wake_clips_until")
     val dashboardMicrophone: Boolean get() = boolPref("dashboard_microphone")
+    /** The owner's microphone mute: while true no capture reaches the wake word, Assist, the camera or a page. */
+    val microphoneMute: Boolean get() = boolPref("microphone_mute")
 
     /** Device-local acknowledgement of the built-in launch screen for one exact app version. This is
      * outside SettingsRegistry, so config export/import cannot suppress an intro on another panel. */

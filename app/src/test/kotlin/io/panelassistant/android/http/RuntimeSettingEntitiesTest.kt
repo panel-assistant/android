@@ -45,6 +45,7 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
     private fun started(
         hasSystemBars: Boolean = true,
         hasProximity: Boolean = true,
+        hasMicrophone: Boolean = true,
         haAreaAssigned: () -> Boolean = { true },
         commitsSucceed: () -> Boolean = { true },
         configure: (Config) -> Unit = {},
@@ -54,6 +55,7 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
         commitsSucceed = commitsSucceed,
         hasSystemBars = hasSystemBars,
         hasProximity = hasProximity,
+        hasMicrophone = hasMicrophone,
         screenOffTimeout = io.panelassistant.android.control.ScreenTimeoutController(
             read = timeout::get,
             write = { timeout.set(it); true },
@@ -396,5 +398,87 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
         commits.set(false)
         assertTrue(submitNative(rig, "presence", "off") !is PanelAssistantCommandResult.Applied)
         assertEquals(0, rig.autoSleepInputChanges.get())
+    }
+
+    /** The owner's microphone mute from Home Assistant: stored durably and reported back, both ways. */
+    @Test fun panelAssistantMutesAndUnmutesTheMicrophoneAndSeesItBack() {
+        val rig = started()
+        val session = Session(rig)
+        val spec = requireNotNull(SettingsRegistry.spec("microphone_mute"))
+        assertTrue("served where the panel has a microphone", "microphone_mute" in rig.core.nativeChannelShape().served)
+        session.value("microphone_mute", false)
+
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "microphone_mute", "ON"))
+        assertEquals(true, rig.config.microphoneMute)
+        assertEquals("true", rig.config.getRaw(spec))
+        session.value("microphone_mute", true)
+
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "microphone_mute", "OFF"))
+        assertEquals(false, rig.config.microphoneMute)
+        session.value("microphone_mute", false)
+    }
+
+    /** A mute that does not reach storage is not acknowledged to Home Assistant. */
+    @Test fun aMuteThatCannotBeStoredIsNotApplied() {
+        val commits = java.util.concurrent.atomic.AtomicBoolean(true)
+        val rig = started(commitsSucceed = commits::get)
+        Session(rig)
+        commits.set(false)
+        assertTrue(submitNative(rig, "microphone_mute", "ON") !is PanelAssistantCommandResult.Applied)
+    }
+
+    /** A panel without a microphone states the switch unsupported and refuses it either way, storing nothing. */
+    @Test fun aPanelWithoutAMicrophoneStatesTheMuteUnsupportedAndRefusesIt() {
+        val rig = started(hasMicrophone = false)
+        val shape = rig.core.nativeChannelShape()
+        assertTrue("microphone_mute" in shape.unsupported)
+        assertTrue("microphone_mute" !in shape.served)
+        for (payload in listOf("ON", "OFF")) {
+            assertEquals(
+                payload,
+                PanelAssistantCommandResult.Failed(io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_HARDWARE_UNAVAILABLE),
+                submitNative(rig, "microphone_mute", payload),
+            )
+        }
+        assertEquals(false, rig.config.microphoneMute)
+        assertTrue("nothing stored", rig.config.getRaw(requireNotNull(SettingsRegistry.spec("microphone_mute"))) == "false")
+    }
+
+    /** A mute set on the panel's Configure page reaches Panel Assistant at once, both ways. */
+    @Test fun aMuteSetOnTheSettingsPageReachesPanelAssistant() {
+        val rig = started()
+        val session = Session(rig)
+        val spec = requireNotNull(SettingsRegistry.spec("microphone_mute"))
+        val authority = LiveSettingAuthority(setOf(spec.key))
+        val server = routeServer(rig.config) { key, normalized ->
+            authority.applyOrQueueOutcome(key, normalized, rig.config.getRaw(spec)) { appliedKey, value, before ->
+                rig.commands.applySetting(appliedKey, value, before)
+            }
+        }
+        val microphone = Capabilities(microphone = io.panelassistant.android.audio.MicrophonePresence.PROVEN)
+        testApplication {
+            application {
+                routing { route("/api/v1") { with(server) { installDirectConfigPostRoute { microphone } } } }
+            }
+            for (muted in listOf(true, false)) {
+                val response = client.submitForm("/api/v1/config", Parameters.build { append(spec.key, muted.toString()) }) {
+                    accept(ContentType.Application.Json)
+                }
+                assertEquals(response.bodyAsText(), HttpStatusCode.OK, response.status)
+                assertEquals(muted, rig.config.microphoneMute)
+                session.value("microphone_mute", muted)
+            }
+        }
+    }
+
+    /** A mute written outside a command (a bundle import, a restore) is reported once the service refreshes it. */
+    @Test fun aMuteStoredOutsideACommandIsReportedOnRefresh() {
+        val rig = started()
+        val session = Session(rig)
+        session.value("microphone_mute", false)
+        rig.config.setRaw(requireNotNull(SettingsRegistry.spec("microphone_mute")), "true")
+        assertTrue(io.panelassistant.android.configOwnerRefreshPlan(setOf("microphone_mute")).microphoneMute)
+        rig.core.publishMicrophoneMuteState()
+        session.value("microphone_mute", true)
     }
 }

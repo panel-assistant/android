@@ -9588,6 +9588,21 @@
    "sourceHash": "3228d0bdc49534bc5cb89d049c2c41fd1a0015338b353ca03a442f71fa7a33f6",
    "state": "machine-cross-checked"
   },
+  "settings.microphone_mute.help": {
+    "text": "While on, the panel's microphone is closed: the wake word and Assist stop listening, camera streams carry no sound and dashboard pages, such as an intercom card, hear silence. A call on a dashboard stays connected and you can unmute at any time. Android's own microphone mute, where a panel has one, is separate.",
+    "sourceHash": "e24e07d744afb1eab07c40a0883f71f252c08e9cdf0e2471a425ae46fb75bc2c",
+    "state": "english-fallback"
+  },
+  "settings.microphone_mute.label": {
+    "text": "Microphone mute",
+    "sourceHash": "ed1bbea85b5d1138bd297620f5b7e563fe5136ca983a424877f687688e8fa83a",
+    "state": "english-fallback"
+  },
+  "settings.microphone_mute.summary": {
+    "text": "Stop all listening: the voice assistant, the camera's room audio and dashboard pages.",
+    "sourceHash": "f96d733625e77cfdad538cf79e8a079a9d8d66cb520937d336139243e0c78220",
+    "state": "english-fallback"
+  },
   "settings.model.help": {
    "text": "Nadpisanie modelu na karcie urządzenia w HA (puste = profil/auto).",
    "sourceHash": "50dab8203d43b63ace9d3f98dc51ab87d675f41a61746e4b00fadf216b5d56ec",

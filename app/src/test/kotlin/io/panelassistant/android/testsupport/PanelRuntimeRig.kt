@@ -212,6 +212,8 @@ internal abstract class PanelRuntimeRig {
         touchSoundHardware: io.panelassistant.android.control.TouchSoundHardware? = null,
         /** Whether the panel has a proximity source; false is a profile with none. */
         hasProximity: Boolean = true,
+        /** Whether the panel offers a microphone; false is a panel with none, as Android and its profile report. */
+        hasMicrophone: Boolean = true,
         hasSystemBars: Boolean = true,
         haAreaAssigned: () -> Boolean = { true },
         /** Whether a durable (commit) write reaches storage; apply still publishes at once, as the SQLite store does. */
@@ -353,7 +355,8 @@ internal abstract class PanelRuntimeRig {
             hasTemperature = true,
             hasHumidity = true,
             hasButtonBacklight = true,
-            microphone = io.panelassistant.android.audio.MicrophonePresence.PROVEN,
+            microphone = if (hasMicrophone) io.panelassistant.android.audio.MicrophonePresence.PROVEN
+            else io.panelassistant.android.audio.MicrophonePresence.ABSENT,
             hasCamera = hasCamera,
             relays = 2,
             buttonLeds = 1,
@@ -423,6 +426,7 @@ internal abstract class PanelRuntimeRig {
             hasButtonBacklight = true,
             media = media,
             hasCamera = cameraAvailability,
+            microphoneOffered = hasMicrophone,
             lightChannel = lightChannel,
             canBack = navigation::canBack,
             autoSleepActivity = autoSleepActivity,
@@ -454,7 +458,7 @@ internal abstract class PanelRuntimeRig {
             adb = adb,
             hasProximity = hasProximity,
             hasButtonBacklight = true,
-            hasMicrophone = true,
+            hasMicrophone = hasMicrophone,
             media = media,
             hasCamera = cameraAvailability,
             // Automatic brightness is disabled; the real command's preference capture reads that Config.

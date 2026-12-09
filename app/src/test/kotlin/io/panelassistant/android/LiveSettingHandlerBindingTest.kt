@@ -26,6 +26,7 @@ class LiveSettingHandlerBindingTest {
         override fun handleAutoBright(on: Boolean) = record("handleAutoBright", on)
         override fun handleTouchSound(on: Boolean) = record("handleTouchSound", on)
         override fun handleVoiceEnabled(on: Boolean) = record("handleVoiceEnabled", on)
+        override fun handleMicrophoneMute(on: Boolean) = record("handleMicrophoneMute", on)
         override fun handleNetAdb(on: Boolean) = record("handleNetAdb", on)
         override fun handleAdbKeepOff(on: Boolean, previousValue: String?) = record("handleAdbKeepOff", on)
         override fun handleZigbee(on: Boolean) = record("handleZigbee", on)
@@ -82,6 +83,7 @@ class LiveSettingHandlerBindingTest {
             Case("auto_brightness", "true", expected = invocation("handleAutoBright", true)),
             Case("touch_sound", "false", expected = invocation("handleTouchSound", false)),
             Case("voice_enabled", "true", expected = invocation("handleVoiceEnabled", true)),
+            Case("microphone_mute", "true", expected = invocation("handleMicrophoneMute", true)),
             Case("network_adb", "true", expected = invocation("handleNetAdb", true)),
             Case("adb_keep_off", "true", expected = invocation("handleAdbKeepOff", true)),
             Case("zigbee_router", "true", expected = invocation("handleZigbee", true)),
@@ -192,6 +194,7 @@ class LiveSettingHandlerBindingTest {
             "room_noise_sensor" to "room_noise_sensor",
             "adaptive_volume" to "adaptive_volume",
             "adaptive_volume_quiet" to "adaptive_volume_quiet_percent",
+            "microphone_mute" to "microphone_mute",
         )
 
         assertEquals(expected, externalLiveSettingOwners)

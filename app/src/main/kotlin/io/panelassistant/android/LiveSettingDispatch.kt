@@ -27,6 +27,7 @@ internal enum class LiveSettingEffectOwner(val settingKey: String) {
     AUTO_BRIGHTNESS("auto_brightness"),
     TOUCH_SOUND("touch_sound"),
     VOICE("voice_enabled"),
+    MICROPHONE_MUTE("microphone_mute"),
     NETWORK_ADB("network_adb"),
     ADB_KEEP_OFF("adb_keep_off"),
     ZIGBEE("zigbee_router"),
@@ -91,6 +92,7 @@ internal val externalLiveSettingOwners: Map<String, String> = linkedMapOf(
     "room_noise_sensor" to "room_noise_sensor",
     "adaptive_volume" to "adaptive_volume",
     "adaptive_volume_quiet" to "adaptive_volume_quiet_percent",
+    "microphone_mute" to "microphone_mute",
 )
 
 /**
@@ -137,6 +139,7 @@ internal interface LiveSettingHandlers {
     fun handleAutoBright(on: Boolean)
     fun handleTouchSound(on: Boolean)
     fun handleVoiceEnabled(on: Boolean)
+    fun handleMicrophoneMute(on: Boolean)
     fun handleNetAdb(on: Boolean)
     fun handleAdbKeepOff(on: Boolean, previousValue: String? = null)
     fun handleZigbee(on: Boolean)
@@ -214,6 +217,7 @@ internal fun dispatchLiveSetting(
         LiveSettingEffectOwner.AUTO_BRIGHTNESS -> handlers.handleAutoBright(on())
         LiveSettingEffectOwner.TOUCH_SOUND -> handlers.handleTouchSound(on())
         LiveSettingEffectOwner.VOICE -> handlers.handleVoiceEnabled(on())
+        LiveSettingEffectOwner.MICROPHONE_MUTE -> handlers.handleMicrophoneMute(on())
         LiveSettingEffectOwner.NETWORK_ADB -> handlers.handleNetAdb(on())
         LiveSettingEffectOwner.ADB_KEEP_OFF -> handlers.handleAdbKeepOff(on(), previousValue)
         LiveSettingEffectOwner.ZIGBEE -> handlers.handleZigbee(on())

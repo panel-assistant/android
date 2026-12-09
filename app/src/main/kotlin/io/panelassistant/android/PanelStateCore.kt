@@ -90,6 +90,9 @@ internal class PanelStateCore(
     private val media: io.panelassistant.android.media.PanelMediaPlayer? = null,
     // Live profile/probe capability: null keeps the camera channels while enumeration is unsettled.
     private val hasCamera: () -> Boolean? = { false },
+    // Whether this runtime generation offers a microphone (profile or Android, proven or not), as the command
+    // dispatcher's gate reads it; without one the microphone mute channel is stated unsupported.
+    private val microphoneOffered: Boolean = false,
     // Live light-sensor answer: true described, false settled absent, null left out until it settles.
     private val lightChannel: () -> Boolean? = { true },
     // Whether the panel can perform Android's Back now (InteractiveController.canBack); false states it unsupported.
@@ -240,6 +243,7 @@ internal class PanelStateCore(
         channel("prevent_idle_dim") { known(if (config.preventIdleDim) "ON" else "OFF") }
         channel("auto_brightness") { known(if (config.autoBrightness) "ON" else "OFF") }
         channel("camera_enabled") { known(if (config.cameraEnabled) "ON" else "OFF") }
+        channel("microphone_mute") { known(if (config.microphoneMute) "ON" else "OFF") }
         channel("auto_sleep_activity") {
             if (!config.haExposed("auto_sleep_activity", true)) return@channel noReading(NoReadingReason.NOT_SHARED)
             val snapshot = autoSleepActivity()
@@ -368,6 +372,7 @@ internal class PanelStateCore(
         "humidity" -> hasHumidity
         MEDIA_CHANNEL -> media != null
         "camera_enabled" -> hasCamera()
+        "microphone_mute" -> microphoneOffered
         "proximity", "proximity_level" -> learnedProximity
         "illuminance" -> lightChannel()
         "led" -> if (led.confirmedAbsent) false else null
@@ -578,6 +583,14 @@ internal class PanelStateCore(
     fun publishCameraState() {
         dispatchStateWork {
             reconcile("camera_enabled")
+        }
+    }
+
+    /** Re-report the microphone mute after a change made outside a command (the Configure page, a bundle
+     *  import, a restore). */
+    fun publishMicrophoneMuteState() {
+        dispatchStateWork {
+            reconcile("microphone_mute")
         }
     }
 

@@ -941,6 +941,24 @@
       "force_update": false
     },
     {
+      "entity_category": null,
+      "unique_suffix": "microphone_mute",
+      "max": null,
+      "channel": "microphone_mute",
+      "index": null,
+      "platform": "switch",
+      "unit": null,
+      "min": null,
+      "options": null,
+      "device_class": null,
+      "translation_key": "microphone_mute",
+      "step": null,
+      "enabled_default": true,
+      "state_class": null,
+      "family": null,
+      "force_update": false
+    },
+    {
       "entity_category": "config",
       "unique_suffix": "navbar",
       "max": null,

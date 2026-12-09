@@ -983,6 +983,20 @@ object SettingsRegistry {
             liveApply = true,
             availableWhen = { it.microphone.offered },
         ),
+        // The owner's own microphone mute, whether or not the voice assistant is on: it closes the panel's
+        // capture for the wake word, Assist, the camera's room audio and dashboard pages alike. A switch in
+        // Home Assistant, on by default there, so an automation can mute a panel as readily as the owner.
+        SettingSpec(
+            key = "microphone_mute", type = SettingType.BOOL, group = "Voice",
+            tier = Tier.BASIC, summary = "Stop all listening: the voice assistant, the camera's room audio and dashboard pages.",
+            label = "Microphone mute", default = "false", scope = Scope.DEVICE,
+            liveApply = true,
+            help = "While on, the panel's microphone is closed: the wake word and Assist stop listening, camera streams carry no sound and dashboard pages, such as an intercom card, hear silence. A call on a dashboard stays connected and you can unmute at any time. Android's own microphone mute, where a panel has one, is separate.",
+            availableWhen = { it.microphone.offered },
+            haExposedByDefault = true,
+            ha = haEntity("switch", "microphone_mute") {
+            },
+        ),
         SettingSpec(
             key = "voice_wake_words", type = SettingType.STRING, group = "Voice", picker = "voice_wake_words",
             tier = Tier.BASIC, summary = "Wake words to listen for.",

@@ -62,7 +62,7 @@ class ConfigAccessorDefaultCoherenceTest {
         listOf(
             c.wakeOnWave, c.autoSleep, c.watchdogEnabled, c.kioskLock, c.dashboardNativeKiosk,
             c.dashboardEntityLearningEnabled, c.dashboardEntityLearningApplied,
-            c.autoBrightness, c.cameraEnabled,
+            c.autoBrightness, c.cameraEnabled, c.microphoneMute,
         ).forEach { assertEquals(false, it) }
 
         // Numeric defaults.
@@ -137,6 +137,7 @@ class ConfigAccessorDefaultCoherenceTest {
             // Kotlin's typed accessor string is "0.0". Compare the normalized value, not formatting.
             "room_temp_offset" to normalized("room_temp_offset", c.roomTempOffsetC.toString()),
             "camera_enabled" to c.cameraEnabled.toString(),
+            "microphone_mute" to c.microphoneMute.toString(),
             "camera_resolution" to c.cameraResolution.wire,
             "camera_fps" to c.cameraFps.toString(),
             "camera_kbps" to c.cameraKbps.toString(),

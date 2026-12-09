@@ -34153,6 +34153,52 @@
       "softMaxChars": 70,
       "hardMaxChars": 90
     },
+    "settings.microphone_mute.help": {
+      "text": "While on, the panel's microphone is closed: the wake word and Assist stop listening, camera streams carry no sound and dashboard pages, such as an intercom card, hear silence. A call on a dashboard stays connected and you can unmute at any time. Android's own microphone mute, where a panel has one, is separate.",
+      "sourceHash": "e24e07d744afb1eab07c40a0883f71f252c08e9cdf0e2471a425ae46fb75bc2c",
+      "surface": "settings",
+      "context": "Configure > Voice > Microphone mute: supporting help for the microphone_mute setting.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.microphone_mute.label"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "Assist",
+        "Android"
+      ],
+      "softMaxChars": 415,
+      "hardMaxChars": 552
+    },
+    "settings.microphone_mute.label": {
+      "text": "Microphone mute",
+      "sourceHash": "ed1bbea85b5d1138bd297620f5b7e563fe5136ca983a424877f687688e8fa83a",
+      "surface": "settings",
+      "context": "Configure > Voice: label for the microphone_mute setting.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.microphone_mute.help"
+      ],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 32,
+      "hardMaxChars": 40
+    },
+    "settings.microphone_mute.summary": {
+      "text": "Stop all listening: the voice assistant, the camera's room audio and dashboard pages.",
+      "sourceHash": "f96d733625e77cfdad538cf79e8a079a9d8d66cb520937d336139243e0c78220",
+      "surface": "settings",
+      "context": "Configure > Voice: one-line summary shown under the microphone_mute setting's label; the full help opens behind an info button. Plain text, one line.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.microphone_mute.label",
+        "settings.microphone_mute.help"
+      ],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 90,
+      "hardMaxChars": 90
+    },
     "settings.model.help": {
       "text": "HA device-card model override (blank = profile/auto).",
       "sourceHash": "50dab8203d43b63ace9d3f98dc51ab87d675f41a61746e4b00fadf216b5d56ec",

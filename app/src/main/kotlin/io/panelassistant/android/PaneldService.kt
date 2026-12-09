@@ -270,6 +270,7 @@ internal data class ConfigOwnerRefreshPlan(
     val camera: Boolean,
     val panelAssistantTransport: Boolean,
     val androidDeviceName: Boolean,
+    val microphoneMute: Boolean,
 )
 
 internal fun configOwnerRefreshPlan(changedKeys: Set<String>): ConfigOwnerRefreshPlan {
@@ -286,6 +287,8 @@ internal fun configOwnerRefreshPlan(changedKeys: Set<String>): ConfigOwnerRefres
             changedKeys.any(ha::contains),
         // A rename from Home Assistant, the sidebar or the Configure page, or a restored name.
         androidDeviceName = "friendly_name" in changedKeys,
+        // A mute set on the Configure page, by a bundle import or a restore reaches Home Assistant at once.
+        microphoneMute = "microphone_mute" in changedKeys,
     )
 }
 
@@ -973,6 +976,7 @@ class PaneldService internal constructor(
         buttonBacklightTransfer = profile.buttonBacklightTransfer,
         media = voiceAudio.media.takeIf { profile.hasSpeaker },
         hasCamera = { cameraReason().takeUnless { it == CameraCapabilityReason.UNDETERMINED }?.capable },
+        microphoneOffered = voiceAudio.microphonePresence().offered,
         lightChannel = sensors::lightChannel,
         canBack = InteractiveController(canSu = profile.appCanSu)::canBack,
         autoSleepActivity = { displayPower.autoSleep.activitySnapshot() },
@@ -1316,6 +1320,7 @@ class PaneldService internal constructor(
         // A camera switch moved on the Configure page, by a bundle import or by provisioning must reach
         // Home Assistant too; otherwise its switch keeps a position the panel has already left.
         if (ownerRefresh.camera) runCatching { core.publishCameraState() }
+        if (ownerRefresh.microphoneMute) runCatching { core.publishMicrophoneMuteState() }
         runCatching { core.publishExposureChanges(changedKeys) }
         if (ownerRefresh.androidDeviceName) {
             val outcome = androidDeviceName.follow(config.chosenFriendlyName)

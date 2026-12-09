@@ -74,7 +74,8 @@ internal class PanelCommandDispatcher(
     private val buttonBacklightTransfer: io.panelassistant.android.hardware.TransferCurve =
         io.panelassistant.android.hardware.TransferCurve.Identity,
     // The profile-authoritative microphone capability, captured per runtime generation: a profile switch
-    // already forces a fresh one. Gates the voice_enabled live-setting handler, which refuses ON without it.
+    // already forces a fresh one. Gates the voice_enabled live-setting handler, which refuses ON without it,
+    // and the microphone_mute handler, which refuses both ways without it.
     private val hasMicrophone: Boolean = false,
     // The panel's media player, or null when the profile declares no speaker.
     private val media: io.panelassistant.android.media.PanelMediaPlayer? = null,
@@ -541,6 +542,19 @@ internal class PanelCommandDispatcher(
             if (on && !hasMicrophone) "this panel has no microphone capability"
             else "voice_enabled setting commit failed"
         }
+    }
+
+    /** The owner's microphone mute, from Home Assistant or the Configure page. A panel without a microphone has
+     *  nothing to mute, so it refuses either way and stores nothing. */
+    override fun handleMicrophoneMute(on: Boolean) {
+        if (!hasMicrophone) {
+            Log.w(TAG, "ignoring microphone_mute command without a microphone")
+            throw LiveSettingUnavailableException("microphone_mute")
+        }
+        check(config.commitRaw(requireNotNull(SettingsRegistry.spec("microphone_mute")), on.toString())) {
+            "microphone mute could not be persisted"
+        }
+        core.reconcile("microphone_mute")
     }
 
     override fun handleKiosk(on: Boolean) {

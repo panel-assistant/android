@@ -110,11 +110,13 @@ class SettingsRegistryPresentationTest {
         assertTrue(SettingsRegistry.spec("auto_sleep_activity")!!.ha!!.readOnly)
     }
 
-    @Test fun onlySensorsCardEntitiesSyncToHomeAssistantByDefault() {
+    @Test fun onlySensorsCardEntitiesAndTheMicrophoneMuteSyncToHomeAssistantByDefault() {
         SettingsRegistry.SPECS.filter { it.ha != null }.forEach { spec ->
             assertEquals(
                 "unexpected HA sync default for ${spec.key}",
-                spec.group == "Sensors" && spec.key !in setOf("auto_sleep_activity"),
+                // The owner's microphone mute is the one control enabled by default: a privacy switch an
+                // automation should find without first enabling a hidden entity.
+                spec.group == "Sensors" && spec.key !in setOf("auto_sleep_activity") || spec.key == "microphone_mute",
                 spec.haExposedByDefault,
             )
         }
