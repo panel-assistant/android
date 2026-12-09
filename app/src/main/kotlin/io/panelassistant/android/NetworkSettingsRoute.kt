@@ -82,5 +82,5 @@ internal object NetworkSettingsRoute {
     }
 
     private fun wifiManager(context: Context): WifiManager? =
-        context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        runCatching { context.applicationContext?.getSystemService(Context.WIFI_SERVICE) as? WifiManager }.getOrNull()
 }
