@@ -43,6 +43,13 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
     // The dispatcher's worker appends while the test reads: count over an array copy.
     private fun FakeRootShell.commands(): List<String> = ArrayList(ran)
     private fun FakeRootShell.searches() = commands().count { search in it }
+    // The worker is serial, so a search published after the nth role switch belongs to that run or a
+    // later one, and every earlier run's commands are already recorded.
+    private fun FakeRootShell.searchedAfterRoleSwitch(n: Int): Boolean {
+        val commands = commands()
+        val at = commands.withIndex().filter { roleSwitch in it.value }.getOrNull(n - 1)?.index ?: return false
+        return commands.drop(at + 1).any { search in it }
+    }
 
     @Test fun aSwitchOnNeverSearchesAndAJoinRequestSearchesOnce() {
         val rig = rig()
@@ -92,9 +99,10 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
             assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "ON"))
             held.release.countDown()
             assertTrue(awaitCondition { held.root.commands().count { roleSwitch in it } >= 2 }, "the final ON ran")
-            // A fresh request is the barrier: once its search is published every earlier run has finished.
+            // A fresh request is the barrier: its run publishes the third role switch and then its search,
+            // and by then the final ON's run, with any search it made, is recorded.
             assertTrue(rig.commands.requestZigbeeJoin())
-            assertTrue(awaitCondition { held.root.searches() >= 1 })
+            assertTrue(awaitCondition { held.root.searchedAfterRoleSwitch(3) }, "the fresh request searched")
             assertEquals(1, held.root.searches(), "only the fresh request searched; the cancelled join did not")
         } finally {
             held.release.countDown()
