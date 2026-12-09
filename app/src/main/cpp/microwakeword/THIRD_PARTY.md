@@ -31,3 +31,5 @@ The pins for flatbuffers, gemmlowp and ruy are the versions tflite-micro's own `
 ## Bundled models (`app/src/main/assets/wakeword/`)
 
 `okay_nabu`, `hey_jarvis`, `hey_mycroft` and `alexa` (`.tflite` plus the `.json` manifest each) come from https://github.com/esphome/micro-wake-word-models at commit `05b65922cc433c9df13e98e32a7fe520758c837e` (`models/v2/`), tarball SHA-256 `71176f2e11e81237bbe5ca32351fc09ac54a58ae3e34aa0f3b658da583de51b7`, Apache-2.0; the licence is copied to `assets/wakeword/LICENSE.txt`. The manifests carry the author credit for each model.
+
+The voice-activity model in `app/src/main/assets/vad/` (`vad.tflite` plus `vad.json`) comes from the same repository and commit (`models/v2/`), Apache-2.0, under the same licence file; it holds a wake word heard while nobody speaks, as the ESPHome `micro_wake_word` component does. Its `NOTICE.txt` records both file digests.

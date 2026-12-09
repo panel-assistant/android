@@ -1,0 +1,212 @@
+package io.panelassistant.android.assist.wakeword
+
+import io.panelassistant.android.assist.MicroWakeWordEngineFactory
+import io.panelassistant.android.assist.WakeWordActivation
+import io.panelassistant.android.assist.WakeWordEngine
+import io.panelassistant.android.audio.MicrophoneSource
+import io.panelassistant.android.audio.PcmFrame
+import io.panelassistant.android.testsupport.TestSources
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Room noise that a wake-word model mistakes for its phrase must not wake the panel while nobody speaks, and a
+ * phrase someone says must still wake it. The engine is built the way the service builds it, through
+ * [MicroWakeWordEngineFactory], with scripted scores for the wake word and for the bundled speech model, whose
+ * shipped manifest sets the speech check's window and cutoff.
+ */
+class WakeWordSpeechGateTest {
+
+    /** Scores whatever the test sets, one inference per frame. */
+    private class ScriptedScorer : WakeWordScorer {
+        var next = 0
+        var resets = 0
+        override fun score(samples: ShortArray, count: Int) = next
+        override fun reset() {
+            resets++
+        }
+        override fun close() {}
+    }
+
+    private val wakeConfig = MicroWakeWordModelConfig(
+        id = "okay_nabu",
+        wakeWord = "okay nabu",
+        author = "test",
+        website = null,
+        modelFile = "okay_nabu.tflite",
+        trainedLanguages = listOf("en"),
+        version = 2,
+        probabilityCutoff = 0.9f,
+        featureStepSizeMs = 10,
+        slidingWindowSize = 4,
+        tensorArenaSize = 0,
+    )
+
+    // Source-text reason: the speech check's window and cutoff come from the manifest the panel loads, so the
+    // tests judge against the shipped values rather than a copy of them.
+    private val speechConfig = MicroWakeWordModelConfig.parse("vad", TestSources.asset("vad/vad.json").readText())
+
+    private val logs = mutableListOf<String>()
+    private val activations = mutableListOf<WakeWordActivation>()
+    private val wake = ScriptedScorer()
+    private val speech = ScriptedScorer()
+    private var clockNs = 0L
+
+    private fun engine(speechModel: (() -> LoadedWakeWordModel?)? = { LoadedWakeWordModel(speechConfig, speech) }) =
+        requireNotNull(
+            MicroWakeWordEngineFactory(
+                load = { LoadedWakeWordModel(wakeConfig, wake) },
+                log = { logs += it },
+                speechModel = speechModel,
+            ).create(listOf("okay_nabu")) { activations += it },
+        )
+
+    /** [frames] 10 ms frames of room sound, the wake word scored [wakeScore] and speech [speechScore]. */
+    private fun WakeWordEngine.hear(frames: Int, wakeScore: Int, speechScore: Int) {
+        wake.next = wakeScore
+        speech.next = speechScore
+        repeat(frames) {
+            clockNs += 10_000_000L
+            onFrame(PcmFrame(ShortArray(MicrophoneSource.SAMPLES_PER_FRAME) { 3_277 }, timestampNs = clockNs))
+        }
+    }
+
+    /** Past the detector's warm-up, in a quiet room. */
+    private fun WakeWordEngine.warm() = hear(frames = 200, wakeScore = 0, speechScore = 0)
+
+    private fun events() = logs.filter { it.contains(" fired at ") || it.contains(" held at ") }
+
+    @Test
+    fun `a match while nobody speaks is held, not fired, and logged once when it is over`() {
+        val engine = engine()
+        engine.warm()
+        // Two seconds of noise the model takes for its phrase.
+        engine.hear(frames = 200, wakeScore = 255, speechScore = 0)
+        engine.hear(frames = 5, wakeScore = 0, speechScore = 0)
+
+        assertEquals(emptyList<WakeWordActivation>(), activations)
+        assertEquals(
+            listOf(
+                "wake word okay_nabu held at 1.00 (cutoff 0.90), nobody speaking, " +
+                    "level rms -20.0 dBFS peak -20.0 dBFS clipped 0, speech 0.00",
+            ),
+            events(),
+        )
+        assertEquals("wake word speech check armed", logs.first())
+    }
+
+    @Test
+    fun `a wake word said while someone speaks fires and logs what the speech check heard`() {
+        val engine = engine()
+        engine.warm()
+        engine.hear(frames = 5, wakeScore = 0, speechScore = 255)
+        engine.hear(frames = 4, wakeScore = 255, speechScore = 255)
+
+        assertEquals(listOf("okay_nabu"), activations.map { it.modelId })
+        assertEquals(
+            listOf("wake word okay_nabu fired at 1.00 (cutoff 0.90), level rms -20.0 dBFS peak -20.0 dBFS clipped 0, speech 1.00"),
+            events(),
+        )
+    }
+
+    @Test
+    fun `speech heard while a held match lasts fires it, once, with no held line`() {
+        val engine = engine()
+        engine.warm()
+        engine.hear(frames = 10, wakeScore = 255, speechScore = 0)
+        assertEquals(emptyList<WakeWordActivation>(), activations)
+        // Three of five inferences at full scale: the window mean is 0.6, above the cutoff.
+        engine.hear(frames = 3, wakeScore = 255, speechScore = 255)
+        engine.hear(frames = 10, wakeScore = 0, speechScore = 0)
+
+        assertEquals(1, activations.size)
+        assertEquals(1, events().size)
+        assertTrue(events().single(), events().single().startsWith("wake word okay_nabu fired at 1.00"))
+    }
+
+    @Test
+    fun `speech that has ended no longer lets noise wake the panel`() {
+        val engine = engine()
+        engine.warm()
+        engine.hear(frames = 50, wakeScore = 0, speechScore = 255)
+        // Five quiet inferences empty the speech window.
+        engine.hear(frames = 5, wakeScore = 0, speechScore = 0)
+        engine.hear(frames = 20, wakeScore = 255, speechScore = 0)
+        engine.hear(frames = 5, wakeScore = 0, speechScore = 0)
+
+        assertEquals(emptyList<WakeWordActivation>(), activations)
+        assertTrue(events().single(), events().single().startsWith("wake word okay_nabu held at 1.00"))
+    }
+
+    @Test
+    fun `a speech window just under half scale holds the wake and just over lets it fire`() {
+        val engine = engine()
+        engine.warm()
+        // Five inferences at 127 of 255 sum to 635, under the manifest's half of 1275.
+        engine.hear(frames = 20, wakeScore = 255, speechScore = 127)
+        engine.hear(frames = 5, wakeScore = 0, speechScore = 0)
+        assertEquals(emptyList<WakeWordActivation>(), activations)
+        assertTrue(events().single(), events().single().startsWith("wake word okay_nabu held at 1.00"))
+
+        // At 128 they sum to 640, over it.
+        engine.hear(frames = 5, wakeScore = 0, speechScore = 128)
+        engine.hear(frames = 4, wakeScore = 255, speechScore = 128)
+        assertEquals(listOf("okay_nabu"), activations.map { it.modelId })
+    }
+
+    @Test
+    fun `a speech check that cannot load leaves the wake word firing as before`() {
+        val engine = engine(speechModel = { null })
+        engine.warm()
+        engine.hear(frames = 4, wakeScore = 255, speechScore = 0)
+
+        assertEquals(listOf("okay_nabu"), activations.map { it.modelId })
+        assertEquals("wake word speech check unavailable; wakes fire without it", logs.first())
+        assertEquals(
+            listOf("wake word okay_nabu fired at 1.00 (cutoff 0.90), level rms -20.0 dBFS peak -20.0 dBFS clipped 0"),
+            events(),
+        )
+    }
+
+    @Test
+    fun `a speech check that has not scored yet does not hold a wake`() {
+        val engine = engine()
+        // The speech engine has made no inference since it was armed: it cannot hold the wake word.
+        engine.hear(frames = 200, wakeScore = 0, speechScore = WakeWordScorer.NO_INFERENCE)
+        engine.hear(frames = 4, wakeScore = 255, speechScore = WakeWordScorer.NO_INFERENCE)
+
+        assertEquals(listOf("okay_nabu"), activations.map { it.modelId })
+    }
+
+    @Test
+    fun `a gap in the stream restarts the speech check with the wake words`() {
+        val engine = engine()
+        engine.warm()
+        engine.hear(frames = 5, wakeScore = 0, speechScore = 255)
+        engine.onDropped(3)
+        assertEquals(1, speech.resets)
+
+        // The wake word warms up again while the speech engine refills its stride; then noise matches, and the
+        // first speech inference after the gap is silence. Speech from before the gap must not let it through.
+        engine.hear(frames = 103, wakeScore = 0, speechScore = WakeWordScorer.NO_INFERENCE)
+        engine.hear(frames = 3, wakeScore = 255, speechScore = WakeWordScorer.NO_INFERENCE)
+        engine.hear(frames = 1, wakeScore = 255, speechScore = 0)
+        engine.hear(frames = 5, wakeScore = 0, speechScore = 0)
+        assertEquals(emptyList<WakeWordActivation>(), activations)
+        assertTrue(events().single(), events().single().startsWith("wake word okay_nabu held at 1.00"))
+    }
+
+    @Test
+    fun `without a speech check the engine logs nothing new and fires on the wake word alone`() {
+        val engine = engine(speechModel = null)
+        engine.warm()
+        engine.hear(frames = 4, wakeScore = 255, speechScore = 0)
+
+        assertEquals(1, activations.size)
+        assertEquals(
+            listOf("wake word okay_nabu fired at 1.00 (cutoff 0.90), level rms -20.0 dBFS peak -20.0 dBFS clipped 0"),
+            logs,
+        )
+    }
+}

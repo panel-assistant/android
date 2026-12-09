@@ -1,6 +1,7 @@
 package io.panelassistant.android.assist
 
 import io.panelassistant.android.assist.wakeword.LoadedWakeWordModel
+import io.panelassistant.android.assist.wakeword.SpeechGate
 import io.panelassistant.android.audio.GainStage
 import io.panelassistant.android.audio.MicLease
 import io.panelassistant.android.audio.MicPurpose
@@ -85,12 +86,22 @@ internal class MicroWakeWordEngineFactory(
     private val log: (String) -> Unit = {},
     /** The `voice_sensitivity` setting, read each time the listener is armed. */
     private val sensitivity: () -> String? = { null },
+    /**
+     * Loads the speech check each time the listener is armed, so a wake word that room noise sets off is held
+     * while nobody speaks; it returns null when the check cannot run here. Null for no speech check at all.
+     */
+    private val speechModel: (() -> LoadedWakeWordModel?)? = null,
 ) : WakeWordEngineFactory {
     override fun create(modelIds: List<String>, onActivation: (WakeWordActivation) -> Unit): WakeWordEngine? {
         val models = ArrayList<LoadedWakeWordModel>()
+        var speech: SpeechGate? = null
         try {
             modelIds.mapNotNullTo(models, load)
             if (models.isEmpty()) return null
+            speechModel?.let { loadSpeech ->
+                speech = loadSpeech()?.let(::SpeechGate)
+                log(if (speech != null) "wake word speech check armed" else "wake word speech check unavailable; wakes fire without it")
+            }
             // What the listener received over the last 1.5 s, carried on each line below so a wake that fires
             // or falls short can be told apart from a microphone that hears the room too quietly or clipped.
             val received = VoiceLevelMeter(RECEIVED_LEVEL_FRAMES)
@@ -98,12 +109,20 @@ internal class MicroWakeWordEngineFactory(
             val detector = io.panelassistant.android.assist.wakeword.WakeWordDetector(
                 models,
                 { hit ->
-                    log("wake word ${hit.modelId} fired at ${score(hit.probability)} (cutoff ${score(hit.cutoff)}), ${level()}")
+                    val heard = hit.speech?.let { ", speech ${score(it)}" }.orEmpty()
+                    log("wake word ${hit.modelId} fired at ${score(hit.probability)} (cutoff ${score(hit.cutoff)}), ${level()}$heard")
                     onActivation(WakeWordActivation(hit.modelId, hit.phrase, hit.timestampNs, hit.probability, hit.cutoff))
                 },
                 maxActive = models.size,
                 nearMiss = { id, mean -> log("wake word $id heard at ${score(mean)}, short of its cutoff, ${level()}") },
                 cutoffOffset = io.panelassistant.android.assist.wakeword.WakeWordDetector.cutoffOffset(sensitivity()),
+                speech = speech,
+                held = { hit ->
+                    log(
+                        "wake word ${hit.modelId} held at ${score(hit.probability)} (cutoff ${score(hit.cutoff)}), nobody speaking, " +
+                            "${level()}, speech ${score(hit.speech ?: 0f)}",
+                    )
+                },
             )
             return object : WakeWordEngine {
                 override fun onFrame(frame: io.panelassistant.android.audio.PcmFrame) {
@@ -127,6 +146,7 @@ internal class MicroWakeWordEngineFactory(
             }
         } catch (failure: Throwable) {
             models.forEach { runCatching { it.close() } }
+            speech?.let { runCatching { it.close() } }
             throw failure
         }
     }

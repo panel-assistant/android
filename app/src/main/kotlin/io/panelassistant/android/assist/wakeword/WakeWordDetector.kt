@@ -12,6 +12,8 @@ data class WakeWordHit(
     val timestampNs: Long,
     /** The cutoff the mean met, the sensitivity offset applied. */
     val cutoff: Float = 0f,
+    /** The speech check's window mean (0..1) when it judged this hit; null when no check was running. */
+    val speech: Float? = null,
 )
 
 /** Hears every scored window mean once a model has warmed up, with the cutoff it is judged against. */
@@ -34,6 +36,8 @@ class LoadedWakeWordModel(val config: MicroWakeWordModelConfig, val scorer: Wake
  *   noise and gain estimates are still settling
  * - after a hit the ring is cleared and the model stays silent for [cooldownChunks] frames of capture
  *   time, so a lease paused for a turn comes back with the cooldown already spent
+ * - with a [speech] check, a mean at the cutoff while nobody is speaking is held, not fired: the ring is kept
+ *   and no cooldown starts, so speech heard while the match lasts still fires it
  *
  * Frames are scored on the delivering thread; [onFrame] does the inference inline and returns.
  * Nothing here touches the main looper.
@@ -51,6 +55,13 @@ class WakeWordDetector(
     private val nearMiss: (modelId: String, mean: Float) -> Unit = { _, _ -> },
     /** Added to every model's cutoff: negative wakes more readily, positive asks for a clearer match. */
     private val cutoffOffset: Float = 0f,
+    /** Holds a match heard while nobody speaks, so room noise does not wake the panel; owned and closed here. */
+    private val speech: SpeechGate? = null,
+    /**
+     * Hears each approach that met the cutoff but was held for want of speech, once it is over: its highest
+     * mean and the highest speech reading while it was held. It takes the place of a near miss.
+     */
+    private val held: (WakeWordHit) -> Unit = {},
 ) : PcmConsumer, AutoCloseable {
 
     /** True once every loaded model has stopped: the listener is armed but can no longer hear. */
@@ -63,6 +74,10 @@ class WakeWordDetector(
         // Capture time up to which firing stays suppressed after a hit; MIN_VALUE when no cooldown runs.
         var cooldownUntilNs = Long.MIN_VALUE
         var approachPeak = 0f
+        // The approach being held for want of speech: its highest mean, the cutoff and speech reading with it.
+        var heldPeak = 0f
+        var heldCutoff = 0f
+        var heldSpeech = 0f
 
         fun clearWindow() {
             window.fill(0)
@@ -95,6 +110,7 @@ class WakeWordDetector(
     var scoreListener: WakeWordScoreListener? = null
 
     override fun onFrame(frame: PcmFrame) {
+        speech?.onFrame(frame)
         for (slot in slots) {
             // Scoring continues through the cooldown so the window is live again when it ends; only firing
             // is suppressed, for cooldownChunks frames of capture time measured from the hit. Capture time,
@@ -113,15 +129,29 @@ class WakeWordDetector(
             scoreListener?.onScore(slot.model.config.id, mean, cutoff)
             if (mean >= NEAR_MISS_FLOOR && mean < cutoff) {
                 slot.approachPeak = maxOf(slot.approachPeak, mean)
+            } else if (mean < NEAR_MISS_FLOOR && slot.heldPeak > 0f) {
+                held(WakeWordHit(slot.model.config.id, slot.model.config.wakeWord, slot.heldPeak, frame.timestampNs, slot.heldCutoff, slot.heldSpeech))
+                slot.heldPeak = 0f
+                slot.heldSpeech = 0f
+                slot.approachPeak = 0f
             } else if (mean < NEAR_MISS_FLOOR && slot.approachPeak > 0f) {
                 nearMiss(slot.model.config.id, slot.approachPeak)
                 slot.approachPeak = 0f
             }
             if (mean >= cutoff) {
+                val gate = speech?.takeIf { it.running }
+                if (gate != null && !gate.heard) {
+                    slot.heldPeak = maxOf(slot.heldPeak, mean)
+                    slot.heldCutoff = cutoff
+                    slot.heldSpeech = maxOf(slot.heldSpeech, gate.level)
+                    continue
+                }
                 slot.approachPeak = 0f
+                slot.heldPeak = 0f
+                slot.heldSpeech = 0f
                 slot.clearWindow()
                 slot.cooldownUntilNs = if (cooldownChunks == 0) Long.MIN_VALUE else frame.timestampNs + cooldownChunks * FRAME_NS
-                listener(WakeWordHit(slot.model.config.id, slot.model.config.wakeWord, mean, frame.timestampNs, cutoff))
+                listener(WakeWordHit(slot.model.config.id, slot.model.config.wakeWord, mean, frame.timestampNs, cutoff, gate?.level))
             }
         }
     }
@@ -144,6 +174,7 @@ class WakeWordDetector(
 
     /** A gap in the stream invalidates every model's streaming context; start each afresh. */
     override fun onDropped(count: Int) {
+        speech?.reset()
         for (slot in slots) {
             slot.model.scorer.reset()
             slot.rearm()
@@ -152,6 +183,7 @@ class WakeWordDetector(
 
     override fun close() {
         slots.forEach { it.model.close() }
+        speech?.close()
     }
 
     companion object {

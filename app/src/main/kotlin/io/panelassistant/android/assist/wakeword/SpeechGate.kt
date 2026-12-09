@@ -1,0 +1,84 @@
+package io.panelassistant.android.assist.wakeword
+
+import android.content.Context
+import io.panelassistant.android.audio.PcmFrame
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/**
+ * Whether someone is speaking, judged by the bundled microWakeWord voice-activity model, so a wake word that
+ * room noise sets off can be held rather than fired.
+ *
+ * It mirrors the ESPHome `micro_wake_word` component's VAD check: the model scores the same microphone stream
+ * as the wake words, every inference enters a ring of [MicroWakeWordModelConfig.slidingWindowSize], and speech
+ * is heard while the ring's sum is above [MicroWakeWordModelConfig.probabilityCutoff] times its size. The ring
+ * the wake word is judged against is the one current when it fires.
+ *
+ * It fails open: the detector consults it only while it is [running], so a panel whose speech check cannot
+ * run, or has not yet scored since its last reset, wakes as it did without one.
+ *
+ * Scored on the delivering thread, like the wake words; not thread-safe.
+ */
+class SpeechGate(private val model: LoadedWakeWordModel) : AutoCloseable {
+    private val window = IntArray(model.config.slidingWindowSize)
+    private var next = 0
+    private var inferences = 0L
+
+    // The ring's sum must exceed this, in the scorer's 0..255 units, as ESPHome compares it.
+    private val threshold = model.config.probabilityCutoff * WakeWordScorer.MAX_PROBABILITY * window.size
+
+    /** Score one frame; call before the wake words judge the same frame. */
+    fun onFrame(frame: PcmFrame) {
+        val probability = model.scorer.score(frame.samples, frame.samples.size)
+        if (probability < 0) return
+        inferences++
+        window[next] = probability
+        next = (next + 1) % window.size
+    }
+
+    /** The current window mean, 0..1, for the log lines. */
+    val level: Float get() = window.sum().toFloat() / (window.size * WakeWordScorer.MAX_PROBABILITY)
+
+    /** Whether the current window says someone is speaking. */
+    val heard: Boolean get() = window.sum() > threshold
+
+    /** Whether the check is live: it has scored since its last reset and its engine has not stopped. */
+    val running: Boolean get() = inferences > 0 && !model.scorer.let { it is NativeMicroWakeWord && it.failed }
+
+    /** Forget the stream, as the wake words do after a gap. */
+    fun reset() {
+        model.scorer.reset()
+        window.fill(0)
+        next = 0
+        inferences = 0
+    }
+
+    override fun close() = model.close()
+}
+
+/**
+ * The bundled microWakeWord voice-activity model (`assets/vad/`, Apache-2.0, see its `NOTICE.txt`), loaded fresh
+ * each time the wake-word listener is armed. It lives outside `assets/wakeword/` so it is never offered as a
+ * wake word, and it keeps its upstream manifest's cutoff and window.
+ */
+internal object SpeechModel {
+    private const val ASSET_DIR = "vad"
+    private const val ID = "vad"
+
+    /** The model, or null when this ABI has no engine or the asset cannot be read. */
+    fun load(context: Context): LoadedWakeWordModel? = loadAssetModel(context, ASSET_DIR, ID)
+}
+
+/** A microWakeWord model shipped as `<dir>/<id>.json` plus its `.tflite`, or null when it cannot be loaded. */
+internal fun loadAssetModel(
+    context: Context,
+    dir: String,
+    id: String,
+    adjust: (MicroWakeWordModelConfig) -> MicroWakeWordModelConfig = { it },
+): LoadedWakeWordModel? = runCatching {
+    val manifest = context.assets.open("$dir/$id.json").bufferedReader().use { it.readText() }
+    val config = adjust(MicroWakeWordModelConfig.parse(id, manifest))
+    val bytes = context.assets.open("$dir/${config.modelFile}").use { it.readBytes() }
+    val buffer = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes).also { it.rewind() }
+    NativeMicroWakeWord.create(buffer, config)?.let { LoadedWakeWordModel(config, it) }
+}.getOrNull()

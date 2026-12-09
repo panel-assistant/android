@@ -190,6 +190,7 @@ internal class ServiceVoiceAudio(
                 wakeWordCatalog::load,
                 log = { Log.i(TAG, it) },
                 sensitivity = { config().voiceSensitivity },
+                speechModel = { io.panelassistant.android.assist.wakeword.SpeechModel.load(service) },
             ),
             voice = panelAssistantVoice,
             log = { Log.i(TAG, it) },

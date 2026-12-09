@@ -1,0 +1,9 @@
+The voice-activity model in this directory (vad.tflite plus its vad.json manifest) is an unmodified copy
+from https://github.com/esphome/micro-wake-word-models at commit 05b65922cc433c9df13e98e32a7fe520758c837e
+(models/v2/; vad.tflite SHA-256 7aa4db6d5fb7c5358609f6931e7847d303c16a43d178638bc14104f50d7eff5f,
+vad.json SHA-256 bd8c9cd4350814f761e651685ae5196e2a56521aaf5670071ba742927de58ed7), licensed under the
+Apache License 2.0 reproduced in app/src/main/assets/wakeword/LICENSE.txt beside the wake-word models.
+Its manifest names the model's author.
+
+It runs on the same native engine as the wake words, documented in app/src/main/cpp/microwakeword/THIRD_PARTY.md.
+tools/wakeword/vendor-upstream.sh does not fetch it; re-vendor it by hand from that commit and check both digests.
