@@ -1582,8 +1582,18 @@ class VoiceAssistantCoordinatorTest {
                 val step = minOf(left, MicrophoneSource.DEFAULT_QUEUE_FRAMES / 2)
                 val target = scorer.scored.get() + step
                 say(silence, step)
-                settleUntil { scorer.scored.get() >= target || runners.size > turnsSeen || c.running }
-                if (scorer.scored.get() < target) return
+                runBlocking {
+                    withTimeoutOrNull(10_000) {
+                        while (scorer.scored.get() < target && runners.size <= turnsSeen && !c.running) kotlinx.coroutines.delay(5)
+                    }
+                }
+                if (c.running || runners.size > turnsSeen) {
+                    // A run is admitted before its runner is made: wait for the runner, so a count read next is whole.
+                    awaitRunner(turnsSeen)
+                    return
+                }
+                // Otherwise a slow machine would pass a quiet-listener assertion on silence nobody heard.
+                assertTrue("the listener scored the silence it was given", scorer.scored.get() >= target)
                 left -= step
             }
         }
@@ -1691,6 +1701,7 @@ class VoiceAssistantCoordinatorTest {
                 if (runners.size > rig.turnsSeen) rig.end(awaitRunner(rig.turnsSeen).also { rig.turnsSeen += 1 }, TurnEnding.NOT_UNDERSTOOD)
             }
             assertEquals("one false wake must start one turn, not a chain", 1, runners.size)
+            assertFalse("the panel is listening for its wake word again", rig.c.running)
         }
     }
 }
