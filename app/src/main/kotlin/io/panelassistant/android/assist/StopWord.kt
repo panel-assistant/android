@@ -2,14 +2,11 @@ package io.panelassistant.android.assist
 
 import android.content.Context
 import io.panelassistant.android.assist.wakeword.LoadedWakeWordModel
-import io.panelassistant.android.assist.wakeword.MicroWakeWordModelConfig
-import io.panelassistant.android.assist.wakeword.NativeMicroWakeWord
 import io.panelassistant.android.assist.wakeword.WakeWordDetector
 import io.panelassistant.android.assist.wakeword.WakeWordHit
+import io.panelassistant.android.assist.wakeword.loadAssetModel
 import io.panelassistant.android.audio.PcmConsumer
 import io.panelassistant.android.audio.PcmFrame
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -142,11 +139,6 @@ internal object StopWordModel {
     const val CUTOFF = 0.83f
 
     /** The model, or null when this ABI has no engine or the asset cannot be read. */
-    fun load(context: Context): LoadedWakeWordModel? = runCatching {
-        val manifest = context.assets.open("$ASSET_DIR/$ID.json").bufferedReader().use { it.readText() }
-        val config = MicroWakeWordModelConfig.parse(ID, manifest).copy(probabilityCutoff = CUTOFF)
-        val bytes = context.assets.open("$ASSET_DIR/${config.modelFile}").use { it.readBytes() }
-        val buffer = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes).also { it.rewind() }
-        NativeMicroWakeWord.create(buffer, config)?.let { LoadedWakeWordModel(config, it) }
-    }.getOrNull()
+    fun load(context: Context): LoadedWakeWordModel? =
+        loadAssetModel(context, ASSET_DIR, ID) { it.copy(probabilityCutoff = CUTOFF) }
 }
