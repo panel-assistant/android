@@ -12,6 +12,7 @@ import org.junit.Test
 /**
  * Which capture a dashboard page is admitted to, before anything asks whether the microphone is free.
  *
+ * A request is granted whole or not at all, because the WebView denies a request granted in part.
  * The camera is refused outright: one owner holds it and the panel HALs cannot share it with a
  * second. The microphone is admitted to Home Assistant's own pages when the owner's setting allows it
  * and the Android permission is held; provisioning grants `RECORD_AUDIO` to every panel, so the
@@ -102,12 +103,22 @@ class DashboardWebViewCaptureGrantsTest {
     }
 
     @Test
-    fun aMixedRequestKeepsOnlyTheAdmittedMicrophone() {
+    fun aRequestForTheCameraAndTheMicrophoneIsRefusedWhole() {
         assertArrayEquals(
-            "the camera is dropped for its own reason, the microphone kept on its own terms",
-            audio,
+            "the WebView denies a request granted in part, so the page asks again for the microphone alone",
+            emptyArray<String>(),
             grants(video + audio),
         )
+    }
+
+    @Test
+    fun aRequestIsGrantedWholeWhenEveryResourceIsAdmitted() {
+        assertArrayEquals(audio, grants(audio + audio))
+    }
+
+    @Test
+    fun anEmptyRequestIsNotAGrant() {
+        assertArrayEquals(emptyArray<String>(), grants(emptyArray()))
     }
 
     @Test

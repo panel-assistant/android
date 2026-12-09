@@ -96,6 +96,19 @@ internal fun createDashboardWebView(
             Log.w(TAG, "no document-start support — dashboard rejection logging unavailable")
         }
     }.onFailure { Log.w(TAG, "dashboard rejection logging unavailable", it) }
+    // Every frame of Home Assistant's origins, before any card script: a call that asks for the camera
+    // too still gets the microphone, and the panel's microphone mute reaches the page's tracks.
+    runCatching {
+        if (webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
+                this,
+                resources.assets.open(PAGE_MEDIA_ASSET).bufferedReader().use { it.readText() },
+                documentStartOrigins,
+            )
+        } else {
+            Log.w(TAG, "no document-start support — dashboard calls that ask for the camera get no audio")
+        }
+    }.onFailure { Log.w(TAG, "dashboard page media script unavailable", it) }
     // The colour-scheme policy runs on every panel and every Android version, and the signature is
     // recorded HERE rather than at the call site because this is the WebView it is baked into:
     // onNewIntent compares that signature against config to decide whether to rebuild.
@@ -237,8 +250,17 @@ internal fun updateDashboardWebViewDebugging(
     setDebugging(config.networkAdbEnabled)
 }
 
+/** The document-start script that answers dashboard pages' media requests as the panel can. */
+internal const val PAGE_MEDIA_ASSET = "page-media.js"
+
 /**
- * Which of the capture resources a page asked for may be handed to it.
+ * The capture resources a page's request may be granted: all it asked for, or nothing.
+ *
+ * Nothing in part, because the WebView cannot grant part of a request: `PermissionRequest.grant` with
+ * fewer resources than were asked for denies the whole request. Granting the microphone alone to a
+ * request for the microphone and the camera would pause the wake word for a page that is then refused.
+ * Such a request is refused at once instead, and the page's own script (`page-media.js`) asks again
+ * for the microphone alone.
  *
  * Camera capture is refused outright: one owner holds the device and every consumer is its
  * subscriber, so a page's `getUserMedia()` would be a second, independent owner that the LIMITED
@@ -257,13 +279,16 @@ internal fun webViewCaptureGrants(
     permissionHeld: (String) -> Boolean,
     fromHomeAssistant: Boolean,
     webViewCaptureAllowed: () -> Boolean,
-): Array<String> = requested.filter { resource ->
-    when (resource) {
-        PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
-            fromHomeAssistant && webViewCaptureAllowed() && permissionHeld(Manifest.permission.RECORD_AUDIO)
-        else -> false
+): Array<String> {
+    val grantable = requested.isNotEmpty() && requested.all { resource ->
+        when (resource) {
+            PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
+                fromHomeAssistant && webViewCaptureAllowed() && permissionHeld(Manifest.permission.RECORD_AUDIO)
+            else -> false
+        }
     }
-}.toTypedArray()
+    return if (grantable) requested.copyOf() else emptyArray()
+}
 
 /**
  * Pull-to-refresh that only arms for a drag beginning at the very top edge of the screen — a pull in
