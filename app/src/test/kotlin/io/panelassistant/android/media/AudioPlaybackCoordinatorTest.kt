@@ -35,6 +35,52 @@ class AudioPlaybackCoordinatorTest {
         assertTrue(coordinator.close(1_000L))
     }
 
+    @Test fun onlyRepliesAndAnnouncementsFollowAdaptiveVolumeNeverChimes() = runTest {
+        val selected = mutableListOf<String>()
+        val factory = object : AudioPlaybackRunFactory {
+            private fun run(kind: String) = object : AudioPlaybackRun {
+                override suspend fun execute() { selected += kind }
+                override fun cancel() {}
+            }
+            override fun create(url: String) = run("media:$url")
+            override fun createSpeech(url: String) = run("speech:$url:true")
+            override fun createChime(url: String) = run("speech:$url:false")
+        }
+        val coordinator = AudioPlaybackCoordinator(factory, StandardTestDispatcher(testScheduler))
+        coordinator.submitTrackedSpeech("reply")
+        runCurrent()
+        coordinator.submitTrackedSpeech("chime", adaptive = false)
+        runCurrent()
+        coordinator.submitForGeneration("announce", speech = true)
+        runCurrent()
+        coordinator.submit("music")
+        runCurrent()
+        assertEquals(listOf("speech:reply:true", "speech:chime:false", "speech:announce:true", "media:music"), selected)
+        assertTrue(coordinator.close(1_000L))
+    }
+
+    @Test fun aStreamedChimeKeepsItsVolumeAndAStreamedReplyAdapts() = runTest {
+        val selected = mutableListOf<String>()
+        val factory = object : AudioPlaybackRunFactory {
+            private fun run(kind: String) = object : AudioPlaybackRun {
+                override suspend fun execute() { selected += kind }
+                override fun cancel() {}
+            }
+            override fun create(url: String) = run("media:$url")
+            override fun createStream(streamId: String) = run("stream:$streamId:true")
+            override fun createStreamChime(streamId: String) = run("stream:$streamId:false")
+        }
+        val coordinator = AudioPlaybackCoordinator(factory, StandardTestDispatcher(testScheduler))
+        coordinator.submitTrackedSpeech("", "reply")
+        runCurrent()
+        coordinator.submitTrackedSpeech("", "timer", adaptive = false)
+        runCurrent()
+        coordinator.submitStreamForGeneration("announce")
+        runCurrent()
+        assertEquals(listOf("stream:reply:true", "stream:timer:false", "stream:announce:true"), selected)
+        assertTrue(coordinator.close(1_000L))
+    }
+
     @Test fun busyChangesAreReportedForQueuedPlayingAndFinishedAnnouncements() = runTest {
         val busy = mutableListOf<Boolean>()
         val release = CompletableDeferred<Unit>()

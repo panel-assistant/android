@@ -120,9 +120,11 @@ interface PageMicrophoneYield {
     fun resumeAfterPage()
 }
 
-/** Closed, or open only for the wake word, which a page may pause; anything else holds it for real. */
+/** Closed, or open only for the wake word or room noise, which a page may pause; anything else holds it for real. */
 internal fun MicState.onlyPausableHolders(): Boolean = when (this) {
     MicState.Closed -> true
-    is MicState.Open -> holders.all { it.purpose == MicPurpose.WAKE_WORD }
-    is MicState.Error -> holders.all { it.purpose == MicPurpose.WAKE_WORD }
+    is MicState.Open -> holders.all { it.purpose.pausableByPage() }
+    is MicState.Error -> holders.all { it.purpose.pausableByPage() }
 }
+
+private fun MicPurpose.pausableByPage() = this == MicPurpose.WAKE_WORD || this == MicPurpose.NOISE

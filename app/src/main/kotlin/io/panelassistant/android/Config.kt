@@ -688,6 +688,9 @@ class Config private constructor(
     val voiceMicGainDb: Int get() = intPrefInRange("voice_mic_gain_db")
 
     val voiceStopWord: Boolean get() = boolPref("voice_stop_word")
+    val roomNoiseSensor: Boolean get() = boolPref("room_noise_sensor")
+    val adaptiveVolume: Boolean get() = boolPref("adaptive_volume")
+    val adaptiveVolumeQuietPercent: Int get() = intPrefInRange("adaptive_volume_quiet_percent")
     /** When wake clip collection ends, epoch milliseconds; 0 is off. */
     val voiceWakeClipsUntil: Long get() = longPref("voice_wake_clips_until")
     val dashboardMicrophone: Boolean get() = boolPref("dashboard_microphone")

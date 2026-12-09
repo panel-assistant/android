@@ -1031,6 +1031,7 @@ class PaneldService internal constructor(
             acceptCommittedAutoSleepSetting(liveSettingAuthority) { displayPower.refreshAutoSleepPresence() }
         },
         onAutoSleepInputsChanged = { displayPower.refreshAutoSleepPresence() },
+        onRoomNoiseConfigChanged = { voiceAudio.roomNoiseChanged() },
         // Bounded like the presence picker's own interactive read; no answer counts as no Area.
         haAreaAssigned = {
             kotlinx.coroutines.runBlocking {

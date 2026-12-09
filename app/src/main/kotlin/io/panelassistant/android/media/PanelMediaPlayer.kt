@@ -99,6 +99,9 @@ internal class PanelMediaPlayer(
     // Read by the convergence pump.
     @Volatile private var phase = Phase.IDLE
     @Volatile private var laneBusy = false
+
+    /** Home Assistant's media is playing through the speaker (announcements report through their own lane). */
+    val sounding: Boolean get() = phase == Phase.PLAYING
     @Volatile private var listener: () -> Unit = {}
 
     /** Called after every change the `media` observation can show; must return promptly. */

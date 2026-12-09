@@ -38,11 +38,17 @@ object AudioPlayer {
         cleanupStale(cacheDir)
         return object : AudioPlaybackRunFactory {
             override fun create(url: String) = createRun(url, false)
-            override fun createSpeech(url: String) = createRun(url, true)
-            override fun createStream(streamId: String): AudioPlaybackRun = io.panelassistant.android.media.StreamedSpeechRun(
-                streams ?: throw UnsupportedOperationException("this panel has no voice stream"),
-                streamId,
-            )
+            // Replies and announcements follow adaptive volume; a chime plays at the panel volume.
+            override fun createSpeech(url: String) = createRun(url, true, clip = AndroidAudioClip(adaptive = true))
+            override fun createChime(url: String) = createRun(url, true)
+            override fun createStream(streamId: String): AudioPlaybackRun = stream(streamId, true)
+            override fun createStreamChime(streamId: String): AudioPlaybackRun = stream(streamId, false)
+            private fun stream(streamId: String, adaptive: Boolean): AudioPlaybackRun =
+                io.panelassistant.android.media.StreamedSpeechRun(
+                    streams ?: throw UnsupportedOperationException("this panel has no voice stream"),
+                    streamId,
+                    adaptive,
+                )
             override fun streamEnded(streamId: String) = streams?.ended(streamId)
             override fun retireStream(streamId: String) { streams?.retire(streamId) }
             override suspend fun awaitRetiredOutput() { streams?.awaitRetiredOutput() }
@@ -263,6 +269,8 @@ internal class AndroidAudioClip(
     private val usage: Int = AudioAttributes.USAGE_MEDIA,
     private val contentType: Int = AudioAttributes.CONTENT_TYPE_SPEECH,
     canStart: () -> Boolean = { true },
+    /** A reply or announcement that follows adaptive volume; chimes, notifications and media never do. */
+    private val adaptive: Boolean = false,
 ) : AudioClip {
     private val preparedStart = PreparedAudioStart(canStart)
     private val player = AtomicReference<MediaPlayer?>()
@@ -306,7 +314,9 @@ internal class AndroidAudioClip(
                     .setContentType(contentType)
                     .build(),
             )
-            mediaPlayer.setVolume(1f, 1f)
+            // Only a reply or announcement follows adaptive volume; notifications and chimes keep their level.
+            val gain = if (adaptive) io.panelassistant.android.audio.SpeechGain.now() else 1f
+            mediaPlayer.setVolume(gain, gain)
             mediaPlayer.setOnPreparedListener { prepared ->
                 runCatching {
                     if (!preparedStart.startIfAllowed(prepared::start)) finish()

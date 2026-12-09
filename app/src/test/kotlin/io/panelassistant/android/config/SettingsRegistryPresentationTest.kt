@@ -82,7 +82,7 @@ class SettingsRegistryPresentationTest {
         val groups = SettingsRegistry.SPECS.map { it.group }.distinct()
         assertTrue(groups.indexOf("Sensors") < groups.indexOf("Diagnostics"))
         assertEquals(
-            listOf("screen", "volume", "illuminance", "proximity", "proximity_level", "auto_sleep_activity", "temperature", "humidity", "room_temp", "room_humidity", "room_temp_offset"),
+            listOf("screen", "volume", "illuminance", "room_noise_level", "proximity", "proximity_level", "auto_sleep_activity", "temperature", "humidity", "room_temp", "room_humidity", "room_temp_offset"),
             SettingsRegistry.SPECS.filter { it.group == "Sensors" }.map { it.key },
         )
         val screen = SettingsRegistry.spec("screen")!!

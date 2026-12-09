@@ -23,8 +23,14 @@ internal interface VoiceStreamPlayback {
 }
 
 /** One streamed announcement in the playback lane: it holds the lane, and so the panel's media, until its end. */
-internal class StreamedSpeechRun(private val source: VoiceStreamPlayback, private val streamId: String) : AudioPlaybackRun {
+internal class StreamedSpeechRun(
+    private val source: VoiceStreamPlayback,
+    private val streamId: String,
+    /** A reply or announcement (adaptive volume) rather than a chime. */
+    private val adaptive: Boolean = true,
+) : AudioPlaybackRun {
     override suspend fun execute() {
+        io.panelassistant.android.audio.SpeechGain.streamAdaptive = adaptive
         val end = source.play(streamId)
         check(end.outcome == "played") { "Voice stream ended as ${end.outcome}" }
     }

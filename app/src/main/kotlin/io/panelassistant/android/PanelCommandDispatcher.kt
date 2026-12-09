@@ -109,6 +109,8 @@ internal class PanelCommandDispatcher(
     // Re-reads an auto-sleep input (presence mode, touch delay) into the running controller, leaving any
     // pending Auto-sleep switch write alone.
     private val onAutoSleepInputsChanged: () -> Unit = {},
+    // Re-reads the room noise and adaptive-volume settings into the running monitor.
+    private val onRoomNoiseConfigChanged: () -> Unit = {},
     // Whether this panel has a Home Assistant Area, the check Configure makes before auto-sleep starts
     // following Home Assistant presence. Blocks on Home Assistant; called only for that transition.
     private val haAreaAssigned: () -> Boolean = { false },
@@ -904,6 +906,20 @@ internal class PanelCommandDispatcher(
             "dashboard fullscreen could not be persisted"
         }
         core.reconcile("dashboard_fullscreen")
+    }
+
+    override fun handleRoomNoiseSensor(on: Boolean) = commitRoomNoise("room_noise_sensor", "room_noise_sensor", on.toString())
+
+    override fun handleAdaptiveVolume(on: Boolean) = commitRoomNoise("adaptive_volume", "adaptive_volume", on.toString())
+
+    override fun handleAdaptiveVolumeQuiet(percent: Int) =
+        commitRoomNoise("adaptive_volume_quiet_percent", "adaptive_volume_quiet", percent.toString())
+
+    private fun commitRoomNoise(key: String, channel: String, value: String) {
+        check(config.commitRaw(requireNotNull(SettingsRegistry.spec(key)), value)) { "$key could not be persisted" }
+        onRoomNoiseConfigChanged()
+        core.reconcile(channel)
+        if (key == "room_noise_sensor") core.reconcile("room_noise_level")
     }
 
     override fun handleAutoSleepTouchDelay(seconds: Int) {

@@ -230,7 +230,11 @@ internal class AudioTrackOutput(rate: Int, channels: Int) : VoiceOutput {
             .build()
     }
 
-    override fun play() = track.play()
+    override fun play() {
+        // Streamed replies and announcements follow adaptive volume, read as each starts; chimes do not.
+        track.setVolume(io.panelassistant.android.audio.SpeechGain.forStream())
+        track.play()
+    }
     override fun write(data: ByteArray, offset: Int, length: Int) =
         track.write(data, offset, length, AudioTrack.WRITE_NON_BLOCKING)
     override fun pause() = track.pause()

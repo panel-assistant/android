@@ -149,6 +149,9 @@ internal class PanelStateCore(
     // Recent "changed outside the panel's API" events, surfaced on the info page + /diag for debugging.
     private val syncLog = SyncLog()
     @Volatile private var lastIlluminance: Int? = null
+    @Volatile private var lastRoomNoise: Int? = null
+
+    private fun microphoneOffered(): Boolean = capabilities.cached()?.microphone?.offered ?: false
     private val proximityPublication = ProximityPublicationState()
     @Volatile private var lastTemperature: Float? = null
     @Volatile private var lastHumidity: Float? = null
@@ -268,6 +271,9 @@ internal class PanelStateCore(
             else Observation.Unavailable
         }
         channel("auto_sleep_touch_delay") { known(config.autoSleepTouchDelaySeconds.toString()) }
+        channel("room_noise_sensor") { if (microphoneOffered()) known(if (config.roomNoiseSensor) "ON" else "OFF") else Observation.Unavailable }
+        channel("adaptive_volume") { if (microphoneOffered()) known(if (config.adaptiveVolume) "ON" else "OFF") else Observation.Unavailable }
+        channel("adaptive_volume_quiet") { if (microphoneOffered()) known(config.adaptiveVolumeQuietPercent.toString()) else Observation.Unavailable }
 
         // A sensor with no reading says why, so Home Assistant shows it unknown rather than a stale value.
         val waiting = noReading(NoReadingReason.WAITING)
@@ -275,6 +281,11 @@ internal class PanelStateCore(
         channel("illuminance") {
             if (config.haExposed("illuminance", true)) lastIlluminance?.let { known(it.toString()) } ?: waiting
             else notShared
+        }
+        channel("room_noise_level") {
+            if (!microphoneOffered()) Observation.Unavailable
+            else if (!config.roomNoiseSensor || !config.haExposed("room_noise_level", true)) notShared
+            else lastRoomNoise?.let { known(it.toString()) } ?: waiting
         }
         channel("proximity") {
             if (!config.haExposed("proximity", true)) notShared
@@ -594,6 +605,14 @@ internal class PanelStateCore(
     fun publishStorageHealth() {
         lifecycle.runIfOpen(Unit) {
             reconcile("storage_health")
+        }
+    }
+
+    /** Room noise in dB above the panel's floor; null when the sensor stops (setting off, microphone muted). */
+    fun publishRoomNoise(db: Int?) {
+        lifecycle.runIfOpen(Unit) {
+            lastRoomNoise = db
+            reconcile("room_noise_level")
         }
     }
 

@@ -60,10 +60,15 @@ enum class MicrophonePresence {
  * earlier reader in the same process (a restarted service) and must be reconciled with it.
  */
 class MicrophoneMute(private val read: () -> Boolean, private val publish: (muted: Boolean, initial: Boolean) -> Unit) {
+    // The last reading, null before the first: one field, so a reader never sees "read" with a stale value.
     @Volatile
-    var muted: Boolean = false
-        private set
-    private var observed = false
+    private var reading: Boolean? = null
+
+    /** The last reading, false before the first. */
+    val muted: Boolean get() = reading == true
+
+    /** Read once and unmuted: false before the first reading and while muted. */
+    val knownUnmuted: Boolean get() = reading == false
     private var closed = false
 
     /** Read the mute again and publish it if it changed or is the first reading; nothing once [close]d. */
@@ -71,11 +76,10 @@ class MicrophoneMute(private val read: () -> Boolean, private val publish: (mute
     fun refresh() {
         if (closed) return
         val now = runCatching(read).getOrDefault(false)
-        if (observed && now == muted) return
-        val initial = !observed
-        observed = true
-        muted = now
-        publish(now, initial)
+        val last = reading
+        if (last == now) return
+        reading = now
+        publish(now, last == null)
     }
 
     /** Stop publishing; waits for a refresh in progress, so nothing is published after it returns. */

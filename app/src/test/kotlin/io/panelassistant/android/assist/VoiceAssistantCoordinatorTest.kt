@@ -125,6 +125,8 @@ class VoiceAssistantCoordinatorTest {
 
     private val runners = CopyOnWriteArrayList<ScriptedRunner>()
     private val played = CopyOnWriteArrayList<String>()
+    /** Sounds played as chimes, which never follow adaptive volume. */
+    private val chimes = CopyOnWriteArrayList<String>()
     private val pausedWhilePlaying = CopyOnWriteArrayList<Boolean>()
 
     /** The `listen_after` of each streamed announcement's `voice_stream_end`. */
@@ -158,6 +160,16 @@ class VoiceAssistantCoordinatorTest {
         override suspend fun playStream(streamId: String): Boolean {
             play("stream@$streamId")
             return streamListenAfter
+        }
+
+        override suspend fun playChime(url: String) {
+            chimes += url
+            play(url)
+        }
+
+        override suspend fun playStreamChime(streamId: String): Boolean {
+            chimes += "stream@$streamId"
+            return playStream(streamId)
         }
     }
 
@@ -1491,6 +1503,23 @@ class VoiceAssistantCoordinatorTest {
     }
 
     @Test
+    fun `an announcement's chime follows its volume, a timer sound plays as a chime`() {
+        val c = coordinator()
+        c.start()
+        val first = CompletableDeferred<Boolean>()
+        c.announce(VoiceAnnouncement("message.mp3", "chime.mp3", listenAfter = false) { first.complete(it) })
+        runBlocking { withTimeout(2_000) { first.await() } }
+        awaitRunFinished(c)
+        val timer = CompletableDeferred<Boolean>()
+        val timerUrl = "http://ha.local:8123/panel_assistant_static/timer_finished.flac?token=x"
+        c.announce(VoiceAnnouncement(timerUrl, null, listenAfter = false) { timer.complete(it) })
+        runBlocking { withTimeout(2_000) { timer.await() } }
+        awaitRunFinished(c)
+        assertEquals(listOf("chime.mp3", "message.mp3", timerUrl), played)
+        assertEquals(listOf(timerUrl), chimes)
+    }
+
+    @Test
     fun `the media player's Stop during the chime ends the announcement there, reported stopped once`() {
         val c = coordinator()
         c.start()
@@ -1606,6 +1635,23 @@ class VoiceAssistantCoordinatorTest {
         assertEquals(VoiceTurnRequest(null), runner.requests.single())
         runner.release.complete(AssistOutcome())
         awaitState(VoiceState.IDLE)
+    }
+
+    @Test
+    fun `a streamed timer plays as a chime and a streamed announcement as speech`() {
+        val c = coordinator()
+        c.start()
+        val first = CompletableDeferred<Boolean>()
+        c.announce(VoiceAnnouncement("message.mp3", "chime.mp3", listenAfter = false, stream = "speech") { first.complete(it) })
+        runBlocking { withTimeout(2_000) { first.await() } }
+        awaitRunFinished(c)
+        val timer = CompletableDeferred<Boolean>()
+        val sound = "http://ha.local:8123/panel_assistant_static/timer_finished.flac"
+        c.announce(VoiceAnnouncement("kitchen.mp3", sound, listenAfter = false, stream = "named") { timer.complete(it) })
+        runBlocking { withTimeout(2_000) { timer.await() } }
+        awaitRunFinished(c)
+        assertEquals(listOf("stream@speech", "stream@named"), played)
+        assertEquals(listOf("stream@named"), chimes)
     }
 
     @Test

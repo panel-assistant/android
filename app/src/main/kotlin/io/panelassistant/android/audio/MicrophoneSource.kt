@@ -88,6 +88,9 @@ enum class MicPurpose(val defaultPriority: Int) {
 
     /** Guided calibration prompts and level checks. */
     CALIBRATION(60),
+
+    /** The room noise sensor: only a level leaves the panel. Lowest priority; steps aside like the wake word. */
+    NOISE(5),
 }
 
 /** A held claim on the microphone. Closing it is idempotent. */

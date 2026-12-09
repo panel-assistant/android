@@ -44,6 +44,9 @@ internal enum class LiveSettingEffectOwner(val settingKey: String) {
     DASHBOARD_FULLSCREEN("dashboard_fullscreen"),
     AUTO_SLEEP_TOUCH_DELAY("auto_sleep_touch_delay_seconds"),
     ROOM_LIGHTS_PRESENCE(ROOM_LIGHTS_PRESENCE_KEY),
+    ROOM_NOISE_SENSOR("room_noise_sensor"),
+    ADAPTIVE_VOLUME("adaptive_volume"),
+    ADAPTIVE_VOLUME_QUIET("adaptive_volume_quiet_percent"),
     ;
 
     companion object {
@@ -85,6 +88,9 @@ internal val externalLiveSettingOwners: Map<String, String> = linkedMapOf(
     "dashboard_fullscreen" to "dashboard_fullscreen",
     "auto_sleep_touch_delay" to "auto_sleep_touch_delay_seconds",
     "room_lights_presence" to ROOM_LIGHTS_PRESENCE_KEY,
+    "room_noise_sensor" to "room_noise_sensor",
+    "adaptive_volume" to "adaptive_volume",
+    "adaptive_volume_quiet" to "adaptive_volume_quiet_percent",
 )
 
 /**
@@ -147,6 +153,9 @@ internal interface LiveSettingHandlers {
     fun handleDashboardFullscreen(on: Boolean)
     fun handleAutoSleepTouchDelay(seconds: Int)
     fun handleRoomLightsPresence(on: Boolean)
+    fun handleRoomNoiseSensor(on: Boolean)
+    fun handleAdaptiveVolume(on: Boolean)
+    fun handleAdaptiveVolumeQuiet(percent: Int)
 }
 
 /** [this] as the kind [T] the [target] takes; any other kind is refused as an invalid value. */
@@ -222,6 +231,9 @@ internal fun dispatchLiveSetting(
         LiveSettingEffectOwner.DASHBOARD_FULLSCREEN -> handlers.handleDashboardFullscreen(on())
         LiveSettingEffectOwner.AUTO_SLEEP_TOUCH_DELAY -> handlers.handleAutoSleepTouchDelay(integer())
         LiveSettingEffectOwner.ROOM_LIGHTS_PRESENCE -> handlers.handleRoomLightsPresence(on())
+        LiveSettingEffectOwner.ROOM_NOISE_SENSOR -> handlers.handleRoomNoiseSensor(on())
+        LiveSettingEffectOwner.ADAPTIVE_VOLUME -> handlers.handleAdaptiveVolume(on())
+        LiveSettingEffectOwner.ADAPTIVE_VOLUME_QUIET -> handlers.handleAdaptiveVolumeQuiet(integer())
     }
 }
 

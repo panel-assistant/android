@@ -13137,6 +13137,66 @@
       "text": "Aus",
       "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
       "state": "machine-cross-checked"
+    },
+    "settings.adaptive_volume.help": {
+      "text": "Passt die Lautstärke der Antworten und Ansagen des Sprachassistenten über den Raumgeräuschsensor an. In einem ruhigen Raum sind sie leiser, in einem lauten Raum steigt ihre Lautstärke bis zur Panel-Lautstärke. Musik und andere Medien bleiben auf Panel-Lautstärke.\n\nWenn du die Panel-Lautstärke von Hand änderst, bleibt sie auf diesem Wert, bis es im Raum merklich lauter oder leiser wird. Der Raumgeräuschsensor muss eingeschaltet sein.",
+      "sourceHash": "ffb6e8c980c8cb053b49e473bbc8c6bc26c6ce7d8346558d627ee4391c664a7b",
+      "state": "machine-cross-checked"
+    },
+    "settings.adaptive_volume.label": {
+      "text": "Adaptive Sprachlautstärke",
+      "sourceHash": "9c1ddaa306738cfde61a3d40e9b132effbae6070dd8b00bd5adf724344960beb",
+      "state": "machine-cross-checked"
+    },
+    "settings.adaptive_volume.summary": {
+      "text": "Antworten und Ansagen in einem ruhigen Raum leiser ausgeben.",
+      "sourceHash": "16651b9610663fde38ff317f33229dd197272227407a8cef38503353da4f1d30",
+      "state": "machine-cross-checked"
+    },
+    "settings.adaptive_volume_quiet_percent.help": {
+      "text": "Lautstärke der Antworten und Ansagen in einem ruhigen Raum, in Prozent der Panel-Lautstärke. Wird es im Raum lauter, steigt sie bis zur vollen Panel-Lautstärke.",
+      "sourceHash": "91b2ffaf1ba14ff597c81b439032a7fa68ef75b2c1ce84e51fa8e04bad7db648",
+      "state": "machine-cross-checked"
+    },
+    "settings.adaptive_volume_quiet_percent.label": {
+      "text": "Adaptive Lautstärke, ruhiger Raum (%)",
+      "sourceHash": "5b8f89d5b8f90e9de59dcdbac8ef9a786a549f138c028bd9559275be775df9ee",
+      "state": "machine-cross-checked"
+    },
+    "settings.adaptive_volume_quiet_percent.summary": {
+      "text": "Antwortlautstärke im ruhigen Raum als Anteil der Panel-Lautstärke.",
+      "sourceHash": "1717234bce801923ed5a2436fec7f47c832394e10bc6b831e3bf61655e1ecb7d",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_level.help": {
+      "text": "Dezibel über dem eigenen Ruhepegel dieses Panels. Der Wert wird nur gemeldet, wenn der Raumgeräuschsensor eingeschaltet ist.",
+      "sourceHash": "fd9a08a5b7633b7ff658b1fdb36031147cda1d44f9efe336774c79cce0db4666",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_level.label": {
+      "text": "Raumgeräuschpegel",
+      "sourceHash": "f75786f7484899b2c7168d496cf9de951d5a95a187374b3b5f6785483d2873aa",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_level.summary": {
+      "text": "Geräuschpegel im Raum über dem Ruhepegel dieses Panels.",
+      "sourceHash": "a4a64caf719e33b02a107c2712619de86c440021dc70f5ac84e2a80e6584422e",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_sensor.help": {
+      "text": "Misst den Geräuschpegel im Raum in Dezibel über dem eigenen Ruhepegel dieses Panels und meldet den Messwert an Home Assistant.\n\nNur der Messwert verlässt das Panel. Es wird kein Ton aufgezeichnet oder übertragen. Wenn der Sprachassistent ausgeschaltet ist, wird das Mikrofon beim Einschalten des Sensors nur für die Messung aktiviert. Die eigenen Antworten und Ansagen des Panels fließen nicht in die Messung ein.",
+      "sourceHash": "9b0a0430525d3b7ae5e3c222d2eb5b3485f41b0b51e61e78f26c152502067524",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_sensor.label": {
+      "text": "Raumgeräuschsensor",
+      "sourceHash": "4e741024c9b091f60c1358ab12a04bfe36aa2089978cf4ee13badab064eb6a68",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_sensor.summary": {
+      "text": "Meldet den Geräuschpegel im Raum an Home Assistant.",
+      "sourceHash": "9e5c6111ac0af70e23e83f34e8f907a8a138207b67fb3432ee4d6cb878b67cc5",
+      "state": "machine-cross-checked"
     }
   }
 }

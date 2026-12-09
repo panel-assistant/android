@@ -188,6 +188,12 @@ internal fun interface AssistRunner {
     ): AssistOutcome
 }
 
+/**
+ * Panel Assistant's timer sound, sent as the announcement itself when a timer with no name rings
+ * (`TIMER_FINISHED_URL` in its assist_satellite.py). A chime: it never follows adaptive volume.
+ */
+internal fun isTimerSound(url: String): Boolean = url.substringBefore('?').endsWith("/timer_finished.flac")
+
 /** Something Home Assistant asked the panel to say, as the coordinator plays it. */
 internal data class VoiceAnnouncement(
     val url: String,
@@ -203,7 +209,13 @@ internal data class VoiceAnnouncement(
     val text: String? = null,
     /** Called once the announcement has played, or could not be; true when the owner stopped it. */
     val done: (stopped: Boolean) -> Unit,
-)
+) {
+    /**
+     * A ringing timer: Panel Assistant's timer sound alone, or before a named timer's name. It plays at the
+     * panel volume, never adapted, whether by URL or streamed (where the sound and the name are one stream).
+     */
+    val isTimer: Boolean get() = isTimerSound(url) || preannounceUrl?.let(::isTimerSound) == true
+}
 
 /**
  * Owns the voice assistant's lifecycle on the panel: arms the wake-word engine on the shared
@@ -687,11 +699,14 @@ class VoiceAssistantCoordinator internal constructor(
                             val stream = accepted.stream
                             if (stream != null) {
                                 // Panel Assistant's end decides whether to listen, within what the event allowed.
-                                if (!speaker.playStream(stream)) listens = false
+                                val played = if (accepted.isTimer) speaker.playStreamChime(stream) else speaker.playStream(stream)
+                                if (!played) listens = false
                             } else {
-                                accepted.preannounceUrl?.let { speaker.play(it) }
+                                // The chime follows its announcement's volume (maintainer, 2026-12-05: "Chime follows
+                                // the announcement volume"), as it must when streamed with the speech; a timer does not.
+                                accepted.preannounceUrl?.let { if (accepted.isTimer) speaker.playChime(it) else speaker.play(it) }
                                 coroutineContext.ensureActive()
-                                speaker.play(accepted.url)
+                                if (accepted.isTimer) speaker.playChime(accepted.url) else speaker.play(accepted.url)
                             }
                         }
                         finishActiveAnnouncement(request, retire = played.isFailure)
@@ -794,6 +809,16 @@ class VoiceAssistantCoordinator internal constructor(
         override suspend fun playStream(streamId: String): Boolean {
             stop.playbackStarted()
             return playback.playStream(streamId)
+        }
+
+        override suspend fun playChime(url: String) {
+            stop.playbackStarted()
+            playback.playChime(url)
+        }
+
+        override suspend fun playStreamChime(streamId: String): Boolean {
+            stop.playbackStarted()
+            return playback.playStreamChime(streamId)
         }
 
         override fun silence() = playback.silence()

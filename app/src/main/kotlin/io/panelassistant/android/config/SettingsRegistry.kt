@@ -1066,6 +1066,45 @@ object SettingsRegistry {
             label = "Stop word", default = "true", scope = Scope.DEVICE,
             availableWhen = { it.microphone.offered },
         ),
+        // Room noise (maintainer, 2026-12-04): its own opt-in, off by default and independent of voice. Only the
+        // level leaves the panel; no audio is stored or sent.
+        SettingSpec(
+            key = "room_noise_sensor", type = SettingType.BOOL, group = "Voice",
+            tier = Tier.BASIC, summary = "Report how loud the room is to Home Assistant.",
+            label = "Room noise sensor", default = "false", scope = Scope.DEVICE,
+            liveApply = true,
+            help = "Measures how loud the room is, in decibels above this panel's own quiet level, and reports the number to Home Assistant.\n\nOnly the number leaves the panel: no sound is recorded or sent. When voice is off, turning this on opens the microphone for the measurement alone. The panel's own replies and announcements are left out of the reading.",
+            availableWhen = { it.microphone.offered },
+            ha = haEntity("switch", "room_noise_sensor") {
+                entityCategory("config")
+            },
+        ),
+        SettingSpec(
+            key = "adaptive_volume", type = SettingType.BOOL, group = "Voice",
+            tier = Tier.BASIC, summary = "Speak replies and announcements more softly in a quiet room.",
+            label = "Adaptive voice volume", default = "false", scope = Scope.DEVICE,
+            liveApply = true,
+            help = "Uses the room noise sensor to set the volume of the assistant's replies and announcements: softer in a quiet room, up to the panel volume in a noisy one. Music and other media stay at the panel volume.\n\nChanging the panel volume by hand holds it until the room gets noticeably louder or quieter. Needs the room noise sensor on.",
+            availableWhen = { it.microphone.offered },
+            ha = haEntity("switch", "adaptive_volume") {
+                entityCategory("config")
+            },
+        ),
+        SettingSpec(
+            key = "adaptive_volume_quiet_percent", type = SettingType.INT, group = "Voice",
+            tier = Tier.ADVANCED, summary = "Reply volume in a quiet room, as a share of the panel volume.",
+            label = "Adaptive volume in a quiet room (%)", default = "40", min = 0.0, max = 100.0, step = 5.0,
+            scope = Scope.DEVICE,
+            liveApply = true,
+            help = "How loud replies and announcements are in a quiet room, as a percentage of the panel volume. They rise to the full panel volume as the room gets louder.",
+            availableWhen = { it.microphone.offered },
+        ).let { spec ->
+            spec.copy(ha = haEntity("number", "adaptive_volume_quiet") {
+                range(requireNotNull(spec.min).toInt(), requireNotNull(spec.max).toInt(), 5)
+                unit("%")
+                entityCategory("config")
+            })
+        },
         // Wake clips (protocol section 29): an end time, never a switch, so collection always stops by itself.
         SettingSpec(
             key = "voice_wake_clips_until", type = SettingType.LONG, group = "Voice", picker = "voice_wake_clips",
@@ -1116,6 +1155,18 @@ object SettingsRegistry {
             ha = haEntity("sensor", "illuminance", readOnly = true, periodicRefresh = true) {
                 deviceClass("illuminance")
                 unit("lx")
+                stateClass("measurement")
+            },
+        ),
+        SettingSpec(
+            key = "room_noise_level", type = SettingType.INT, group = "Sensors",
+            tier = Tier.BASIC, summary = "How loud the room is, above this panel's quiet level.",
+            label = "Room noise level", default = "",
+            help = "Decibels above this panel's own quiet level. Reported only while the Room noise sensor setting is on.",
+            haExposedByDefault = true,
+            availableWhen = { it.microphone.offered },
+            ha = haEntity("sensor", "room_noise_level", readOnly = true) {
+                unit("dB")
                 stateClass("measurement")
             },
         ),

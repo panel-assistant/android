@@ -13137,6 +13137,66 @@
    "text": "Ця панель",
    "sourceHash": "07b0bb2d72884e16eacd20c0500f0118952f2b0c04adfd3827b66e4286178bf4",
    "state": "machine-cross-checked"
+  },
+  "settings.adaptive_volume.help": {
+   "text": "Використовує датчик шуму в кімнаті, щоб регулювати гучність відповідей і оголошень помічника. У тихій кімнаті вони звучать тихіше, а в галасливій можуть досягати поточної гучності панелі. Музика й інші медіа відтворюються з гучністю панелі.\n\nПісля ручної зміни гучності панелі вибрана гучність зберігається, доки в кімнаті не стане помітно гучніше або тихіше. Датчик шуму в кімнаті має бути ввімкнений.",
+   "sourceHash": "ffb6e8c980c8cb053b49e473bbc8c6bc26c6ce7d8346558d627ee4391c664a7b",
+   "state": "machine-cross-checked"
+  },
+  "settings.adaptive_volume.label": {
+   "text": "Адаптивна гучність голосу",
+   "sourceHash": "9c1ddaa306738cfde61a3d40e9b132effbae6070dd8b00bd5adf724344960beb",
+   "state": "machine-cross-checked"
+  },
+  "settings.adaptive_volume.summary": {
+   "text": "У тихій кімнаті відповіді й оголошення звучать тихіше.",
+   "sourceHash": "16651b9610663fde38ff317f33229dd197272227407a8cef38503353da4f1d30",
+   "state": "machine-cross-checked"
+  },
+  "settings.adaptive_volume_quiet_percent.help": {
+   "text": "Гучність відповідей і оголошень у тихій кімнаті у відсотках від гучності панелі. Зі зростанням шуму в кімнаті вона підвищується до поточної гучності панелі.",
+   "sourceHash": "91b2ffaf1ba14ff597c81b439032a7fa68ef75b2c1ce84e51fa8e04bad7db648",
+   "state": "machine-cross-checked"
+  },
+  "settings.adaptive_volume_quiet_percent.label": {
+   "text": "Адаптивна гучність у тихій кімнаті (%)",
+   "sourceHash": "5b8f89d5b8f90e9de59dcdbac8ef9a786a549f138c028bd9559275be775df9ee",
+   "state": "machine-cross-checked"
+  },
+  "settings.adaptive_volume_quiet_percent.summary": {
+   "text": "Гучність відповідей у тихій кімнаті як частка від гучності панелі.",
+   "sourceHash": "1717234bce801923ed5a2436fec7f47c832394e10bc6b831e3bf61655e1ecb7d",
+   "state": "machine-cross-checked"
+  },
+  "settings.room_noise_level.help": {
+   "text": "Кількість децибелів понад рівень, який ця панель вимірює в тиші. Значення надсилається лише тоді, коли ввімкнено параметр «Датчик шуму в кімнаті».",
+   "sourceHash": "fd9a08a5b7633b7ff658b1fdb36031147cda1d44f9efe336774c79cce0db4666",
+   "state": "machine-cross-checked"
+  },
+  "settings.room_noise_level.label": {
+   "text": "Рівень шуму в кімнаті",
+   "sourceHash": "f75786f7484899b2c7168d496cf9de951d5a95a187374b3b5f6785483d2873aa",
+   "state": "machine-cross-checked"
+  },
+  "settings.room_noise_level.summary": {
+   "text": "Наскільки шум у кімнаті перевищує рівень, виміряний панеллю в тиші.",
+   "sourceHash": "a4a64caf719e33b02a107c2712619de86c440021dc70f5ac84e2a80e6584422e",
+   "state": "machine-cross-checked"
+  },
+  "settings.room_noise_sensor.help": {
+   "text": "Вимірює шум у кімнаті в децибелах понад рівень, який ця панель вимірює в тиші, і надсилає значення до Home Assistant.\n\nПанель надсилає лише виміряне значення. Звук не записується й не надсилається. Якщо голосовий помічник вимкнений, увімкнення датчика активує мікрофон лише для вимірювання. Відповіді й оголошення самої панелі не враховуються.",
+   "sourceHash": "9b0a0430525d3b7ae5e3c222d2eb5b3485f41b0b51e61e78f26c152502067524",
+   "state": "machine-cross-checked"
+  },
+  "settings.room_noise_sensor.label": {
+   "text": "Датчик шуму в кімнаті",
+   "sourceHash": "4e741024c9b091f60c1358ab12a04bfe36aa2089978cf4ee13badab064eb6a68",
+   "state": "machine-cross-checked"
+  },
+  "settings.room_noise_sensor.summary": {
+   "text": "Надсилає рівень шуму в кімнаті до Home Assistant.",
+   "sourceHash": "9e5c6111ac0af70e23e83f34e8f907a8a138207b67fb3432ee4d6cb878b67cc5",
+   "state": "machine-cross-checked"
   }
  }
 }

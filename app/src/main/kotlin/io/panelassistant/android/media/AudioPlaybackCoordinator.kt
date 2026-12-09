@@ -28,10 +28,16 @@ internal fun interface AudioPlaybackRunFactory {
     fun create(url: String): AudioPlaybackRun
     fun createSpeech(url: String): AudioPlaybackRun = create(url)
 
+    /** A timer's sound, played like speech but never adapted to the room's noise. */
+    fun createChime(url: String): AudioPlaybackRun = createSpeech(url)
+
     fun createNotification(url: String?, route: NotificationAudioRoute, canStart: () -> Boolean): AudioPlaybackRun =
         throw UnsupportedOperationException("this panel has no notification audio")
 
     /** Speech Panel Assistant streams as [streamId]: held until that stream's end. */
+    /** As [createStream], for a streamed chime (a timer), which keeps the panel volume. */
+    fun createStreamChime(streamId: String): AudioPlaybackRun = createStream(streamId)
+
     fun createStream(streamId: String): AudioPlaybackRun =
         throw UnsupportedOperationException("this panel has no voice stream")
 
@@ -87,6 +93,7 @@ internal class AudioPlaybackCoordinator(
         val stream: String? = null,
         val notification: Notification? = null,
         val completion: CompletableDeferred<Completion>? = null,
+        val adaptive: Boolean = speech,
     )
 
     private data class Notification(
@@ -171,9 +178,9 @@ internal class AudioPlaybackCoordinator(
 
     /** Assist waits for this request's own result, even if newer audio changes the visible snapshot. */
     @Synchronized
-    fun submitTrackedSpeech(url: String, streamId: String? = null): Playback? {
+    fun submitTrackedSpeech(url: String, streamId: String? = null, adaptive: Boolean = true): Playback? {
         val completion = CompletableDeferred<Completion>()
-        val request = admit(url, true, streamId, completion = completion) ?: return null
+        val request = admit(url, true, streamId, completion = completion, adaptive = adaptive) ?: return null
         return Playback(request.generation, completion)
     }
 
@@ -203,9 +210,10 @@ internal class AudioPlaybackCoordinator(
         stream: String?,
         notification: Notification? = null,
         completion: CompletableDeferred<Completion>? = null,
+        adaptive: Boolean = speech,
     ): Request? {
         if (closed) return null
-        val request = Request(++generation, url, speech, stream, notification, completion)
+        val request = Request(++generation, url, speech, stream, notification, completion, adaptive)
         if (notification == null) {
             replaceQueued(request)
             snapshot = Snapshot(State.QUEUED, request.generation)
@@ -333,8 +341,9 @@ internal class AudioPlaybackCoordinator(
                                     (route == NotificationAudioRoute.MEDIA || route == currentRoute)
                             }
                         }
-                        request.stream != null -> factory.createStream(request.stream)
-                        request.speech -> factory.createSpeech(request.url)
+                        request.stream != null ->
+                            if (request.adaptive) factory.createStream(request.stream) else factory.createStreamChime(request.stream)
+                        request.speech -> if (request.adaptive) factory.createSpeech(request.url) else factory.createChime(request.url)
                         else -> factory.create(request.url)
                     }
                 } catch (error: Throwable) {

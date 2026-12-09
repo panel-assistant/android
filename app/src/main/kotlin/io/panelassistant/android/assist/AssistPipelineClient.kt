@@ -63,11 +63,17 @@ internal fun interface AssistTransport {
 internal fun interface AssistPlayback {
     suspend fun play(url: String)
 
+    /** Play a timer's sound: as [play], but never adapted to the room's noise. */
+    suspend fun playChime(url: String) = play(url)
+
     /**
      * Hold for the stream [streamId] Panel Assistant plays until it ends; returns its end's `listen_after`.
      */
     suspend fun playStream(streamId: String): Boolean =
         throw AssistPlaybackException(AssistPipelineClient.CODE_PLAYBACK_FAILED, "This panel has no voice stream")
+
+    /** As [playStream], for a stream that is a chime (a timer): never adapted to the room's noise. */
+    suspend fun playStreamChime(streamId: String): Boolean = playStream(streamId)
 
     /** Retire accepted streamed speech whose announcement has not submitted its playback yet. */
     fun retireStream(streamId: String) {}

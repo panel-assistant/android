@@ -21,7 +21,8 @@ class VoiceSettingsSpecTest {
     private val captureDownmix = requireNotNull(SettingsRegistry.spec("voice_capture_downmix"))
 
     private val everyMicrophoneGatedVoiceSpec =
-        listOf(voiceEnabled, wakeWords, pipelines, audioSource, sensitivity, micGain, stopWord, captureRate, captureChannels, captureDownmix)
+        listOf(voiceEnabled, wakeWords, pipelines, audioSource, sensitivity, micGain, stopWord, captureRate, captureChannels, captureDownmix) +
+            listOf("room_noise_sensor", "adaptive_volume", "adaptive_volume_quiet_percent").map { requireNotNull(SettingsRegistry.spec(it)) }
 
     @Test fun `every voice setting is offered wherever a microphone is present, proven or not, and lives in the Voice group`() {
         val expected = mapOf(

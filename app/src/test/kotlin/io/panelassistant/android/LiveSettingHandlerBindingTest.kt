@@ -45,6 +45,9 @@ class LiveSettingHandlerBindingTest {
         override fun handleDashboardFullscreen(on: Boolean) = record("handleDashboardFullscreen", on)
         override fun handleAutoSleepTouchDelay(seconds: Int) = record("handleAutoSleepTouchDelay", seconds)
         override fun handleRoomLightsPresence(on: Boolean) = record("handleRoomLightsPresence", on)
+        override fun handleRoomNoiseSensor(on: Boolean) = record("handleRoomNoiseSensor", on)
+        override fun handleAdaptiveVolume(on: Boolean) = record("handleAdaptiveVolume", on)
+        override fun handleAdaptiveVolumeQuiet(percent: Int) = record("handleAdaptiveVolumeQuiet", percent)
     }
 
     /** The typed value the HTTP config route hands the dispatcher for a normalized [value]. */
@@ -130,6 +133,9 @@ class LiveSettingHandlerBindingTest {
             Case("dashboard_fullscreen", "false", expected = invocation("handleDashboardFullscreen", false)),
             Case("auto_sleep_touch_delay_seconds", "45", expected = invocation("handleAutoSleepTouchDelay", 45)),
             Case("room_lights_presence", "true", expected = invocation("handleRoomLightsPresence", true)),
+            Case("room_noise_sensor", "true", expected = invocation("handleRoomNoiseSensor", true)),
+            Case("adaptive_volume", "true", expected = invocation("handleAdaptiveVolume", true)),
+            Case("adaptive_volume_quiet_percent", "35", expected = invocation("handleAdaptiveVolumeQuiet", 35)),
         )
 
         assertEquals(LiveSettingEffectOwner.settingKeys, cases.mapTo(linkedSetOf()) { it.key })
@@ -183,6 +189,9 @@ class LiveSettingHandlerBindingTest {
             "dashboard_fullscreen" to "dashboard_fullscreen",
             "auto_sleep_touch_delay" to "auto_sleep_touch_delay_seconds",
             "room_lights_presence" to "room_lights_presence",
+            "room_noise_sensor" to "room_noise_sensor",
+            "adaptive_volume" to "adaptive_volume",
+            "adaptive_volume_quiet" to "adaptive_volume_quiet_percent",
         )
 
         assertEquals(expected, externalLiveSettingOwners)

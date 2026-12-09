@@ -60,8 +60,17 @@ internal class AnnouncementLanePlayback(
         await(audio.submitTrackedSpeech(url))
     }
 
+    override suspend fun playChime(url: String) {
+        await(audio.submitTrackedSpeech(url, adaptive = false))
+    }
+
     override suspend fun playStream(streamId: String): Boolean {
         await(audio.submitTrackedSpeech("", streamId))
+        return audio.streamEnded(streamId)?.listenAfter == true
+    }
+
+    override suspend fun playStreamChime(streamId: String): Boolean {
+        await(audio.submitTrackedSpeech("", streamId, adaptive = false))
         return audio.streamEnded(streamId)?.listenAfter == true
     }
 
@@ -163,14 +172,19 @@ internal class ConfiguredMicrophoneSource(
         return (current as? MicrophoneSourceLifecycle)?.shutdown(timeoutMs) ?: true
     }
 
-    /** Held by anything other than the wake word or an Assist run, which start() releases and re-takes. */
+    /**
+     * Held by anything other than the wake word, an Assist run or room noise, which the voice restart
+     * releases and re-takes.
+     */
     private fun MicState.heldBeyondStart(): Boolean = when (this) {
-        is MicState.Open -> holders.any { it.purpose != MicPurpose.WAKE_WORD && it.purpose != MicPurpose.ASSIST }
-        is MicState.Error -> holders.any { it.purpose != MicPurpose.WAKE_WORD && it.purpose != MicPurpose.ASSIST }
+        is MicState.Open -> holders.any { it.purpose !in RESTARTED_HOLDERS }
+        is MicState.Error -> holders.any { it.purpose !in RESTARTED_HOLDERS }
         MicState.Closed -> false
     }
 
     companion object {
+        private val RESTARTED_HOLDERS = setOf(MicPurpose.WAKE_WORD, MicPurpose.ASSIST, MicPurpose.NOISE)
+
         fun audioSourceFor(setting: String?): Int = CaptureRoute.audioSourceFor(setting)
 
         /** A source keyed on the audio source setting alone, every other part of the route at its default. */

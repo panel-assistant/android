@@ -81,6 +81,7 @@ class EffectiveIntegerProjectionTest {
         "dashboard_idle_return_min" -> config.dashboardIdleReturnMin
         "dashboard_zoom" -> config.dashboardZoom
         "voice_mic_gain_db" -> config.voiceMicGainDb
+        "adaptive_volume_quiet_percent" -> config.adaptiveVolumeQuietPercent
         else -> error("Missing typed runtime control for $key")
     }
 

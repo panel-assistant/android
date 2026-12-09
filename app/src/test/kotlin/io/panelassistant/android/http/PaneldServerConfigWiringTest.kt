@@ -15,7 +15,7 @@ class PaneldServerConfigWiringTest {
             "cpu_governor", "dashboard_fullscreen", "dashboard_idle_return_min", "dashboard_theme", "ha_area", "home_dashboard", "kiosk_lock",
             "navbar_mode", "network_adb", "presence_mode", "prevent_idle_dim", "room_lights_presence", "silence_boot_chime",
             "touch_sound", "voice_enabled", "wake_on_wave", "watchdog_enabled",
-            "zigbee_router",
+            "zigbee_router", "room_noise_sensor", "adaptive_volume", "adaptive_volume_quiet_percent",
         )
 
         assertEquals(expectedKeys, registryKeys.toSet())
