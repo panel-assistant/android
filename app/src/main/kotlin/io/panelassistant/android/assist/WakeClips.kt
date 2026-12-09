@@ -242,6 +242,12 @@ internal class WakeClips @JvmOverloads constructor(
             listener.onReset()
         }
 
+        // Back from a turn: the clip starts afresh, and the listener hears a resume, not a restart and its warm-up.
+        override fun onResumed() {
+            restart()
+            listener.onResumed()
+        }
+
         private fun restart() {
             filled = 0
             next = 0

@@ -1723,7 +1723,7 @@ class VoiceAssistantCoordinatorTest {
      * The real capture fan-out, the real microWakeWord engine and detector and the real coordinator, fed
      * 10 ms frames whose capture timestamps the test sets, so the time a turn takes can pass between frames.
      */
-    private inner class ListenerRig(memory: Int = 40) : AutoCloseable {
+    private inner class ListenerRig(memory: Int = 40, clips: WakeClips? = null) : AutoCloseable {
         val phrase = ShortArray(MicrophoneSource.SAMPLES_PER_FRAME) { 1000 }
         val stopWord = ShortArray(MicrophoneSource.SAMPLES_PER_FRAME) { 2000 }
         val silence = ShortArray(MicrophoneSource.SAMPLES_PER_FRAME)
@@ -1764,6 +1764,7 @@ class VoiceAssistantCoordinatorTest {
             foregroundMicrophone = { true },
             state = state,
             stopWordModel = { LoadedWakeWordModel(model("stop", "Stop", window = 1), WordScorer(stopWord)) },
+            wakeClips = clips,
         )
 
         fun say(samples: ShortArray, frames: Int = 1) = repeat(frames) {
@@ -1882,6 +1883,19 @@ class VoiceAssistantCoordinatorTest {
     /** Clearing what the listener held must not make it deaf: the phrase said as a reply ends still wakes it. */
     @Test
     fun `the phrase said as a reply ends starts the next turn`() = ListenerRig().use { phraseAsReplyEnds(it) }
+
+    /** The wake-clip tap sits between the lease and the listener, so a resume has to pass through it as a resume. */
+    @Test
+    fun `the phrase said as a reply ends starts the next turn while wake clips are collected`() {
+        val dir = java.nio.file.Files.createTempDirectory("wake-clips").toFile()
+        try {
+            val clips = WakeClips(dir, until = { Long.MAX_VALUE }, versionCode = 1, sync = {}, configuredOwner = { "owner" }, nanoTime = { 0L })
+                .apply { consentChanged(); grant(true, "owner") }
+            ListenerRig(clips = clips).use { phraseAsReplyEnds(it) }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 
     private fun phraseAsReplyEnds(rig: ListenerRig) {
         rig.c.start()
