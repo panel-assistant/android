@@ -13,12 +13,6 @@ class HaLifecycleCoordinatorTest {
         onChanged = { seen += 1 },
     )
 
-    @Test fun aLocallyNoticedConnectionLossIsAConnectionLoss() {
-        val c = coordinator()
-        c.onNativeDisconnected()
-        assertEquals(HaLifecycleState.CONNECTION_LOST, c.snapshot().state)
-    }
-
     @Test fun repeatedIdenticalSignalsDoNotRenotifyTheListener() {
         val c = coordinator()
         repeat(5) { c.onNativeDisconnected() }

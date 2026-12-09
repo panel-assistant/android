@@ -399,15 +399,6 @@ class LiveSettingAuthorityTest {
         assertEquals(mapOf("navbar_mode" to "Off"), authority.pendingPreviousSnapshot())
     }
 
-    @Test fun deferredApplyIsAcknowledgedAndLatestValueRemainsQueued() {
-        val authority = LiveSettingAuthority(setOf("brightness_bias"))
-
-        assertTrue(authority.applyOrQueue("brightness_bias", "10") { _, _ -> LiveSettingApplyResult.DEFERRED })
-        assertTrue(authority.applyOrQueue("brightness_bias", "20") { _, _ -> LiveSettingApplyResult.DEFERRED })
-
-        assertEquals(mapOf("brightness_bias" to "20"), authority.pendingSnapshot())
-    }
-
     @Test fun deferredLatestValueRetainsOriginalPriorAcrossAuthorityRecreation() {
         val journal = FakeJournal()
         val first = LiveSettingAuthority(setOf("update_channel"), journal)

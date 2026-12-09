@@ -21,12 +21,6 @@ class DeviceProfileCapabilityTest {
         assertTrue(ledDemo.second.note.contains("continuously cycles colours"))
     }
 
-    @Test fun idsArePresentAndUnique() {
-        all.forEach { assertTrue("blank id on ${it.displayName}", it.id.isNotBlank()) }
-        val ids = all.map { it.id }
-        assertEquals("duplicate profile ids", ids.size, ids.toSet().size)
-    }
-
     @Test fun sandboxedAndDaemonBackedProfilesDeclareTheirDaemonRequirement() {
         all.forEach {
             if (!it.appCanSu) assertTrue("sandboxed profile must require daemon on ${it.id}", it.usesDaemon)

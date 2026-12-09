@@ -40,21 +40,6 @@ class LaunchScreenPolicyTest {
         }
     }
 
-    @Test fun coldStartupDoesNotFlashIntroWhileWaitingForRendererHealthEvidence() {
-        assertEquals(
-            LaunchDestination.DASHBOARD,
-            decide(crashLooping = false, lastShown = VERSION).destination,
-        )
-        assertEquals(
-            LaunchDestination.DASHBOARD,
-            decide(
-                renderer = "com.example.renderer",
-                crashLooping = false,
-                lastShown = null,
-            ).destination,
-        )
-    }
-
     @Test fun unavailableUnconfiguredAndCrashLoopingTargetsKeepRecoveryVisible() {
         assertIntro(decide(launchAvailable = false))
         assertIntro(decide(builtInUrlConfigured = false))

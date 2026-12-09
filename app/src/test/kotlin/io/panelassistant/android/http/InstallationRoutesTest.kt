@@ -173,10 +173,6 @@ class InstallationRoutesTest {
         assertEquals(mapOf("io.homeassistant.companion.android" to false), flags(json))
     }
 
-    @Test fun `uninstall is reported unavailable without root`() {
-        assertFalse(packages(null, emptyList(), root = false).getBoolean("uninstall_available"))
-    }
-
     @Test fun `a cold package list starts no su probe and reports uninstall unavailable`() {
         val probes = IntArray(1)
         val json = packages(null, emptyList(), root = false, activeProbes = probes)

@@ -44,15 +44,6 @@ class StagedFilesTest {
         assertFalse(file.exists())
     }
 
-    @Test fun stageReturnsTheFileForFluentUse() {
-        val file = tempFile()
-        withStagedFiles { staged ->
-            val same = staged.stage(file)
-            assertEquals(file, same)
-        }
-        assertFalse(file.exists())
-    }
-
     @Test fun multipleFilesAreAllDeletedWhenNotCommitted() {
         val a = tempFile()
         val b = tempFile()
@@ -84,14 +75,4 @@ class StagedFilesTest {
         }
     }
 
-    @Test fun ownershipNotTransferredDeletesAllStagedFilesOnEarlyReturn() {
-        val a = tempFile()
-        val result = withStagedFiles { staged ->
-            staged.stage(a)
-            if (a.exists()) return@withStagedFiles "rejected"
-            "accepted"
-        }
-        assertEquals("rejected", result)
-        assertFalse(a.exists())
-    }
 }

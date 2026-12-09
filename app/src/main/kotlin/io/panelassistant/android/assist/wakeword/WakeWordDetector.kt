@@ -85,8 +85,6 @@ class WakeWordDetector(
         slots = models.map(::Slot)
     }
 
-    val modelIds: List<String> get() = slots.map { it.model.config.id }
-
     /**
      * The owner's wake-word test reads the live scores here rather than running a second scorer, which a
      * PX30 could not afford. Set from another thread; null when nothing is listening to the scores.

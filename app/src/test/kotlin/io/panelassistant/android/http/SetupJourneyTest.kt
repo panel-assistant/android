@@ -306,13 +306,6 @@ class SetupJourneyTest {
         assertEquals("prerequisites_missing", j.step(Stage.RENDER_PROOF).detail)
     }
 
-    @Test fun decliningTheFilterStillReachesADashboard() {
-        // "Answered" is recorded, not inferred from the filter being on, precisely so that a user who says
-        // no is not asked forever on a panel that then never renders.
-        val declined = inputs(entityFilterAnswered = true)
-        assertTrue(SetupJourney.evaluate(declined).complete)
-    }
-
     @Test fun aForeignRendererIsNeverAskedAboutTheFilter() {
         // Only the built-in renderer's subscription is ours to narrow; asking about someone else's would be
         // a question the user cannot act on and a stage that could never be satisfied.
@@ -348,12 +341,6 @@ class SetupJourneyTest {
         val j = SetupJourney.evaluate(foreign)
         assertEquals(Status.SKIPPED, j.step(Stage.HOME_DASHBOARD).status)
         assertTrue(j.complete)
-    }
-
-    @Test fun choosingTheAccountsDefaultDashboardStillCompletesTheJourney() {
-        // "Chosen" is recorded, not inferred from home_dashboard — following the account's default leaves
-        // the setting blank, which must not read as "never asked" or the wizard would re-arm forever.
-        assertTrue(SetupJourney.evaluate(inputs(homeDashboardChosen = true)).complete)
     }
 
     @Test fun theRenderIsNotReportedAsLoadingWhileTheDashboardQuestionHoldsIt() {

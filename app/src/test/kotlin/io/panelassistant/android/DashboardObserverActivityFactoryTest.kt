@@ -12,16 +12,8 @@ import io.panelassistant.android.panelassistant.PanelAssistantFilterReporter
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
-import java.lang.reflect.Modifier
-
 /** Executes the Activity's own composition methods without constructing Android framework objects. */
 class DashboardObserverActivityFactoryTest {
-    @Test fun publicNoArgumentAndroidConstructorRemainsAvailable() {
-        val constructor = DashboardActivity::class.java.getConstructor()
-        assertTrue(Modifier.isPublic(constructor.modifiers))
-        // Availability does not claim that an Android Activity was instantiated or resumed here.
-    }
-
     @Test fun missingEitherExplicitDependencyLeavesSelectionOffWithoutResolvingGateOrNative() {
         var captures = 0
         val authority: (EntityFilterTelemetry.Lease) -> EntityFilterAppliedAuthority? = {

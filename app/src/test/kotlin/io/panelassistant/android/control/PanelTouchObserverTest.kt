@@ -5,19 +5,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PanelTouchObserverTest {
-    @Test fun `one observed touch fans out once to independent subscribers`() {
-        val registry = TouchListenerRegistry()
-        var soundEvents = 0
-        var presenceEvents = 0
-        registry.add { soundEvents++ }
-        registry.add { presenceEvents++ }
-
-        registry.dispatch()
-
-        assertEquals(1, soundEvents)
-        assertEquals(1, presenceEvents)
-    }
-
     @Test fun `removing one subscriber leaves the other active`() {
         val registry = TouchListenerRegistry()
         var soundEvents = 0

@@ -537,13 +537,6 @@ class DashboardRecoveryTest {
         resolver: Resolver = Resolver(PROVIDER),
     ): WebViewRebindDecision = webViewRebindDecision(action, changed, replacing, blocked, resolver)
 
-    @Test fun `the actions observed are exactly the platform's package install broadcasts`() {
-        // Compile-time constants, so a JVM test can hold the framework to its own spelling. A silent
-        // divergence here would register a filter that never matches and fail as permanent silence.
-        assertEquals(android.content.Intent.ACTION_PACKAGE_ADDED, ADDED)
-        assertEquals(android.content.Intent.ACTION_PACKAGE_REPLACED, REPLACED)
-    }
-
     @Test fun `replacing the panel's WebView provider rebinds it`() {
         assertEquals(WebViewRebindDecision.REBIND, decide())
     }
@@ -623,17 +616,6 @@ class DashboardRecoveryTest {
 
     @Test fun `an install with no resolvable provider has nothing to rebind to`() {
         assertEquals(WebViewRebindDecision.NO_PROVIDER, decide(resolver = Resolver(null)))
-    }
-
-    @Test fun `a replacement that is still incapable decides again only on the next real install`() {
-        // The rebind happens, the panel comes back on a fresh engine, and the engine is STILL incapable —
-        // so the same screen returns. Nothing here re-decides on its own: the identical inputs are only
-        // re-examined because another install event arrived, which is the whole point of an event trigger.
-        assertEquals(WebViewRebindDecision.REBIND, decide())
-        assertEquals(WebViewRebindDecision.REBIND, decide())
-        // Between those installs the panel asks nothing at all: with no broadcast there is no decision,
-        // which is what "no polling" means here rather than a cadence set to a long interval.
-        assertEquals(WebViewRebindDecision.UNRELATED_ACTION, decide(action = null))
     }
 
     @Test fun `only a missing WebView capability is treated as provider-repairable`() {

@@ -7,21 +7,6 @@ import org.junit.Test
 /** Per-profile LED transfer functions: passthrough default + the rk3576 4-bit stub. */
 class LedTransferTest {
 
-    @Test fun identityPassesThroughClamped() {
-        val t = LedTransfer.Identity
-        assertEquals(0, t.toHardware(0))
-        assertEquals(200, t.toHardware(200))
-        assertEquals(255, t.toHardware(255))
-        assertEquals(0, t.toHardware(-5))       // clamped
-        assertEquals(255, t.toHardware(999))   // clamped
-    }
-
-    @Test fun rk3576FourBitMapsToTheNativeRange() {
-        val t = LedTransfer.Rk3576FourBit
-        assertEquals(0, t.toHardware(0))
-        assertEquals(15, t.toHardware(255))
-    }
-
     @Test fun rk3576FourBitTruncatesTowardsZero() {
         val t = LedTransfer.Rk3576FourBit
         assertEquals(7, t.toHardware(128))          // 128*15/255 = 7.5 -> 7

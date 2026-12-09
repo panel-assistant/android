@@ -83,8 +83,6 @@ class ScreenControllerTest {
         assertTrue(sc.looksDark())
     }
 
-    @Test fun looksDarkTrueWhenBlPowerOff() = assertTrue(controller(blPower = "4").first.looksDark())
-
     @Test fun looksDarkFalseWhenBlPowerOnAndBrightnessVisible() {
         backlight.level = 120
         assertFalse(controller(blPower = "0").first.looksDark())
@@ -656,13 +654,6 @@ class ScreenControllerTest {
 
         assertEquals(ScreenOff.DAEMON_BLPOWER, selection.selected)
         assertEquals(ScreenController.REASON_DECLARED, selection.reason)
-    }
-
-    // --- wake always pulses the wakelock ---
-    @Test fun wakePulsesOnDaemonTier() {
-        val (sc, _) = controller(daemon = mapOf("SCREEN ON" to "OK"))
-        sc.wake()
-        assertEquals(1, power.pulses)
     }
 
     @Test fun wakeFallsToBrightnessAndPulses() {

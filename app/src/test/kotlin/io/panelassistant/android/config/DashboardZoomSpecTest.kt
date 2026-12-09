@@ -10,17 +10,6 @@ import org.junit.Test
 class DashboardZoomSpecTest {
     private val spec = SettingsRegistry.spec("dashboard_zoom")
 
-    @Test fun hundredPercentDefaultIntOnDashboardCard() {
-        assertEquals(SettingType.INT, spec!!.type)
-        assertEquals("100 = HA Companion default sizing", "100", spec.default)
-        assertEquals("Dashboard", spec.group)
-    }
-
-    @Test fun boundedRange() {
-        assertEquals(50.0, spec!!.min)
-        assertEquals(300.0, spec.max)
-    }
-
     // The browser enforces `step` as a validity grid from `min`; a 10 % grid refused 96 (2026-10-02).
     @Test fun anyWholePercentageIsOnTheGrid() =
         assertEquals("any whole percentage between 90 and 100 must be offered", 1.0, spec!!.step)

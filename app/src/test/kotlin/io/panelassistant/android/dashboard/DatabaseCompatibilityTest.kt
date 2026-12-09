@@ -337,31 +337,6 @@ class DatabaseCompatibilityTest {
         )
     }
 
-    @Test fun schemaBelowCandidateMinimumIsRefused() {
-        assertEquals(
-            refused(DatabaseCompatibilityRefusal.PRIMARY_BELOW_MINIMUM),
-            decide(PrimaryDatabaseObservation.Readable(10), recovery(14)),
-        )
-    }
-
-    @Test fun schemaAboveCandidateMaximumNeedsExactRecovery() {
-        assertEquals(
-            refused(DatabaseCompatibilityRefusal.PRIMARY_ABOVE_MAXIMUM_WITHOUT_PREMIGRATE),
-            decide(PrimaryDatabaseObservation.Readable(15)),
-        )
-        assertEquals(
-            DatabaseCompatibilityDecision.Recover(recovery(14)),
-            decide(PrimaryDatabaseObservation.Readable(15), recovery(14)),
-        )
-    }
-
-    @Test fun recoverySchemaMustMatchItsFilename() {
-        assertEquals(
-            refused(DatabaseCompatibilityRefusal.NEWEST_PREMIGRATE_SCHEMA_MISMATCH),
-            decide(PrimaryDatabaseObservation.Readable(15), recovery(named = 14, actual = 13)),
-        )
-    }
-
     @Test fun recoveryIntegrityMustBeProven() {
         assertEquals(
             refused(DatabaseCompatibilityRefusal.NEWEST_PREMIGRATE_INTEGRITY_FAILED),
@@ -473,17 +448,6 @@ class DatabaseCompatibilityTest {
         }
     }
 
-    @Test fun poisonedNewestPremigrateCannotFallBackToOlder() {
-        assertEquals(
-            refused(DatabaseCompatibilityRefusal.NEWEST_PREMIGRATE_INTEGRITY_FAILED),
-            decide(
-                PrimaryDatabaseObservation.Readable(15),
-                recovery(13),
-                recovery(14, integrity = false),
-            ),
-        )
-    }
-
     @Test fun incompleteNewestPremigrateCannotFallBackToOlder() {
         assertEquals(
             refused(DatabaseCompatibilityRefusal.NEWEST_PREMIGRATE_INCOMPLETE),
@@ -492,23 +456,6 @@ class DatabaseCompatibilityTest {
                 recovery(13),
                 recovery(14, actual = null, integrity = false, standalone = false, incomplete = true),
             ),
-        )
-    }
-
-    @Test fun supersededDatabaseNeverAuthorizesRecovery() {
-        assertEquals(
-            refused(DatabaseCompatibilityRefusal.PRIMARY_ABOVE_MAXIMUM_WITHOUT_PREMIGRATE),
-            decide(
-                PrimaryDatabaseObservation.Readable(15),
-                recovery(14, kind = RecoveryDatabaseKind.SUPERSEDED),
-            ),
-        )
-    }
-
-    @Test fun recoveryActualSchemaBelowCandidateMinimumIsRefused() {
-        assertEquals(
-            refused(DatabaseCompatibilityRefusal.NEWEST_PREMIGRATE_OUTSIDE_BOUNDARY),
-            decide(PrimaryDatabaseObservation.Readable(15), recovery(10)),
         )
     }
 

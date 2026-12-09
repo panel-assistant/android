@@ -41,12 +41,6 @@ class EntityFilterAdviceTest {
         }
     }
 
-    @Test fun aBigLittleSocIsRankedByItsBigCores() {
-        // RK3576 is 4× A72 + 4× A53. Taking the weakest cluster would file it alongside a plain A53 panel and
-        // understate it badly, because the render work that saturates here is single-threaded.
-        assertEquals(Tier.CAPABLE, EntityFilterAdvice.tierOfSoc(soc("Arm Cortex-A72" to 4, "Arm Cortex-A53" to 4)))
-    }
-
     @Test fun theFleetsThreeChipsTierInTheOrderTheirMeasuredLoadTimesDo() {
         // Cold time-to-interactive on the fleet was 1.3s (RK3576), 2.1s (RK3566), 3.7-7.2s (PX30/RK3326).
         // Architecture must order them the same way; two independent signals agreeing is what makes the

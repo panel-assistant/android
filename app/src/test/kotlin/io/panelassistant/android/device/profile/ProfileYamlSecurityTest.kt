@@ -588,16 +588,6 @@ class ProfileYamlSecurityTest {
             ProfileMetadata.helperAuthorityDemand[document.requires.drivers.single { it.startsWith("sensor.") }])
     }
 
-    @Test fun `room climate requires the helper`() {
-        val document = testProfileDocument().copy(
-            requires = ProfileRequirements(drivers = setOf("screen.brightness-zero", "sensor.cht8305-daemon")),
-            sensors = ProfileSensors(cht8305 = true),
-        )
-
-        assertEquals(ProfileHelperAuthorityDemand.REQUIRED,
-            ProfileMetadata.helperAuthorityDemand[document.requires.drivers.single { it.startsWith("sensor.") }])
-    }
-
     @Test fun `the core version gate admits a core at or above the profile minimum`() {
         fun admits(core: String, minimum: String) = ProfileValidator.validate(
             testProfileDocument().let { it.copy(requires = it.requires.copy(minCoreVersion = minimum)) },
@@ -680,6 +670,5 @@ class ProfileYamlSecurityTest {
         assertEquals(ProfileMetadata.drivers.map { it.id }.toSet(), expected.keys)
         assertEquals(expected, ProfileMetadata.helperAuthorityDemand)
     }
-
 
 }

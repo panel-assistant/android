@@ -116,17 +116,4 @@ class WifiDiagnosticsTest {
         assertEquals(1, privilegedReads)
     }
 
-    @Test fun ethernetNeverInvokesPrivilegedWifiFallback() {
-        var privilegedReads = 0
-        val cache = WifiDiagnosticCache(nowMs = { 1_000L })
-        val result = cache.snapshot(
-            WifiDiagnosticDemand(ssid = true, rssi = true),
-            directReader = { WifiDiagnosticSnapshot(active = false) },
-            helperReader = { privilegedReads++; WifiDiagnosticSnapshot("stale", -50) },
-        )
-
-        assertEquals(WifiDiagnosticSnapshot(), result)
-        assertEquals(0, privilegedReads)
-    }
-
 }

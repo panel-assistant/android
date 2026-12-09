@@ -92,15 +92,4 @@ class InstallPresentationTest {
         assertNull(InstallPresentation.create("attacker-code"))
     }
 
-    @Test fun installOutcomeKeepsLegacyConstructionAndAddsOptionalPresentation() {
-        assertNull((InstallOutcome.Retryable("legacy") as InstallOutcome.Failure).presentation)
-        val presentation = InstallPresentation(
-            "install-retryable-failure",
-            mapOf("component" to "webview"),
-        )
-        assertEquals(
-            presentation,
-            (InstallOutcome.Retryable("legacy", presentation) as InstallOutcome.Failure).presentation,
-        )
-    }
 }

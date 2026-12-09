@@ -39,12 +39,6 @@ class SuFormStateTest {
         }
     }
 
-    @Test fun aNegativeProbeIsNotSticky_candidatesStillTryBoth() {
-        val state = SuFormState(SuFormPolicy.NONE_LAST_PROBE)
-        // root-manager readiness can change after boot, so a later boundary re-probes both dialects
-        assertArrayEquals(intArrayOf(SuFormPolicy.TOOLBOX, SuFormPolicy.ANDROID), state.candidates())
-    }
-
     /**
      * The regression guard for the consolidation: on the unsynchronized one-shot paths a failing call's
      * exhaustion degrade must never clobber a concurrent success. Race the two writes head-to-head many

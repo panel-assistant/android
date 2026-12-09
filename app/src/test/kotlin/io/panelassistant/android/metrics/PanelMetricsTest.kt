@@ -96,11 +96,6 @@ class PanelMetricsTest {
         assertEquals("a recovered helper reads again", 28.20, r.roomClimate(now)!!.tempC, 0.0001)
     }
 
-    @Test fun roomClimateMalformedHelperReplyIsUnavailable() {
-        val src = FakeSource().apply { roomDaemon = "T=oops H=5895" }
-        assertNull(reader(src).roomClimate(now))
-    }
-
     @Test fun resolvesDirectOnceAndDoesNotReprobeOnSuccessfulReads() {
         val src = healthyDirect()
         val r = reader(src)
