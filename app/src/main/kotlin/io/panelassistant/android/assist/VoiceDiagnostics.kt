@@ -78,6 +78,18 @@ class VoiceLevelMeter(private val windowFrames: Int) : PcmConsumer {
         }
     }
 
+    /** Forget every frame, as before the first. */
+    @Synchronized
+    fun reset() {
+        next = 0
+        filled = 0
+        blockNext = 0
+        blocksFilled = 0
+        blockSquares = 0.0
+        blockSamples = 0
+        blockFrames = 0
+    }
+
     /** What the window holds, or null before the first frame. */
     @Synchronized
     fun reading(): VoiceLevel? {

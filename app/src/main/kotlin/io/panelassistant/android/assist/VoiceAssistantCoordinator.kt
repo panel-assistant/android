@@ -113,6 +113,12 @@ internal class MicroWakeWordEngineFactory(
 
                 override fun onDropped(count: Int) = detector.onDropped(count)
 
+                // Back from a turn: what the meter and the detector held from before it is stale.
+                override fun onResumed() {
+                    received.reset()
+                    detector.onResumed()
+                }
+
                 override fun listenToScores(listener: io.panelassistant.android.assist.wakeword.WakeWordScoreListener?) {
                     detector.scoreListener = listener
                 }

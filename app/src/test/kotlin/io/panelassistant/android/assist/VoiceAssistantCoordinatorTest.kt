@@ -1572,11 +1572,20 @@ class VoiceAssistantCoordinatorTest {
             nowNs += ns
         }
 
-        /** Says [frames] of silence and waits until the listener has scored them, or a turn has started. */
+        /**
+         * Says [frames] of silence and waits until the listener has scored them, or a turn has started. Fed in
+         * steps the lease's queue can hold: an overflow is a dropped-frame gap, which restarts the detector.
+         */
         fun hearSilence(frames: Int) {
-            val target = scorer.scored.get() + frames
-            say(silence, frames)
-            settleUntil { scorer.scored.get() >= target || runners.size > turnsSeen || c.running }
+            var left = frames
+            while (left > 0) {
+                val step = minOf(left, MicrophoneSource.DEFAULT_QUEUE_FRAMES / 2)
+                val target = scorer.scored.get() + step
+                say(silence, step)
+                settleUntil { scorer.scored.get() >= target || runners.size > turnsSeen || c.running }
+                if (scorer.scored.get() < target) return
+                left -= step
+            }
         }
 
         var turnsSeen = 0
@@ -1639,8 +1648,7 @@ class VoiceAssistantCoordinatorTest {
             assertEquals("no wake may follow a turn that ended $ending without a new wake phrase", 1, runners.size)
             assertFalse("the panel is listening for its wake word again after $ending", rig.c.running)
 
-            // The listener is not deaf: once it has re-settled, the phrase said again starts a turn.
-            rig.hearSilence(WakeWordDetector.DEFAULT_WARMUP_INFERENCES + 10)
+            // The listener is not deaf: the phrase said again starts a turn.
             rig.wake().release.complete(AssistOutcome())
             awaitRunFinished(rig.c)
         }
@@ -1652,6 +1660,19 @@ class VoiceAssistantCoordinatorTest {
     @Test fun `a duplicate wake turn leaves the wake word nothing to fire on`() = quietAfter(TurnEnding.DUPLICATE)
     @Test fun `a turn an announcement replaced leaves the wake word nothing to fire on`() = quietAfter(TurnEnding.REPLACED_BY_ANNOUNCEMENT)
     @Test fun `a turn the stop word ended leaves the wake word nothing to fire on`() = quietAfter(TurnEnding.STOP_WORD)
+
+    /** Clearing what the listener held must not make it deaf: the phrase said as a reply ends still wakes it. */
+    @Test
+    fun `the phrase said as a reply ends starts the next turn`() {
+        ListenerRig().use { rig ->
+            rig.c.start()
+            rig.hearSilence(WakeWordDetector.DEFAULT_WARMUP_INFERENCES + 20)
+            rig.end(rig.wake(), TurnEnding.ANSWERED)
+            rig.wake().release.complete(AssistOutcome())
+            awaitRunFinished(rig.c)
+            assertEquals(2, runners.size)
+        }
+    }
 
     /**
      * The loop owners saw: one false wake, "could not be understood", and the panel wakes again by itself,
