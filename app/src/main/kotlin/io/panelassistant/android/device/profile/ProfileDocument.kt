@@ -228,8 +228,9 @@ data class ProfileLightCurve(
 /**
  * `hardware.backlight`: the backlight's [curve] and the [route] it is applied through. `setting` writes the
  * curved value into Android's brightness setting, for firmware that pushes that setting to the node itself
- * (NSPanel 86); `node` writes it to the node, for panels where ha-paneld is the node's only writer (the
- * TPA10 helper route). A declared curve must name its route; the identity curve needs none.
+ * (NSPanel 86, TPA10, WF1589T), and leaves a changed level to that push rather than also writing the node;
+ * with the identity curve it declares only that. `node` writes it to the node, for panels where ha-paneld is
+ * the node's only writer. A declared curve must name its route; the identity curve needs none.
  */
 data class ProfileBacklight(
     val curve: ProfileLightCurve,

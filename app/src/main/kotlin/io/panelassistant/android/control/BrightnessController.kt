@@ -142,6 +142,7 @@ class BrightnessController internal constructor(
 
     private fun applyBrightnessUnserialized(level: Int): Boolean {
         val v = scale.settingFor(level)
+        val settingBefore = if (scale.firmwareDrivesNode) setting.read() else null
         val settingWritten = try {
             setting.write(v).also { written -> if (written) Log.d(TAG, "brightness setting -> $v (level $level)") }
         } catch (e: SecurityException) {
@@ -153,9 +154,16 @@ class BrightnessController internal constructor(
             scale.recordOwned(level, v)
             writeAttribution.record(v, SystemClock.elapsedRealtime())
         }
-        // Also drive the real hardware node (Sonoff firmware idle-dims it directly and does not always
-        // honour SCREEN_BRIGHTNESS). Only through the helper: these writes repeat on every ramp step, so su
-        // is never used for them. Without a helper the Android setting is the actuator; say so once.
+        // Where the firmware drives the node from the setting, a changed non-zero value is its to apply: a
+        // node write would jump ahead of Android's ramp and the ramp would pull it back (android #231).
+        if (settingWritten && v > 0 && settingBefore != v && scale.firmwareDrivesNode) {
+            effective.invalidate()
+            return true
+        }
+        // Otherwise drive the real hardware node too: firmware idle-dims it directly, and Android moves it
+        // only when the setting changes and never to 0. Only through the helper: these writes repeat on every
+        // ramp step, so su is never used for them. Without a helper the Android setting is the actuator; say
+        // so once.
         val hardwareRoute = hardwareWriter.write(v)
         when (hardwareRoute) {
             BrightnessWriteRoute.HELPER -> Log.d(TAG, "hardware brightness -> $v (helper)")

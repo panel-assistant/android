@@ -180,11 +180,7 @@ internal class ServiceDisplay(
     fun buildControllers() {
         brightness = BrightnessController(
             service,
-            scale = io.panelassistant.android.control.BacklightScale(
-                profile().backlightTransfer,
-                profile().backlightRoute,
-                config().ownedBacklightLevel,
-            ),
+            scale = io.panelassistant.android.control.BacklightScale.forProfile(profile(), config().ownedBacklightLevel),
         )
         vendorScreen = profile().vendorService?.let { io.panelassistant.android.platform.LocalRpcVendorScreen(it.port, config().vendorBrightnessCustody()) }
             ?: io.panelassistant.android.platform.NoVendorScreen

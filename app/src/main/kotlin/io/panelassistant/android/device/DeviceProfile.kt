@@ -168,7 +168,8 @@ interface DeviceProfile {
     val backlightTransfer: io.panelassistant.android.hardware.TransferCurve
         get() = io.panelassistant.android.hardware.TransferCurve.Identity
 
-    /** Where [backlightTransfer] is applied. Irrelevant for the identity curve. */
+    /** Where [backlightTransfer] is applied, and so who drives the node: [BacklightRoute.SETTING] says the
+     *  firmware does, which matters with the identity curve too. */
     val backlightRoute: BacklightRoute get() = BacklightRoute.NODE
 
     /** Key-backlight transfer curve (the helper's `BTN` level). Default = passthrough. */
@@ -481,9 +482,10 @@ data class TameCandidate(
 /**
  * Where a backlight transfer curve is applied. [SETTING]: into Android's brightness setting, for firmware
  * that pushes that setting to the node itself (it would overwrite a curved node write within seconds);
- * ha-paneld then keeps an owned record of the Home Assistant level it set so the read-back is exact.
- * [NODE]: into the node, with the setting left on the Home Assistant scale, for panels where ha-paneld is
- * the node's only writer.
+ * ha-paneld then keeps an owned record of the Home Assistant level it set so the read-back is exact, and
+ * leaves a changed level to that push instead of writing the node too (see BacklightScale.firmwareDrivesNode).
+ * With the identity curve only the second part applies. [NODE]: into the node, with the setting left on the
+ * Home Assistant scale, for panels where ha-paneld is the node's only writer; the default.
  */
 enum class BacklightRoute { SETTING, NODE }
 

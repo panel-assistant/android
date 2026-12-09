@@ -64,11 +64,15 @@ class BrightnessControllerCurveTest {
         val store = MemoryStore()
         val brightness = controller(perceptual, BacklightRoute.SETTING, setting, helper, store)
         for (level in listOf(10, 15, 64, 128, 200, 255)) {
+            val before = setting.value
+            nodeWrites(helper).clear()
             brightness.setBrightness(level)
             val curved = perceptual.toHardware(level)
             assertEquals("setting for $level", curved, setting.value)
-            // ha-paneld's own node write agrees with the firmware's push of the setting.
-            assertEquals(curved, nodeWrites(helper).last())
+            // The firmware pushes a changed setting to the node, so ha-paneld writes the node only when the
+            // setting stayed put (15 lands on the floor like 10), linearly so it agrees with that push.
+            val expected = if (before == curved) listOf(curved) else emptyList()
+            assertEquals("node writes for $level", expected, nodeWrites(helper))
             assertEquals("read-back of $level", level, brightness.getCommanded())
             assertTrue(brightness.consumeOwnedSettingChange(curved))
         }
