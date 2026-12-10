@@ -119,6 +119,12 @@ internal class MicroWakeWordEngineFactory(
 
                 override fun onDropped(count: Int) = detector.onDropped(count)
 
+                // Back from a turn: what the meter and the detector held from before it is stale.
+                override fun onResumed() {
+                    received.reset()
+                    detector.onResumed()
+                }
+
                 override fun listenToScores(listener: io.panelassistant.android.assist.wakeword.WakeWordScoreListener?) {
                     detector.scoreListener = listener
                 }
@@ -260,6 +266,9 @@ class VoiceAssistantCoordinator internal constructor(
     private var engine: WakeWordEngine? = null
     private var wakeLease: MicLease? = null
     private var clipTap: WakeClips.Tap? = null
+
+    /** Watches [wakeLease]'s consumer for the resume that follows a paused turn; one per armed listener. */
+    private var resumeWatch: ResumeWatch? = null
     private var runJob: Job? = null
     private class AnnouncementRequest(val announcement: VoiceAnnouncement) {
         val stopped = AtomicBoolean(false)
@@ -632,6 +641,12 @@ class VoiceAssistantCoordinator internal constructor(
             if (request != null && pendingAnnouncement !== request) return RunAdmission.NOT_ELIGIBLE
             if (runJob != null) return RunAdmission.BUSY
             if (generation != null && (generation != engineGeneration || !armed)) return RunAdmission.NOT_ELIGIBLE
+            // A hit scored from audio heard before the last turn, which the listener has not yet been told
+            // ended, is a leftover of that turn rather than a new wake.
+            if (generation != null && resumeWatch?.behind == true) {
+                log("wake word hit from audio heard before the last turn ended; ignored")
+                return RunAdmission.NOT_ELIGIBLE
+            }
             if (listens && !current.enabled) return RunAdmission.NOT_ELIGIBLE
             if (pageHeld) {
                 // A page is recording: an announcement still plays, but nothing here listens.
@@ -646,6 +661,8 @@ class VoiceAssistantCoordinator internal constructor(
             // holds the panel's claim to it, so a panel not listening for its wake word has no stop word.
             val hearsStop = current.stopWord && wakeLease != null && mic != null
             wakeLease?.pause()
+            // After the pause: a resume the listener hears late, from before this turn, cannot clear it.
+            if (wakeLease != null) resumeWatch?.behind = true
             if (request != null) {
                 pendingAnnouncement = null
                 activeAnnouncement = request
@@ -727,6 +744,23 @@ class VoiceAssistantCoordinator internal constructor(
             } else {
                 if (levelLease == null) releaseForegroundLocked()
                 state.set(if (armed) rest else VoiceState.OFF)
+            }
+        }
+    }
+
+    /**
+     * The wake listener as its lease delivers to it. [behind] is set once a turn has paused the lease and cleared once
+     * the listener has heard the resume, so a frame the delivery thread took before the pause, and scores after
+     * the turn has already ended, cannot start a run of its own.
+     */
+    private class ResumeWatch(private val listener: PcmConsumer) : PcmConsumer by listener {
+        @Volatile var behind = false
+
+        override fun onResumed() {
+            try {
+                listener.onResumed()
+            } finally {
+                behind = false
             }
         }
     }
@@ -1032,7 +1066,9 @@ class VoiceAssistantCoordinator internal constructor(
         wakeTest?.let { built.listenToScores(it) }
         val tap = wakeClips?.tap(built)
         clipTap = tap
-        wakeLease = mic.lease(MicPurpose.WAKE_WORD, consumer = tap ?: built)
+        val watch = ResumeWatch(tap ?: built)
+        resumeWatch = watch
+        wakeLease = mic.lease(MicPurpose.WAKE_WORD, consumer = watch)
         state.set(VoiceState.IDLE)
     }
 
@@ -1043,6 +1079,7 @@ class VoiceAssistantCoordinator internal constructor(
         wakeLease?.close()
         wakeLease = null
         clipTap = null
+        resumeWatch = null
         engine?.close()
         engine = null
         if (runJob == null && checkJob == null && levelLease == null) releaseForegroundLocked()

@@ -104,6 +104,19 @@ internal class ConvertingCaptureDevice(
         }
     }
 
+    /**
+     * Output held from the last recorder read, the outputs the resampler's history still reaches, half a pair, and
+     * the outputs made from what the recorder itself still carries unread.
+     */
+    override val carriedSamples: Int
+        get() {
+            val stage = resampler
+            val half = if (rawLength == 0) 0 else stage?.reach ?: 1
+            val unread = (inner.carriedSamples + channels - 1) / channels
+            val fromUnread = if (unread == 0) 0 else stage?.outputsReaching(unread) ?: unread
+            return (outEnd - outStart) + (stage?.historyReach ?: 0) + half + fromUnread
+        }
+
     override fun stop() = inner.stop()
 
     override fun close() = inner.close()
@@ -229,6 +242,15 @@ internal class PolyphaseResampler(inputRateHz: Int, outputRateHz: Int) {
         length = taps - 1
         cursor = taps - 1
     }
+
+    /** At most how many outputs one input sample contributes to: the outputs whose window of [taps] covers it. */
+    val reach: Int get() = (taps * up + down - 1) / down + 1
+
+    /** At most how many outputs [inputs] samples yet to be given to [process] contribute to. */
+    fun outputsReaching(inputs: Int): Int = (inputs * up + down - 1) / down + reach
+
+    /** At most how many of the next outputs still reach back into input already given to [process]. */
+    val historyReach: Int get() = ((length + taps - 1 - cursor).coerceAtLeast(0) * up + down - 1) / down + 1
 
     /** Resample [count] samples of [input]; writes into [output] and returns how many it wrote. */
     fun process(input: ShortArray, count: Int, output: ShortArray): Int {

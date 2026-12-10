@@ -76,6 +76,39 @@ class MicrophoneFanOutRecoveryTest {
         task!!.invoke()
     }
 
+    /**
+     * A rebuild while the wake lease is paused for a turn owes the listener a reset and a resume at once. Each
+     * is reported, the reset first: the reset restarts the scorer, the resume clears what else the listener
+     * held from before the turn, such as its level reading.
+     */
+    @Test fun aRebuildDuringAPausedTurnIsReportedAsAResetAndThenAResume() {
+        val events = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val lease = fan.lease(MicPurpose.WAKE_WORD, consumer = object : PcmConsumer {
+            override fun onFrame(frame: PcmFrame) { events += "frame ${frame.samples[0]}" }
+            override fun onReset() { events += "reset" }
+            override fun onResumed() { events += "resumed" }
+        }, queueFrames = 32)
+        awaitTrue("the first recorder starts") { recorders.size == 1 && recorders[0].recording }
+        recorders[0].offer(frame(100))
+        awaitTrue("the listener hears the first generation") { events.toList() == listOf("frame 100") }
+
+        lease.pause()
+        recorders[0].offerCode(MIC_READ_DEAD_OBJECT)
+        awaitTrue("the dead recorder is released") { recorders[0].released.get() == 1 }
+        fireNextTimer()
+        awaitTrue("the rebuild starts a new recorder during the turn") { recorders.size == 2 && recorders[1].recording }
+        recorders[1].offer(frame(200))
+        awaitTrue("the new generation is read while the lease is paused, and its next read waits") { recorders[1].reads.get() >= 2 }
+        lease.resume()
+        recorders[1].offer(frame(300))
+        recorders[1].offer(frame(400))
+        awaitTrue("delivery restarts") { events.lastOrNull() == "frame 400" }
+
+        // Frame 300's read was under way at the resume, so it is refused with the paused lease's frames.
+        assertEquals(listOf("frame 100", "reset", "resumed", "frame 400"), events.toList())
+        lease.close()
+    }
+
     @Test fun aDeadObjectRebuildsTheDeviceAndTheHeldWakeLeaseHearsAgainAfterOneReset() {
         val wake = Listener()
         val lease = fan.lease(MicPurpose.WAKE_WORD, consumer = wake, queueFrames = 32)

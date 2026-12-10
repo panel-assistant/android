@@ -64,6 +64,12 @@ interface PcmConsumer {
      * state already treats as "start again".
      */
     fun onReset() = onDropped(1)
+
+    /**
+     * Called before the first frame after the lease's holder resumed it. Nothing was delivered while it was
+     * paused, so what this consumer keeps from before the pause is stale. Defaults to [onReset].
+     */
+    fun onResumed() = onReset()
 }
 
 /** Why a holder wants the microphone; drives default priority and status reporting. */

@@ -154,6 +154,8 @@ internal class FallbackCaptureDevices(
         }
 
         override fun describe(): ActiveCapture? = current.describe()
+
+        override val carriedSamples: Int get() = current.carriedSamples
     }
 
     companion object {
@@ -182,6 +184,12 @@ internal interface PcmRecorder {
     /** The source, rate and channel count this recorder was built with. */
     val format: RecorderFormat
         get() = RecorderFormat(MediaRecorder.AudioSource.VOICE_RECOGNITION, MicrophoneSource.SAMPLE_RATE_HZ, 1)
+
+    /**
+     * Frames this recorder's ring holds when full: at most this much audio captured before any moment can still
+     * be handed back by reads after it, however promptly the capture thread reads.
+     */
+    val ringFrames: Int
 
     /** The input device Android routes this recorder to, read now; null when unknown. */
     fun routedDevice(): String? = null
@@ -262,6 +270,9 @@ internal class AudioRecordCaptureDevice(
     }
 
     override val format: RecorderFormat? get() = recorder?.format
+
+    /** The recorder's whole ring, in samples: what it may still hold from before, unread. */
+    override val carriedSamples: Int get() = recorder?.let { it.ringFrames * it.format.channels } ?: 0
 
     override fun describe(): ActiveCapture? = recorder?.let {
         val format = it.format
@@ -496,11 +507,18 @@ private object AndroidEchoCanceller : EchoCancellerPlatform {
 }
 
 /** The thin binding from [PcmRecorder] onto `AudioRecord`. Holds no lifecycle state of its own. */
-private class AudioRecordRecorder(
+internal class AudioRecordRecorder(
     private val record: AudioRecord,
     override val format: RecorderFormat,
     private val aec: ArmedEchoCanceller,
 ) : PcmRecorder {
+
+    private val builtRingFrames = record.bufferSizeInFrames
+
+    // Read now, not once: the platform may give the ring more room as recording starts. A released recorder
+    // can no longer be asked, so the size it was built with stands in.
+    override val ringFrames: Int
+        get() = runCatching { record.bufferSizeInFrames }.getOrDefault(builtRingFrames)
 
     override fun startRecording(): Boolean {
         try {

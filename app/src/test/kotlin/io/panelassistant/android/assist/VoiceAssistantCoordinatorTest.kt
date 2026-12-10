@@ -2,6 +2,7 @@ package io.panelassistant.android.assist
 
 import io.panelassistant.android.assist.wakeword.LoadedWakeWordModel
 import io.panelassistant.android.assist.wakeword.MicroWakeWordModelConfig
+import io.panelassistant.android.assist.wakeword.WakeWordDetector
 import io.panelassistant.android.assist.wakeword.WakeWordScorer
 import io.panelassistant.android.audio.FakeMicrophoneSource
 import io.panelassistant.android.audio.MicPurpose
@@ -63,6 +64,12 @@ class VoiceAssistantCoordinatorTest {
     }
 
     private val engines = CopyOnWriteArrayList<FakeEngine>()
+
+    /** A hit after a turn is scored from audio heard since the turn: the listener hears a frame, then fires. */
+    private fun FakeEngine.fireAfterTurn(activation: WakeWordActivation) {
+        mic.pushFrame()
+        onActivation(activation)
+    }
     private var engineAvailable = true
     private val engineFactory = WakeWordEngineFactory { _, onActivation ->
         if (!engineAvailable) null else FakeEngine(onActivation).also(engines::add)
@@ -868,7 +875,7 @@ class VoiceAssistantCoordinatorTest {
         awaitRunFinished(c)
         assertEquals("a failed run must stay visibly failed", VoiceState.ERROR, state.current())
         assertFalse(mic.leases[0].paused)
-        engines.single().onActivation(WakeWordActivation("okay_nabu", "okay nabu"))
+        engines.single().fireAfterTurn(WakeWordActivation("okay_nabu", "okay nabu"))
         val second = awaitRunner(1)
         assertEquals(VoiceState.LISTENING, state.current())
         second.release.complete(AssistOutcome(error = AssistError(AssistError.DUPLICATE_WAKE_UP, "dup")))
@@ -889,7 +896,7 @@ class VoiceAssistantCoordinatorTest {
         awaitRunFinished(c)
         assertNull("a duplicate wake word shows nothing", conversation.card)
 
-        engines.single().onActivation(WakeWordActivation("okay_nabu", "okay nabu"))
+        engines.single().fireAfterTurn(WakeWordActivation("okay_nabu", "okay nabu"))
         awaitRunner(1).release.complete(AssistOutcome(error = AssistError("stt-no-text-recognized", "no text")))
         awaitRunFinished(c)
         val card = conversation.card
@@ -1085,7 +1092,7 @@ class VoiceAssistantCoordinatorTest {
         assertNull(c.diagnosticsAction("level", "tab-1"))
         assertNull(c.diagnosticsAction("stop", "tab-1"))
         assertNull(c.diagnosticsAction("wake_test", "tab-1"))
-        engine.onActivation(WakeWordActivation("okay_nabu", "okay nabu"))
+        engine.fireAfterTurn(WakeWordActivation("okay_nabu", "okay nabu"))
         assertEquals(1, c.diagnostics().wakeTest.fired)
         assertEquals("no second run", 1, runners.size)
         assertNull(c.diagnosticsAction("stop", "tab-1"))
@@ -1133,14 +1140,14 @@ class VoiceAssistantCoordinatorTest {
         assertEquals(VoiceConversation.Phase.FAILED, conversation.card?.phase)
         assertEquals("Turn on the lights", conversation.card?.heard)
 
-        engines.single().onActivation(WakeWordActivation("okay_nabu", "okay nabu"))
+        engines.single().fireAfterTurn(WakeWordActivation("okay_nabu", "okay nabu"))
         val unheard = side.turn()
         side.event(unheard, "error", "code" to "stt-stream-failed")
         side.event(unheard, "end")
         awaitRunFinished(c)
         assertEquals(VoiceConversation.Phase.MISSED, conversation.card?.phase)
 
-        engines.single().onActivation(WakeWordActivation("okay_nabu", "okay nabu"))
+        engines.single().fireAfterTurn(WakeWordActivation("okay_nabu", "okay nabu"))
         val duplicate = side.turn()
         side.event(duplicate, "error", "code" to AssistError.DUPLICATE_WAKE_UP)
         side.event(duplicate, "end")
@@ -1672,5 +1679,329 @@ class VoiceAssistantCoordinatorTest {
         awaitRunFinished(c)
         assertEquals(listOf("hey_jarvis", "okay_nabu"), cues.map { it.first })
         assertTrue("cued after listening began: ${cues.map { it.second }}", cues.none { it.second == VoiceState.LISTENING })
+    }
+
+    // ---- the wake word after a turn: nothing heard before the turn can wake the panel again ----
+
+    /**
+     * A scorer with microWakeWord's streaming memory: what it heard stays in its state, and keeps scoring
+     * high, for [memory] inferences of new audio, until [reset]. A stateless fake cannot show the defect
+     * where a turn pauses the listener with the wake phrase still in that state.
+     */
+    private class StreamingMemoryScorer(private val phrase: ShortArray, private val memory: Int) : WakeWordScorer {
+        private val heard = ArrayDeque<Boolean>()
+        val scored = java.util.concurrent.atomic.AtomicInteger()
+        val holding = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        @Volatile private var phrasesBeforeHold = 0
+
+        /** Holds the scoring of the [n]th phrase frame from now, inside the delivery thread, until [release] opens. */
+        fun holdOnPhrase(n: Int) {
+            phrasesBeforeHold = n
+        }
+
+        override fun score(samples: ShortArray, count: Int): Int {
+            val isPhrase = samples.contentEquals(phrase)
+            heard.addLast(isPhrase)
+            if (heard.size > memory) heard.removeFirst()
+            scored.incrementAndGet()
+            if (isPhrase && phrasesBeforeHold > 0 && --phrasesBeforeHold == 0) {
+                holding.countDown()
+                release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            }
+            return if (heard.any { it }) WakeWordScorer.MAX_PROBABILITY else 0
+        }
+
+        override fun reset() = heard.clear()
+        override fun close() = Unit
+    }
+
+    /** A scorer that hears only [word], with no memory: the stop word model. */
+    private class WordScorer(private val word: ShortArray) : WakeWordScorer {
+        override fun score(samples: ShortArray, count: Int): Int =
+            if (samples.contentEquals(word)) WakeWordScorer.MAX_PROBABILITY else 0
+        override fun reset() = Unit
+        override fun close() = Unit
+    }
+
+    private fun model(id: String, word: String, window: Int) = MicroWakeWordModelConfig(
+        id = id,
+        wakeWord = word,
+        author = "test",
+        website = null,
+        modelFile = "$id.tflite",
+        trainedLanguages = listOf("en"),
+        version = 2,
+        probabilityCutoff = 0.97f,
+        featureStepSizeMs = 10,
+        slidingWindowSize = window,
+        tensorArenaSize = 0,
+    )
+
+    /**
+     * The real capture fan-out, the real microWakeWord engine and detector and the real coordinator, fed
+     * 10 ms frames whose capture timestamps the test sets, so the time a turn takes can pass between frames.
+     */
+    private inner class ListenerRig(memory: Int = 40, clips: WakeClips? = null) : AutoCloseable {
+        val phrase = ShortArray(MicrophoneSource.SAMPLES_PER_FRAME) { 1000 }
+        val stopWord = ShortArray(MicrophoneSource.SAMPLES_PER_FRAME) { 2000 }
+        val silence = ShortArray(MicrophoneSource.SAMPLES_PER_FRAME)
+        val scorer = StreamingMemoryScorer(phrase, memory)
+        val logs = java.util.concurrent.CopyOnWriteArrayList<String>()
+        private val wake = model("okay_nabu", "Okay Nabu", window = 5)
+        private val stamps = java.util.concurrent.LinkedBlockingQueue<Long>()
+        private val frames = java.util.concurrent.LinkedBlockingQueue<ShortArray>()
+        private var nowNs = 1_000_000_000L
+        private val frameNs = 10_000_000L
+        val fanout = io.panelassistant.android.audio.MicrophoneFanOut(
+            deviceFactory = {
+                object : io.panelassistant.android.audio.PcmCaptureDevice {
+                    override fun open() = true
+                    override fun read(buffer: ShortArray, offset: Int, count: Int): Int {
+                        val frame = frames.take()
+                        if (frame.isEmpty()) return 0
+                        frame.copyInto(buffer, offset, 0, count)
+                        return count
+                    }
+                    override fun stop() {
+                        stamps.offer(0L)
+                        frames.offer(shortArrayOf())
+                    }
+                    override fun close() {}
+                }
+            },
+            // Taken once per frame, just before its read: each frame carries the stamp queued with it.
+            nanoTime = { stamps.take() },
+        )
+        val c = VoiceAssistantCoordinator(
+            scope = scope,
+            settings = { settings },
+            microphone = { MicrophonePresence.PROVEN },
+            source = { fanout },
+            engineFactory = MicroWakeWordEngineFactory(load = { id -> if (id == wake.id) LoadedWakeWordModel(wake, scorer) else null }, log = { logs += it }),
+            runnerFactory = { ScriptedRunner().also(runners::add) },
+            playback = playback,
+            foregroundMicrophone = { true },
+            state = state,
+            stopWordModel = { LoadedWakeWordModel(model("stop", "Stop", window = 1), WordScorer(stopWord)) },
+            wakeClips = clips,
+            log = { logs += it },
+        )
+
+        fun say(samples: ShortArray, frames: Int = 1) = repeat(frames) {
+            stamps.put(nowNs)
+            this.frames.put(samples)
+            nowNs += frameNs
+        }
+
+        /** Capture time that passes while the wake-word listener is paused and hears nothing. */
+        fun elapse(ns: Long) {
+            nowNs += ns
+        }
+
+        /**
+         * Says [frames] of silence and waits until the listener has scored them, or a turn has started. Fed in
+         * steps the lease's queue can hold: an overflow is a dropped-frame gap, which restarts the detector.
+         */
+        fun hearSilence(frames: Int) {
+            var left = frames
+            while (left > 0) {
+                val step = minOf(left, MicrophoneSource.DEFAULT_QUEUE_FRAMES / 2)
+                val target = scorer.scored.get() + step
+                say(silence, step)
+                runBlocking {
+                    withTimeoutOrNull(10_000) {
+                        while (scorer.scored.get() < target && runners.size <= turnsSeen && !c.running) kotlinx.coroutines.delay(5)
+                    }
+                }
+                if (c.running || runners.size > turnsSeen) {
+                    // A run is admitted before its runner is made: wait for the runner, so a count read next is whole.
+                    awaitRunner(turnsSeen)
+                    return
+                }
+                // Otherwise a slow machine would pass a quiet-listener assertion on silence nobody heard.
+                assertTrue("the listener scored the silence it was given", scorer.scored.get() >= target)
+                left -= step
+            }
+        }
+
+        var turnsSeen = 0
+
+        /** The wake phrase, as long as the model's window: enough for one hit on a listener that is not warming up. */
+        fun sayPhrase() = say(phrase, phraseFrames)
+
+        val phraseFrames: Int get() = wake.slidingWindowSize
+
+        /** Wakes the panel with the phrase, as a person or a false positive would, and returns the turn it starts. */
+        fun wake(): ScriptedRunner {
+            sayPhrase()
+            return awaitRunner(turnsSeen).also { turnsSeen += 1 }
+        }
+
+        override fun close() {
+            sounding?.complete(Unit)
+            c.shutdown(1_000)
+            fanout.shutdown(1_000)
+        }
+    }
+
+    /** How a turn ends; every ending hands the microphone back to the wake word the same way. */
+    private enum class TurnEnding { ANSWERED, NOT_UNDERSTOOD, FAILED, DUPLICATE, REPLACED_BY_ANNOUNCEMENT, STOP_WORD }
+
+    private fun ListenerRig.end(turn: ScriptedRunner, ending: TurnEnding) {
+        when (ending) {
+            TurnEnding.ANSWERED -> turn.release.complete(AssistOutcome())
+            TurnEnding.NOT_UNDERSTOOD -> turn.release.complete(AssistOutcome(error = AssistError("stt-no-text-recognized", "no text")))
+            TurnEnding.FAILED -> turn.release.complete(AssistOutcome(error = AssistError("intent-failed", "failed")))
+            TurnEnding.DUPLICATE -> turn.release.complete(AssistOutcome(error = AssistError(AssistError.DUPLICATE_WAKE_UP, "dup")))
+            TurnEnding.REPLACED_BY_ANNOUNCEMENT -> {
+                val announced = CompletableDeferred<Unit>()
+                c.announce(VoiceAnnouncement("notice.mp3", null, listenAfter = false) { announced.complete(Unit) })
+                runBlocking { withTimeout(2_000) { announced.await() } }
+            }
+            TurnEnding.STOP_WORD -> {
+                // The reply plays until something stops it; the owner says the stop word over it.
+                sounding = CompletableDeferred()
+                turn.finishCapture()
+                scope.launch { turn.speak() }
+                awaitState(VoiceState.RESPONDING)
+                // The first frame the stop word hears while the reply plays starts its onset guard.
+                say(silence)
+                elapse(StopWordListener.ONSET_GUARD_MS * 1_000_000L + 500_000_000L)
+                say(stopWord, 3)
+                runBlocking { withTimeout(2_000) { turn.finished.await() } }
+                sounding?.complete(Unit)
+            }
+        }
+        // A reply longer than the wake word's two-second cooldown: the turn spends it.
+        elapse(5_000_000_000L)
+        awaitRunFinished(c)
+    }
+
+    private fun quietAfter(ending: TurnEnding) {
+        settings = settings.copy(stopWord = true)
+        ListenerRig().use { rig ->
+            rig.c.start()
+            rig.hearSilence(WakeWordDetector.DEFAULT_WARMUP_INFERENCES + 20)
+            val turn = rig.wake()
+            rig.end(turn, ending)
+
+            rig.hearSilence(60)
+            assertEquals("no wake may follow a turn that ended $ending without a new wake phrase", 1, runners.size)
+            assertFalse("the panel is listening for its wake word again after $ending", rig.c.running)
+
+            // The listener is not deaf: the phrase said again starts a turn.
+            rig.wake().release.complete(AssistOutcome())
+            awaitRunFinished(rig.c)
+        }
+    }
+
+    @Test fun `an answered turn leaves the wake word nothing to fire on`() = quietAfter(TurnEnding.ANSWERED)
+    @Test fun `a turn that was not understood leaves the wake word nothing to fire on`() = quietAfter(TurnEnding.NOT_UNDERSTOOD)
+    @Test fun `a failed turn leaves the wake word nothing to fire on`() = quietAfter(TurnEnding.FAILED)
+    @Test fun `a duplicate wake turn leaves the wake word nothing to fire on`() = quietAfter(TurnEnding.DUPLICATE)
+    @Test fun `a turn an announcement replaced leaves the wake word nothing to fire on`() = quietAfter(TurnEnding.REPLACED_BY_ANNOUNCEMENT)
+    @Test fun `a turn the stop word ended leaves the wake word nothing to fire on`() = quietAfter(TurnEnding.STOP_WORD)
+
+    /** Clearing what the listener held must not make it deaf: the phrase said as a reply ends still wakes it. */
+    @Test
+    fun `the phrase said as a reply ends starts the next turn`() = ListenerRig().use { phraseAsReplyEnds(it) }
+
+    /** The wake-clip tap sits between the lease and the listener, so a resume has to pass through it as a resume. */
+    @Test
+    fun `the phrase said as a reply ends starts the next turn while wake clips are collected`() {
+        val dir = java.nio.file.Files.createTempDirectory("wake-clips").toFile()
+        try {
+            val clips = WakeClips(dir, until = { Long.MAX_VALUE }, versionCode = 1, sync = {}, configuredOwner = { "owner" }, nanoTime = { 0L })
+                .apply { consentChanged(); grant(true, "owner") }
+            ListenerRig(clips = clips).use { phraseAsReplyEnds(it) }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun phraseAsReplyEnds(rig: ListenerRig) {
+        rig.c.start()
+        rig.hearSilence(WakeWordDetector.DEFAULT_WARMUP_INFERENCES + 20)
+        rig.end(rig.wake(), TurnEnding.ANSWERED)
+        // The first frames after the turn: a warm-up on resume would swallow them.
+        rig.sayPhrase()
+        settleUntil { runners.size > 1 }
+        assertEquals("the phrase said as the reply ends starts the next turn", 2, runners.size)
+        awaitRunner(1).release.complete(AssistOutcome())
+        awaitRunFinished(rig.c)
+    }
+
+    /**
+     * The delivery thread took the last frame of the phrase before a press-to-talk turn paused the listener, and
+     * scores it only once that turn has ended: the hit is a leftover of the turn and must not start one of its own.
+     */
+    @Test
+    fun `a hit scored from audio heard before a turn that has since ended starts nothing`() {
+        ListenerRig().use { rig ->
+            rig.c.start()
+            rig.hearSilence(WakeWordDetector.DEFAULT_WARMUP_INFERENCES + 20)
+            rig.scorer.holdOnPhrase(rig.phraseFrames)
+            rig.sayPhrase()
+            assertTrue("the listener is scoring the phrase's last frame", rig.scorer.holding.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(VoiceTestTrigger.Result.Accepted, rig.c.trigger())
+            rig.end(awaitRunner(0).also { rig.turnsSeen += 1 }, TurnEnding.ANSWERED)
+
+            val scoredBefore = rig.scorer.scored.get()
+            rig.scorer.release.countDown()
+            // The next frame is scored only after the held one has been acted on, on the same thread.
+            rig.say(rig.silence)
+            settleUntil { rig.scorer.scored.get() > scoredBefore || rig.c.running }
+            assertFalse("a hit from before the turn starts no turn of its own", rig.c.running)
+            assertEquals(1, runners.size)
+            assertTrue("the ignored hit says why: ${rig.logs}", rig.logs.any { it.contains("before the last turn ended; ignored") })
+
+            // The listener is not deaf: once its cooldown has passed, the phrase said again starts a turn.
+            rig.elapse(3_000_000_000L)
+            rig.wake().release.complete(AssistOutcome())
+            awaitRunFinished(rig.c)
+        }
+    }
+
+    /** The level a wake reports is what the listener heard since the turn, not the room before it. */
+    @Test
+    fun `a wake after a turn reports the level heard since the turn`() {
+        ListenerRig().use { rig ->
+            rig.c.start()
+            rig.hearSilence(WakeWordDetector.DEFAULT_WARMUP_INFERENCES + 20)
+            // Loud, but not the phrase: it stays inside the 1.5 s level window across a short turn.
+            rig.say(ShortArray(MicrophoneSource.SAMPLES_PER_FRAME) { 20_000 }, 10)
+            rig.end(rig.wake(), TurnEnding.ANSWERED)
+            rig.sayPhrase()
+            settleUntil { runners.size > 1 }
+            assertEquals(2, runners.size)
+            val fired = rig.logs.filter { it.startsWith("wake word okay_nabu fired") }
+            assertEquals(2, fired.size)
+            assertTrue("the first wake heard the loud frames: ${fired[0]}", fired[0].contains("peak -4.3 dBFS"))
+            assertTrue("the second wake heard only the phrase since the turn: ${fired[1]}", fired[1].contains("peak -30.3 dBFS"))
+            awaitRunner(1).release.complete(AssistOutcome())
+            awaitRunFinished(rig.c)
+        }
+    }
+
+    /**
+     * The loop owners saw: one false wake, "could not be understood", and the panel wakes again by itself,
+     * four or five times in a row. Each turn ends not understood here, so a stale wake would chain.
+     */
+    @Test
+    fun `a false wake that is not understood does not chain into more wakes`() {
+        settings = settings.copy(stopWord = true)
+        ListenerRig().use { rig ->
+            rig.c.start()
+            rig.hearSilence(WakeWordDetector.DEFAULT_WARMUP_INFERENCES + 20)
+            rig.end(rig.wake(), TurnEnding.NOT_UNDERSTOOD)
+            repeat(5) {
+                rig.hearSilence(40)
+                // A turn the defect starts is ended the same way, so the chain can show its length.
+                if (runners.size > rig.turnsSeen) rig.end(awaitRunner(rig.turnsSeen).also { rig.turnsSeen += 1 }, TurnEnding.NOT_UNDERSTOOD)
+            }
+            assertEquals("one false wake must start one turn, not a chain", 1, runners.size)
+            assertFalse("the panel is listening for its wake word again", rig.c.running)
+        }
     }
 }

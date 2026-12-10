@@ -76,6 +76,18 @@ class MicrophoneGainTest {
         assertEquals(listOf(3), drops)
     }
 
+    @Test fun theStageRelaysAResumeAsAResumeAndAResetAsAReset() {
+        val events = mutableListOf<String>()
+        val stage = GainStage(object : PcmConsumer {
+            override fun onFrame(frame: PcmFrame) = Unit
+            override fun onReset() { events += "reset" }
+            override fun onResumed() { events += "resumed" }
+        }, 6)
+        stage.onReset()
+        stage.onResumed()
+        assertEquals(listOf("reset", "resumed"), events)
+    }
+
     @Test fun theStageAtZeroDecibelsForwardsTheSameUntouchedFrame() {
         var forwarded: PcmFrame? = null
         val stage = GainStage(object : PcmConsumer {
