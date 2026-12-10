@@ -14,6 +14,7 @@ import io.panelassistant.android.ManageReply
 import io.panelassistant.android.dashboard.EntityLearningManager
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.UUID
@@ -90,6 +91,20 @@ class EntityRoutesTest {
             assertEquals(500, reply.status)
             assertLearnerFailure("relayed scan", reply.result as JSONObject)
         }
+    }
+
+    @Test fun `a learner Error is answered while cancellation and VM exhaustion still propagate`() {
+        // An Error from the learner (a missing class, a failed assertion) is as diagnosable as an exception.
+        assertTrue(learnerFailureIsAnswerable(IllegalStateException("closed")))
+        assertTrue(learnerFailureIsAnswerable(NoClassDefFoundError("android/os/Missing")))
+        assertTrue(learnerFailureIsAnswerable(AssertionError("learner invariant")))
+        // A cancelled call and an exhausted VM are not the learner's failure to report.
+        assertFalse(learnerFailureIsAnswerable(kotlinx.coroutines.CancellationException("call cancelled")))
+        assertFalse(learnerFailureIsAnswerable(OutOfMemoryError("heap")))
+        assertFalse(learnerFailureIsAnswerable(StackOverflowError()))
+        val body = JSONObject(learnerFailureJson(NoClassDefFoundError("android/os/Missing")))
+        assertEquals("entity_learning_failed", body.getString("error"))
+        assertEquals("Entity learning failed: NoClassDefFoundError: android/os/Missing", body.getString("message"))
     }
 
     private fun failLearner(fixture: PaneldServerHttpFixture) {
