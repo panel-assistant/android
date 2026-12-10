@@ -87,8 +87,8 @@ internal class MicroWakeWordEngineFactory(
     /** The `voice_sensitivity` setting, read each time the listener is armed. */
     private val sensitivity: () -> String? = { null },
     /**
-     * Loads the speech check each time the listener is armed, so a wake word that room noise sets off is held
-     * while nobody speaks; it returns null when the check cannot run here. Null for no speech check at all.
+     * Loads the speech check each time the listener is armed, so each wake says whether anyone was heard
+     * saying it; it returns null when the check cannot run here. Null for no speech check at all.
      */
     private val speechModel: (() -> LoadedWakeWordModel?)? = null,
     /**
