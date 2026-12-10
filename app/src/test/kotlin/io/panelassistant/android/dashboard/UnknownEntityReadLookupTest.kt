@@ -281,6 +281,30 @@ class UnknownEntityReadLookupTest {
         assertEquals(emptySet<String>(), panel.syncSucceeded(1, panel.target))
     }
 
+    @Test fun aReadQueuedUnderTheOldKeyAndFlushedAfterTheAdoptionStillStartsItsLookup() = runTest {
+        val panel = Panel(this)
+        val legacy = panel.target
+        // Another sync adopts the UUID while the renderer's batch, admitted under the origin key, waits to flush.
+        panel.instance = "stable-key"
+        panel.lookup.rekey(legacy, panel.target)
+        panel.lookup.onUnknownReads(setOf("calendar.computed"), legacy)
+        advanceTimeBy(DEBOUNCE); runCurrent()
+        assertEquals(listOf(DEBOUNCE), panel.syncsAt)
+        assertEquals(setOf("calendar.computed"), panel.syncSucceeded(1))
+        assertEquals(listOf(panel.target to setOf("calendar.computed")), panel.replayed)
+    }
+
+    @Test fun aReadQueuedUnderTheOldKeyIsRefusedOnceTheTargetReallyChanged() = runTest {
+        val panel = Panel(this)
+        val legacy = panel.target
+        panel.instance = "stable-key"
+        panel.lookup.rekey(legacy, panel.target)
+        panel.generation++
+        panel.lookup.onUnknownReads(setOf("calendar.computed"), legacy)
+        advanceTimeBy(HOUR); runCurrent()
+        assertEquals(emptyList<Long>(), panel.syncsAt)
+    }
+
     private companion object {
         const val HOUR = 3_600_000L
         const val SPACING = 300_000L

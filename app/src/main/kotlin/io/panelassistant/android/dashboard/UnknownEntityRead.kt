@@ -110,9 +110,17 @@ internal class UnknownEntityReadLookup(
 ) {
     private var pending: Job? = null
     private var pendingTarget: EntityTelemetryTarget? = null
+    /** The last verified in-place re-key: telemetry queued under its old key arrives after it. */
+    private var rekeyed: Pair<EntityTelemetryTarget, EntityTelemetryTarget>? = null
 
-    /** A card read [ids] the catalogue lacks, in a batch admitted for [target]. */
-    fun onUnknownReads(ids: Set<String>, target: EntityTelemetryTarget) = synchronized(lock) {
+    private fun canonical(target: EntityTelemetryTarget) =
+        rekeyed?.takeIf { (from, _) -> from == target }?.second ?: target
+
+    /** A card read [ids] the catalogue lacks, in a batch admitted for [admitted]. */
+    fun onUnknownReads(ids: Set<String>, admitted: EntityTelemetryTarget) = synchronized(lock) {
+        // A batch admitted before the same HA was re-keyed belongs to it under its new key. After any real
+        // target change the new key is no longer current either, so the fence below still refuses it.
+        val target = canonical(admitted)
         if (!current(target)) return@synchronized
         if (pendingTarget != target) {
             pending?.cancel()
@@ -161,6 +169,7 @@ internal class UnknownEntityReadLookup(
      */
     fun rekey(from: EntityTelemetryTarget, to: EntityTelemetryTarget) = synchronized(lock) {
         if (from == to || from.generation != to.generation || from.path != to.path) return@synchronized
+        rekeyed = from to to
         policy.rekey(from, to)
         if (pendingTarget == from) pendingTarget = to
     }
