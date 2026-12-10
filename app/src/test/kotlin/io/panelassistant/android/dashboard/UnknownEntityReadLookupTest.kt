@@ -21,6 +21,8 @@ class UnknownEntityReadLookupTest {
         val lock = Any()
         var generation = 1L
         var open = true
+        /** The panel stops filtering locally (server-managed or held) without a new filter target. */
+        var heldElsewhere = false
         var launches = 0L
         val syncsAt = mutableListOf<Long>()
         var syncHeldTheLock = true
@@ -29,7 +31,7 @@ class UnknownEntityReadLookupTest {
             scope = scope.backgroundScope,
             lock = lock,
             clock = { scope.testScheduler.currentTime },
-            current = { it == generation && open },
+            current = { it == generation && open && !heldElsewhere },
             launches = { launches },
             startSync = {
                 syncHeldTheLock = syncHeldTheLock && Thread.holdsLock(lock)
@@ -68,6 +70,34 @@ class UnknownEntityReadLookupTest {
         panel.lookup.onUnknownReads(setOf("calendar.old_target"), stale)
         advanceTimeBy(HOUR); runCurrent()
         assertEquals(emptyList<Long>(), panel.syncsAt)
+    }
+
+    @Test fun aLateReportFromAnEarlierTargetLeavesTheCurrentWaitAlone() = runTest {
+        val panel = Panel(this)
+        val earlier = panel.generation
+        panel.generation++
+        panel.lookup.onUnknownReads(setOf("calendar.current"), panel.generation)
+        advanceTimeBy(DEBOUNCE / 2); runCurrent()
+        // A batch the observer admitted before the target changed is flushed now.
+        panel.lookup.onUnknownReads(setOf("calendar.old_target"), earlier)
+        advanceTimeBy(DEBOUNCE); runCurrent()
+        assertEquals(listOf(DEBOUNCE), panel.syncsAt)
+        assertEquals(setOf("calendar.current"), panel.lookup.replayAfter(1, panel.generation))
+    }
+
+    @Test fun aWaitThatEndsWhileTheFilterIsNotLocalLetsItsIdsBeLookedForAgainOnTheSameTarget() = runTest {
+        val panel = Panel(this)
+        panel.lookup.onUnknownReads(setOf("calendar.one"), panel.generation)
+        advanceTimeBy(DEBOUNCE / 2); runCurrent()
+        panel.heldElsewhere = true
+        advanceTimeBy(DEBOUNCE); runCurrent()
+        assertEquals(emptyList<Long>(), panel.syncsAt)
+        panel.heldElsewhere = false
+        val rearmedAt = currentTime
+        panel.lookup.onUnknownReads(setOf("calendar.one"), panel.generation)
+        advanceTimeBy(DEBOUNCE); runCurrent()
+        assertEquals("nothing was looked for, so the same id arms a sync within the hour",
+            listOf(rearmedAt + DEBOUNCE), panel.syncsAt)
     }
 
     @Test fun aTargetChangeDuringTheWaitStartsNoSyncAndItsIdsMayBeLookedForAgain() = runTest {
