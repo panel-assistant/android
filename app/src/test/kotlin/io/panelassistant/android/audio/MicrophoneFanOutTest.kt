@@ -337,27 +337,62 @@ class MicrophoneFanOutTest {
      * before the resume: the first frame must not hand it over.
      */
     @Test
-    fun aResumeWhileTheRecorderOpensKeepsWhatItRecordedFromBeforeOutOfAdmittedFrames() {
+    fun aResumeWhileTheRecorderOpensKeepsWhatItRecordedFromBeforeOutOfAdmittedFrames() =
+        resumeWhileTheRecorderOpens(ringFramesBuilt = 1_280, ringFramesRecording = 1_280)
+
+    /** The platform may give the ring more room as recording starts: the larger ring is what may hold old audio. */
+    @Test
+    fun aRingThatGrowsAsRecordingStartsKeepsWhatItRecordedFromBeforeOutOfAdmittedFrames() =
+        resumeWhileTheRecorderOpens(ringFramesBuilt = 1_280, ringFramesRecording = 2_560)
+
+    /** A capture thread may ask a recorder released under it: the answer is a size, not an exception. */
+    @Test
+    fun aReleasedRecorderStillReportsTheRingItWasBuiltWith() {
+        @Suppress("DEPRECATION")
+        val record = object : android.media.AudioRecord(0, MicrophoneSource.SAMPLE_RATE_HZ, 16, 2, 4_096) {
+            @Volatile var released = false
+            override fun getBufferSizeInFrames(): Int =
+                if (released) throw IllegalStateException("Unable to retrieve AudioRecord pointer for frameCount()") else 1_280
+            override fun release() { released = true }
+        }
+        val format = RecorderFormat(source = 0, sampleRateHz = MicrophoneSource.SAMPLE_RATE_HZ, channels = 1)
+        val recorder = AudioRecordRecorder(record, format, ArmedEchoCanceller.OFF)
+        recorder.release()
+        assertEquals(1_280, recorder.ringFrames)
+    }
+
+    /**
+     * Drives the real binding onto `AudioRecord` ([AudioRecordRecorder]) and the real recorder device: the lease
+     * pauses, the recorder starts and loud audio fills its ring, the lease resumes, then the start returns and
+     * silence follows.
+     */
+    private fun resumeWhileTheRecorderOpens(ringFramesBuilt: Int, ringFramesRecording: Int) {
         val ring = java.util.concurrent.LinkedBlockingDeque<ShortArray>()
         val starting = CountDownLatch(1)
         val started = CountDownLatch(1).also { gates.add(it) }
-        val recorder = object : PcmRecorder {
-            override val format = RecorderFormat(source = 0, sampleRateHz = MicrophoneSource.SAMPLE_RATE_HZ, channels = 1)
-            override val ringFrames = 1_280
-            override fun startRecording(): Boolean {
+        @Suppress("DEPRECATION")
+        val record = object : android.media.AudioRecord(0, MicrophoneSource.SAMPLE_RATE_HZ, 16, 2, 4_096) {
+            @Volatile var ringFrames = ringFramesBuilt
+            @Volatile var recording = false
+            override fun getBufferSizeInFrames(): Int = ringFrames
+            override fun getRecordingState(): Int = if (recording) RECORDSTATE_RECORDING else RECORDSTATE_STOPPED
+            override fun startRecording() {
+                ringFrames = ringFramesRecording
+                recording = true
                 starting.countDown()
-                return started.await(5, TimeUnit.SECONDS)
+                started.await(5, TimeUnit.SECONDS)
             }
-            override fun read(into: ShortArray, offsetSamples: Int, maxSamples: Int): Int {
+            override fun read(audioData: ShortArray, offsetInShorts: Int, sizeInShorts: Int): Int {
                 val chunk = ring.take()
                 if (chunk.isEmpty()) return 0
-                chunk.copyInto(into, offsetSamples, 0, chunk.size)
+                chunk.copyInto(audioData, offsetInShorts, 0, chunk.size)
                 return chunk.size
             }
             override fun stop() { ring.offer(ShortArray(0)) }
             override fun release() = Unit
         }
-        val fan = fanOutOf({ AudioRecordCaptureDevice({ recorder }) })
+        val format = RecorderFormat(source = 0, sampleRateHz = MicrophoneSource.SAMPLE_RATE_HZ, channels = 1)
+        val fan = fanOutOf({ AudioRecordCaptureDevice({ AudioRecordRecorder(record, format, ArmedEchoCanceller.OFF) }) })
         val peaks = LinkedBlockingQueue<Any>()
         val lease = fan.lease(MicPurpose.WAKE_WORD, consumer = object : PcmConsumer {
             override fun onFrame(frame: PcmFrame) { peaks.put(frame.samples.maxOf { kotlin.math.abs(it.toInt()) }) }
@@ -366,10 +401,11 @@ class MicrophoneFanOutTest {
         lease.pause()
         assertTrue("the recorder is opening", starting.await(5, TimeUnit.SECONDS))
         // Recording has begun: the turn's audio reaches the ring before the lease resumes.
-        repeat(2) { ring.put(ShortArray(MicrophoneSource.SAMPLES_PER_FRAME) { 16_000 }) }
+        val ringFramesOut = ringFramesRecording / MicrophoneSource.SAMPLES_PER_FRAME
+        repeat(ringFramesOut) { ring.put(ShortArray(MicrophoneSource.SAMPLES_PER_FRAME) { 16_000 }) }
         lease.resume()
         started.countDown()
-        repeat(12) { ring.put(ShortArray(MicrophoneSource.SAMPLES_PER_FRAME)) }
+        repeat(8 + ringFramesOut) { ring.put(ShortArray(MicrophoneSource.SAMPLES_PER_FRAME)) }
 
         assertEquals("resumed", peaks.poll(5, TimeUnit.SECONDS))
         assertEquals("the first frame after the resume holds nothing recorded before it", 0, peaks.poll(5, TimeUnit.SECONDS))
