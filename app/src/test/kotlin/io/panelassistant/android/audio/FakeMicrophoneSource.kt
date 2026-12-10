@@ -54,6 +54,11 @@ class FakeMicrophoneSource : MicrophoneSource {
     ): Int {
         val targets = activeLeases
         for (lease in targets) {
+            // As the real source does: the first frame after a resume is preceded by onResumed.
+            if (lease.resumed) {
+                lease.resumed = false
+                lease.consumer.onResumed()
+            }
             lease.consumer.onFrame(PcmFrame(samples.copyOf(), MicrophoneSource.SAMPLE_RATE_HZ, timestampNs))
         }
         return targets.size
@@ -108,6 +113,9 @@ class FakeMicrophoneSource : MicrophoneSource {
         var closed = false
             private set
 
+        /** Resumed since the last frame delivered to it; the next frame tells the consumer first. */
+        internal var resumed = false
+
         override val active: Boolean get() = !closed && !paused && errorReason == null
 
         override fun pause() {
@@ -119,6 +127,7 @@ class FakeMicrophoneSource : MicrophoneSource {
         override fun resume() {
             if (closed || !paused) return
             paused = false
+            resumed = true
             publish()
         }
 
