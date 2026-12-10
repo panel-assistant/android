@@ -46,12 +46,12 @@ global.alert = () => {};
 const response = (data, status = 200) => ({ok: status >= 200 && status < 300, status, json: async () => data, text: async () => typeof data === 'string' ? data : JSON.stringify(data)});
 const status = {state:'active',sync_running:false,stream_entity_count:4,catalog_count:5,suggested_count:1,last_sync_at:1,db_bytes:0,auto_static:true,auto_runtime:true,apply_required:false,activation_required:false,stream_change_required:false,desired_count:4,pending_additions:0,pending_removals:0,blocking_issue_count:0,ignored_issue_count:0};
 const posts = [];
-let listLoads = 0, listFails = false, learnerFails = false, networkDown = false, statusFails = false;
+let listDelay = 0, listLoads = 0, listFails = false, learnerFails = false, networkDown = false, statusFails = false;
 global.fetch = async (url, options = {}) => {
   const method = options.method || 'GET';
   // A request that never reaches the panel rejects, as fetch does when the network is down.
   if (networkDown) throw new TypeError('Failed to fetch');
-  if (url.includes('limit=')) listLoads++;
+  if (url.includes('limit=')) { listLoads++; if (listDelay) await new Promise(resolve => realTimeout(resolve, listDelay)); }
   if (learnerFails && method === 'GET') return response(failureBody, 500);
   if (method === 'POST') {
     posts.push(url);
@@ -93,6 +93,15 @@ statusFails = false;
 await polls(4);
 assert.ok(ids['entity-status'].textContent.startsWith('active'), 'recovered status inside a failing family not shown: ' + ids['entity-status'].textContent);
 assert.ok(message.textContent.includes(failureMessage), 'list failure lost: ' + message.textContent);
+// A list read slower than the family's interval still lands: the next round waits for it.
+listFails = false;
+await polls(4);
+assert.match(message.textContent, /^Showing /, 'list did not recover before the slow case: ' + message.textContent);
+listDelay = POLL_MS * 3;
+listFails = true;
+await polls(10);
+assert.ok(message.textContent.includes(failureMessage), 'a slow failing list never landed: ' + message.textContent);
+listDelay = 0;
 // A hidden page stops reading, as its subscriptions do.
 document.hidden = true;
 await polls(2);
