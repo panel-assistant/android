@@ -26,4 +26,24 @@ class EntityLearnerFailureUiContractTest {
         assertEquals(output, 0, code)
         assertTrue(output, output.contains("entity socket outage cases passed"))
     }
+
+    @Test fun `a list that alone fails after a healthy load names the failure and recovers`() {
+        val fixture = TestSources.appFile("src/test/js/entity-list-refresh-failure-test.mjs")
+        // Source-text reason: executes the shipped entities.js in a node behaviour fixture.
+        val asset = TestSources.appFile("src/main/assets/entities.js")
+        val (code, output) = Node.run(fixture.absolutePath, asset.absolutePath)
+
+        assertEquals(output, 0, code)
+        assertTrue(output, output.contains("entity list refresh failure cases passed"))
+    }
+
+    @Test fun `a started scan keeps its status-read failure and is not called complete unseen`() {
+        val fixture = TestSources.appFile("src/test/js/entity-scan-accepted-failure-test.mjs")
+        // Source-text reason: executes the shipped entities.js in a node behaviour fixture.
+        val asset = TestSources.appFile("src/main/assets/entities.js")
+        val (code, output) = Node.run(fixture.absolutePath, asset.absolutePath)
+
+        assertEquals(output, 0, code)
+        assertTrue(output, output.contains("entity accepted scan failure cases passed"))
+    }
 }
