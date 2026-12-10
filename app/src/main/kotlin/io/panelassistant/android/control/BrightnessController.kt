@@ -406,13 +406,13 @@ private fun systemScreenTimeout(context: Context) = ScreenTimeoutController(
  */
 internal fun androidBrightnessSettingMinimum(): Int = runCatching {
     val res = android.content.res.Resources.getSystem()
-    val floatId = if (android.os.Build.VERSION.SDK_INT >= 29) {
+    val fromFloat = if (android.os.Build.VERSION.SDK_INT >= 29) {
         res.getIdentifier("config_screenBrightnessSettingMinimumFloat", "dimen", "android")
+            .takeIf { it != 0 }?.let { res.getFloat(it) }?.takeIf { it in 0f..1f }
+            ?.let { Math.round(1f + 254f * it) }
     } else {
-        0
+        null
     }
-    val fromFloat = floatId.takeIf { it != 0 }?.let { res.getFloat(it) }?.takeIf { it in 0f..1f }
-        ?.let { Math.round(1f + 254f * it) }
     fromFloat ?: res.getIdentifier("config_screenBrightnessSettingMinimum", "integer", "android")
         .takeIf { it != 0 }?.let(res::getInteger)
 }.getOrNull()?.takeIf { it in 1..255 } ?: 255
