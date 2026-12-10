@@ -107,4 +107,19 @@ class NetworkSettingsRouteTest {
         }
         assertTrue(reclaims())
     }
+
+    @Test
+    fun aReplacedDashboardCannotStartAnExemption() {
+        val replaced = BuiltinDashboard.acquireActivityOwner()
+        val live = BuiltinDashboard.acquireActivityOwner()
+        try {
+            assertEquals("the page still opens from the old screen", Settings.ACTION_WIFI_SETTINGS, openWifi(replaced))
+            assertFalse(NetworkSettingsVisit.visiting(replaced))
+            assertTrue("no exemption that neither owner's release could end", reclaims())
+            BuiltinDashboard.releaseActivityOwner(replaced)
+        } finally {
+            BuiltinDashboard.releaseActivityOwner(live)
+        }
+        assertTrue(reclaims())
+    }
 }

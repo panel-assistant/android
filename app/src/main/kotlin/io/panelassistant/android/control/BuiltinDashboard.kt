@@ -82,6 +82,14 @@ object BuiltinDashboard {
         if (activityOwner == owner) pendingSettings = pending
     }
 
+    /** Admit a network settings visit only for the live owner, under the lock its release and replacement
+     *  take, so neither can slip between the check and the start. Lock order: this, then the visit. */
+    @Synchronized fun admitNetworkSettingsVisit(owner: Long): Boolean {
+        if (!ownsActivity(owner)) return false
+        NetworkSettingsVisit.begin(owner)
+        return true
+    }
+
     @Synchronized fun releaseActivityOwner(owner: Long) {
         if (activityOwner != owner) return
         NetworkSettingsVisit.ended(owner)
