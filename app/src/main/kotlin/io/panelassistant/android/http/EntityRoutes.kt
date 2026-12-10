@@ -6,6 +6,7 @@ import io.panelassistant.android.commitDashboardManualEntityFilter
 import io.panelassistant.android.dashboard.EntityFilterProtocol
 import io.panelassistant.android.dashboard.EntityFilterTelemetry
 import io.panelassistant.android.dashboard.EntityLearningManager
+import io.panelassistant.android.logship.LogCapture
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.routing.Route
@@ -65,7 +66,7 @@ internal class EntityRoutes(
                 val response = runCatching {
                     entityLearning.setIssueIgnored(obj.optString("fingerprint"), obj.optBoolean("ignored"))
                 }.getOrElse {
-                    return@post call.respondText("invalid issue override: ${it.message}\n", status = HttpStatusCode.BadRequest)
+                    return@post call.respondText("invalid issue override: ${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
                 }
                 call.respondText(response, ContentType.Application.Json)
             }
@@ -77,7 +78,7 @@ internal class EntityRoutes(
                     entityLearning.statusJson()
                 } catch (error: Throwable) {
                     if (!learnerFailureIsAnswerable(error)) throw error
-                    Log.w(TAG, "entity status after a started scan failed", error)
+                    Log.w(TAG, "entity status after a started scan failed: ${redactedTrace(error)}")
                     learnerFailureJson(error)
                 }
                 call.respondText(body, ContentType.Application.Json, HttpStatusCode.Accepted)
@@ -85,7 +86,7 @@ internal class EntityRoutes(
             post("/dashboard/entities/activate") {
                 val obj = receiveEntityAdminJson(call, allowBlank = true) ?: return@post
                 val response = runCatching { entityLearning.activate(obj.optBoolean("confirm", false)) }.getOrElse {
-                    return@post call.respondText("activation failed: ${it.message}\n", status = HttpStatusCode.BadRequest)
+                    return@post call.respondText("activation failed: ${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
                 }
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
@@ -98,7 +99,7 @@ internal class EntityRoutes(
                 val response = runCatching {
                     entityLearning.setPromotionPolicy(obj.optBoolean("auto_static"), obj.optBoolean("auto_runtime"))
                 }.getOrElse {
-                    return@post call.respondText("invalid policy: ${it.message}\n", status = HttpStatusCode.BadRequest)
+                    return@post call.respondText("invalid policy: ${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
                 }
                 call.respondText(response, ContentType.Application.Json)
             }
@@ -109,7 +110,7 @@ internal class EntityRoutes(
                         obj.optString("entity_id"), obj.optString("override"), obj.optBoolean("force", false),
                     )
                 }.getOrElse {
-                    return@post call.respondText("invalid override: ${it.message}\n", status = HttpStatusCode.BadRequest)
+                    return@post call.respondText("invalid override: ${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
                 }
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
@@ -124,7 +125,7 @@ internal class EntityRoutes(
                         ids, obj.optBoolean("all_candidates", false), obj.optString("override"), obj.optBoolean("force", false),
                     )
                 }.getOrElse {
-                    return@post call.respondText("invalid bulk override: ${it.message}\n", status = HttpStatusCode.BadRequest)
+                    return@post call.respondText("invalid bulk override: ${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
                 }
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
@@ -137,16 +138,18 @@ internal class EntityRoutes(
                         clearFilter = obj.optBoolean("clear_filter", false),
                     )
                 }.getOrElse {
-                    return@post call.respondText("reset failed: ${it.message}\n", status = HttpStatusCode.Conflict)
+                    return@post call.respondText("reset failed: ${redactedMessage(it)}\n", status = HttpStatusCode.Conflict)
                 }
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
             }
             get("/dashboard/entities/export") {
+                // Setup failures are answered before the response starts, and before the attachment name, so a
+                // plain link never saves the error under the export's file name. A store failure after the first
+                // byte cannot change the status any more: the stream ends short, as any streamed download would.
+                val write = call.learner { entityLearning.prepareExport() } ?: return@get
                 call.response.headers.append("Content-Disposition", "attachment; filename=ha-paneld-entities.json")
-                call.respondTextWriter(ContentType.Application.Json) {
-                    entityLearning.writeExportJson(this)
-                }
+                call.respondTextWriter(ContentType.Application.Json) { write(this) }
             }
         }
     }
@@ -177,7 +180,7 @@ internal class EntityRoutes(
         }
         val update = runCatching { EntityFilterProtocol.parseUpdate(body) }
             .getOrElse {
-                call.respondText("invalid entity filter: ${it.message}\n", status = HttpStatusCode.BadRequest)
+                call.respondText("invalid entity filter: ${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
                 return
             }
         if (update.mode == "automatic") {
@@ -227,7 +230,7 @@ internal class EntityRoutes(
         read()
     } catch (error: Throwable) {
         if (!learnerFailureIsAnswerable(error)) throw error
-        Log.w(TAG, "entity learning request failed", error)
+        Log.w(TAG, "entity learning request failed: ${redactedTrace(error)}")
         respondText(learnerFailureJson(error), ContentType.Application.Json, HttpStatusCode.InternalServerError)
         null
     }
@@ -246,5 +249,14 @@ internal fun learnerFailureIsAnswerable(error: Throwable): Boolean =
 
 internal fun learnerFailureJson(error: Throwable): String = JSONObject()
     .put("error", "entity_learning_failed")
-    .put("message", "Entity learning failed: ${error.javaClass.simpleName}: ${error.message ?: "no detail"}")
+    .put("message", "Entity learning failed: ${error.javaClass.simpleName}: ${error.message?.let(LogCapture::redact) ?: "no detail"}")
     .toString()
+
+/**
+ * A failure's message as a route may answer it. The learner's setup parses stored Home Assistant addresses, and a
+ * parser's message can quote its input: the log's redaction removes credentials and tokens it could carry.
+ */
+internal fun redactedMessage(error: Throwable): String = LogCapture.redact(error.message.toString())
+
+/** A failure's stack trace with every message in its cause chain redacted, as the panel's log receives it. */
+internal fun redactedTrace(error: Throwable): String = LogCapture.redact(error.stackTraceToString())

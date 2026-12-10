@@ -1313,9 +1313,15 @@ class EntityLearningManager(
         }
     }
 
-    fun writeExportJson(writer: java.io.Writer) {
+    /**
+     * The export's learner work that can fail before a byte is sent: setup and resolving the target. The route
+     * runs it before its response starts, so such a failure is answered; the returned writer then streams.
+     */
+    fun prepareExport(): (java.io.Writer) -> Unit {
         ensureInitialized()
-        store.writeExportJson(instance(), dashboardPath(), writer)
+        val instance = instance()
+        val path = dashboardPath()
+        return { writer -> store.writeExportJson(instance, path, writer) }
     }
 
     private fun desiredIds(

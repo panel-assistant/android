@@ -75,21 +75,26 @@ class EntityRoutesTest {
                     "list" to client.get("/api/v1/dashboard/entities?filter=candidate"),
                     "issues" to client.get("/api/v1/dashboard/entities/issues"),
                     "filter" to client.get("/api/v1/dashboard/entity-filter"),
+                    "export" to client.get("/api/v1/dashboard/entities/export"),
                 )) {
                     assertEquals(label, HttpStatusCode.InternalServerError, response.status)
+                    // A plain link must not save the failure under the export's file name.
+                    assertEquals(label, null, response.headers[HttpHeaders.ContentDisposition])
                     val text = response.bodyAsText()
                     assertTrue("$label: [$text]", text.startsWith("{"))
                     assertLearnerFailure(label, JSONObject(text))
                 }
             }
-            val answer = LinkedBlockingQueue<ManageReply>()
-            fixture.door.manage(
-                UUID.randomUUID().toString(), "dashboard.entities.sync.set", JSONObject(),
-                CommandOrigin.user("0123456789abcdef0123456789abcdef").withConnection("relay-1"),
-            ) { answer.put(it) }
-            val reply = requireNotNull(answer.poll(20, TimeUnit.SECONDS))
-            assertEquals(500, reply.status)
-            assertLearnerFailure("relayed scan", reply.result as JSONObject)
+            for (op in listOf("dashboard.entities.sync.set", "dashboard.entities.export")) {
+                val answer = LinkedBlockingQueue<ManageReply>()
+                fixture.door.manage(
+                    UUID.randomUUID().toString(), op, JSONObject(),
+                    CommandOrigin.user("0123456789abcdef0123456789abcdef").withConnection("relay-1"),
+                ) { answer.put(it) }
+                val reply = requireNotNull(answer.poll(20, TimeUnit.SECONDS))
+                assertEquals(op, 500, reply.status)
+                assertLearnerFailure("relayed $op", reply.result as JSONObject)
+            }
         }
     }
 
@@ -105,6 +110,49 @@ class EntityRoutesTest {
         val body = JSONObject(learnerFailureJson(NoClassDefFoundError("android/os/Missing")))
         assertEquals("entity_learning_failed", body.getString("error"))
         assertEquals("Entity learning failed: NoClassDefFoundError: android/os/Missing", body.getString("message"))
+    }
+
+    @Test fun `a learner failure quoting a stored address keeps the reason and drops its secrets`() {
+        // The learner's setup parses stored Home Assistant addresses; the parser's own message quotes its input.
+        val jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
+        val cases = listOf(
+            "http://admin:hunter2@ha box.local:8123/" to "hunter2",
+            "http://ha box.local:8123/?token=s3cr3tvalue" to "s3cr3tvalue",
+            "http://ha box.local:8123/$jwt" to jwt,
+        )
+        for ((address, secret) in cases) {
+            val parse = runCatching { java.net.URI(address) }.exceptionOrNull()
+            assertTrue(address, parse is java.net.URISyntaxException)
+            val message = JSONObject(learnerFailureJson(parse!!)).getString("message")
+            assertTrue(message, message.startsWith("Entity learning failed: URISyntaxException: Illegal character in authority"))
+            assertTrue(message, message.contains("ha box.local"))
+            assertFalse(message, message.contains(secret))
+            assertFalse(address, redactedMessage(parse).contains(secret))
+            // The log receives the whole cause chain, each message redacted.
+            val trace = redactedTrace(IllegalStateException("target setup failed", parse))
+            assertTrue(trace, trace.contains("Caused by: java.net.URISyntaxException"))
+            assertFalse(trace, trace.contains(secret))
+        }
+    }
+
+    @Test fun `the served download script names a failed export's message`() {
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.enablePages()
+            fixture.enableEntityPage()
+            testApplication {
+                application { fixture.server.mount(this) }
+                val html = client.get("/entities?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }.bodyAsText()
+                assertTrue(html.contains("data-op=\"dashboard.entities.export\""))
+                val script = Regex("""<script>(/\* Over the stub's socket a download link[\s\S]*?)</script>""").find(html)
+                    ?.groupValues?.get(1) ?: error("download script not served")
+                val file = java.io.File.createTempFile("page-shell-download", ".js").apply { deleteOnExit(); writeText(script) }
+                // Source-text reason: loads the node behaviour fixture that executes the script this page served.
+                val fixtureScript = io.panelassistant.android.testsupport.TestSources.appFile("src/test/js/page-shell-download-failure-test.mjs")
+                val (code, output) = io.panelassistant.android.testsupport.Node.run(fixtureScript.absolutePath, file.absolutePath)
+                assertEquals(output, 0, code)
+                assertTrue(output, output.contains("page shell download failure cases passed"))
+            }
+        }
     }
 
     private fun failLearner(fixture: PaneldServerHttpFixture) {
