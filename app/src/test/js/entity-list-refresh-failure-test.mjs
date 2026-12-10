@@ -46,16 +46,18 @@ global.alert = () => {};
 const response = (data, status = 200) => ({ok: status >= 200 && status < 300, status, json: async () => data, text: async () => typeof data === 'string' ? data : JSON.stringify(data)});
 const status = {state:'active',sync_running:false,stream_entity_count:4,catalog_count:5,suggested_count:1,last_sync_at:1,db_bytes:0,auto_static:true,auto_runtime:true,apply_required:false,activation_required:false,stream_change_required:false,desired_count:4,pending_additions:0,pending_removals:0,blocking_issue_count:0,ignored_issue_count:0};
 const posts = [];
-let listFails = false, learnerFails = false, networkDown = false;
+let listLoads = 0, listFails = false, learnerFails = false, networkDown = false, statusFails = false;
 global.fetch = async (url, options = {}) => {
   const method = options.method || 'GET';
   // A request that never reaches the panel rejects, as fetch does when the network is down.
   if (networkDown) throw new TypeError('Failed to fetch');
+  if (url.includes('limit=')) listLoads++;
   if (learnerFails && method === 'GET') return response(failureBody, 500);
   if (method === 'POST') {
     posts.push(url);
     return response(failureBody, 500);
   }
+  if (statusFails && (url.endsWith('/entities/sync') || url.endsWith('/entities/issues'))) return response(failureBody, 500);
   if (url.endsWith('/entities/sync')) return response(status);
   if (url.endsWith('/entities/issues')) return response({items:[]});
   if (url.includes('/dashboard/entities')) return listFails ? response(failureBody, 500) : response({items:[],total:0});
@@ -81,6 +83,23 @@ await polls(4);
 assert.ok(message.textContent.includes('Entity list unavailable'), 'active list kept stale text: ' + message.textContent);
 assert.ok(message.textContent.includes(failureMessage), 'active list lost the learner diagnostic: ' + message.textContent);
 assert.ok(ids['entity-status'].textContent.startsWith('active'), 'status should stay readable: ' + ids['entity-status'].textContent);
+// While the family stays unavailable, which reads fail can change: status and issues start failing too, and
+// later recover while the list still fails. The family reports neither change; the page must show both.
+statusFails = true;
+await polls(4);
+assert.ok(ids['entity-status'].textContent.includes(failureMessage), 'status failure inside a failing family not shown: ' + ids['entity-status'].textContent);
+assert.ok(ids['entity-issues-summary'].textContent.includes(failureMessage), 'issues failure inside a failing family not shown: ' + ids['entity-issues-summary'].textContent);
+statusFails = false;
+await polls(4);
+assert.ok(ids['entity-status'].textContent.startsWith('active'), 'recovered status inside a failing family not shown: ' + ids['entity-status'].textContent);
+assert.ok(message.textContent.includes(failureMessage), 'list failure lost: ' + message.textContent);
+// A hidden page stops reading, as its subscriptions do.
+document.hidden = true;
+await polls(2);
+const loadsWhenHidden = listLoads;
+await polls(4);
+assert.equal(listLoads, loadsWhenHidden, 'a hidden page kept reading the failing lists');
+document.hidden = false;
 listFails = false;
 await polls(4);
 assert.match(message.textContent, /^Showing /, 'list stayed unavailable after the family recovered: ' + message.textContent);

@@ -52,7 +52,7 @@ Math.random = () => 0.5;
 const status = {state:'active',sync_running:false,stream_entity_count:4,catalog_count:5,suggested_count:1,last_sync_at:1,db_bytes:0,auto_static:true,auto_runtime:true,apply_required:false,activation_required:false,stream_change_required:false,desired_count:4,pending_additions:0,pending_removals:0,blocking_issue_count:0,ignored_issue_count:0};
 const healthy = {'dashboard.entities':{items:[],total:0},'dashboard.entities.sync':status,'dashboard.entities.issues':{items:[]}};
 const sockets = [];
-let failedReads = 0;
+let failedReads = 0, statusRecovered = false;
 global.WebSocket = class {
   constructor() {
     this.number = sockets.push(this);
@@ -67,8 +67,9 @@ global.WebSocket = class {
         this.frame({ command_id: id, outcome: 'applied', result: { subscription: id } });
         this.frame({ subscription: id, observations: [broken ? { state: 'unavailable' } : { state: 'known', value: healthy }] });
       } else if (request.op !== 'unsubscribe') {
-        if (broken) failedReads++;
-        this.frame(broken ? { command_id: id, outcome: 'failed', code: 'failed', result: failureBody } : { command_id: id, outcome: 'applied', result: healthy[request.op] });
+        const failing = broken && !(statusRecovered && request.op !== 'dashboard.entities');
+        if (failing) failedReads++;
+        this.frame(failing ? { command_id: id, outcome: 'failed', code: 'failed', result: failureBody } : { command_id: id, outcome: 'applied', result: healthy[request.op] });
       }
     });
   }
@@ -76,6 +77,9 @@ global.WebSocket = class {
 };
 
 loadTransport(process.argv[2]);
+// The family's 5 s interval runs short here; the transport's reconnect backoff keeps its real timing.
+const realTimeout = global.setTimeout;
+global.setTimeout = (callback, delay, ...args) => realTimeout(callback, delay === 5000 ? 20 : delay, ...args);
 vm.runInThisContext(source, { filename: process.argv[2] });
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)); };
 await new Promise(resolve => setTimeout(resolve, 30));
@@ -86,10 +90,16 @@ sockets[0].onclose({ code: 1006 });
 const deadline = Date.now() + 5000;
 while (Date.now() < deadline && !ids['entity-status'].textContent.includes(failureMessage)) await new Promise(resolve => setTimeout(resolve, 50));
 await settle();
+assert.ok(ids['entity-status'].textContent.includes(failureMessage), 'status lacks the learner failure: ' + ids['entity-status'].textContent);
+// The panel keeps the family unavailable (only the list still fails) and sends no new observation, since its
+// own value did not change: the page must still show the status that recovered.
+statusRecovered = true;
+await new Promise(resolve => realTimeout(resolve, 200));
+await settle();
+assert.match(ids['entity-status'].textContent, /^active/, 'recovered status not shown while the family stayed unavailable: ' + ids['entity-status'].textContent);
+assert.ok(message.textContent.includes(failureMessage), 'list lost the learner failure: ' + message.textContent);
 window.PaneldTransport.close();
 assert.equal(sockets.length, 3, 'the page forced a reconnect of its own: ' + sockets.length + ' sockets');
 assert.ok(failedReads >= 2, 'the page never read the failure the recovered panel answered');
-assert.ok(ids['entity-status'].textContent.includes(failureMessage), 'status lacks the learner failure: ' + ids['entity-status'].textContent);
-assert.ok(message.textContent.includes(failureMessage), 'list lacks the learner failure: ' + message.textContent);
 console.log('entity socket reconnect failure cases passed');
 process.exit(0);
