@@ -8,6 +8,7 @@ import io.panelassistant.android.i18n.Strings as AppStrings
 internal fun backupCardHtml(
     companionHelper: Boolean,
     companionInstalled: Boolean,
+    networkAdb: Boolean,
     strings: AppStrings,
 ): String {
     val companion = backupCompanionCopy(installed = companionInstalled, helper = companionHelper)
@@ -17,7 +18,11 @@ internal fun backupCardHtml(
         else -> ""
     }
     val descriptionKey = if (companion.showLoginChoice) "install.backup.description.with_companion" else "install.backup.description.config_only"
-    val restoreKey = if (companion.showLoginChoice) "install.backup.restore.description.with_companion" else "install.backup.restore.description.config_only"
+    val restoreKey = if (companionInstalled && (companionHelper || networkAdb)) {
+        "install.backup.restore.description.with_companion"
+    } else {
+        "install.backup.restore.description.config_only"
+    }
     return """<div class="card" data-layout-key="backup-restore"><h2>${esc(strings.get("install.backup.title"))}</h2>
 <p class="note">${esc(strings.get(descriptionKey))}</p>
 <div style="display:flex;flex-direction:column;gap:8px;max-width:440px">
