@@ -1523,6 +1523,7 @@ class VoiceAssistantCoordinatorTest {
         val stopWord = ShortArray(MicrophoneSource.SAMPLES_PER_FRAME) { 2000 }
         val silence = ShortArray(MicrophoneSource.SAMPLES_PER_FRAME)
         val scorer = StreamingMemoryScorer(phrase, memory)
+        val logs = java.util.concurrent.CopyOnWriteArrayList<String>()
         private val wake = model("okay_nabu", "Okay Nabu", window = 5)
         private val stamps = java.util.concurrent.LinkedBlockingQueue<Long>()
         private val frames = java.util.concurrent.LinkedBlockingQueue<ShortArray>()
@@ -1553,7 +1554,7 @@ class VoiceAssistantCoordinatorTest {
             settings = { settings },
             microphone = { MicrophonePresence.PROVEN },
             source = { fanout },
-            engineFactory = MicroWakeWordEngineFactory(load = { id -> if (id == wake.id) LoadedWakeWordModel(wake, scorer) else null }),
+            engineFactory = MicroWakeWordEngineFactory(load = { id -> if (id == wake.id) LoadedWakeWordModel(wake, scorer) else null }, log = { logs += it }),
             runnerFactory = { ScriptedRunner().also(runners::add) },
             playback = playback,
             foregroundMicrophone = { true },
@@ -1688,6 +1689,27 @@ class VoiceAssistantCoordinatorTest {
         assertEquals("the phrase said as the reply ends starts the next turn", 2, runners.size)
         awaitRunner(1).release.complete(AssistOutcome())
         awaitRunFinished(rig.c)
+    }
+
+    /** The level a wake reports is what the listener heard since the turn, not the room before it. */
+    @Test
+    fun `a wake after a turn reports the level heard since the turn`() {
+        ListenerRig().use { rig ->
+            rig.c.start()
+            rig.hearSilence(WakeWordDetector.DEFAULT_WARMUP_INFERENCES + 20)
+            // Loud, but not the phrase: it stays inside the 1.5 s level window across a short turn.
+            rig.say(ShortArray(MicrophoneSource.SAMPLES_PER_FRAME) { 20_000 }, 10)
+            rig.end(rig.wake(), TurnEnding.ANSWERED)
+            rig.sayPhrase()
+            settleUntil { runners.size > 1 }
+            assertEquals(2, runners.size)
+            val fired = rig.logs.filter { it.startsWith("wake word okay_nabu fired") }
+            assertEquals(2, fired.size)
+            assertTrue("the first wake heard the loud frames: ${fired[0]}", fired[0].contains("peak -4.3 dBFS"))
+            assertTrue("the second wake heard only the phrase since the turn: ${fired[1]}", fired[1].contains("peak -30.3 dBFS"))
+            awaitRunner(1).release.complete(AssistOutcome())
+            awaitRunFinished(rig.c)
+        }
     }
 
     /**

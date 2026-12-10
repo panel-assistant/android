@@ -197,6 +197,12 @@ class MicrophoneFanOut(
     /** Counts successful opens; frames carry it so each lease can tell a new generation from the old. */
     private var generation = 0L
 
+    /**
+     * Numbers each frame as its capture starts, across generations. A lease resumed while a frame was being
+     * read refuses that frame: part of it was heard before the resume.
+     */
+    private val framesStarted = java.util.concurrent.atomic.AtomicLong()
+
     /** Threads started by the default [scheduler]; each removes itself as it exits. */
     private val timerThreads = CopyOnWriteArrayList<Thread>()
     private var nextOpenAllowedAtMs = 0L
@@ -355,6 +361,7 @@ class MicrophoneFanOut(
                 // threads copy it for their own consumer, so nothing else is allocated here.
                 val samples = ShortArray(MicrophoneSource.SAMPLES_PER_FRAME)
                 val timestampNs = nanoTime()
+                val number = framesStarted.incrementAndGet()
                 var filled = 0
                 var ended = false
                 while (filled < MicrophoneSource.SAMPLES_PER_FRAME) {
@@ -387,7 +394,7 @@ class MicrophoneFanOut(
                 }
                 val snapshot = targets
                 for (target in snapshot) {
-                    target.enqueue(PcmFrame(samples, MicrophoneSource.SAMPLE_RATE_HZ, timestampNs), thisGeneration)
+                    target.enqueue(PcmFrame(samples, MicrophoneSource.SAMPLE_RATE_HZ, timestampNs), thisGeneration, number)
                 }
             }
         } finally {
@@ -535,6 +542,12 @@ class MicrophoneFanOut(
         private var pendingReset = false
         private var pendingResume = false
 
+        /** Frames numbered up to this one began before the last resume, so they are refused. */
+        private var startedBeforeResume = 0L
+
+        /** Counts pauses; a frame taken for delivery before a pause is not delivered after it. */
+        private var pauses = 0L
+
         @Volatile private var paused = false
         @Volatile private var closed = false
         @Volatile private var running = true
@@ -552,9 +565,10 @@ class MicrophoneFanOut(
             thread.start()
         }
 
-        fun enqueue(frame: PcmFrame, generation: Long) {
+        fun enqueue(frame: PcmFrame, generation: Long, number: Long) {
             synchronized(queueLock) {
                 if (!deliverable) return
+                if (number <= startedBeforeResume) return
                 if (queuedGeneration != 0L && generation != queuedGeneration) {
                     // Frames from before the gap are stale; the consumer starts again from a reset.
                     queue.clear()
@@ -582,6 +596,7 @@ class MicrophoneFanOut(
                     var drops = 0
                     var reset = false
                     var resumed = false
+                    var pausesAtTake = 0L
                     synchronized(queueLock) {
                         while (running && queue.isEmpty()) {
                             try {
@@ -599,12 +614,16 @@ class MicrophoneFanOut(
                             pendingReset = false
                             resumed = pendingResume
                             pendingResume = false
+                            pausesAtTake = pauses
                         }
                     }
                     val next = frame ?: return
-                    // A new capture generation restarts everything, so it covers a resume as well.
-                    if (reset) report("onReset") { consumer.onReset() } else if (resumed) report("onResumed") { consumer.onResumed() }
+                    // A new generation and a resume can both be owed: the consumer hears each, the reset first.
+                    if (reset) report("onReset") { consumer.onReset() }
+                    if (resumed) report("onResumed") { consumer.onResumed() }
                     if (drops > 0) report("onDropped") { consumer.onDropped(drops) }
+                    // Taken before a pause that has happened since: the audio is from before it.
+                    if (synchronized(queueLock) { pauses != pausesAtTake }) continue
                     // Copy on this thread, so the consumer may keep the array it is handed.
                     val owned = PcmFrame(next.samples.copyOf(), next.sampleRate, next.timestampNs)
                     report("onFrame") { consumer.onFrame(owned) }
@@ -626,6 +645,7 @@ class MicrophoneFanOut(
             synchronized(queueLock) {
                 queue.clear()
                 pendingDrops = 0
+                pauses += 1
             }
         }
 
@@ -634,7 +654,10 @@ class MicrophoneFanOut(
             synchronized(lock) {
                 if (closed || !paused) return
                 // Before the lease takes frames again, so its first frame after the pause brings onResumed.
-                synchronized(queueLock) { pendingResume = true }
+                synchronized(queueLock) {
+                    pendingResume = true
+                    startedBeforeResume = framesStarted.get()
+                }
                 paused = false
                 ensureCaptureStartedLocked()
                 publishLocked()
