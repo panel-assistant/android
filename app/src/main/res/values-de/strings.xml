@@ -132,7 +132,7 @@
     <string name="ha_transport_http_status">Home Assistant oder ein Proxy hat statt seiner Konfiguration einen HTTP-Fehler zurückgegeben.</string>
     <string name="ha_transport_protocol">Die Antwort enthielt keine gültigen Home Assistant-Konfigurationsdaten. Prüfe, ob ein Proxy oder Captive Portal vorgeschaltet ist.</string>
     <string name="ha_transport_unknown">Die Verbindung ist aus einem Grund fehlgeschlagen, den das Panel nicht klassifizieren konnte.</string>
-    <string name="ha_sign_in_page_failed">Die Home Assistant-Anmeldeseite konnte nicht geladen werden</string>
+    <string name="ha_sign_in_page_failed">Die Anmeldung bei Home Assistant konnte nicht abgeschlossen werden</string>
     <string name="ha_sign_in_page_failed_detail">„Konfigurieren“ öffnet die Einstellungen dieses Panels. Prüfe dort die Home Assistant-Adresse oder verwende auf derselben Seite „Browser-Anmeldung“.</string>
     <string name="no_dashboard_title">Dieses Konto hat kein Dashboard, das geöffnet werden kann</string>
     <string name="no_dashboard_detail">Home Assistant führt kein Dashboard auf, das das Konto des Panels öffnen darf. Erstelle eines in Home Assistant oder gewähre dem Konto Zugriff auf ein vorhandenes Dashboard. Das Panel prüft weiter.</string>

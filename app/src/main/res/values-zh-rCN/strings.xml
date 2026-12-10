@@ -132,7 +132,7 @@
     <string name="ha_transport_http_status">Home Assistant 或代理返回了 HTTP 错误，而不是配置信息。</string>
     <string name="ha_transport_protocol">响应不是有效的 Home Assistant 配置数据。请检查代理或强制门户。</string>
     <string name="ha_transport_unknown">连接因面板无法分类的原因而失败。</string>
-    <string name="ha_sign_in_page_failed">Home Assistant 登录页面无法加载</string>
+    <string name="ha_sign_in_page_failed">无法完成 Home Assistant 登录</string>
     <string name="ha_sign_in_page_failed_detail">“设置”会打开此面板的设置。请在其中检查 Home Assistant 地址，或在同一页面上使用“浏览器登录”。</string>
     <string name="no_dashboard_title">此账户没有可打开的仪表盘</string>
     <string name="no_dashboard_detail">Home Assistant 未列出面板账户有权打开的任何仪表盘。请在 Home Assistant 中创建一个，或授予该账户访问现有仪表盘的权限。面板会继续检查。</string>

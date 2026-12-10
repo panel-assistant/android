@@ -132,7 +132,7 @@
     <string name="ha_transport_http_status">Home Assistant o un proxy ha restituito un errore HTTP invece della configurazione.</string>
     <string name="ha_transport_protocol">La risposta non conteneva dati di configurazione Home Assistant validi. Controlla la presenza di un proxy o di un captive portal.</string>
     <string name="ha_transport_unknown">La connessione non è riuscita per un motivo che il pannello non ha potuto classificare.</string>
-    <string name="ha_sign_in_page_failed">Impossibile caricare la pagina di accesso di Home Assistant</string>
+    <string name="ha_sign_in_page_failed">Impossibile completare l’accesso a Home Assistant</string>
     <string name="ha_sign_in_page_failed_detail">Configura apre le impostazioni di questo pannello. Controlla lì l’indirizzo di Home Assistant oppure usa Accesso dal browser nella stessa pagina.</string>
     <string name="no_dashboard_title">Questo account non dispone di alcuna plancia da aprire</string>
     <string name="no_dashboard_detail">Home Assistant non elenca alcuna plancia che l’account del pannello è autorizzato ad aprire. Creane una in Home Assistant oppure concedi all’account l’accesso a una plancia esistente. Il pannello continua a controllare.</string>

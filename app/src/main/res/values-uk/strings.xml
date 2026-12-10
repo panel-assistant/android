@@ -127,7 +127,7 @@
     <string name="ha_transport_http_status">Home Assistant або проксі повернув помилку HTTP замість своєї конфігурації.</string>
     <string name="ha_transport_protocol">Відповідь не є дійсними даними конфігурації Home Assistant. Перевірте, чи немає проксі-сервера або порталу авторизації.</string>
     <string name="ha_transport_unknown">З’єднання не вдалося встановити з причини, яку панель не змогла класифікувати.</string>
-    <string name="ha_sign_in_page_failed">Сторінка входу Home Assistant не завантажується</string>
+    <string name="ha_sign_in_page_failed">Не вдалося завершити вхід у Home Assistant</string>
     <string name="ha_sign_in_page_failed_detail">«Налаштувати» відкриває налаштування цієї панелі. Перевірте там адресу Home Assistant або натисніть «Вхід через браузер» на тій самій сторінці.</string>
     <string name="no_dashboard_title">Цей обліковий запис не має інформаційної панелі, яку можна відкрити</string>
     <string name="no_dashboard_detail">Home Assistant не має жодної інформаційної панелі, яку дозволено відкривати обліковому запису панелі. Створіть її в Home Assistant або надайте обліковому запису доступ до наявної. Панель продовжує перевірку.</string>

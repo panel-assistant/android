@@ -127,7 +127,7 @@
     <string name="ha_transport_http_status">Home Assistant nebo proxy server vrátil chybu „HTTP“ namísto své konfigurace.</string>
     <string name="ha_transport_protocol">Odpověď nebyla platnými konfiguračními daty Home Assistant. Zkontrolujte, zda nejde o proxy nebo přihlašovací portál.</string>
     <string name="ha_transport_unknown">Připojení selhalo z důvodu, který panel nedokázal zařadit.</string>
-    <string name="ha_sign_in_page_failed">Stránku pro přihlášení do služby Home Assistant se nepodařilo načíst</string>
+    <string name="ha_sign_in_page_failed">Přihlášení do systému Home Assistant se nepodařilo dokončit</string>
     <string name="ha_sign_in_page_failed_detail">Tlačítko „Konfigurovat“ otevře nastavení tohoto panelu. Zkontrolujte zde adresu Home Assistant nebo použijte Přihlášení v prohlížeči na stejné stránce.</string>
     <string name="no_dashboard_title">Tento účet nemá žádný ovládací panel, který by bylo možné otevřít</string>
     <string name="no_dashboard_detail">Home Assistant neuvádí žádný ovládací panel, který smí účet tohoto panelu otevřít. Vytvořte ovládací panel v Home Assistant nebo dejte účtu přístup k již existujícímu. Panel pokračuje v kontrole.</string>

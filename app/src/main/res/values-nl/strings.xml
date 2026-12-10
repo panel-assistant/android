@@ -127,7 +127,7 @@
     <string name="ha_transport_http_status">Home Assistant of een proxy heeft een HTTP-fout geretourneerd in plaats van de configuratie.</string>
     <string name="ha_transport_protocol">Het antwoord bevatte geen geldige configuratiegegevens van Home Assistant. Controleer of er een proxy of captive portal is.</string>
     <string name="ha_transport_unknown">De verbinding is mislukt om een reden die het paneel niet kon classificeren.</string>
-    <string name="ha_sign_in_page_failed">De inlogpagina van Home Assistant wilde niet laden</string>
+    <string name="ha_sign_in_page_failed">Aanmelden bij Home Assistant kon niet worden voltooid</string>
     <string name="ha_sign_in_page_failed_detail">Met ‘Configureren’ open je de instellingen van dit paneel. Controleer daar het Home Assistant-adres, of gebruik ‘Inloggen via browser’ op dezelfde pagina.</string>
     <string name="no_dashboard_title">Dit account heeft geen dashboard dat je kunt openen</string>
     <string name="no_dashboard_detail">Home Assistant vermeldt geen dashboard dat het account van het paneel mag openen. Maak er een aan in Home Assistant, of geef het account toegang tot een bestaand dashboard. Het paneel blijft controleren.</string>

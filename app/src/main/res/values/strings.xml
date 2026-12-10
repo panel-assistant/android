@@ -134,7 +134,7 @@
     <string name="ha_transport_http_status">Home Assistant or a proxy returned an HTTP error instead of its configuration.</string>
     <string name="ha_transport_protocol">The response was not valid Home Assistant configuration data. Check for a proxy or captive portal.</string>
     <string name="ha_transport_unknown">The connection failed for a reason the panel could not classify.</string>
-    <string name="ha_sign_in_page_failed">The Home Assistant sign-in page would not load</string>
+    <string name="ha_sign_in_page_failed">Home Assistant sign-in could not be completed</string>
     <string name="ha_sign_in_page_failed_detail">Configure opens this panel’s settings. Check the Home Assistant address there, or use Browser sign-in on the same page.</string>
     <string name="no_dashboard_title">This account has no dashboard to open</string>
     <string name="no_dashboard_detail">Home Assistant lists no dashboard that the panel’s account is allowed to open. Create one in Home Assistant, or give the account access to an existing one. The panel keeps checking.</string>

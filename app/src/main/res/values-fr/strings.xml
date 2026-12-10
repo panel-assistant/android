@@ -132,7 +132,7 @@
     <string name="ha_transport_http_status">Home Assistant ou un proxy a renvoyé une erreur HTTP au lieu de sa configuration.</string>
     <string name="ha_transport_protocol">La réponse ne contenait pas de données de configuration Home Assistant valides. Recherchez un proxy ou un portail captif.</string>
     <string name="ha_transport_unknown">La connexion a échoué pour une raison que le panneau n’a pas pu classer.</string>
-    <string name="ha_sign_in_page_failed">La page de connexion à Home Assistant n’a pas pu se charger</string>
+    <string name="ha_sign_in_page_failed">La connexion à Home Assistant n’a pas pu aboutir</string>
     <string name="ha_sign_in_page_failed_detail">Configurer ouvre les paramètres de ce panneau. Vérifiez-y l’adresse de Home Assistant ou utilisez « Connexion par navigateur » sur la même page.</string>
     <string name="no_dashboard_title">Ce compte n’a aucun tableau de bord à ouvrir</string>
     <string name="no_dashboard_detail">Home Assistant ne répertorie aucun tableau de bord que le compte du panneau soit autorisé à ouvrir. Créez-en un dans Home Assistant ou accordez au compte l’accès à un tableau de bord existant. Le panneau continue de vérifier.</string>

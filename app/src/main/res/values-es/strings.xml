@@ -132,7 +132,7 @@
     <string name="ha_transport_http_status">Home Assistant o un proxy devolvió un error HTTP en lugar de su configuración.</string>
     <string name="ha_transport_protocol">La respuesta no contenía datos de configuración válidos de Home Assistant. Comprueba si hay un proxy o un portal cautivo.</string>
     <string name="ha_transport_unknown">La conexión falló por un motivo que el panel no pudo clasificar.</string>
-    <string name="ha_sign_in_page_failed">La página de inicio de sesión de Home Assistant no se pudo cargar</string>
+    <string name="ha_sign_in_page_failed">No se pudo completar el inicio de sesión en Home Assistant</string>
     <string name="ha_sign_in_page_failed_detail">Configurar abre la configuración de este panel. Comprueba allí la dirección de Home Assistant o usa Inicio de sesión en el navegador en la misma página.</string>
     <string name="no_dashboard_title">Esta cuenta no tiene ningún panel de control que abrir</string>
     <string name="no_dashboard_detail">Home Assistant no muestra ningún panel de control que la cuenta del panel pueda abrir. Crea uno en Home Assistant o permite que la cuenta acceda a uno existente. El panel sigue comprobándolo.</string>
