@@ -89,7 +89,6 @@ internal class InstallPageHandler(
             backup = backupCardHtml(
                 companionHelper = companionHelper,
                 companionInstalled = compPkg != null,
-                networkAdb = management.caps.networkAdb,
                 strings = strings,
             ),
         )

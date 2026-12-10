@@ -2,6 +2,7 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.util.Cached
 import io.panelassistant.android.util.InstallProgress
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -96,9 +97,42 @@ class CompanionRestoreReadinessTest {
         }
     }
 
+    @Test fun staleCardWarnsBeforeRefreshedCapabilityAdmitsCompanionPreview() {
+        var now = 0L
+        val capabilityCache = Cached(ttlMs = 1, nowMs = { now }) { Capabilities(networkAdb = true) }
+        capabilityCache.set(Capabilities(networkAdb = false))
+        now++
+        val cardCapabilities = capabilityCache.staleWhileRevalidate { _, _ -> false }
+        assertFalse(cardCapabilities.networkAdb)
+
+        val card = backupCardHtml(
+            companionHelper = false, companionInstalled = true, strings = installAssetCatalogue().strings("en"),
+        )
+        assertTrue(card.contains("If the backup includes Home Assistant Companion data"))
+        assertTrue(card.contains("force-stops the app and replaces that data"))
+        assertFalse(card.contains("id=\"bk-comp\""))
+
+        withRoute(
+            directSu = false, helperReady = false, capabilities = capabilityCache::get,
+        ) { fixture, route, helperCalls ->
+            testApplication {
+                application { routing { post("/api/v1/restore") { route.handle(call.op()) } } }
+                val response = client.post("/api/v1/restore?dry_run=1") { setBody(archiveBody) }
+                val text = response.bodyAsText()
+                assertEquals(text, HttpStatusCode.OK, response.status)
+                assertEquals(1, JSONObject(text).getInt("companion_files"))
+                assertTrue(requireNotNull(capabilityCache.peek()).networkAdb)
+                assertEquals(0, helperCalls.get())
+                assertEquals("Before", fixture.config.friendlyName)
+                assertFalse(InstallProgress.running)
+            }
+        }
+    }
+
     private fun withRoute(
         directSu: Boolean,
         helperReady: Boolean,
+        capabilities: () -> Capabilities = { Capabilities(networkAdb = directSu) },
         block: (PaneldServerHttpFixture, RestoreRoutes, java.util.concurrent.atomic.AtomicInteger) -> Unit,
     ) {
         PaneldServerHttpFixture().use { fixture ->
@@ -119,7 +153,7 @@ class CompanionRestoreReadinessTest {
                 },
                 profileAdmin = null,
                 ensureCompanionHelper = { helperCalls.incrementAndGet(); false },
-                capabilities = { Capabilities(networkAdb = directSu) },
+                capabilities = capabilities,
                 scope = scope,
                 executor = unsafe.allocateInstance(RestoreExecutor::class.java) as RestoreExecutor,
                 wakeWords = null,

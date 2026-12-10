@@ -8,7 +8,6 @@ import io.panelassistant.android.i18n.Strings as AppStrings
 internal fun backupCardHtml(
     companionHelper: Boolean,
     companionInstalled: Boolean,
-    networkAdb: Boolean,
     strings: AppStrings,
 ): String {
     val companion = backupCompanionCopy(installed = companionInstalled, helper = companionHelper)
@@ -18,7 +17,8 @@ internal fun backupCardHtml(
         else -> ""
     }
     val descriptionKey = if (companion.showLoginChoice) "install.backup.description.with_companion" else "install.backup.description.config_only"
-    val restoreKey = if (companionInstalled && (companionHelper || networkAdb)) {
+    // Restore admission can refresh capabilities after this card is rendered.
+    val restoreKey = if (companionInstalled) {
         "install.backup.restore.description.with_companion"
     } else {
         "install.backup.restore.description.config_only"
