@@ -60,6 +60,12 @@ class VoiceAssistantCoordinatorTest {
     }
 
     private val engines = CopyOnWriteArrayList<FakeEngine>()
+
+    /** A hit after a turn is scored from audio heard since the turn: the listener hears a frame, then fires. */
+    private fun FakeEngine.fireAfterTurn(activation: WakeWordActivation) {
+        mic.pushFrame()
+        onActivation(activation)
+    }
     private var engineAvailable = true
     private val engineFactory = WakeWordEngineFactory { _, onActivation ->
         if (!engineAvailable) null else FakeEngine(onActivation).also(engines::add)
@@ -728,7 +734,7 @@ class VoiceAssistantCoordinatorTest {
         awaitRunFinished(c)
         assertEquals("a failed run must stay visibly failed", VoiceState.ERROR, state.current())
         assertFalse(mic.leases[0].paused)
-        engines.single().onActivation(WakeWordActivation("okay_nabu", "okay nabu"))
+        engines.single().fireAfterTurn(WakeWordActivation("okay_nabu", "okay nabu"))
         val second = awaitRunner(1)
         assertEquals(VoiceState.LISTENING, state.current())
         second.release.complete(AssistOutcome(error = AssistError(AssistError.DUPLICATE_WAKE_UP, "dup")))
@@ -749,7 +755,7 @@ class VoiceAssistantCoordinatorTest {
         awaitRunFinished(c)
         assertNull("a duplicate wake word shows nothing", conversation.card)
 
-        engines.single().onActivation(WakeWordActivation("okay_nabu", "okay nabu"))
+        engines.single().fireAfterTurn(WakeWordActivation("okay_nabu", "okay nabu"))
         awaitRunner(1).release.complete(AssistOutcome(error = AssistError("stt-no-text-recognized", "no text")))
         awaitRunFinished(c)
         val card = conversation.card
@@ -993,14 +999,14 @@ class VoiceAssistantCoordinatorTest {
         assertEquals(VoiceConversation.Phase.FAILED, conversation.card?.phase)
         assertEquals("Turn on the lights", conversation.card?.heard)
 
-        engines.single().onActivation(WakeWordActivation("okay_nabu", "okay nabu"))
+        engines.single().fireAfterTurn(WakeWordActivation("okay_nabu", "okay nabu"))
         val unheard = side.turn()
         side.event(unheard, "error", "code" to "stt-stream-failed")
         side.event(unheard, "end")
         awaitRunFinished(c)
         assertEquals(VoiceConversation.Phase.MISSED, conversation.card?.phase)
 
-        engines.single().onActivation(WakeWordActivation("okay_nabu", "okay nabu"))
+        engines.single().fireAfterTurn(WakeWordActivation("okay_nabu", "okay nabu"))
         val duplicate = side.turn()
         side.event(duplicate, "error", "code" to AssistError.DUPLICATE_WAKE_UP)
         side.event(duplicate, "end")
@@ -1480,11 +1486,24 @@ class VoiceAssistantCoordinatorTest {
     private class StreamingMemoryScorer(private val phrase: ShortArray, private val memory: Int) : WakeWordScorer {
         private val heard = ArrayDeque<Boolean>()
         val scored = java.util.concurrent.atomic.AtomicInteger()
+        val holding = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        @Volatile private var phrasesBeforeHold = 0
+
+        /** Holds the scoring of the [n]th phrase frame from now, inside the delivery thread, until [release] opens. */
+        fun holdOnPhrase(n: Int) {
+            phrasesBeforeHold = n
+        }
 
         override fun score(samples: ShortArray, count: Int): Int {
-            heard.addLast(samples.contentEquals(phrase))
+            val isPhrase = samples.contentEquals(phrase)
+            heard.addLast(isPhrase)
             if (heard.size > memory) heard.removeFirst()
             scored.incrementAndGet()
+            if (isPhrase && phrasesBeforeHold > 0 && --phrasesBeforeHold == 0) {
+                holding.countDown()
+                release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            }
             return if (heard.any { it }) WakeWordScorer.MAX_PROBABILITY else 0
         }
 
@@ -1602,7 +1621,9 @@ class VoiceAssistantCoordinatorTest {
         var turnsSeen = 0
 
         /** The wake phrase, as long as the model's window: enough for one hit on a listener that is not warming up. */
-        fun sayPhrase() = say(phrase, wake.slidingWindowSize)
+        fun sayPhrase() = say(phrase, phraseFrames)
+
+        val phraseFrames: Int get() = wake.slidingWindowSize
 
         /** Wakes the panel with the phrase, as a person or a false positive would, and returns the turn it starts. */
         fun wake(): ScriptedRunner {
@@ -1689,6 +1710,36 @@ class VoiceAssistantCoordinatorTest {
         assertEquals("the phrase said as the reply ends starts the next turn", 2, runners.size)
         awaitRunner(1).release.complete(AssistOutcome())
         awaitRunFinished(rig.c)
+    }
+
+    /**
+     * The delivery thread took the last frame of the phrase before a press-to-talk turn paused the listener, and
+     * scores it only once that turn has ended: the hit is a leftover of the turn and must not start one of its own.
+     */
+    @Test
+    fun `a hit scored from audio heard before a turn that has since ended starts nothing`() {
+        ListenerRig().use { rig ->
+            rig.c.start()
+            rig.hearSilence(WakeWordDetector.DEFAULT_WARMUP_INFERENCES + 20)
+            rig.scorer.holdOnPhrase(rig.phraseFrames)
+            rig.sayPhrase()
+            assertTrue("the listener is scoring the phrase's last frame", rig.scorer.holding.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(VoiceTestTrigger.Result.Accepted, rig.c.trigger())
+            rig.end(awaitRunner(0).also { rig.turnsSeen += 1 }, TurnEnding.ANSWERED)
+
+            val scoredBefore = rig.scorer.scored.get()
+            rig.scorer.release.countDown()
+            // The next frame is scored only after the held one has been acted on, on the same thread.
+            rig.say(rig.silence)
+            settleUntil { rig.scorer.scored.get() > scoredBefore || rig.c.running }
+            assertFalse("a hit from before the turn starts no turn of its own", rig.c.running)
+            assertEquals(1, runners.size)
+
+            // The listener is not deaf: once its cooldown has passed, the phrase said again starts a turn.
+            rig.elapse(3_000_000_000L)
+            rig.wake().release.complete(AssistOutcome())
+            awaitRunFinished(rig.c)
+        }
     }
 
     /** The level a wake reports is what the listener heard since the turn, not the room before it. */
