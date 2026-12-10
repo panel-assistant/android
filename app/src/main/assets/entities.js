@@ -235,7 +235,10 @@
   // since a returning value may equal the one before the failure; while a row's menu has focus that waits
   // until focus leaves, so a choice being made is not redrawn under the pointer.
   var probing=false,probeBusy=false,probeTimer=null,unavailableSeen=false,listsStale=false,lastSync=null,lastRows=null;
-  function refreshLists(){if(document.querySelector('.entity-list select:focus'))return;listsStale=false;return loadAll()}
+  /* Automatic refreshes share one read at a time, so a list slower than the poll answers before it is read
+     again; a change seen meanwhile reads once more when it settles. A user's search or page still supersedes. */
+  var listsRead=null;
+  function refreshLists(){if(document.querySelector('.entity-list select:focus'))return;if(listsRead){listsStale=true;return listsRead}listsStale=false;listsRead=Promise.resolve(loadAll()).catch(function(){}).then(function(){listsRead=null;if(listsStale)refreshLists()});return listsRead}
   /* One round reads each member once. A round still waiting is not joined by another, so a list slower than the
      interval answers before it is read again; a hidden page reads nothing, as its subscriptions stop. */
   function probeAnswered(){if(!probing||probeBusy||document.hidden)return;probeBusy=true;listsStale=true;var lists=refreshLists();Promise.all([transport.request('dashboard.entities.sync'),transport.request('dashboard.entities.issues')]).then(function(rs){if(!probing)return;if(rs[0].outcome==='applied')applyStatus(rs[0].result);else statusUnavailable(rs[0]);if(rs[1].outcome==='applied')applyIssues(rs[1].result);else issuesUnavailable(rs[1])}).catch(function(){}).then(function(){return lists}).catch(function(){}).then(function(){probeBusy=false})}
