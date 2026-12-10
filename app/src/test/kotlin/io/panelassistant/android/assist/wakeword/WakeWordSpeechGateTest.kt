@@ -204,6 +204,22 @@ class WakeWordSpeechGateTest {
     }
 
     @Test
+    fun `speech heard before an Assist turn does not let noise after it wake the panel`() {
+        val engine = engine()
+        engine.warm()
+        engine.hear(frames = 5, wakeScore = 0, speechScore = 255)
+        engine.onResumed()
+        assertEquals(1, speech.resets)
+
+        // Back from the turn, noise matches at once; the first speech inference after the resume is silence.
+        engine.hear(frames = 3, wakeScore = 255, speechScore = WakeWordScorer.NO_INFERENCE)
+        engine.hear(frames = 1, wakeScore = 255, speechScore = 0)
+        engine.hear(frames = 5, wakeScore = 0, speechScore = 0)
+        assertEquals(emptyList<WakeWordActivation>(), activations)
+        assertOneEvent("wake word okay_nabu held at 1.00")
+    }
+
+    @Test
     fun `without a speech check the engine logs nothing new and fires on the wake word alone`() {
         val engine = engine(speechModel = null)
         engine.warm()
