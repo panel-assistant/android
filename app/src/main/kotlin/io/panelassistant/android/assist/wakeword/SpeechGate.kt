@@ -27,6 +27,11 @@ class SpeechGate(private val model: LoadedWakeWordModel) : AutoCloseable {
     private var inferences = 0L
     private var lastHeardNs = Long.MIN_VALUE
 
+    // The window sum after each recent inference and when it was made, for the peak over a span.
+    private val recentNs = LongArray(RECENT_INFERENCES) { Long.MIN_VALUE }
+    private val recentSum = IntArray(RECENT_INFERENCES)
+    private var recentNext = 0
+
     // The ring's sum must exceed this, in the scorer's 0..255 units, as ESPHome compares it.
     private val threshold = model.config.probabilityCutoff * WakeWordScorer.MAX_PROBABILITY * window.size
 
@@ -37,7 +42,20 @@ class SpeechGate(private val model: LoadedWakeWordModel) : AutoCloseable {
         inferences++
         window[next] = probability
         next = (next + 1) % window.size
-        if (window.sum() > threshold) lastHeardNs = frame.timestampNs
+        val sum = window.sum()
+        if (sum > threshold) lastHeardNs = frame.timestampNs
+        recentNs[recentNext] = frame.timestampNs
+        recentSum[recentNext] = sum
+        recentNext = (recentNext + 1) % RECENT_INFERENCES
+    }
+
+    /** The highest window mean, 0..1, over the inferences made within [spanNs] before [nowNs]. */
+    fun peakWithin(nowNs: Long, spanNs: Long): Float {
+        var peak = 0
+        for (i in recentNs.indices) {
+            if (recentNs[i] != Long.MIN_VALUE && nowNs - recentNs[i] <= spanNs) peak = maxOf(peak, recentSum[i])
+        }
+        return peak.toFloat() / (window.size * WakeWordScorer.MAX_PROBABILITY)
     }
 
     /** The current window mean, 0..1, for the log lines. */
@@ -59,9 +77,16 @@ class SpeechGate(private val model: LoadedWakeWordModel) : AutoCloseable {
         next = 0
         inferences = 0
         lastHeardNs = Long.MIN_VALUE
+        recentNs.fill(Long.MIN_VALUE)
+        recentNext = 0
     }
 
     override fun close() = model.close()
+
+    private companion object {
+        // Covers a second of inferences at the 10 ms frame rate, the finest stride a model can have.
+        const val RECENT_INFERENCES = 128
+    }
 }
 
 /**

@@ -53,14 +53,17 @@ class WakeWordSpeechGateTest {
     private val speech = ScriptedScorer()
     private var clockNs = 0L
 
-    private fun engine(speechModel: (() -> LoadedWakeWordModel?)? = { LoadedWakeWordModel(speechConfig, speech) }) =
-        requireNotNull(
-            MicroWakeWordEngineFactory(
-                load = { LoadedWakeWordModel(wakeConfig, wake) },
-                log = { logs += it },
-                speechModel = speechModel,
-            ).create(listOf("okay_nabu")) { activations += it },
-        )
+    private fun engine(
+        speechModel: (() -> LoadedWakeWordModel?)? = { LoadedWakeWordModel(speechConfig, speech) },
+        holds: Boolean = true,
+    ) = requireNotNull(
+        MicroWakeWordEngineFactory(
+            load = { LoadedWakeWordModel(wakeConfig, wake) },
+            log = { logs += it },
+            speechModel = speechModel,
+            speechHolds = holds,
+        ).create(listOf("okay_nabu")) { activations += it },
+    )
 
     /** [frames] 10 ms frames of room sound, the wake word scored [wakeScore] and speech [speechScore]. */
     private fun WakeWordEngine.hear(frames: Int, wakeScore: Int, speechScore: Int) {
@@ -112,7 +115,7 @@ class WakeWordSpeechGateTest {
 
         assertEquals(listOf("okay_nabu"), activations.map { it.modelId })
         assertEquals(
-            listOf("wake word okay_nabu fired at 1.00 (cutoff 0.90), level rms -20.0 dBFS peak -20.0 dBFS clipped 0, speech 1.00 heard 0 ms before"),
+            listOf("wake word okay_nabu fired at 1.00 (cutoff 0.90), level rms -20.0 dBFS peak -20.0 dBFS clipped 0, speech 1.00 heard 0 ms before, peak 1.00"),
             events(),
         )
     }
@@ -152,7 +155,7 @@ class WakeWordSpeechGateTest {
 
         assertEquals(listOf("okay_nabu"), activations.map { it.modelId })
         assertOneEvent("wake word okay_nabu fired at 1.00")
-        assertTrue(events()[0], events()[0].endsWith("speech 0.00 heard ${lookbackFrames * 10} ms before"))
+        assertTrue(events()[0], events()[0].endsWith("speech 0.00 heard ${lookbackFrames * 10} ms before, peak 0.60"))
     }
 
     @Test
@@ -236,6 +239,37 @@ class WakeWordSpeechGateTest {
         engine.hear(frames = 5, wakeScore = 0, speechScore = 0)
         assertEquals(emptyList<WakeWordActivation>(), activations)
         assertOneEvent("wake word okay_nabu held at 1.00")
+    }
+
+    @Test
+    fun `a measuring speech check fires on noise nobody speaks and says it would have held it`() {
+        val engine = engine(holds = false)
+        engine.warm()
+        engine.hear(frames = 4, wakeScore = 255, speechScore = 0)
+
+        assertEquals(listOf("okay_nabu"), activations.map { it.modelId })
+        assertEquals("wake word speech check measuring; wakes fire without it", logs.first())
+        assertEquals(
+            listOf(
+                "wake word okay_nabu fired at 1.00 (cutoff 0.90), level rms -20.0 dBFS peak -20.0 dBFS clipped 0, " +
+                    "speech 0.00 not heard, peak 0.00, would hold",
+            ),
+            events(),
+        )
+    }
+
+    @Test
+    fun `a measuring speech check reports the speech it heard before a wake`() {
+        val engine = engine(holds = false)
+        engine.warm()
+        engine.hear(frames = 5, wakeScore = 0, speechScore = 255)
+        engine.hear(frames = 20, wakeScore = 0, speechScore = 0)
+        engine.hear(frames = 4, wakeScore = 255, speechScore = 0)
+
+        assertEquals(listOf("okay_nabu"), activations.map { it.modelId })
+        // The window last said speech on its second quiet inference, 22 frames before the match.
+        assertOneEvent("wake word okay_nabu fired at 1.00")
+        assertTrue(events()[0], events()[0].endsWith("speech 0.00 heard 220 ms before, peak 1.00"))
     }
 
     @Test

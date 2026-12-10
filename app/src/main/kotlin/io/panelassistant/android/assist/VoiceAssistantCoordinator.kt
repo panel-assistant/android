@@ -91,6 +91,11 @@ internal class MicroWakeWordEngineFactory(
      * while nobody speaks; it returns null when the check cannot run here. Null for no speech check at all.
      */
     private val speechModel: (() -> LoadedWakeWordModel?)? = null,
+    /**
+     * Whether the speech check holds a wake nobody was heard saying. Off, it only measures: each fire line
+     * says what it heard and whether it would have held, so real and false wakes can be compared first.
+     */
+    private val speechHolds: Boolean = false,
 ) : WakeWordEngineFactory {
     override fun create(modelIds: List<String>, onActivation: (WakeWordActivation) -> Unit): WakeWordEngine? {
         val models = ArrayList<LoadedWakeWordModel>()
@@ -100,14 +105,21 @@ internal class MicroWakeWordEngineFactory(
             if (models.isEmpty()) return null
             speechModel?.let { loadSpeech ->
                 speech = loadSpeech()?.let(::SpeechGate)
-                log(if (speech != null) "wake word speech check armed" else "wake word speech check unavailable; wakes fire without it")
+                log(
+                    when {
+                        speech == null -> "wake word speech check unavailable; wakes fire without it"
+                        speechHolds -> "wake word speech check armed"
+                        else -> "wake word speech check measuring; wakes fire without it"
+                    },
+                )
             }
             // What the listener received over the last 1.5 s, carried on each line below so a wake that fires
             // or falls short can be told apart from a microphone that hears the room too quietly or clipped.
             val received = VoiceLevelMeter(RECEIVED_LEVEL_FRAMES)
             fun level() = received.reading()?.describe() ?: "level unknown"
             fun speechHeard(hit: io.panelassistant.android.assist.wakeword.WakeWordHit) =
-                "speech ${score(hit.speech ?: 0f)} " + (hit.speechAgoMs?.let { "heard $it ms before" } ?: "not heard")
+                "speech ${score(hit.speech ?: 0f)} " + (hit.speechAgoMs?.let { "heard $it ms before" } ?: "not heard") +
+                    hit.speechPeak?.let { ", peak ${score(it)}" }.orEmpty() + if (hit.wouldHold) ", would hold" else ""
             val detector = io.panelassistant.android.assist.wakeword.WakeWordDetector(
                 models,
                 { hit ->
@@ -119,6 +131,7 @@ internal class MicroWakeWordEngineFactory(
                 nearMiss = { id, mean -> log("wake word $id heard at ${score(mean)}, short of its cutoff, ${level()}") },
                 cutoffOffset = io.panelassistant.android.assist.wakeword.WakeWordDetector.cutoffOffset(sensitivity()),
                 speech = speech,
+                holdWithoutSpeech = speechHolds,
                 held = { hit ->
                     log(
                         "wake word ${hit.modelId} held at ${score(hit.probability)} (cutoff ${score(hit.cutoff)}), nobody speaking, " +

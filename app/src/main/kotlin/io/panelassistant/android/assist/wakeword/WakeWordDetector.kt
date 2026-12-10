@@ -16,6 +16,10 @@ data class WakeWordHit(
     val speech: Float? = null,
     /** Milliseconds from the speech check last hearing someone to this hit; null when it has not since its reset. */
     val speechAgoMs: Long? = null,
+    /** The speech check's highest window mean over the look-back before this hit; null when none was running. */
+    val speechPeak: Float? = null,
+    /** Whether a check that holds wakes would have held this one for want of speech. */
+    val wouldHold: Boolean = false,
 )
 
 /** Hears every scored window mean once a model has warmed up, with the cutoff it is judged against. */
@@ -64,6 +68,8 @@ class WakeWordDetector(
      * mean and the highest speech reading while it was held. It takes the place of a near miss.
      */
     private val held: (WakeWordHit) -> Unit = {},
+    /** Hold a match nobody was heard saying; when false the [speech] check only reports, on each hit. */
+    private val holdWithoutSpeech: Boolean = false,
 ) : PcmConsumer, AutoCloseable {
 
     /** True once every loaded model has stopped: the listener is armed but can no longer hear. */
@@ -148,7 +154,8 @@ class WakeWordDetector(
             }
             if (mean >= cutoff) {
                 val gate = speech?.takeIf { it.running }
-                if (gate != null && !gate.heardWithin(frame.timestampNs, SPEECH_LOOKBACK_NS)) {
+                val unheard = gate != null && !gate.heardWithin(frame.timestampNs, SPEECH_LOOKBACK_NS)
+                if (gate != null && unheard && holdWithoutSpeech) {
                     if (slot.heldPeak == 0f) slot.heldSpeechAgoMs = gate.sinceHeardMs(frame.timestampNs)
                     slot.heldPeak = maxOf(slot.heldPeak, mean)
                     slot.heldCutoff = cutoff
@@ -163,7 +170,8 @@ class WakeWordDetector(
                 listener(
                     WakeWordHit(
                         slot.model.config.id, slot.model.config.wakeWord, mean, frame.timestampNs, cutoff,
-                        gate?.level, gate?.sinceHeardMs(frame.timestampNs),
+                        gate?.level, gate?.sinceHeardMs(frame.timestampNs), gate?.peakWithin(frame.timestampNs, SPEECH_LOOKBACK_NS),
+                        unheard,
                     ),
                 )
             }
