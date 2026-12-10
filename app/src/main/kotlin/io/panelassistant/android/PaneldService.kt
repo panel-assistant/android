@@ -973,6 +973,7 @@ class PaneldService : Service() {
         learnedProximityEligibility = sensors::hasLearnedProximity,
         learnedProximityState = sensors::learnedProximityState,
         usbDebugging = controls.usbDebugging::observation,
+        battery = io.panelassistant.android.sensors.AndroidBatteryTelemetry(this),
     ).also { core ->
         core.addStateSink(panelAssistantReporter.bindShape(core::nativeChannelShape))
         core.addEventSink(panelAssistantReporter::event)
