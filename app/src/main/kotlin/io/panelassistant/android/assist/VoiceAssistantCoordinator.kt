@@ -106,10 +106,12 @@ internal class MicroWakeWordEngineFactory(
             // or falls short can be told apart from a microphone that hears the room too quietly or clipped.
             val received = VoiceLevelMeter(RECEIVED_LEVEL_FRAMES)
             fun level() = received.reading()?.describe() ?: "level unknown"
+            fun speechHeard(hit: io.panelassistant.android.assist.wakeword.WakeWordHit) =
+                "speech ${score(hit.speech ?: 0f)} " + (hit.speechAgoMs?.let { "heard $it ms before" } ?: "not heard")
             val detector = io.panelassistant.android.assist.wakeword.WakeWordDetector(
                 models,
                 { hit ->
-                    val heard = hit.speech?.let { ", speech ${score(it)}" }.orEmpty()
+                    val heard = hit.speech?.let { ", ${speechHeard(hit)}" }.orEmpty()
                     log("wake word ${hit.modelId} fired at ${score(hit.probability)} (cutoff ${score(hit.cutoff)}), ${level()}$heard")
                     onActivation(WakeWordActivation(hit.modelId, hit.phrase, hit.timestampNs, hit.probability, hit.cutoff))
                 },
@@ -120,7 +122,7 @@ internal class MicroWakeWordEngineFactory(
                 held = { hit ->
                     log(
                         "wake word ${hit.modelId} held at ${score(hit.probability)} (cutoff ${score(hit.cutoff)}), nobody speaking, " +
-                            "${level()}, speech ${score(hit.speech ?: 0f)}",
+                            "${level()}, ${speechHeard(hit)}",
                     )
                 },
             )

@@ -14,6 +14,8 @@ data class WakeWordHit(
     val cutoff: Float = 0f,
     /** The speech check's window mean (0..1) when it judged this hit; null when no check was running. */
     val speech: Float? = null,
+    /** Milliseconds from the speech check last hearing someone to this hit; null when it has not since its reset. */
+    val speechAgoMs: Long? = null,
 )
 
 /** Hears every scored window mean once a model has warmed up, with the cutoff it is judged against. */
@@ -78,6 +80,7 @@ class WakeWordDetector(
         var heldPeak = 0f
         var heldCutoff = 0f
         var heldSpeech = 0f
+        var heldSpeechAgoMs: Long? = null
 
         fun clearWindow() {
             window.fill(0)
@@ -130,7 +133,12 @@ class WakeWordDetector(
             if (mean >= NEAR_MISS_FLOOR && mean < cutoff) {
                 slot.approachPeak = maxOf(slot.approachPeak, mean)
             } else if (mean < NEAR_MISS_FLOOR && slot.heldPeak > 0f) {
-                held(WakeWordHit(slot.model.config.id, slot.model.config.wakeWord, slot.heldPeak, frame.timestampNs, slot.heldCutoff, slot.heldSpeech))
+                held(
+                    WakeWordHit(
+                        slot.model.config.id, slot.model.config.wakeWord, slot.heldPeak, frame.timestampNs, slot.heldCutoff,
+                        slot.heldSpeech, slot.heldSpeechAgoMs,
+                    ),
+                )
                 slot.heldPeak = 0f
                 slot.heldSpeech = 0f
                 slot.approachPeak = 0f
@@ -140,7 +148,8 @@ class WakeWordDetector(
             }
             if (mean >= cutoff) {
                 val gate = speech?.takeIf { it.running }
-                if (gate != null && !gate.heard) {
+                if (gate != null && !gate.heardWithin(frame.timestampNs, SPEECH_LOOKBACK_NS)) {
+                    if (slot.heldPeak == 0f) slot.heldSpeechAgoMs = gate.sinceHeardMs(frame.timestampNs)
                     slot.heldPeak = maxOf(slot.heldPeak, mean)
                     slot.heldCutoff = cutoff
                     slot.heldSpeech = maxOf(slot.heldSpeech, gate.level)
@@ -151,7 +160,12 @@ class WakeWordDetector(
                 slot.heldSpeech = 0f
                 slot.clearWindow()
                 slot.cooldownUntilNs = if (cooldownChunks == 0) Long.MIN_VALUE else frame.timestampNs + cooldownChunks * FRAME_NS
-                listener(WakeWordHit(slot.model.config.id, slot.model.config.wakeWord, mean, frame.timestampNs, cutoff, gate?.level))
+                listener(
+                    WakeWordHit(
+                        slot.model.config.id, slot.model.config.wakeWord, mean, frame.timestampNs, cutoff,
+                        gate?.level, gate?.sinceHeardMs(frame.timestampNs),
+                    ),
+                )
             }
         }
     }
@@ -199,6 +213,13 @@ class WakeWordDetector(
 
         /** One delivered frame's span of capture time. */
         private const val FRAME_NS = 10_000_000L
+
+        /**
+         * How long before a wake word fires the speech check may last have heard someone for the wake to stand:
+         * a short phrase said across a room can leave the speech window below its cutoff by the time the wake
+         * word's own window crosses its cutoff.
+         */
+        const val SPEECH_LOOKBACK_NS = 1_000_000_000L
 
         /** Matches ESPHome's MIN_SLICES_BEFORE_DETECTION. */
         const val DEFAULT_WARMUP_INFERENCES = 100
