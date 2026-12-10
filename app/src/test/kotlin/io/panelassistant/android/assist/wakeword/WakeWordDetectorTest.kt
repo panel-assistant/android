@@ -286,6 +286,24 @@ class WakeWordDetectorTest {
     }
 
     @Test
+    fun aResumeForgetsAnApproachHeardBeforeTheTurn() {
+        val scorer = FakeScorer()
+        val misses = mutableListOf<Pair<String, Float>>()
+        val detector = WakeWordDetector(
+            models = listOf(LoadedWakeWordModel(config("hey_jarvis", cutoff = 0.97f, window = 1), scorer)),
+            listener = {},
+            warmupInferences = 0,
+            nearMiss = { id, mean -> misses += id to mean },
+        )
+        // 0.80 approaches the cutoff and a turn starts before the approach ends; the first frame after it is 0.10.
+        scorer.script.addAll(listOf(204, 26))
+        detector.onFrame(PcmFrame(ShortArray(160), timestampNs = 0L))
+        detector.onResumed()
+        detector.onFrame(PcmFrame(ShortArray(160), timestampNs = 5_000_000_000L))
+        assertEquals("an approach from before the turn is not reported after it", emptyList<Pair<String, Float>>(), misses)
+    }
+
+    @Test
     fun irregularCaptureCadenceNeitherShortensNorStretchesTheCooldown() {
         // Alternating 20.1 ms and 0.1 ms gaps: a per-frame charge burned 2 s of cooldown in about 1.35 s.
         val rig = Rig(config("okay_nabu", cutoff = 0.6f, window = 2), cooldown = 200)

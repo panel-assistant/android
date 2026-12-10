@@ -180,13 +180,14 @@ class MicrophoneFanOutTest {
 
     /**
      * A wake-word scorer keeps streaming state from before a pause; the first frame after the pause has to
-     * come with word that it is stale, or the scorer fires again on the phrase that started the turn.
+     * come with word that it is stale, or the scorer fires again on the phrase that started the turn. A frame
+     * whose capture began before the resume is refused whole: part of it was heard before.
      */
     @Test
-    fun resumeTellsTheConsumerOnceBeforeItsFirstFrameAfterThePause() {
+    fun resumeTellsTheConsumerOnceBeforeItsFirstFrameCapturedWhollyAfterIt() {
         val device = FakeCaptureDevice()
         val fan = fanOut(device)
-        val events = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val events = CopyOnWriteArrayList<String>()
         val consumer = object : PcmConsumer {
             override fun onFrame(frame: PcmFrame) { events += "frame ${frame.samples[0] / 1_000}" }
             override fun onDropped(count: Int) { events += "dropped $count" }
@@ -200,12 +201,61 @@ class MicrophoneFanOutTest {
 
         lease.pause()
         device.offerFrames(2, from = 2)
-        awaitTrue("capture keeps reading while the lease is paused") { device.framesRead == 4 }
+        // Frame 4 is half read when the lease resumes: the read is blocked waiting for the rest.
+        device.offerFrame(ShortArray(MicrophoneSource.SAMPLES_PER_FRAME / 2) { i -> (4_000 + i).toShort() })
+        awaitTrue("capture is part way through frame 4") { device.samples == 4 * MicrophoneSource.SAMPLES_PER_FRAME + MicrophoneSource.SAMPLES_PER_FRAME / 2 }
         lease.resume()
-        device.offerFrames(2, from = 4)
-        awaitTrue("delivery restarts on resume") { events.count { it.startsWith("frame") } == 4 }
+        device.offerFrame(ShortArray(MicrophoneSource.SAMPLES_PER_FRAME / 2) { i -> (4_080 + i).toShort() })
+        device.offerFrames(2, from = 5)
+        awaitTrue("delivery restarts on resume") { events.lastOrNull() == "frame 6" }
 
-        assertEquals(listOf("frame 0", "frame 1", "resumed", "frame 4", "frame 5"), events.toList())
+        assertEquals(listOf("frame 0", "frame 1", "resumed", "frame 5", "frame 6"), events.toList())
+        lease.close()
+    }
+
+    /**
+     * A frame the delivery thread has already taken when the lease pauses is audio from before the pause. A
+     * turn that ends while it is still on its way must not have it delivered after the resume.
+     */
+    @Test
+    fun aFrameTakenForDeliveryBeforeAPauseIsNotDeliveredAfterIt() {
+        val device = FakeCaptureDevice()
+        val fan = fanOut(device)
+        val events = CopyOnWriteArrayList<String>()
+        val firstFrameHeld = gate()
+        val dropHeld = gate()
+        val inDrop = CountDownLatch(1)
+        val consumer = object : PcmConsumer {
+            override fun onFrame(frame: PcmFrame) {
+                events += "frame ${frame.samples[0] / 1_000}"
+                if (events.size == 1) firstFrameHeld.await(5, TimeUnit.SECONDS)
+            }
+            override fun onDropped(count: Int) {
+                events += "dropped"
+                inDrop.countDown()
+                dropHeld.await(5, TimeUnit.SECONDS)
+            }
+            override fun onResumed() { events += "resumed" }
+        }
+        val lease = fan.lease(MicPurpose.WAKE_WORD, consumer = consumer, queueFrames = 2)
+        awaitTrue("the first lease opens the device") { device.openCount.get() == 1 }
+        // The consumer holds frame 0 while four more arrive for a queue of two, so the oldest are dropped.
+        device.offerFrames(5)
+        awaitTrue("capture read past the held frame") { device.framesRead == 5 }
+        firstFrameHeld.countDown()
+        // The next frame is taken with its drop report, and the consumer holds the report.
+        assertTrue("the next frame is on its way", inDrop.await(5, TimeUnit.SECONDS))
+        // A whole turn starts and ends while that frame is still on its way.
+        lease.pause()
+        lease.resume()
+        dropHeld.countDown()
+        device.offerFrames(2, from = 5)
+        awaitTrue("delivery restarts after the turn") { events.lastOrNull() == "frame 6" }
+
+        val frames = events.filter { it.startsWith("frame") }
+        assertEquals("frame 0", frames.first())
+        assertTrue("no frame from before the pause arrives after it: $events", frames.drop(1).all { it == "frame 5" || it == "frame 6" })
+        assertTrue("the resume comes before the first frame after it: $events", events.indexOf("resumed") < events.indexOf("frame 6"))
         lease.close()
     }
 
@@ -515,6 +565,7 @@ private class FakeCaptureDevice(
     private val samplesRead = AtomicInteger()
 
     val framesRead: Int get() = samplesRead.get() / MicrophoneSource.SAMPLES_PER_FRAME
+    val samples: Int get() = samplesRead.get()
 
     private val pending = LinkedBlockingQueue<Any>()
     private var current: ShortArray? = null
