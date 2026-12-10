@@ -308,23 +308,54 @@ class MicrophoneFanOutTest {
 
     @Test
     fun aRequestedRouteKeepsTheResamplerHistoryFromBeforeTheResumeOutOfAdmittedFrames() =
-        freshAfterResume(48_000, channels = 1) { converting ->
-            FallbackCaptureDevices(CaptureRoute(sampleRateHz = 48_000), build = { converting })
+        freshAfterResume(48_000, channels = 1) { recorder ->
+            FallbackCaptureDevices(CaptureRoute(sampleRateHz = 48_000), build = { ConvertingCaptureDevice(recorder as FormattedCaptureDevice, CaptureDownmix.AVERAGE, 0) })
         }
 
+    /**
+     * The recorder's own ring can hold audio captured before the resume, unread, when the capture thread fell
+     * behind; the next reads hand it back. On the canonical route the recorder's device is used as it is.
+     */
+    @Test
+    fun theRecorderRingFromBeforeTheResumeReachesNoAdmittedFrame() =
+        freshAfterResume(MicrophoneSource.SAMPLE_RATE_HZ, channels = 1, ringFrames = 1_280, backlog = 2) { recorder -> { recorder } }
+
+    /** Converted: the ring and the resampler's history together. */
+    @Test
+    fun theRecorderRingAndTheResamplerHistoryReachNoAdmittedFrameAt48kHz() =
+        freshAfterResume(48_000, channels = 1, ringFrames = 3_840, backlog = 2)
+
+    /** As the panel builds it: a requested route whose devices convert what the recorder's device reads. */
+    @Test
+    fun aRequestedRouteKeepsTheRecorderRingFromBeforeTheResumeOutOfAdmittedFrames() =
+        freshAfterResume(48_000, channels = 1, ringFrames = 3_840, backlog = 2) { recorder ->
+            FallbackCaptureDevices(CaptureRoute(sampleRateHz = 48_000), build = { ConvertingCaptureDevice(recorder as FormattedCaptureDevice, CaptureDownmix.AVERAGE, 0) })
+        }
+
+    /**
+     * Drives the real recorder device ([AudioRecordCaptureDevice]) over a scripted recorder whose queue is its ring.
+     * [devices] composes the fan-out's devices from that recorder device; by default it converts what it reads.
+     */
     private fun freshAfterResume(
         rateHz: Int,
         channels: Int,
         pausedReads: List<Int>? = null,
-        devices: (PcmCaptureDevice) -> () -> PcmCaptureDevice = { converting -> { converting } },
+        ringFrames: Int = 0,
+        backlog: Int = 0,
+        devices: (PcmCaptureDevice) -> () -> PcmCaptureDevice = { recorder ->
+            val converting = ConvertingCaptureDevice(recorder as FormattedCaptureDevice, CaptureDownmix.AVERAGE, warmupReads = 0)
+            ({ converting })
+        },
     ) {
         val readSize = rateHz / 100 * channels
         val reads = java.util.concurrent.LinkedBlockingDeque<ShortArray>()
         val waiting = java.util.concurrent.atomic.AtomicBoolean(false)
         val taken = AtomicInteger()
-        val recorder = object : FormattedCaptureDevice {
+        val recorder = object : PcmRecorder {
             override val format = RecorderFormat(source = 0, sampleRateHz = rateHz, channels = channels)
-            override fun open() = true
+            override val ringFrames = ringFrames
+            override fun startRecording() = true
+            override fun release() = Unit
             override fun read(into: ShortArray, offsetSamples: Int, maxSamples: Int): Int {
                 waiting.set(true)
                 val chunk = try { reads.take() } finally { waiting.set(false) }
@@ -337,9 +368,8 @@ class MicrophoneFanOutTest {
                 return count
             }
             override fun stop() { reads.offer(ShortArray(0)) }
-            override fun close() = Unit
         }
-        val device = ConvertingCaptureDevice(recorder, CaptureDownmix.AVERAGE, warmupReads = 0)
+        val device = AudioRecordCaptureDevice({ recorder })
         // While the turn runs the capture thread is stopped as it begins a frame, so the resume falls between two
         // frames: what the device carries then opens the first frame after the resume.
         val holdAtFrameStart = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -378,11 +408,15 @@ class MicrophoneFanOutTest {
             reads.put(loud(duringTurn.removeFirst()))
             awaitTrue("capture has read what was said") { taken.get() > before && reads.isEmpty() && (waiting.get() || heldAtFrameStart.get()) }
         }
+        // Said during the turn while capture was behind: still in the recorder's ring, unread, at the resume.
+        repeat(backlog) { reads.put(loud()) }
         events.clear()
         lease.resume()
         holdAtFrameStart.set(false)
         releaseFrameStart.countDown()
-        val silentReads = 8
+        // The ring's worth of frames may be refused besides those the converter carries.
+        val ringFramesOut = (ringFrames.toLong() * MicrophoneSource.SAMPLE_RATE_HZ / rateHz / MicrophoneSource.SAMPLES_PER_FRAME).toInt()
+        val silentReads = 8 + ringFramesOut
         repeat(silentReads) { reads.put(ShortArray(readSize)) }
         repeat(3) { reads.put(loud()) }
 
@@ -396,7 +430,7 @@ class MicrophoneFanOutTest {
         }
         assertNotNull("the listener hears the room again after the silence", peak)
         // Refused: the frame being read at the resume, and the frames the device's carried audio reaches.
-        assertTrue("only a few frames refused after the resume: $silentFrames of $silentReads admitted", silentFrames >= silentReads - 3)
+        assertTrue("only a few frames refused after the resume: $silentFrames of $silentReads admitted", silentFrames >= silentReads - 3 - ringFramesOut)
         reads.put(ShortArray(0))
         lease.close()
     }

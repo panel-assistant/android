@@ -185,6 +185,12 @@ internal interface PcmRecorder {
     val format: RecorderFormat
         get() = RecorderFormat(MediaRecorder.AudioSource.VOICE_RECOGNITION, MicrophoneSource.SAMPLE_RATE_HZ, 1)
 
+    /**
+     * Frames this recorder's ring holds when full: at most this much audio captured before any moment can still
+     * be handed back by reads after it, however promptly the capture thread reads.
+     */
+    val ringFrames: Int
+
     /** The input device Android routes this recorder to, read now; null when unknown. */
     fun routedDevice(): String? = null
 
@@ -264,6 +270,9 @@ internal class AudioRecordCaptureDevice(
     }
 
     override val format: RecorderFormat? get() = recorder?.format
+
+    /** The recorder's whole ring, in samples: what it may still hold from before, unread. */
+    override val carriedSamples: Int get() = recorder?.let { it.ringFrames * it.format.channels } ?: 0
 
     override fun describe(): ActiveCapture? = recorder?.let {
         val format = it.format
@@ -503,6 +512,8 @@ private class AudioRecordRecorder(
     override val format: RecorderFormat,
     private val aec: ArmedEchoCanceller,
 ) : PcmRecorder {
+
+    override val ringFrames: Int = record.bufferSizeInFrames
 
     override fun startRecording(): Boolean {
         try {
