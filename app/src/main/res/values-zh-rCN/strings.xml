@@ -70,7 +70,7 @@
     <string name="browser_engine_too_old">此面板的浏览器引擎版本过旧。</string>
     <string name="browser_engine_too_old_hint">初始设置仍可完成，但 Home Assistant 仪表盘需要较新的浏览器引擎。在浏览器中打开初始设置页面即可查看更新方法。</string>
     <string name="choose_dashboard_app">选择仪表盘应用。</string>
-    <string name="continue_setup_browser">请在浏览器的初始设置页面中继续。</string>
+    <string name="continue_setup_browser">请在浏览器中打开“初始设置”页面并继续。</string>
     <string name="connected_next_ha_address">已连接。下一步：Home Assistant 地址。</string>
     <string name="choose_home_dashboard">为此面板选择主仪表盘。</string>
     <string name="almost_there_sign_in">即将完成——只需再登录一次。</string>

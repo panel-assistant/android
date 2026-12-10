@@ -148,7 +148,7 @@
     <string name="entity_filter_webview_too_old">Przeglądarka internetowa tego panelu, Android System WebView, jest zbyt stara, aby filtrować to, co wysyła Home Assistant. Aktualizacja powinna to naprawić.</string>
     <string name="entity_filter_setup_failed">Tym razem panel nie mógł skonfigurować filtrowania encji.</string>
     <string name="too_many_flagged_entities">Z Home Assistant wszystko jest w porządku. Zbyt wiele encji oznaczono do przejrzenia na panelu. Otwórz ustawienia encji, aby uprościć pulpit, albo dotknij „Wyłącz filtr encji”.</string>
-    <string name="entity_scan_auth_rejected">Home Assistant odrzucił logowanie tego panelu, gdy panel zapytał, które encje wyświetlić. Pulpit nie został otwarty. Przycisk „Skonfiguruj” otwiera ustawienia tego panelu, gdzie w sekcji Połączenie z Home Assistant znajduje się logowanie; pulpit wróci sam, gdy zacznie działać.</string>
+    <string name="entity_scan_auth_rejected">Home Assistant odrzucił logowanie tego panelu, gdy panel zapytał, które encje wyświetlić. Pulpit nie został otwarty. Przycisk „Skonfiguruj” otwiera ustawienia tego panelu, gdzie w sekcji Połączenie z Home Assistant znajduje się logowanie; pulpit wróci sam, gdy logowanie znów zadziała.</string>
     <string name="entity_scan_failed_detail">Skanowanie twoich encji nie zostało ukończone, więc pulpit nie został otwarty. Sprawdź, czy Home Assistant działa i czy panel jest podłączony do sieci, a potem spróbuj ponownie.</string>
     <string name="entity_scan_preparing_detail">Home Assistant otworzy się, gdy pierwszy przefiltrowany zestaw encji będzie gotowy.</string>
     <string name="entity_learning_reload_notice">Po otwarciu Home Assistant może kilka razy się przeładować, gdy panel się uczy. To normalne.</string>
@@ -181,8 +181,8 @@
     <string name="no_pending_physical_approval">Brak oczekujących fizycznych zatwierdzeń.</string>
     <string name="pending_physical_approval">Oczekuje na zatwierdzenie fizyczne</string>
     <string name="approval_exact_detail">Przed zatwierdzeniem sprawdź działanie i dokładne dane żądania.\n\nSzczegóły żądania (angielski):\n%1$s\n\nDokładne żądanie od %2$s. Zatwierdzenie jest jednorazowe i wygasa.</string>
-    <string name="camera_channel">Aparat</string>
-    <string name="camera_in_use">Aparat jest w użyciu</string>
+    <string name="camera_channel">Kamera</string>
+    <string name="camera_in_use">Kamera jest w użyciu</string>
     <string name="storage_health_channel">Stan pamięci masowej</string>
     <string name="storage_health_channel_description">Krytyczne awarie pamięci masowej panelu i SQLite</string>
     <string name="panel_agent_channel_description">Agent sprzętowy panelu dla Home Assistant</string>

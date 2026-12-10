@@ -26,7 +26,7 @@
     <string name="unable_stop_remote_debugging">Kan het op afstand debuggen niet stoppen</string>
     <string name="unable_stop_remote_debugging_detail">De Hardened-modus is niet ingeschakeld omdat het paneel niet kon controleren of de LAN-DevTools-relay en de bijbehorende listener zijn gestopt. Start het paneel opnieuw op en probeer het daarna nog eens.</string>
     <string name="unable_stop_remote_adb">Kan ADB op afstand niet stoppen</string>
-    <string name="unable_stop_remote_adb_detail">De Hardened-modus is niet ingeschakeld omdat Panel Assistant niet alle eigen ADB-status voor klassiek netwerk en TLS duurzaam kon wissen en controleren. Het uitschakelen blijft in behandeling, zodat het opstarten het opnieuw probeert; controleer de Ontwikkelaarsopties en probeer het daarna nog eens.</string>
+    <string name="unable_stop_remote_adb_detail">De Hardened-modus is niet ingeschakeld omdat Panel Assistant niet de volledige status van klassieke netwerk-ADB en TLS-netwerk-ADB onder zijn beheer duurzaam kon wissen en verifiëren. Het uitschakelen blijft in behandeling, zodat het bij het opstarten opnieuw wordt geprobeerd. Controleer de Ontwikkelaarsopties en probeer het daarna nog eens.</string>
     <string name="unable_verify_remote_adb">Kan ADB op afstand niet verifiëren</string>
     <string name="unable_verify_remote_adb_detail">De Hardened-modus is niet ingeschakeld omdat het paneel niet kon verifiëren dat klassieke netwerk-ADB en Draadloze foutopsporing van Android uit staan. Schakel beide paden voor bediening op afstand uit in de ontwikkelaarsinstellingen van Android en probeer het daarna nog eens.</string>
     <string name="turn_off_remote_adb_first">Schakel eerst ADB op afstand uit</string>
@@ -100,7 +100,7 @@
     <string name="home_assistant_unresponsive_detail">De pagina is geladen, maar het paneel heeft er geen controle over, dus niets op het dashboard werkt. Het paneel blijft het proberen. Als het blijft mislukken, moet de webviewer worden bijgewerkt of gerepareerd; dit heet Android System WebView, en door dezelfde build opnieuw te installeren, wordt een beschadigde versie hersteld.</string>
     <string name="sign_in_rejected_title">Aanmelding bij Home Assistant geweigerd</string>
     <string name="sign_in_rejected_terminal_detail">De opgeslagen Home Assistant-login werkt niet meer, dus het paneel probeert het niet meer opnieuw.</string>
-    <string name="sign_in_rejected_fix">Oplossing: open %1$s → Home Assistant-verbinding en gebruik daarna ‘Inloggen via browser’. Het dashboard wordt automatisch opnieuw geladen zodra de inloggegevens veranderen.</string>
+    <string name="sign_in_rejected_fix">Oplossing: open %1$s → Home Assistant-verbinding en gebruik daarna ‘Inloggen via de browser’. Het dashboard wordt automatisch opnieuw geladen zodra de inloggegevens veranderen.</string>
     <string name="dashboard_reconnecting">Opnieuw verbinding maken met Home Assistant…</string>
     <string name="dashboard_unreachable_retry">Opnieuw proberen om de %1$d tot %2$d seconden.</string>
     <string name="web_viewer_too_old_title">De webviewer van dit paneel is te oud</string>

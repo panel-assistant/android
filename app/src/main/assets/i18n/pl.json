@@ -1849,7 +1849,7 @@
    "state": "machine-cross-checked"
   },
   "configure.voice.tuning.level_value": {
-   "text": "Poziom {rms} dBFS, szczyt {peak} dBFS, pokój {floor} dBFS",
+   "text": "Poziom {rms} dBFS, szczyt {peak} dBFS, tło {floor} dBFS",
    "sourceHash": "742576a41d30df8f996a844d24645b0b1adbdab27792a261083be78d836741b3",
    "state": "machine-cross-checked"
   },
@@ -5839,7 +5839,7 @@
    "state": "machine-cross-checked"
   },
   "install.apk_status.fetch_failed": {
-   "text": "panel nie mógł pobrać tego linku",
+   "text": "panel nie mógł pobrać pliku z linku",
    "sourceHash": "f42498880844fec60487847c9df29ce4b684942fef96f3f8a925cfd39ae30ccd",
    "state": "machine-cross-checked"
   },
@@ -6679,7 +6679,7 @@
    "state": "machine-cross-checked"
   },
   "install.presentation.status_storage_database_failure": {
-   "text": "⛔ Awaria pamięci bazy danych — podczas operacji {operation} wystąpił błąd bazy danych typu {failure}; odzyskanie nie zostało jeszcze zweryfikowane. Zabezpiecz bazę danych, usuń usterkę pamięci masowej i przed ponowną próbą poczekaj na pomyślną kontrolę stanu.",
+   "text": "⛔ Awaria pamięci masowej bazy danych — podczas operacji {operation} wystąpił błąd bazy danych typu {failure}; odzyskanie nie zostało jeszcze zweryfikowane. Zabezpiecz bazę danych, usuń usterkę pamięci masowej i przed ponowną próbą poczekaj na pomyślną kontrolę stanu.",
    "sourceHash": "083234acb19d795bc53258a435bc2da8d7461c6cae434d8c50439f545a26eca8",
    "state": "machine-cross-checked"
   },
@@ -8184,7 +8184,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.modal.profile_auto_line": {
-   "text": "Profil: automatyczne dopasowywanie urządzeń",
+   "text": "Profil: automatyczny dobór profilu do urządzenia",
    "sourceHash": "ff5123bf9104a7dd83004fec2b2731da4ee50af00fac9a3832f31702da62d4a6",
    "state": "machine-cross-checked"
   },
@@ -8559,7 +8559,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.result.profile-yaml-too-large": {
-   "text": "Plik YAML profilu jest za duży.",
+   "text": "Treść YAML profilu jest za duża.",
    "sourceHash": "4a07b5c4de70faec73d65fd42d78dffa83237b9772435c28ef1b827122daddcd",
    "state": "machine-cross-checked"
   },
@@ -9619,7 +9619,7 @@
    "state": "machine-cross-checked"
   },
   "settings.ha_client_id.help": {
-   "text": "Wewnętrzne pochodzenie tokenu zachowane dla zgodności importu API/konfiguracji. Zapożyczone tokeny Companion używają klienta Android Companion; logowania przez przeglądarkę w Panel Assistant używają źródła HTTP panelu. To nie jest preferencja użytkownika.",
+   "text": "Wewnętrzne pochodzenie tokenu zachowane dla zgodności z API i importem konfiguracji. Zapożyczone tokeny Companion używają klienta Android Companion; logowania przez przeglądarkę w Panel Assistant używają źródła HTTP panelu. To nie jest preferencja użytkownika.",
    "sourceHash": "008cb25d5fd36fec0c5956e4c9f21562a8dc2599fb8926f67531b1573db133b7",
    "state": "machine-cross-checked"
   },
@@ -10014,7 +10014,7 @@
    "state": "machine-cross-checked"
   },
   "settings.tame_vendor_packages.help": {
-   "text": "Pamięć przeznaczona wyłącznie do tworzenia kopii zapasowych dla pakietów wybranych za pomocą karty „Pakiety dostawców”.",
+   "text": "Wybór pakietów z karty „Pakiety dostawców” jest przechowywany wyłącznie na potrzeby kopii zapasowych.",
    "sourceHash": "9e5114f2319b4a394da900d05306035a7d83aba15ac1d66dcd705004814ced95",
    "state": "machine-cross-checked"
   },

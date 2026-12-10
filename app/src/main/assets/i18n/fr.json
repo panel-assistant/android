@@ -4659,7 +4659,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.screenshot.remote_input_disabled": {
-      "text": "La saisie à distance est désactivée en mode renforcé.",
+      "text": "Les appuis à distance sont désactivés en mode renforcé.",
       "sourceHash": "5d609daee3c51423c9b0ebb999e71eed684b12917155d781cab803d35bfefda9",
       "state": "machine-cross-checked"
     },
@@ -10114,7 +10114,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.action.acknowledgeable": {
-      "text": "Le CPU et le Wi-Fi restent actifs grâce à l’application, et l’écran a un délai d’extinction illimité. Cette voie ne permet de modifier ni Doze ni le réglage Android qui garde l’écran allumé quand le panneau est branché. Vous pouvez masquer cet avertissement précis. Il réapparaîtra si les résultats des vérifications ou les capacités changent.",
+      "text": "Les verrous CPU et Wi-Fi de l’application et le délai d’extinction illimité sont actifs. Cette voie ne permet de modifier ni Doze ni le réglage Android qui garde l’écran allumé quand le panneau est branché. Vous pouvez masquer cet avertissement précis. Il réapparaîtra si les résultats des vérifications ou les capacités changent.",
       "sourceHash": "54602ea6c3a55fe72a8109d82bb47beaad03647a29f9a4e04449c1d2b8e223fa",
       "state": "machine-cross-checked"
     },

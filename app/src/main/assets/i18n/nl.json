@@ -1544,7 +1544,7 @@
    "state": "machine-cross-checked"
   },
   "configure.save.hardware_pending": {
-   "text": "Gewenste waarde opgeslagen; toepassen op de hardware staat nog uit.",
+   "text": "De gewenste waarde is opgeslagen en moet nog op de hardware worden toegepast.",
    "sourceHash": "9bd2748bda208a2e6c2bac42067692436f2f9189a3f7e197e5b338bdba1c44ef",
    "state": "machine-cross-checked"
   },
@@ -4094,7 +4094,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.runtime.ha_network_losing_probes": {
-   "text": "peilingen gaan verloren; {evidence}",
+   "text": "netwerkprobes mislukken; {evidence}",
    "sourceHash": "80879344403c1f1f32cefbcb1eb4604dfd85b99a366f1ac4a49b95d4fc4475ad",
    "state": "machine-cross-checked"
   },
@@ -6264,7 +6264,7 @@
    "state": "machine-cross-checked"
   },
   "install.presentation.backup_restored_selection_staged": {
-   "text": "Profielcatalogus hersteld; selectie klaargezet voor een herstart met gezondheidscontrole als voorwaarde.",
+   "text": "Profielcatalogus hersteld; selectie klaargezet, met controle na herstart vóór definitieve activering.",
    "sourceHash": "aa91880b368b255aac60bb9778680a5b198e091df54e473a6f0bb3235a54f881",
    "state": "machine-cross-checked"
   },
@@ -6564,7 +6564,7 @@
    "state": "machine-cross-checked"
   },
   "install.presentation.restore_legacy_too_large": {
-   "text": "De oude back-up is te groot; maak een nieuwe back-up voordat je gaat herstellen",
+   "text": "Een back-up in het oude formaat is te groot; maak vóór het herstellen een nieuwe back-up",
    "sourceHash": "ebf134ca6c3afdbecf848bbce058c27770f8f3a4513ddd22f6f5d4652b52e72b",
    "state": "machine-cross-checked"
   },
@@ -8489,7 +8489,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.result.profile-activation-abort-persist-failed": {
-   "text": "Het opnieuw starten van het profiel kon niet worden ingepland en de activering in afwachting kon niet blijvend worden teruggedraaid. De activering blijft in afwachting en wordt mogelijk toegepast bij de volgende herstart van het proces.",
+   "text": "De herstart van de paneelservice kon niet worden ingepland en de wachtende activering kon niet blijvend worden teruggedraaid. De activering blijft in afwachting en wordt mogelijk toegepast bij de volgende herstart van het proces.",
    "sourceHash": "51736e644ada8cf2e4e04884ea7c92562af09e5bb2046703c8d36ae76af7a45d",
    "state": "machine-cross-checked"
   },
@@ -8524,7 +8524,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.result.profile-restart-unavailable": {
-   "text": "Het opnieuw opstarten van het profiel kon niet worden ingepland. Probeer het nog eens.",
+   "text": "De herstart van de paneelservice kon niet worden ingepland. Probeer het nog eens.",
    "sourceHash": "c99af13857c3c56eaf384f110113a0ac5e393e44b6d9197b209412f089d1b339",
    "state": "machine-cross-checked"
   },
@@ -11789,7 +11789,7 @@
    "state": "machine-cross-checked"
   },
   "install.presentation.restore_completed_state_unavailable": {
-   "text": "Herstel voltooid; deze back-up bevatte geen paneelstatus",
+   "text": "Herstel voltooid; deze back-up bevatte geen opgeslagen paneelgegevens",
    "sourceHash": "634e79faec27e14712a5c81b756955e808723baecd2c66159561ef8722a138fb",
    "state": "machine-cross-checked"
   },

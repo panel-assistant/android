@@ -2151,7 +2151,7 @@
     "configure.voice.pipeline_unavailable": {
       "sourceHash": "286405ce6216743cba4d977faa5d8c49ff9f98f965ae330bb5dd1a5b33d16e1a",
       "state": "machine-cross-checked",
-      "text": "Lista de canalizaciones no disponible; edítala como JSON."
+      "text": "Lista de canalizaciones no disponible. Edita el ajuste en JSON."
     },
     "configure.voice.preferred_pipeline": {
       "sourceHash": "9a789161001e3b76ebe9ac218c75adf8be5646374ffb1dcca89748408b0371ea",
@@ -7066,7 +7066,7 @@
     "install.presentation.companion_rejected_before_commit": {
       "sourceHash": "d5a6ebcb9867def3e5afd89d8d608f6690e7e298c6c89490a1f5139e9ec93d7e",
       "state": "machine-cross-checked",
-      "text": "restauración rechazada antes de confirmar"
+      "text": "restauración rechazada antes de consolidar los cambios"
     },
     "install.presentation.companion_relaunch_unconfirmed": {
       "text": "archivos restaurados, pero no se confirmó el reinicio de Home Assistant Companion",
@@ -7301,7 +7301,7 @@
     "install.presentation.restore_entity_owner_missing": {
       "sourceHash": "096f93b1f5118c353e29476ce665665086492a82560caf94b3cfeeedd10f9886",
       "state": "machine-cross-checked",
-      "text": "al estado de entidad le falta su espacio de nombres propietario"
+      "text": "al estado de entidad le falta el espacio de nombres de su propietario"
     },
     "install.presentation.restore_entity_state_invalid": {
       "sourceHash": "d37884f1c791f1128fdbe31f512a5d10e331e465210528177c89a65440e23fa9",
@@ -10114,7 +10114,7 @@
       "text": "Guardando confirmación…"
     },
     "runtime.power_safety.action.acknowledgeable": {
-      "text": "La aplicación mantiene activos la CPU y el Wi-Fi y usa un tiempo de espera de pantalla ilimitado, pero la ruta actual de este panel no permite cambiar Mantener activo ni Doze de Android. Puedes ocultar esta advertencia concreta; volverá si cambian las pruebas o la capacidad.",
+      "text": "Están activos los bloqueos de la aplicación para mantener la CPU y el Wi-Fi activos y el tiempo de espera de pantalla ilimitado. La ruta actual de este panel no permite cambiar Mantener activo ni Doze de Android. Puedes ocultar esta advertencia concreta; volverá si cambian las pruebas o la capacidad.",
       "sourceHash": "54602ea6c3a55fe72a8109d82bb47beaad03647a29f9a4e04449c1d2b8e223fa",
       "state": "machine-cross-checked"
     },
@@ -10139,7 +10139,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.action.repair_limited": {
-      "text": "Usa «Reparar seguridad de alimentación» para activar y verificar que la aplicación mantenga activos la CPU y el Wi-Fi y use un tiempo de espera de pantalla ilimitado. La ruta actual de este panel no permite cambiar Mantener activo ni Doze de Android.",
+      "text": "Usa «Reparar seguridad de alimentación» para activar y verificar los bloqueos de la aplicación que mantienen activos la CPU y el Wi-Fi, y el tiempo de espera de pantalla ilimitado. La ruta actual de este panel no permite cambiar Mantener activo ni Doze de Android.",
       "sourceHash": "4524b3525e8bddcd709de253886b1737e2e5afd6d19c89b90d3b0fddd7dd842a",
       "state": "machine-cross-checked"
     },

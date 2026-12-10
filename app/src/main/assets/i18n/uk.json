@@ -6349,12 +6349,12 @@
    "state": "machine-cross-checked"
   },
   "install.presentation.guard_db_candidate_discard_finished": {
-   "text": "Відкидання кандидата бази даних Guard завершено",
+   "text": "Операція вилучення пакета-кандидата для БД Guard завершена",
    "sourceHash": "a5135e9bfba5fb1aabde5e25cbf51d8ae93fab7998c95e6243ee6f2a6bdc10e1",
    "state": "machine-cross-checked"
   },
   "install.presentation.guard_db_candidate_staging_finished": {
-   "text": "Підготовку кандидата бази даних Guard завершено",
+   "text": "Операція підготовки пакета-кандидата для БД Guard завершена",
    "sourceHash": "a45137aa2884b762272a1f6b3e176e53fbed31567ad34626b78549307e79ba69",
    "state": "machine-cross-checked"
   },
@@ -7959,7 +7959,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.issue.required-mapping": {
-   "text": "Відсутнє необхідне зіставлення.",
+   "text": "Відсутній обов’язковий словник.",
    "sourceHash": "36c35dc32ba0da1fa74c97e8fb67da3b64876770cb88c96c42a3f57bed636194",
    "state": "machine-cross-checked"
   },
@@ -8374,7 +8374,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.result.activation-rolled-back-incompatible": {
-   "text": "Активний профіль став несумісним після зміни ядра; відновлено останній відомий працездатний вибір.",
+   "text": "Активний профіль став несумісним після зміни ядра застосунку; відновлено останній відомий працездатний вибір.",
    "sourceHash": "f693f5afa79729e2869e2eba6e2bc2ef5745b7602b47d89becba4dd10a7257cc",
    "state": "machine-cross-checked"
   },
@@ -8514,7 +8514,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.result.profile-incompatible": {
-   "text": "Версія профілю несумісна з цим ядром.",
+   "text": "Версія профілю несумісна з цим ядром застосунку.",
    "sourceHash": "9699ce8f86c496618c872c877ca3419ebc8b7f0a9889e7e656b52e3c835eb872",
    "state": "machine-cross-checked"
   },
@@ -9629,7 +9629,7 @@
    "state": "machine-cross-checked"
   },
   "settings.ha_refresh_token.help": {
-   "text": "Внутрішній стан токена, що зберігається для сумісності імпорту API/конфігурації. Позичені входи Companion і входи OAuth, видані Panel Assistant, керують ним автоматично.",
+   "text": "Внутрішній стан токена зберігається для сумісності з API та імпортом конфігурації. Ним автоматично керують входи з обліковими даними Companion та входи OAuth, видані Panel Assistant.",
    "sourceHash": "7bface905329b995c5991d0c46ee23630cde4218d8fa0eb80abf0859c2aae39e",
    "state": "machine-cross-checked"
   },
@@ -9654,12 +9654,12 @@
    "state": "machine-cross-checked"
   },
   "settings.ha_token_expiry.help": {
-   "text": "Термін дії внутрішнього токена доступу OAuth, що зберігається разом із відповідними токенами доступу й оновлення під час приватного резервного копіювання та відновлення.",
+   "text": "Внутрішня позначка часу завершення дії токена доступу OAuth. Її зберігають разом із відповідними токенами доступу й оновлення під час приватного резервного копіювання та відновлення.",
    "sourceHash": "8ef8a848b4d7ee74a9472f0570994f379f5a7ac2f43e9b3e93201169c94a583e",
    "state": "machine-cross-checked"
   },
   "settings.ha_token_expiry.label": {
-   "text": "Термін дії токена доступу HA",
+   "text": "Час завершення дії токена доступу HA",
    "sourceHash": "873f79f400642bcc3862b26b5dc49745b29ba3a3f1d77c3af9ccacfeae7efef6",
    "state": "machine-cross-checked"
   },
@@ -9734,7 +9734,7 @@
    "state": "machine-cross-checked"
   },
   "settings.kiosk_lock.summary": {
-   "text": "Лише для суперкористувача. Повернути інформаційну панель після запуску іншого застосунку.",
+   "text": "Лише для суперкористувача. Повертає інформаційну панель при відкритті іншого застосунку.",
    "sourceHash": "e9055e43b4f6a114f2d4e789b65ea17fc24fecfbc2b5fb1417b1ba9e54f628fd",
    "state": "machine-cross-checked"
   },
@@ -11749,7 +11749,7 @@
    "state": "machine-cross-checked"
   },
   "install.display.result.failed": {
-   "text": "Розмір екрана не застосовано; привілейована команда відображення завершилася помилкою або не було запитано жодної дійсної зміни.",
+   "text": "Не вдалося застосувати параметри масштабування екрана: привілейована команда налаштування екрана завершилася помилкою або не було запитано жодної допустимої зміни.",
    "sourceHash": "9085a4a51781ac21a82a34b13505d3e35804e0f4f70796c3f7a3dac6db41224a",
    "state": "machine-cross-checked"
   },

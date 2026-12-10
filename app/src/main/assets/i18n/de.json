@@ -2554,7 +2554,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.banner.companion_probe_failed.explanation": {
-      "text": "Panel Assistant behält das letzte bekannte Ergebnis bei und versucht es automatisch erneut.",
+      "text": "Panel Assistant behält das letzte bekannte Ergebnis bei, falls eines vorliegt, und versucht es automatisch erneut.",
       "sourceHash": "c43df8683aaa878ddbd94179f89198c7276fbbcba18f428f25553b1f704d205b",
       "state": "machine-cross-checked"
     },
@@ -5094,7 +5094,7 @@
       "state": "machine-cross-checked"
     },
     "entities.control.apply_policy": {
-      "text": "Richtlinie anwenden ({current} → {desired})",
+      "text": "Entitätsmenge der Richtlinie anwenden ({current} → {desired})",
       "sourceHash": "538781bf551ef48ab4a9bf050de1cef5e5f7f1b63aabdf7385e6a706be8cb926",
       "state": "machine-cross-checked"
     },
@@ -5429,7 +5429,7 @@
       "state": "machine-cross-checked"
     },
     "entities.issue.kiosk-mode-limited-support.recommendation": {
-      "text": "Verwende für die automatische Entitätsfilterung literale Entitäts-IDs im JavaScript von HACS Kiosk Mode und vermeide Aufzählungen; serverseitig gerenderte Jinja-Einstellungen benötigen keine Abhängigkeiten im Hauptdatenstrom.",
+      "text": "Verwende für die automatische Entitätsfilterung literale Entitäts-IDs im JavaScript von HACS Kiosk Mode und vermeide es, Entitäten, Domänen oder Register dynamisch aufzulisten. Serverseitig gerenderte Jinja-Einstellungen benötigen keine Abhängigkeiten im Hauptdatenstrom.",
       "sourceHash": "6722add1f9e7bd22036c91f7c5cdb90df36db9da4f5c444dd3db697dc862c2a7",
       "state": "machine-cross-checked"
     },
@@ -6309,7 +6309,7 @@
       "state": "machine-cross-checked"
     },
     "install.apk_status.fetch_failed": {
-      "text": "das Panel konnte diesen Link nicht herunterladen",
+      "text": "das Panel konnte die APK-Datei unter diesem Link nicht herunterladen",
       "sourceHash": "f42498880844fec60487847c9df29ce4b684942fef96f3f8a925cfd39ae30ccd",
       "state": "machine-cross-checked"
     },
@@ -7009,7 +7009,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.backup_restored_selection_staged": {
-      "text": "Profilkatalog wiederhergestellt. Die Auswahl wird beim Neustart angewendet und nach bestandener Zustandsprüfung beibehalten.",
+      "text": "Profilkatalog wiederhergestellt. Auswahl vorgemerkt; sie bleibt nach Neustart nur bei bestandener Zustandsprüfung aktiv.",
       "sourceHash": "aa91880b368b255aac60bb9778680a5b198e091df54e473a6f0bb3235a54f881",
       "state": "machine-cross-checked"
     },
@@ -7284,7 +7284,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.restore_config_invalid": {
-      "text": "ungültige Sicherungskonfiguration",
+      "text": "ungültige Konfiguration in der Sicherung",
       "sourceHash": "dcd891bdf459f53bf7457d82777ce818c15000e0a4b0e3cce1be201fc5e0484c",
       "state": "machine-cross-checked"
     },
@@ -7314,7 +7314,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.restore_legacy_too_large": {
-      "text": "Die alte Sicherung ist zu groß; erstelle vor der Wiederherstellung eine neue Sicherung",
+      "text": "Sicherung im alten Format ist zu groß. Erstelle vor der Wiederherstellung eine neue Sicherung.",
       "sourceHash": "ebf134ca6c3afdbecf848bbce058c27770f8f3a4513ddd22f6f5d4652b52e72b",
       "state": "machine-cross-checked"
     },
@@ -9834,7 +9834,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.schema.description.webview_artifact": {
-      "text": "Vom Core verwaltetes APK-Artefakt und Vertrauensanker des Signierers.",
+      "text": "APK-Artefakt und Vertrauensanker des Signierers, beide vom Core verwaltet.",
       "sourceHash": "139ebdeeda56385d56e264d1551ba06f4a507eb4ffefba9056b927362fc7d1a1",
       "state": "machine-cross-checked"
     },

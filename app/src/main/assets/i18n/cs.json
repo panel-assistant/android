@@ -2429,7 +2429,7 @@
       "state": "machine-cross-checked"
     },
     "configure.zigbee.join_confirm": {
-      "text": "Nejprve povolte připojování v Zigbee2MQTT nebo ZHA.\n\nTím požádáte o režim opakovače a zahájíte nové 15minutové období připojování. Panel se nerestartuje ani se znovu nespustí.\n\nPřipojování je povoleno — požádat o připojení?",
+      "text": "Nejprve v Zigbee2MQTT nebo ZHA zapněte volbu Permit join (Povolit připojení).\n\nTím požádáte o režim opakovače a spustíte nové 15minutové období připojování. Panel se přitom nerestartuje.\n\nPřipojování je povoleno — požádat o připojení?",
       "sourceHash": "76f333e7b54f36296e81bbeee30b8bdb7a789136c4cf968df78cc7905e5e5d91",
       "state": "machine-cross-checked"
     },
@@ -2504,7 +2504,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.actions.hardened_approval": {
-      "text": "Režim Hardened vyžaduje fyzické schválení na tomto panelu; nelze jej schválit na dálku.",
+      "text": "V režimu Hardened musíte tuto akci schválit přímo na tomto panelu. Schválení na dálku není možné.",
       "sourceHash": "7cebbbb063c4ee4afd81e5f244967f8c1c8d281e01b51785e00b8e97f7618d4e",
       "state": "machine-cross-checked"
     },
@@ -2709,7 +2709,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.camera.action.check_hardware": {
-      "text": "Zkontrolujte hardware kamery; nový klient po pozastavení provede další pokusy",
+      "text": "Zkontrolujte hardware kamery; pokus zopakuje nový klient po skončení pozastavení.",
       "sourceHash": "090d1ef719dc1159410c638eac487771bb3151e5dfe1deebeaa9b19e0d6ce11f",
       "state": "machine-cross-checked"
     },
@@ -5394,7 +5394,7 @@
       "state": "machine-cross-checked"
     },
     "entities.issue.kiosk-mode-dynamic-javascript.recommendation": {
-      "text": "Pro automatické filtrování entit odstraňte na straně klienta JavaScript nebo připněte každou závislost; toto nemá vliv na zobrazení HACS ani na nativní příkaz kiosku Home Assistant.",
+      "text": "Pro automatické filtrování entit odstraňte JavaScript na straně klienta nebo připněte každou závislost. Tím se nezmění vzhled ovládaný rozšířením z HACS ani nativní příkaz režimu kiosku v Home Assistant.",
       "sourceHash": "16bfc9f542e706bd0fb6dffd6cbda316c8c1e2de53fbca3309e06eb4a72c0070",
       "state": "machine-cross-checked"
     },
@@ -6289,7 +6289,7 @@
       "state": "machine-cross-checked"
     },
     "install.apk_status.fetch_failed": {
-      "text": "panel nemohl stáhnout tento odkaz",
+      "text": "panel nemohl stáhnout soubor z tohoto odkazu",
       "sourceHash": "f42498880844fec60487847c9df29ce4b684942fef96f3f8a925cfd39ae30ccd",
       "state": "machine-cross-checked"
     },
@@ -6899,7 +6899,7 @@
       "state": "machine-cross-checked"
     },
     "install.display.result.failed": {
-      "text": "Změna velikosti displeje nebyla provedena; příkaz s oprávněním pro displej selhal nebo nebyla požadována žádná platná změna.",
+      "text": "Měřítko zobrazení se nezměnilo. Příkaz s vyššími oprávněními selhal nebo nebyla požadována žádná platná změna.",
       "sourceHash": "9085a4a51781ac21a82a34b13505d3e35804e0f4f70796c3f7a3dac6db41224a",
       "state": "machine-cross-checked"
     },
@@ -7399,7 +7399,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.status_schema_rollback": {
-      "text": "⚠ Novější databáze zachována po přechodu na starší verzi ({from_schema} → {to_schema}) — tato verze otevřela nové úložiště stavů, protože její schéma je starší; některá nastavení se mohla resetovat. Předchozí databáze je na panelu zachována pro případ obnovy. Zkontrolujte Konfiguraci nebo obnovte zálohu.",
+      "text": "⚠ Novější databáze zachována po přechodu na starší verzi ({from_schema} → {to_schema}) — tato verze otevřela nové úložiště stavů, protože její schéma je starší; některá nastavení se mohla resetovat. Předchozí databáze je na panelu zachována pro případ obnovy. Zkontrolujte nastavení na kartě „Konfigurovat“ nebo obnovte zálohu.",
       "sourceHash": "ff545e82f7b3e9d88e6e9660d1be124df64ff521098d5cbfe7290f766b84be88",
       "state": "machine-cross-checked"
     },
@@ -8319,7 +8319,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.action.use_automatic": {
-      "text": "Použít automatické",
+      "text": "Použít automatický výběr",
       "sourceHash": "539ca38b10265667d2ecca6424e6bec15d47aaed08577648ad463be14c6b75b2",
       "state": "machine-cross-checked"
     },
@@ -9374,7 +9374,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.modal.revision_auto_line": {
-      "text": "Revize: profil s nejlepší kompatibilitou vybraný při restartu",
+      "text": "Revize: při restartu se vybere nejvhodnější z kompatibilních profilů",
       "sourceHash": "6b0bbe1c04809906049a2a7ee0be7e25513a77b63f482220f338e57e52b47f06",
       "state": "machine-cross-checked"
     },
@@ -9554,12 +9554,12 @@
       "state": "machine-cross-checked"
     },
     "profiles.result.activation-rolled-back-unhealthy-auto": {
-      "text": "Předchozí aktivace nehlásila správný stav; bylo provedeno vrácení k automatickému přiřazování.",
+      "text": "Předchozí aktivace nepotvrdila funkční stav; výběr se vrátil k automatickému přiřazování.",
       "sourceHash": "5ce98d100de2c6f69c59ec8254a4f99dfcbdaf70b7fb7146c2a50b3d17156831",
       "state": "machine-cross-checked"
     },
     "profiles.result.activation-rolled-back-unhealthy-pinned": {
-      "text": "Předchozí aktivace nehlásila správný stav; provedeno vrácení na {id}@{revision}.",
+      "text": "Předchozí aktivace nepotvrdila funkční stav; výběr se vrátil na {id}@{revision}.",
       "sourceHash": "bc731fb23c29c28dee9fee3be8917414dfbc75e2050abb1f86a5f24e71b33637",
       "state": "machine-cross-checked"
     },
@@ -9849,7 +9849,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.schema.description.webview_artifact": {
-      "text": "Artefakt APK a kořen důvěry podpisu spravované jádrem.",
+      "text": "Artefakt APK a kořen důvěry pro podepisující subjekt spravuje jádro.",
       "sourceHash": "139ebdeeda56385d56e264d1551ba06f4a507eb4ffefba9056b927362fc7d1a1",
       "state": "machine-cross-checked"
     },
@@ -11219,7 +11219,7 @@
       "state": "machine-cross-checked"
     },
     "settings.tame_vendor_packages.help": {
-      "text": "Úložiště určené pouze pro zálohy výběrů balíčků spravovaných kartou „Balíčky dodavatelů“.",
+      "text": "Úložiště určené pouze pro zálohování výběrů balíčků spravovaných kartou „Balíčky výrobce“.",
       "sourceHash": "9e5114f2319b4a394da900d05306035a7d83aba15ac1d66dcd705004814ced95",
       "state": "machine-cross-checked"
     },

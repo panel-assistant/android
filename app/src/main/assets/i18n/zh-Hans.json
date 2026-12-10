@@ -7601,7 +7601,7 @@
     "install.radio_state.containment_failed": {
       "sourceHash": "4c2cf2f68277a6118288743110b3037146bc0cc1c54c95b96c2fc30ac3669e91",
       "state": "machine-cross-checked",
-      "text": "控制失败"
+      "text": "遏制失败"
     },
     "install.radio_state.degraded_high_cpu": {
       "sourceHash": "546617ee99cf849e7a990e080e605c0017480c802f98194767be7e7545cf35e8",
@@ -9626,7 +9626,7 @@
     "profiles.result.profile-activation-abort-persist-failed": {
       "sourceHash": "51736e644ada8cf2e4e04884ea7c92562af09e5bb2046703c8d36ae76af7a45d",
       "state": "machine-cross-checked",
-      "text": "无法安排配置文件重启，也无法持久回滚其待处理的激活。激活仍处于待处理状态，并可能在下次进程重启时应用。"
+      "text": "无法安排面板服务重启，也无法持久回滚待处理的配置文件激活。激活仍处于待处理状态，并可能在下次进程重启时应用。"
     },
     "profiles.result.profile-administration-unavailable": {
       "sourceHash": "e2c6f362f8b53656ff6af0ee8868ac73e27e20f9626e4674b01cb7a169ace5da",
@@ -9661,7 +9661,7 @@
     "profiles.result.profile-restart-unavailable": {
       "sourceHash": "c99af13857c3c56eaf384f110113a0ac5e393e44b6d9197b209412f089d1b339",
       "state": "machine-cross-checked",
-      "text": "无法安排配置文件重启。请重试。"
+      "text": "无法安排面板服务重启。请重试。"
     },
     "profiles.result.profile-revision-deleted": {
       "sourceHash": "00fe4be455bbfae4189cfbcd80a51be90c0a8bd77b1bd4c4c03ab86bb5c116fb",

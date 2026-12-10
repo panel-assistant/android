@@ -6999,7 +6999,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.backup_restored_selection_staged": {
-      "text": "Catálogo de perfis restaurado. Após o reinício, a seleção só será mantida se passar na verificação de funcionamento.",
+      "text": "Catálogo de perfis restaurado. Seleção preparada para o reinício, sujeita à verificação de funcionamento.",
       "sourceHash": "aa91880b368b255aac60bb9778680a5b198e091df54e473a6f0bb3235a54f881",
       "state": "machine-cross-checked"
     },
@@ -7274,7 +7274,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.restore_config_invalid": {
-      "text": "configuração de backup inválida",
+      "text": "configuração inválida no backup",
       "sourceHash": "dcd891bdf459f53bf7457d82777ce818c15000e0a4b0e3cce1be201fc5e0484c",
       "state": "machine-cross-checked"
     },
@@ -10139,7 +10139,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.action.acknowledgeable": {
-      "text": "Os bloqueios de CPU/Wi-Fi e o tempo limite infinito do app estão ativos, mas não é possível alterar a opção de manter o Android ativo nem o Doze pelo método de acesso atual deste painel. Você pode ocultar este aviso específico; ele reaparece se as evidências ou os recursos disponíveis mudarem.",
+      "text": "As travas do app para manter a CPU e o Wi-Fi acordados estão ativas, e a tela está com tempo limite ilimitado. A via atual deste painel não permite alterar o Doze nem a opção do Android de manter a tela ligada enquanto o painel estiver conectado à energia. Você pode ocultar este aviso específico. Ele reaparece se as evidências ou os recursos disponíveis mudarem.",
       "sourceHash": "54602ea6c3a55fe72a8109d82bb47beaad03647a29f9a4e04449c1d2b8e223fa",
       "state": "machine-cross-checked"
     },
@@ -10169,7 +10169,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.action.review": {
-      "text": "Revise as proteções de energia observadas. Alterar a opção de manter o Android ativo e o Doze exige root direto; as ações de proteção de energia nunca reiniciam o painel.",
+      "text": "Revise as proteções de energia observadas. Alterar o Doze ou a opção do Android de manter a tela ligada enquanto o painel estiver conectado à energia exige root direto. As ações de proteção de energia nunca reiniciam o painel.",
       "sourceHash": "a449f72ec34777c6f2723e91a028c388bdfb91e3b06585275c0d95ad37139dbb",
       "state": "machine-cross-checked"
     },

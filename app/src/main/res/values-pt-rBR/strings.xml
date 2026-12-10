@@ -98,7 +98,7 @@
     <string name="home_assistant_stopped_loading_detail">O visualizador web do painel interrompeu o carregamento do Home Assistant durante uma mudança de página. O painel continua tentando. Se a falha persistir, é preciso atualizar ou reparar o visualizador web; ele se chama Android System WebView, e reinstalar a mesma versão repara uma instalação danificada.</string>
     <string name="home_assistant_unresponsive">O Home Assistant abriu, mas não responde</string>
     <string name="home_assistant_unresponsive_detail">A página carregou, mas o painel não consegue controlá-la, então nada no dashboard funcionaria. O painel continua tentando. Se a falha persistir, é preciso atualizar ou reparar o visualizador web; ele se chama Android System WebView, e reinstalar a mesma versão repara uma instalação danificada.</string>
-    <string name="sign_in_rejected_title">Entrada no Home Assistant rejeitada</string>
+    <string name="sign_in_rejected_title">O Home Assistant rejeitou o login</string>
     <string name="sign_in_rejected_terminal_detail">As credenciais salvas do Home Assistant pararam de funcionar, então o painel deixou de tentar usá-las novamente.</string>
     <string name="sign_in_rejected_fix">Para corrigir: abra %1$s → Conexão com o Home Assistant e use Entrar pelo navegador. O dashboard recarrega automaticamente quando as credenciais mudam.</string>
     <string name="dashboard_reconnecting">Reconectando ao Home Assistant…</string>
@@ -112,7 +112,7 @@
     <string name="ha_version_unverifiable">Não foi possível verificar a versão do Home Assistant</string>
     <string name="ha_version_unverifiable_detail">O painel verifica a versão antes de abrir um dashboard, e a resposta%1$s não foi reconhecida. A causa mais comum é um proxy ou portal cativo respondendo no lugar do Home Assistant. O painel continua verificando.</string>
     <string name="ha_sign_in_needed">É necessário entrar no Home Assistant</string>
-    <string name="ha_sign_in_rejected">Entrada no Home Assistant rejeitada</string>
+    <string name="ha_sign_in_rejected">O Home Assistant rejeitou o login</string>
     <string name="ha_sign_in_needed_detail">Nada pode carregar até que o painel tenha credenciais do Home Assistant. A opção para entrar fica nas configurações deste painel, em Conexão com o Home Assistant. O dashboard abre sozinho assim que a entrada funciona.</string>
     <string name="ha_sign_in_rejected_detail">As credenciais salvas pararam de funcionar, então o dashboard não foi aberto. Entre novamente nas configurações deste painel, em Conexão com o Home Assistant, e o dashboard voltará sozinho. Se a conta tiver sido restaurada no servidor do Home Assistant, toque em Tentar novamente.</string>
     <string name="cannot_reach_ha">O painel não consegue acessar o Home Assistant</string>
