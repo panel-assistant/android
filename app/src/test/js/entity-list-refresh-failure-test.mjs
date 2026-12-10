@@ -46,7 +46,7 @@ global.alert = () => {};
 const response = (data, status = 200) => ({ok: status >= 200 && status < 300, status, json: async () => data, text: async () => typeof data === 'string' ? data : JSON.stringify(data)});
 const status = {state:'active',sync_running:false,stream_entity_count:4,catalog_count:5,suggested_count:1,last_sync_at:1,db_bytes:0,auto_static:true,auto_runtime:true,apply_required:false,activation_required:false,stream_change_required:false,desired_count:4,pending_additions:0,pending_removals:0,blocking_issue_count:0,ignored_issue_count:0};
 const posts = [];
-let listDelay = 0, listLoads = 0, listFails = false, learnerFails = false, networkDown = false, statusFails = false;
+let listDelay = 0, listLoads = 0, listFails = false, learnerFails = false, networkDown = false, statusFails = false, pagedFails = false, rowsMoving = 0;
 global.fetch = async (url, options = {}) => {
   const method = options.method || 'GET';
   // A request that never reaches the panel rejects, as fetch does when the network is down.
@@ -60,6 +60,8 @@ global.fetch = async (url, options = {}) => {
   if (statusFails && (url.endsWith('/entities/sync') || url.endsWith('/entities/issues'))) return response(failureBody, 500);
   if (url.endsWith('/entities/sync')) return response(status);
   if (url.endsWith('/entities/issues')) return response({items:[]});
+  if (pagedFails && url.includes('limit=')) return response(failureBody, 500);
+  if (rowsMoving && url.includes('/dashboard/entities') && !url.includes('limit=')) return response({items:[{entity_id:'light.x',rate:rowsMoving++}],total:1});
   if (url.includes('/dashboard/entities')) return listFails ? response(failureBody, 500) : response({items:[],total:0});
   throw new Error('unexpected request ' + method + ' ' + url);
 };
@@ -102,6 +104,20 @@ listFails = true;
 await polls(10);
 assert.ok(message.textContent.includes(failureMessage), 'a slow failing list never landed: ' + message.textContent);
 listDelay = 0;
+// The same while the family stays healthy: its rows move every poll, each asking for the lists again, and a
+// slow paged read must still land rather than be replaced by the next poll's read.
+listFails = false;
+await polls(4);
+assert.match(message.textContent, /^Showing /, 'list did not recover before the healthy slow case: ' + message.textContent);
+rowsMoving = 1;
+listDelay = POLL_MS * 3;
+pagedFails = true;
+await polls(10);
+assert.ok(message.textContent.includes(failureMessage), 'a slow failing list behind healthy polls never landed: ' + message.textContent);
+listDelay = 0;
+pagedFails = false;
+rowsMoving = 0;
+await polls(4);
 // A hidden page stops reading, as its subscriptions do.
 document.hidden = true;
 await polls(2);
