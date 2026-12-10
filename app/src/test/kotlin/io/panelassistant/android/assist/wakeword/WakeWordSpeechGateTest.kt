@@ -53,17 +53,20 @@ class WakeWordSpeechGateTest {
     private val speech = ScriptedScorer()
     private var clockNs = 0L
 
+    /** [holds] null builds the factory as the service does, leaving whether the check holds to its default. */
     private fun engine(
         speechModel: (() -> LoadedWakeWordModel?)? = { LoadedWakeWordModel(speechConfig, speech) },
-        holds: Boolean = true,
-    ) = requireNotNull(
-        MicroWakeWordEngineFactory(
-            load = { LoadedWakeWordModel(wakeConfig, wake) },
-            log = { logs += it },
-            speechModel = speechModel,
-            speechHolds = holds,
-        ).create(listOf("okay_nabu")) { activations += it },
-    )
+        holds: Boolean? = true,
+    ): WakeWordEngine {
+        val load = { _: String -> LoadedWakeWordModel(wakeConfig, wake) }
+        val log = { line: String -> logs += line }
+        val factory = if (holds == null) {
+            MicroWakeWordEngineFactory(load = load, log = log, speechModel = speechModel)
+        } else {
+            MicroWakeWordEngineFactory(load = load, log = log, speechModel = speechModel, speechHolds = holds)
+        }
+        return requireNotNull(factory.create(listOf("okay_nabu")) { activations += it })
+    }
 
     /** [frames] 10 ms frames of room sound, the wake word scored [wakeScore] and speech [speechScore]. */
     private fun WakeWordEngine.hear(frames: Int, wakeScore: Int, speechScore: Int) {
@@ -243,7 +246,8 @@ class WakeWordSpeechGateTest {
 
     @Test
     fun `a measuring speech check fires on noise nobody speaks and says it would have held it`() {
-        val engine = engine(holds = false)
+        // Built as the service builds it: the check only measures unless told to hold.
+        val engine = engine(holds = null)
         engine.warm()
         engine.hear(frames = 4, wakeScore = 255, speechScore = 0)
 
