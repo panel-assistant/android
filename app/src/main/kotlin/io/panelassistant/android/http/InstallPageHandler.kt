@@ -86,7 +86,11 @@ internal class InstallPageHandler(
                 management.privilege.rootControlReady || appSizingReady(),
                 displaySizing, strings, recommendedDensity, recommendedFontScale,
             ),
-            backup = backupCardHtml(companionHelper, CompanionInstaller.installedPkg(appContext) != null, strings),
+            backup = backupCardHtml(
+                companionHelper = companionHelper,
+                companionInstalled = compPkg != null,
+                strings = strings,
+            ),
         )
     }
 }

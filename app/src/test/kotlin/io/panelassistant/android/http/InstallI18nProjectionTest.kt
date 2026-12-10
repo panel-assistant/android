@@ -57,14 +57,23 @@ class InstallI18nProjectionTest {
 
     @Test fun `Companion-capable backup card explains when app data is replaced`() {
         val strings = loader.strings("en")
-        val withCompanion = backupCardHtml(companionHelper = true, companionInstalled = true, strings = strings)
+        val withCompanion = backupCardHtml(
+            companionHelper = true, companionInstalled = true, strings = strings,
+        )
         assertTrue(withCompanion.contains("If the backup includes Home Assistant Companion data"))
         assertTrue(withCompanion.contains("force-stops the app and replaces that data"))
         assertTrue(withCompanion.contains("a preview before applying the backup"))
+        assertTrue(withCompanion.contains("id=\"bk-comp\""))
 
-        val configOnly = backupCardHtml(companionHelper = false, companionInstalled = true, strings = strings)
-        assertTrue(configOnly.contains("overwrites this panel's config"))
-        assertFalse(configOnly.contains("force-stops the app"))
+    }
+
+    @Test fun `backup card omits Companion controls when the app is absent`() {
+        val card = backupCardHtml(
+            companionHelper = true, companionInstalled = false, strings = loader.strings("en"),
+        )
+        assertTrue(card.contains("overwrites this panel's config"))
+        assertFalse(card.contains("force-stops the app"))
+        assertFalse(card.contains("id=\"bk-comp\""))
     }
 
     @Test fun `unrelated browser projections retain their compact payload`() {

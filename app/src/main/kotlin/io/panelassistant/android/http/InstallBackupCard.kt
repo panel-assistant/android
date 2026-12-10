@@ -17,7 +17,12 @@ internal fun backupCardHtml(
         else -> ""
     }
     val descriptionKey = if (companion.showLoginChoice) "install.backup.description.with_companion" else "install.backup.description.config_only"
-    val restoreKey = if (companion.showLoginChoice) "install.backup.restore.description.with_companion" else "install.backup.restore.description.config_only"
+    // Restore admission can refresh capabilities after this card is rendered.
+    val restoreKey = if (companionInstalled) {
+        "install.backup.restore.description.with_companion"
+    } else {
+        "install.backup.restore.description.config_only"
+    }
     return """<div class="card" data-layout-key="backup-restore">${hardenedApprovalCardTitle(esc(strings.get("install.backup.title")), conditional = true, strings = strings)}
 <p class="note">${esc(strings.get(descriptionKey))}</p>
 <div style="display:flex;flex-direction:column;gap:8px;max-width:440px">
