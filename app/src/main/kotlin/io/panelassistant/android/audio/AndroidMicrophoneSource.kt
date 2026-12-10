@@ -155,7 +155,7 @@ internal class FallbackCaptureDevices(
 
         override fun describe(): ActiveCapture? = current.describe()
 
-        override val heldSamples: Int get() = current.heldSamples
+        override val carriedSamples: Int get() = current.carriedSamples
     }
 
     companion object {

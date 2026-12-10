@@ -289,6 +289,88 @@ class MicrophoneFanOutTest {
             FallbackCaptureDevices(CaptureRoute(sampleRateHz = 48_000), build = { route -> if (route == CaptureRoute()) converting else refusing })
         }
 
+    /**
+     * Converting a recorder that is not 16 kHz mono carries audio across reads in more than held output: the
+     * resampler's history and half a channel pair. Loud audio heard while paused, then silence after the resume:
+     * every frame admitted after the resume must be silent in full, and only a few frames may be refused for it.
+     */
+    @Test
+    fun theResamplerHistoryFromBeforeTheResumeReachesNoAdmittedFrameAt48kHz() = freshAfterResume(48_000, channels = 1)
+
+    @Test
+    fun theResamplerHistoryFromBeforeTheResumeReachesNoAdmittedFrameAt44kHz() = freshAfterResume(44_100, channels = 1)
+
+    /** A stereo read ending half-way through a pair keeps that half for the next read. */
+    @Test
+    fun halfAStereoPairFromBeforeTheResumeReachesNoAdmittedFrame() =
+        freshAfterResume(MicrophoneSource.SAMPLE_RATE_HZ, channels = 2, pausedReads = listOf(319))
+
+    @Test
+    fun aRequestedRouteKeepsTheResamplerHistoryFromBeforeTheResumeOutOfAdmittedFrames() =
+        freshAfterResume(48_000, channels = 1) { converting ->
+            FallbackCaptureDevices(CaptureRoute(sampleRateHz = 48_000), build = { converting })
+        }
+
+    private fun freshAfterResume(
+        rateHz: Int,
+        channels: Int,
+        pausedReads: List<Int>? = null,
+        devices: (PcmCaptureDevice) -> () -> PcmCaptureDevice = { converting -> { converting } },
+    ) {
+        val readSize = rateHz / 100 * channels
+        val reads = java.util.concurrent.LinkedBlockingDeque<ShortArray>()
+        val waiting = java.util.concurrent.atomic.AtomicBoolean(false)
+        val recorder = object : FormattedCaptureDevice {
+            override val format = RecorderFormat(source = 0, sampleRateHz = rateHz, channels = channels)
+            override fun open() = true
+            override fun read(into: ShortArray, offsetSamples: Int, maxSamples: Int): Int {
+                waiting.set(true)
+                val chunk = try { reads.take() } finally { waiting.set(false) }
+                if (chunk.isEmpty()) return 0
+                val count = minOf(chunk.size, maxSamples)
+                // What the recorder could not hand over is the start of its next read.
+                if (count < chunk.size) reads.putFirst(chunk.copyOfRange(count, chunk.size))
+                chunk.copyInto(into, offsetSamples, 0, count)
+                return count
+            }
+            override fun stop() { reads.offer(ShortArray(0)) }
+            override fun close() = Unit
+        }
+        val device = ConvertingCaptureDevice(recorder, CaptureDownmix.AVERAGE, warmupReads = 0)
+        val fan = fanOutOf(devices(device))
+        val events = LinkedBlockingQueue<Any>()
+        val lease = fan.lease(MicPurpose.WAKE_WORD, consumer = object : PcmConsumer {
+            override fun onFrame(frame: PcmFrame) { events.put(frame.samples.maxOf { kotlin.math.abs(it.toInt()) }) }
+            override fun onResumed() { events.put("resumed") }
+        }, queueFrames = 64)
+        fun loud(size: Int = readSize) = ShortArray(size) { 16_000 }
+        repeat(2) { reads.put(loud()) }
+        assertNotNull("a frame arrives before the turn", events.poll(5, TimeUnit.SECONDS))
+
+        lease.pause()
+        for (size in pausedReads ?: listOf(readSize)) reads.put(loud(size))
+        awaitTrue("capture has read everything said during the turn") { reads.isEmpty() && waiting.get() }
+        events.clear()
+        lease.resume()
+        val silentReads = 8
+        repeat(silentReads) { reads.put(ShortArray(readSize)) }
+        repeat(3) { reads.put(loud()) }
+
+        assertEquals("resumed", events.poll(5, TimeUnit.SECONDS))
+        assertEquals("the first frame after the resume holds nothing heard before it", 0, events.poll(5, TimeUnit.SECONDS))
+        var silentFrames = 1
+        var peak = events.poll(5, TimeUnit.SECONDS)
+        while (peak == 0) {
+            silentFrames += 1
+            peak = events.poll(5, TimeUnit.SECONDS)
+        }
+        assertNotNull("the listener hears the room again after the silence", peak)
+        // Refused: the frame being read at the resume, and the frames the device's carried audio reaches.
+        assertTrue("only a few frames refused after the resume: $silentFrames of $silentReads admitted", silentFrames >= silentReads - 3)
+        reads.put(ShortArray(0))
+        lease.close()
+    }
+
     private fun heldSamplesAcrossAResume(devices: (PcmCaptureDevice) -> () -> PcmCaptureDevice) {
         val chunks = LinkedBlockingQueue<ShortArray>()
         val recorder = object : FormattedCaptureDevice {
@@ -337,7 +419,7 @@ class MicrophoneFanOutTest {
         chunks.put(chunk(half, 2))
         chunks.put(chunk(MicrophoneSource.SAMPLES_PER_FRAME, 3))
         awaitTrue("the capture thread waits to begin the next frame") { chunks.isEmpty() && waitingForStamp.get() }
-        assertEquals(half, device.heldSamples)
+        assertEquals(half, device.carriedSamples)
         lease.resume()
         // The next frame opens with the held half, heard before the resume, and ends with new audio.
         stamps.put(0L)
