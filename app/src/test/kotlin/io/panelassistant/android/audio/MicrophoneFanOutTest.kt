@@ -168,8 +168,10 @@ class MicrophoneFanOutTest {
         assertEquals("a pause is not a dropped-frame gap", 0, consumer.dropped.get())
         assertFalse("a paused holder is not active", holders(fan).single().active)
 
+        // Frame 10's read is already waiting when the lease resumes, so it is refused whole.
+        awaitTrue("capture waits for frame 10") { device.waitingForAudio }
         lease.resume()
-        device.offerFrames(5, from = 10)
+        device.offerFrames(6, from = 10)
         awaitTrue("delivery restarts on resume") { consumer.frames.get() == 10 }
         assertEquals("resume does not reopen the device", 1, device.openCount.get())
         assertEquals("resume does not release the device", 0, device.closeCount.get())
@@ -239,9 +241,11 @@ class MicrophoneFanOutTest {
         }
         val lease = fan.lease(MicPurpose.WAKE_WORD, consumer = consumer, queueFrames = 2)
         awaitTrue("the first lease opens the device") { device.openCount.get() == 1 }
-        // The consumer holds frame 0 while four more arrive for a queue of two, so the oldest are dropped.
-        device.offerFrames(5)
-        awaitTrue("capture read past the held frame") { device.framesRead == 5 }
+        device.offerFrames(1)
+        awaitTrue("the consumer holds frame 0") { events.toList() == listOf("frame 0") }
+        // Four more arrive for a queue of two, so the oldest two are dropped.
+        device.offerFrames(4, from = 1)
+        awaitTrue("capture queued frame 4 and waits for frame 5") { device.framesRead == 5 && device.waitingForAudio }
         firstFrameHeld.countDown()
         // The next frame is taken with its drop report, and the consumer holds the report.
         assertTrue("the next frame is on its way", inDrop.await(5, TimeUnit.SECONDS))
@@ -252,10 +256,8 @@ class MicrophoneFanOutTest {
         device.offerFrames(2, from = 5)
         awaitTrue("delivery restarts after the turn") { events.lastOrNull() == "frame 6" }
 
-        val frames = events.filter { it.startsWith("frame") }
-        assertEquals("frame 0", frames.first())
-        assertTrue("no frame from before the pause arrives after it: $events", frames.drop(1).all { it == "frame 5" || it == "frame 6" })
-        assertTrue("the resume comes before the first frame after it: $events", events.indexOf("resumed") < events.indexOf("frame 6"))
+        // Frame 3 was on its way with the drop report; frame 5's read was waiting at the resume.
+        assertEquals(listOf("frame 0", "dropped", "resumed", "frame 6"), events.toList())
         lease.close()
     }
 
@@ -567,6 +569,9 @@ private class FakeCaptureDevice(
     val framesRead: Int get() = samplesRead.get() / MicrophoneSource.SAMPLES_PER_FRAME
     val samples: Int get() = samplesRead.get()
 
+    /** True while a read is blocked waiting for the test to offer audio. */
+    @Volatile var waitingForAudio = false
+
     private val pending = LinkedBlockingQueue<Any>()
     private var current: ShortArray? = null
     private var consumed = 0
@@ -598,9 +603,12 @@ private class FakeCaptureDevice(
         var chunk = current
         if (chunk == null || consumed >= chunk.size) {
             val next = try {
+                waitingForAudio = true
                 pending.take()
             } catch (interrupted: InterruptedException) {
                 return 0
+            } finally {
+                waitingForAudio = false
             }
             if (next === STOP_READING) return 0
             chunk = next as ShortArray
