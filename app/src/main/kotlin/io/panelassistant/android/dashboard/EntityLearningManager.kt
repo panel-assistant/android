@@ -130,11 +130,10 @@ class EntityLearningManager(
         lock = this,
         clock = SystemClock::elapsedRealtime,
         current = { target ->
-            !closed && target == currentTelemetryTarget() &&
-                !config.legacyAutoSelectionHeld && !config.dashboardEntityServerManaged
+            !closed && target == currentTelemetryTarget() && unknownEntityReadLookupAllowed(config)
         },
         launches = { syncLaunches },
-        startSync = { syncNow("unknown-entity-read") },
+        startSync = { syncNow(UNKNOWN_READ_SYNC) },
     )
     private val telemetryStoreGate = EntityTelemetryStoreGate()
     // Entity access/metric telemetry has one bounded owner and drain worker.
@@ -541,6 +540,9 @@ class EntityLearningManager(
         if (config.dashboardEntityServerManaged) return@synchronized false
         ensureInitialized()
         if (config.legacyAutoSelectionHeld) return@synchronized false
+        // A lookup's request, and its latched rerun, re-check the policy: the owner may have turned the
+        // filter off while it waited, and a scan then could switch it back on.
+        if (reason == UNKNOWN_READ_SYNC && !unknownEntityReadLookupAllowed(config)) return@synchronized false
         if (syncJob?.isActive == true) {
             // A rerun latch, never a silent drop. The enable-time bootstrap once no-opped here against a
             // still-running count scan — which, having started with learning OFF, commits no applied
@@ -1080,9 +1082,7 @@ class EntityLearningManager(
                         .getOrNull()?.let(::queuePromotion)
                 }
                 val unknownMissing = batch.missing - known
-                if (unknownMissing.isNotEmpty() && config.dashboardEntityLearningApplied &&
-                    (config.dashboardEntityAutoRuntime || config.dashboardEntityAutoStatic)
-                ) {
+                if (unknownMissing.isNotEmpty() && unknownEntityReadLookupAllowed(config)) {
                     unknownReads.onUnknownReads(unknownMissing, batch.target)
                 }
             },
@@ -2262,3 +2262,16 @@ internal fun recordBrowserObserverCosts(
     registry.recordDropped(FeatureCostOperation.ENTITY_BROWSER_OBSERVER, observer.dropped)
     registry.recordCoalesced(FeatureCostOperation.ENTITY_BROWSER_OBSERVER, observer.coalesced)
 }
+
+internal const val UNKNOWN_READ_SYNC = "unknown-entity-read"
+
+/**
+ * Whether a card's read of an unknown entity may start, or still run, a catalogue lookup: the owner's
+ * filter switch is on, learned subscriptions are applied with an automatic mode, and the panel filters
+ * locally. Checked when a read arms the lookup, when its wait ends, and when its sync (or latched
+ * rerun) is requested, so a filter turned off while a lookup waits starts no scan.
+ */
+internal fun unknownEntityReadLookupAllowed(config: io.panelassistant.android.Config): Boolean =
+    config.dashboardEntityFilterEnabled && config.dashboardEntityLearningApplied &&
+        (config.dashboardEntityAutoRuntime || config.dashboardEntityAutoStatic) &&
+        !config.legacyAutoSelectionHeld && !config.dashboardEntityServerManaged
