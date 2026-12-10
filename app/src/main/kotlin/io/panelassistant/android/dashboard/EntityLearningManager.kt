@@ -927,9 +927,12 @@ class EntityLearningManager(
             requireLookupAuthority(lookup)
             if (snapshot.applied || bootstrap) {
                 val changed = active != snapshot.filterIds || !snapshot.filterEnabled
-                check(config.commitDashboardEntitySubscription(true, active, applied = true)) {
-                    "failed to commit automatic entity set"
-                }
+                val committed = config.commitDashboardEntitySubscription(
+                    true, active, applied = true,
+                    onlyIf = if (lookup) ({ unknownEntityReadLookupAllowed(this) }) else null,
+                )
+                if (!committed && lookup && !unknownEntityReadLookupAllowed(config)) throw UnknownReadLookupWithdrawn()
+                check(committed) { "failed to commit automatic entity set" }
                 if (snapshot.forceBootstrap) {
                     check(config.clearDashboardEntityDefaultResolverRebootstrapPending()) {
                         "failed to clear default-dashboard replacement latch"

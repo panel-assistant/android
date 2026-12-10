@@ -422,8 +422,12 @@ fun Config.commitDashboardEntitySubscription(
     enabled: Boolean,
     entityIds: Collection<String>,
     applied: Boolean,
+    onlyIf: (Config.() -> Boolean)? = null,
 ): Boolean = synchronized(CONFIG_LOCK) {
     if (dashboardEntityServerManaged || legacyAutoSelectionHeld) return false
+    // A caller's precondition is checked in the same transaction as the write, so a concurrent setter
+    // (the owner's filter Off) lands wholly before it, and refuses it, or wholly after it.
+    if (onlyIf != null && !onlyIf()) return false
     val normalized = entityIds.asSequence().map(String::trim).filter(String::isNotEmpty)
         .distinct().sorted().joinToString("\n")
     return applyBatch { edit {
