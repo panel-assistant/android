@@ -62,4 +62,15 @@ class ServiceConfigurationListenerTest {
         listener.onSharedPreferenceChanged(fakePreferences().instance, HaConnectionRoutes.EPOCH_KEY)
         assertEquals("a change of account binds nothing", 1, bound)
     }
+
+    @Test fun theOwnersMicrophoneMuteClosesCaptureWithoutRestartingVoice() {
+        var changed = 0
+        val listener = serviceConfigurationListener({ error("unexpected HOME policy change") }, microphoneMuteChanged = { changed++ }) {
+            error("unexpected voice restart")
+        }
+        listener.onSharedPreferenceChanged(fakePreferences().instance, "microphone_mute")
+        assertEquals(1, changed)
+        listener.onSharedPreferenceChanged(fakePreferences().instance, "dashboard_microphone")
+        assertEquals("another microphone setting moves nothing here", 1, changed)
+    }
 }

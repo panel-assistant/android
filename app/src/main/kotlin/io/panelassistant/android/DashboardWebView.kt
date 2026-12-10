@@ -100,6 +100,8 @@ internal fun createDashboardWebView(
     // too still gets the microphone, and the panel's microphone mute reaches the page's tracks.
     runCatching {
         if (webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            // Each document reads the owner's microphone mute as it starts; a later change is pushed to it.
+            addJavascriptInterface(PageMicrophoneState { config.microphoneMute }, PAGE_MICROPHONE_STATE)
             androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
                 this,
                 resources.assets.open(PAGE_MEDIA_ASSET).bufferedReader().use { it.readText() },
@@ -252,6 +254,17 @@ internal fun updateDashboardWebViewDebugging(
 
 /** The document-start script that answers dashboard pages' media requests as the panel can. */
 internal const val PAGE_MEDIA_ASSET = "page-media.js"
+internal const val PAGE_MICROPHONE_STATE = "__panelMicrophoneState"
+
+/** The owner's microphone mute as the page script reads it when a document starts. */
+internal class PageMicrophoneState(private val muted: () -> Boolean) {
+    @android.webkit.JavascriptInterface
+    fun muted(): Boolean = muted.invoke()
+}
+
+/** Holds every audio track of the page silent, or lets them speak again, after the owner's mute changed. */
+internal fun pageMicrophoneMuteJs(muted: Boolean): String =
+    "window.__panelMicrophone&&window.__panelMicrophone.setMuted($muted)"
 
 /**
  * The capture resources a page's request may be granted: all it asked for, or nothing.

@@ -101,11 +101,14 @@ internal class ServiceVoiceAudio(
         { muted, initial ->
             io.panelassistant.android.assist.publishMicrophoneMute { voice }(muted, initial)
             if (::roomNoise.isInitialized) scope.launch { roomNoise.refresh() }
-        }, portalPrivacy = { profile().id == "meta-portal-10-gen2" })
+        }, portalPrivacy = { profile().id == "meta-portal-10-gen2" },
+        ownerMuted = { config().microphoneMute })
     // One coalesced restart per burst of voice_* changes: a bundle import writes every key in turn and
     // must not rearm the listener once per key.
     @Volatile private var voiceRestart: kotlinx.coroutines.Job? = null
-    private val voicePrefsListener = serviceConfigurationListener(reconfigure, wakeClipsChanged = { wakeClips.consentChanged() }) {
+    private val voicePrefsListener = serviceConfigurationListener(
+        reconfigure, wakeClipsChanged = { wakeClips.consentChanged() }, microphoneMuteChanged = ::microphoneMuteChanged,
+    ) {
         voiceRestart?.cancel()
         voiceRestart = scope.launch {
             kotlinx.coroutines.delay(VOICE_SETTINGS_COALESCE_MS)
@@ -207,7 +210,7 @@ internal class ServiceVoiceAudio(
                 io.panelassistant.android.assist.ConfiguredMicrophoneSource.routeFor(config(), profile().microphoneCapture)
             },
             buildRoute = { route ->
-                io.panelassistant.android.audio.AndroidMicrophoneSource(service.applicationContext, route)
+                io.panelassistant.android.audio.AndroidMicrophoneSource(service.applicationContext, route, held = { config().microphoneMute })
                     .also(io.panelassistant.android.audio.MicrophoneAdmission::observe)
             },
             scope = scope,
@@ -272,7 +275,9 @@ internal class ServiceVoiceAudio(
                 // The check's verdict decides whether the dashboard's Assist button comes to the panel.
                 io.panelassistant.android.assist.DashboardAssist.changed()
             },
-            muted = { microphoneMute.mute.muted },
+            // The setting itself as well as the watch's reading, so a restart while muted never arms first.
+            muted = { config().microphoneMute || microphoneMute.mute.muted },
+            ownerMuted = { config().microphoneMute },
             source = { sharedMicrophone.get() },
             foregroundMicrophone = ::setMicrophoneForegroundActive,
             state = voiceStateAuthority,
@@ -356,6 +361,18 @@ internal class ServiceVoiceAudio(
     }
 
     /** Re-arm the assistant after the wake-word models change. */
+    /**
+     * The owner's microphone mute moved: the shared capture closes or reopens first, then the panel reports
+     * it and the voice assistant disarms or arms. The coordinator is told directly as well, because the
+     * watch reports only a change of the combined reading, and an owner mute on top of Android's is none.
+     */
+    private fun microphoneMuteChanged() {
+        if (teardownBoundary.isStopping) return
+        if (::sharedMicrophone.isInitialized) sharedMicrophone.holdChanged()
+        microphoneMute.refresh()
+        if (::voice.isInitialized) voice.microphoneMuteChanged()
+    }
+
     fun restartVoice() {
         voice.start()
         panelAssistantVoice.configurationChanged()
@@ -422,6 +439,7 @@ internal class ServiceVoiceAudio(
 internal fun serviceConfigurationListener(
     reconfigure: (Set<String>) -> Unit,
     wakeClipsChanged: () -> Unit = {},
+    microphoneMuteChanged: () -> Unit = {},
     voiceSettingsChanged: () -> Unit,
 ): android.content.SharedPreferences.OnSharedPreferenceChangeListener =
     android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -431,6 +449,8 @@ internal fun serviceConfigurationListener(
         // Wake clips read their end time as frames arrive; changing it never rearms the listener, but binds it to the
         // account configured now.
         if (key == "voice_wake_clips_until") wakeClipsChanged()
+        // The owner's mute closes capture at once; it is not a voice setting and never restarts the listener.
+        if (key == "microphone_mute") microphoneMuteChanged()
         if (key != null && key.startsWith("voice_") && key != "voice_wake_clips_until") voiceSettingsChanged()
         // Panel Assistant's central voice record replaces three of them.
         if (key == io.panelassistant.android.assist.CentralVoice.PREF) voiceSettingsChanged()

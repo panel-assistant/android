@@ -271,6 +271,10 @@ class DashboardActivity private constructor(
         if (key != null && rendererReconcilesOnChange(key, android.os.Build.VERSION.SDK_INT)) runOnUiThread { reconcileConfiguration() }
         if (key in SettingsRegistry.rendererDeferredKeys(android.os.Build.VERSION.SDK_INT)) runOnUiThread { publishPendingSettings() }
         if (key == "dashboard_network_warning") runOnUiThread { if (!destroyed) redrawLifecycleBar() }
+        // The owner's microphone mute reaches a call already on the page at once, not at its next load.
+        if (key == "microphone_mute") runOnUiThread {
+            if (!destroyed && ::activityConfig.isInitialized) web?.evaluateJavascript(pageMicrophoneMuteJs(activityConfig.microphoneMute), null)
+        }
         if (key == "prevent_idle_dim") {
             runOnUiThread {
                 if (!destroyed && ::activityConfig.isInitialized) applyRendererScreenPolicy()
