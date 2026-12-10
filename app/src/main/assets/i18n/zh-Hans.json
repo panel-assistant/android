@@ -6188,6 +6188,11 @@
       "state": "machine-cross-checked",
       "text": "建议的仪表盘实体"
     },
+    "install.apk.awaiting_panel_tap": {
+      "sourceHash": "0027d9c814491bed34b8867c1c409189501b72e8af8b9c6bcfaf2b962f11d274",
+      "state": "english-fallback",
+      "text": "Tap Install on the panel to install this APK."
+    },
     "install.apk.choose": {
       "sourceHash": "93bc2050724e81c543daf449e7bac462859143e1c137bbc254b2660661e4d9dc",
       "state": "machine-cross-checked",
@@ -6342,6 +6347,11 @@
       "sourceHash": "9d7e0624c25f4119df32f19d101ef651546302e05eda6f0015954e146e5348cc",
       "state": "machine-cross-checked",
       "text": "或从链接获取"
+    },
+    "install.apk.panel_confirmation": {
+      "sourceHash": "6b0bd52cbad7fb20c1a1d423e34171168ddc896b1d629c12bc512067bcd068ac",
+      "state": "english-fallback",
+      "text": "To install other apps, allow Panel Assistant to install unknown apps in Android settings. Some managed panels cannot show the required confirmation even with permission. Only upload APKs you trust over the LAN."
     },
     "install.apk.root_unavailable": {
       "sourceHash": "12253abdd5c23f5aa5f4fab0e662da4ee9d6ac2716392c0e7e95b205a51a5f04",

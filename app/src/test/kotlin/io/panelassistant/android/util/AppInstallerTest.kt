@@ -477,6 +477,22 @@ AppInstaller.download("https://cdn.example/app.apk", destination, 1024L, abort) 
     }
 
     @Suppress("DEPRECATION")
+    @Test fun reviewedUploadsUseDirectRootOrRequireAPanelTapOutsideTheHelperPins() {
+        val companion = AppInstaller.COMPANION_MINIMAL
+        val self = "own.panel"
+        fun route(pkg: String, signers: Set<String>, su: Boolean, helper: Boolean, tap: Boolean) =
+            AppInstaller.reviewedUploadRoute(pkg, signers, self, su, helper) { tap }
+
+        assertEquals(AppInstaller.InstallRoute.SU, route("other.app", emptySet(), true, true, false))
+        assertEquals(AppInstaller.InstallRoute.CONFIRMED, route("other.app", emptySet(), false, true, true))
+        assertEquals(AppInstaller.InstallRoute.NONE, route("other.app", emptySet(), false, true, false))
+        assertEquals(AppInstaller.InstallRoute.NONE, route("other.app", emptySet(), false, false, true))
+        assertEquals(AppInstaller.InstallRoute.DAEMON, route(companion.pkg, setOf(companion.certSha256), false, true, false))
+        assertEquals(AppInstaller.InstallRoute.CONFIRMED, route(companion.pkg, setOf(companion.certSha256, "other"), false, true, true))
+        assertEquals(AppInstaller.InstallRoute.DAEMON, route(self, emptySet(), false, true, false))
+        assertEquals(AppInstaller.InstallRoute.CONFIRMED, route(self, emptySet(), false, false, true))
+    }
+
     @Test fun anApkFilesSignerIsReadOnAndroidNineToTwelveThroughTheLegacySignatures() {
         val modern = android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
         val legacy = android.content.pm.PackageManager.GET_SIGNATURES

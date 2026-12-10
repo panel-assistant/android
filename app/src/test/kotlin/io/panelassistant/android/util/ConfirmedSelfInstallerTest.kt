@@ -123,6 +123,16 @@ class ConfirmedSelfInstallerTest {
         assertEquals(false, ConfirmedSelfInstaller.mayShowConfirmation(null))
     }
 
+    @Test fun onlyTheSelfUpdatePromptIsOfferedToAccessibilityForAutomaticConfirmation() {
+        val systemInstaller = "com.android.packageinstaller"
+        for (selfUpdate in listOf(true, false)) {
+            ConfirmedSelfInstaller.showPanelConfirmation(selfUpdate, systemInstaller) {
+                assertEquals(if (selfUpdate) systemInstaller else null, ConfirmedSelfInstaller.awaitingConfirmationIn())
+            }
+            ConfirmedSelfInstaller.confirmationPressed(systemInstaller)
+        }
+    }
+
     @Test fun theInstalledVersionMustReachTheCandidate() {
         assertTrue(ConfirmedSelfInstaller.installedAtLeast(1251L, 1251L))
         assertEquals(false, ConfirmedSelfInstaller.installedAtLeast(1250L, 1251L))

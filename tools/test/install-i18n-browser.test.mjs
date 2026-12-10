@@ -425,6 +425,25 @@ browserTest('Install APK and uninstall results localize their controlled summary
   assert.equal(await page.locator('#uninst-msg i').count(), 0, 'raw uninstall evidence must remain inert text');
 });
 
+browserTest('A helper-only upload without Android confirmation shows the refusal before offering Install', async (t) => {
+  for (const engine of ['Chromium', 'WebKit']) {
+    const { page } = await rig(t, {
+      engine,
+      route(_request, response, url) {
+        if (url.pathname !== '/api/v1/install/apk/from-url') return false;
+        response.writeHead(503, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ ok: false, error: 'panel-confirmation-unavailable' }));
+        return true;
+      },
+      projection: await realCatalogueProjection('de', ['install.']),
+      html: '<input id="apk-url" value="https://example.org/app.apk"><button id="fetch" onclick="apkFetchUrl()">Fetch</button><div id="apk-preview"></div>',
+    });
+    await page.click('#fetch');
+    await page.locator('#apk-preview').filter({ hasText: 'Some managed panels cannot show the required confirmation even with permission.' }).waitFor();
+    assert.equal(await page.locator('#apk-preview [data-token]').count(), 0);
+  }
+});
+
 browserTest('Install APK progress shows panel confirmation instructions and keeps generic running fallbacks', async (t) => {
   const hostile = '<img src=x onerror=window.__apkOwned=1>';
   const statuses = [
@@ -445,7 +464,7 @@ browserTest('Install APK progress shows panel confirmation instructions and keep
         if (url.pathname !== '/api/v1/install/status') return false;
         reads++; response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify(statuses[current])); return true;
       },
-      extraStrings: { 'install.presentation.install_awaiting_confirmation': 'LOC confirm {component} on the panel', 'install.apk.dynamic.installing': 'LOC installing', 'install.apk.dynamic.result_label': 'LOC result:' },
+      extraStrings: { 'install.apk.dynamic.installing': 'LOC installing', 'install.apk.dynamic.result_label': 'LOC result:' },
       html: '<div id="apk-msg"></div><div id="apk-preview"><button id="install" data-token="token" onclick="apkInstall(this)">Install</button><button id="discard">Discard</button></div>',
     });
     for (current = 0; current < statuses.length; current++) {
@@ -454,7 +473,7 @@ browserTest('Install APK progress shows panel confirmation instructions and keep
       await (await nextStatus).finished();
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const text = await page.locator('#apk-msg').textContent();
-      if (current === 0) assert.equal(text, 'LOC confirm APK on the panel', engine + ': pending system confirmation must tell the operator what to do');
+      if (current === 0) assert.equal(text, 'Tap Install on the panel to install this APK.', engine + ': pending system confirmation must tell the operator what to do');
       else if (statuses[current].running) assert.equal(text, 'LOC installing', engine + ': invalid or absent running presentation keeps the localized generic fallback');
       else assert.match(text, /^LOC result: LOC:managed-install-committed:/);
       assert.equal(await page.locator('#apk-msg').getAttribute('lang'), null);

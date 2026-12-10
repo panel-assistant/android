@@ -24,6 +24,7 @@ internal class HelperInstallTransaction(
         strictUpgrade: Boolean = false,
         component: String = if (strictUpgrade) "webview" else "apk",
         retainSource: Boolean = false,
+        replacingSelf: Boolean = false,
         beforeSubmit: (() -> InstallOutcome.Failure?)? = null,
     ): InstallOutcome {
         require(!retainSource || strictUpgrade) { "Only upgrade-only streams can retain the source" }
@@ -42,7 +43,8 @@ internal class HelperInstallTransaction(
                 refusal == null
             }
         }
-        val streamVerb = if (strictUpgrade) "INSTALLSTREAMUPGRADE" else "INSTALLSTREAM"
+        val upgradeOnly = strictUpgrade || replacingSelf
+        val streamVerb = if (upgradeOnly) "INSTALLSTREAMUPGRADE" else "INSTALLSTREAM"
         val size = apk.length()
         fun sendStream(verb: String): DaemonStreamResult {
             val command = "$verb $size"
@@ -70,8 +72,8 @@ internal class HelperInstallTransaction(
             DaemonStreamResult.Unsupported -> Unit
         }
 
-        // Older helpers' verbs permit downgrades. Never negotiate down to them for a provider update.
-        if (strictUpgrade) {
+        // Older helpers' verbs permit downgrades. Self and provider updates require an upgrade-only verb.
+        if (upgradeOnly) {
             deleteInput()
             return InstallOutcome.Retryable("install refused: helper does not support upgrade-only installation")
         }
@@ -109,6 +111,18 @@ internal class HelperInstallTransaction(
             )
             "STREAMERR" -> return InstallOutcome.Retryable(
                 "install failed: daemon stream staging failed",
+                FailureReason.STAGING_FAILED.presentation(component),
+            )
+        }
+        // Both stream generations report verifier failures before PackageManager receives the APK.
+        // Keep the existing public reason vocabulary for paired integrations.
+        when (reply) {
+            "FAIL APK_REJECTED" -> return InstallOutcome.Rejected(
+                "install failed: the root helper rejected the APK identity or signature",
+                FailureReason.INVALID_APK.presentation(component),
+            )
+            "FAIL VERIFY_UNAVAILABLE" -> return InstallOutcome.Retryable(
+                "install failed: the root helper could not run APK verification",
                 FailureReason.STAGING_FAILED.presentation(component),
             )
         }

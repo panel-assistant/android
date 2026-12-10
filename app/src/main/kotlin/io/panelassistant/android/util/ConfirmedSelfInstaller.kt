@@ -1,12 +1,14 @@
 package io.panelassistant.android.util
 
 import android.app.PendingIntent
+import android.app.admin.DevicePolicyManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import java.io.File
@@ -14,16 +16,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.withTimeoutOrNull
 
-/**
- * The rootless self-update route: Android's own package installer, confirmed by one tap on the panel.
- *
- * A panel with neither root nor the helper (a Meta Portal, which also loses ADB at every restart) can
- * still replace its own app when it holds the `REQUEST_INSTALL_PACKAGES` app-op, which Panel Assistant
- * grants at install. Android then shows its install confirmation and the person at the panel taps
- * Install. This route only ever carries the running app's own package, after [AppInstaller] has applied
- * the release-signer pin, the update policy and the database admission, so it is not a way to install
- * arbitrary uploaded APKs: those stay root- or helper-only.
- */
+/** Android's package installer for self-updates and for reviewed uploads on helper-only panels. */
 internal object ConfirmedSelfInstaller {
     private const val TAG = "ha-paneld/install"
     private const val ACTION_PREFIX = "io.panelassistant.android.CONFIRMED_INSTALL."
@@ -31,9 +24,14 @@ internal object ConfirmedSelfInstaller {
     /** How long the confirmation may wait for a tap before the session is abandoned. */
     internal const val CONFIRMATION_TIMEOUT_MS = 5L * 60L * 1000L
 
-    /** Whether this panel may ask Android to install its own update with the user's confirmation. */
-    fun available(context: Context): Boolean = runCatching {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && context.packageManager.canRequestPackageInstalls()
+    /** Before Android 12 a device/profile owner can commit without a prompt and cannot request one.
+     * Keep unattended self-updates, but never submit a reviewed third-party APK with that authority. */
+    fun available(context: Context, otherPackage: Boolean = false): Boolean = runCatching {
+        if (!context.packageManager.canRequestPackageInstalls()) return@runCatching false
+        if (!otherPackage || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return@runCatching true
+        val policy = context.getSystemService(DevicePolicyManager::class.java) ?: return@runCatching false
+        !policy.isDeviceOwnerApp(context.packageName) && !policy.isProfileOwnerApp(context.packageName) &&
+            context.checkSelfPermission(android.Manifest.permission.INSTALL_PACKAGES) != PackageManager.PERMISSION_GRANTED
     }.getOrDefault(false)
 
     /** One report from the package installer: [status] is a `PackageInstaller.STATUS_*` value. */
@@ -145,6 +143,16 @@ internal object ConfirmedSelfInstaller {
     @Volatile
     private var confirmationInstaller: String? = null
 
+    internal fun showPanelConfirmation(selfUpdate: Boolean, installerPackage: String, launch: () -> Unit) {
+        confirmationInstaller = installerPackage.takeIf { selfUpdate }
+        try {
+            launch()
+        } catch (failure: Exception) {
+            confirmationInstaller = null
+            throw failure
+        }
+    }
+
     /** The installer package whose confirmation of this app's own update is waiting to be pressed, or null. */
     fun awaitingConfirmationIn(): String? = confirmationInstaller
 
@@ -157,17 +165,25 @@ internal object ConfirmedSelfInstaller {
     internal fun installedAtLeast(installedVersionCode: Long?, versionCode: Long): Boolean =
         installedVersionCode != null && installedVersionCode >= versionCode
 
-    /** Write [apk] into a new installer session for the running package, commit it, and follow it. */
+    /** Write the reviewed bytes into a session bound to [targetPackage], then follow its result. */
     suspend fun install(
         context: Context,
         apk: File,
+        targetPackage: String,
         expectedVersionCode: Long,
         submit: (() -> Unit) -> InstallOutcome.Failure?,
         onAwaitingConfirmation: () -> Unit,
     ): InstallOutcome {
+        val selfUpdate = targetPackage == context.packageName
+        if (!selfUpdate && !available(context, otherPackage = true)) {
+            return InstallOutcome.Retryable("install unavailable: Android cannot request confirmation on this panel")
+        }
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-            setAppPackageName(context.packageName)
+            setAppPackageName(targetPackage)
+            if (!selfUpdate && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+            }
             setSize(apk.length())
         }
         val sessionId = runCatching { installer.createSession(params) }.getOrElse {
@@ -187,9 +203,9 @@ internal object ConfirmedSelfInstaller {
                 )
             }
         }
-        registerStatusReceiver(context, receiver, IntentFilter(action))
         var committed = false
         try {
+            registerStatusReceiver(context, receiver, IntentFilter(action))
             installer.openSession(sessionId).use { session ->
                 apk.inputStream().use { input ->
                     session.openWrite("base.apk", 0, apk.length()).use { output ->
@@ -216,19 +232,20 @@ internal object ConfirmedSelfInstaller {
                 showConfirmation = { confirmation ->
                     confirmation != null && runCatching {
                         val target = confirmation.resolveActivityInfo(context.packageManager, 0)?.applicationInfo
-                        if (!mayShowConfirmation(target?.flags)) return@runCatching false
-                        confirmationInstaller = target?.packageName
-                        context.startActivity(confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        if (target == null || !mayShowConfirmation(target.flags)) return@runCatching false
+                        showPanelConfirmation(selfUpdate, target.packageName) {
+                            context.startActivity(confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
                         true
                     }.getOrDefault(false)
                 },
                 onAwaitingConfirmation = onAwaitingConfirmation,
                 successConfirmed = {
                     @Suppress("DEPRECATION")
-                    val installed = context.packageManager.getPackageInfo(context.packageName, 0).let {
+                    val installed = context.packageManager.getPackageInfo(targetPackage, 0).let {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) it.longVersionCode else it.versionCode.toLong()
                     }
-                    installedAtLeast(installed, expectedVersionCode)
+                    if (selfUpdate) installedAtLeast(installed, expectedVersionCode) else installed == expectedVersionCode
                 },
             )
             if (outcome is InstallOutcome.Failure) Log.w(TAG, "confirmed install: ${outcome.message}")

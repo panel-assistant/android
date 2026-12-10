@@ -13,10 +13,11 @@ else
 fi
 
 {
-  printf '%s\0' 'contract:android-api=26;optimization=O2;strip=true'
-  for path in helper/src/*; do
+  printf '%s\0' 'contract:android-api=26;optimization=O2;strip=true;apk-verifier=apksigner-36.0.0-dex26'
+  for path in helper/src/* helper/verifier/VerifyApk.java helper/verifier/build.py \
+      app/src/main/java/io/panelassistant/android/util/InstallPins.java; do
     case "$path" in
-      *.c|*.h|*.def) ;;
+      *.c|*.h|*.def|*.java|*.py) ;;
       *) continue ;;
     esac
     size="$(wc -c < "$path" | tr -d '[:space:]')"

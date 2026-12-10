@@ -18,6 +18,18 @@ import java.io.File
 class HelperInstallTransactionTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    @Test fun selfUpdateNeverSubmitsADowngradeAndReleasesItsSource() {
+        val daemon = LongDaemon(DaemonLongResult.Reply("OK"), DaemonStreamResult.Unsupported)
+        val source = apk("self.apk", byteArrayOf(1))
+
+        val result = HelperInstallTransaction(daemon).install(source, temporary.newFolder(), replacingSelf = true)
+
+        assertTrue(result is InstallOutcome.Retryable)
+        assertEquals(listOf("INSTALLSTREAMUPGRADE2 1", "INSTALLSTREAMUPGRADE 1"), daemon.streamCalls.map { it.first })
+        assertTrue(daemon.calls.isEmpty())
+        assertFalse(source.exists())
+    }
+
     @Test fun strictUpgradeUsesOnlyTheUpgradeStreamVerb() {
         val source = apk("upgrade.apk", byteArrayOf(1, 2, 3))
         val daemon = LongDaemon(DaemonLongResult.Reply("OK"), DaemonStreamResult.Reply("OK"))
@@ -262,6 +274,30 @@ class HelperInstallTransactionTest {
             assertFalse(source.exists())
             assertEquals(1, daemon.streamCalls.size)
             assertTrue(daemon.calls.isEmpty())
+        }
+    }
+
+    @Test fun bothStreamProtocolsReportVerifierRefusalsBeforePackageManagerSubmission() {
+        val cases = mapOf(
+            "FAIL APK_REJECTED" to reportedFailure("the root helper rejected the APK identity or signature", "invalid_apk", rejected = true),
+            "FAIL VERIFY_UNAVAILABLE" to reportedFailure("the root helper could not run APK verification", "staging_failed"),
+        )
+        for ((reply, expected) in cases) {
+            for (verb in listOf("INSTALLSTREAM", "INSTALLSTREAMUPGRADE", "INSTALLSTREAM2", "INSTALLSTREAMUPGRADE2")) {
+                val source = temporary.newFile().apply { writeBytes(byteArrayOf(1)) }
+                lateinit var daemon: LongDaemon
+                daemon = LongDaemon(DaemonLongResult.Reply("OK"), onStream = { cmd, _, _ ->
+                    daemon.streamResult = if (cmd == "$verb 1") DaemonStreamResult.Reply(reply)
+                        else DaemonStreamResult.Unsupported
+                })
+                val result = HelperInstallTransaction(daemon).install(
+                    source, temporary.root, strictUpgrade = "UPGRADE" in verb, component = "apk",
+                )
+                assertEquals("$verb: $reply", expected, result)
+                assertFalse(source.exists())
+                assertEquals(if (verb.endsWith("2")) 1 else 2, daemon.streamCalls.size)
+                assertTrue(daemon.calls.isEmpty())
+            }
         }
     }
 

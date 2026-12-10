@@ -79,7 +79,7 @@ internal class InstallPageHandler(
             warnings = warnings,
             allGood = allGood,
             components = componentsCardHtml(installer, strings, compPkg, compCur),
-            apk = apkCardHtml(root, strings, config),
+            apk = apkCardHtml(root, strings, config, directSu = su),
             uninstall = uninstallCardHtml(su, strings),
             vendor = tameCardHtml(root, strings) { tame.cardCandidates(config.tameVendorPackages, tameProfileCandidates) },
             display = displayCardHtml(

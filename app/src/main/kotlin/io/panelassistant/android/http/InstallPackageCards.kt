@@ -3,7 +3,7 @@ package io.panelassistant.android.http
 import io.panelassistant.android.i18n.Strings as AppStrings
 import io.panelassistant.android.Config
 
-/** "Install an APK" card (Install tab). ⚠ Root-installs an arbitrary user-supplied APK over the
+/** "Install an APK" card (Install tab). ⚠ Reviews a user-supplied APK over the
  *  unauthenticated LAN-trust :8888 — carries a prominent in-card security warning, an enable toggle
  *  (config.apkUploadAllowed), and a parse-then-confirm flow (see install.js). Root/helper-gated.
  *
@@ -11,12 +11,13 @@ import io.panelassistant.android.Config
  *  because a phone browser may refuse to offer a downloaded APK to the file picker at all, which
  *  leaves upload-only administrators with no route. Both end at the same inspected staged file and
  *  the same confirm-before-install button. */
-internal fun apkCardHtml(root: Boolean, strings: AppStrings, config: Config): String {
+internal fun apkCardHtml(root: Boolean, strings: AppStrings, config: Config, directSu: Boolean): String {
     val body = if (!root) {
         """<p class="note">⚠ ${esc(strings.get("install.apk.root_unavailable"))}</p>"""
     } else {
         val allowed = config.apkUploadAllowed
-        notice(NoticeSeverity.WARNING, strings, title = esc(strings.get("install.apk.security_title")), detail = """${esc(strings.get("install.apk.security_warning"))} <small>(${esc(strings.get("install.apk.security_future_auth"))})</small>""") + """
+        val warning = if (directSu) "install.apk.security_warning" else "install.apk.panel_confirmation"
+        notice(NoticeSeverity.WARNING, strings, title = esc(strings.get("install.apk.security_title")), detail = """${esc(strings.get(warning))} <small>(${esc(strings.get("install.apk.security_future_auth"))})</small>""") + """
 <label style="display:flex;flex-direction:row;gap:8px;align-items:center;margin:10px 0"><input type="checkbox" id="apk-allow" ${if (allowed) "checked" else ""} onchange="apkAllow(this)"> ${esc(strings.get("install.apk.enable"))}</label>
 <div id="apk-ui"${if (allowed) "" else " style=\"display:none\""}>
 <label class="pbtn" style="cursor:pointer">⭱ ${esc(strings.get("install.apk.choose"))}<input type="file" id="apk-file" accept=".apk,application/vnd.android.package-archive" style="display:none" onchange="apkPick(this)"></label>
