@@ -1,5 +1,6 @@
 package io.panelassistant.android.control
 
+import io.panelassistant.android.NetworkSettingsVisit
 
 /**
  * Process-local foreground state of the built-in [io.panelassistant.android.DashboardActivity].
@@ -33,6 +34,7 @@ object BuiltinDashboard {
     }
 
     @Synchronized fun acquireActivityOwner(): Long {
+        NetworkSettingsVisit.ended(activityOwner)
         val owner = ++nextActivityOwner
         activityOwner = owner
         authLatched = false
@@ -82,6 +84,7 @@ object BuiltinDashboard {
 
     @Synchronized fun releaseActivityOwner(owner: Long) {
         if (activityOwner != owner) return
+        NetworkSettingsVisit.ended(owner)
         activityOwner = 0L
         pendingSettings = null
         appliedThemeSignature = null

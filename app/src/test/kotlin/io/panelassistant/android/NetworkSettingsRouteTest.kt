@@ -3,6 +3,7 @@ package io.panelassistant.android
 import android.net.wifi.WifiManager
 import android.provider.Settings
 import io.panelassistant.android.control.AppState
+import io.panelassistant.android.control.BuiltinDashboard
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -54,21 +55,56 @@ class NetworkSettingsRouteTest {
         }
     }
 
+    private fun reclaims() = shouldKioskReturnToDashboard(AppState.BG, KioskAdminUi.isVisible())
+
+    private fun openWifi(owner: Long, check: () -> Unit = {}) =
+        NetworkSettingsVisit.visit(owner) { NetworkSettingsRoute.open { check() } }
+
     @Test
     fun aLockedKioskLeavesTheSettingsPageUpUntilTheVisitEnds() {
-        var kioskReclaimsDuringStart = true
-        val opened = NetworkSettingsRoute.visit { kioskReclaimsDuringStart = shouldKioskReturnToDashboard(AppState.BG, KioskAdminUi.isVisible()) }
-        assertEquals(Settings.ACTION_WIFI_SETTINGS, opened)
-        assertFalse("the owner is published before the page starts", kioskReclaimsDuringStart)
-        assertTrue(NetworkSettingsRoute.visiting)
-        assertFalse("the user can stay in settings to join", shouldKioskReturnToDashboard(AppState.BG, KioskAdminUi.isVisible()))
+        val owner = BuiltinDashboard.acquireActivityOwner()
+        try {
+            var reclaimsDuringStart = true
+            assertEquals(Settings.ACTION_WIFI_SETTINGS, openWifi(owner) { reclaimsDuringStart = reclaims() })
+            assertFalse("the owner is published before the page starts", reclaimsDuringStart)
+            assertTrue(NetworkSettingsVisit.visiting(owner))
+            assertFalse("the user can stay in settings to join", reclaims())
 
-        NetworkSettingsRoute.visitEnded()
-        assertFalse(NetworkSettingsRoute.visiting)
-        assertTrue("once the visit ends the lock holds again", shouldKioskReturnToDashboard(AppState.BG, KioskAdminUi.isVisible()))
+            NetworkSettingsVisit.ended(owner)
+            assertFalse(NetworkSettingsVisit.visiting(owner))
+            assertTrue("once the visit ends the lock holds again", reclaims())
 
-        assertNull(NetworkSettingsRoute.visit { throw SecurityException("kiosk owner refused") })
-        assertFalse("a page that never opened leaves no exemption behind", NetworkSettingsRoute.visiting)
-        assertTrue(shouldKioskReturnToDashboard(AppState.BG, KioskAdminUi.isVisible()))
+            assertNull(NetworkSettingsVisit.visit(owner) { NetworkSettingsRoute.open { throw SecurityException("refused") } })
+            assertFalse("a page that never opened leaves no exemption behind", NetworkSettingsVisit.visiting(owner))
+            assertTrue(reclaims())
+        } finally {
+            BuiltinDashboard.releaseActivityOwner(owner)
+        }
+    }
+
+    @Test
+    fun aVisitTheDashboardNeverReturnsToEndsWithItsActivity() {
+        val gone = BuiltinDashboard.acquireActivityOwner()
+        openWifi(gone)
+        assertFalse(reclaims())
+        BuiltinDashboard.releaseActivityOwner(gone)
+        assertFalse("the destroyed activity's visit is over", NetworkSettingsVisit.visiting(gone))
+        assertTrue("the kiosk reclaims once the activity that opened settings is gone", reclaims())
+
+        val replaced = BuiltinDashboard.acquireActivityOwner()
+        openWifi(replaced)
+        val successor = BuiltinDashboard.acquireActivityOwner()
+        try {
+            assertFalse("a new dashboard activity supersedes the old one's visit", NetworkSettingsVisit.visiting(replaced))
+            assertTrue(reclaims())
+            BuiltinDashboard.releaseActivityOwner(replaced)
+            assertFalse("a stale release does not touch the current owner", NetworkSettingsVisit.visiting(successor))
+            openWifi(successor)
+            NetworkSettingsVisit.ended(replaced)
+            assertTrue("a stale owner cannot end the current visit", NetworkSettingsVisit.visiting(successor))
+        } finally {
+            BuiltinDashboard.releaseActivityOwner(successor)
+        }
+        assertTrue(reclaims())
     }
 }
