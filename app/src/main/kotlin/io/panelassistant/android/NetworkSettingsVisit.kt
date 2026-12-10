@@ -1,5 +1,7 @@
 package io.panelassistant.android
 
+import io.panelassistant.android.control.BuiltinDashboard
+
 /**
  * A visit to Android's network settings from the waiting-for-network screen. A locked kiosk pulls the
  * dashboard back over any other app within one poll, so for the visit the page counts as an
@@ -17,13 +19,18 @@ internal object NetworkSettingsVisit {
 
     @Synchronized fun visiting(owner: Long): Boolean = owner != 0L && this.owner == owner
 
-    /** [start] opens the page and returns what it opened, or null when nothing would start. */
+    /** [start] opens the page and returns what it opened, or null when nothing would start. Only the live
+     *  dashboard activity gets the exemption: a replaced one still shows its screen until it is destroyed,
+     *  and a visit it began could never be ended by either owner's release. */
     fun visit(owner: Long, start: () -> String?): String? {
-        if (owner != 0L) synchronized(this) {
-            this.owner = owner
-            KioskAdminUi.setVisible(kioskOwner, true)
-        }
+        BuiltinDashboard.admitNetworkSettingsVisit(owner)
         return start().also { if (it == null) ended(owner) }
+    }
+
+    /** Called by [BuiltinDashboard] under its lock, once it has checked that [owner] is live. */
+    @Synchronized internal fun begin(owner: Long) {
+        this.owner = owner
+        KioskAdminUi.setVisible(kioskOwner, true)
     }
 
     @Synchronized fun ended(owner: Long) {
