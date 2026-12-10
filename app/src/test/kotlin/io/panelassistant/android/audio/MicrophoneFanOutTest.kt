@@ -303,7 +303,8 @@ class MicrophoneFanOutTest {
     /** A stereo read ending half-way through a pair keeps that half for the next read. */
     @Test
     fun halfAStereoPairFromBeforeTheResumeReachesNoAdmittedFrame() =
-        freshAfterResume(MicrophoneSource.SAMPLE_RATE_HZ, channels = 2, pausedReads = listOf(319))
+        // 159 pairs and a half, then one pair and a half: the frame ends with half a pair kept.
+        freshAfterResume(MicrophoneSource.SAMPLE_RATE_HZ, channels = 2, pausedReads = listOf(319, 2))
 
     @Test
     fun aRequestedRouteKeepsTheResamplerHistoryFromBeforeTheResumeOutOfAdmittedFrames() =
@@ -320,12 +321,14 @@ class MicrophoneFanOutTest {
         val readSize = rateHz / 100 * channels
         val reads = java.util.concurrent.LinkedBlockingDeque<ShortArray>()
         val waiting = java.util.concurrent.atomic.AtomicBoolean(false)
+        val taken = AtomicInteger()
         val recorder = object : FormattedCaptureDevice {
             override val format = RecorderFormat(source = 0, sampleRateHz = rateHz, channels = channels)
             override fun open() = true
             override fun read(into: ShortArray, offsetSamples: Int, maxSamples: Int): Int {
                 waiting.set(true)
                 val chunk = try { reads.take() } finally { waiting.set(false) }
+                taken.incrementAndGet()
                 if (chunk.isEmpty()) return 0
                 val count = minOf(chunk.size, maxSamples)
                 // What the recorder could not hand over is the start of its next read.
@@ -337,7 +340,24 @@ class MicrophoneFanOutTest {
             override fun close() = Unit
         }
         val device = ConvertingCaptureDevice(recorder, CaptureDownmix.AVERAGE, warmupReads = 0)
-        val fan = fanOutOf(devices(device))
+        // While the turn runs the capture thread is stopped as it begins a frame, so the resume falls between two
+        // frames: what the device carries then opens the first frame after the resume.
+        val holdAtFrameStart = java.util.concurrent.atomic.AtomicBoolean(false)
+        val heldAtFrameStart = java.util.concurrent.atomic.AtomicBoolean(false)
+        val releaseFrameStart = CountDownLatch(1).also { gates.add(it) }
+        val fan = MicrophoneFanOut(
+            deviceFactory = devices(device),
+            nanoTime = {
+                if (holdAtFrameStart.get()) {
+                    heldAtFrameStart.set(true)
+                    try { releaseFrameStart.await(5, TimeUnit.SECONDS) } finally { heldAtFrameStart.set(false) }
+                }
+                0L
+            },
+            threadNamePrefix = "test-mic",
+            rebuildScheduler = { _, _ -> AutoCloseable {} },
+        )
+        sources.add(fan)
         val events = LinkedBlockingQueue<Any>()
         val lease = fan.lease(MicPurpose.WAKE_WORD, consumer = object : PcmConsumer {
             override fun onFrame(frame: PcmFrame) { events.put(frame.samples.maxOf { kotlin.math.abs(it.toInt()) }) }
@@ -346,12 +366,22 @@ class MicrophoneFanOutTest {
         fun loud(size: Int = readSize) = ShortArray(size) { 16_000 }
         repeat(2) { reads.put(loud()) }
         assertNotNull("a frame arrives before the turn", events.poll(5, TimeUnit.SECONDS))
+        awaitTrue("capture waits for more audio before the turn") { taken.get() == 2 && reads.isEmpty() && waiting.get() }
 
         lease.pause()
-        for (size in pausedReads ?: listOf(readSize)) reads.put(loud(size))
-        awaitTrue("capture has read everything said during the turn") { reads.isEmpty() && waiting.get() }
+        holdAtFrameStart.set(true)
+        // Loud reads during the turn, one at a time, until a frame ends with all of them read.
+        val duringTurn = ArrayDeque((pausedReads ?: emptyList()) + List(4) { readSize })
+        while (!heldAtFrameStart.get()) {
+            assertTrue("a frame ends during the turn", duringTurn.isNotEmpty())
+            val before = taken.get()
+            reads.put(loud(duringTurn.removeFirst()))
+            awaitTrue("capture has read what was said") { taken.get() > before && reads.isEmpty() && (waiting.get() || heldAtFrameStart.get()) }
+        }
         events.clear()
         lease.resume()
+        holdAtFrameStart.set(false)
+        releaseFrameStart.countDown()
         val silentReads = 8
         repeat(silentReads) { reads.put(ShortArray(readSize)) }
         repeat(3) { reads.put(loud()) }
