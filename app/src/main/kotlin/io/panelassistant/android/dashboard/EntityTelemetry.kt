@@ -1,6 +1,12 @@
 package io.panelassistant.android.dashboard
 
-internal data class EntityTelemetryTarget(val generation: Long, val instance: String, val path: String)
+internal data class EntityTelemetryTarget(val generation: Long, val instance: String, val path: String) {
+    /**
+     * True when this is [from] re-keyed in place: the same generation and dashboard scope under a new
+     * instance key, which only the authenticated adoption of the same Home Assistant's UUID produces.
+     */
+    fun isInPlaceRekeyOf(from: EntityTelemetryTarget) = this != from && generation == from.generation && path == from.path
+}
 
 internal data class EntityTelemetryBatch(
     val target: EntityTelemetryTarget,
@@ -84,6 +90,11 @@ internal class EntityTelemetryAccumulator(private val maxIds: Int) {
     }
 
     @Synchronized fun size(): Int = ids.size
+
+    /** The same HA was re-keyed in place: reads queued under [from] are kept under [to], not dropped. */
+    @Synchronized fun rekey(from: EntityTelemetryTarget, to: EntityTelemetryTarget) {
+        if (target == from && to.isInPlaceRekeyOf(from)) target = to
+    }
 
     @Synchronized fun discard(): Int = ids.size.also { clear() }
 

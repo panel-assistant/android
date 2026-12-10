@@ -168,7 +168,7 @@ internal class UnknownEntityReadLookup(
      * so a real target change keeps its fence.
      */
     fun rekey(from: EntityTelemetryTarget, to: EntityTelemetryTarget) = synchronized(lock) {
-        if (from == to || from.generation != to.generation || from.path != to.path) return@synchronized
+        if (!to.isInPlaceRekeyOf(from)) return@synchronized
         rekeyed = from to to
         policy.rekey(from, to)
         if (pendingTarget == from) pendingTarget = to

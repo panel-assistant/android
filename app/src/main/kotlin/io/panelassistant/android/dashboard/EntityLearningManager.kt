@@ -966,11 +966,14 @@ class EntityLearningManager(
         accessed: Map<String, Long> = emptyMap(),
         missing: Set<String> = emptySet(),
         metrics: Map<String, Pair<Long, Long>> = emptyMap(),
-        target: EntityTelemetryTarget = currentTelemetryTarget(),
-    ) {
+        target: EntityTelemetryTarget? = null,
+    ) = synchronized(this) {
+        // The target is read and the batch queued in one step under the manager lock, the lock an
+        // in-place re-key holds while it publishes the new key and moves the queue with it.
+        val bound = target ?: currentTelemetryTarget()
         telemetryPipeline.admit(
             onOpen = { pending ->
-                val admission = pending.admit(target, accessed, missing, metrics)
+                val admission = pending.admit(bound, accessed, missing, metrics)
                 if (admission.coalesced > 0) {
                     FeatureCosts.registry.recordCoalesced(FeatureCostOperation.ENTITY_TELEMETRY_FLUSH, admission.coalesced)
                 }
@@ -1867,7 +1870,11 @@ class EntityLearningManager(
             if (config.dashboardEntityInstanceKey != target.instanceKey) {
                 syncAdoptedInstance = target.instanceKey to config.dashboardEntityInstanceKey
             }
-            unknownReads.rekey(before, currentTelemetryTarget())
+            val after = currentTelemetryTarget()
+            unknownReads.rekey(before, after)
+            // Renderer reads still queued under the origin key are the same HA's; a new-key report must
+            // join them rather than clear them. Admission takes this lock too, so none lands in between.
+            telemetryPending.rekey(before, after)
         }
         return target.copy(
             instanceKey = config.dashboardEntityInstanceKey,

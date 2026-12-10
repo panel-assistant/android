@@ -53,6 +53,26 @@ class EntityTelemetryAccumulatorTest {
         assertNull(accumulator.drain())
     }
 
+    @Test fun readsQueuedBeforeTheSameHaIsRekeyedInPlaceSurviveANewKeyReport() {
+        val accumulator = EntityTelemetryAccumulator(8)
+        val adopted = target.copy(instance = "stable-key")
+        accumulator.admit(target, emptyMap(), setOf("calendar.computed"), emptyMap())
+        accumulator.rekey(target, adopted)
+        assertEquals(0L, accumulator.admit(adopted, mapOf("light.control" to 1L), emptySet(), emptyMap()).dropped)
+        val batch = accumulator.drain()!!
+        assertEquals(adopted, batch.target)
+        assertEquals(setOf("calendar.computed"), batch.missing)
+    }
+
+    @Test fun aRekeyThatChangesTheGenerationOrScopeLeavesTheTargetChangeFence() {
+        for (moved in listOf(target.copy(generation = 2, instance = "stable-key"), target.copy(path = "/other", instance = "stable-key"))) {
+            val accumulator = EntityTelemetryAccumulator(8)
+            accumulator.admit(target, emptyMap(), setOf("calendar.computed"), emptyMap())
+            accumulator.rekey(target, moved)
+            assertEquals(1L, accumulator.admit(moved, mapOf("light.control" to 1L), emptySet(), emptyMap()).dropped)
+        }
+    }
+
     @Test fun maintenanceGateAdmitsInitiallyAtIntervalAndAfterClockRollback() {
         val gate = MaintenanceIntervalGate(100)
         assertTrue(gate.admit(1_000))
