@@ -283,6 +283,8 @@
     var settings = {}; settings[channel] = value;
     return this.request("settings", settings);
   };
+  // The last delivery of an HTTP poll that failed, by kind: distinct objects, so no family's text can match.
+  var ANSWERED = {}, UNREACHED = {};
   HttpTransport.prototype.start = function (sub) {
     var self = this, family = FAMILIES[sub.family];
     if (family.append) return startEventStream(sub);
@@ -306,9 +308,12 @@
         last = text;
         sub.onValue(value, "known");
       }, function (failure) {
-        if (sub.stopped || sub.generation !== generation || last === "") return;
-        last = "";
-        sub.onValue(null, "unavailable", !!(failure && failure.outcome));
+        // A failure the panel answered is told apart from one where it could not be reached, so an answer
+        // after an outage is still delivered; a repeat of the same kind is not.
+        var kind = failure && failure.outcome ? ANSWERED : UNREACHED;
+        if (sub.stopped || sub.generation !== generation || last === kind) return;
+        last = kind;
+        sub.onValue(null, "unavailable", kind === ANSWERED);
       }).then(function () {
         if (!sub.stopped && sub.generation === generation) sub.timer = setTimeout(poll, family.floor);
       });
