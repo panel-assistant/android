@@ -9,10 +9,12 @@ import java.nio.ByteOrder
  * Whether someone is speaking, judged by the bundled microWakeWord voice-activity model, so a wake word that
  * room noise sets off can be held rather than fired.
  *
- * It mirrors the ESPHome `micro_wake_word` component's VAD check: the model scores the same microphone stream
+ * It follows the ESPHome `micro_wake_word` component's VAD check: the model scores the same microphone stream
  * as the wake words, every inference enters a ring of [MicroWakeWordModelConfig.slidingWindowSize], and speech
- * is heard while the ring's sum is above [MicroWakeWordModelConfig.probabilityCutoff] times its size. The ring
- * the wake word is judged against is the one current when it fires.
+ * is heard while the ring's sum is above [MicroWakeWordModelConfig.probabilityCutoff] times its size. Unlike
+ * ESPHome, which judges only the ring current when the wake word fires, a wake word may fire on speech heard
+ * shortly before it ([heardWithin]): on a far-field panel the ring has often fallen below its cutoff by the
+ * end of a short phrase.
  *
  * It fails open: the detector consults it only while it is [running], so a panel whose speech check cannot
  * run, or has not yet scored since its last reset, wakes as it did without one.
@@ -23,6 +25,7 @@ class SpeechGate(private val model: LoadedWakeWordModel) : AutoCloseable {
     private val window = IntArray(model.config.slidingWindowSize)
     private var next = 0
     private var inferences = 0L
+    private var lastHeardNs = Long.MIN_VALUE
 
     // The ring's sum must exceed this, in the scorer's 0..255 units, as ESPHome compares it.
     private val threshold = model.config.probabilityCutoff * WakeWordScorer.MAX_PROBABILITY * window.size
@@ -34,13 +37,17 @@ class SpeechGate(private val model: LoadedWakeWordModel) : AutoCloseable {
         inferences++
         window[next] = probability
         next = (next + 1) % window.size
+        if (window.sum() > threshold) lastHeardNs = frame.timestampNs
     }
 
     /** The current window mean, 0..1, for the log lines. */
     val level: Float get() = window.sum().toFloat() / (window.size * WakeWordScorer.MAX_PROBABILITY)
 
-    /** Whether the current window says someone is speaking. */
-    val heard: Boolean get() = window.sum() > threshold
+    /** Whether the window said someone was speaking at any frame within [spanNs] before [nowNs]. */
+    fun heardWithin(nowNs: Long, spanNs: Long): Boolean = lastHeardNs != Long.MIN_VALUE && nowNs - lastHeardNs <= spanNs
+
+    /** Milliseconds from the window last saying someone was speaking to [nowNs]; null if not since the reset. */
+    fun sinceHeardMs(nowNs: Long): Long? = if (lastHeardNs == Long.MIN_VALUE) null else (nowNs - lastHeardNs) / 1_000_000
 
     /** Whether the check is live: it has scored since its last reset and its engine has not stopped. */
     val running: Boolean get() = inferences > 0 && !model.scorer.let { it is NativeMicroWakeWord && it.failed }
@@ -51,6 +58,7 @@ class SpeechGate(private val model: LoadedWakeWordModel) : AutoCloseable {
         window.fill(0)
         next = 0
         inferences = 0
+        lastHeardNs = Long.MIN_VALUE
     }
 
     override fun close() = model.close()

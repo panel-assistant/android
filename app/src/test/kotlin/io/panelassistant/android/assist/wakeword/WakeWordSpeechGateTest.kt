@@ -96,7 +96,7 @@ class WakeWordSpeechGateTest {
         assertEquals(
             listOf(
                 "wake word okay_nabu held at 1.00 (cutoff 0.90), nobody speaking, " +
-                    "level rms -20.0 dBFS peak -20.0 dBFS clipped 0, speech 0.00",
+                    "level rms -20.0 dBFS peak -20.0 dBFS clipped 0, speech 0.00 not heard",
             ),
             events(),
         )
@@ -112,7 +112,7 @@ class WakeWordSpeechGateTest {
 
         assertEquals(listOf("okay_nabu"), activations.map { it.modelId })
         assertEquals(
-            listOf("wake word okay_nabu fired at 1.00 (cutoff 0.90), level rms -20.0 dBFS peak -20.0 dBFS clipped 0, speech 1.00"),
+            listOf("wake word okay_nabu fired at 1.00 (cutoff 0.90), level rms -20.0 dBFS peak -20.0 dBFS clipped 0, speech 1.00 heard 0 ms before"),
             events(),
         )
     }
@@ -131,18 +131,37 @@ class WakeWordSpeechGateTest {
         assertOneEvent("wake word okay_nabu fired at 1.00")
     }
 
+    /**
+     * Speech, then [quietFrames] of quiet, then noise the wake word matches on its fourth frame. The speech
+     * window of five last says speech on its second quiet inference, so the match comes `quietFrames + 2`
+     * frames after it.
+     */
+    private fun WakeWordEngine.speechThenNoise(quietFrames: Int) {
+        warm()
+        hear(frames = 5, wakeScore = 0, speechScore = 255)
+        hear(frames = quietFrames, wakeScore = 0, speechScore = 0)
+        hear(frames = 4, wakeScore = 255, speechScore = 0)
+        hear(frames = 5, wakeScore = 0, speechScore = 0)
+    }
+
+    private val lookbackFrames = (WakeWordDetector.SPEECH_LOOKBACK_NS / 10_000_000L).toInt()
+
     @Test
-    fun `speech that has ended no longer lets noise wake the panel`() {
-        val engine = engine()
-        engine.warm()
-        engine.hear(frames = 50, wakeScore = 0, speechScore = 255)
-        // Five quiet inferences empty the speech window.
-        engine.hear(frames = 5, wakeScore = 0, speechScore = 0)
-        engine.hear(frames = 20, wakeScore = 255, speechScore = 0)
-        engine.hear(frames = 5, wakeScore = 0, speechScore = 0)
+    fun `a wake word whose speech ended within the look-back fires`() {
+        engine().speechThenNoise(quietFrames = lookbackFrames - 2)
+
+        assertEquals(listOf("okay_nabu"), activations.map { it.modelId })
+        assertOneEvent("wake word okay_nabu fired at 1.00")
+        assertTrue(events()[0], events()[0].endsWith("speech 0.00 heard ${lookbackFrames * 10} ms before"))
+    }
+
+    @Test
+    fun `speech that ended before the look-back no longer lets noise wake the panel`() {
+        engine().speechThenNoise(quietFrames = lookbackFrames - 1)
 
         assertEquals(emptyList<WakeWordActivation>(), activations)
         assertOneEvent("wake word okay_nabu held at 1.00")
+        assertTrue(events()[0], events()[0].endsWith("speech 0.00 heard ${lookbackFrames * 10 + 10} ms before"))
     }
 
     @Test
